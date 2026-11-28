@@ -202,12 +202,17 @@ it('closes retained browser resources when the durable task is archived', async 
   const persistence = { read: async () => null, save: async () => true, flush: async () => undefined };
   const service = new RuntimeBrowserService({} as RuntimeBrowserPool, persistence as unknown as RuntimeBrowserPersistence, records as unknown as import('../tasks/tasks.service.js').TasksService);
   try {
+    expect(jest.getTimerCount()).toBe(0);
     const task = await service.prepare(1, 'identity');
     await task.create('agent', 2, '');
     archived = true;
     await jest.advanceTimersByTimeAsync(1000);
     expect(service.active(1)).toBeNull();
     expect(task.alive).toBe(false);
+    expect(jest.getTimerCount()).toBe(0);
+    archived = false;
+    await service.prepare(2, 'new-identity');
+    expect(jest.getTimerCount()).toBe(1);
   } finally { await service.onModuleDestroy(); jest.useRealTimers(); }
 });
 

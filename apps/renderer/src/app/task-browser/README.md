@@ -96,6 +96,9 @@ again. `BrowserSurfacesComponent` converts window bounds into the containing
 panel's transformed coordinates. Phone width, app zoom, expansion and interrupted
 motion use the existing shell/Fold motions. Inactive guests remain mounted offscreen,
 inert and without input; hidden panels also stop page audio and frame production.
+While shown, the layout owner samples each animation frame during geometry motion.
+Resize, visibility, overlay and ownership changes request a fresh sample. A
+stationary page renews its layout lease every 250 ms.
 Informational tooltip panes remain transparent to gestures and do not gate page
 input, even when they overlap the viewport. Menus, dialogs and interactive overlay
 panes retain their input gates. Closing them restores the current layout lease.

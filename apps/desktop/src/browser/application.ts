@@ -28,6 +28,8 @@ export function registerTaskBrowser(client: BackendClient, remote: RemoteManager
   const persistence = new BrowserPersistence(root);
   const profiles = new BrowserTaskProfiles();
   const authenticator = new WebAuthnBroker();
+  let maintenanceTimer: ReturnType<typeof setInterval> | undefined;
+  const stopMaintenance = () => { clearInterval(maintenanceTimer); maintenanceTimer = undefined; };
   const stopWatching = new WeakMap<BrowserTask, () => void>();
   const destroyBrowser = (owner: WindowBrowsers, browser: BrowserTask) => {
     stopWatching.get(browser)?.();
@@ -48,6 +50,10 @@ export function registerTaskBrowser(client: BackendClient, remote: RemoteManager
     if (browser) {
       owner.tasks.delete(key);
       destroyBrowser(owner, browser);
+      if (![...windows.values()].some(window => window.tasks.size > 0)) {
+        stopMaintenance();
+        detached.maintain();
+      }
     }
   };
   const taskFinished = (windowId: number, scope: string, taskId: number) => {
@@ -175,6 +181,7 @@ export function registerTaskBrowser(client: BackendClient, remote: RemoteManager
           if (previous && previous !== created) destroyBrowser(owner, previous);
           if (evict) retireTask(owner, evict[0]);
           owner.tasks.set(key, created);
+          maintenanceTimer ??= setInterval(maintainBrowsers, 250);
           stopWatching.set(created, watchTaskBrowser(client, id, scope, task, () => {
             if (owner.tasks.get(key) !== created) return;
             retireTask(owner, key);
@@ -317,13 +324,15 @@ export function registerTaskBrowser(client: BackendClient, remote: RemoteManager
       if (selected?.scopeId === scope && selected.taskId === task) selected.hide();
     }),
   ];
-  const timer = setInterval(() => {
+  // Detached views still belong to one of these retained tasks. No browser
+  // watchdog needs to run before the first task browser opens.
+  function maintainBrowsers(): void {
     for (const owner of windows.values()) for (const [key, task] of owner.tasks) {
       task.maintain();
       if (task.closed) retireTask(owner, key);
       else if (task.engine === 'desktop' && task !== owner.selected && !detached.has(task)) owner.automation.get(task)?.deactivate(task);
     }
     detached.maintain();
-  }, 250);
-  return { taskFinished, permitsPointerLock(id: number) { return surfaces(id).some(surface => surface.presentation === 'stream' && surface.visible && surface.interactive && surface.driver !== 'agent' && surface.pointerLocked); }, permitsGuest(id: number, params: Record<string, string>) { return surfaces(id).some(surface => surface.partition === params['partition'] && surface.bootstrap === params['src']); }, dispose() { clearInterval(timer); authenticator.dispose(); detached.dispose(); for (const stop of stops) stop(); for (const owner of [...windows.values()]) owner.cleanup(); windows.clear(); }, flush: () => Promise.all([persistence.flush(), profiles.flush()]) };
+  }
+  return { taskFinished, permitsPointerLock(id: number) { return surfaces(id).some(surface => surface.presentation === 'stream' && surface.visible && surface.interactive && surface.driver !== 'agent' && surface.pointerLocked); }, permitsGuest(id: number, params: Record<string, string>) { return surfaces(id).some(surface => surface.partition === params['partition'] && surface.bootstrap === params['src']); }, dispose() { stopMaintenance(); authenticator.dispose(); detached.dispose(); for (const stop of stops) stop(); for (const owner of [...windows.values()]) owner.cleanup(); windows.clear(); }, flush: () => Promise.all([persistence.flush(), profiles.flush()]) };
 }

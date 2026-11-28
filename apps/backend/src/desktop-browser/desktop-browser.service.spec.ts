@@ -41,11 +41,13 @@ describe('Desktop browser at-most-once mailbox', () => {
     jest.useFakeTimers();
     try {
       service.poll(1, 'desktop', 'lease');
+      expect(jest.getTimerCount()).toBe(1);
       const controller = new AbortController();
       const calls = Array.from({ length: 16 }, () => service.request(1, 2, { kind: 'list' }, controller.signal).catch(error => error));
       await expect(service.request(1, 2, { kind: 'list' }, controller.signal)).rejects.toThrow('limit');
       jest.advanceTimersByTime(4000); await Promise.all(calls);
       expect(service.desktops(1)).toEqual([]);
+      expect(jest.getTimerCount()).toBe(0);
     } finally { jest.useRealTimers(); }
   });
 });

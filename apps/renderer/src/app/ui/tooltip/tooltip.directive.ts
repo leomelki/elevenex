@@ -79,7 +79,7 @@ export class TooltipDirective implements OnChanges {
   private content?: ComponentRef<TooltipComponent>;
   private detachment?: Subscription;
   private timer?: ReturnType<typeof setTimeout>;
-  private frame = 0;
+  private stopFollowing?: () => void;
   private described = "";
   private readonly closeActive = () => this.hide();
 
@@ -168,29 +168,52 @@ export class TooltipDirective implements OnChanges {
   }
 
   /**
-   * CDK repositions only on scroll and resize. An anchor inside a surface that
-   * eases its size (a menu growing upward) moves on its own: keep the tooltip on
-   * it while shown, with one rect read per frame.
+   * A menu can grow or move without scrolling or resizing the viewport. Follow
+   * its anchor through that motion, and release the frame loop when it settles.
    */
   private follow(): void {
     const anchor = this.element.nativeElement;
+    const ancestors: HTMLElement[] = [];
+    for (let node: HTMLElement | null = anchor; node; node = node.parentElement) ancestors.push(node);
+    let frame = 0;
     let last = anchor.getBoundingClientRect();
     const tick = () => {
+      frame = 0;
       if (!this.popup?.hasAttached()) return;
       const rect = anchor.getBoundingClientRect();
-      if (rect.top !== last.top || rect.left !== last.left) {
-        last = rect;
+      if (rect.top !== last.top || rect.left !== last.left || rect.width !== last.width || rect.height !== last.height) {
         this.popup?.updatePosition();
       }
-      this.frame = requestAnimationFrame(tick);
+      last = rect;
+      if (ancestors.some(node => node.getAnimations?.().some(animation =>
+        animation.playState === 'running' && animation.effect?.getTiming().iterations !== Infinity))) schedule();
     };
-    this.frame = requestAnimationFrame(tick);
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(tick); };
+    const motionStarted = (event: Event) => {
+      if (event.target instanceof Element && event.target.contains(anchor)) schedule();
+    };
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
+    const mutations = new MutationObserver(schedule);
+    for (const node of ancestors) {
+      resize?.observe(node);
+      mutations.observe(node, { childList: true, attributes: true, attributeFilter: ['style', 'class'] });
+    }
+    anchor.ownerDocument.addEventListener('transitionrun', motionStarted, true);
+    anchor.ownerDocument.addEventListener('animationstart', motionStarted, true);
+    schedule();
+    this.stopFollowing = () => {
+      resize?.disconnect();
+      mutations.disconnect();
+      anchor.ownerDocument.removeEventListener('transitionrun', motionStarted, true);
+      anchor.ownerDocument.removeEventListener('animationstart', motionStarted, true);
+      cancelAnimationFrame(frame);
+    };
   }
 
   protected hide(): void {
     clearTimeout(this.timer);
-    cancelAnimationFrame(this.frame);
-    this.frame = 0;
+    this.stopFollowing?.();
+    this.stopFollowing = undefined;
     this.detachment?.unsubscribe();
     this.detachment = undefined;
     this.timing.release(this.closeActive);

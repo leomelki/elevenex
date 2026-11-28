@@ -1,8 +1,10 @@
 import { createServer } from 'node:http';
+import { EventEmitter } from 'node:events';
 import { join } from 'node:path';
 import { WebSocket } from 'ws';
 import { createEdgeProxyServer } from '../../proxy/edge-proxy.server.js';
 import { DesktopTerminalStream } from '../desktop-terminal-stream.js';
+import { DesktopTerminalConnection } from './desktop-terminal-connection.js';
 import { DesktopTerminalGateway, terminalStreamAuthorized } from './desktop-terminal.gateway.js';
 
 const until = async (predicate: () => boolean) => {
@@ -72,6 +74,33 @@ async function setup(mode: 'direct' | 'local' | 'upstream' = 'direct') {
 }
 
 describe('Desktop terminal bidirectional protocol', () => {
+  it('releases metadata polling when the stream closes during its first read', async () => {
+    // Only the close event is needed before the first metadata read completes.
+    const ws = Object.assign(new EventEmitter(), { readyState: WebSocket.CLOSED }) as WebSocket;
+    const stream = new DesktopTerminalStream();
+    let resolveList!: () => void;
+    let beginList!: () => void;
+    const started = new Promise<void>(resolve => { beginList = resolve; });
+    const pending = new Promise<void>(resolve => { resolveList = resolve; });
+    const service = {
+      attach: async () => ({ stream, current: () => true, refresh: async () => undefined }),
+      list: jest.fn(async () => { beginList(); await pending; return { terminals: [] }; }),
+    };
+    const connection = new DesktopTerminalConnection(ws, 1, 2, null, 0, service as never, jest.fn(), jest.fn());
+    jest.useFakeTimers();
+    try {
+      const attached = connection.start();
+      await started;
+      ws.emit('close');
+      resolveList();
+      await attached;
+      await jest.advanceTimersByTimeAsync(4000);
+      expect(service.list).toHaveBeenCalledTimes(1);
+    } finally {
+      connection.dispose();
+      jest.useRealTimers();
+    }
+  });
   it.each(['direct', 'local', 'upstream'] as const)(
     'pushes output and accepts pipelined input independently of acknowledgements via %s',
     async (mode) => {

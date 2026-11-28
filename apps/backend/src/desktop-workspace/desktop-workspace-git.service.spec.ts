@@ -168,6 +168,18 @@ describe('desktop workspace git boundary', () => {
     });
   });
 
+  it('counts local commits relative to the starting commit when there is no upstream', async () => {
+    const startingCommit = await git(checkout, 'rev-parse', 'HEAD');
+    await database.db.update(schema.workspaces).set({ startingCommit }).where(eq(schema.workspaces.id, taskId));
+    const baseSummary = await gitBoundary.getStatusSummary(checkout);
+    gitBoundary.getStatusSummary = async () => ({
+      ...baseSummary, upstream: null, headSha: await git(checkout, 'rev-parse', 'HEAD'),
+    });
+    expect(await service.summary(taskId)).toMatchObject({ upstream: null, ahead: 0 });
+    await git(checkout, '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', 'Local commit');
+    expect(await service.summary(taskId)).toMatchObject({ upstream: null, ahead: 1 });
+  });
+
   it('validates the message and preserves legacy commit delegation', async () => {
     await expect(
       service.action(taskId, { type: 'commit' }),

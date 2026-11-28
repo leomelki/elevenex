@@ -68,6 +68,7 @@ export class DesktopTerminalConnection {
       this.initialized = true;
       this.focus(this);
       await this.refreshMetadata();
+      if (this.closed) return;
       // OS listener discovery is sampled; PTY output is event-driven. No
       // unchanged metadata is sent and no renderer HTTP polling is necessary.
       this.metadataTimer = setInterval(() => void this.refreshMetadata(), 1800);

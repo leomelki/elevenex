@@ -55,20 +55,15 @@ export class DesktopWorkspaceGitService {
   async summary(id: number) {
     const task = await this.readyTask(id);
     const status = await this.git.getStatusSummary(task.path);
-    const localAhead =
-      !status.upstream &&
-      task.startingCommit &&
-      /^[a-f0-9]{40,64}$/.test(task.startingCommit)
-        ? Number(
-            (
-              await worktreeSimpleGit(task.path).raw([
-                'rev-list',
-                '--count',
-                `${task.startingCommit}..HEAD`,
-              ])
-            ).trim(),
-          )
-        : status.ahead;
+    let localAhead = status.ahead;
+    const startingCommit = task.startingCommit;
+    if (!status.upstream && startingCommit && /^[a-f0-9]{40,64}$/.test(startingCommit)) {
+      // The range is empty when the observed HEAD equals the task's starting
+      // commit. This avoids another Git process on every poll of a new task.
+      localAhead = startingCommit === status.headSha ? 0 : Number(
+        (await worktreeSimpleGit(task.path).raw(['rev-list', '--count', `${startingCommit}..HEAD`])).trim(),
+      );
+    }
     if (!Number.isSafeInteger(localAhead) || localAhead < 0)
       throw new ConflictException('Could not read local commit count.');
     return {

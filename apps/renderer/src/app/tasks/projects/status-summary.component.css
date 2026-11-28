@@ -46,6 +46,9 @@ button:focus-visible {
 .zero .number {
   color: var(--ink-muted);
   font-weight: 500;
+  /* Keep the running glyph visible as a filter icon without asking the
+     compositor for frames when there are no running sessions. */
+  --ex-live-play-state: paused;
 }
 .label {
   font-size: 11px;

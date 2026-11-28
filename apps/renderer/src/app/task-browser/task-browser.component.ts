@@ -77,6 +77,9 @@ export class TaskBrowserComponent {
   private readonly overlays = inject(OverlayContainer);
   private readonly surface = viewChild<ElementRef<HTMLElement>>('surface');
   private readonly surfaces = viewChild(BrowserSurfacesComponent);
+  private readonly layoutEpoch = computed(() => this.store.state()?.surfaceEpoch ?? 0);
+  private readonly layoutGeneration = computed(() => this.current()?.generation ?? 0);
+  private pageLayout?: NativePageLayout;
   protected readonly browser = viewChild(BrowserViewComponent);
   private openedIdentity = '';
   private controlsIdentity = '';
@@ -131,9 +134,17 @@ export class TaskBrowserComponent {
       if (!scope || !task || !this.active() || !this.store.bridge.taskBrowserLayout) return;
       const layout = new NativePageLayout(() => this.surface()?.nativeElement,
         () => this.active(),
-        input => this.store.bridge.taskBrowserLayout(scope, task, { ...input, ownerGeneration: this.current()?.generation ?? 0, surfaceEpoch: this.store.state()?.surfaceEpoch ?? 0 }),
-        () => this.store.bridge.taskBrowserHide(scope, task), () => this.store.state()?.surfaceEpoch ?? 0, this.overlays.getContainerElement(), () => this.current()?.generation ?? 0);
-      onCleanup(() => layout.destroy());
+        input => this.store.bridge.taskBrowserLayout(scope, task, { ...input, ownerGeneration: this.layoutGeneration(), surfaceEpoch: this.layoutEpoch() }),
+        () => this.store.bridge.taskBrowserHide(scope, task), this.layoutEpoch, this.overlays.getContainerElement(), this.layoutGeneration);
+      this.pageLayout = layout;
+      onCleanup(() => { this.pageLayout = undefined; layout.destroy(); });
+    });
+    afterRenderEffect(() => {
+      this.surface();
+      this.layoutGeneration();
+      this.layoutEpoch();
+      this.active();
+      this.pageLayout?.invalidate();
     });
     // After picker ownership is recorded: a manual pick goes straight into the chat as a pin; there is no question card.
     effect(() => {

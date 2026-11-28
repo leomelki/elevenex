@@ -40,5 +40,12 @@ export default async function* browserOverlayInput(capture) {
     await capture.waitFor(() => !document.querySelector('[role="dialog"]'));
     await clearReceipt(); await ready(true);
     assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'More browser actions');
+    if (theme === 'light') {
+      await capture.component('ex-task-browser', component => component.notice.set('Page placement changed'));
+      await ready(false);
+      await capture.component('ex-task-browser', component => component.notice.set(''));
+      await ready(true);
+      yield { name: 'interrupted-notice-restores-input', inspect: ['.native-page'], metadata: { inputReady: true } };
+    }
   }
 }

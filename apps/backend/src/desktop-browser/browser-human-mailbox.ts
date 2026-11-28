@@ -17,6 +17,7 @@ interface Waiter {
 export class BrowserHumanMailbox {
   private readonly records = new Map<string, RecordEntry>();
   private readonly waiters = new Map<string, Set<Waiter>>();
+  get hasRecords(): boolean { return this.records.size > 0; }
   register(
     taskId: number,
     sessionId: number,

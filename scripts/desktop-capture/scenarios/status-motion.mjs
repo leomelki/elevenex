@@ -45,10 +45,21 @@ export default async function* (capture) {
     await capture.theme(theme); await capture.viewport(1440, 960); await capture.reducedMotion(false);
     await capture.evaluate(() => { location.href = '/connected-workspace'; });
     await capture.waitFor(() => document.querySelector('ex-workspace-navigation ex-task-list'));
+    await capture.component('ex-connected-workspace-demo', component => component.fixture.sidebarState('single'));
+    await capture.component('ex-machine-workspace', component => component.store.refresh());
+    const runningCounter = 'ex-status-summary ex-status-glyph.spin';
+    await capture.waitFor(selector => document.querySelector(selector)?.closest('button')?.classList.contains('zero'), runningCounter);
+    assert.equal(await capture.evaluate(selector => {
+      const glyph = document.querySelector(selector);
+      return !!glyph.querySelector('svg[data-status="running"]') && !glyph.getAnimations().some(animation => animation.playState === 'running');
+    }, runningCounter), true, 'Zero keeps its Running icon without continuous motion');
+    yield { name: `${theme}-quiet-sidebar`, inspect: ['ex-status-summary'] };
+
     await capture.component('ex-connected-workspace-demo', component => component.fixture.sidebarState('many'));
     await capture.component('ex-machine-workspace', component => component.store.refresh());
     await capture.waitFor(() => document.querySelector('[data-task-id="30"]'));
     await capture.motion.finish(); await capture.settle();
+    assert.equal(await capture.evaluate(selector => document.querySelector(selector).getAnimations().some(animation => animation.playState === 'running'), runningCounter), true);
 
     const running = await capture.evaluate(() => {
       const animations = document.getAnimations().filter(animation =>

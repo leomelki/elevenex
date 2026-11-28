@@ -85,6 +85,33 @@ describe('tooltip ownership', () => {
     expect(readAnchor.mock.calls).toHaveLength(destroyedReads);
     readAnchor.mockRestore();
   });
+  it('tracks a moving trigger and stops reading its position when stationary', () => {
+    vi.useFakeTimers();
+    const fixture = TestBed.createComponent(TooltipHostComponent);
+    fixture.detectChanges();
+    const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
+    const readAnchor = vi.spyOn(button, 'getBoundingClientRect');
+    let moving = false;
+    Object.defineProperty(button, 'getAnimations', {
+      value: () => moving ? [{ playState: 'running' }] : [],
+    });
+    button.focus();
+    vi.advanceTimersByTime(64);
+    readAnchor.mockClear();
+    vi.advanceTimersByTime(250);
+    expect(readAnchor).not.toHaveBeenCalled();
+
+    moving = true;
+    button.dispatchEvent(new Event('transitionrun', { bubbles: true }));
+    vi.advanceTimersByTime(64);
+    expect(readAnchor.mock.calls.length).toBeGreaterThan(1);
+    moving = false;
+    vi.advanceTimersByTime(32);
+    readAnchor.mockClear();
+    vi.advanceTimersByTime(250);
+    expect(readAnchor).not.toHaveBeenCalled();
+    readAnchor.mockRestore();
+  });
   it('closes an open tooltip on dragstart and blocks hover/focus tooltips until drop or cancellation', async () => {
     vi.useFakeTimers();
     await TestBed.configureTestingModule({ imports: [TooltipHostComponent] }).compileComponents();

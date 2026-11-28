@@ -28,7 +28,7 @@ export class RuntimeBrowserService implements OnModuleDestroy {
   private readonly viewers = new Map<number, Viewer>();
   private stopped = false;
   private preparing: Promise<void> = Promise.resolve();
-  private readonly timer = setInterval(() => this.sweep(), 1000);
+  private timer?: ReturnType<typeof setInterval>;
   private readonly stopFinishing?: () => void;
   constructor(
     private readonly pool: RuntimeBrowserPool,
@@ -36,7 +36,6 @@ export class RuntimeBrowserService implements OnModuleDestroy {
     @Optional() private readonly taskRecords?: TasksService,
     @Optional() private readonly sessionRecords?: SessionsService,
   ) {
-    this.timer.unref();
     this.stopFinishing = taskRecords?.onFinishing(id => this.retire(id));
   }
   reservePort(port: number | undefined): void {
@@ -107,6 +106,7 @@ export class RuntimeBrowserService implements OnModuleDestroy {
       await task.destroy();
       this.tasks.delete(taskId);
       this.saved.delete(taskId);
+      if (!this.tasks.size) this.stopSweep();
       task = undefined;
     }
     if (!task) {
@@ -131,6 +131,7 @@ export class RuntimeBrowserService implements OnModuleDestroy {
       if (saved) task.restore(saved);
       this.tasks.set(taskId, task);
       this.identities.set(taskId, identity);
+      this.timer ??= setInterval(() => this.sweep(), 1000).unref();
     }
     return task;
   }
@@ -191,6 +192,7 @@ export class RuntimeBrowserService implements OnModuleDestroy {
       this.tasks.delete(id);
       this.identities.delete(id);
       this.saved.delete(id);
+      if (!this.tasks.size) this.stopSweep();
     });
     this.preparing = retirement.catch(() => undefined);
     return retirement;
@@ -227,9 +229,14 @@ export class RuntimeBrowserService implements OnModuleDestroy {
       }
 
   }
+  private stopSweep(): void {
+    clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
   async onModuleDestroy(): Promise<void> {
     this.stopped = true;
-    clearInterval(this.timer);
+    this.stopSweep();
     this.stopFinishing?.();
     await this.preparing;
     await this.checking;

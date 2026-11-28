@@ -44,7 +44,7 @@ See [cross-harness delegation](../../../../backend/src/mcp/README.md#cross-harne
 | --- | --- | --- |
 | `ProjectMark` | `name`, `logo`, `initials`, `emoji`, `icon`, `hue`, `size`, `decorative` | Centers the logo on the project hue. Falls back to the supplied emoji, icon, or initials. |
 | `ProjectRail` | `projects`, `all`, `activeId` | `selectProject(id)`, `addProject(tile)`, `reorderProjects(ids)` |
-| `StatusSummary` | `counts`, `active` | `selectStatus(status or null)`; a second click clears the filter |
+| `StatusSummary` | `counts`, `active` | `selectStatus(status or null)`; a second click clears the filter. The Running glyph stays still at zero. |
 | `StageGlyph` | `stage`, `size` | None |
 | `TaskStage` | `stage` | `stageChange(stage)` |
 | `LinkChip` | `kind`, `label`, `state`, `href`, `compact` | `activated()` |

@@ -34,14 +34,13 @@ export class DesktopBrowserService implements OnModuleDestroy {
   private readonly humanRequests = new BrowserHumanMailbox();
   private readonly leases = new Map<string, Lease>();
   private readonly waiting = new Map<string, () => void>();
-  private readonly timer = setInterval(() => this.expire(), 1000);
+  private timer?: ReturnType<typeof setInterval>;
+  private stopped = false;
   constructor(
     private readonly runtime?: RuntimeBrowserService,
     private readonly tasks?: TasksService,
     private readonly servers?: TaskBrowserServers,
-  ) {
-    this.timer.unref();
-  }
+  ) {}
   poll(
     taskId: number,
     desktopId: string,
@@ -69,6 +68,7 @@ export class DesktopBrowserService implements OnModuleDestroy {
         ...(codeVersion ? { codeVersion } : {}),
       };
       this.leases.set(desktopId, lease);
+      this.startExpiry();
     }
     lease.seen = Date.now();
     if (codeVersion) lease.codeVersion = codeVersion;
@@ -262,7 +262,9 @@ export class DesktopBrowserService implements OnModuleDestroy {
     });
   }
   private recordCode(taskId: number, sessionId: number, hostId: string, result: BrowserCodeResult): BrowserCodeResult {
-    this.humanRequests.register(taskId, sessionId, hostId, result.requests ?? []); return result;
+    this.humanRequests.register(taskId, sessionId, hostId, result.requests ?? []);
+    if (this.humanRequests.hasRecords) this.startExpiry();
+    return result;
   }
   async waitForUser(taskId: number, sessionId: number, requestId: string, timeoutMs: number, signal: AbortSignal) {
     const entry = this.humanRequests.get(taskId, sessionId, requestId), runtime = this.runtime?.active(taskId);
@@ -342,6 +344,14 @@ export class DesktopBrowserService implements OnModuleDestroy {
     for (const lease of this.leases.values())
       if (Date.now() - lease.seen > (lease.codeVersion ? 10000 : 3000))
         this.drop(lease);
+    if (!this.leases.size && !this.humanRequests.hasRecords) this.stopExpiry();
+  }
+  private startExpiry(): void {
+    if (!this.stopped) this.timer ??= setInterval(() => this.expire(), 1000).unref();
+  }
+  private stopExpiry(): void {
+    clearInterval(this.timer);
+    this.timer = undefined;
   }
   private drop(lease: Lease): void {
     this.humanRequests.disconnected(lease.desktopId);
@@ -357,8 +367,9 @@ export class DesktopBrowserService implements OnModuleDestroy {
     }
   }
   onModuleDestroy(): void {
+    this.stopped = true;
     this.humanRequests.dispose();
-    clearInterval(this.timer);
+    this.stopExpiry();
     for (const lease of [...this.leases.values()]) this.drop(lease);
   }
 }
