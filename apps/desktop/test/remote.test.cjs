@@ -564,6 +564,24 @@ test('SSH stderr reports login progress and keeps verbose output out of failure 
   kept += stderr.end();
   assert.deepEqual(states, ['authenticating', 'key-accepted', 'authenticating', 'authenticated']);
   assert.equal(kept, 'sign_and_send_pubkey: signing failed for ED25519 "k" from agent: agent refused operation\nEX11_CONFIGURATION: Invalid archive size');
+  // -v echoes a multi-line command; only its first line carries the debug prefix.
+  const command = "sh -c 'set -eu\nprintf \\'EX11_COMPATIBILITY: Install %s\\' head\nsh source.sh'";
+  const echoed = new SshStderr(undefined, command);
+  const lines = command.split('\n');
+  assert.equal(echoed.write(`debug1: Sending command: ${lines[0]}\n${lines[1]}\n${lines[2].slice(0, 5)}\n'sh' n'est pas reconnu en tant que commande interne\n`) + echoed.end(),
+    "'sh' n'est pas reconnu en tant que commande interne\n", 'a truncated echo is dropped and real output kept');
   const multiplexed = new SshStderr(); multiplexed.write('debug1: mux_client_request_session: master session id: 6\n');
   assert.equal(multiplexed.authentication, 'authenticated');
+});
+
+test('Windows runs a native OpenSSH client that can reach the Windows agent pipe', async () => {
+  const { sshExecutable } = require('../dist/remote/ssh');
+  const files = new Set(['C:\\Program Files\\Git\\usr\\bin\\ssh.exe', 'C:\\Program Files\\Git\\usr\\bin\\msys-2.0.dll',
+    'C:\\cygwin64\\bin\\ssh.exe', 'C:\\cygwin64\\bin\\cygwin1.dll', 'C:\\Program Files\\OpenSSH\\ssh.exe', 'D:\\Windows\\System32\\OpenSSH\\ssh.exe']);
+  const exists = async path => files.has(path);
+  const Path = 'relative\\bin;C:\\Program Files\\Git\\usr\\bin;"C:\\cygwin64\\bin";C:\\Program Files\\OpenSSH';
+  assert.equal(await sshExecutable({ Path, SystemRoot: 'D:\\Windows' }, 'win32', exists), 'C:\\Program Files\\OpenSSH\\ssh.exe', 'a newer native install on PATH wins; MSYS and Cygwin builds are skipped');
+  assert.equal(await sshExecutable({ PATH: 'C:\\Program Files\\Git\\usr\\bin', SYSTEMROOT: 'D:\\Windows' }, 'win32', exists), 'D:\\Windows\\System32\\OpenSSH\\ssh.exe');
+  assert.equal(await sshExecutable({ Path: '' }, 'win32', async () => false), 'ssh', 'a missing client still reports the usual launch failure');
+  assert.equal(await sshExecutable({ PATH: '/usr/bin' }, 'linux', () => assert.fail('POSIX uses the normal lookup')), 'ssh');
 });

@@ -37,6 +37,18 @@ and pauses with the `allow-local-network` action instead of retrying as an
 outage. The coordinator then probes that address from main, which shares the
 app's permission, and reconnects as soon as access is allowed. The packaged app
 declares `NSLocalNetworkUsageDescription` so macOS explains its request.
+On Windows the app runs the first native Win32 `ssh.exe` on PATH, then
+`%SystemRoot%\System32\OpenSSH\ssh.exe`. It skips MSYS and Cygwin builds (for
+example Git for Windows' `usr\bin`), which cannot reach the Windows agent pipe
+used by 1Password, Bitwarden or the OpenSSH agent service, and never runs an
+`ssh.exe` from the working directory.
+
+The remote command is a single shell-quoted line without literal `EX11_`
+markers. It therefore parses under any account login shell (sh, bash, dash, zsh,
+ksh, fish, csh/tcsh, BusyBox), and the copy that `ssh -v` echoes cannot be
+mistaken for remote output. Windows hosts answer it with a localized
+"sh not found" from cmd or PowerShell, which selects the PowerShell bootstrap.
+Terminal styling is removed from SSH output before classification.
 Custom config/identity paths must come from the main-process native file picker
 or an already saved host. Renderer-provided arbitrary file paths are rejected.
 Selected paths are treated literally, including spaces, quotes, percent signs,

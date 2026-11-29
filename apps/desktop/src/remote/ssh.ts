@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { access, chmod, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, win32 } from 'node:path';
 import type { RemoteHost } from '@elevenex/shared';
 import { createAskpass, type Ask } from './askpass';
 import { signalBackendTree } from '../backend/process-tree';
@@ -15,6 +15,28 @@ function includePath(value: string): string {
   // the exact file the user chose, including literal ${...}, %, [ and * names.
   const pattern = path.replace(/[\\*?[\]$]/g, char => char === '$' ? '[$]' : `\\${char}`);
   return `"${pattern.replaceAll('\\', '\\\\').replaceAll('%', '%%').replaceAll('"', '\\"')}"`;
+}
+
+/**
+ * The OpenSSH client to run. POSIX uses the normal PATH lookup. On Windows,
+ * process creation would also search the working directory, and Git for
+ * Windows or Cygwin often put an MSYS `ssh.exe` first on PATH. That build
+ * cannot reach the Windows agent pipe used by 1Password, Bitwarden and the
+ * OpenSSH agent service, and does not run the native askpass, so prefer the
+ * first native Win32 client on PATH, then the one Windows ships.
+ */
+export async function sshExecutable(environment: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform,
+  exists: (path: string) => Promise<boolean> = path => access(path).then(() => true, () => false)): Promise<string> {
+  if (platform !== 'win32') return 'ssh';
+  const value = (key: string) => Object.entries(environment).find(([name]) => name.toLowerCase() === key)?.[1];
+  for (const directory of (value('path') ?? '').split(';').map(entry => entry.trim().replace(/^"(.*)"$/, '$1')).filter(entry => win32.isAbsolute(entry))) {
+    const candidate = win32.join(directory, 'ssh.exe');
+    if (!await exists(candidate)) continue;
+    const emulated = await Promise.all(['msys-2.0.dll', 'cygwin1.dll'].map(runtime => exists(win32.join(directory, runtime))));
+    if (!emulated.some(Boolean)) return candidate;
+  }
+  const bundled = win32.join(value('systemroot') ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe');
+  return await exists(bundled) ? bundled : 'ssh';
 }
 
 /** OpenSSH owns configuration; these arguments only reserve the app's stdio session. */
@@ -63,10 +85,10 @@ export async function spawnSsh(host: RemoteHost, command: string, ask: Ask, inte
     const env: NodeJS.ProcessEnv = { ...environment, ...broker.env, SSH_ASKPASS: wrapper, SSH_ASKPASS_REQUIRE: 'force' };
     if (host.identityFile) env['ELEVENEX_SSH_IDENTITY'] = host.identityFile;
     delete env['NODE_OPTIONS']; delete env['NODE_PATH']; delete env['ELECTRON_RUN_AS_NODE']; delete env['SSH_ASKPASS_PROMPT'];
-    const child = spawn('ssh', args, { cwd: homedir(), env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(await sshExecutable(env), args, { cwd: homedir(), env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let diagnostics = '';
     const record = (text: string) => { if (text) diagnostics = (diagnostics + text).slice(-16384); };
-    const stderr = new SshStderr(authentication);
+    const stderr = new SshStderr(authentication, command);
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (text: string) => record(stderr.write(text)));
     child.stderr.once('end', () => record(stderr.end()));
