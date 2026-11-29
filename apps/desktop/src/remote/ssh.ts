@@ -5,7 +5,7 @@ import { join, resolve, win32 } from 'node:path';
 import type { RemoteHost } from '@elevenex/shared';
 import { createAskpass, type Ask } from './askpass';
 import { signalBackendTree } from '../backend/process-tree';
-import { windowsAskpass } from './windows-askpass';
+import { restrictToCurrentUser } from './windows-private-directory';
 import { SshStderr, type SshAuthentication } from './ssh-authentication';
 
 export const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
@@ -49,6 +49,8 @@ export async function spawnSsh(host: RemoteHost, command: string, ask: Ask, inte
   let broker: Awaited<ReturnType<typeof createAskpass>> | undefined;
   try {
     await chmod(directory, 0o700);
+    // OpenSSH checks the ACL of the config written here; Windows ignores chmod.
+    if (process.platform === 'win32' && host.configFile) await restrictToCurrentUser(directory, signal);
     broker = await createAskpass(ask, interactive, signal);
     // Do not build a parallel SSH policy or parse/rewrite the user's settings.
     // With no -F, OpenSSH reads its native user and system configuration.
@@ -72,7 +74,11 @@ export async function spawnSsh(host: RemoteHost, command: string, ask: Ask, inte
       }
       args.push('-F', config);
     }
-    const wrapper = process.platform === 'win32' && interactive ? await windowsAskpass(directory, signal) : join(directory, 'askpass');
+    // Windows: Win32-OpenSSH runs a value that starts with a quote as a command
+    // line. Run the helper with this app's own executable, which Smart App
+    // Control and App Control already allow; a helper built at runtime is unsigned
+    // and blocked there, so password, passphrase and PIN prompts could never appear.
+    const wrapper = process.platform === 'win32' ? `"${process.execPath}" "${helper}"` : join(directory, 'askpass');
     if (process.platform !== 'win32') await writeFile(wrapper, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec ${shellQuote(process.execPath)} ${shellQuote(helper)} "$@"\n`, { mode: 0o700 });
     signal.throwIfAborted();
     if (host.user) args.push('-l', host.user);
@@ -85,7 +91,13 @@ export async function spawnSsh(host: RemoteHost, command: string, ask: Ask, inte
     const env: NodeJS.ProcessEnv = { ...environment, ...broker.env, SSH_ASKPASS: wrapper, SSH_ASKPASS_REQUIRE: 'force' };
     if (host.identityFile) env['ELEVENEX_SSH_IDENTITY'] = host.identityFile;
     delete env['NODE_OPTIONS']; delete env['NODE_PATH']; delete env['ELECTRON_RUN_AS_NODE']; delete env['SSH_ASKPASS_PROMPT'];
-    const child = spawn(await sshExecutable(env), args, { cwd: homedir(), env, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    // The Windows helper has no wrapper script to set this, so ssh and its config commands inherit it.
+    if (process.platform === 'win32') env['ELECTRON_RUN_AS_NODE'] = '1';
+    // Win32-OpenSSH performs overlapped I/O on its standard handles. On an
+    // ordinary pipe it stalls after its first stderr write, which with -v is the
+    // version banner, so a Windows client would never sign in.
+    const pipe = process.platform === 'win32' ? 'overlapped' : 'pipe';
+    const child = spawn(await sshExecutable(env), args, { cwd: homedir(), env, detached: process.platform !== 'win32', windowsHide: true, stdio: [pipe, pipe, pipe] });
     let diagnostics = '';
     const record = (text: string) => { if (text) diagnostics = (diagnostics + text).slice(-16384); };
     const stderr = new SshStderr(authentication, command);

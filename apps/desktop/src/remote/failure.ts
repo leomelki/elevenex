@@ -47,6 +47,9 @@ export function sshFailure(stderr: string, stage: RemoteStage): RemoteError {
   if (/Invalid IdentityAgent environment variable|env var .* has no value/i.test(stderr)) {
     return failure(stage, 'configuration', 'An SSH configuration environment variable is invalid or unavailable to the desktop app. Check IdentityAgent and environment references in SSH config.', 'edit');
   }
+  if (/Bad permissions\. Try removing permissions for user/i.test(stderr)) {
+    return failure(stage, 'configuration', 'Windows OpenSSH refused an SSH key or config file because other accounts can access it. Remove the extra accounts from that file’s permissions (shown by icacls), then retry.', 'edit');
+  }
   if (/Bad configuration|Bad owner or permissions|bad permissions|no such identity|Could not resolve hostname|unknown option|Bad .*option|command not found|ENOENT|EACCES|EPERM|ENOSPC|Load key|Is a directory|can't open user config file|invalid format/i.test(stderr)) {
     return failure(stage, 'configuration', 'SSH configuration or a required local executable is unavailable. Check the host, SSH config and identity paths.', 'edit');
   }
