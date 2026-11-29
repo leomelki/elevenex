@@ -121,7 +121,11 @@ export class MachineLauncherService {
     try {
       const current = this.connection.state();
       if (this.selectedId() !== id) await this.connection.select(machineSelection(id));
-      else if (id === 'local' ? ['failed', 'stopped'].includes(current?.localBackend.phase ?? '') : ['paused', 'disconnected'].includes(current?.environment.connection?.phase ?? 'disconnected')) await this.connection.retry();
+      else if (id === 'local' ? ['failed', 'stopped'].includes(current?.localBackend.phase ?? '') : ['paused', 'disconnected'].includes(current?.environment.connection?.phase ?? 'disconnected')) {
+        // The card offers "Allow access": show the macOS setting, and retry in case it is already on.
+        if (id !== 'local' && current?.environment.connection?.failure?.action === 'allow-local-network') void this.connection.openLocalNetworkSettings().catch(() => undefined);
+        await this.connection.retry();
+      }
     } catch {
       if (!this.destroy.destroyed && request === this.request()) { this.pendingId.set(null); this.error.set('This machine could not be opened. Check its connection and try again.'); }
     } finally { if (!this.destroy.destroyed && request === this.request()) this.selecting.set(false); }

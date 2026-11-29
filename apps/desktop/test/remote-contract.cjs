@@ -23,5 +23,6 @@ const calls = [
   ['retryRemoteForward', 'remote:retry-forward', ['forward-id']],
   ['removeRemoteForward', 'remote:remove-forward', ['forward-id']],
   ['remoteDiagnostics', 'remote:diagnostics', []],
+  ['openLocalNetworkSettings', 'remote:open-local-network-settings', []],
 ];
 module.exports = { calls, methods: [...calls.map(([name]) => name), 'onEnvironmentChanged'] };

@@ -25,6 +25,18 @@ environment, captured once at launch (bounded, refreshed in the background), so
 those commands find the same PATH and agent variables as in a terminal even when
 the app was opened from Finder, the Dock or a launcher. If the capture fails or
 times out, the inherited environment plus common install directories is used.
+
+On macOS 15 and later, Local Network privacy applies to the app and every
+process it starts, including `ssh` and ProxyCommand tools. A terminal has its own
+permission, so a host that works there can still be unreachable from the app.
+While access is off, a connection to a LAN address fails at once with "No route
+to host": no packet reaches the server, so no SSH agent, key or password prompt
+appears. `remote/local-network.ts` recognizes that error for a private,
+link-local or on-link address (resolving a configured HostName once, bounded)
+and pauses with the `allow-local-network` action instead of retrying as an
+outage. The coordinator then probes that address from main, which shares the
+app's permission, and reconnects as soon as access is allowed. The packaged app
+declares `NSLocalNetworkUsageDescription` so macOS explains its request.
 Custom config/identity paths must come from the main-process native file picker
 or an already saved host. Renderer-provided arbitrary file paths are rejected.
 Selected paths are treated literally, including spaces, quotes, percent signs,

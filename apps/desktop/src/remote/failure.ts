@@ -1,7 +1,15 @@
 import type { RemoteFailure, RemoteStage } from '@elevenex/shared';
+import type { LocalNetworkTarget } from './local-network';
 
 export class RemoteError extends Error {
   constructor(readonly failure: RemoteFailure) { super(failure.message); }
+}
+/** Main-only: the address macOS blocks; the coordinator probes it to resume. Never sent over IPC. */
+export class LocalNetworkBlocked extends RemoteError {
+  constructor(readonly target: LocalNetworkTarget, stage: RemoteStage) {
+    super({ stage, code: 'configuration', action: 'allow-local-network', transient: false,
+      message: 'macOS is blocking local network access for Elevenex Desktop. SSH can’t reach this server, so no sign-in was requested. Turn on Elevenex Desktop in System Settings › Privacy & Security › Local Network; the connection resumes on its own.' });
+  }
 }
 export function failure(stage: RemoteStage, code: RemoteFailure['code'], message: string, action: RemoteFailure['action'], transient = false): RemoteError {
   return new RemoteError({ stage, code, message, action, transient });
@@ -33,6 +41,9 @@ export function sshFailure(stderr: string, stage: RemoteStage): RemoteError {
   if (/Bad configuration|Bad owner or permissions|bad permissions|no such identity|Could not resolve hostname|unknown option|Bad .*option|command not found|ENOENT|EACCES|EPERM|ENOSPC|Load key|Is a directory|can't open user config file|invalid format/i.test(stderr)) {
     return failure(stage, 'configuration', 'SSH configuration or a required local executable is unavailable. Check the host, SSH config and identity paths.', 'edit');
   }
+  // Reported before any sign-in, so no agent, key or password prompt was involved.
+  if (/Connection refused/i.test(stderr)) return failure(stage, 'unavailable', 'The server refused the SSH connection. Check that its SSH service is running and the port is correct; recovery will retry automatically.', 'retry', true);
+  if (/No route to host|Network is unreachable|Host is down|Connection timed out|Operation timed out/i.test(stderr)) return failure(stage, 'unavailable', 'This computer can’t reach the server. Check that it is on, connected to the same network or VPN, and that the address is correct; recovery will retry automatically.', 'retry', true);
   return failure(stage, 'unavailable', 'The SSH connection was lost or could not be established. Check network access and the remote SSH service.', 'retry', true);
 }
 export function asFailure(error: unknown, stage: RemoteStage): RemoteFailure {

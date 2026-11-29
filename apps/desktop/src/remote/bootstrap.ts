@@ -4,7 +4,8 @@ import type { RemoteConnectionStatus, RemoteHost, RemoteStage } from '@elevenex/
 import type { BackendRelease } from '../backend/release';
 import { backendRelease } from '../backend/release';
 import type { DownloadProgress } from '../backend/download';
-import { RemoteError, failure, sshFailure } from './failure';
+import { LocalNetworkBlocked, RemoteError, failure, sshFailure } from './failure';
+import { localNetworkBlocked, type LocalNetworkTarget } from './local-network';
 import { spawnSsh } from './ssh';
 import type { SshAuthentication } from './ssh-authentication';
 import { bootstrapWindowsScript } from './runtime-install-windows';
@@ -55,6 +56,8 @@ export interface ConnectOptions {
   readonly environment?: (signal: AbortSignal) => Promise<NodeJS.ProcessEnv>;
   /** Process boundary injection for native failure-path tests; never exposed over IPC. */
   readonly spawn?: typeof spawnSsh;
+  /** Classifies a macOS Local Network privacy block from SSH output; injectable for tests. */
+  readonly localNetworkBlocked?: (stderr: string) => Promise<LocalNetworkTarget | undefined>;
 }
 
 class RemoteShellUnavailable extends Error {}
@@ -103,7 +106,7 @@ async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'win
   let stage: RemoteStage = 'authentication';
   ssh.child.stdin.on('error', () => undefined);
   ssh.child.stdin.write(payload);
-  const transportEnded = ssh.exited.then(() => {
+  const transportEnded = ssh.exited.then(async () => {
     const stderr = ssh.diagnostics();
     if (stage === 'authentication' && missingShell(remoteShell, ssh.child.exitCode, stderr)) throw new RemoteShellUnavailable();
     if (/EX11_SIGNIN/.test(stderr)) throw failure('runtime', 'compatibility', 'Nobody is signed in to Windows on this server. Sign in there to use apps, or start without apps.', 'choose-session');
@@ -119,6 +122,9 @@ async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'win
       : 'Remote prerequisites or runtime compatibility need attention. Verify Git, tar, head, sha256sum/shasum, and a supported Linux glibc or macOS host.', 'install-prerequisites');
     if (/EX11_CONFIGURATION/.test(stderr)) throw failure(stage, 'configuration', 'Remote setup could not safely continue. Check disk space, permissions, runtime cache integrity, and the daemon control-port conflict described in the remote development guide.', 'edit');
     if (/EX11_RUNTIME/.test(stderr)) throw failure('runtime', 'compatibility', 'The remote backend did not become ready. Check OS/libc compatibility and the backend prerequisites.', 'install-prerequisites');
+    // Before the remote shell answered, a macOS privacy block looks like an ordinary outage.
+    const blocked = stage === 'authentication' ? await (options.localNetworkBlocked ?? localNetworkBlocked)(stderr) : undefined;
+    if (blocked) throw new LocalNetworkBlocked(blocked, stage);
     throw sshFailure(stderr, stage);
   });
   // The rejection also participates in every setup wait below.

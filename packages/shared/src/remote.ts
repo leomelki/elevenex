@@ -37,8 +37,12 @@ export interface RemoteFailure {
   readonly stage: RemoteStage;
   readonly code: 'authentication' | 'host-trust' | 'configuration' | 'compatibility' | 'timeout' | 'unavailable';
   readonly message: string;
-  /** choose-session: nobody is signed in to a Windows host; retry after signing in, or start without apps. */
-  readonly action: 'retry' | 'authenticate' | 'verify-host' | 'edit' | 'install-prerequisites' | 'choose-session';
+  /**
+   * choose-session: nobody is signed in to a Windows host; retry after signing in, or start without apps.
+   * allow-local-network: macOS Local Network privacy blocks this app from the server's address;
+   * the connection resumes by itself once the person allows it in System Settings.
+   */
+  readonly action: 'retry' | 'authenticate' | 'verify-host' | 'edit' | 'install-prerequisites' | 'choose-session' | 'allow-local-network';
   readonly transient: boolean;
 }
 export interface RemoteChallenge {

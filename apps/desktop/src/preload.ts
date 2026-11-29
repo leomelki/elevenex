@@ -176,6 +176,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   retryRemoteForward: id => invoke('remote:retry-forward', id),
   removeRemoteForward: id => invoke('remote:remove-forward', id),
   remoteDiagnostics: () => invoke('remote:diagnostics'),
+  openLocalNetworkSettings: () => invoke('remote:open-local-network-settings'),
   onEnvironmentChanged: listener => subscribe('environment:changed', listener),
 });
 

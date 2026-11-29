@@ -117,14 +117,15 @@ test('remote IPC derives window ownership from the trusted sender, validates ari
       handle: (channel, handler) => handlers.set(channel, handler), removeHandler: channel => removed.push(channel),
     } }),
   });
-  const remoteExports = {};
+  const remoteExports = {}; const opened = [];
   vm.runInNewContext(await readFile(require.resolve('../dist/remote/ipc'), 'utf8'), {
-    exports: remoteExports, require: name => {
+    exports: remoteExports, process: { platform: 'darwin' }, require: name => {
       if (name === '../ipc') return ipcExports;
       if (name === './validation') return require('../dist/remote/validation');
       if (name === 'electron') return {
         BrowserWindow: { getAllWindows: () => [{ webContents: { id: 42 }, isDestroyed: () => false }] },
         dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: ['/chosen/identity'] }) },
+        shell: { openExternal: async url => { opened.push(url); } },
       };
       return require(name);
     },
@@ -141,6 +142,7 @@ test('remote IPC derives window ownership from the trusted sender, validates ari
   assert.ok(calls.some(call => call[0] === 'disconnect' && call[1] === 42));
   assert.ok(calls.some(call => call[0] === 'answer' && call[1] === 42));
   assert.ok(calls.some(call => call[0] === 'grantFile' && call[1] === 'identity' && call[2] === '/chosen/identity'));
+  assert.deepEqual(opened, ['x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork'], 'only the fixed privacy pane opens');
   stop(); assert.deepEqual(removed.sort(), [...handlers.keys()].sort());
 });
 
