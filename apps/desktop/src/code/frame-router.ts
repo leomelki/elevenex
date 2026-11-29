@@ -3,6 +3,7 @@ import { isAppUrl } from '../security';
 import type { CodeProtocol } from './protocol';
 import { isCodeWebviewOrigin, isMarkdownPreviewResource, codeWebviewAsset, HTML_PREVIEW_EXTENSION } from './webview';
 import { isHtmlPreviewOrigin } from './html-preview';
+import { previewZoomShortcut } from './html-preview-zoom';
 
 /** One handler per shell session. Origins, not Electron partitions, isolate tasks.
  * Every request also checks its owning window and initiator; knowing another
@@ -66,8 +67,28 @@ export class CodeFrameRouter {
         ? !isAppUrl(contents.getURL(), this.devUrl) || event.url !== `https://${host.authority}/`
         : !host.allows(frame.parent?.url ?? ''))) event.preventDefault();
     };
+    let ignoringZoomAccelerator = false;
+    const ignoreZoomAccelerator = (ignore: boolean) => {
+      if (ignore === ignoringZoomAccelerator) return;
+      ignoringZoomAccelerator = ignore;
+      if (!contents.isDestroyed()) contents.setIgnoreMenuShortcuts(ignore);
+    };
+    const routeZoomKey = (_event: Electron.Event, input: Electron.Input) => {
+      const shortcut = input.type === 'keyDown' && !input.isComposing && previewZoomShortcut(input.key, input.control || input.meta, input.alt);
+      // Let the focused HTML preview receive these keys without also invoking
+      // Electron's application-wide zoom accelerators.
+      ignoreZoomAccelerator(!!shortcut && this.hasHtmlPreviewFocus(contents));
+    };
+    const restoreAccelerators = () => ignoreZoomAccelerator(false);
     contents.on('will-frame-navigate', navigate);
-    return () => contents.removeListener('will-frame-navigate', navigate);
+    contents.on('before-input-event', routeZoomKey);
+    contents.on('blur', restoreAccelerators);
+    return () => {
+      contents.removeListener('will-frame-navigate', navigate);
+      contents.removeListener('before-input-event', routeZoomKey);
+      contents.removeListener('blur', restoreAccelerators);
+      restoreAccelerators();
+    };
   }
   allowsRequest(details: OnBeforeRequestListenerDetails): boolean {
     const url = new URL(details.url);
@@ -121,6 +142,14 @@ export class CodeFrameRouter {
     const outer = URL.parse(frame?.parent?.url ?? '');
     return !!url && !!outer && this.isPreviewParent(outer.href, url, authority) &&
       codeWebviewAsset(url, authority) === 'fake.html' && outer.searchParams.get('extensionId') === HTML_PREVIEW_EXTENSION;
+  }
+  private hasHtmlPreviewFocus(contents: WebContents): boolean {
+    const frame = contents.focusedFrame;
+    const url = URL.parse(frame?.url ?? '');
+    if (!url || !frame) return false;
+    const wrapper = isHtmlPreviewOrigin(url) ? frame.parent : frame;
+    const host = this.find(wrapper?.url ?? '');
+    return !!host && host.windowId === contents.id && host.active && this.isHtmlPreviewParent(wrapper, host.authority);
   }
   private findHtmlPreview(url: URL): CodeProtocol | undefined {
     for (const host of this.hosts) if (host.htmlPreview.owns(url)) return host;

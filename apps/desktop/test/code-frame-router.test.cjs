@@ -71,6 +71,40 @@ test('frame navigation, permissions and handler cleanup stay confined to owned e
   stop(); assert.equal(contents.listenerCount('will-frame-navigate'),0); router.dispose();
 });
 
+test('HTML preview zoom keys bypass native menu zoom only in the focused owned preview', () => {
+  const { router, a, contents, first } = setup();
+  const calls = [];
+  contents.isDestroyed = () => false;
+  contents.setIgnoreMenuShortcuts = ignore => calls.push(ignore);
+  const stop = router.attach(contents);
+  const base = codeWebviewEndpoint(first.authority).replace('{{uuid}}', 'a'.repeat(52));
+  const index = new URL('index.html', base);
+  index.searchParams.set('extensionId', 'elevenex.task-workspace');
+  index.searchParams.set('parentOrigin', a);
+  const wrapper = { url: base + 'fake.html', parent: { url: index.href } };
+  const key = (fields = {}) => contents.emit('before-input-event', {}, { type: 'keyDown', key: '=', control: true, ...fields });
+  try {
+    contents.focusedFrame = { url: a + '/' };
+    key();
+    assert.deepEqual(calls, []);
+    contents.focusedFrame = wrapper;
+    key();
+    key({ type: 'keyUp' });
+    contents.focusedFrame = { url: `https://elevenex-preview-${'a'.repeat(32)}.invalid/doc.html`, parent: wrapper };
+    key({ key: '0' });
+    key({ key: '0', alt: true });
+    assert.deepEqual(calls, [true, false, true, false]);
+    first.active = false;
+    key();
+    first.active = true;
+    key({ key: '-', control: false, meta: true });
+    contents.emit('blur');
+    key();
+  } finally { stop(); router.dispose(); }
+  assert.deepEqual(calls, [true, false, true, false, true, false, true, false]);
+  assert.equal(contents.listenerCount('before-input-event'), 0);
+});
+
 test('Markdown navigation and worker requests stay on the owning task’s preview origin', () => {
   const {router,a,b,contents,filter}=setup();
   const stop = router.attach(contents);

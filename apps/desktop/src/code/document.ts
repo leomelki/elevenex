@@ -5,9 +5,14 @@ import type { WorkspaceDescriptor } from './validation';
 // v2 escapes immutable extension responses emitted by the original iframe host.
 // These app-owned assets are now no-store; pinned upstream assets stay cached.
 export const CODE_EXTENSION_PATH = '/extension-v2';
-const htmlResource = 'resourceScheme == elevenex-task && resourceExtname =~ /\\.html?$/i';
+const htmlResource = '(resourceScheme == elevenex-task || resourceScheme == elevenex-link) && resourceExtname =~ /\\.html?$/i';
 const htmlPreviewActive = `activeWebviewPanelId == ${HTML_PREVIEW_VIEW}`;
 const htmlPreviewIcon = 'elevenex-html-preview';
+const previewZoomCommands = [
+  { command: 'elevenex.code.preview-zoom-in', title: 'Zoom In', category: 'HTML Preview' },
+  { command: 'elevenex.code.preview-zoom-out', title: 'Zoom Out', category: 'HTML Preview' },
+  { command: 'elevenex.code.preview-zoom-reset', title: 'Reset Zoom', category: 'HTML Preview' },
+];
 // Markdown's preview shortcuts, for an HTML source in the editor or Explorer.
 const htmlPreviewKeys = `${htmlResource} && (editorTextFocus || filesExplorerFocus && !inputFocus)`;
 export const EXTENSION = {
@@ -38,6 +43,7 @@ export const EXTENSION = {
         { command: 'elevenex.code.preview-html-side', when: htmlResource },
         { command: 'elevenex.code.preview-html-source', when: htmlPreviewActive },
         { command: 'elevenex.code.refresh-html-preview', when: htmlPreviewActive },
+        ...previewZoomCommands.map(({ command }) => ({ command, when: htmlPreviewActive })),
       ],
       'editor/title/context': [{ command: 'elevenex.code.download', when: 'resourceScheme == elevenex-task', group: '2_files@10' }],
       'view/title': [{ command: 'elevenex.code.find-file', when: 'view == workbench.explorer.fileView && elevenex.compact', group: 'navigation@0' }, { command: 'elevenex.code.upload', when: 'view == workbench.explorer.fileView', group: 'navigation@10' }, { command: 'elevenex.code.upload-folder', when: 'view == workbench.explorer.fileView', group: '1_transfer@2' }, { command: 'elevenex.code.download', when: 'view == workbench.explorer.fileView', group: '1_transfer@3' }] },
@@ -46,6 +52,7 @@ export const EXTENSION = {
       { command: 'elevenex.code.preview-html-side', title: 'Open Preview to the Side', category: 'HTML', icon: `$(${htmlPreviewIcon})` },
       { command: 'elevenex.code.preview-html-source', title: 'Show Source', category: 'HTML', icon: '$(go-to-file)' },
       { command: 'elevenex.code.refresh-html-preview', title: 'Refresh Preview', category: 'HTML', icon: '$(refresh)' },
+      ...previewZoomCommands,
       { command: 'elevenex.code.upload', enablement: '!elevenex.transferRunning', title: 'Upload Files…', category: 'Task', icon: '$(cloud-upload)' },
       { command: 'elevenex.code.upload-folder', enablement: '!elevenex.transferRunning', title: 'Upload Folder…', category: 'Task', icon: '$(new-folder)' },
       { command: 'elevenex.code.download', enablement: '!elevenex.transferRunning', title: 'Download…', category: 'Task', icon: '$(cloud-download)' },
