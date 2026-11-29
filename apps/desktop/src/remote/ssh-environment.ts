@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { homedir, userInfo } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 /**
  * OpenSSH runs ProxyCommand, Match exec, KnownHostsCommand and similar config
@@ -91,19 +91,44 @@ export function mergeSshEnvironment(inherited: NodeJS.ProcessEnv, shell: NodeJS.
   return merged;
 }
 
-/** Runs the user's interactive login shell once and reads its exported environment. */
-export function captureLoginShell(inherited: NodeJS.ProcessEnv, timeoutMs: number, signal: AbortSignal): Promise<NodeJS.ProcessEnv | undefined> {
+/**
+ * Runs the user's interactive login shell once and reads its exported
+ * environment. A shell that cannot run the capture (an unusual shell, a broken
+ * rc file) falls back to the account's shell, then the platform default, so SSH
+ * still gets the terminal's PATH and agent variables. All attempts share one deadline.
+ */
+export async function captureLoginShell(inherited: NodeJS.ProcessEnv, timeoutMs: number, signal: AbortSignal,
+  platform: NodeJS.Platform = process.platform, account: () => string | undefined = accountShell): Promise<NodeJS.ProcessEnv | undefined> {
   const env: NodeJS.ProcessEnv = { ...inherited };
   delete env['ELECTRON_RUN_AS_NODE']; delete env['NODE_OPTIONS']; delete env['NODE_PATH'];
-  const shell = env['SHELL']?.trim() || accountShell();
+  const deadline = Date.now() + timeoutMs;
+  const candidates = [env['SHELL']?.trim(), account(), platform === 'darwin' ? '/bin/zsh' : '/bin/bash', '/bin/sh']
+    .filter((shell, index, all): shell is string => !!shell && shell.startsWith('/') && all.indexOf(shell) === index);
+  for (const shell of candidates) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0 || signal.aborted) return undefined;
+    const captured = await captureShell(shell, env, remaining, signal);
+    if (captured) return captured;
+  }
+  return undefined;
+}
+
+/** Arguments that load the shell's interactive login setup and print the environment. */
+export function captureArguments(shell: string): string[] {
+  const command = `printf '%s' '${START}'; /usr/bin/env -0 && printf '%s' '${END}'`;
+  // csh and tcsh accept -l only as the sole option, and read .cshrc/.tcshrc for every shell anyway.
+  if (/^t?csh$/.test(basename(shell))) return ['-c', command];
+  // -i reads .zshrc/.bashrc, where many users extend PATH.
+  return ['-i', '-l', '-c', command];
+}
+
+function captureShell(shell: string, env: NodeJS.ProcessEnv, timeoutMs: number, signal: AbortSignal): Promise<NodeJS.ProcessEnv | undefined> {
   return new Promise(resolve => {
     const chunks: Buffer[] = [];
     let bytes = 0;
     let settled = false;
-    // -i reads .zshrc/.bashrc, where many users extend PATH; stdin stays closed
-    // so a prompt in an rc file cannot wait for input.
-    const child = spawn(shell, ['-i', '-l', '-c', `printf '%s' '${START}'; /usr/bin/env -0 && printf '%s' '${END}'`],
-      { cwd: homedir(), env, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    // stdin stays closed so a prompt in an rc file cannot wait for input.
+    const child = spawn(shell, captureArguments(shell), { cwd: homedir(), env, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
     const finish = (result: NodeJS.ProcessEnv | undefined) => {
       if (settled) return;
       settled = true;
@@ -123,7 +148,8 @@ export function captureLoginShell(inherited: NodeJS.ProcessEnv, timeoutMs: numbe
       bytes += chunk.length;
       if (bytes > OUTPUT_LIMIT) aborted(); else chunks.push(chunk);
     });
-    child.once('close', code => finish(code === 0 ? parseEnvironment(Buffer.concat(chunks).toString('utf8')) : undefined));
+    // Some shells exit non-zero from a failing logout hook after a complete dump; the markers decide.
+    child.once('close', () => finish(parseEnvironment(Buffer.concat(chunks).toString('utf8'))));
   });
 }
 
@@ -142,10 +168,9 @@ export function parseEnvironment(output: string): NodeJS.ProcessEnv | undefined 
   return Object.keys(parsed).length ? parsed : undefined;
 }
 
-function accountShell(): string {
-  // Only reached when SHELL is unset; a single local account lookup at first connection.
-  try { const shell = userInfo().shell; if (shell) return shell; } catch { /* no passwd entry */ }
-  return process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh';
+function accountShell(): string | undefined {
+  // One local account lookup per capture; SHELL can be stale or unset in a GUI session.
+  try { return userInfo().shell ?? undefined; } catch { return undefined; }
 }
 
 function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {

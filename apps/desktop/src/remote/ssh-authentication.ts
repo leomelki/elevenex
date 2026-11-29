@@ -29,6 +29,8 @@ const verbose = /^(?:debug[123]: |OpenSSH_\S+[, ]|Authenticated to |Transferred:
 const ESC = String.fromCharCode(27); const BEL = String.fromCharCode(7);
 // CSI (colors, cursor), OSC (titles, links) ended by BEL or ST, and two-byte escapes.
 const ESCAPE_SEQUENCE = new RegExp(`${ESC}(?:\\[[0-9;?]*[ -/]*[@-~]|\\][^${BEL}${ESC}]*(?:${BEL}|${ESC}\\\\)|[@-Z\\\\-_])`, 'g');
+/** Diagnostic line recording that OpenSSH could not use the configured agent. */
+export const AGENT_UNREACHABLE = 'SSH agent unreachable:';
 // A line this long is not client progress; pass it through instead of buffering it.
 const MAXIMUM_PARTIAL_LINE = 4096;
 
@@ -60,6 +62,11 @@ export class SshStderr {
     if (line.startsWith('debug1: Sending command: ')) this.echo = this.command.split('\n').slice(1);
     else if (this.echo.length && this.echo[0]!.startsWith(line)) { this.echo.shift(); return ''; }
     else this.echo = [];
+    // Only -v reveals that a configured agent (1Password, ssh-agent) is missing or broken;
+    // without it the failure reads as a bad key file. Keep that fact for classification.
+    // "agent not present" just means no agent is configured, which is not a problem.
+    const agent = /^debug1: get_agent_identities: (?:ssh_get_authentication_socket|ssh_fetch_identitylist): (.+)$/.exec(line);
+    if (agent?.[1] && !/agent not present/i.test(agent[1])) return `${AGENT_UNREACHABLE} ${agent[1]}\n`;
     const next = progress(line);
     if (next && next !== this.current) { this.current = next; this.changed(next); }
     return verbose.test(line) ? '' : `${raw}\n`;
