@@ -20,12 +20,16 @@ export default async function* (capture) {
     await capture.waitFor(() => document.getAnimations().every(animation => !Number.isFinite(animation.effect?.getComputedTiming().endTime) || animation.playState !== 'running'));
   };
   const scroll = async selector => {
-    await capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center' }), selector);
+    await capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center', behavior: 'instant' }), selector);
     if (await capture.evaluate(() => !!document.querySelector('ex-chat-scroll .reminder .hide')))
       await capture.click('ex-chat-scroll .reminder .hide');
     await finish();
   };
-  const tool = index => `ex-work-timeline > ol > li:nth-child(${index + 1}) ex-tool-step`;
+  const tool = index => `[data-work-step="codex-file-${index}"] ex-tool-step`;
+  const keyboardToggle = async selector => {
+    await capture.evaluate(selector => document.querySelector(selector).focus({ preventScroll: true }), selector);
+    await capture.press('Enter');
+  };
   const inspect = (selector, scope) => capture.evaluate((selector, scope) => {
     const region = document.querySelector(selector + ' ' + scope);
     return {
@@ -98,6 +102,12 @@ export default async function* (capture) {
       await capture.click('ex-turn .work');
     await finish();
     assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-work-timeline ex-tool-step').length), cases.length);
+    const closedGroup = '[data-work-section="codex-file-0"] .group-fold:not([inert]) .group[aria-expanded="false"]';
+    if (await capture.evaluate(selector => !!document.querySelector(selector), closedGroup)) {
+      await scroll(closedGroup);
+      await keyboardToggle(closedGroup);
+      await finish();
+    }
 
     for (const layout of ['desktop', 'narrow']) {
       await capture.viewport(layout === 'desktop' ? 1440 : 1000, layout === 'desktop' ? 960 : 760);
@@ -106,14 +116,10 @@ export default async function* (capture) {
       for (let index = 0; index < cases.length; index++) {
         const selector = tool(index);
         await scroll(selector + ' .head');
-        if (index === 0) {
-          await capture.evaluate(selector => document.querySelector(selector + ' .head').focus(), selector);
-          await capture.press('Enter');
-        } else await capture.click(selector + ' .head');
+        await keyboardToggle(selector + ' .head');
         await finish();
         assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .head').getAttribute('aria-expanded'), selector), 'true');
-        assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .more-details').open, selector), false);
-        assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .tool-details'), selector), null, 'Details mount lazily');
+        assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' summary'), selector), null);
         const primary = await inspect(selector, '.tool-preview');
         verify(primary, index);
         assert.equal(await capture.evaluate(selector => {
@@ -123,25 +129,8 @@ export default async function* (capture) {
         await scroll(selector);
         yield { name: `${theme}-${layout}-${cases[index]}-preview`, selector, inspect: [selector, selector + ' .tool-preview'], metadata: { primary } };
 
-        await scroll(selector + ' .more-details > summary');
-        await capture.evaluate(selector => document.querySelector(selector + ' .more-details > summary').focus(), selector);
-        await capture.press('Enter');
-        await finish();
-        assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector + ' .more-details > summary'), selector), true);
-        assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .more-details').open, selector), true);
-        const details = await inspect(selector, '.tool-details');
-        verify(details, index);
-        if (layout === 'desktop' || index === 0) {
-          await scroll(selector);
-          yield { name: `${theme}-${layout}-${cases[index]}-details`, selector, inspect: [selector, selector + ' .tool-details'], metadata: { details } };
-        }
-        await scroll(selector + ' .more-details > summary');
-        await capture.evaluate(selector => document.querySelector(selector + ' .more-details > summary').focus(), selector);
-        await capture.press('Enter');
-        await finish();
-        assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .tool-details'), selector), null);
         await scroll(selector + ' .head');
-        await capture.click(selector + ' .head');
+        await keyboardToggle(selector + ' .head');
         await finish();
         assert.equal(await capture.evaluate(selector => !!document.querySelector(selector + ' ex-tool-content').closest('ex-fold[inert]'), selector), true);
       }

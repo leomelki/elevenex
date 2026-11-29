@@ -589,7 +589,7 @@ describe("connected chat reply rendering", () => {
     finish(); await pending;
     expect(fixture.componentInstance.copiedCode()).toBe(change === 'newer-copy' ? 'latest' : null);
   });
-  it.each(['text', 'input'] as const)('opens shortened tool %s in the bounded reader and switches to the paired receipt', async part => {
+  it('opens the matching shortened output in the bounded reader without an input tab', async () => {
     const { root, fixture, bridge } = setup([
       item('u', 'user', 'Check the output'),
       { ...item('call', 'tool_use', ''), toolId: 'tool', toolKind: 'bash', input: '{"command":"pnpm test"}', truncated: true },
@@ -603,12 +603,11 @@ describe("connected chat reply rendering", () => {
     expect(root.querySelector('ex-tool-content')).toBeNull();
     root.querySelector<HTMLButtonElement>('ex-tool-step .head')!.click();
     await settle(fixture);
-    const button = [...root.querySelectorAll<HTMLButtonElement>('.full-content button')].find(button => button.textContent?.includes(part === 'text' ? 'output' : 'input'))!;
-    button.click(); await settle(fixture);
-    expect(bridge.sessionChatContent).toHaveBeenLastCalledWith('scope', expect.objectContaining({ itemId: part === 'text' ? 'result' : 'call', part }));
-    const other = [...document.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Tool content"] button')].find(button => button.textContent?.includes(part === 'text' ? 'Input' : 'Output'))!;
-    other.click(); await settle(fixture);
-    expect(bridge.sessionChatContent).toHaveBeenLastCalledWith('scope', expect.objectContaining({ itemId: part === 'text' ? 'call' : 'result', part: part === 'text' ? 'input' : 'text', offset: 0 }));
+    const buttons = root.querySelectorAll<HTMLButtonElement>('.full-content button');
+    expect([...buttons].map(button => button.textContent?.trim())).toEqual(['View full output']);
+    buttons[0]!.click(); await settle(fixture);
+    expect(bridge.sessionChatContent).toHaveBeenLastCalledWith('scope', expect.objectContaining({ itemId: 'result', part: 'text' }));
+    expect(document.querySelector('[role="radiogroup"][aria-label="Tool content"]')).toBeNull();
   });
   it.each(["idle", "running"] as const)(
     "keeps shortened tool inputs and results inside work during %s replies",
@@ -817,11 +816,13 @@ describe("connected chat reply rendering", () => {
     work.click(); await settle(fixture);
     const tools = root.querySelectorAll('ex-tool-step');
     expect(tools).toHaveLength(2);
+    expect(tools[0]?.querySelector('.verb')?.textContent).toBe('Result');
+    expect(tools[0]?.querySelector('.head')?.textContent).toContain('Issue lookup');
     tools[0]!.querySelector<HTMLButtonElement>('.head')!.click();
     await settle(fixture);
     expect(tools[0]?.querySelector('.tool-preview')?.textContent).toContain('Retry safety');
     expect(tools[0]?.querySelector('.tool-preview')?.textContent).not.toContain('{');
-    expect(tools[1]?.querySelector('.verb')?.textContent).toBe('Attempted to edit');
+    expect(tools[1]?.querySelector('.verb')?.textContent).toBe('Edit file');
     expect(tools[1]?.querySelector('[aria-label="Completion unknown"]')).not.toBeNull();
     expect(tools[1]?.querySelector('ex-status-glyph')).toBeNull();
     expect(root.querySelector('ex-turn .summary-facts')?.textContent).not.toContain('edit');
@@ -884,14 +885,41 @@ describe("connected chat reply rendering", () => {
     expect(tools).toHaveLength(2);
     tools[0]!.querySelector<HTMLButtonElement>('.head')!.click();
     await settle(fixture);
-    expect(tools[0]?.querySelector(".verb")?.textContent).toBe("Read");
-    expect(tools[1]?.querySelector(".verb")?.textContent).toBe("Failed to run");
+    expect(tools[0]?.querySelector(".verb")?.textContent).toBe("Read file");
+    expect(tools[1]?.querySelector(".verb")?.textContent).toBe("Run command");
     expect(tools[0]?.querySelector("section.failed")).toBeNull();
     expect(tools[1]?.querySelector("section.failed")).not.toBeNull();
     tools[1]?.querySelector<HTMLButtonElement>(".head")?.click();
     await settle(fixture);
     expect(tools[1]?.querySelector(".tool-content")?.textContent).toContain("FAIL retry.spec.ts");
     expect(root.textContent).not.toContain("Script completed");
+  });
+
+  it("keeps a focused live disclosure mounted when its failure receipt arrives", async () => {
+    const active = { ...state, phase: "running" as const };
+    const items = [
+      item("u", "user", "Check the code"),
+      { ...item("check", "tool_use", ""), toolId: "check", toolKind: "bash", input: '{"command":"pnpm test"}' },
+    ];
+    const { fixture, root, publish } = setup(items, active);
+    await settle(fixture);
+    const head = root.querySelector<HTMLButtonElement>("ex-tool-step .head")!;
+    expect(head.textContent).toContain("Running");
+    head.focus();
+    head.click();
+    await settle(fixture);
+    publish({
+      taskId: 1, sessionId: 2, cursor: "failed-receipt", reset: true, before: null, events: [], state: active,
+      items: [...items, { ...item("receipt", "tool_result", "Dependency unavailable"), toolId: "check", error: true }],
+    });
+    await fixture.componentInstance.store.refresh();
+    await settle(fixture);
+    expect(root.querySelector("ex-tool-step .head")).toBe(head);
+    expect(document.activeElement).toBe(head);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(head.querySelector(".verb")?.textContent).toBe("Run command");
+    expect(head.querySelector(".state-text")?.textContent).toBe("Failed");
+    expect(root.querySelector("ex-tool-step .tool-preview")?.textContent).toContain("Dependency unavailable");
   });
 
   for (const phase of ["running", "idle"] as const) {

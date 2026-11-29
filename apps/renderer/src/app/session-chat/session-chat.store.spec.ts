@@ -2129,7 +2129,7 @@ describe("provider-neutral transcript presentation", () => {
       item('result', 'tool_result', 'Tests passed', { toolId: 'call', truncated: true }),
     ], state, new Set());
     expect(exchange?.steps).toHaveLength(1);
-    expect(exchange?.steps[0]).toMatchObject({ id: 'call', status: 'done', output: expect.stringContaining('Tests passed'), fullContent: { outputId: 'result' } });
+    expect(exchange?.steps[0]).toMatchObject({ id: 'call', status: 'done', presentation: { shell: { output: 'Tests passed' } }, fullContent: { outputId: 'result' } });
   });
   it("preserves commentary order, tool input/output, explicit failures and final Markdown", () => {
     const exchanges = chatExchanges(
@@ -2154,11 +2154,45 @@ describe("provider-neutral transcript presentation", () => {
     expect(exchanges[0]?.steps.map((step) => step.id)).toEqual(["a", "t"]);
     expect(exchanges[0]?.steps[1]).toMatchObject({
       status: "failed",
-      verb: "Failed to use connection",
-      output: expect.stringContaining("Failed to connect"),
+      verb: "External tool",
+      presentation: { blocks: expect.arrayContaining([expect.objectContaining({ text: "Failed to connect" })]) },
     });
     expect(exchanges[0]?.answer).toBe("Here is the result.");
     expect(exchanges[0]?.answerBeforeStepId).toBeUndefined();
+  });
+  it("projects the same connected operation from live evidence and compact saved history", () => {
+    const prompt = item("u", "user", "Find the tracking issue");
+    const call = item("lookup", "tool_use", "", {
+      toolKind: "mcp", toolName: "MCP",
+      input: '{"tool":"get_issue","server":"issue_tracker","issue_id":"PAY-218"}',
+    });
+    const live = chatExchanges([prompt, call], { ...state, phase: "running" }, new Set())[0]?.steps[0];
+    const saved = chatExchanges([prompt, {
+      ...call, input: "",
+      toolDetails: { revision: "a".repeat(64), summary: "Get issue", meta: "issue_tracker" },
+      receipt: { id: "receipt", error: false },
+    }], state, new Set())[0]?.steps[0];
+    const heading = { id: "lookup", verb: "Get issue", detail: "", meta: "issue_tracker" };
+    expect(live).toMatchObject({ ...heading, status: "running" });
+    expect(saved).toMatchObject({ ...heading, status: "done", deferredTool: { item: { id: "lookup" } } });
+  });
+  it("labels a standalone receipt as a result with or without its invocation", () => {
+    const receipt = item("receipt", "tool_result", "Tests unavailable", {
+      toolId: "outside-window", toolKind: "bash", toolName: "Bash", error: true,
+      execution: { exitCode: 2 },
+    });
+    const legacy = chatExchanges([receipt], state, new Set())[0]?.steps[0];
+    const saved = chatExchanges([{
+      ...receipt, text: "", toolDetails: { revision: "a".repeat(64) },
+      invocation: { id: "call", toolKind: "bash", toolDetails: { revision: "b".repeat(64), summary: "pnpm test" } },
+    }], state, new Set())[0]?.steps[0];
+    expect(legacy).toMatchObject({
+      id: "receipt", verb: "Result", detail: "Run command", meta: "Exit 2", presentation: { shell: { output: "Tests unavailable" } },
+    });
+    expect(saved).toMatchObject({
+      id: "receipt", verb: "Result", detail: "pnpm test",
+      deferredTool: { item: { id: "call" }, result: { id: "receipt" } },
+    });
   });
   it("keeps work on both sides of the latest message, including late paired results", () => {
     const items = [
@@ -2171,7 +2205,7 @@ describe("provider-neutral transcript presentation", () => {
     const exchange = chatExchanges(items, { ...state, phase: "running" }, new Set())[0]!;
     expect(exchange.steps.map(step => step.id)).toEqual(["before", "after"]);
     expect(exchange.answerBeforeStepId).toBe("after");
-    expect(exchange.steps[0]?.output).toContain("Read output");
+    expect(JSON.stringify(exchange.steps[0]?.presentation?.blocks)).toContain("Read output");
     const completed = chatExchanges([...items, item("final", "assistant", "Done")], state, new Set())[0]!;
     expect(completed.steps.map(step => step.id)).toEqual(["before", "a", "after"]);
     expect(completed.answerBeforeStepId).toBeUndefined();
@@ -2184,7 +2218,7 @@ describe("provider-neutral transcript presentation", () => {
       new Set(),
     );
     expect(exchanges[0]?.prompt).toBe("");
-    expect(exchanges[0]?.steps[0]?.output).toBe("Tool output");
+    expect(JSON.stringify(exchanges[0]?.steps[0]?.presentation?.blocks)).toContain("Tool output");
   });
   it("keeps the last reply visible when system records or tool receipts follow it", () => {
     for (const kind of [

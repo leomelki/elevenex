@@ -11,7 +11,15 @@ export default async function* (capture) {
     await capture.waitFor(() => document.getAnimations().every(animation => !Number.isFinite(animation.effect?.getComputedTiming().endTime) || animation.playState !== 'running'));
   };
   const tool = index => `[data-work-step="${index === 23 ? 'example-live' : 'example-' + index}"] ex-tool-step`;
-  const scroll = selector => capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center' }), selector);
+  const closedGroup = '[data-work-section="example-0"] .group-fold:not([inert]) .group[aria-expanded="false"]';
+  const scroll = async selector => {
+    await capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center', behavior: 'instant' }), selector);
+    await capture.settle();
+  };
+  const keyboardToggle = async selector => {
+    await capture.evaluate(selector => document.querySelector(selector).focus({ preventScroll: true }), selector);
+    await capture.press('Enter');
+  };
   const hideReminder = async () => {
     if (await capture.evaluate(() => !!document.querySelector('ex-chat-scroll .reminder .hide')))
       await capture.click('ex-chat-scroll .reminder .hide');
@@ -45,6 +53,7 @@ export default async function* (capture) {
   for (const theme of ['light', 'dark']) {
     await capture.viewport(1440, 960);
     await capture.theme(theme);
+    await capture.reducedMotion(theme === 'dark');
     await mode('tools');
     await hideReminder();
     await capture.waitFor(() => document.querySelector('ex-turn .answer')?.textContent.includes('offline run'));
@@ -53,34 +62,40 @@ export default async function* (capture) {
       await capture.click('ex-turn .work');
     await finish();
     assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-work-timeline ex-tool-step').length), examples.length);
-    if (await capture.evaluate(() => document.querySelector('ex-work-timeline .earlier')?.getAttribute('aria-expanded') !== 'true'))
-      await capture.click('ex-work-timeline .earlier');
+    await capture.waitFor(() => document.querySelector('[data-work-section="example-0"] .group-fold:not([inert])'));
+    if (await capture.evaluate(selector => !!document.querySelector(selector), closedGroup))
+      await capture.click(closedGroup);
     await finish();
+    await scroll(tool(2));
+    await hideReminder();
+    assert.equal(await capture.evaluate(selector => {
+      const command = document.querySelector(selector + ' .target');
+      return command.textContent === 'pnpm test retry --runInBand' &&
+        getComputedStyle(command).fontVariantLigatures === 'none';
+    }, tool(0)), true);
+    yield { name: `${theme}-collapsed-activity`, inspect: [tool(0), tool(1), tool(2), tool(3)] };
 
     for (let index = 0; index < examples.length; index++) {
       const [name, expected, screenshot] = examples[index];
       const selector = tool(index);
       await scroll(selector + ' .head');
       if (await capture.evaluate(selector => document.querySelector(selector + ' .head').getAttribute('aria-expanded') === 'true', selector)) {
-        await capture.click(selector + ' .head');
+        await keyboardToggle(selector + ' .head');
         await finish();
       }
-      if (index === 0) {
-        await capture.evaluate(selector => document.querySelector(selector + ' .head').focus(), selector);
-        await capture.press('Enter');
-      } else {
-        await capture.click(selector + ' .head');
-      }
+      await keyboardToggle(selector + ' .head');
       await finish();
       assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .head').getAttribute('aria-expanded'), selector), 'true');
       const primary = await capture.evaluate(selector => [...document.querySelectorAll(selector + ' .tool-preview .tool-block, ' + selector + ' .tool-preview ex-shell-tool')].map(block => block.textContent).join('\n'), selector);
       assert.ok(primary.trim(), `${name}: missing primary preview`);
-      assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .more-details')?.open, selector), false);
+      assert.ok(primary.includes(expected), `${name}: missing primary evidence ${expected}`);
+      assert.equal(await capture.evaluate(selector => !!document.querySelector(selector + ' summary'), selector), false);
       const size = await capture.evaluate(selector => Math.ceil(document.querySelector(selector + ' .tool-content').getBoundingClientRect().height), selector);
-      assert.ok(size <= (name.includes('command') ? 400 : 220), `${name}: default content is ${size}px high`);
+      assert.ok(size <= (name.includes('command') ? 450 : 380), `${name}: default content is ${size}px high`);
       if (name === 'command') {
         assert.match(primary, /12 tests passed\./);
         assert.match(primary, /pnpm test retry/);
+        assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .exit-code')?.textContent, selector), 'Exit 0');
       }
       if (name === 'edit') {
         assert.match(primary, /const claim = await retries\.claim\(key\);/);
@@ -89,13 +104,14 @@ export default async function* (capture) {
       if (name === 'todos') {
         assert.match(primary, /Verify failure recovery/);
         assert.match(primary, /Document the retention period/);
-        assert.doesNotMatch(primary, /Reproduce the race|Implement atomic claims/);
-        assert.equal(await capture.evaluate(selector => document.querySelectorAll(selector + ' .tool-preview .tool-rows ex-status-glyph').length, selector), 2);
+        assert.match(primary, /Reproduce the race/);
+        assert.equal(await capture.evaluate(selector => document.querySelectorAll(selector + ' .tool-preview .tool-rows ex-status-glyph').length, selector), 4);
       }
       if (name === 'mcp') {
         assert.match(primary, /Prevent duplicate charges/);
         assert.match(primary, /In progress/);
-        assert.doesNotMatch(primary, /PAY-218|Issue id|Connection|Parameters/);
+        assert.match(primary, /PAY-218/);
+        assert.equal(primary.match(/PAY-218/g)?.length, 1);
       }
       if (name === 'failed-command') {
         assert.match(primary, /Dependency cache is missing/);
@@ -105,48 +121,32 @@ export default async function* (capture) {
         await scroll(selector);
         await hideReminder();
         await finish();
-        yield { name: `${theme}-${name}`, selector, inspect: [selector, selector + ' .tool-preview'], metadata: { defaultHeight: size } };
+        yield {
+          name: `${theme}-${name}`,
+          selector: name === 'shortened-output' ? undefined : selector,
+          inspect: [selector, selector + ' .tool-preview'],
+          metadata: { defaultHeight: size },
+        };
       }
 
-      await scroll(selector + ' .more-details > summary');
-      if (index === 0) {
-        await capture.evaluate(selector => document.querySelector(selector + ' .more-details > summary').focus(), selector);
-        await capture.press('Enter');
-      } else {
-        await capture.click(selector + ' .more-details > summary');
-      }
-      await finish();
-      assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .more-details').open, selector), true);
-      const parsed = await capture.evaluate(selector => [...document.querySelectorAll(selector + ' .more-details .tool-block')].map(block => block.textContent).join('\n'), selector);
-      assert.ok(parsed.includes(expected), `${name}: missing full parsed content ${expected}`);
-      assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .raw-details')?.open, selector), false);
-      if (name === 'todos')
-        assert.equal(await capture.evaluate(selector => document.querySelectorAll(selector + ' .more-details .tool-rows ex-status-glyph').length, selector), 4);
       if (name === 'unknown') {
         assert.equal(await capture.evaluate(() => window.__toolExecuted === true), false);
         assert.equal(await capture.evaluate(selector => document.querySelectorAll(selector + ' script').length, selector), 0);
       }
       if (name === 'shortened-output')
-        assert.match(await capture.evaluate(selector => document.querySelector(selector + ' .more-details .notice').textContent, selector), /short|limit|original|full/i);
-      if (index === 0) {
-        await scroll(selector);
-        await hideReminder();
-        await finish();
-        yield { name: `${theme}-full-command-details`, selector, inspect: [selector, selector + ' .more-details'] };
-        await scroll(selector + ' .raw-details summary');
-        await capture.click(selector + ' .raw-details summary');
-        await finish();
-        assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .raw-details').open, selector), true);
-        assert.match(await capture.evaluate(selector => document.querySelector(selector + ' .raw-details pre').textContent, selector), /"exit_code":0/);
-        await capture.press('Enter');
-        assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .raw-details').open, selector), false);
+        assert.match(await capture.evaluate(selector => document.querySelector(selector + ' .notice').textContent, selector), /shortened/i);
+      if (name === 'shortened-output') {
+        const fullOutput = selector + ' .full-content button';
+        const dialog = '[role="dialog"][aria-label="Full transcript content"]';
+        await scroll(fullOutput);
+        await capture.click(fullOutput);
+        await capture.waitFor(dialog => document.querySelector(dialog + ' pre')?.textContent.includes('Request 1:'), dialog);
+        assert.equal(await capture.evaluate(dialog => document.querySelector(dialog + ' [role=radiogroup]'), dialog), null);
+        await capture.press('Escape');
+        await capture.waitFor((dialog, opener) => !document.querySelector(dialog) && document.activeElement.matches(opener), dialog, fullOutput);
       }
-      await scroll(selector + ' .more-details > summary');
-      await capture.click(selector + ' .more-details > summary');
-      await finish();
-      assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .more-details').open, selector), false);
       await scroll(selector + ' .head');
-      await capture.click(selector + ' .head');
+      await keyboardToggle(selector + ' .head');
       await finish();
       assert.equal(await capture.evaluate(selector => !!document.querySelector(selector + ' ex-tool-content')?.closest('ex-fold[inert]'), selector), true);
     }
@@ -155,7 +155,7 @@ export default async function* (capture) {
     await capture.reducedMotion(true);
     const edit = tool(2);
     await scroll(edit + ' .head');
-    await capture.click(edit + ' .head');
+    await keyboardToggle(edit + ' .head');
     await finish();
     await scroll(edit);
     assert.equal(await capture.evaluate(selector => {
@@ -164,32 +164,41 @@ export default async function* (capture) {
     }, edit), true);
     yield { name: `${theme}-narrow-diff-reduced-motion`, inspect: [edit, 'ex-composer'] };
 
+    const longRead = tool(22) + ' .head';
+    await scroll(longRead);
+    assert.equal(await capture.evaluate(selector => {
+      const row = document.querySelector(selector);
+      const target = row.querySelector('[title$="/retry-load.txt"]');
+      const filename = target?.querySelector('.filename');
+      const action = row.querySelector('.verb');
+      return !!filename && filename.textContent === 'retry-load.txt' &&
+        filename.scrollWidth <= filename.clientWidth + 1 &&
+        action.scrollWidth <= action.clientWidth + 1 &&
+        row.scrollWidth <= row.clientWidth + 1;
+    }, longRead), true);
+    yield { name: `${theme}-narrow-long-target`, inspect: [longRead] };
+
     await capture.evaluate(() => document.querySelector('ex-composer textarea').focus());
     await mode('tools-running');
     await capture.waitFor(() => document.querySelector('ex-turn .answer')?.textContent.includes('still running'));
     await finish();
     await hideReminder();
     const live = '[data-work-step="example-live"] ex-tool-step';
-    if (await capture.evaluate(() => document.querySelector('ex-work-timeline .earlier')))
-      await capture.click('ex-work-timeline .earlier');
+    if (await capture.evaluate(selector => !!document.querySelector(selector), closedGroup)) {
+      await scroll(closedGroup);
+      await capture.click(closedGroup);
+    }
     await finish();
     await capture.waitFor(() => document.querySelector('[data-work-step="example-live"] ex-tool-step'));
     await scroll(live + ' .head');
-    await capture.click(live + ' .head');
+    await keyboardToggle(live + ' .head');
     await finish();
     assert.equal(await capture.evaluate(selector => !!document.querySelector(selector + ' section.running'), live), true);
     assert.match(await capture.evaluate(selector => document.querySelector(selector + ' .head').textContent, live), /pnpm test retry --watch/);
-    assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .more-details').open, live), false);
+    assert.match(await capture.evaluate(selector => document.querySelector(selector + ' .shell-preview').textContent, live), /Waiting for output/);
     await scroll(live);
     await finish();
     yield { name: `${theme}-running-input`, selector: live, inspect: [live] };
-    await scroll(live + ' .more-details > summary');
-    await capture.click(live + ' .more-details > summary');
-    await finish();
-    assert.match(await capture.evaluate(selector => [...document.querySelectorAll(selector + ' .more-details .tool-block')].map(block => block.textContent).join('\n'), live), /pnpm test retry --watch/);
-    await scroll(live + ' .more-details > summary');
-    await capture.click(live + ' .more-details > summary');
-    await finish();
     await mode('tools-incomplete');
     await capture.waitFor(() => document.querySelector('[aria-label="Completion unknown"]'));
     await finish();
@@ -197,9 +206,11 @@ export default async function* (capture) {
     const incomplete = tool(23);
     await scroll(incomplete + ' .head');
     await hideReminder();
-    if (await capture.evaluate(selector => document.querySelector(selector + ' .head').getAttribute('aria-expanded') !== 'true', incomplete)) await capture.click(incomplete + ' .head');
+    if (await capture.evaluate(selector => document.querySelector(selector + ' .head').getAttribute('aria-expanded') !== 'true', incomplete)) {
+      await keyboardToggle(incomplete + ' .head');
+    }
     await finish();
-    assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .verb').textContent, incomplete), 'Attempted to run');
+    assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .verb').textContent, incomplete), 'Run command');
     await scroll(incomplete);
     await finish();
     yield { name: `${theme}-completion-unknown`, selector: incomplete, inspect: [incomplete] };

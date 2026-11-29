@@ -1,12 +1,14 @@
 <section
   [class.running]="status() === 'running'"
   [class.failed]="status() === 'failed'"
+  [class.open]="bodyOpen()"
 >
   <button
     #head
     type="button"
     class="head"
     [disabled]="!hasContent()"
+    [attr.aria-label]="headingLabel()"
     [attr.aria-expanded]="hasContent() ? expanded() : null"
     [attr.aria-controls]="hasContent() ? bodyId : null"
     [attr.aria-busy]="waiting() || null"
@@ -19,26 +21,37 @@
     (focus)="focusHead(true)"
     (blur)="focusHead(false)"
   >
-    <ex-icon [name]="icon()" [size]="14" /><span class="verb">{{ verb() }}</span
-    ><code [class.truncate-start]="detailTruncation() === 'start'" [title]="detail()"
-      ><bdi dir="ltr">{{ detail() }}</bdi></code
-    ><span class="grow"></span><span class="meta">{{ meta() }}</span>
-    @if (status() === "unknown") {
-      <span role="img" aria-label="Completion unknown"
-        ><ex-icon name="clock" [size]="14"
-      /></span>
-    } @else {
-      <ex-status-glyph
-        [status]="
-          status() === 'failed'
-            ? 'failed'
-            : status() === 'running'
-              ? 'running'
-              : 'done'
-        "
-        [size]="14"
-      />
+    <ex-icon class="tool-icon" [name]="icon()" [size]="14" />
+    <span class="label">
+      <span class="verb" [title]="verb()">{{ verb() }}</span>
+      @if (detail()) {
+        <code class="target" [title]="detail()">
+          @if (pathTarget(); as path) {
+            <span class="directory"><bdi dir="ltr">{{ path.directory }}</bdi></span>
+            <span class="filename"><bdi dir="ltr">{{ path.filename }}</bdi></span>
+          } @else {
+            <span [class.truncate-start]="detailTruncation() === 'start'"><bdi dir="ltr">{{ detail() }}</bdi></span>
+          }
+        </code>
+      }
+    </span>
+    @if (rowMeta(); as meta) {
+      <span class="meta" [title]="meta">{{ meta }}</span>
     }
+    @let toolStatus = status();
+    <span class="state">
+      @if (toolStatus === "unknown") {
+        <span role="img" aria-label="Completion unknown"><ex-icon name="clock" [size]="14" /></span>
+        <span class="state-text" aria-hidden="true">No result</span>
+      } @else {
+        <ex-status-glyph [status]="toolStatus" [size]="14" />
+        @if (toolStatus === "running") {
+          <span class="state-text" aria-hidden="true">Running</span>
+        } @else if (toolStatus === "failed" && rowMeta() !== "Interrupted") {
+          <span class="state-text" aria-hidden="true">Failed</span>
+        }
+      }
+    </span>
     @if (hasContent()) {
       <ex-icon
         class="disclosure"
@@ -86,7 +99,6 @@
                   [presentation]="panel.evidence.presentation"
                   [status]="status()"
                   [copiedCode]="copiedCode()"
-                  [original]="panel.evidence.output"
                   [fullContent]="panel.evidence.fullContent"
                   (copyCode)="copyCode.emit($event)"
                   (contentRequested)="contentRequested.emit($event)"
@@ -98,7 +110,6 @@
               [presentation]="content"
               [status]="status()"
               [copiedCode]="copiedCode()"
-              [original]="output()"
               [fullContent]="fullContent()"
               (copyCode)="copyCode.emit($event)"
               (contentRequested)="contentRequested.emit($event)"

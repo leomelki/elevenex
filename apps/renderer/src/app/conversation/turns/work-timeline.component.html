@@ -140,7 +140,7 @@
                           : step.title || step.detail || ''
                       "
                       [detailTruncation]="
-                        step.kind === 'read' ? 'start' : 'end'
+                        step.kind === 'read' || step.kind === 'edit' || step.kind === 'create' ? 'start' : 'end'
                       "
                       [status]="
                         step.recovered || step.expected

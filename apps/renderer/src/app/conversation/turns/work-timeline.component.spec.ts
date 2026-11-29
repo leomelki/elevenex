@@ -78,7 +78,6 @@ describe("message-delimited work sections", () => {
     fixture.componentInstance.turnWorkToggled.subscribe(toggled);
     const state = signal<ToolDetailsState>({ status: 'ready', evidence: {
       presentation: { summary: 'opened', blocks: [{ kind: 'text', text: 'Saved evidence' }] },
-      output: '',
     } });
     const inspect = vi.fn<ToolDetailsProvider>(() => ({ state, retry: () => undefined }));
     fixture.componentRef.setInput('inspectTool', inspect);

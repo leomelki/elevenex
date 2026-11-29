@@ -446,7 +446,7 @@ export default async function* (capture) {
   };
   await capture.evaluate(() => {
     const pre = document.querySelector(
-      'pre[aria-label="Original tool output"]',
+      'pre[aria-label="Tool output"]',
     );
     pre.scrollTop = pre.scrollHeight;
   });
@@ -463,7 +463,7 @@ export default async function* (capture) {
   assert.equal(
     await capture.evaluate(
       () =>
-        document.querySelector('pre[aria-label="Original tool output"]')
+        document.querySelector('pre[aria-label="Tool output"]')
           .scrollTop,
     ),
     0,
@@ -472,20 +472,7 @@ export default async function* (capture) {
     name: "next-output-page-starts-at-top",
     inspect: ['[role="dialog"][aria-label="Full transcript content"]'],
   };
-  const input =
-    '[role="radiogroup"][aria-label="Tool content"] button:last-child';
-  await capture.click(input);
-  await capture.waitFor(() =>
-    document
-      .querySelector(
-        '[role="dialog"][aria-label="Full transcript content"] pre',
-      )
-      ?.textContent.includes("pnpm test retry"),
-  );
-  yield {
-    name: "paired-tool-input",
-    inspect: ['[role="dialog"][aria-label="Full transcript content"]'],
-  };
+  assert.equal(await capture.evaluate(() => document.querySelector('[role="dialog"] [role="radiogroup"]')), null);
   await capture.press("Escape");
   await capture.waitFor(
     (selector) => !document.querySelector('[role="dialog"][aria-label="Full transcript content"]') &&

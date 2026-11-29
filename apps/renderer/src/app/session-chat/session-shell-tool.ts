@@ -20,6 +20,11 @@ const integer = (value: unknown): number | undefined => {
 const OUTPUT_LIMIT = 100_000;
 const COMMAND_LIMIT = 24_000;
 
+export function hasShellReceiptFields(data: Data): boolean {
+  return ["stdout", "stderr", "output", "exit_code", "exitCode", "interrupted", "duration_ms", "durationMs"]
+    .some(key => Object.hasOwn(data, key));
+}
+
 /** Preserve stdout/stderr and provider facts without teaching the view about harness payloads.
  * The adapter bounds source text; ANSI parsing/DOM work belongs to the lazy disclosure. */
 export function sessionShellTool(
@@ -41,14 +46,9 @@ export function sessionShellTool(
         /^(?:Chunk ID:[^\n]*\n|Wall time:[^\n]*\n)*(?:Process exited with code|Exit code:)\s*(-?\d+)(?:\n|$)/i,
       )?.[1],
     );
-  const render = (value: unknown): string =>
-    typeof value === "string"
-      ? value
-      : value === undefined || value === null
-        ? ""
-        : JSON.stringify(value, null, 2);
+  const render = (value: unknown): string => typeof value === "string" ? value : "";
   let captured = "";
-  if (["stdout", "stderr", "output"].some((key) => Object.hasOwn(data, key))) {
+  if (hasShellReceiptFields(data)) {
     const stdout =
       data["stdout"] === ""
         ? data["output"]
@@ -70,7 +70,7 @@ export function sessionShellTool(
             /^(?:Chunk ID:.*\n|Wall time:.*\n|Process exited with code.*\n|Final output:\n)+/g,
             "",
           )
-        : render(output);
+        : result.text;
   }
   const ms = data["duration_ms"] ?? data["durationMs"];
   const seconds =

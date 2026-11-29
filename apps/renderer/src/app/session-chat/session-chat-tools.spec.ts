@@ -3,8 +3,8 @@ import type { SessionChatItem } from "@elevenex/shared";
 import {
   presentSessionTool,
   sessionToolKind,
-  sessionToolVerb,
 } from "./session-chat-tools";
+import { sessionToolHeading } from "./session-tool-heading";
 
 function tool(
   kind: string,
@@ -54,7 +54,7 @@ describe("session tool presentation", () => {
     });
     const detail = presentSessionTool(call, result("lines from both files", { execution: { exitCode: 0 } }));
     expect(detail.summary).toBe("docs/client.md +1 more");
-    expect(detail.preview?.[0]).toMatchObject({ kind: "list", items: [
+    expect(detail.blocks.find(block => block.title === "Command steps")).toMatchObject({ kind: "list", items: [
       { label: "Read · docs/client.md" }, { label: "Read · src/frame.ts" }, { label: "Search · src" },
     ] });
     expect(detail.blocks).toContainEqual({ kind: "code", title: "Command output", text: "lines from both files" });
@@ -83,11 +83,11 @@ describe("session tool presentation", () => {
           before: kind === "delete" ? content : "",
           after: kind === "add" ? content : "",
         });
-        expect(presentation.preview?.[0]).toMatchObject({
+        expect(presentation.blocks[0]).toMatchObject({
           kind: "diff",
           title: "/workspace/skill-test.txt",
-          before: kind === "delete" ? content.slice(0, -1) : "",
-          after: kind === "add" ? content.slice(0, -1) : "",
+          before: kind === "delete" ? content : "",
+          after: kind === "add" ? content : "",
         });
       }
     }
@@ -130,9 +130,9 @@ describe("session tool presentation", () => {
     expect(created.blocks.find((block) => block.kind === "diff")).toMatchObject(
       { before: "", after: literal },
     );
-    expect(created.preview?.[0]).toMatchObject({
+    expect(created.blocks[0]).toMatchObject({
       kind: "diff",
-      after: "++counter\n--comment\n  keep spaces  \n\n",
+      after: literal,
     });
   });
 
@@ -143,7 +143,7 @@ describe("session tool presentation", () => {
       }),
       result("Applied"),
     );
-    expect(empty.preview?.[0]).toMatchObject({
+    expect(empty.blocks[0]).toMatchObject({
       kind: "text",
       title: "empty.txt",
       text: "Empty file",
@@ -175,17 +175,13 @@ describe("session tool presentation", () => {
       summary: "pnpm test",
       meta: "Exit 1",
     });
-    expect(presentation.blocks).toContainEqual({
-      kind: "code",
-      title: "Command",
-      text: "pnpm test\npnpm lint",
+    expect(presentation.shell).toMatchObject({
+      command: "pnpm test\npnpm lint",
+      output: "12 passed\nOffline cache missing",
+      directory: "/workspace",
+      exitCode: 1,
     });
-    expect(presentation.blocks).toContainEqual({
-      kind: "code",
-      title: "Standard error",
-      text: "Offline cache missing",
-    });
-    expect(JSON.stringify(presentation.blocks)).toContain("/workspace");
+    expect(presentation.blocks).toEqual([]);
   });
   it("keeps read contents inert and identifies its bounded range", () => {
     const presentation = presentSessionTool(
@@ -210,8 +206,8 @@ describe("session tool presentation", () => {
       presentSessionTool(
         tool("bash", { command: "cat package.json" }),
         result(jsonFile),
-      ).blocks,
-    ).toContainEqual({ kind: "code", title: "Output", text: jsonFile });
+      ).shell?.output,
+    ).toBe(jsonFile);
   });
   it("renders replacements, multiple edits, notebook cells and actual patch envelopes", () => {
     const edits = presentSessionTool(
@@ -413,9 +409,9 @@ describe("session tool presentation", () => {
       tool("unknown", '{"incomplete":'),
       result("plain output"),
     );
-    expect(
-      malformed.blocks.find((block) => block.kind === "text")?.text,
-    ).toContain("could not be parsed");
+    expect(malformed.blocks).toContainEqual({
+      kind: "text", title: "Parameters", text: expect.stringContaining("incomplete structured content"),
+    });
     expect(malformed.blocks).toContainEqual({
       kind: "text",
       title: "Result",
@@ -466,22 +462,21 @@ describe("session tool presentation", () => {
     ];
     for (const kind of families) {
       const call = tool(kind, {});
-      expect(sessionToolVerb(call, false)).toBeTruthy();
-      expect(sessionToolVerb(call, true)).toBeTruthy();
-      expect(sessionToolVerb(call, false, "failed")).toMatch(/^Failed to /);
-      expect(sessionToolVerb(call, false, "unknown")).toMatch(/^Attempted to /);
+      expect(sessionToolHeading(call).verb).toBeTruthy();
       expect(() => presentSessionTool(call, result({}))).not.toThrow();
     }
     expect(sessionToolKind(tool("todo_write", {}))).toBe("tool");
     expect(sessionToolKind(tool("constructor", {}))).toBe("tool");
-    expect(sessionToolVerb(tool("constructor", {}), false)).toBe("Used tool");
-    expect(sessionToolVerb(tool("bash", {}), false)).toBe("Ran");
-    expect(sessionToolVerb(tool("edit", {}), false, "failed")).toBe(
-      "Failed to edit",
-    );
-    expect(sessionToolVerb(tool("edit", {}), false, "unknown")).toBe(
-      "Attempted to edit",
-    );
+    expect(sessionToolHeading(tool("bash", {}), "pnpm test")).toEqual({
+      verb: "Run command", detail: "pnpm test",
+    });
+    expect(sessionToolHeading(tool("constructor", {}, { toolName: null })).verb).toBe("Tool call");
+    expect(sessionToolHeading(tool("unknown", {}, { toolName: "inspectDeployment" }), "staging")).toEqual({
+      verb: "Inspect deployment", detail: "staging",
+    });
+    expect(sessionToolHeading(tool("mcp", {}, { toolName: "mcp__issue_tracker__get_issue" }))).toEqual({
+      verb: "Get issue", detail: "",
+    });
     expect(
       presentSessionTool(
         tool("bash", { command: "pnpm test" }),
@@ -545,7 +540,7 @@ describe("session tool presentation", () => {
     );
     expect(JSON.stringify(agent)).toContain("Review incomplete");
     expect(JSON.stringify(agent)).toContain("Agent disconnected");
-    expect(JSON.stringify(agent).match(/reviewer/g)).toHaveLength(1);
+    expect(JSON.stringify(agent.blocks).match(/reviewer/g)).toHaveLength(1);
   });
   it("reserves result space so large proposed changes cannot obscure failures", () => {
     const crowded = presentSessionTool(

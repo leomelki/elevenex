@@ -96,7 +96,10 @@ const examples: readonly ToolExample[] = [
     result: { stdout: '', stderr: 'Dependency cache is missing. Restore dependencies and try again.', exit_code: 1 }, error: true,
   },
   {
-    kind: 'read', name: 'Read', input: { file_path: 'reports/retry-load.txt', limit: 200 },
+    kind: 'read', name: 'Read', input: {
+      file_path: 'reports/payments/provider-reconciliation/production-like-fixtures/concurrent-requests/retry-load.txt',
+      limit: 200,
+    },
     result: Array.from({ length: 1200 }, (_, i) => `Request ${i + 1}: shared the original payment result.`).join('\n'), truncated: true,
   },
 ];

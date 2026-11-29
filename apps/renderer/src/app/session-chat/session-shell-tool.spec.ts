@@ -106,7 +106,7 @@ describe("desktop shell receipts", () => {
       null,
       new Set(),
     )[0]?.steps?.find((step) => step.id === "call");
-    expect(step?.fullContent?.outputId).toBe("result");
+    expect(step?.fullContent).toBeUndefined();
     expect(
       presentSessionTool(item(), result("", { truncated: true })).shell
         ?.outputShortened,

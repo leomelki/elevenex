@@ -10,8 +10,8 @@ import type {
   ToolEvidence,
   ToolPresentation,
 } from "../conversation";
-import { focusSessionTool } from "./session-tool-focus";
-import { sessionShellTool } from "./session-shell-tool";
+import { sessionToolEvidenceLayout } from "./session-tool-evidence-layout";
+import { hasShellReceiptFields, sessionShellTool } from "./session-shell-tool";
 
 function toolReference(row?: Pick<SessionChatItem, 'id' | 'toolDetails'>): SessionChatToolReference | undefined {
   return row?.toolDetails ? { id: row.id, revision: row.toolDetails.revision } : undefined;
@@ -143,70 +143,6 @@ function isImageView(item: SessionChatItem): boolean {
 export function isViewedImageResult(item: SessionChatItem, viewCalls: ReadonlySet<string>): boolean {
   return item.kind === 'tool_result' && (isImageView(item) || (item.toolId !== null && viewCalls.has(item.toolId)));
 }
-export function sessionToolVerb(
-  item: SessionChatItem,
-  live: boolean,
-  outcome?: "failed" | "unknown",
-): string {
-  if (outcome) {
-    const actions: Readonly<Record<string, string>> = {
-      read: "read",
-      image_view: "view image",
-      write: "write",
-      edit: "edit",
-      file_changes: "apply changes",
-      notebook_edit: "edit notebook",
-      bash: "run",
-      grep: "search",
-      glob: "list",
-      web_fetch: "fetch",
-      web_search: "search the web",
-      todo_write: "update plan",
-      task_agent: "delegate",
-      agent_collaboration: "coordinate",
-      ask_user_question: "ask",
-      enter_plan_mode: "enter plan mode",
-      exit_plan_mode: "review plan",
-      worktree: "prepare workspace",
-      lsp: "check code",
-      skill: "load skill",
-      mcp: "use connection",
-    };
-    const kind = item.toolKind ?? "";
-    const action = Object.hasOwn(actions, kind) ? actions[kind] : "use tool";
-    return `${outcome === "failed" ? "Failed to" : "Attempted to"} ${action}`;
-  }
-  const verbs: Readonly<Record<string, readonly [string, string]>> = {
-    read: ["Read", "Reading"],
-    image_view: ["Viewed image", "Viewing image"],
-    write: ["Wrote", "Writing"],
-    edit: ["Edited", "Editing"],
-    file_changes: ["Patched", "Patching"],
-    notebook_edit: ["Edited notebook", "Editing notebook"],
-    bash: ["Ran", "Running"],
-    grep: ["Searched", "Searching"],
-    glob: ["Listed", "Listing"],
-    web_fetch: ["Fetched", "Fetching"],
-    web_search: ["Searched the web", "Searching the web"],
-    todo_write: ["Updated plan", "Updating plan"],
-    task_agent: ["Delegated", "Delegating"],
-    agent_collaboration: ["Coordinated", "Coordinating"],
-    ask_user_question: ["Asked", "Asking"],
-    enter_plan_mode: ["Entered plan mode", "Entering plan mode"],
-    exit_plan_mode: ["Reviewed plan", "Reviewing plan"],
-    worktree: ["Prepared workspace", "Preparing workspace"],
-    lsp: ["Checked code", "Checking code"],
-    skill: ["Loaded skill", "Loading skill"],
-    mcp: ["Used connection", "Using connection"],
-  };
-  const kind = item.toolKind ?? "";
-  return Object.hasOwn(verbs, kind)
-    ? verbs[kind]![live ? 1 : 0]
-    : live
-      ? "Using tool"
-      : "Used tool";
-}
-
 /** Parsing never evaluates tool content or fetches returned links/media. A single budget
  * bounds both nested provider responses and their DOM representation. Original payloads
  * remain available through the transcript's separate raw-content reader. */
@@ -222,6 +158,11 @@ export function presentSessionTool(
     shortened = item.truncated || result?.truncated === true;
   let blockLimit = reserved ? MAX_BLOCKS - 4 : MAX_BLOCKS;
   let resultStart: number | undefined;
+  let outputShortened = result?.truncated === true;
+  const markShortened = () => {
+    shortened = true;
+    if (resultStart !== undefined) outputShortened = true;
+  };
   const beginOutput = (): void => {
     resultStart ??= blocks.length;
     remaining += reserved;
@@ -230,14 +171,14 @@ export function presentSessionTool(
   };
   const take = (text: string, limit = 8000): string => {
     const length = Math.min(remaining, limit);
-    if (text.length > length) shortened = true;
+    if (text.length > length) markShortened();
     const value = text.slice(0, length);
     remaining -= value.length;
     return value;
   };
   const add = (block: ToolBlock): void => {
     if (blocks.length < blockLimit) blocks.push(block);
-    else shortened = true;
+    else markShortened();
   };
   const text = (
     title: string,
@@ -256,7 +197,7 @@ export function presentSessionTool(
   };
   const fields = (values: readonly ToolField[], title?: string): void => {
     const present = values.filter((field) => field.value !== "");
-    if (present.length > MAX_ROWS) shortened = true;
+    if (present.length > MAX_ROWS) markShortened();
     const bounded = present
       .slice(0, MAX_ROWS)
       .map((field) => ({
@@ -271,7 +212,7 @@ export function presentSessionTool(
     values: readonly unknown[],
     convert: (value: unknown) => ToolListItem,
   ): void => {
-    if (values.length > MAX_ROWS) shortened = true;
+    if (values.length > MAX_ROWS) markShortened();
     const items = values
       .slice(0, MAX_ROWS)
       .map(convert)
@@ -290,18 +231,18 @@ export function presentSessionTool(
   const compact = (value: unknown, depth = 0): string => {
     if (value === null || typeof value !== "object") {
       const rendered = scalar(value);
-      if (rendered.length > 800) shortened = true;
+      if (rendered.length > 800) markShortened();
       return rendered.slice(0, 800);
     }
     if (depth >= 3) {
-      shortened = true;
-      return "More details in original data";
+      markShortened();
+      return "Nested values omitted";
     }
     const data = record(value);
     if (["image", "audio"].includes(String(data["type"])))
       return `${label(String(data["type"]))} attachment${string(data, "mimeType", "mime_type") ? ` (${string(data, "mimeType", "mime_type")})` : ""}`;
     const entries = Object.entries(value);
-    if (entries.length > 8) shortened = true;
+    if (entries.length > 8) markShortened();
     return entries
       .slice(0, 8)
       .map(([key, nested]) =>
@@ -353,7 +294,7 @@ export function presentSessionTool(
       )
       .slice(0, 8)
       .map(([key, value]) => `${label(key)}: ${compact(value)}`);
-    if (Object.keys(entry).length > 8) shortened = true;
+    if (Object.keys(entry).length > 8) markShortened();
     return {
       label: heading || label(string(entry, "type") || "Item"),
       detail: parts.join(" · "),
@@ -362,7 +303,7 @@ export function presentSessionTool(
   };
   const showValue = (title: string, value: unknown, depth = 0): void => {
     if (remaining <= 0 || blocks.length >= blockLimit) {
-      shortened = true;
+      markShortened();
       return;
     }
     if (typeof value === "string") {
@@ -374,7 +315,7 @@ export function presentSessionTool(
       ) {
         text(
           title,
-          "Structured details could not be parsed. Open raw details or the original transcript content to inspect them.",
+          "The tool returned incomplete structured content.",
         );
       } else text(title, value);
       return;
@@ -388,8 +329,8 @@ export function presentSessionTool(
       return;
     }
     if (depth > 3) {
-      text(title, "Additional structured data is available in raw details.");
-      shortened = true;
+      text(title, "Nested values omitted.");
+      markShortened();
       return;
     }
     const data = record(value);
@@ -441,7 +382,7 @@ export function presentSessionTool(
           showValue(title, content["resource"], depth + 1);
         else showValue(title, content, depth + 1);
       }
-      if (data["content"].length > MAX_ROWS) shortened = true;
+      if (data["content"].length > MAX_ROWS) markShortened();
     }
     const values: ToolField[] = [];
     const nested: [string, unknown][] = [];
@@ -465,80 +406,41 @@ export function presentSessionTool(
     }
     fields(values, title);
     for (const [key, entry] of nested) showValue(key, entry, depth + 1);
-    if (Object.keys(data).length > MAX_ROWS) shortened = true;
+    if (Object.keys(data).length > MAX_ROWS) markShortened();
   };
 
   const output = result ? decode(result.text) : undefined;
   const heading = sessionChatToolHeading(item, decodedInput, result, output);
   const shell = item.toolKind === "bash"
     ? sessionShellTool(item, result, decodedInput, output) : undefined;
+  const shellFailed = shell?.failed || shell?.interrupted;
   const meta = shell?.interrupted ? "Interrupted"
     : shell?.exitCode !== undefined ? `Exit ${shell.exitCode}` : heading.meta;
   const succeeded = result !== undefined && !result.error;
   let outputHandled = false;
   switch (item.toolKind) {
     case "bash": {
-      const command =
-        string(input, "command", "cmd", "input") ||
-        (typeof decodedInput === "string" ? decodedInput : "");
-      text("Command", command, true);
-      fields([
-        {
-          label: "Working directory",
-          value:
-            item.execution?.cwd ??
-            result?.execution?.cwd ??
-            string(input, "cwd", "workdir", "working_directory"),
-        },
-        field("Purpose", "description"),
-      ]);
       const data = record(output);
-      if (
-        Object.hasOwn(data, "stdout") ||
-        Object.hasOwn(data, "stderr") ||
-        Object.hasOwn(data, "output")
-      ) {
+      if (hasShellReceiptFields(data)) {
         beginOutput();
-        const commandValue = (title: string, value: unknown): void => {
-          if (typeof value === "string") text(title, value, true);
-          else if (value !== undefined) showValue(title, value);
+        const representedFields = ["stdout", "stderr", "output", "exit_code", "exitCode"];
+        const reportedDuration = data["duration_ms"] ?? data["durationMs"];
+        const siblings = Object.fromEntries(Object.entries(data).filter(([key, value]) => {
+          if (representedFields.includes(key)) return false;
+          if (shell?.duration && (key === "duration_ms" || key === "durationMs") && value === reportedDuration) return false;
+          return key !== "interrupted" || value !== true || !shell?.interrupted;
+        }));
+        showValue(shellFailed ? "Error" : "Command metadata", siblings);
+        const stdout = data["stdout"] === "" ? data["output"] : data["stdout"] ?? data["output"];
+        const structured = (title: string, value: unknown) => {
+          if (value != null && typeof value !== "string") showValue(title, value);
         };
-        const siblings = Object.fromEntries(
-          Object.entries(data).filter(
-            ([key]) =>
-              !["stdout", "stderr", "output", "exit_code", "exitCode"].includes(
-                key,
-              ),
-          ),
-        );
-        if (result?.error) showValue("Error", siblings);
-        if (result?.error) commandValue("Standard error", data["stderr"]);
-        commandValue(
-          "Output",
-          data["stdout"] === ""
-            ? data["output"]
-            : (data["stdout"] ?? data["output"]),
-        );
-        if (
-          data["stdout"] !== undefined &&
-          data["stdout"] !== "" &&
-          data["output"] !== undefined &&
-          !sameData(data["stdout"], data["output"])
-        )
-          commandValue("Additional output", data["output"]);
-        if (!result?.error) commandValue("Standard error", data["stderr"]);
-        fields([{ label: "Exit code", value: scalar(shell?.exitCode ?? heading.exit) }]);
-        if (!result?.error) showValue("Result", siblings);
-        outputHandled = true;
-      } else if (result) {
-        beginOutput();
-        const clean = result.text.replace(
-          /^(?:Chunk ID:.*\n|Wall time:.*\n|Process exited with code.*\n|Final output:\n)+/g,
-          "",
-        );
-        text(result?.error ? "Error output" : "Output", clean, true);
-        outputHandled = true;
+        if (shellFailed) structured("Standard error", data["stderr"]);
+        structured("Output", stdout);
+        if (data["stdout"] && !sameData(stdout, data["output"])) structured("Additional output", data["output"]);
+        if (!shellFailed) structured("Standard error", data["stderr"]);
       }
+      outputHandled = true;
       break;
     }
     case "read": {
@@ -605,7 +507,7 @@ export function presentSessionTool(
         },
       ]);
       const edits = Array.isArray(input["edits"]) ? input["edits"] : [input];
-      if (edits.length > 8) shortened = true;
+      if (edits.length > 8) markShortened();
       for (const value of edits.slice(0, 8)) {
         const edit = record(value);
         const before = string(edit, "old_string", "oldString"),
@@ -639,7 +541,7 @@ export function presentSessionTool(
           detail: `${label(operation)}${destination ? ` → ${destination}` : ""}`,
         };
       });
-      if (changes.length > 8) shortened = true;
+      if (changes.length > 8) markShortened();
       for (const value of changes.slice(0, 8)) {
         const change = record(value);
         const operation =
@@ -869,12 +771,6 @@ export function presentSessionTool(
       if (input["args"] !== undefined) showValue("Arguments", input["args"]);
       break;
     case "mcp": {
-      const tool = string(input, "tool"),
-        server = string(input, "server");
-      fields([
-        { label: "Connection", value: server },
-        { label: "Tool", value: tool },
-      ]);
       const args =
         input["arguments"] ??
         Object.fromEntries(
@@ -894,13 +790,15 @@ export function presentSessionTool(
   return {
     summary: heading.summary,
     ...(meta ? { meta } : {}),
-    blocks,
+    blocks: shell
+      ? blocks
+      : sessionToolEvidenceLayout(item.toolKind, blocks.slice(0, resultStart), blocks.slice(resultStart), item.error || result?.error === true),
     ...(shell ? { shell } : {}),
-    ...focusSessionTool(item, result, blocks, resultStart ?? blocks.length),
+    ...(outputShortened ? { outputShortened } : {}),
     ...(shortened
       ? {
           notice:
-            "Some details are shortened. Original data shows the received content.",
+            "Some content was shortened.",
         }
       : {}),
   };
@@ -910,24 +808,27 @@ export function presentSessionTool(
 export function presentSessionToolEvidence(item: SessionChatItem, result?: SessionChatItem, receiptId?: string): ToolEvidence {
   if (item.kind === "tool_result") {
     const presentation = presentSessionTool({ ...item, input: "" }, item);
+    const outputId = presentation.outputShortened || presentation.shell?.outputShortened ? plainToolOutput(item, item) : undefined;
     return {
       presentation,
-      output: item.text,
-      fullContent: item.truncated || presentation.shell?.outputShortened ? { outputId: item.id } : undefined,
+      fullContent: outputId ? { outputId } : undefined,
     };
   }
-  const shortened = item.truncated || result?.truncated;
   const presentation = presentSessionTool(item, result);
-  const inputId = item.truncated || presentation.shell?.commandShortened ? item.id : undefined;
-  const outputId = result && (result.truncated || presentation.shell?.outputShortened) ? result.id : receiptId;
+  const outputId = result && (presentation.outputShortened || presentation.shell?.outputShortened)
+    ? plainToolOutput(item, result)
+    : receiptId;
   return {
     presentation,
-    output: [
-      "Input",
-      item.input || "(none)",
-      result ? "\nOutput\n" + result.text : "",
-      shortened ? "\nDisplay shortened. Full output remains in the harness transcript." : "",
-    ].filter(Boolean).join("\n"),
-    fullContent: inputId || outputId ? { inputId, outputId } : undefined,
+    fullContent: outputId ? { outputId } : undefined,
   };
+}
+
+/** Structured receipts have a bounded semantic view. The text reader is for actual output. */
+function plainToolOutput(call: SessionChatItem, result: SessionChatItem): string | undefined {
+  if (call.toolKind === "read") return result.id;
+  const text = result.text.trimStart();
+  return /^(?:\{\s*(?:"|\}|$)|\[\s*(?:[[{"\d\]-]|true\b|false\b|null\b|$))/.test(text)
+    ? undefined
+    : result.id;
 }
