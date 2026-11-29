@@ -30,7 +30,7 @@
 }
 .command-row {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
 }
@@ -56,15 +56,19 @@ code {
 .output-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-2);
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
   border-top: 1px solid var(--line);
-  background: var(--surface-sunken);
+  border-bottom: 1px solid var(--line);
   color: var(--ink-muted);
   font: var(--text-mono-meta-size)/var(--text-mono-meta-line) var(--font-mono);
 }
 .output-label {
   color: var(--ink);
+}
+.exit-code {
+  white-space: nowrap;
 }
 .grow {
   flex: 1;
@@ -73,6 +77,7 @@ code {
   max-height: calc(var(--text-code-line) * 16);
   overflow: auto;
   padding: var(--space-2) var(--space-3);
+  background: var(--surface-sunken);
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
   font: var(--text-code-size)/var(--text-code-line) var(--font-mono);

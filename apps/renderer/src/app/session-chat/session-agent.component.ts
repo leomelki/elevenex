@@ -42,8 +42,8 @@ import type { ChatSelection } from "./session-chat.store";
 import {
   presentSessionTool,
   sessionToolKind,
-  sessionToolVerb,
 } from "./session-chat-tools";
+import { sessionToolHeading, sessionToolResultHeading } from "./session-tool-heading";
 import { formatUsage } from "./session-activity-model";
 import { sessionWorkStatus } from "./session-work-status";
 
@@ -53,6 +53,7 @@ interface AgentRow {
   readonly tool: ToolPresentation | null;
   readonly icon: string;
   readonly verb: string;
+  readonly detail: string;
   readonly status: StepStatus;
 }
 const clock = new Intl.DateTimeFormat(undefined, {
@@ -184,7 +185,7 @@ export class SessionAgentComponent {
               item,
               tool,
               icon: stepIcon({ id: item.id, kind: sessionToolKind(item) }),
-              verb: sessionToolVerb(item, !finished && live, outcome),
+              ...sessionToolHeading(item, tool.summary),
               status: outcome ?? (finished ? "done" : "running"),
             };
           }
@@ -195,7 +196,7 @@ export class SessionAgentComponent {
                 ? presentSessionTool({ ...item, input: "" }, item)
                 : null,
             icon: "",
-            verb: "",
+            ...(item.kind === "tool_result" ? sessionToolResultHeading(item) : { verb: "", detail: "" }),
             status: item.error ? "failed" : "done",
           };
         })

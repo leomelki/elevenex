@@ -40,8 +40,8 @@
   (openPage)="openFile($event)"
   (fileReview)="review($event.id, $event.path)"
   (review)="review($event)"
-  (contentRequested)="openToolContent({ itemId: $event, part: 'text' })"
-  (toolContentRequested)="openToolContent($event)"
+  (contentRequested)="openToolContent({ itemId: $event, part: 'text' }, false)"
+  (toolContentRequested)="openToolContent($event, true)"
 >
   <div chatHeader class="agent-chat-header">
     @if (delegated()?.parent; as parent) {
@@ -88,7 +88,7 @@
         "
       >
         @if (permissionEvidence(); as evidence) {
-          <ex-tool-content [presentation]="evidence" [original]="request.input" />
+          <ex-tool-content [presentation]="evidence" />
         }
       </ex-approval-card>
     }
@@ -569,9 +569,8 @@
     (reconnectRequested)="reconnectRequested.emit()"
     [selection]="selected"
     [itemId]="contentId()!"
-    [source]="contentSource()"
+    [toolOutput]="contentIsToolOutput()"
     (closed)="contentId.set(null)"
-    [part]="contentPart()"
     (copyRequested)="copy($event)"
   />
 }

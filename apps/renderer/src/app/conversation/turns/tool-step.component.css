@@ -4,12 +4,13 @@
 }
 section {
   container-type: inline-size;
-  position: relative;
-  overflow: hidden;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
+}
+section.open {
+  background: var(--surface-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .head {
-  position: relative;
   width: 100%;
   display: flex;
   align-items: center;
@@ -22,6 +23,7 @@ section {
   color: var(--ink-muted);
   font: inherit;
   font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
   text-align: left;
   cursor: pointer;
 }
@@ -29,40 +31,80 @@ section {
   opacity: 1;
   cursor: default;
 }
-.head:not(:disabled):hover {
+.head:not(:disabled):hover,
+section:not(.open) .head[aria-expanded="true"] {
   background: var(--surface-sunken);
 }
 .head:focus-visible {
   outline: 2px solid transparent;
   box-shadow: inset 0 0 0 2px var(--accent);
 }
+.tool-icon,
+.state,
+.disclosure {
+  flex: none;
+}
+.label {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-2);
+}
 .verb {
   color: var(--ink);
-  white-space: nowrap;
+  font-weight: var(--text-ui-weight);
 }
-code {
+.label:has(.target) .verb {
+  flex: none;
+  max-width: 58%;
+}
+.target {
+  display: flex;
   min-width: 0;
-  font-family: var(--font-mono);
-  font-size: var(--text-caption-size);
+  font: var(--text-mono-meta-size)/var(--text-mono-meta-line) var(--font-mono);
+  font-variant-ligatures: none;
+}
+.verb,
+.target > span,
+.meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-code.truncate-start {
+.directory,
+.truncate-start {
   direction: rtl;
   text-align: left;
 }
-.grow {
-  flex: 1;
+.directory {
+  flex-shrink: 1000;
+}
+.filename {
+  flex: none;
+  max-width: 100%;
+  color: var(--ink);
 }
 .meta {
-  white-space: nowrap;
-  max-width: 35%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: 0 0 auto;
+  max-width: 25%;
+  font-variant-numeric: tabular-nums;
+}
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.state > span[role="img"] {
+  display: inline-flex;
+}
+.failed .state {
+  color: var(--danger);
+}
+.running .state {
+  color: var(--running);
 }
 .disclosure {
-  flex: none;
   transition: transform var(--dur-glide) var(--ease-glide);
 }
 .disclosure.turned {
@@ -86,7 +128,7 @@ code.truncate-start {
 .tool-images {
   display: grid;
   gap: var(--space-2);
-  margin: var(--space-1) var(--space-2) var(--space-2) var(--space-6);
+  margin: var(--space-1) var(--space-2) var(--space-2);
 }
 .detail-notice {
   display: flex;
@@ -94,7 +136,7 @@ code.truncate-start {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-1) var(--space-2);
-  margin: 0 var(--space-2) var(--space-2) var(--space-6);
+  margin: 0 var(--space-2) var(--space-2);
   padding: var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
@@ -116,41 +158,21 @@ pre {
   color: var(--ink-muted);
   border-radius: var(--radius-sm);
   font: var(--text-code-size)/var(--text-code-line) var(--font-mono);
+  font-variant-ligatures: none;
   overflow: auto;
-  margin: var(--space-1) 0 var(--space-2);
+  margin: var(--space-1) var(--space-2) var(--space-2);
+  max-height: calc(var(--row-height) * 10);
+  overscroll-behavior: contain;
 }
-.failed .verb {
-  color: var(--danger);
-}
-.running {
-  background: var(--running-soft);
-}
-.running::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    100deg,
-    transparent 35%,
-    color-mix(in oklab, var(--accent) 10%, transparent),
-    transparent 65%
-  );
-  background-size: 250% 100%;
-  animation: sweep calc(var(--dur-deliberate) * 4) linear infinite;
-}
-@keyframes sweep {
-  from {
-    background-position: 100% 0;
+@container (max-width: 380px) {
+  .head {
+    gap: var(--space-1);
   }
-  to {
-    background-position: -100% 0;
+  .state-text {
+    display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .running::after {
-    animation: none;
-  }
   .disclosure {
     transition: none;
   }
@@ -160,5 +182,3 @@ pre {
     opacity: 0.6;
   }
 }
-
-.running::after { animation-play-state: var(--ex-live-play-state, running); }

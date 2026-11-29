@@ -49,12 +49,12 @@ describe('incremental transcript projection', () => {
     const result = item('result', 'tool_result', 'Image attachment', { toolId: 'view', media });
     const projection = new ChatTranscriptProjection();
     const [pending] = projection.project([prompt, call, commentary], state, fresh);
-    expect(pending?.steps).toMatchObject([{ id: 'call', status: 'running' }]);
+    expect(pending?.steps).toMatchObject([{ id: 'call', verb: 'View image', status: 'running' }]);
     expect(pending?.steps[0]?.images).toBeUndefined();
     const [received] = projection.project([prompt, call, commentary, result, reply], state, fresh);
     expect(received).toMatchObject({
       answer: reply.text,
-      steps: [{ id: 'call', verb: 'Viewed image', status: 'done', images }, { id: 'commentary' }],
+      steps: [{ id: 'call', verb: 'View image', status: 'done', images }, { id: 'commentary' }],
     });
 
     const revision = 'a'.repeat(64);
@@ -115,7 +115,7 @@ describe('incremental transcript projection', () => {
       expect(turn!.steps.map(step => step.id)).toEqual([first.id, slow.id, next.id]);
     }
     expect(received!.steps[0]).toBe(before!.steps[0]);
-    expect(received!.steps[1]).toMatchObject({ status: 'done', output: expect.stringContaining('Finished') });
+    expect(received!.steps[1]).toMatchObject({ status: 'done', presentation: { shell: { output: 'Finished' } } });
     expect(replayed!.steps).toBe(received!.steps);
     const [stillReplying] = projection.project([...started, nextReply, result], state, fresh);
     expect(stillReplying).toMatchObject({ answerId: firstReply.id, streaming: true });
@@ -143,7 +143,7 @@ describe('incremental transcript projection', () => {
     const receipt = item('receipt', 'tool_result', 'Finished', { toolId: call.id });
     const after = projection.project([...items, receipt], running, fresh);
     expect(before[0]?.steps[0]?.status).toBe('unknown');
-    expect(after[0]?.steps).toMatchObject([{ id: 'patch', status: 'done', output: expect.stringContaining('Finished') }]);
+    expect(after[0]?.steps).toMatchObject([{ id: 'patch', status: 'done', presentation: { shell: { output: 'Finished' } } }]);
     expect(after[1]).toMatchObject({ answerId: 'reply', answer: 'Checking', steps: [], streaming: true });
   });
 

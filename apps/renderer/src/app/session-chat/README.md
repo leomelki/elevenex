@@ -187,20 +187,19 @@ Older engines omit the capability and retain their original send contract.
   when the native item arrives. A rejected handoff restores its queue row when
   the engine still holds it. The temporary prompt never becomes a history
   cursor or a saved transcript record.
-- `session-chat-tools` selects semantic verbs and bounded presentation blocks for all
-  normalized tool kinds. Commands separate purpose, working directory, stdout/stderr
+- `session-tool-heading` gives live and saved tool calls the same action name
+  as their status changes. A standalone receipt uses Result with the retained
+  invocation target or the available action name. `session-chat-tools` selects
+  bounded presentation blocks for all normalized tool kinds. Commands separate purpose, working directory, stdout/stderr
   and reported exit/interruption facts; file tools preserve code whitespace and
   show replacement diffs or colored patches. Search, web, plan, agent, question,
   workspace, symbol and skill tools expose their domain fields. Generic/MCP results
   unwrap text and structured data, avoid duplicate receipts and describe attachments
   without embedding untrusted media. Pending approvals use the same field renderer.
-  `session-tool-focus` selects at most two short primary blocks per tool, keeping
-  the useful result and avoiding repeated paths, parameters, IDs or routine success
-  receipts. Commands use a short output tail; edits show the focused diff; plans
-  favor unfinished work; web/MCP results favor titles and meaningful state.
-  Full parsed evidence lives under Details; original data is nested beneath it.
-  Shortened tool inputs/results do not add full-content buttons below the answer;
-  tool evidence stays in the work timeline. Plans stay there instead of becoming prose.
+  `session-tool-evidence-layout` places bounded results, diffs and plans before
+  their request context in the expanded call. The terminal shows captured text
+  alongside useful structured fields. Shortened output access stays in the work
+  timeline alongside its tool.
 - Codex history restores native command, patch, MCP and web-search receipts with
   the live stream's tool IDs and orders native prose and calls by their recorded
   start within the turn. Code-mode `exec` envelopes are omitted when native
@@ -960,16 +959,12 @@ Each activity section has its own recent-work budget. Running and unknown calls
 stay visible, and a late result updates its original call and section. Paired
 text-only results do not break adjacent reply blocks or interrupt newer
 thinking. `session-tool-timeline.mjs` exercises these transitions, repeated and
-interrupted disclosures, full-output paging and paired call/input selection with
+interrupted disclosures, and full-output paging with
 provider-shaped fixtures in the connected preview.
 
-Shortened tool evidence carries explicit call/result IDs in `WorkStep.fullContent`.
-The connected owner resolves the available pair for the original-content reader.
-Input reads target the call; output reads target its receipt. Tab changes start
-at offset zero, cancel previous reads and reject stale responses. A message or
-an orphan result never displays an input tab for a missing call. The reader
-retains existing machine scope checks, bounded pages, inert text and cancellation
-on close/navigation.
+Shortened textual tool output can carry a receipt ID in `WorkStep.fullContent`.
+The reader pages that output with existing machine scope checks, inert text and
+cancellation on close/navigation.
 
 ## Visual element mentions
 

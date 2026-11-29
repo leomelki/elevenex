@@ -49,7 +49,6 @@ import {
   type PermissionChoice,
   type ConversationMention,
   type ToolContentRequest,
-  type ToolContentSource,
 } from "../conversation";
 import {
   ButtonComponent,
@@ -138,15 +137,8 @@ export class SessionChatComponent {
   private readonly visibilityRevision = signal(0);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private copyRevision = 0;
-  openToolContent(request: ToolContentRequest): void {
-    const items = this.store.presentedItems();
-    const item = items.find(item => item.id === request.itemId) ?? items.find(item => item.receipt?.id === request.itemId);
-    const toolId = item?.toolId ?? item?.id;
-    this.contentSource.set(item?.kind === 'tool_use' || item?.kind === 'tool_result' ? {
-      inputId: item.kind === 'tool_use' ? item.id : items.find(value => value.kind === 'tool_use' && (value.toolId ?? value.id) === toolId)?.id,
-      outputId: item.kind === 'tool_result' ? item.id : item.receipt?.id ?? [...items].reverse().find(value => value.kind === 'tool_result' && value.toolId === toolId)?.id,
-    } : undefined);
-    this.contentPart.set(request.part);
+  openToolContent(request: ToolContentRequest, toolOutput: boolean): void {
+    this.contentIsToolOutput.set(toolOutput);
     this.contentId.set(request.itemId);
   }
   readonly selection = input<ChatSelection | null>(null);
@@ -289,8 +281,7 @@ export class SessionChatComponent {
   });
   readonly contentId = signal<string | null>(null);
   readonly editingPrompt = signal<string | null>(null);
-  readonly contentSource = signal<ToolContentSource | undefined>(undefined);
-  readonly contentPart = signal<'input' | 'text'>('text');
+  readonly contentIsToolOutput = signal(false);
   readonly identity = computed(
     () =>
       this.creationKey() ?? this.creation()?.id ?? `${this.selection()?.scopeId}:${this.selection()?.taskId}:${this.selection()?.sessionId}`,

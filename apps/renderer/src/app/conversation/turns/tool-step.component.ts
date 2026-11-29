@@ -59,6 +59,24 @@ export class ToolStepComponent implements OnChanges {
   readonly detailTruncation = input<"start" | "end">("end");
   readonly status = input<"running" | "done" | "failed" | "unknown">("done");
   readonly meta = input("");
+  protected readonly rowMeta = computed(() => {
+    const meta = this.meta();
+    return this.status() === "done" && meta === "Exit 0" ? "" : meta;
+  });
+  protected readonly headingLabel = computed(() => {
+    const status = this.status();
+    const state = status === "unknown" ? "Completion unknown" :
+      status.charAt(0).toUpperCase() + status.slice(1);
+    return [this.verb(), this.detail(), this.rowMeta(), state].filter(Boolean).join(", ");
+  });
+  protected readonly pathTarget = computed(() => {
+    if (this.detailTruncation() !== "start") return undefined;
+    const detail = this.detail();
+    const split = Math.max(detail.lastIndexOf("/"), detail.lastIndexOf("\\")) + 1;
+    return split > 0 && split < detail.length
+      ? { directory: detail.slice(0, split), filename: detail.slice(split) }
+      : undefined;
+  });
   readonly output = input("");
   readonly presentation = input<ToolPresentation>();
   readonly fullContent = input<ToolContentSource>();

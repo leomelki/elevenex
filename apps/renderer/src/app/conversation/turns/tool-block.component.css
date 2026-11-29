@@ -42,6 +42,7 @@ pre {
 pre,
 code {
   font: var(--text-code-size)/var(--text-code-line) var(--font-mono);
+  font-variant-ligatures: none;
 }
 .tool-text {
   margin: 0;

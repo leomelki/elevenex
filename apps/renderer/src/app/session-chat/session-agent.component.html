@@ -209,25 +209,24 @@
                   <ex-tool-step
                     [icon]="row.icon"
                     [verb]="row.verb"
-                    [detail]="row.tool!.summary"
+                    [detail]="row.detail"
                     [meta]="row.tool!.meta || ''"
                     [status]="row.status"
                     [presentation]="row.tool!"
                     [copiedCode]="copiedCode()"
                     (copyCode)="copyRequested.emit($event)"
-                    [output]="row.item.input || ''"
                   />
                 }
                 @case ("tool_result") {
                   <ex-tool-step
                     icon="plug"
-                    verb="Result"
-                    [detail]="row.item.toolName || 'Tool'"
+                    [verb]="row.verb"
+                    [detail]="row.detail"
+                    [meta]="row.tool!.meta || ''"
                     [status]="row.status"
                     [presentation]="row.tool!"
                     [copiedCode]="copiedCode()"
                     (copyCode)="copyRequested.emit($event)"
-                    [output]="row.item.text"
                   />
                 }
                 @case ("thinking") {

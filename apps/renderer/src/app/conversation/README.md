@@ -77,10 +77,14 @@ These standalone OnPush components consume renderer view models and emit typed i
 - `SideThread` is reusable panel content. When hosted in an overlay, set `trapFocus` to true and own dismissal through `closed`; the CDK restores focus to its originating element. The host owns popover placement. Promote is an intent, never a hidden fork operation.
 - `JobBriefComponent` renders the supplied opening brief of a git-helper session. Inputs are `title`, `time`, and `id`; project the brief as text with inline `code`. It never inserts messages in sessions or starts a helper. The owner supplies what happened, what judgement is needed, and when to stop.
 
-`ToolStep.detailTruncation` defaults to `"end"`. `WorkTimeline` uses `"start"`
-for read tools so long paths retain their filename and trailing folders. The
-full detail remains in the text and hover title; truncation follows the
-available row width.
+`ToolStep` shows a compact action, optional target, and status. A reported
+successful exit stays in the shell evidence. Running, failed and incomplete
+calls have distinct status cues. `ToolStep.detailTruncation` defaults to
+`"end"`. `WorkTimeline` uses `"start"` for file reads and changes so a long
+path gives its filename priority. The full target remains in the text and
+hover title.
+
+Expanded tools put the result or change first, followed by relevant request fields in the same view. Long evidence scrolls inside its well. Shortened textual output can open in the paginated reader.
 
 Supply `WorkStep.deferredTool` for a tool with an addressable body and pass an
 `inspectTool` provider to Chat, Turn or WorkTimeline. ToolStep acquires the
@@ -595,14 +599,10 @@ path for both uses.
 `WorkStep.presentation` accepts a readonly `ToolPresentation` with a short summary,
 optional meta/notice and bounded fields, code, text, diff, patch or list blocks.
 `ToolStep` and live `NowLine` render these through `ToolContentComponent`; the
-legacy string output API remains supported. Optional `preview` blocks supply the
-concise primary result; `previewNotice` carries an actual omitted line/item count.
-Full `blocks` mount only when the native Details disclosure opens. Original data
-is a second, nested disclosure. The internal `ToolBlock` renderer is shared by
-those two views and keeps all content inert. `ToolContent` is also available for
-approval evidence using `[presentation]` and optional `[original]`. Original text
-is mounted only when its nested native disclosure opens. Closing Details releases
-its full parsed and original content while retaining the short primary result. All tool data stays inert text;
+legacy string output API remains supported. The ordered blocks contain results
+and useful request context in the same view. The terminal renders the command
+and captured text once, alongside parsed supplemental fields when present.
+Approval evidence uses the same renderer. All tool data stays inert text;
 these components never fetch URLs or load returned images. The supplying adapter
 owns parsing and limits. Closed Fold content remains inert, and running-to-result
 updates retain the tool disclosure. The `/connected-workspace` tools preview and
@@ -611,8 +611,7 @@ Patch and replacement evidence uses compact file headers with leading path
 truncation, aligned change-marker gutters and the shared inert JavaScript/TypeScript
 syntax lexer. Unified file headers and hunk ranges stay neutral. Patch markers
 are separate from source text, preserving indentation, literal leading signs,
-blank lines and horizontal scrolling; the complete received payload remains in
-Original data. Gutters stay visible while scrolling long lines sideways.
+blank lines and horizontal scrolling. Gutters stay visible while scrolling long lines sideways.
 `WorkStep.status='unknown'` means no completion receipt was received: it uses a
 neutral clock, stays outside activity summaries and completed-work facts, and does
 not imply failure or success. Activity summaries have their own keyed rows and
@@ -621,15 +620,9 @@ without replacing the summary or its focused control. Tools retain focus and dis
 new commentary and completion; removing a focused tool restores focus to the
 work control. Each new tool starts with its own disclosure state.
 
-Tool previews mount on first inspection, not for every closed tool in history.
-`WorkStep.fullContent` provides optional `inputId` / `outputId` targets when the
-transport shortened evidence. `ToolStep` and `ToolContent` emit a typed
-`ToolContentRequest` through `WorkTimeline` → `Turn` → `Chat.toolContentRequested`.
-The owner opens the bounded reader; it never fetches from these components.
-Full-content actions sit beside the primary result, outside Details. Original
-data is the received payload and can itself be shortened. The connected reader
-switches between the original call and its paired receipt, resetting pagination
-on tab changes. Missing counterparts do not create empty tabs.
+Tool evidence mounts on first inspection. `WorkStep.fullContent.outputId` can
+point to a shortened text receipt. The owner handles the typed
+`Chat.toolContentRequested` intent and opens the scoped, paginated output reader.
 
 Image `MarkdownAsset` values may carry `loading` or `error` for an asynchronous
 owner-supplied resolver. Media shows those states without claiming that a file is
