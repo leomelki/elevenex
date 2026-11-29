@@ -65,6 +65,12 @@
     @if (agentNavigationError()) { <p class="feedback error" role="alert">{{ agentNavigationError() }}</p> }
   </div>
   <div chatContent>
+    @if (store.turnHistoryError(); as error) {
+      <div class="feedback error">
+        <span role="alert">{{ error }}</span>
+        <button exButton variant="ghost" size="sm" [disabled]="store.loading() || store.offline()" (click)="latest()">Refresh</button>
+      </div>
+    }
     @if (store.state()?.permission; as request) {
       <ex-approval-card
         #request

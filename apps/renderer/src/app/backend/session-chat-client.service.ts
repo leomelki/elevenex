@@ -54,17 +54,27 @@ export class SessionChatClient {
       this.bridge.sessionChatRead(scope, input),
     );
   }
-  watch(scope: string, input: SessionChatWatch, receive: (event: SessionChatStreamEvent) => boolean) {
+  watch(scope: string, input: SessionChatWatch, receive: (event: SessionChatStreamEvent) => boolean | Promise<boolean>) {
     let active = true;
     let delivery = 0;
+    let applying = false;
     const unsubscribe = this.bridge.onSessionChatStream(event => {
       if (!active || this.backend.state().scope?.id !== scope ||
           event.scopeId !== scope || event.watchId !== input.watchId ||
           event.taskId !== input.taskId || event.sessionId !== input.sessionId) return;
-      if (event.type === 'page' && event.delivery !== delivery + 1) return;
-      if (receive(event) && active && event.type === 'page') {
+      if (event.type === 'page' && (applying || event.delivery !== delivery + 1)) return;
+      const received = receive(event);
+      if (event.type !== 'page') return;
+      const acknowledge = (accepted: boolean) => {
+        applying = false;
+        if (!accepted || !active) return;
         delivery = event.delivery;
         void this.bridge.sessionChatAcknowledge(scope, input.watchId, event.delivery).catch(() => undefined);
+      };
+      if (typeof received === 'boolean') acknowledge(received);
+      else {
+        applying = true;
+        void received.then(acknowledge, () => acknowledge(false));
       }
     });
     const started = this.invoke(scope, false, () => this.bridge.sessionChatWatch(scope, input));

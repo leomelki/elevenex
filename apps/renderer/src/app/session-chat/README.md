@@ -368,11 +368,19 @@ Omission retains legacy 80-item pages; older engines may
 ignore the new option and continue returning those pages. Main validates the
 option and the corresponding reply bound. Active-session fallback hydration shares
 the backend's in-flight source/runtime reads; cancelled responses skip projection.
+If the latest snapshot starts inside a turn, the renderer reads backward in
+bounded pages to its prompt and publishes the assembled turn together. Its
+messages and collapsed activity counts are available on first paint. Evidence
+inside individual tools remains on demand. The stream acknowledges the original
+snapshot only after hydration, so later events apply to the assembled transcript.
+Navigation cancels the current read, and a history rewrite discards the collected
+pages. The opening read uses the saved timeline bounds of 4 MiB and 32,768 records.
+If the start cannot be loaded, the chat shows the available tail and offers Refresh.
 Cached settled conversations render immediately while the renderer requests the
 latest saved page, including provider writes that happened without a live event.
 A connection interruption in the selected conversation resumes from its last
 applied cursor. When the last snapshot has a running, waiting or dispatching
-turn, an online reopen paints from a fresh bounded page, so tool activity that
+turn, an online reopen paints from a fresh snapshot, so tool activity that
 changed during navigation appears on the first transcript paint. Offline
 reopening can still use the cached snapshot. The backend provider's source-history
 API remains a full-history read, so a cold provider parse can still dominate
@@ -473,9 +481,11 @@ bounded `leadingPrompt` when the first item belongs to an earlier user message.
 That prompt supplies the turn identity and reminder without moving the page cursor
 or claiming that the intervening evidence has loaded. It survives item eviction
 and cached reopening, and disappears when its actual user row enters the window.
-Older engines can omit it. The visible live window retains
-at most 320 items. Scrolling near either edge automatically loads an adjacent page and evicts
-content at the opposite edge above 320 items. Stable row anchors preserve the
+Older engines can omit it. The latest window budgets 320 items and extends to
+the prompt when that cut lands inside a fully loaded turn, up to 32,768 records.
+Earlier-history reading windows retain their 320-item budget. Scrolling near either
+edge automatically loads an adjacent page and evicts content at the opposite edge.
+Stable row anchors preserve the
 reading position, and loaded history never opts into arrival motion. The optional
 `following`/`next` contract continues forward without gaps while live state keeps
 refreshing. Live state changes update the composer and the identified active
