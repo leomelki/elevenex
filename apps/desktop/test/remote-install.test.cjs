@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, mkdir, readFile, writeFile, readdir, rm } = require('node:fs/promises');
+const { mkdtemp, mkdir, readFile, writeFile, readdir, rm, symlink } = require('node:fs/promises');
 const { dirname, join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { createHash, randomBytes } = require('node:crypto');
@@ -204,6 +204,24 @@ test('Windows native loader rejects truncated stdin and installed PowerShell par
   await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', parse], { env: { ...process.env, EX11_PAYLOAD: path } });
 });
 
+test('SSH commands are one line without literal markers, so ssh -v cannot echo them as remote output', async t => {
+  if (process.platform === 'win32') return t.skip('POSIX loader');
+  const { bootstrapWindowsScript } = require('../dist/remote/runtime-install-windows');
+  const nonce = randomBytes(16).toString('hex');
+  for (const { command } of [await bootstrapScript(release, nonce), await bootstrapWindowsScript(release, nonce)]) {
+    assert.doesNotMatch(command, /[\r\n]/); assert.doesNotMatch(command, /EX11_[A-Z]+:/);
+  }
+  // The loader still reports a missing tool with the marker the classifier reads.
+  const { command } = await bootstrapScript(release, nonce);
+  const bin = await mkdtemp(join(tmpdir(), 'ex-loader-')); t.after(() => rm(bin, { recursive: true, force: true }));
+  await symlink('/bin/sh', join(bin, 'sh'));
+  const missing = await new Promise(resolve => {
+    const child = spawn('/bin/sh', ['-c', command], { env: { PATH: bin }, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = ''; child.stderr.on('data', data => { stderr += data; }); child.once('close', code => resolve({ code, stderr }));
+  });
+  assert.equal(missing.code, 1); assert.match(missing.stderr, /^EX11_COMPATIBILITY: Install head$/m);
+});
+
 test('shell detection handles localized remote command errors, cached Windows hosts and SSH authentication failures', async () => {
   const { connectRemote } = require('../dist/remote/bootstrap');
   const { PassThrough } = require('node:stream');
@@ -221,6 +239,10 @@ test('shell detection handles localized remote command errors, cached Windows ho
     return shells;
   }
   assert.deepEqual(await attempts(undefined, 1, 'sh : El término sh no se reconoce.'), ['posix', 'windows']);
+  // PowerShell 7 as the OpenSSH default shell colors its error; the real stderr filter removes the styling.
+  const { SshStderr } = require('../dist/remote/ssh-authentication');
+  const pwsh = new SshStderr(); const styled = "\u001b[31;1msh: \u001b[31;1mThe term 'sh' is not recognized as a name of a cmdlet, function, script file, or executable program.\u001b[0m\n\u001b[31;1m\u001b[31;1mCheck the spelling of the name, or if a path was included, verify that the path is correct and try again.\u001b[0m\n";
+  assert.deepEqual(await attempts(undefined, 1, pwsh.write(styled) + pwsh.end()), ['posix', 'windows']);
   assert.deepEqual(await attempts('windows', 127, 'powershell.exe: introuvable'), ['windows', 'posix']);
   assert.deepEqual(await attempts(undefined, 255, 'Permission denied (publickey).'), ['posix']);
   assert.deepEqual(await attempts(undefined, 1, 'EX11_COMPATIBILITY: Install tar on the remote PATH'), ['posix']);

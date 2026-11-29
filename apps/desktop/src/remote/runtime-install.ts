@@ -72,15 +72,15 @@ exec "$cache/backend/node/bin/node" "$client/runtime.js" bridge "$root" "$cache"
   // Keep SSH argv bounded as the bridge grows. Read exactly one compressed
   // script before giving the same input stream to the archive and wire protocol.
   const payload = await new Promise<Buffer>((resolve, reject) => gzip(script, (error, bytes) => error ? reject(error) : resolve(bytes)));
-  const loader = `set -eu
-umask 077
-for tool in head gzip mktemp; do command -v "$tool" >/dev/null 2>&1 || { printf 'EX11_COMPATIBILITY: Install %s\\n' "$tool" >&2; exit 1; }; done
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT HUP INT TERM
-head -c ${payload.length} > "$stage/source.gz"
-gzip -dc "$stage/source.gz" > "$stage/source.sh"
-sh "$stage/source.sh"
-`;
+  // One line without literal EX11 markers: `ssh -v` logs the command, and a
+  // continuation line would read as remote output (for example, a marker that
+  // hides a Windows host's "sh not found" and prevents the PowerShell fallback).
+  const loader = [
+    'set -eu', 'umask 077',
+    `for tool in head gzip mktemp; do command -v "$tool" >/dev/null 2>&1 || { printf 'EX11_%s: Install %s\\n' COMPATIBILITY "$tool" >&2; exit 1; }; done`,
+    'stage=$(mktemp -d)', `trap 'rm -rf "$stage"' EXIT HUP INT TERM`,
+    `head -c ${payload.length} > "$stage/source.gz"`, 'gzip -dc "$stage/source.gz" > "$stage/source.sh"', 'sh "$stage/source.sh"',
+  ].join('; ');
   return { command: `sh -c ${shellQuote(loader)}`, payload };
 }
 
