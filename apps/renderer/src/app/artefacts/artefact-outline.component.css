@@ -1,0 +1,143 @@
+:host {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.outline {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 36px;
+  padding: 0 var(--space-3);
+}
+.head h2 { margin: 0; color: var(--ink-muted); }
+.count {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-mono-meta-size);
+  line-height: var(--text-mono-meta-line);
+  font-variant-numeric: tabular-nums;
+}
+
+.scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: 0 var(--space-2) var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.folder {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.segment { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 2ch; }
+.segment.leaf { color: var(--ink); font-weight: var(--text-ui-weight); flex-shrink: 0; max-width: 100%; }
+.divider { opacity: 0.6; }
+
+.row, .part {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast), box-shadow var(--dur-fast);
+}
+.row {
+  height: var(--row-height);
+  padding: 0 var(--space-2);
+  font-size: var(--text-ui-size);
+  line-height: var(--text-ui-line);
+  font-weight: var(--text-ui-weight);
+}
+.row ex-artefact-format-mark { color: var(--ink-muted); }
+.row:hover, .part:hover { background: var(--surface-sunken); }
+.row[aria-current='true'], .part[aria-current='true'] {
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+}
+.row.open ex-artefact-format-mark, .row[aria-current='true'] ex-artefact-format-mark { color: var(--accent); }
+.row:focus-visible, .part:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entry {
+  flex: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--text-overline-size);
+  line-height: var(--text-overline-line);
+  font-weight: var(--text-overline-weight);
+}
+.time {
+  flex: none;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Parts hang under the open artefact on a thin guide, like sessions under a task. */
+.parts {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 1px 0 var(--space-1) 15px;
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--line);
+}
+.part {
+  height: 28px;
+  padding: 0 var(--space-2);
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+.part:hover, .part[aria-current='true'] { color: var(--ink); }
+
+.more, .latest { align-self: flex-start; margin-left: var(--space-1); }
+.latest { gap: var(--space-1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .row, .part { transition: none; }
+}

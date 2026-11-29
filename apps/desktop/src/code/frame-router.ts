@@ -3,15 +3,17 @@ import { isAppUrl } from '../security';
 import type { CodeProtocol } from './protocol';
 import { isCodeWebviewOrigin, isMarkdownPreviewResource, codeWebviewAsset, HTML_PREVIEW_EXTENSION } from './webview';
 import { isHtmlPreviewOrigin } from './html-preview';
+import { isArtefactFrameOrigin, type ArtefactFrames } from '../artefacts/frames';
 
 /** One handler per shell session. Origins, not Electron partitions, isolate tasks.
  * Every request also checks its owning window and initiator; knowing another
  * task's origin never grants that task's transport capability. */
 export class CodeFrameRouter {
   private readonly hosts = new Set<CodeProtocol>();
-  constructor(private readonly session: Session, private readonly devUrl?: string) {
+  constructor(private readonly session: Session, private readonly devUrl?: string, private readonly artefacts?: ArtefactFrames) {
     session.protocol.handle('https', request => {
       const url = new URL(request.url);
+      if (isArtefactFrameOrigin(url)) return this.artefacts?.handle(request, url) ?? new Response(null, { status: 403 });
       if (isHtmlPreviewOrigin(url)) {
         const host = this.findHtmlPreview(url);
         return host ? host.htmlPreview.handle(request, url) : new Response(null, { status: 403 });
@@ -38,6 +40,15 @@ export class CodeFrameRouter {
       if (event.isMainFrame) return;
       const frame = event.frame;
       const destination = new URL(event.url);
+      const previous = URL.parse(frame?.url ?? '');
+      if (previous && isArtefactFrameOrigin(previous) && !isArtefactFrameOrigin(destination)) {
+        event.preventDefault();
+        return;
+      }
+      if (isArtefactFrameOrigin(destination)) {
+        if (!this.artefacts?.allowsNavigation(event, destination, contents.id, this.devUrl)) event.preventDefault();
+        return;
+      }
       if (isHtmlPreviewOrigin(destination)) {
         const previewHost = this.findHtmlPreview(destination);
         if (!previewHost || previewHost.windowId !== contents.id ||
@@ -45,7 +56,6 @@ export class CodeFrameRouter {
             !this.isHtmlPreviewParent(frame?.parent, previewHost.authority)) event.preventDefault();
         return;
       }
-      const previous = URL.parse(frame?.url ?? '');
       if (previous && isHtmlPreviewOrigin(previous)) { event.preventDefault(); return; }
       const host = this.find(event.url);
       if (host && frame?.parent && host.windowId === contents.id) {
@@ -73,6 +83,9 @@ export class CodeFrameRouter {
     const url = new URL(details.url);
     const initiator = details.initiatorOrigin;
     const source = URL.parse(initiator ?? details.frame?.url ?? '');
+    if (isArtefactFrameOrigin(url)) return this.artefacts?.allowsRequest(details, url, this.devUrl) === true;
+    const frameUrl = URL.parse(details.frame?.url ?? '');
+    if ((source && isArtefactFrameOrigin(source)) || (frameUrl && isArtefactFrameOrigin(frameUrl))) return false;
     if (isHtmlPreviewOrigin(url)) {
       const host = this.findHtmlPreview(url);
       if (!host || host.windowId !== details.webContentsId || details.method !== 'GET' ||

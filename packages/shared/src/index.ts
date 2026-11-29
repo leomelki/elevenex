@@ -1,3 +1,5 @@
+import type { TaskArtefactAddress, TaskArtefactPage, TaskArtefactView } from './task-artefacts';
+export * from './task-artefacts';
 import type { TaskAppRun, TaskAppInput, TaskAppFrame, TaskAppClosed, TaskAppWindowContext, TaskAppSetupHelper } from './task-apps';
 export * from './task-apps';
 import type { CodeTarget, CodeAction, CodeBounds, CodePresentation, CodeSurfaceState, CodeOpenFile, CodeWindowContext } from './code-workspace';
@@ -62,6 +64,10 @@ export interface GitStatus {
 }
 
 export interface InvokeContracts {
+  'task-artefact:list': { args: [scopeId: string, taskId: number, after?: number]; result: BackendResult<TaskArtefactPage> };
+  'task-artefact:versions': { args: [scopeId: string, taskId: number, id: string, after?: number]; result: BackendResult<TaskArtefactPage> };
+  'task-artefact:open': { args: [scopeId: string, address: TaskArtefactAddress, requestId: string]; result: BackendResult<TaskArtefactView> };
+  'task-artefact:release': { args: [scopeId: string, requestId: string]; result: void };
   'task-app:read': { args: [scopeId: string, taskId: number]; result: BackendResult<readonly TaskAppRun[]> };
   'task-app:output': { args: [scopeId: string, taskId: number, runId: string]; result: BackendResult<string> };
   'task-app:approve': { args: [scopeId: string, taskId: number, runId: string]; result: BackendResult<void> };
@@ -365,6 +371,10 @@ export interface ElevenexBridge {
   workspaceWaitingSave(expected: EnvironmentSelection, identity: string, input: WaitingWriting): Promise<void>;
   workspaceWait(scopeId: string, input: WorkspaceRevisionWait): Promise<BackendResult<WorkspaceRevision>>;
   workspaceCancelWait(scopeId: string, requestId: string): Promise<void>;
+  taskArtefactList(scopeId: string, taskId: number, after?: number): Promise<BackendResult<TaskArtefactPage>>;
+  taskArtefactVersions(scopeId: string, taskId: number, id: string, after?: number): Promise<BackendResult<TaskArtefactPage>>;
+  taskArtefactOpen(scopeId: string, address: TaskArtefactAddress, requestId: string): Promise<BackendResult<TaskArtefactView>>;
+  taskArtefactRelease(scopeId: string, requestId: string): Promise<void>;
   workspaceRevision(scopeId: string): Promise<BackendResult<WorkspaceRevision>>;
   workspaceProjects(scopeId: string, input: WorkspacePageQuery): Promise<BackendResult<WorkspacePage<WorkspaceProject>>>;
   workspaceProjectNameAvailability(scopeId: string, name: string): Promise<BackendResult<{ readonly available: boolean }>>;

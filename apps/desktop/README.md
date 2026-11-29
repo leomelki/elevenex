@@ -22,6 +22,7 @@ replies expose their changed files and a paginated Changes review; Browser uses 
 see [code-first browser automation](../../docs/browser-agent.md) and
 [the production browser boundary and privacy policy](../renderer/src/app/task-browser/README.md).
 Apps presents task-owned graphical programs and Android emulators through a scoped interactive stream. See [task app launch, viewing and host setup](../../docs/task-apps.md).
+Artefacts collects agent-published snapshots, charts and documents in a task-owned viewer with revision links and chat references. See [publishing and viewing artefacts](../../docs/task-artefacts.md).
 Code provides a genuine task-confined web workbench; Terminal supplies real task-owned user shells and project scripts. See [Code architecture, distribution and recovery](../renderer/src/app/code/README.md), [terminal ownership and recovery](../renderer/src/app/task-terminal/README.md), [chat ownership](../renderer/src/app/session-chat/README.md)
 and the [workspace guide](../renderer/src/app/workspace/README.md).
 The app uses the backend's `desktop-workspace` routes. A versioned capability

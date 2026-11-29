@@ -10,7 +10,7 @@
     @for (exchange of exchanges(); track exchange.renderId ?? exchange.id) {
       @if (exchange.prompt || exchange.attachments?.length || exchange.mentions?.length) {
         <ng-template #promptBody>
-          <ex-element-prose [text]="exchange.prompt" [resolve]="resolve()" [attachments]="exchange.attachments ?? []" />
+          <ex-element-prose [text]="exchange.prompt" [resolve]="resolve()" [attachments]="exchange.attachments ?? []" (openLink)="openLink.emit($event)" />
           @if (exchange.mentions?.length) {
             <div
               class="message-mentions"

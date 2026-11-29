@@ -3,15 +3,18 @@ import {
   Component,
   computed,
   input,
+  output,
 } from "@angular/core";
-import { BROWSER_ELEMENT_MARKERS } from "@elevenex/shared";
+import { BROWSER_ELEMENT_MARKERS, splitArtefactReferences } from "@elevenex/shared";
 import type { ConversationAttachment } from "../conversation.models";
 import { ElementChipComponent } from "./element-chip.component";
-import type { MarkdownAssetResolver } from "../markdown/markdown-parser";
+import type { MarkdownAssetResolver, MarkdownInline } from "../markdown/markdown-parser";
+import { MarkdownInlineComponent } from '../markdown/markdown-inline.component';
 
 type ProsePart =
   | { readonly text: string }
-  | { readonly file: ConversationAttachment };
+  | { readonly file: ConversationAttachment }
+  | { readonly link: readonly MarkdownInline[] };
 
 /**
  * Sent prose with named, inspectable element mentions. Markers without a
@@ -19,8 +22,16 @@ type ProsePart =
  */
 @Component({
   selector: "ex-element-prose",
-  imports: [ElementChipComponent],
-  template: `@for (part of parts(); track $index) {@if ("file" in part) {<ex-element-chip [file]="part.file" [resolve]="resolve()" [inline]="true" />} @else {<ng-container>{{ part.text }}</ng-container>}}`,
+  imports: [ElementChipComponent, MarkdownInlineComponent],
+  template: `
+    @for (part of parts(); track $index) {
+      @if ("file" in part) {
+        <ex-element-chip [file]="part.file" [resolve]="resolve()" [inline]="true" />
+      } @else if ("link" in part) {
+        <ex-markdown-inline [nodes]="part.link" (openLink)="openLink.emit($event)" />
+      } @else {<ng-container>{{ part.text }}</ng-container>}
+    }
+  `,
   styles: `
     :host { display: inline; }
   `,
@@ -30,28 +41,31 @@ export class ElementProseComponent {
   readonly text = input("");
   readonly attachments = input<readonly ConversationAttachment[]>([]);
   readonly resolve = input<MarkdownAssetResolver>();
+  readonly openLink = output<string>();
   readonly parts = computed<readonly ProsePart[]>(() => {
     const labels = new Map(
       this.attachments().flatMap((file) =>
         file.element && file.marker ? [[file.marker, file] as const] : [],
       ),
     );
-    const text = this.text();
-    if (!labels.size) return [{ text }];
     const parts: ProsePart[] = [];
-    let run = "";
-    for (const char of text) {
-      const marker = (BROWSER_ELEMENT_MARKERS as readonly string[]).indexOf(char) + 1;
-      const file = labels.get(marker);
-      if (file === undefined) {
-        run += char;
+    for (const part of splitArtefactReferences(this.text())) {
+      if ('target' in part) {
+        parts.push({ link: [{ kind: 'link', artefact: true, external: false, target: part.target, children: [{ kind: 'text', text: part.label }] }] });
         continue;
       }
+      if (!labels.size) { parts.push(part); continue; }
+      let run = "";
+      for (const char of part.text) {
+        const marker = (BROWSER_ELEMENT_MARKERS as readonly string[]).indexOf(char) + 1;
+        const file = labels.get(marker);
+        if (file === undefined) { run += char; continue; }
+        if (run) parts.push({ text: run });
+        run = "";
+        parts.push({ file });
+      }
       if (run) parts.push({ text: run });
-      run = "";
-      parts.push({ file });
     }
-    if (run) parts.push({ text: run });
     return parts;
   });
 }

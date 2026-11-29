@@ -1,5 +1,7 @@
 import type { TaskAppWindowContext } from '@elevenex/shared';
 import { registerTaskApps } from './task-apps/ipc';
+import { ArtefactFrames } from './artefacts/frames';
+import { registerTaskArtefacts } from './artefacts/ipc';
 import { CodeSurfaces } from './code/surfaces';
 import { registerCodeIpc } from './code/ipc';
 import { app, BrowserWindow, Menu, clipboard, dialog, net, nativeTheme, powerMonitor, protocol, session, shell, type WebContents, type WebFrameMain } from 'electron';
@@ -87,7 +89,10 @@ const remote = new RemoteManager({
 });
 const backendClient = createBackendClient(backend, remote,
   (windowId, snapshot) => sendToWindow(windowId, 'backend-client:changed', snapshot));
-const code = new CodeSurfaces(backendClient.client, join(userData, 'code-runtimes'), join(rendererRoot, 'fonts'), (windowId, target, snapshot) => sendToWindow(windowId, 'code:changed', { target, state: snapshot }), (windowId, target) => sendToWindow(windowId, 'code:exit-requested', target), (context, configurationIdentity) => createWindow(context.selection, context, configurationIdentity), devUrl ? new URL(devUrl).origin : APP_ORIGIN);
+const shellOrigin = devUrl ? new URL(devUrl).origin : APP_ORIGIN;
+const artefactFrames = new ArtefactFrames();
+let artefacts: ReturnType<typeof registerTaskArtefacts> | undefined;
+const code = new CodeSurfaces(backendClient.client, join(userData, 'code-runtimes'), join(rendererRoot, 'fonts'), (windowId, target, snapshot) => sendToWindow(windowId, 'code:changed', { target, state: snapshot }), (windowId, target) => sendToWindow(windowId, 'code:exit-requested', target), (context, configurationIdentity) => createWindow(context.selection, context, configurationIdentity), shellOrigin, artefactFrames);
 const machinePreferences = new MachinePreferences(join(userData, 'machine-preferences.json'));
 let taskBrowser: ReturnType<typeof registerTaskBrowser> | undefined;
 const terminalPreferences = new TerminalPreferences(join(userData, 'terminal-preferences.json'));
@@ -157,9 +162,9 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
   });
   if (!browserOnly) backendClient.client.attach(windowId);
   window.webContents.on('did-start-navigation', (_event, _url, inPlace, isMainFrame) => {
-    if (isMainFrame && !inPlace) { code.detachWindow(windowId); backendClient.client.reset(windowId); }
+    if (isMainFrame && !inPlace) { artefacts?.close(windowId); code.detachWindow(windowId); backendClient.client.reset(windowId); }
   });
-  window.webContents.on('render-process-gone', () => { code.detachWindow(windowId); backendClient.client.reset(windowId); });
+  window.webContents.on('render-process-gone', () => { artefacts?.close(windowId); code.detachWindow(windowId); backendClient.client.reset(windowId); });
   let editorCloseAccepted = false, editorClosePending = false;
   window.on('close', event => {
     if (editorCloseAccepted || quitting) { code.detachWindow(windowId); return; }
@@ -177,11 +182,14 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
       if (!window.isDestroyed()) { editorCloseAccepted = true; window.close(); }
     }).catch(() => undefined).finally(() => { editorClosePending = false; });
   });
-  window.once('closed', () => code.releaseWindow(windowId, () => {
-    machines.detach(windowId);
-    backendClient.client.detach(windowId);
-    void remote.detach(windowId).catch(() => console.error('Remote window cleanup failed'));
-  }));
+  window.once('closed', () => {
+    artefacts?.close(windowId);
+    code.releaseWindow(windowId, () => {
+      machines.detach(windowId);
+      backendClient.client.detach(windowId);
+      void remote.detach(windowId).catch(() => console.error('Remote window cleanup failed'));
+    });
+  });
   window.once('ready-to-show', () => window.show());
   contents.setWindowOpenHandler(({ url }) => {
     openExternal(url);
@@ -275,6 +283,8 @@ void app.whenReady().then(async () => {
   app.once('will-quit', unregisterApps);
   const unregisterCode = registerCodeIpc(code, trusted);
   app.once('will-quit', unregisterCode);
+  artefacts = registerTaskArtefacts(backendClient.client, artefactFrames, trusted, shellOrigin);
+  app.once('will-quit', artefacts.dispose);
   taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, true));
   const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, {
     get owner() { return terminals.owner; },

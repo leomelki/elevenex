@@ -1,4 +1,4 @@
-import { hasAppViewerAccess } from '../config/desktop-access.js';
+import { hasAppViewerAccess, hasDesktopAccess } from '../config/desktop-access.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import type { Response } from 'express';
 import { listWorkspaceFolders } from './desktop-workspace-folders.js';
@@ -59,13 +59,17 @@ export class DesktopWorkspaceController {
     }
     const appOpens = after !== undefined && response.req && hasAppViewerAccess(response.req)
       ? this.navigation.appOpensSince(Number(after)) : [];
+    const artefactChanges = response.req && hasDesktopAccess(response.req)
+      ? this.navigation.artefactChangesSince(after === undefined ? 0 : Number(after)) : [];
     return {
       ...(appOpens.length ? { appOpens } : {}),
+      ...(artefactChanges.length ? { artefactChanges } : {}),
       revision: this.navigation.revision,
       version: 1,
       revisionWait: true,
       chatStream: true,
       taskApps: true,
+      taskArtefacts: true,
       sessionPriority: true,
       sessionNesting: true,
       sessionNestingOrder: true,

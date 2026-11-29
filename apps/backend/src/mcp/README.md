@@ -342,3 +342,11 @@ against the authenticated conversation's task. The [browser design](../../../../
 documents worker isolation, ownership, inline images, bounded diagnostics and
 timeout recovery. Other MCP consumers and legacy desktop mailbox commands keep
 their existing contracts.
+
+## Publishing task artefacts
+
+`publish_artefact`, `list_artefacts`, `list_artefact_versions` and `read_artefact`
+use the authenticated coding task. Publications accept inline content, a
+checkout-relative file, a bundle of linked HTML pages and assets, or native chart
+data. Send the returned chat link to open a saved version.
+See the [agent quick start](../../../../docs/task-artefacts.md).

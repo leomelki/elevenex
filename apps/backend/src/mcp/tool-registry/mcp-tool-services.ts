@@ -1,4 +1,5 @@
 import { TaskAppHost } from '../../task-apps/task-app-host.js';
+import { TaskArtefactsService } from '../../task-artefacts/task-artefacts.service.js';
 import { DesktopBrowserService } from '../../desktop-browser/desktop-browser.service.js';
 import { BranchesService } from '../../branches/branches.service.js';
 import { Injectable } from '@nestjs/common';
@@ -61,5 +62,6 @@ export class McpToolServices {
     readonly portForwarding: DesktopPortForwardingGateway,
     readonly browsers: DesktopBrowserService,
     readonly apps: TaskAppHost,
+    readonly artefacts: TaskArtefactsService,
   ) {}
 }

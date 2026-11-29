@@ -5,6 +5,7 @@ These standalone OnPush components consume renderer view models and emit typed i
 ## Composition and ownership
 
 - `ChatComponent` composes `ChatScroll`, user messages, turns, Markdown and turn navigation from `readonly ChatExchange[]`. Project a composer with `chatComposer`, and optional decision cards with `chatContent`.
+- Task artefact links emit `openLink` from replies and sent prompts. A link on its own paragraph displays an Open card. The connected workspace checks the chat selection and opens the revision and part in Artefacts. Set `Markdown.linksEnabled=false` when presenting a document whose links and media captions should be inert.
 - Enable `Chat.promptEditing` for conversations that can edit saved prompts.
   Exchanges opt in with `promptEditable`, and `promptEditRequested` carries
   the stable prompt ID. `promptEditDisabledReason` keeps the action visible

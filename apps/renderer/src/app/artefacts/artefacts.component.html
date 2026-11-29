@@ -1,0 +1,359 @@
+<div class="layout">
+  <ex-artefact-outline
+    class="outline"
+    [groups]="groups()"
+    [selected]="selected()"
+    [parts]="parts()"
+    [count]="items().length"
+    [more]="more()"
+    [loading]="loading()"
+    [olderWindow]="olderWindow()"
+    (chosen)="outlineChosen($event)"
+    (loadMore)="loadMore.emit()"
+    (latestRequested)="latestRequested.emit()"
+  />
+
+  <section class="main" [attr.aria-label]="current()?.title ?? 'Artefacts'">
+    <div class="toolbar" role="group" aria-label="Artefact controls">
+      <button
+        type="button"
+        class="switcher"
+        aria-haspopup="menu"
+        [cdkMenuTriggerFor]="switcherMenu"
+        [disabled]="!items().length && !olderWindow()"
+        [attr.aria-label]="current() ? 'Choose an artefact. Open: ' + current()!.title : 'Choose an artefact'"
+      >
+        @if (current(); as artefact) {
+          <ex-artefact-format-mark [format]="artefact.format" />
+          @if (currentFolder()) {
+            <span class="crumb">{{ currentFolder() }}</span>
+            <span class="divider" aria-hidden="true">›</span>
+          }
+          <span class="name">{{ artefact.title }}</span>
+        } @else {
+          <ex-icon name="layers" [size]="14" />
+          <span class="name placeholder">{{ items().length ? 'Choose an artefact' : 'Artefacts' }}</span>
+        }
+        <ex-icon class="chevron" name="chevron-down" [size]="14" />
+      </button>
+
+      <div class="heading">
+        @if (current(); as artefact) {
+          @if (currentFolder()) {
+            <span class="crumb">{{ currentFolder() }}</span>
+            <span class="divider" aria-hidden="true">›</span>
+          }
+          <h2 class="name">{{ artefact.title }}</h2>
+          <span class="meta">
+            {{ formats[artefact.format] }} ·
+            <time [attr.datetime]="artefact.publishedAt" [title]="fullTime(artefact.publishedAt)">{{ time(artefact.publishedAt) }}</time>
+            · {{ bytes(artefact.bytes) }}
+          </span>
+        } @else {
+          <h2 class="name placeholder">{{ items().length ? 'Choose an artefact' : 'Artefacts' }}</h2>
+        }
+      </div>
+
+      @if (current()) {
+        <button
+          #versionTrigger
+          type="button"
+          class="version"
+          aria-haspopup="menu"
+          [class.older]="!!olderRevision()"
+          [cdkMenuTriggerFor]="versionMenuTemplate"
+          [attr.aria-label]="versionAccessibleName()"
+          [exTooltip]="versionName()"
+          (cdkMenuOpened)="versionsOpened()"
+          (cdkMenuClosed)="versionsClosed()"
+        >
+          <ex-icon name="clock" [size]="12" />
+          <span class="version-name">{{ versionOrdinal() }}</span>
+          <ex-icon class="chevron" name="chevron-down" [size]="12" />
+        </button>
+      }
+
+      @if (parts().length) {
+        <ex-dropdown
+          class="part-picker"
+          label="Part"
+          appearance="quiet"
+          [options]="partOptions()"
+          [value]="part() ?? ''"
+          (changed)="choosePart($event)"
+        />
+      }
+
+      @if (olderRevision(); as revisions) {
+        <button
+          exButton
+          variant="secondary"
+          size="sm"
+          class="view-latest"
+          [attr.aria-label]="'Showing ' + revisions.shown + ', latest is ' + revisions.latest + '. View latest'"
+          [exTooltip]="'Showing ' + revisions.shown + ', latest is ' + revisions.latest"
+          (click)="viewLatest()"
+        >
+          <ex-icon name="refresh" [size]="14" />
+          View latest
+        </button>
+      }
+
+      <span class="spacer"></span>
+
+      <span class="status" role="status">
+        @if (notice(); as message) {
+          <span class="notice"><ex-icon name="check" [size]="12" />{{ message }}</span>
+        } @else if (reference()?.quote) {
+          <span class="selection" [exTooltip]="reference()!.quote!">Selection</span>
+        }
+      </span>
+
+      <div class="zoom" role="group" aria-label="Zoom">
+        <ex-icon-button icon="minus" label="Zoom out" size="sm" [disabled]="!canZoom() || zoom() <= zoomMin" (pressed)="zoomBy(-1)" />
+        <button
+          type="button"
+          class="zoom-value"
+          [disabled]="!canZoom()"
+          [attr.aria-label]="'Zoom ' + zoomLabel() + '. Reset to fit'"
+          exTooltip="Reset to fit"
+          (click)="setZoom(1)"
+        >{{ zoomLabel() }}</button>
+        <ex-icon-button icon="plus" label="Zoom in" size="sm" [disabled]="!canZoom() || zoom() >= zoomMax" (pressed)="zoomBy(1)" />
+      </div>
+
+      <button type="button" class="overflow" aria-label="Zoom" exTooltip="Zoom" [disabled]="!canZoom()" [cdkMenuTriggerFor]="zoomMenu">
+        <ex-icon name="search" [size]="14" />
+        <span>{{ zoomLabel() }}</span>
+      </button>
+
+      <ex-icon-button
+        icon="at"
+        size="sm"
+        [label]="reference()?.quote ? 'Mention selection in chat' : 'Mention in chat'"
+        [disabled]="!current() || !canMention()"
+        (pressed)="mention()"
+      />
+      <ex-icon-button
+        icon="copy"
+        size="sm"
+        [label]="reference()?.quote ? 'Copy selection reference' : 'Copy reference'"
+        [disabled]="!current()"
+        (pressed)="copy()"
+      />
+    </div>
+
+    <div
+      #viewport
+      class="viewport"
+      [attr.data-kind]="view()?.payload?.kind ?? null"
+      [style.--artefact-zoom]="zoom()"
+      [attr.tabindex]="view() && view()!.payload.kind !== 'html' ? 0 : null"
+      [attr.aria-label]="view() ? view()!.artefact.title : null"
+      [attr.role]="view() && view()!.payload.kind !== 'html' ? 'document' : null"
+      (wheel)="wheel($event)"
+    >
+      @if (view() && loading()) {
+        <ex-progress-line class="refreshing" label="Loading artefact" />
+      }
+
+      @if (error(); as message) {
+        <div class="state" role="alert">
+          <ex-icon name="x" [size]="20" />
+          <p class="state-title">Couldn't load {{ current()?.title ?? 'this artefact' }}</p>
+          <p class="state-detail">{{ message }}</p>
+          <button exButton variant="secondary" size="sm" (click)="retry.emit()">Try again</button>
+        </div>
+      } @else if (view(); as open) {
+        @switch (open.payload.kind) {
+          @case ('html') {
+            @if (frameUrl(); as url) {
+              <ex-artefact-frame
+                class="frame"
+                [url]="url"
+                [title]="open.artefact.title"
+                [zoom]="zoom()"
+                [part]="part()"
+                (statusChange)="frameStatus.set($event)"
+                (selectionChange)="frameSelection($event)"
+              />
+              @if (frameStatus() === 'opening') {
+                <ex-progress-line class="refreshing" label="Opening page" />
+              } @else if (frameStatus() === 'failed') {
+                <div class="state frame-failed" role="alert">
+                  <ex-icon name="x" [size]="20" />
+                  <p class="state-title">{{ open.artefact.title }} didn't open</p>
+                  <p class="state-detail">The page didn't finish loading in its safe frame.</p>
+                  <button exButton variant="secondary" size="sm" (click)="retry.emit()">Try again</button>
+                </div>
+              }
+            } @else {
+              <ng-container [ngTemplateOutlet]="unavailable" />
+            }
+          }
+          @case ('image') {
+            @if (imageUrl(); as src) {
+              <div
+                class="picture"
+                (pointerdown)="panStart($event)"
+                (pointermove)="panMove($event)"
+                (pointerup)="panEnd()"
+                (pointercancel)="panEnd()"
+              >
+                <img
+                  [src]="src"
+                  [alt]="open.artefact.title"
+                  [style.width.px]="imageWidth()"
+                  [class.sized]="imageWidth() !== null"
+                  draggable="false"
+                  (load)="imageLoaded($event)"
+                />
+              </div>
+            } @else {
+              <ng-container [ngTemplateOutlet]="unavailable" />
+            }
+          }
+          @case ('chart') {
+            <div class="paper chart-paper">
+              <ex-artefact-chart
+                [chart]="open.payload.chart"
+                [title]="open.artefact.title"
+                [zoom]="zoom()"
+                [part]="part()"
+                (partSelected)="chartPart($event)"
+              />
+            </div>
+          }
+          @case ('markdown') {
+            <div class="paper document">
+              <ex-artefact-markdown
+                [text]="open.payload.text"
+                [copiedCode]="copiedCode()"
+                (copyCode)="codeCopyRequested.emit($event)"
+              />
+            </div>
+          }
+          @case ('text') {
+            <div class="paper document">
+              <pre class="text">{{ open.payload.text }}</pre>
+            </div>
+          }
+        }
+      } @else if (selected() || loading()) {
+        <ex-skeleton class="loading" variant="message" [count]="4" />
+      } @else if (!items().length && !olderWindow()) {
+        <div class="state empty">
+          <ex-icon name="layers" [size]="24" />
+          <p class="state-title">No artefacts yet</p>
+          <p class="state-detail">Agents publish reports, charts and pages here.</p>
+        </div>
+      } @else {
+        <div class="state">
+          <ex-icon name="layers" [size]="24" />
+          <p class="state-title">Choose an artefact</p>
+          <p class="state-detail">{{ items().length }} published in this task.</p>
+        </div>
+      }
+    </div>
+  </section>
+</div>
+
+<span class="visually-hidden" aria-live="polite">{{ zoomNotice() }}</span>
+
+<ng-template #unavailable>
+  <div class="state">
+    <ex-icon name="lock" [size]="20" />
+    <p class="state-title">This artefact can't be shown here</p>
+    <p class="state-detail">Its content didn't come from a trusted artefact address.</p>
+  </div>
+</ng-template>
+
+<ng-template #switcherMenu>
+  <ex-dropdown-menu class="switcher-menu" label="Artefacts">
+    @if (olderWindow()) {
+      <button exDropdownItem (triggered)="latestRequested.emit()">
+        <ex-icon name="arrow-up" [size]="14" />
+        Back to latest
+      </button>
+      <div role="separator" class="menu-separator"></div>
+    }
+    @for (group of groups(); track group.key) {
+      <div role="group" class="menu-group" [attr.aria-label]="group.path.length ? group.path.join(' / ') : 'Artefacts'">
+        @if (group.path.length) {
+          <div class="menu-heading" aria-hidden="true">{{ group.path.join(' / ') }}</div>
+        }
+        @for (artefact of group.items; track key(artefact)) {
+          <button
+            exDropdownRadio
+            [checked]="current()?.id === artefact.id && current()?.taskId === artefact.taskId"
+            [typeaheadLabel]="artefact.title"
+            (triggered)="choose(artefact)"
+          >
+            <ex-artefact-format-mark [format]="artefact.format" />
+            <span class="menu-title">{{ artefact.title }}</span>
+            <time class="menu-time" [attr.datetime]="artefact.publishedAt">{{ time(artefact.publishedAt) }}</time>
+          </button>
+        }
+      </div>
+    }
+    @if (more()) {
+      <div role="separator" class="menu-separator"></div>
+      <button exDropdownItem [disabled]="loading()" (triggered)="loadMore.emit()">
+        {{ loading() ? 'Loading…' : 'Show more' }}
+      </button>
+    }
+  </ex-dropdown-menu>
+</ng-template>
+
+<ng-template #versionMenuTemplate>
+  <ex-dropdown-menu #versionMenuSurface class="version-menu" [label]="'Versions of ' + (current()?.title ?? 'this artefact')">
+    @for (version of currentVersions(); track version.revision) {
+      <button
+        #versionRow
+        exDropdownRadio
+        [checked]="version.revision === shownRevision()"
+        [typeaheadLabel]="versionLabel(version)"
+        (triggered)="chooseVersion(version)"
+      >
+        <span class="version-row-label">
+          <span class="version-row-ordinal">{{ versionOrdinalOf(version) }}</span>
+          @if (version.versionLabel?.trim(); as name) {
+            <span class="version-row-name">{{ name }}</span>
+          }
+        </span>
+        @if (version.revision === latestRevision()) {
+          <span class="version-latest">Latest</span>
+        }
+        <time class="menu-time" [attr.datetime]="version.publishedAt" [title]="fullTime(version.publishedAt)">{{ time(version.publishedAt) }}</time>
+      </button>
+    }
+    @if (versionsError(); as message) {
+      @if (currentVersions().length) {
+        <div role="separator" class="menu-separator"></div>
+      }
+      <button #versionRetryRow exDropdownItem class="version-retry" typeaheadLabel="Try again" (triggered)="retryVersions()">
+        <span class="version-retry-text">
+          <span>Couldn't load versions. Try again</span>
+          <span class="version-retry-detail">{{ message }}</span>
+        </span>
+      </button>
+    } @else if (!currentVersions().length) {
+      <button #versionPendingRow exDropdownItem [disabled]="true">
+        Loading versions…
+      </button>
+    } @else if (versionsMore()) {
+      <div role="separator" class="menu-separator"></div>
+      <button #versionPendingRow exDropdownItem [disabled]="versionsLoading()" (triggered)="requestVersions(true)">
+        {{ versionsLoading() ? 'Loading…' : 'Show more' }}
+      </button>
+    }
+  </ex-dropdown-menu>
+</ng-template>
+
+<ng-template #zoomMenu>
+  <ex-dropdown-menu label="Zoom">
+    <button exDropdownItem [disabled]="zoom() >= zoomMax" (triggered)="zoomBy(1)">Zoom in</button>
+    <button exDropdownItem [disabled]="zoom() <= zoomMin" (triggered)="zoomBy(-1)">Zoom out</button>
+    <button exDropdownItem (triggered)="setZoom(1)">Reset to fit</button>
+  </ex-dropdown-menu>
+</ng-template>

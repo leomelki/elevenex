@@ -4,6 +4,7 @@ const terminalMethods = ['taskTerminalAttach', 'taskTerminalDetach', 'taskTermin
 // and app:// handler, rather than Node mocks. Not part of the headless unit suite.
 const { app, BrowserWindow, Menu, nativeTheme, nativeImage, clipboard, ClipboardItem } = require('electron');
 terminalMethods.push('taskTerminalCopyPort');
+const artefactContract = require('./artefact-contract.cjs');
 const assert = require('node:assert/strict');
 process.on('uncaughtException', error => { console.error('Uncaught smoke error:', error); app.exit(1); });
 const { mkdtempSync } = require('node:fs');
@@ -55,6 +56,9 @@ const chatPromptEdit = { taskId: 1, sessionId: 2, itemId: 'saved-prompt', text: 
 const chatDelivery = { taskId: 1, sessionId: 2, deliveryId: '12345678-1234-4234-8234-123456789abc', status: 'accepted' };
 const editActions = [];
 const testAppRun = { runId: '50cbfe13-ccf4-4920-864b-b3a14cde5593', taskId: 1, name: 'Electron', startedAt: 12, mode: 'stream', status: 'requested', setupIssue: 'macos-screen-recording', pendingLaunch: { executable: 'pnpm', args: ['desktop:dev'] } };
+const artefactContent = '# Benchmark';
+const artefact = { taskId: 1, id: 'benchmark', revision: 4, title: 'Benchmark', folder: ['Release'], entry: true,
+  format: 'markdown', bytes: Buffer.byteLength(artefactContent), publishedAt: '2026-11-29T12:30:00.000Z', parts: [], sessionId: 2 };
 let approvedApps = 0;
 let settingsOpened = 0;
 let helperReveals = 0;
@@ -91,6 +95,20 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
     };
     const http = createServer((request, response) => {
       const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1');
+      if (pathname === '/api/desktop-workspace/tasks/1/artefacts/benchmark/versions') {
+        assert.equal(request.method, 'GET');
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ taskId: 1, items: [{ ...artefact, version: 2 }, { ...artefact, revision: 2, version: 1 }], next: null }));
+        return;
+      }
+      if (pathname === '/api/desktop-workspace/tasks/1/artefacts' || pathname === '/api/desktop-workspace/tasks/1/artefacts/benchmark') {
+        const list = !pathname.endsWith('/benchmark');
+        assert.equal(request.method, 'GET');
+        assert.equal(searchParams.get('revision'), list ? null : '4');
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(list ? { taskId: 1, items: [artefact], next: null } : { artefact, content: artefactContent }));
+        return;
+      }
       if (pathname === '/api/task-apps/1/' + testAppRun.runId + '/setup-settings') {
         assert.equal(request.method, 'POST');
         settingsOpened++;
@@ -331,7 +349,7 @@ void (async () => {
     backend: await window.elevenex.retryBackend(),
   }))()`);
   assert.equal(bridge.node, 'undefined');
-  assert.deepEqual(bridge.keys, ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, ...terminalMethods, ...appMethods, ...chatStreamMethods, 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatPromptEdit', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'taskBrowserRead', 'taskBrowserCommand', 'taskBrowserConfigure', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'].sort());
+  assert.deepEqual(bridge.keys, ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, ...terminalMethods, ...appMethods, ...artefactContract.methods, ...chatStreamMethods, 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatPromptEdit', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'taskBrowserRead', 'taskBrowserCommand', 'taskBrowserConfigure', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'].sort());
   assert.equal(typeof bridge.version, 'string');
   assert.deepEqual(bridge.status, { path: '/mock/workspace', branch: 'main', staged: [], modified: ['README.md'], untracked: [], mock: true });
   assert.equal(bridge.invalidRejected, true);
@@ -425,6 +443,13 @@ void (async () => {
   assert.equal(taskKeptOpen, true);
   assert.equal(await window.webContents.executeJavaScript(`window.elevenex.workspaceDeleteSession('${firstScope.scope.id}', {taskId:1,sessionId:0}).then(()=>false,()=>true)`), true);
   console.log('Unstarted session deletion passed through the sandboxed preload and scoped HTTP adapter');
+  assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.taskArtefactList('${firstScope.scope.id}', 1)`),
+    { ok: true, value: { taskId: 1, items: [artefact], next: null } });
+  assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.taskArtefactOpen('${firstScope.scope.id}', { taskId: 1, id: 'benchmark', revision: 4 }, crypto.randomUUID())`),
+    { ok: true, value: { artefact, payload: { kind: 'markdown', text: artefactContent } } });
+  const savedVersions = await window.webContents.executeJavaScript(`window.elevenex.taskArtefactVersions('${firstScope.scope.id}', 1, 'benchmark')`);
+  assert.deepEqual(savedVersions.value.items.map(item => item.version), [2, 1]);
+  console.log('Task artefact catalogue, versions and pinned revision passed through native preload and scoped HTTP.');
   const appRuns = await window.webContents.executeJavaScript(`window.elevenex.taskAppsRead('${firstScope.scope.id}', 1)`);
   assert.deepEqual(appRuns, { ok: true, value: [testAppRun] });
   assert.equal(await window.webContents.executeJavaScript(`window.elevenex.taskAppOpenSetupSettings('stale',1,'${testAppRun.runId}').then(r => r.error.code)`), 'stale-scope');

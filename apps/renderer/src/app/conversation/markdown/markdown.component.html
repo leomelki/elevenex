@@ -6,6 +6,8 @@
         <p>
           <ex-markdown-inline
             [nodes]="block.content"
+            [linksEnabled]="linksEnabled()"
+            [standaloneArtefact]="block.content.length === 1"
             (openFile)="openFile.emit($event)"
             (openLink)="openLink.emit($event)"
           />
@@ -15,6 +17,7 @@
         <h2 [attr.aria-level]="block.level" [class.small]="block.level > 1">
           <ex-markdown-inline
             [nodes]="block.content"
+            [linksEnabled]="linksEnabled()"
             (openFile)="openFile.emit($event)"
             (openLink)="openLink.emit($event)"
           />
@@ -40,6 +43,7 @@
         </blockquote>
       }
       @case ("embeds") {
+        @if (linksEnabled()) {
         <ex-markdown-media-group
           [items]="block.items"
           [resolve]="resolve()"
@@ -47,6 +51,9 @@
           (openFile)="openFile.emit($event)"
           (openPage)="openPage.emit($event)"
         />
+        } @else {
+          @for (item of block.items; track $index) { <p>{{ item.caption }}</p> }
+        }
       }
       @case ("rule") {
         <hr />
@@ -99,6 +106,7 @@
                   <th scope="col">
                     <ex-markdown-inline
                       [nodes]="header"
+                      [linksEnabled]="linksEnabled()"
                       (openFile)="openFile.emit($event)"
                       (openLink)="openLink.emit($event)"
                     />
@@ -113,6 +121,7 @@
                     <td>
                       <ex-markdown-inline
                         [nodes]="cell"
+                      [linksEnabled]="linksEnabled()"
                         (openFile)="openFile.emit($event)"
                         (openLink)="openLink.emit($event)"
                       />
@@ -125,6 +134,7 @@
         </div>
       }
       @case ("embed") {
+        @if (linksEnabled()) {
         <ex-markdown-media
           [path]="block.path"
           [caption]="block.caption"
@@ -133,6 +143,7 @@
           (openFile)="openFile.emit($event)"
           (openPage)="openPage.emit($event)"
         />
+        } @else { <p>{{ block.caption }}</p> }
       }
     }
   }

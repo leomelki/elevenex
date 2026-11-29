@@ -21,6 +21,7 @@ import { WorkspaceSessionHierarchy } from './workspace-session-hierarchy';
 import { WorkspaceSessionArchives } from './workspace-session-archives';
 import { WorkspaceNavigationObserver } from './workspace-navigation-observer';
 import { WorkspaceAppReveal } from './workspace-app-reveal';
+import { ArtefactStore } from '../artefacts/artefact-store';
 import { WorkspaceResume } from './workspace-resume';
 import { WorkspaceRestoration, projectWindowCursor, type RestoredTaskWindow } from './workspace-restoration';
 
@@ -81,6 +82,8 @@ export class WorkspaceStore {
   readonly chatStreamAvailable = computed(() => !!this.chosen() && this.chosen()?.scopeId === this.chatStreamScope());
   readonly hierarchy = new WorkspaceSessionHierarchy();
   readonly taskAppsAvailable = signal(false);
+  readonly taskArtefactsAvailable = signal(false);
+  private readonly artefacts = inject(ArtefactStore, { optional: true });
   readonly appLink = signal<(WorkspaceSelection & { readonly runId: string }) | null>(null);
   private showingWorkspace = false;
   private readonly appReveal = new WorkspaceAppReveal(this.document, () =>
@@ -280,9 +283,11 @@ export class WorkspaceStore {
             const result = await this.bridge.workspaceRevision(next);
             if (result.ok) this.applyCapabilities(next, result.value);
             return result;
-          }, () => this.valid(next) && !this.loading() && !this.busy() && !this.pendingTask() && !this.sessionCreation.items().some(item => item.status === 'creating'), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: (after, requestId) => {
+          }, () => this.valid(next) && !this.loading() && !this.busy() && !this.pendingTask() && !this.sessionCreation.items().some(item => item.status === 'creating'), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: async (after, requestId) => {
             const wait = () => this.bridge.workspaceWait(next, { after, requestId });
-            return this.taskAppsAvailable() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait();
+            const result = await (this.taskAppsAvailable() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait());
+            if (result.ok && this.valid(next)) this.artefacts?.invalidate(next, result.value.artefactChanges);
+            return result;
           }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) });
         }
       });
@@ -349,7 +354,7 @@ export class WorkspaceStore {
     this.panelOpen.set(true);
   }
   selectPanel(panel: string): void {
-    if (panel === 'terminal' || panel === 'actions' || panel === 'changes' || panel === 'code' || panel === 'browser' || panel === 'apps') {
+    if (panel === 'terminal' || panel === 'actions' || panel === 'changes' || panel === 'artefacts' && this.taskArtefactsAvailable() || panel === 'code' || panel === 'browser' || panel === 'apps') {
       this.setPanel(panel, this.taskSelection()?.taskId);
     }
   }
@@ -417,7 +422,7 @@ export class WorkspaceStore {
     this.activeProject.set(context.projectId === null ? 'all' : String(context.projectId));
     const view = context.workspace;
     if (!view) return;
-    this.setPanel(view.panel, context.taskId ?? undefined);
+    this.setPanel(view.panel === 'artefacts' && !this.taskArtefactsAvailable() ? 'changes' : view.panel, context.taskId ?? undefined);
     this.panelOpen.set(view.panelOpen); this.wideReview.set(view.panelOpen && view.wideReview);
     this.focused.set(view.focused); this.filter.set(view.closed ? null : view.filter);
     this.currentProjectCursor = view.projectCursor ?? undefined;
@@ -1444,6 +1449,8 @@ export class WorkspaceStore {
     this.commitPanelAvailable.set(capability?.commitPanel === true);
     this.projectImagesAvailable.set(capability?.projectImages === true);
     this.taskAppsAvailable.set(capability?.taskApps === true);
+    this.taskArtefactsAvailable.set(capability?.taskArtefacts === true);
+    this.artefacts?.invalidate(scope, capability?.artefactChanges);
     this.sessionPriorityAvailable.set(capability?.sessionPriority === true);
     this.sessionNestingAvailable.set(capability?.sessionNesting === true);
     this.sessionNestingOrderAvailable.set(capability?.sessionNestingOrder === true);
@@ -1455,6 +1462,7 @@ export class WorkspaceStore {
   private reset(scope: string | null): void {
     this.chatStreamScope.set(null);
     this.taskAppsAvailable.set(false); this.appLink.set(null); this.appReveal.reset();
+    this.taskArtefactsAvailable.set(false);
     this.sessionArchiveChildrenAvailable.set(false);
     this.projectImagesAvailable.set(false);
     this.priorityRecords.set(new Map()); this.sessionPriorityAvailable.set(false);

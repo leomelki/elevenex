@@ -1,6 +1,8 @@
 import { TaskAppsComponent } from '../../task-apps';
+import { ArtefactsComponent, artefactPartLabel } from '../../artefacts';
+import { ArtefactStore } from '../../artefacts/artefact-store';
 import { CodePanelComponent } from '../../code';
-import type { CodeTarget, CodeFileIntent } from '@elevenex/shared';
+import { isTaskArtefactFilePath, isTaskArtefactPart, taskArtefactMarkdownLink, type TaskArtefactAddress, type CodeTarget, type CodeFileIntent } from '@elevenex/shared';
 import type { TaskBrowserWindowContext } from '@elevenex/shared';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { TaskBrowserComponent, type BrowserComposerIntent } from '../../task-browser';
@@ -26,8 +28,8 @@ import { SessionChatClient } from '../../backend/session-chat-client.service';
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal],
-  imports: [TaskAppsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, AutoHeightDirective, FoldComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent],
+  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal],
+  imports: [TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, AutoHeightDirective, FoldComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -65,6 +67,11 @@ export class MachineWorkspaceComponent {
   readonly panelOpen = this.store.panelOpen;
   readonly panel = this.store.panel;
   readonly wideReview = this.store.wideReview;
+  protected readonly artefacts = inject(ArtefactStore);
+  private readonly shell = viewChild(AppShellComponent);
+  protected readonly artefactNotice = signal('');
+  protected readonly copiedArtefactCode = signal<string | null>(null);
+  private artefactCopyTimer?: ReturnType<typeof setTimeout>;
   protected readonly taskApps = viewChild(TaskAppsComponent);
   protected onAppsIdle(): void {
     if (this.panel() !== 'apps') return;
@@ -210,6 +217,17 @@ export class MachineWorkspaceComponent {
       if (selected && target && selected.taskId === target.taskId && selected.sessionId === target.sessionId && selected.scopeId !== target.scopeId && !this.store.offline() && !this.store.restoring()) this.reviewTarget.set({ ...target, scopeId: selected.scopeId });
     });
     effect(() => this.store.connect(this.machine(), this.active() || this.preparing(), this.active()));
+    effect(() => {
+      const target = this.store.taskArtefactsAvailable() && !this.store.offline() ? this.store.taskSelection() : null;
+      const visible = this.active() && this.panel() === 'artefacts' && (this.panelOpen() || this.shell()?.panelPresent() === true);
+      untracked(() => this.artefacts.connect(target, visible));
+    });
+    effect(() => {
+      this.artefacts.document();
+      this.artefactNotice.set('');
+      this.copiedArtefactCode.set(null);
+      clearTimeout(this.artefactCopyTimer);
+    });
     let creationOrigin: string | null = null;
     afterRenderEffect(() => {
       const key = this.store.selectedCreationKey();
@@ -257,6 +275,7 @@ export class MachineWorkspaceComponent {
     inject(DestroyRef).onDestroy(() => {
       this.terminalBrowserOpening = undefined;
       clearTimeout(this.terminalCopyTimer);
+      clearTimeout(this.artefactCopyTimer);
       this.stopLaunch();
       if (this.composerFocusFrame !== undefined) cancelAnimationFrame(this.composerFocusFrame);
     });
@@ -303,6 +322,70 @@ export class MachineWorkspaceComponent {
     void this.taskBrowser()?.beginElementPick(request.tabId);
   }
   private readonly chat = viewChild(SessionChatComponent);
+  protected readonly canMentionArtefact = computed(() => this.chat()?.canStageArtefact() === true);
+
+  openChatArtefact(intent: ChatSelection & { readonly address: TaskArtefactAddress }): void {
+    const selected = this.store.selected();
+    if (!this.store.taskArtefactsAvailable() || !this.active() || this.store.offline() ||
+        selected?.scopeId !== intent.scopeId || selected.taskId !== intent.taskId || selected.sessionId !== intent.sessionId ||
+        intent.address.taskId !== selected.taskId) return;
+    this.store.selectPanel('artefacts');
+    this.panelOpen.set(true);
+    this.artefacts.connect(selected, true);
+    this.artefacts.select(intent.address);
+  }
+
+  mentionArtefact(reference: { readonly part?: string; readonly quote?: string; readonly page?: string }): void {
+    const text = this.artefactReference(reference);
+    if (!text || !this.canMentionArtefact()) return;
+    if (!this.chat()?.stageArtefactReference(text)) {
+      this.artefactNotice.set('The draft is too long to add this reference.');
+      return;
+    }
+    if (matchMedia('(max-width: 700px)').matches) this.closePanel();
+    this.wideReview.set(false);
+    const selected = this.store.selected();
+    if (this.composerFocusFrame !== undefined) cancelAnimationFrame(this.composerFocusFrame);
+    this.composerFocusFrame = requestAnimationFrame(() => {
+      this.composerFocusFrame = undefined;
+      if (this.active() && this.store.selected() === selected) this.focusWriting();
+    });
+  }
+
+  copyArtefactReference(reference: { readonly part?: string; readonly quote?: string; readonly page?: string }): void {
+    const text = this.artefactReference(reference);
+    if (text) void this.copyArtefactText(text, false);
+  }
+
+  protected async copyArtefactText(text: string, code: boolean): Promise<void> {
+    const document = this.artefacts.document();
+    if (!document) return;
+    try {
+      await this.terminalBridge.writeClipboardText(text);
+      if (this.artefacts.document() !== document) return;
+      clearTimeout(this.artefactCopyTimer);
+      this.artefactNotice.set(code ? 'Code copied' : 'Reference copied');
+      if (code) this.copiedArtefactCode.set(text);
+      this.artefactCopyTimer = setTimeout(() => { this.artefactNotice.set(''); this.copiedArtefactCode.set(null); }, 2000);
+    } catch {
+      if (this.artefacts.document() === document) this.artefactNotice.set('Could not write to the clipboard.');
+    }
+  }
+
+  private artefactReference({ part, quote, page }: { readonly part?: string; readonly quote?: string; readonly page?: string }): string | null {
+    const document = this.artefacts.document(), target = this.store.taskSelection();
+    if (!document || document.artefact.taskId !== target?.taskId || this.store.offline() ||
+        !this.panelOpen() || this.panel() !== 'artefacts') return null;
+    const artefact = document.artefact;
+    const anchor = isTaskArtefactPart(part) ? part : undefined;
+    const label = anchor ? artefactPartLabel(document, anchor) ?? anchor : undefined;
+    const promptText = (value: string) => value.replace(/[❶-❽]/gu, marker => String(marker.charCodeAt(0) - 0x2775));
+    const title = promptText(label ? `${artefact.title} — ${label}` : artefact.title);
+    const excerpt = quote && Array.from(quote.slice(0, 320), character =>
+      character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127 ? ' ' : character).join('').replace(/\s+/g, ' ').trim();
+    const link = taskArtefactMarkdownLink({ ...artefact, part: anchor, page: isTaskArtefactFilePath(page) ? page : undefined }, title);
+    return excerpt ? `${link}\n> ${promptText(excerpt)}` : link;
+  }
 
   async openAgentSession(event: { readonly source: ChatSelection; readonly intent: AgentWorkIntent & {
     readonly target: { readonly kind: 'session'; readonly session: SessionAgentReference };

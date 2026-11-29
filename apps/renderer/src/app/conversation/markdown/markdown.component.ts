@@ -41,6 +41,7 @@ export class MarkdownComponent {
   readonly source = input.required<string>();
   readonly streaming = input(false);
   readonly active = input(true);
+  readonly linksEnabled = input(true);
   readonly copiedCode = input<string | null>(null);
   readonly resolve = input<MarkdownAssetResolver>();
   readonly blocks = computed(() =>

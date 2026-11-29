@@ -27,22 +27,30 @@
         /></s>
       }
       @case ("link") {
+        @if (!linksEnabled()) {
+          <ng-container *ngTemplateOutlet="inline; context: { $implicit: node.children }" />
+        } @else {
         <button
           type="button"
-          [class.file]="!node.external"
+          [class.file]="!node.external && !node.artefact"
+          [class.artefact]="node.artefact"
+          [class.artefact-card]="node.artefact && standaloneArtefact()"
           (click)="
-            (node.external || node.app)
+            (node.external || node.app || node.artefact)
               ? openLink.emit(node.target)
               : openFile.emit(node.target)
           "
         >
-          <ng-container
-            *ngTemplateOutlet="inline; context: { $implicit: node.children }"
-          />
+          @if (node.artefact) { <ex-icon name="layers" [size]="standaloneArtefact() ? 18 : 13" /> }
+          <span class="link-label"><ng-container *ngTemplateOutlet="inline; context: { $implicit: node.children }" /></span>
+          @if (node.artefact && standaloneArtefact()) {
+            <span aria-hidden="true" class="artefact-action">Open <ex-icon name="chevron-right" [size]="13" /></span>
+          }
           @if (node.external) {
-            <span aria-hidden="true">↗</span>
+            <span class="external" aria-hidden="true">↗</span>
           }
         </button>
+        }
       }
     }
   }

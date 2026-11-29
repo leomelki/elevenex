@@ -1,5 +1,5 @@
 import { taskAppLinkId } from '../conversation';
-import { elementMarkersIn, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference } from '@elevenex/shared';
+import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
 import { OpensWhenBackComponent } from '../machines';
 import { DOCUMENT } from '@angular/common';
 import { SessionChatAttachments } from './session-chat-attachments';
@@ -158,6 +158,7 @@ export class SessionChatComponent {
   readonly creationCheck = output<void>();
   readonly creationDiscard = output<void>();
   readonly archived = input(false);
+  readonly artefactsAvailable = input(true);
   readonly workspaceUnavailable = input(false);
   readonly active = input(true);
   readonly machineName = input('the machine');
@@ -177,9 +178,21 @@ export class SessionChatComponent {
     if (selection && !this.store.readOnly() && !this.store.busy()) this.browserPickRequested.emit({ ...selection, ...(tabId ? { tabId } : {}) });
   }
   readonly appRequested = output<ChatSelection & { readonly runId: string }>();
+  readonly artefactRequested = output<ChatSelection & { readonly address: TaskArtefactAddress }>();
   readonly fileLinkRequested = output<ChatSelection & { readonly path: string }>();
   readonly reviewRequested = output<ChatSelection & { readonly turnId: string; readonly path?: string }>();
   readonly store = inject(SessionChatStore);
+  readonly canStageArtefact = computed(() => this.active() && !!this.selection() && !this.store.readOnly() &&
+    !this.store.historical() && !this.store.busy() && !this.store.uncertain());
+
+  stageArtefactReference(reference: string): boolean {
+    if (!this.canStageArtefact()) return false;
+    const draft = this.store.draft();
+    const next = (draft ? draft + '\n\n' : '') + reference;
+    if (next.length > SESSION_CHAT_PROMPT_LIMIT) return false;
+    this.store.setDraft(next);
+    return true;
+  }
   private readonly agentTurns = new SessionAgentTurnProjection();
   protected readonly exchanges = computed(() => this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId),
     { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
@@ -819,6 +832,19 @@ export class SessionChatComponent {
       );
   }
   openLink(value: string): void {
+    const address = parseTaskArtefactLink(value);
+    if (address) {
+      const selection = this.selection();
+      if (!this.artefactsAvailable()) {
+        this.store.error.set('This machine needs an update to open artefacts.');
+      } else if (selection?.taskId === address.taskId && !this.store.offline()) {
+        this.agentId.set(null);
+        this.artefactRequested.emit({ ...selection, address });
+      } else {
+        this.store.error.set('Open the conversation’s task on its machine to view this artefact.');
+      }
+      return;
+    }
     const runId = taskAppLinkId(value);
     if (runId) {
       const selection = this.selection();

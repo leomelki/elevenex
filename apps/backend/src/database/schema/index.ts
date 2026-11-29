@@ -25,5 +25,6 @@ export * from './turn-changes.schema.js';
 export * from './antigravity-turns.schema.js';
 export * from './desktop-workspace.schema.js';
 export * from './task-app-journal.schema.js';
+export * from './task-artefacts.schema.js';
 
 export * from './session-reply-returns.schema.js';

@@ -1,0 +1,130 @@
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { and, desc, eq, lt, sql } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
+import {
+  TASK_ARTEFACT_PAGE_SIZE,
+  type TaskArtefact,
+  type TaskArtefactAddress,
+  type TaskArtefactBundle,
+  type TaskArtefactPage,
+  type TaskArtefactPart,
+} from '@elevenex/shared';
+import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
+import { sessions, taskArtefacts, workspaces } from '../database/schema/index.js';
+import { NavigationEventsService } from '../navigation/navigation-events.service.js';
+import { artefactContent, type ArtefactSource } from './task-artefact-content.js';
+
+const { current, content, fingerprint } = taskArtefacts;
+const metadata = {
+  taskId: taskArtefacts.taskId, id: taskArtefacts.id, revision: taskArtefacts.revision,
+  title: taskArtefacts.title, folder: taskArtefacts.folder, entry: taskArtefacts.entry,
+  format: taskArtefacts.format, publishedAt: taskArtefacts.publishedAt, bytes: taskArtefacts.bytes,
+  parts: taskArtefacts.parts, sessionId: taskArtefacts.sessionId,
+  version: taskArtefacts.version, versionLabel: taskArtefacts.versionLabel,
+};
+function publicMetadata({ versionLabel, ...row }: Omit<TaskArtefact, 'versionLabel'> & { readonly versionLabel: string | null }): TaskArtefact {
+  return { ...row, ...(versionLabel === null ? {} : { versionLabel }) };
+}
+const isCurrent = sql`${current} = 1`;
+const byId = (taskId: number, id: string) => and(eq(taskArtefacts.taskId, taskId), eq(taskArtefacts.id, id));
+
+export interface ArtefactPublication extends ArtefactSource {
+  readonly id: string;
+  readonly title: string;
+  readonly folder: readonly string[];
+  readonly entry: boolean;
+  readonly parts: readonly TaskArtefactPart[];
+  readonly expectedRevision?: number;
+  readonly versionLabel?: string;
+}
+
+@Injectable()
+export class TaskArtefactsService {
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    private readonly navigation: NavigationEventsService,
+  ) {}
+
+  list(taskId: number, after?: number): TaskArtefactPage {
+    const items = this.db.select(metadata).from(taskArtefacts).where(and(
+      eq(taskArtefacts.taskId, taskId), isCurrent,
+      after === undefined ? undefined : lt(taskArtefacts.revision, after),
+    )).orderBy(desc(taskArtefacts.revision)).limit(TASK_ARTEFACT_PAGE_SIZE + 1).all();
+    const page = items.slice(0, TASK_ARTEFACT_PAGE_SIZE).map(publicMetadata);
+    return { taskId, items: page, next: items.length > page.length ? page.at(-1)!.revision : null };
+  }
+
+  versions(taskId: number, id: string, after?: number): TaskArtefactPage {
+    const rows = this.db.select(metadata).from(taskArtefacts).where(and(
+      byId(taskId, id), after === undefined ? undefined : lt(taskArtefacts.revision, after),
+    )).orderBy(desc(taskArtefacts.revision)).limit(TASK_ARTEFACT_PAGE_SIZE + 1).all();
+    const items = rows.slice(0, TASK_ARTEFACT_PAGE_SIZE).map(publicMetadata);
+    return { taskId, items, next: rows.length > items.length ? items.at(-1)!.revision : null };
+  }
+
+  read(address: TaskArtefactAddress): { artefact: TaskArtefact; content: string; bundle?: TaskArtefactBundle } {
+    const row = this.db.select({ artefact: metadata, content, bundle: taskArtefacts.bundle }).from(taskArtefacts).where(and(
+      byId(address.taskId, address.id),
+      address.revision === undefined ? isCurrent : eq(taskArtefacts.revision, address.revision),
+    )).get();
+    if (!row) throw new NotFoundException('This artefact revision was not found in this task.');
+    return { artefact: publicMetadata(row.artefact), content: row.content, ...(row.bundle ? { bundle: row.bundle } : {}) };
+  }
+
+  async publish(taskId: number, sessionId: number, input: ArtefactPublication, signal: AbortSignal): Promise<TaskArtefact> {
+    signal.throwIfAborted();
+    if (new Set(input.parts.map(part => part.id)).size !== input.parts.length) {
+      throw new BadRequestException('Artefact part IDs must be distinct.');
+    }
+    if (input.format !== 'html' && input.parts.length) throw new BadRequestException('Custom parts are supported for HTML. Markdown and charts supply their own parts.');
+    const task = this.publicationTarget(taskId, sessionId);
+    const payload = await artefactContent(task.path, input, signal);
+    signal.throwIfAborted();
+    const { id, title, folder, entry, format, expectedRevision, versionLabel } = input;
+    const parts = payload.parts ?? input.parts;
+    const hash = createHash('sha256').update(JSON.stringify([
+      title, folder, entry, format, parts, payload.content,
+      ...(payload.bundle || versionLabel ? [payload.bundle, versionLabel] : []),
+    ])).digest('hex');
+    const result = this.db.transaction(tx => {
+      const latestTask = this.publicationTarget(taskId, sessionId, tx);
+      if (latestTask.createdAt !== task.createdAt || latestTask.path !== task.path ||
+          latestTask.poolWorktreeId !== task.poolWorktreeId) {
+        throw new ConflictException('The task checkout changed while publishing.');
+      }
+      const latest = tx.select({ artefact: metadata, fingerprint }).from(taskArtefacts)
+        .where(and(byId(taskId, id), isCurrent)).get();
+      if (latest?.fingerprint === hash) return { artefact: latest.artefact, changed: false };
+      if (latest?.artefact.revision !== expectedRevision) {
+        throw new ConflictException({
+          code: 'artefact_revision_conflict',
+          message: 'The artefact changed. Read its current revision before publishing an update.',
+          currentRevision: latest?.artefact.revision ?? null,
+        });
+      }
+      if (latest) tx.update(taskArtefacts).set({ current: false })
+        .where(eq(taskArtefacts.revision, latest.artefact.revision)).run();
+      const artefact = tx.insert(taskArtefacts).values({
+        taskId, id, title, folder, entry, format, parts, current: true, sessionId,
+        publishedAt: new Date().toISOString(), fingerprint: hash, content: payload.content, bytes: payload.bytes,
+        bundle: payload.bundle, version: (latest?.artefact.version ?? 0) + 1, versionLabel,
+      }).returning(metadata).get();
+      return { artefact, changed: true };
+    }, { behavior: 'immediate' });
+    if (result.changed) this.navigation.artefactChanged(taskId);
+    return publicMetadata(result.artefact);
+  }
+
+  private publicationTarget(taskId: number, sessionId: number, db: Pick<DrizzleDB, 'select'> = this.db) {
+    const row = db.select({
+      path: workspaces.path, createdAt: workspaces.createdAt, poolWorktreeId: workspaces.poolWorktreeId,
+    }).from(workspaces).innerJoin(sessions, and(eq(sessions.workspaceId, workspaces.id), eq(sessions.id, sessionId)))
+      .where(and(
+        eq(workspaces.id, taskId), eq(workspaces.isDefault, false), eq(workspaces.taskState, 'ready'),
+        eq(workspaces.linkStatus, 'linked'), sql`${workspaces.archivedAt} is null`,
+        sql`${sessions.status} <> 'archived'`,
+      )).get();
+    if (!row) throw new ConflictException('Publishing requires an active session in a ready coding task.');
+    return row;
+  }
+}

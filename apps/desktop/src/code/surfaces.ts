@@ -8,6 +8,7 @@ import { CodeArtifact } from './artifact';
 import { CodeProtocol } from './protocol';
 import { CodeFrame } from './frame';
 import { CodeFrameRouter } from './frame-router';
+import type { ArtefactFrames } from '../artefacts/frames';
 import { descriptor, isTaskRelativeFile, type WorkspaceDescriptor } from './validation';
 interface Surface {
   readonly key: string; readonly environment: EnvironmentSelection; readonly configurationIdentity: string; readonly frame: CodeFrame; readonly host: CodeProtocol;
@@ -30,12 +31,12 @@ export class CodeSurfaces {
   private readonly themeChanged = () => {
     for (const surface of this.surfaces.values()) if (surface.frame.current()) void surface.frame.command('elevenex.code.set-theme', nativeTheme.shouldUseDarkColors).catch(() => undefined);
   };
-  constructor(private readonly client: BackendClient, root: string, private readonly fonts: string, private readonly changed: (windowId: number, target: CodeTarget, state: CodeSurfaceState) => void, private readonly exitRequested: (windowId: number, target: CodeTarget) => void = () => undefined, private readonly openEditorWindow?: (context: CodeWindowContext, configurationIdentity: string) => BrowserWindow, private readonly shellOrigin = 'app://elevenex') {
+  constructor(private readonly client: BackendClient, root: string, private readonly fonts: string, private readonly changed: (windowId: number, target: CodeTarget, state: CodeSurfaceState) => void, private readonly exitRequested: (windowId: number, target: CodeTarget) => void = () => undefined, private readonly openEditorWindow?: (context: CodeWindowContext, configurationIdentity: string) => BrowserWindow, private readonly shellOrigin = 'app://elevenex', private readonly artefactFrames?: ArtefactFrames) {
     this.artifact = new CodeArtifact(root);
     nativeTheme.on('updated', this.themeChanged);
   }
   attachWindow(contents: WebContents, devUrl?: string): () => void {
-    this.router ??= new CodeFrameRouter(contents.session, devUrl);
+    this.router ??= new CodeFrameRouter(contents.session, devUrl, this.artefactFrames);
     const stopRouting = this.router.attach(contents);
     const failed = () => {
       for (const surface of this.surfaces.values()) if (surface.owner === contents.id) {

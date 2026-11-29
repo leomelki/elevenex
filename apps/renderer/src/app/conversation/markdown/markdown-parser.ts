@@ -1,4 +1,6 @@
 /** Markdown is rendered as Angular text nodes, never interpreted as HTML. */
+import { parseTaskArtefactLink } from '@elevenex/shared';
+
 export type MarkdownInline =
   | { readonly kind: "text" | "code"; readonly text: string }
   | {
@@ -11,6 +13,7 @@ export type MarkdownInline =
       readonly children: readonly MarkdownInline[];
       readonly external: boolean;
       readonly app?: true;
+      readonly artefact?: true;
     };
 export interface MarkdownEmbed {
   readonly caption: string;
@@ -87,8 +90,9 @@ export type MarkdownAssetResolver = (
 export function taskAppLinkId(target: string): string | null {
   return /^elevenex-app:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(target)?.[1]?.toLowerCase() ?? null;
 }
-export function safeMarkdownTarget(target: string): "web" | "file" | "app" | null {
+export function safeMarkdownTarget(target: string): "web" | "file" | "app" | "artefact" | null {
   if (taskAppLinkId(target)) return "app";
+  if (parseTaskArtefactLink(target)) return "artefact";
   if (/^https?:\/\//i.test(target)) {
     try {
       const url = new URL(target);
@@ -116,7 +120,7 @@ export function parseInline(
   if (depth > 12) return [{ kind: "text", text: source }];
   const result: MarkdownInline[] = [];
   const pattern =
-    /(`+)([\s\S]*?)\1|\[([^\]]+)\]\(([^\s)]+)(?:\s+"[^"]*")?\)|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_/g;
+    /(`+)([\s\S]*?)\1|\[((?:[^\]\\]|\\.)+)\]\(([^\s)]+)(?:\s+"[^"]*")?\)|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_/g;
   let offset = 0;
   for (const match of source.matchAll(pattern)) {
     if (match.index > offset)
@@ -130,9 +134,10 @@ export function parseInline(
           ? {
               kind: "link",
               target,
-              children: parseInline(match[3], depth + 1),
+              children: parseInline(match[3].replace(/\\([[\]\\])/g, "$1"), depth + 1),
               external: safe === "web",
               ...(safe === "app" ? { app: true as const } : {}),
+              ...(safe === "artefact" ? { artefact: true as const } : {}),
             }
           : { kind: "text", text: match[0] },
       );
