@@ -3,7 +3,8 @@ import type { RemoteChallenge, RemoteConnectionStatus, RemoteDiagnostic, RemoteH
 import type { BackendRelease } from '../backend/release';
 import { boundedBody } from '../backend/download';
 import { connectRemote, type ConnectOptions, type RemoteTransport } from './bootstrap';
-import { asFailure, failure } from './failure';
+import { LocalNetworkBlocked, asFailure, failure } from './failure';
+import { waitForLocalNetwork, type LocalNetworkTarget } from './local-network';
 import type { SshAuthentication } from './ssh-authentication';
 
 export interface ConnectionOptions {
@@ -25,6 +26,8 @@ export interface ConnectionOptions {
   readonly now?: () => number;
   /** Overrides the sign-in deadline; tests use it to observe expiry. */
   readonly authenticationTimeout?: number;
+  /** Resolves when macOS allows this app to reach the target; tests replace the TCP probe. */
+  readonly localNetwork?: (target: LocalNetworkTarget, signal: AbortSignal) => Promise<void>;
 }
 
 /** Ordinary agent and hardware signing finishes well within this delay. */
@@ -110,6 +113,8 @@ export class RemoteConnection {
       // Stop its noninteractive authentication promptly; the coordinator waits
       // for owned process cleanup before starting the requested interactive try.
       if (this.loop && !this.attemptInteractive && this.status.stage === 'authentication') this.lifetime?.abort();
+      // A coordinator waiting for Local Network access tries again now.
+      else if (this.loop && this.status.phase === 'paused') this.wakeup?.abort();
     }
     this.ensureLoop();
   }
@@ -245,6 +250,7 @@ export class RemoteConnection {
           : failure(next, 'timeout', 'The remote operation timed out. Check the host and network, then retry.', 'retry', true)), timeout);
       };
       const authentication = (state: SshAuthentication) => { if (!setupSignal.aborted && stage === 'authentication') signIn.update(state); };
+      let blocked: LocalNetworkTarget | undefined;
       try {
         this.publish({ ...this.status, phase: attempt ? 'recovering' : 'connecting', stage, authenticated: false,
           transport: 'opening', application: 'unknown', attempt: ++attempt, retryAt: null, failure: null, progress: null, updateWaiting: undefined, slowSignIn: undefined, windowsSession: undefined });
@@ -325,7 +331,9 @@ export class RemoteConnection {
         }
       } catch (error) {
         if (signal.aborted) break;
-        let problem = asFailure(deadline.signal.aborted ? deadline.signal.reason : error, stage);
+        const reason: unknown = deadline.signal.aborted ? deadline.signal.reason : error;
+        if (reason instanceof LocalNetworkBlocked) blocked = reason.target;
+        let problem = asFailure(reason, stage);
         // An approver that declines or times out on its own makes SSH report an
         // ordinary key failure; keep explaining it as the sign-in the person saw.
         if (signIn.noticed && problem.stage === 'authentication' && problem.code === 'authentication') problem = unfinishedSignIn().failure;
@@ -334,8 +342,10 @@ export class RemoteConnection {
         const now = (this.options.now ?? Date.now)();
         this.outageStarted ??= now;
         const stopped = problem.transient && now - this.outageStarted >= (this.options.retryWindow ?? 600_000);
-        this.paused = stopped || !problem.transient && this.requestedInteractiveOwner === undefined;
-        this.publish({ ...this.status, phase: this.paused ? 'paused' : 'recovering', stage: problem.stage,
+        // A Local Network block needs a person, like a sign-in, but the coordinator
+        // keeps running to notice the permission being granted and resume then.
+        this.paused = !blocked && (stopped || !problem.transient && this.requestedInteractiveOwner === undefined);
+        this.publish({ ...this.status, phase: this.paused || blocked ? 'paused' : 'recovering', stage: problem.stage,
           transport: 'unresponsive', application: 'unavailable', failure: problem, progress: null, retryAt: null, unreachableSince: this.outageStarted, retryStoppedAt: stopped ? now : undefined, updateWaiting: undefined, slowSignIn: undefined });
       } finally {
         if (timer) clearTimeout(timer);
@@ -351,6 +361,13 @@ export class RemoteConnection {
       }
       if (signal.aborted || this.paused || !this.active) break;
       if (this.requestedInteractiveOwner !== undefined) continue;
+      if (blocked) {
+        // Retry and network changes wake this wait like the backoff below.
+        this.wakeup = new AbortController();
+        await (this.options.localNetwork ?? waitForLocalNetwork)(blocked, AbortSignal.any([signal, this.wakeup.signal])).catch(() => undefined);
+        if (!signal.aborted) this.log('authentication', 'local-network', 'Retrying after waiting for local network access.');
+        continue;
+      }
       const backoff = Math.min(30_000, (this.options.backoff ?? 500) * 2 ** Math.min(attempt - 1, 8));
       const wait = Math.min(30_000, Math.round(backoff * (0.8 + (this.options.random ?? Math.random)() * 0.4)));
       this.publish({ ...this.status, retryAt: Date.now() + wait });

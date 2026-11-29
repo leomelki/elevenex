@@ -218,6 +218,8 @@ export interface InvokeContracts {
   'remote:retry-forward': { args: [id: string]; result: EnvironmentSnapshot };
   'remote:remove-forward': { args: [id: string]; result: EnvironmentSnapshot };
   'remote:diagnostics': { args: []; result: readonly RemoteDiagnostic[] };
+  /** macOS only: opens the fixed Local Network privacy pane in System Settings. */
+  'remote:open-local-network-settings': { args: []; result: void };
 }
 
 export interface EventContracts {
@@ -421,6 +423,7 @@ export interface ElevenexBridge {
   retryRemoteForward(id: string): Promise<EnvironmentSnapshot>;
   removeRemoteForward(id: string): Promise<EnvironmentSnapshot>;
   remoteDiagnostics(): Promise<readonly RemoteDiagnostic[]>;
+  openLocalNetworkSettings(): Promise<void>;
   onEnvironmentChanged(listener: (status: EnvironmentSnapshot) => void): () => void;
 }
 

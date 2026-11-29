@@ -4,6 +4,8 @@ import type { Machine, ReadyStep } from '../index';
 export const machineId = (selection: EnvironmentSelection): string => selection.kind === 'local' ? 'local' : selection.hostId;
 export const machineSelection = (id: string): EnvironmentSelection => id === 'local' ? { kind: 'local' } : { kind: 'remote', hostId: id };
 const failureStep = (message: string): string => message.split(/[.!?](?:\s|$)/, 1)[0] || message;
+const failureAction = (action: NonNullable<RemoteConnectionStatus['failure']>['action']): string =>
+  action === 'verify-host' ? 'Review the key' : action === 'choose-session' ? 'Choose how to start' : action === 'allow-local-network' ? 'Allow access' : 'Try again';
 const progress = (received: number, total: number | null): number | undefined => total && total > 0 ? Math.min(1, Math.max(0, received / total)) : undefined;
 
 export function localMachine(status: BackendStatus, name: string): Machine {
@@ -21,13 +23,15 @@ export function remotePresentation(connection: RemoteConnectionStatus): Pick<Mac
   if (connection.phase === 'ready') return connection.windowsSession === 'background'
     ? { conn: 'live', status: 'Ready · apps need a Windows sign-in', backgroundSession: true } : { conn: 'live', status: 'Ready to work' };
   if (connection.updateWaiting) return { conn: 'idle', busy: { step: 'Waiting to update the engine' } };
-  if (connection.phase === 'paused' || connection.phase === 'disconnected') return { conn: connection.failure ? 'fail' : 'idle', last: connection.failure?.message ?? 'Open to connect', error: connection.failure ? { step: failureStep(connection.failure.message), tone: connection.failure.code === 'host-trust' ? 'danger' : 'warn', progress: connection.progress ? progress(connection.progress.receivedBytes, connection.progress.totalBytes) : undefined, action: connection.failure.action === 'verify-host' ? 'Review the key' : connection.failure.action === 'choose-session' ? 'Choose how to start' : 'Try again' } : undefined };
+  if (connection.phase === 'paused' || connection.phase === 'disconnected') return { conn: connection.failure ? 'fail' : 'idle', last: connection.failure?.message ?? 'Open to connect', error: connection.failure ? { step: failureStep(connection.failure.message), tone: connection.failure.code === 'host-trust' ? 'danger' : 'warn', progress: connection.progress ? progress(connection.progress.receivedBytes, connection.progress.totalBytes) : undefined, action: failureAction(connection.failure.action) } : undefined };
   const labels: Record<RemoteConnectionStatus['stage'], string> = {
     authentication: connection.phase === 'awaiting-input' ? 'Waiting for your sign-in' : 'Connecting over SSH',
     discovery: 'Checking the server', download: 'Downloading the engine', installation: 'Installing the engine', runtime: 'Starting the engine', transport: 'Connecting', application: 'Starting Elevenex',
   };
   const step = connection.slowSignIn ? 'Still signing in' : connection.phase === 'recovering' ? 'Reconnecting' : labels[connection.stage];
-  return { conn: 'idle', busy: { step, ...(connection.slowSignIn ? { meta: 'a key prompt may be waiting' } : {}),
+  // While retrying, say why the last attempt failed instead of only "Reconnecting".
+  const reason = connection.phase === 'recovering' && connection.failure ? failureStep(connection.failure.message) : undefined;
+  return { conn: 'idle', busy: { step, ...(connection.slowSignIn ? { meta: 'a key prompt may be waiting' } : reason ? { meta: reason } : {}),
     progress: connection.progress ? progress(connection.progress.receivedBytes, connection.progress.totalBytes) : undefined } };
 }
 

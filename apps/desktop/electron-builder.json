@@ -27,6 +27,9 @@
     "artifactName": "elevenex-new-desktop-macos-${arch}.${ext}",
     "icon": "assets/icons/icon.icns",
     "category": "public.app-category.developer-tools",
+    "extendInfo": {
+      "NSLocalNetworkUsageDescription": "Elevenex Desktop connects over SSH to servers and computers on your local network."
+    },
     "target": [
       "dmg",
       "zip"
