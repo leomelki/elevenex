@@ -25,6 +25,10 @@ environment, captured once at launch (bounded, refreshed in the background), so
 those commands find the same PATH and agent variables as in a terminal even when
 the app was opened from Finder, the Dock or a launcher. If the capture fails or
 times out, the inherited environment plus common install directories is used.
+csh and tcsh run the capture with `-c` only (they reject `-l` with other flags
+and read `.cshrc` anyway). A shell that cannot run it (another syntax, a broken
+rc file) falls back to the account's passwd shell, then `/bin/zsh` on macOS or
+`/bin/bash`, then `/bin/sh`, all within the same deadline.
 
 On macOS 15 and later, Local Network privacy applies to the app and every
 process it starts, including `ssh` and ProxyCommand tools. A terminal has its own
@@ -48,7 +52,18 @@ markers. It therefore parses under any account login shell (sh, bash, dash, zsh,
 ksh, fish, csh/tcsh, BusyBox), and the copy that `ssh -v` echoes cannot be
 mistaken for remote output. Windows hosts answer it with a localized
 "sh not found" from cmd or PowerShell, which selects the PowerShell bootstrap.
-Terminal styling is removed from SSH output before classification.
+Terminal styling is removed from SSH output before classification. The shell a
+saved host accepted is remembered in `remote-settings.json.remote-shells.json`,
+keyed by a digest of its host, user, port and config file, so a Windows host is
+not first sent the POSIX command (an extra login, agent approval or OTP) on each
+launch. It is a hint only: the other shell is still tried when it fails.
+
+`-v` is also the only place OpenSSH says that a configured agent socket is
+missing or broken; without it, the failure reads as a bad key file (with a
+public-key `IdentityFile`, as 1Password recommends, "bad permissions"). That
+fact is kept in the in-memory diagnostics, so an unreachable agent and an agent
+that declined to sign (a dismissed or timed-out approval) each get their own
+message instead of a generic key or configuration error.
 Custom config/identity paths must come from the main-process native file picker
 or an already saved host. Renderer-provided arbitrary file paths are rejected.
 Selected paths are treated literally, including spaces, quotes, percent signs,

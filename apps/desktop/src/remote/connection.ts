@@ -26,6 +26,10 @@ export interface ConnectionOptions {
   readonly now?: () => number;
   /** Overrides the sign-in deadline; tests use it to observe expiry. */
   readonly authenticationTimeout?: number;
+  /** The bootstrap this host accepted last time; a hint that still falls back. */
+  readonly remoteShell?: 'posix' | 'windows';
+  /** Called when a connection proves which bootstrap the host accepts. */
+  readonly shellDetected?: (shell: 'posix' | 'windows') => void;
   /** Resolves when macOS allows this app to reach the target; tests replace the TCP probe. */
   readonly localNetwork?: (target: LocalNetworkTarget, signal: AbortSignal) => Promise<void>;
 }
@@ -92,7 +96,7 @@ export class RemoteConnection {
   /** "Start without apps" lasts for this connection; every new connect asks again. */
   private backgroundSession = false;
 
-  constructor(private readonly options: ConnectionOptions) { this.status = disconnected(options.host.id); }
+  constructor(private readonly options: ConnectionOptions) { this.status = disconnected(options.host.id); this.remoteShell = options.remoteShell; }
   snapshot(): RemoteConnectionStatus { return structuredClone(this.status); }
   logs(): readonly RemoteDiagnostic[] { return structuredClone(this.diagnostics); }
   get active(): boolean { return this.owners.size > 0; }
@@ -284,6 +288,7 @@ export class RemoteConnection {
           },
         });
         if (signal.aborted) { await transport.close(); signal.throwIfAborted(); }
+        if (transport.remoteShell && transport.remoteShell !== this.remoteShell) this.options.shellDetected?.(transport.remoteShell);
         this.remoteShell = transport.remoteShell;
         this.transport = transport;
         this.backendForward = await transport.forward(0, 0);

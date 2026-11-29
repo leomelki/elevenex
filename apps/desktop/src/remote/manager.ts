@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { TerminalForwards, type TerminalForwardLease } from './terminal-forwards';
 import { terminalForwardTarget } from './terminal-forward-store';
 import { WaitingWritingStore, type SavedWaitingWriting } from './waiting-writing-store';
+import { RemoteShellStore } from './remote-shell-store';
 import { waitingWriting } from './waiting-writing';
 import { ChatDraftStore, draftEdit, draftTarget } from './chat-draft-store';
 import type { SessionChatDraftSnapshot, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
@@ -41,6 +42,7 @@ export class RemoteManager {
   private readonly waitingStore: WaitingWritingStore;
   private readonly chatDrafts: ChatDraftStore;
   private readonly terminalForwards: TerminalForwards;
+  private readonly remoteShells: RemoteShellStore;
   private waitingError = false;
   private readonly fileGrants = { identity: new Set<string>(), config: new Set<string>() };
   private error: Error | undefined;
@@ -52,11 +54,12 @@ export class RemoteManager {
     this.waitingStore = new WaitingWritingStore(`${options.settingsPath}.waiting-writing.json`);
     this.chatDrafts = new ChatDraftStore(`${options.settingsPath}.chat-drafts.json`);
     this.terminalForwards = new TerminalForwards(`${options.settingsPath}.terminal-forwards.json`);
+    this.remoteShells = new RemoteShellStore(`${options.settingsPath}.remote-shells.json`);
   }
 
   async load(): Promise<void> {
     try {
-      const [settings] = await Promise.all([this.store.load(), this.chatDrafts.load()]);
+      const [settings] = await Promise.all([this.store.load(), this.chatDrafts.load(), this.remoteShells.load()]);
       await this.terminalForwards.load(settings.hosts.map(host => host.id), settings.windows.flatMap(window =>
         Object.entries(window.forwards).flatMap(([hostId, forwards]) => forwards.filter(forward => forward.localPort === 0)
           .map(forward => ({ id: forward.id, hostId, remotePort: forward.remotePort })))));
@@ -535,7 +538,8 @@ export class RemoteManager {
     let connection = this.connections.get(hostId);
     if (!connection) {
       const host = this.settings.hosts.find(host => host.id === hostId); if (!host) throw new Error('Unknown saved host');
-      connection = new RemoteConnection({ ...this.options, host,
+      connection = new RemoteConnection({ ...this.options, host, remoteShell: this.remoteShells.get(host),
+        shellDetected: shell => { void this.remoteShells.set(host, shell); },
         release: async () => { const release = await this.options.release(); this.remoteVersion = release.version; return release; },
         changed: () => this.changed({ hostId }),
       }); this.connections.set(hostId, connection);

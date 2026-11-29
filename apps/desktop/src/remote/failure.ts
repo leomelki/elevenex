@@ -1,5 +1,6 @@
 import type { RemoteFailure, RemoteStage } from '@elevenex/shared';
 import type { LocalNetworkTarget } from './local-network';
+import { AGENT_UNREACHABLE } from './ssh-authentication';
 
 export class RemoteError extends Error {
   constructor(readonly failure: RemoteFailure) { super(failure.message); }
@@ -22,6 +23,14 @@ export function sshFailure(stderr: string, stage: RemoteStage): RemoteError {
   }
   if (/no matching (?:key exchange method|host key type|cipher|MAC) found|Bad server host key: Invalid key length|no mutual signature algorithm/i.test(stderr)) {
     return failure('authentication', 'compatibility', 'The SSH client and server do not support compatible secure algorithms. Update OpenSSH or the server configuration before retrying.', 'edit');
+  }
+  // Agent problems surface as ordinary key failures; name the agent so the person knows where to look.
+  const signInFailed = /Permission denied|authentication failed|Too many authentication failures|Load key|bad permissions|no such identity/i.test(stderr);
+  if (/sign_and_send_pubkey: signing failed.*(?:agent refused operation|communication with agent failed)/i.test(stderr)) {
+    return failure('authentication', 'authentication', 'Your SSH agent declined to sign in, for example a dismissed or timed-out 1Password request. Choose Try again and approve it.', 'authenticate');
+  }
+  if (signInFailed && stderr.includes(AGENT_UNREACHABLE)) {
+    return failure('authentication', 'authentication', 'SSH couldn’t reach your SSH agent. Make sure it is running and unlocked (for example open 1Password), then choose Try again.', 'authenticate');
   }
   if (/account (?:has )?(?:expired|is locked)|password (?:has )?expired|required to change your password|password change required|This account is currently not available/i.test(stderr)) {
     return failure('authentication', 'authentication', 'The SSH account requires attention. Connect in a terminal to resolve account or password restrictions, then retry.', 'authenticate');

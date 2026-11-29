@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { chmod, mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
+const { access, chmod, mkdir, mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { SshEnvironment, captureLoginShell, mergeSshEnvironment, parseEnvironment } = require('../dist/remote/ssh-environment');
@@ -87,4 +87,31 @@ test('a hanging login shell is stopped at the deadline', { timeout: 10000 }, asy
   const started = Date.now();
   assert.equal(await captureLoginShell({ PATH: '/usr/bin:/bin', SHELL: join(root, 'shell') }, 300, new AbortController().signal), undefined);
   assert.ok(Date.now() - started < 3000);
+});
+
+test('csh-family shells run the capture without login flags they reject', { timeout: 20000 }, async t => {
+  const { captureArguments } = require('../dist/remote/ssh-environment');
+  assert.deepEqual(captureArguments('/bin/tcsh').slice(0, 1), ['-c']);
+  assert.deepEqual(captureArguments('/usr/local/bin/csh').slice(0, 1), ['-c']);
+  assert.deepEqual(captureArguments('/bin/zsh').slice(0, 3), ['-i', '-l', '-c']);
+  for (const shell of ['/bin/tcsh', '/bin/csh']) {
+    try { await access(shell); } catch { t.diagnostic(`${shell} is not installed`); continue; }
+    const home = await mkdtemp(join(tmpdir(), 'ex-csh-')); t.after(() => rm(home, { recursive: true, force: true }));
+    await writeFile(join(home, '.cshrc'), 'setenv FROM_CSHRC yes\n');
+    const captured = await captureLoginShell({ HOME: home, PATH: '/usr/bin:/bin', SHELL: shell }, 8000, new AbortController().signal, process.platform, () => undefined);
+    assert.equal(captured?.FROM_CSHRC, 'yes', shell);
+  }
+});
+
+test('a shell that cannot run the capture falls back to the account shell', { timeout: 20000 }, async t => {
+  if (process.platform === 'win32') return t.skip('POSIX login shell');
+  const root = await mkdtemp(join(tmpdir(), 'ex-ssh-env-')); t.after(() => rm(root, { recursive: true, force: true }));
+  // Like a shell with different syntax: it starts and exits without printing the dump.
+  await writeFile(join(root, 'odd-shell'), '#!/bin/sh\necho "unsupported syntax" >&2\nexit 1\n', { mode: 0o700 });
+  await writeFile(join(root, 'account-shell'), '#!/bin/sh\nexport FROM_ACCOUNT=yes\nexec /bin/sh -c "$4"\n', { mode: 0o700 });
+  const captured = await captureLoginShell({ HOME: root, PATH: '/usr/bin:/bin', SHELL: join(root, 'odd-shell') }, 8000,
+    new AbortController().signal, 'linux', () => join(root, 'account-shell'));
+  assert.equal(captured?.FROM_ACCOUNT, 'yes');
+  assert.equal(await captureLoginShell({ HOME: root, PATH: '/usr/bin:/bin', SHELL: 'relative-shell' }, 8000, new AbortController().signal, 'linux',
+    () => join(root, 'account-shell')).then(env => env?.FROM_ACCOUNT), 'yes', 'a relative SHELL is never executed');
 });
