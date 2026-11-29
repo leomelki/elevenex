@@ -57,14 +57,77 @@ test('the bridge is served from a path no task file can occupy', async () => {
   assert.equal((await get(`https://elevenex-preview-${'b'.repeat(32)}.invalid${PREVIEW_BRIDGE_PATH}`)).status, 403);
 });
 
-test('bridge injection preserves rendering mode and encodings it cannot amend', () => {
+test('linked HTML previews read only the files covered by their active grant', async t => {
+  const { BackendClient } = require('../dist/backend-client/client');
+  const { CodeProtocol } = require('../dist/code/protocol');
+  const generation = 'a'.repeat(64), fingerprint = 'b'.repeat(64);
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    reads.push({ operation: url.pathname, ...JSON.parse(options.body) });
+    return globalThis.Response.json({ content: Buffer.from('<h1>Linked content</h1>').toString('base64'), revision: generation });
+  });
+  const client = new BackendClient(() => ({
+    url: 'http://127.0.0.1:4001', version: 'c'.repeat(40), headers: {}, identity: 'test', environment: { kind: 'local' },
+  }), () => {});
+  client.attach(1);
+  const scopeId = client.state(1).scope.id;
+  const host = new CodeProtocol(client, 1, { taskId: 1, scopeId },
+    { version: 1, taskId: 1, identity: generation, storageIdentity: generation, name: 'task', branch: 'branch' },
+    '', '', () => false, () => {});
+  const call = (operation, body) => host.handle(new globalThis.Request(`https://${host.authority}/api/${operation}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ generation, transportRevision: host.revision, ...body }),
+  }));
+  const get = url => host.htmlPreview.handle(new globalThis.Request(url), url);
+  try {
+    host.active = true;
+    await call('ready', { dirty: 0 });
+    const fileRoot = '/parent/site/Outside %20.HTML';
+    const fileId = host.links.grant({ path: fileRoot, name: 'Outside %20.HTML', type: 1, fingerprint });
+    assert.equal((await call('html-preview', { path: '/Outside %20.HTML', linkId: 'unknown' })).status, 404);
+    assert.equal((await call('html-preview', { path: '/another.html', linkId: fileId })).status, 400);
+    assert.deepEqual(reads, []);
+    const file = new URL((await (await call('html-preview', { path: '/Outside %20.HTML', linkId: fileId })).json()).url);
+    assert.equal(file.pathname, '/Outside%20%2520.HTML');
+    assert.match(await (await get(file)).text(), /<h1>Linked content<\/h1>/);
+    assert.equal(host.htmlPreview.allowsDocument(new URL('another.html', file)), false);
+    assert.equal((await get(new URL('style.css', file))).status, 404);
+    assert.deepEqual(reads, [{ operation: '/api/code-workspaces/1/link-read', identity: generation, root: fileRoot, fingerprint, path: '/' }]);
+
+    const folderRoot = '/parent/site';
+    const folderId = host.links.grant({ path: folderRoot, name: 'site', type: 2, fingerprint });
+    const folder = new URL((await (await call('html-preview', { path: '/site/pages/index.html', linkId: folderId })).json()).url);
+    assert.equal((await get(file)).status, 403);
+    assert.equal((await get(folder)).status, 200);
+    assert.equal((await get(new URL('../style.css', folder))).headers.get('content-type'), 'text/css');
+    const next = new URL('next.htm', folder);
+    assert.equal(host.htmlPreview.allowsDocument(next), true);
+    assert.equal((await get(next)).status, 200);
+    for (const path of ['/sitemap/other.html', '/other.html', '/site/.private/other.html', '/site/%2e%2e/other.html']) {
+      const outside = new URL(path, folder);
+      assert.equal(host.htmlPreview.allowsDocument(outside), false);
+      assert.equal((await get(outside)).status, 404);
+    }
+    assert.deepEqual(reads.slice(1), ['/pages/index.html', '/style.css', '/pages/next.htm'].map(path => (
+      { operation: '/api/code-workspaces/1/link-read', identity: generation, root: folderRoot, fingerprint, path }
+    )));
+    host.links.clear();
+    assert.equal(host.htmlPreview.allowsDocument(folder), false);
+    assert.equal((await get(folder)).status, 403);
+    assert.equal((await call('html-preview', { path: '/site/pages/index.html', linkId: folderId })).status, 404);
+  } finally { host.dispose(); client.dispose(); }
+});
+
+test('bridge injection preserves the doctype and byte order in supported encodings', () => {
   const origin = 'https://elevenex-preview-0.invalid';
   const inject = text => withPreviewBridge(Buffer.from(text, 'latin1'), origin).toString('latin1');
   const tag = `<script src="${origin}${PREVIEW_BRIDGE_PATH}"></script>`;
   assert.equal(inject('<p>no doctype</p>'), tag + '<p>no doctype</p>');
   assert.equal(inject('\xEF\xBB\xBF<!-- a -->\n<!doctype html><p>'), `\xEF\xBB\xBF<!-- a -->\n<!doctype html>${tag}<p>`);
-  const utf16 = Buffer.from('﻿<p>x</p>', 'utf16le');
-  assert.equal(withPreviewBridge(utf16, origin), utf16);
+  const utf16 = Buffer.from('\uFEFF<!doctype html><p>é</p>', 'utf16le');
+  const encoded = Buffer.from(`\uFEFF<!doctype html>${tag}<p>é</p>`, 'utf16le');
+  assert.deepEqual(withPreviewBridge(utf16, origin), encoded);
+  assert.deepEqual(withPreviewBridge(utf16.swap16(), origin), encoded.swap16());
   assert.equal(declaredCharset(Buffer.from('<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS">')), 'shift_jis');
   assert.equal(declaredCharset(Buffer.from('\xEF\xBB\xBF<p>', 'latin1')), 'utf-8');
   assert.equal(declaredCharset(Buffer.from(`${' '.repeat(1100)}<meta charset="utf-8">`)), undefined);
@@ -87,9 +150,10 @@ test('serialized preview scripts compile and view events are validated', () => {
   assert.match(document, /script-src 'nonce-nonce123'; style-src 'nonce-nonce123'/);
   assert.doesNotMatch(document, /unsafe-inline|unsafe-eval/);
 
-  assert.deepEqual(readPreviewViewEvent({ type: 'loaded', path: '/a%20b.html', x: 0, y: 12.4 }), { type: 'loaded', path: '/a%20b.html', x: 0, y: 12 });
+  const origin = `https://elevenex-preview-${'a'.repeat(32)}.invalid`;
+  assert.deepEqual(readPreviewViewEvent({ type: 'loaded', origin, path: '/a%20b.html', x: 0, y: 12.4 }), { type: 'loaded', origin, path: '/a%20b.html', x: 0, y: 12 });
   assert.deepEqual(readPreviewViewEvent({ type: 'open-external', url: 'https://example.com' }), { type: 'open-external', url: 'https://example.com' });
-  for (const value of [null, 'ready', { type: 'loaded', path: 'relative', x: 0, y: 0 }, { type: 'scroll', path: '/a', x: -1, y: 0 }, { type: 'scroll', path: '/a', x: Infinity, y: 0 }, { type: 'open-external', url: 'x'.repeat(2049) }, { type: 'run' }]) {
+  for (const value of [null, 'ready', { type: 'loaded', origin: 'https://example.com', path: '/a', x: 0, y: 0 }, { type: 'loaded', origin, path: 'relative', x: 0, y: 0 }, { type: 'scroll', origin, path: '/a', x: -1, y: 0 }, { type: 'scroll', origin, path: '/a', x: Infinity, y: 0 }, { type: 'open-external', url: 'x'.repeat(2049) }, { type: 'run' }]) {
     assert.equal(readPreviewViewEvent(value), undefined, JSON.stringify(value));
   }
 });

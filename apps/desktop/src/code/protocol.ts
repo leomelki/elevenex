@@ -201,7 +201,10 @@ export class CodeProtocol {
         this.workspace.identity === generation && this.transportRevision === transportRevision &&
         this.client.state(windowId).scope?.id === scopeId;
       if (!current()) return Response.json({ error: 'workspace-changed' }, { status: 409, headers });
-      return this.htmlPreview.open(input['path'], { windowId, scopeId, taskId, generation, current }, request, headers);
+      const scope = { windowId, scopeId, taskId, generation, current };
+      const link = this.links.preview(scope, input['linkId']);
+      if (input['linkId'] !== undefined && !link) return Response.json({ error: 'preview-file-unavailable' }, { status: 404, headers });
+      return this.htmlPreview.open(input['path'], scope, request, headers, link);
     }
     if (operation === 'link-stat' || operation === 'link-read' || operation === 'link-directory') {
       const { windowId, target: { scopeId, taskId }, workspace: { identity: generation }, transportRevision } = this;

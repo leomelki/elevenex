@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { HTML_PREVIEW_VIEW } from '../webview';
 import type { CompactLayout } from './compact-layout';
 import { previewViewDocument, readPreviewViewEvent, type PreviewPosition, type PreviewViewCommand } from './html-preview-view';
+import { LINKED_FILE_SCHEME } from './linked-files';
 
 type PreviewCall = (operation: string, input: object, signal?: AbortSignal) => Promise<unknown>;
 type Placement = 'auto' | 'beside';
@@ -36,7 +37,7 @@ function nonce(): string {
 
 function failure(error: unknown, path: string): Extract<PreviewViewCommand, { type: 'error' }> {
   if (error instanceof vscode.FileSystemError && error.code === 'FileNotFound') {
-    return { type: 'error', title: 'Couldn’t find this file', detail: `${path.slice(1)} is no longer in this task. It may have been moved or deleted.`, retry: true, source: false };
+    return { type: 'error', title: 'Couldn’t find this file', detail: `${path.slice(1)} may have been moved, deleted or unlinked.`, retry: true, source: false };
   }
   return { type: 'error', title: 'Couldn’t load the preview', detail: 'Check that the task is connected, then try again.', retry: true, source: true };
 }
@@ -49,7 +50,7 @@ export function registerHtmlPreview(
 ): void {
   let preview: PreviewTab | undefined;
   const inTask = (uri: vscode.Uri) => uri.scheme === root.scheme && uri.authority === root.authority;
-  const isTaskHtml = (uri: vscode.Uri) => inTask(uri) && HTML_FILE.test(uri.path);
+  const isHtmlSource = (uri: vscode.Uri) => (inTask(uri) || uri.scheme === LINKED_FILE_SCHEME) && HTML_FILE.test(uri.path);
   const close = (origin: string) => { void call('html-preview-close', { origin }).catch(() => undefined); };
   const post = (entry: PreviewTab, command: PreviewViewCommand) => {
     if (entry.ready) void entry.panel.webview.postMessage(command);
@@ -65,19 +66,21 @@ export function registerHtmlPreview(
     const pending = new AbortController();
     entry.pending = pending;
     post(entry, { type: 'loading' });
+    const source = entry.source;
     try {
-      const reply = await call('html-preview', { path: entry.source.path }, pending.signal);
+      const linkId = source.scheme === LINKED_FILE_SCHEME ? source.authority : undefined;
+      const reply = await call('html-preview', { path: source.path, linkId }, pending.signal);
       if (!reply || typeof reply !== 'object' || !('url' in reply) || typeof reply.url !== 'string') throw new Error('Invalid preview URL');
       const url = new URL(reply.url);
       if (url.protocol !== 'https:' || !/^elevenex-preview-[a-f0-9]{32}\.invalid$/.test(url.host)) throw new Error('Invalid preview origin');
       if (pending.signal.aborted) { close(url.origin); return; }
       entry.origin = url.origin;
-      entry.shown = { type: 'show', url: url.href, title: `Preview of ${fileName(entry.source)}` };
+      entry.shown = { type: 'show', url: url.href, title: `Preview of ${fileName(source)}` };
       post(entry, withPosition(entry, entry.shown));
     } catch (error) {
       if (pending.signal.aborted) return;
       if (entry.origin) { close(entry.origin); entry.origin = undefined; }
-      entry.shown = failure(error, entry.source.path);
+      entry.shown = failure(error, source.path);
       post(entry, entry.shown);
     } finally {
       if (entry.pending === pending) entry.pending = undefined;
@@ -93,8 +96,8 @@ export function registerHtmlPreview(
   const followNavigation = (entry: PreviewTab, urlPath: string) => {
     const path = decodePath(urlPath);
     if (!path) return;
-    const uri = root.with({ path });
-    if (!isTaskHtml(uri) || uri.path === entry.source.path) return;
+    const uri = entry.source.with({ path });
+    if (!isHtmlSource(uri) || uri.path === entry.source.path) return;
     entry.source = uri;
     retitle(entry);
     if (entry.shown?.type === 'show' && entry.origin) entry.shown = { ...entry.shown, url: new URL(urlPath, entry.origin).href, title: `Preview of ${fileName(uri)}` };
@@ -144,11 +147,12 @@ export function registerHtmlPreview(
             else void refresh(entry);
             break;
           case 'loaded':
+            if (entry.pending || message.origin !== entry.origin) break;
             followNavigation(entry, message.path);
             entry.scroll = { path: message.path, x: message.x, y: message.y };
             break;
           case 'scroll':
-            if (decodePath(message.path) === entry.source.path) entry.scroll = { path: message.path, x: message.x, y: message.y };
+            if (!entry.pending && message.origin === entry.origin && decodePath(message.path) === entry.source.path) entry.scroll = { path: message.path, x: message.x, y: message.y };
             break;
           case 'open-external': void openExternal(message.url); break;
           case 'retry': void refresh(entry); break;
@@ -170,7 +174,7 @@ export function registerHtmlPreview(
 
   const open = async (resource: unknown, placement: Placement) => {
     const source = resource instanceof vscode.Uri ? resource : vscode.window.activeTextEditor?.document.uri;
-    if (!source || !isTaskHtml(source)) return;
+    if (!source || !isHtmlSource(source)) return;
     // Side by side keeps the source editable when there is room for both.
     const beside = placement === 'beside' || !layout.isCompact;
     const existing = preview;
@@ -184,8 +188,7 @@ export function registerHtmlPreview(
     const changed = existing.source.toString() !== source.toString();
     if (changed) { existing.source = source; existing.scroll = undefined; retitle(existing); }
     existing.panel.reveal(placement === 'beside' && existing.panel.viewColumn === vscode.window.activeTextEditor?.viewColumn ? vscode.ViewColumn.Beside : undefined, beside);
-    await layout.revealEditor();
-    if (changed || existing.shown?.type === 'error') await refresh(existing);
+    await Promise.all([changed || existing.shown?.type === 'error' ? refresh(existing) : undefined, layout.revealEditor()]);
   };
 
   context.subscriptions.push(
@@ -193,8 +196,12 @@ export function registerHtmlPreview(
     vscode.commands.registerCommand('elevenex.code.preview-html-side', (resource?: unknown) => open(resource, 'beside')),
     vscode.commands.registerCommand('elevenex.code.refresh-html-preview', () => preview && refresh(preview)),
     vscode.commands.registerCommand('elevenex.code.preview-html-source', () => preview && showSource(preview)),
+    ...(['in', 'out', 'reset'] as const).map(action =>
+      vscode.commands.registerCommand(`elevenex.code.preview-zoom-${action}`, () => {
+        if (preview?.panel.active) post(preview, { type: 'zoom', action });
+      })),
     vscode.workspace.onDidSaveTextDocument(document => {
-      if (preview && inTask(document.uri) && PAGE_ASSET.test(document.uri.path)) scheduleRefresh(preview);
+      if (preview && inTask(preview.source) && inTask(document.uri) && PAGE_ASSET.test(document.uri.path)) scheduleRefresh(preview);
     }),
     // Disk changes arrive per watched directory, so agent edits to the page or
     // to assets beside or below it refresh a visible preview. File-level events
@@ -202,7 +209,7 @@ export function registerHtmlPreview(
     // change, and editor saves are handled above.
     fileChanges(events => {
       const entry = preview;
-      if (!entry) return;
+      if (!entry || !inTask(entry.source)) return;
       const folder = directory(entry.source.path);
       if (events.some(event => inTask(event.uri) && (
         event.type === vscode.FileChangeType.Deleted && event.uri.path === entry.source.path ||
