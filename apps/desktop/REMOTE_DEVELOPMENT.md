@@ -47,11 +47,17 @@ example Git for Windows' `usr\bin`), which cannot reach the Windows agent pipe
 used by 1Password, Bitwarden or the OpenSSH agent service, and never runs an
 `ssh.exe` from the working directory.
 
-The remote command is a single shell-quoted line without literal `EX11_`
-markers. It therefore parses under any account login shell (sh, bash, dash, zsh,
-ksh, fish, csh/tcsh, BusyBox), and the copy that `ssh -v` echoes cannot be
-mistaken for remote output. Windows hosts answer it with a localized
-"sh not found" from cmd or PowerShell, which selects the PowerShell bootstrap.
+The POSIX command line is only `sh -c 'set -e; IFS= read -r loader; eval "$loader"'`.
+The real loader is the first line of stdin, followed by the compressed bootstrap.
+The command line must stay inert for every shell that may parse it first: the
+account's login shell (sh, bash, dash, zsh, ksh, fish, csh/tcsh, BusyBox) and,
+on Windows hosts, cmd.exe or PowerShell. cmd applies `<`, `>`, `|` and `&` to
+the whole line before running anything, so a redirection there would report
+"path not found" instead of the localized "sh not found" that selects the
+PowerShell bootstrap. Since `ssh -v` echoes the command, it also carries no
+`EX11_` markers that could be mistaken for remote output. The loader is read
+with the shell's `read`, which stops exactly at the newline on a pipe; `head -c`
+can over-read (BusyBox does) and swallow the bootstrap behind it.
 Terminal styling is removed from SSH output before classification. The shell a
 saved host accepted is remembered in `remote-settings.json.remote-shells.json`,
 keyed by a digest of its host, user, port and config file, so a Windows host is
@@ -187,10 +193,14 @@ registers an on-demand **Elevenex Desktop <user SID> <production or development
 namespace>** task with a limited interactive token. It stores no password and
 has no login or startup trigger. When that account has a console or Remote
 Desktop session, including a locked or disconnected one, the scheduler starts
-the engine there without opening a console window. Setup compiles the launcher
-in the account's private runtime directory and updates an existing task's
-launcher when the task is idle. Windows application control must permit that
-launcher to run. The machine bridge uses an authenticated private pipe.
+the engine there without opening a console window. On Windows 10 1809 and
+later the task runs the bundled, signed `node.exe` through
+`%SystemRoot%\System32\conhost.exe --headless`, so Smart App Control and App
+Control policies, which block executables built on the machine, do not stop
+the engine. Older builds fall back to a small launcher compiled with `Add-Type`
+in the private runtime directory, which application control must permit. An
+existing task's action is updated when the task is idle. The machine bridge
+uses an authenticated private pipe.
 
 When nobody is signed in, the connection pauses and asks. **Start without apps**
 launches the same engine through WMI as that account in session 0, outside the
@@ -216,13 +226,23 @@ reftable handling. Discovery resolves physical paths without requiring
 `rev-parse --path-format`; version probes are cached and stay out of status reads.
 See [the Git support and tuning policy](../backend/src/config/README.md#git-versions-and-performance).
 
-Use a modern OpenSSH client (9+). macOS is the validated client host. Linux uses
-the same POSIX launcher. Windows client support uses installed OpenSSH and a
-small credential-free .NET askpass executable compiled with built-in Windows
-PowerShell Add-Type into the attempt's temporary directory; there is no command
-shell interpolation of prompts. Interactive prompting requires policy to allow
-that compiler; agent-only background restoration does not compile it. Windows/Linux client runtime
-verification and release-platform certification remain outstanding.
+Use a modern OpenSSH client (9+). macOS, Linux and Windows 11 clients have been
+verified against macOS, Linux and Windows hosts. Linux uses the same POSIX
+launcher. On Windows:
+
+- `SSH_ASKPASS` is the quoted command line `"<app executable>" "<askpass helper>"`
+  with `ELECTRON_RUN_AS_NODE=1`, which Win32-OpenSSH runs as written. The running
+  app is already allowed by Smart App Control and App Control, unlike a helper
+  built at runtime. ssh and the config commands it runs inherit that variable.
+- `ssh.exe` gets `overlapped` standard handles. Win32-OpenSSH performs overlapped
+  I/O on them and otherwise stalls after its first stderr write.
+- The private directory holding the generated config wrapper gets an explicit ACL
+  (the user, SYSTEM and Administrators). Windows ignores `chmod`, and a profile's
+  Temp folder can grant other accounts access, for example through a sandbox,
+  which OpenSSH rejects as "Bad owner or permissions". A user-chosen key or config
+  file with such permissions gets a message that names the cause.
+
+Release-platform certification remains outstanding.
 
 The selected desktop release's `elevenex-backend-<target>.tar.gz` and checksum are
 first downloaded on a **POSIX server**, when its PATH provides Node 22+. This optional

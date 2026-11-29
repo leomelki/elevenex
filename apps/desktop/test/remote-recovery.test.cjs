@@ -324,7 +324,8 @@ test('waiting writing survives relaunch in a private sidecar without changing le
   const initial = manager.waitingRead(1, { kind: 'local' });
   const input = { chat: [{ id: 'local-writing', taskId: 1, sessionId: 2, action: { type: 'send', text: 'A saved waiting message', queue: false }, label: 'A saved waiting message', turnId: null, status: 'waiting' }], tasks: [] };
   await manager.waitingSave(1, { kind: 'local' }, initial.identity, input);
-  assert.equal((await stat(`${path}.waiting-writing.json`)).mode & 0o777, 0o600);
+  // Windows reports 0o666 for every file; its privacy comes from the profile's ACL.
+  if (process.platform !== 'win32') assert.equal((await stat(`${path}.waiting-writing.json`)).mode & 0o777, 0o600);
   const legacy = JSON.parse(await readFile(path, 'utf8')); assert.equal(legacy.windows[0].waiting, undefined);
   assert.equal((await new RemoteSettingsStore(path).load()).windows.length, 1);
   await assert.rejects(manager.waitingSave(1, { kind: 'local' }, 'old-configuration', input));
