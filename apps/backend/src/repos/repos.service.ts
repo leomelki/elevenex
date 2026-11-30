@@ -16,6 +16,7 @@ import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import * as schema from '../database/schema/index.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { assertTaskHistoryCanBeDeleted } from '../tasks/task-deletion-guard.js';
+import { removeManagedArtefactDirectory } from '../task-artefacts/task-artefact-directory.js';
 
 // Colorblind-safe palette (OKLCH-based perceptually distinct colors)
 // These colors are distinguishable for protanopia, deuteranopia, and tritanopia
@@ -180,6 +181,7 @@ export class ReposService {
       throw new NotFoundException(`Repo with id ${id} not found`);
     }
     this.navigationEvents?.invalidate();
+    await removeManagedArtefactDirectory([repo.projectId, id]);
     return rows[0];
   }
 

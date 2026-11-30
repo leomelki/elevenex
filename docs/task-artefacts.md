@@ -26,6 +26,31 @@ a stable ID and optional virtual folder. Set `entry: true` for the document a
 reader should start with in that folder. Send the returned `chatLink` on its own
 line to give the user an **Open** button.
 
+Publish short explanations, decision briefs and self-contained diagrams inline.
+When a document needs source files, use your normal editor, shell or file
+tools in the task's managed directory. Elevenex supplies the absolute path and
+adds it to the native working directories for Codex and Claude coding sessions.
+The checkout remains the current directory and each harness still applies its
+current permissions. Publish with `source: "managed"` and a relative `path`.
+Use chat or the harness question tool to collect a decision.
+
+In a harness without native directory integration, `write_artefact_file` can
+save a relative `path` and UTF-8 `content`. Set `encoding: "base64"` for
+binary bytes. It returns a `fileRevision` that you can pass as
+`expectedFileRevision` on a subsequent write.
+
+The managed directory is
+`<ELEVENEX_DATA_ROOT>/artefacts/<projectId>/<repoId>/<taskId>/` on the task's
+machine. Sessions in the task share it across checkout changes. Finishing a task
+preserves its drafts and publications. Permanent deletion cleans up its
+managed files. Published snapshots live in SQLite and stay at their saved
+revision when the source changes.
+
+For maintained docs or other files that should be versioned with the project,
+write them to their usual location in the checkout. Publish a snapshot with
+`source: "checkout"` and a checkout-relative path. Existing calls that omit
+`source` retain checkout-relative path handling.
+
 ### Interactive charts with one call
 
 Give the viewer the data. It draws the chart, adds a legend and supports
@@ -59,14 +84,14 @@ Use `"bar"` for a comparison. Supply one value per label in each series, up to
 - Use `format: "markdown"` with `content` for short reports. The first 24 level
   1–3 headings supply addressable sections. Tables and code blocks use the
   desktop's Markdown renderer.
-- Use `format: "html"` with `content`, a checkout-relative `path`, or the HTML
+- Use `format: "html"` with `content`, a source-relative `path`, or the HTML
   bundle described below. Use CSS, inline SVG, images and native disclosures
   such as `<details>`. Supply `parts` such as
   `[{ "id": "results", "label": "Results" }]` and give the corresponding
   element `id="results"`.
 - Use `format: "image"` for a PNG, JPEG, WebP or GIF file or inline base64, and
   `format: "text"` for logs and plain text. Text entries are limited to 512 KiB
-  and raster images to 2 MiB. Imports copy regular files from the current task.
+  and raster images to 2 MiB. Imports copy regular files from the selected task directory.
 
 ### HTML preview
 
@@ -89,6 +114,7 @@ one item in the virtual folder and saves all listed files in the same version.
   "id": "release-review",
   "title": "Release review",
   "format": "html",
+  "source": "managed",
   "bundleRoot": "release-review",
   "path": "index.html",
   "files": ["details/metrics.html", "shared/styles.css", "images/chart.png"]
@@ -112,7 +138,12 @@ browse earlier versions, and `read_artefact` to inspect a reference. Pass
 Earlier links continue to open their saved revision. A link has the form
 `elevenex-artefact:taskId/id@revision#part`, optionally with
 `?page=details/metrics.html` before the fragment. Supply `page` or `part` to
-`read_artefact` for the corresponding Markdown section or chart point.
+`read_artefact` for the corresponding bundled page, Markdown section or chart point.
+When the user mentions a publication, pass the whole Markdown link or its
+`elevenex-artefact:` destination as `link` to `read_artefact`. This opens the
+referenced version directly, including its page and part. Continue long reads
+with the returned `next` as `offset`. Image reads return metadata by default.
+Set `includeImage: true` to inspect the saved image as an MCP image attachment.
 
 ## Desktop boundary
 

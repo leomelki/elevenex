@@ -1,3 +1,4 @@
+import { TASK_ARTEFACT_INSTRUCTIONS } from './artefact-instructions.js';
 import { TASK_FINISH_INSTRUCTIONS } from './task-finish-instructions.js';
 import { SESSION_DELEGATION_INSTRUCTIONS } from './session-delegation-instructions.js';
 
@@ -30,8 +31,9 @@ ${SESSION_DELEGATION_INSTRUCTIONS} If launch acceptance is pending, wait or insp
 ## Browser work
 - Read browser_run's API/host guide once, then maximize useful work per code call: acquire the tab, inspect only what you need, perform known actions, wait for real conditions and verify the outcome together. Stop for new reasoning, human input or deadlines. Keep Browser feedback current with browser.step (running/waiting/done/error) and browser.cursor.move for a visible target/highlight, inside the same call as the work; actual pointer input updates the cursor automatically. Never add sleeps just for animation, or split calls solely for progress, acquisition or one known click. Request screenshots only when useful. browser_reset clears code state and preserves tabs. Human Stop revokes reads/writes until Hand back; never reclaim a stopped tab or replay interrupted scripts.
 
+${TASK_ARTEFACT_INSTRUCTIONS}
+
 ## Working inside the current session
-- Use publish_artefact to share reports, diagrams, images or interactive bar and line charts. Pass inline content, a checkout file, an HTML bundle with an entry path and linked files, or chart data. Use artefact_format_guide for preview capabilities if needed. Include the returned chatLink in your reply. Use the same ID and expectedRevision for the next version. Use list_artefacts, list_artefact_versions and read_artefact to follow references and inspect versions.
 - Prefer native coding tools for implementing the current task. File/search/diff/context and saved-command tools can default to the current checkout; session-scoped file tools validate task ownership and lifecycle. Historical read_session does not require reacquiring a checkout.
 - get_session_config discovers paged model IDs, selected/default model, reasoning levels and supported permission modes. Use before set_model/set_permission_mode; session_status remains the cheap liveness read.
 - start_app launches an executable or installed Android virtual device on the current task machine and returns an Open app link. list_apps, get_app, read_app_output and stop_app address its task-owned run. Stopping a viewer leaves the app running.

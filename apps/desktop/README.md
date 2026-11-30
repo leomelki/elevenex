@@ -310,6 +310,8 @@ The backend root contains:
   through `ELEVENEX_DATA_ROOT`.
   External tools' own authentication/session directories remain in the user's
   home, as they do when those tools run from a terminal.
+- `data/artefacts/<projectId>/<repoId>/<taskId>/`: agent-authored artefact
+  source files outside the checkout. Published versions are stored in the database.
 
 Build/dev/test compilation stamps `dist/backend-release.json` with the full
 source SHA and `runtime-<sha>` tag. For an unreleased checkout, explicitly select

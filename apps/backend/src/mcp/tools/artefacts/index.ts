@@ -6,9 +6,12 @@ import {
   isTaskArtefactPart,
   markdownArtefactSections,
   parseTaskArtefactChart,
+  parseTaskArtefactLink,
+  splitArtefactReferences,
   taskArtefactMarkdownLink,
   taskArtefactFileType,
   TASK_ARTEFACT_BUNDLE_FILES,
+  TASK_ARTEFACT_BUNDLE_BYTES,
   TASK_ARTEFACT_FORMATS,
   TASK_ARTEFACT_PART_LIMIT,
   type TaskArtefact,
@@ -17,7 +20,8 @@ import { defineTool, ToolError, type ToolContext } from '../../tool-registry/too
 
 const positive = z.number().int().positive().safe();
 const scope = { taskId: positive.optional().describe('Defaults to the authenticated coding session’s task.') };
-const currentTask = { requiresAgent: true, currentSessionScope: 'task' as const, costClass: 'scoped' as const };
+// caller() resolves and enforces the owning task, including when a taskId is explicit.
+const currentTask = { requiresAgent: true, costClass: 'scoped' as const };
 const read = { ...currentTask, annotations: { readOnlyHint: true } };
 const artefactId = z.string().refine(isTaskArtefactId).describe('Stable lower-case slug, for example latency-report.');
 const userLabel = (max: number) => z.string().trim().min(1).max(max)
@@ -40,6 +44,27 @@ function link(artefact: TaskArtefact): string {
   return taskArtefactMarkdownLink(artefact, artefact.title);
 }
 
+export const writeArtefactFileTool = defineTool({
+  ...currentTask,
+  name: 'write_artefact_file',
+  title: 'Save a managed artefact file',
+  mutates: true,
+  annotations: { idempotentHint: true },
+  description: 'Save a draft or bundle file in the current task’s Elevenex-managed directory outside Git. Returns its directory, relative path and file revision. Call publish_artefact with source "managed" to share it. For a short self-contained document, publish inline in one call.',
+  inputShape: {
+    ...scope,
+    path: z.string().refine(isTaskArtefactFilePath).describe('File path relative to the managed directory. Parent directories are created automatically.'),
+    content: z.string().max(Math.ceil(TASK_ARTEFACT_BUNDLE_BYTES / 3) * 4).describe('Up to 3 MiB of UTF-8 text or bytes encoded as base64.'),
+    encoding: z.enum(['utf8', 'base64']).optional().describe('Defaults to UTF-8.'),
+    expectedFileRevision: z.string().regex(/^[a-f0-9]{64}$/).optional()
+      .describe('Pass the fileRevision from the previous write to replace different bytes. Omit to create a file.'),
+  },
+  handler: async (args, ctx) => {
+    const { taskId, sessionId } = await caller(ctx, args.taskId);
+    return { data: await ctx.services.artefacts.writeFile(taskId, sessionId, args, ctx.signal) };
+  },
+});
+
 export const publishArtefactTool = defineTool({
   ...currentTask,
   name: 'publish_artefact',
@@ -47,7 +72,7 @@ export const publishArtefactTool = defineTool({
   mutates: true,
   annotations: { idempotentHint: true },
   description:
-    'Publish a durable document or visualization to the current task’s Artefacts tab. Pass inline content, a file, an HTML bundle, or chart data. The desktop serves HTML on an isolated preview origin with JavaScript and bundled assets. Public HTTPS resources are supported. Call artefact_format_guide for preview details. For an HTML bundle, set path to the entry and files to the other resources. Use the same ID and current expectedRevision to publish v2, v3 and later versions; add a versionLabel to tell them apart. Include the returned chatLink in your reply.',
+    'Share a document, image, bundle or chart in the current task’s Artefacts tab. Publish small documents inline. For a file saved with write_artefact_file, set source to "managed". Use source "checkout" to share an existing or intentionally versioned repo file. For HTML bundles, set path to the entry and list the other resources in files. Call artefact_format_guide for preview details. Reuse the ID and current expectedRevision for a new version. Include the returned chatLink in your reply.',
   inputShape: {
     ...scope,
     id: artefactId,
@@ -56,9 +81,11 @@ export const publishArtefactTool = defineTool({
       .describe('Virtual folders from outermost to innermost, e.g. ["Release", "Benchmarks"].'),
     entry: z.boolean().default(false).describe('Prefer this artefact when opening its folder.'),
     format: z.enum(TASK_ARTEFACT_FORMATS),
+    source: z.enum(['managed', 'checkout']).optional()
+      .describe('Use "managed" for files in the supplied artefact directory, including native file-tool writes. Defaults to "checkout" for repository files.'),
     path: z.string().min(1).max(1024).optional()
-      .describe('File to open first, relative to bundleRoot for an HTML bundle or to the checkout otherwise.'),
-    bundleRoot: z.string().refine(isTaskArtefactFilePath).optional().describe('Optional directory relative to the checkout for all the bundle files.'),
+      .describe('File to open first, relative to bundleRoot if supplied or to the selected source directory.'),
+    bundleRoot: z.string().refine(isTaskArtefactFilePath).optional().describe('Optional directory for all bundle files, relative to the selected source directory.'),
     files: z.array(z.string().refine(isTaskArtefactFilePath)).max(TASK_ARTEFACT_BUNDLE_FILES - 1).optional()
       .describe('Other bundle-relative paths copied with the HTML entry. Include every locally referenced resource. Links use relative URLs. Limit 3 MiB total.'),
     versionLabel: userLabel(80).optional().describe('Short label for this version, for example Revised forecast.'),
@@ -88,7 +115,9 @@ export const publishArtefactTool = defineTool({
 });
 
 export const artefactFormatGuideTool = defineTool({
-  ...read,
+  requiresAgent: true,
+  costClass: 'instant',
+  annotations: { readOnlyHint: true },
   name: 'artefact_format_guide',
   title: 'Artefact format guide',
   description: 'Read format and HTML preview capabilities for published task artefacts.',
@@ -99,6 +128,11 @@ export const artefactFormatGuideTool = defineTool({
       frames: 'Embedded HTML can use srcdoc or bundled HTML pages addressed by relative URL.',
       previewPolicy: 'The preview serves listed bundle files and public HTTPS resources. Private network access, workers, popups and native permissions are disabled.',
       otherFormats: 'Markdown, plain text, PNG, JPEG, WebP, GIF, and native bar or line charts.',
+      limits: '512 KiB per text file, 2 MiB per raster image, 64 files and 3 MiB total per bundle. Charts support up to 60 labels and 6 series.',
+      publishExamples: {
+        inline: { id: 'rollout', title: 'Rollout options', format: 'markdown', content: '## Options\n\nCompare a staged rollout with a single release.' },
+        bundle: { id: 'preview', title: 'Preview', format: 'html', source: 'managed', bundleRoot: 'preview', path: 'index.html', files: ['app.js', 'styles.css'] },
+      },
     },
   }),
 });
@@ -119,34 +153,50 @@ export const readArtefactTool = defineTool({
   ...read,
   name: 'read_artefact',
   title: 'Read artefact',
-  description: 'Read one artefact revision in this task, for example from a user’s elevenex-artefact:taskId/id@revision#part link. Returns metadata and a bounded source excerpt for documents and charts.',
+  description: 'Open a task artefact by chat link or ID. A link preserves its revision, page and part. Documents and charts return a bounded source excerpt. Pass next as offset to continue. For an image set includeImage to view the saved pixels.',
   inputShape: {
-    ...scope, id: artefactId, revision: positive.optional(),
+    ...scope, id: artefactId.optional(), revision: positive.optional(),
+    link: z.string().max(1100).optional().describe('Paste a single chatLink or its elevenex-artefact: destination instead of id, revision, page and part.'),
+    includeImage: z.boolean().optional().describe('Attach the saved raster image as MCP image content. Defaults to metadata only for images.'),
     part: z.string().refine(isTaskArtefactPart).optional().describe('Optional section or chart point from the link fragment.'),
     page: z.string().refine(isTaskArtefactFilePath).optional().describe('Optional bundled HTML page from the link query.'),
     offset: z.number().int().nonnegative().max(524_288).default(0),
   },
   handler: async (args, ctx) => {
     const { taskId } = await caller(ctx, args.taskId);
-    const { artefact, content, bundle } = ctx.services.artefacts.read({ taskId, id: args.id, revision: args.revision });
+    let { id, revision, page, part: partId } = args;
+    if (args.link !== undefined) {
+      if ([id, revision, page, partId].some(value => value !== undefined)) {
+        throw new ToolError({ code: 'artefact_address', message: 'Supply a link alone or an ID with optional revision, page and part.' });
+      }
+      const link = args.link.trim();
+      const [reference, trailing] = splitArtefactReferences(link);
+      const target = reference && 'target' in reference && !trailing ? reference.target : link;
+      const address = parseTaskArtefactLink(target);
+      if (!address) throw new ToolError({ code: 'artefact_address', message: 'Supply a single artefact link or its destination.' });
+      if (address.taskId !== taskId) throw new ToolError({ code: 'artefact_scope', message: 'Choose an artefact in your current coding task.' });
+      ({ id, revision, page, part: partId } = address);
+    }
+    if (!id) throw new ToolError({ code: 'artefact_address', message: 'Supply an artefact ID or a link.' });
+    const { artefact, content, bundle } = ctx.services.artefacts.read({ taskId, id, revision });
     let source = content;
-    if (args.page && args.page !== bundle?.entryPage) {
-      const file = bundle?.files.find(file => file.path === args.page && taskArtefactFileType(file.path) === 'text/html');
+    if (page && page !== bundle?.entryPage) {
+      const file = bundle?.files.find(file => file.path === page && taskArtefactFileType(file.path) === 'text/html');
       if (!file) throw new ToolError({ code: 'artefact_page', message: 'This HTML page is unavailable in the saved version.' });
       source = new TextDecoder().decode(Buffer.from(file.base64, 'base64'));
     }
-    let part = artefact.parts.find(part => part.id === args.part);
+    let part = artefact.parts.find(part => part.id === partId);
     let point: { readonly series: string; readonly label: string; readonly value: number; readonly unit?: string } | undefined;
-    if (args.part && artefact.format === 'markdown') {
-      const section = markdownArtefactSections(content).find(section => section.part?.id === args.part);
+    if (partId && artefact.format === 'markdown') {
+      const section = markdownArtefactSections(content).find(section => section.part?.id === partId);
       if (section) source = section.text;
-    } else if (args.part && artefact.format === 'chart') {
+    } else if (partId && artefact.format === 'chart') {
       const chart = parseTaskArtefactChart(JSON.parse(content) as unknown);
-      const match = /^point-(\d{1,2})-(\d{1,2})$/.exec(args.part);
+      const match = /^point-(\d{1,2})-(\d{1,2})$/.exec(partId);
       const series = match && chart?.series[Number(match[1])], index = Number(match?.[2]);
       const label = chart?.labels[index], value = series ? series.values[index] : undefined;
       if (series && label !== undefined && value !== undefined) {
-        part = { id: args.part, label };
+        part = { id: partId, label };
         point = { series: series.label, label, value, unit: chart?.unit };
       }
     }
@@ -155,12 +205,15 @@ export const readArtefactTool = defineTool({
     const next = isText && end < source.length ? end : null;
     return {
       data: {
-        artefact, chatLink: taskArtefactMarkdownLink({ ...artefact, page: args.page, part: args.part }, artefact.title),
+        artefact, chatLink: taskArtefactMarkdownLink({ ...artefact, page, part: partId }, artefact.title),
         ...(bundle ? { entryPage: bundle.entryPage, files: bundle.files.map(file => file.path) } : {}),
         ...(part ? { part } : {}), ...(point ? { point } : {}),
         ...(isText ? { content: source.slice(args.offset, end), offset: args.offset, next } : {}),
       },
       truncated: next !== null,
+      ...(args.includeImage && artefact.format === 'image' ? {
+        images: [{ mimeType: content.slice(5, content.indexOf(';')), data: content.slice(content.indexOf(',') + 1) }],
+      } : {}),
     };
   },
 });
@@ -179,5 +232,5 @@ export const listArtefactVersionsTool = defineTool({
 });
 
 export const ARTEFACT_TOOLS = [
-  publishArtefactTool, artefactFormatGuideTool, listArtefactsTool, readArtefactTool, listArtefactVersionsTool,
+  writeArtefactFileTool, publishArtefactTool, artefactFormatGuideTool, listArtefactsTool, readArtefactTool, listArtefactVersionsTool,
 ];

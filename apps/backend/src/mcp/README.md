@@ -345,8 +345,10 @@ their existing contracts.
 
 ## Publishing task artefacts
 
-`publish_artefact`, `list_artefacts`, `list_artefact_versions` and `read_artefact`
-use the authenticated coding task. Publications accept inline content, a
-checkout-relative file, a bundle of linked HTML pages and assets, or native chart
-data. Send the returned chat link to open a saved version.
+Codex and Claude can use native file tools in the task's managed directory
+outside Git. `write_artefact_file` provides a fallback for other harnesses.
+`publish_artefact` accepts inline content, native chart
+data, or a file or bundle from the managed directory or checkout. Use
+`list_artefacts`, `list_artefact_versions` and `read_artefact` to navigate saved
+snapshots. Send the returned chat link to open a version.
 See the [agent quick start](../../../../docs/task-artefacts.md).

@@ -1,6 +1,8 @@
 import { mergeTranscriptRows } from '../agent-runtime/transcript-order.js';
 import { codexImageResult, codexImageViewInput, codexImageViewResult } from './codex-image-result.js';
 import { codexUserMessage } from './codex-user-message.js';
+import { nativeArtefactDirectoryInstructions } from '../mcp/artefact-instructions.js';
+import { resolveNativeArtefactDirectory } from '../task-artefacts/task-artefact-target.js';
 import {
   elevenexMcpUrl,
   SESSION_TOOL_INSTRUCTIONS,
@@ -4282,9 +4284,6 @@ export class CodexRuntimeService
       const session = await this.sessionsService.findOne(sessionId);
       if (signal.aborted) return;
       const isMission = session.surface === 'agent';
-      const missionInstructions = isMission
-        ? buildMetaAgentPrompt(session.agentAutonomyMode)
-        : SESSION_TOOL_INSTRUCTIONS;
       if (isMission) {
         const policy = permissionModeForAutonomy(session.agentAutonomyMode);
         state.selectedPermissionMode = policy.permissionMode;
@@ -4296,11 +4295,24 @@ export class CodexRuntimeService
             approvalPolicy: 'never' as const,
           }
         : this.mapPermissionMode(state.selectedPermissionMode);
+      const artefactDirectory = !isMission && session.workspaceId && permissionOptions.sandboxMode !== 'read-only'
+        ? await resolveNativeArtefactDirectory(this.db, sessionId, session.workspaceId, worktreePath)
+          .catch(error => {
+            this.logger.warn(`Managed artefact directory unavailable for Codex session ${sessionId}: ${String(error)}`);
+            return undefined;
+          })
+        : undefined;
+      if (signal.aborted) return;
+      const instructions = isMission
+        ? buildMetaAgentPrompt(session.agentAutonomyMode)
+        : artefactDirectory
+          ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
+          : SESSION_TOOL_INSTRUCTIONS;
       const sandboxPolicies = {
         'read-only': { type: 'readOnly' },
         'workspace-write': {
           type: 'workspaceWrite',
-          writableRoots: [worktreePath],
+          writableRoots: artefactDirectory ? [worktreePath, artefactDirectory] : [worktreePath],
         },
         'danger-full-access': { type: 'dangerFullAccess' },
       };
@@ -4325,9 +4337,7 @@ export class CodexRuntimeService
           ? { modelReasoningEffort: state.reasoningEffort }
           : {}),
         serviceTier,
-        ...(missionInstructions
-          ? { developerInstructions: missionInstructions }
-          : {}),
+        developerInstructions: instructions,
         sandbox: permissionOptions.sandboxMode,
         approvalPolicy: approvalMap[permissionOptions.approvalPolicy],
         approvalsReviewer,
@@ -4413,7 +4423,7 @@ export class CodexRuntimeService
           // Loaded threads can ignore resume overrides. Apply the current tier
           // on every turn; null clears a previous fast tier when Fast is off.
           serviceTier,
-          ...this.buildCollaborationModeParams(state, missionInstructions),
+          ...this.buildCollaborationModeParams(state, instructions),
         },
       );
       const startedTurnId = turnStart.turn?.id;

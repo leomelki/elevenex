@@ -77,7 +77,7 @@ export async function codeDirectory(workspace: Pick<CodeWorkspace, 'root'>, path
   const page = entries.slice(0, 200);
   return { entries: page, next: more ? page.at(-1)!.name : null };
 }
-export async function codeWrite(workspace: CodeWorkspace, input: Record<string, unknown>, assertCurrent: () => Promise<void>, signal?: AbortSignal) {
+export async function codeWrite(workspace: Pick<CodeWorkspace, 'root'>, input: Record<string, unknown>, assertCurrent: () => Promise<void>, signal?: AbortSignal) {
   const path = await confinedPath(workspace, input.path, true);
   if (path === workspace.root) throw new BadRequestException('Cannot replace the workspace.');
   const encoded = codeText(input.content, Math.ceil(MAX_FILE / 3) * 4);

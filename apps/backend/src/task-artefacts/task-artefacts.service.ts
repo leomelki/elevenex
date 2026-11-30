@@ -3,6 +3,8 @@ import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
 import {
   TASK_ARTEFACT_PAGE_SIZE,
+  TASK_ARTEFACT_BUNDLE_BYTES,
+  isTaskArtefactFilePath,
   type TaskArtefact,
   type TaskArtefactAddress,
   type TaskArtefactBundle,
@@ -10,9 +12,19 @@ import {
   type TaskArtefactPart,
 } from '@elevenex/shared';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
-import { sessions, taskArtefacts, workspaces } from '../database/schema/index.js';
+import { taskArtefacts, workspaces } from '../database/schema/index.js';
+import { codeWrite, publicFileError } from '../code-workspace/code-files.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import { artefactContent, type ArtefactSource } from './task-artefact-content.js';
+import { createArtefactFileParents, managedArtefactDirectory, removeManagedArtefactDirectory } from './task-artefact-directory.js';
+import { activeArtefactTarget, sameArtefactTarget, type ArtefactTarget } from './task-artefact-target.js';
+
+interface ArtefactFileWrite {
+  readonly path: string;
+  readonly content: string;
+  readonly encoding?: 'utf8' | 'base64';
+  readonly expectedFileRevision?: string;
+}
 
 const { current, content, fingerprint } = taskArtefacts;
 const metadata = {
@@ -40,6 +52,8 @@ export interface ArtefactPublication extends ArtefactSource {
 
 @Injectable()
 export class TaskArtefactsService {
+  private readonly writing = new Set<string>();
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly navigation: NavigationEventsService,
@@ -71,6 +85,45 @@ export class TaskArtefactsService {
     return { artefact: publicMetadata(row.artefact), content: row.content, ...(row.bundle ? { bundle: row.bundle } : {}) };
   }
 
+  async writeFile(taskId: number, sessionId: number, input: ArtefactFileWrite, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const { path, content, encoding, expectedFileRevision } = input;
+    if (!isTaskArtefactFilePath(path)) throw new BadRequestException('Use a relative artefact path with forward slashes.');
+    if (encoding === 'base64' && (content.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(content))) {
+      throw new BadRequestException('Provide valid base64 bytes.');
+    }
+    const bytes = Buffer.from(content, encoding ?? 'utf8');
+    if (bytes.length > TASK_ARTEFACT_BUNDLE_BYTES) throw new BadRequestException('A managed artefact file must be at most 3 MiB.');
+    const task = this.publicationTarget(taskId, sessionId);
+    const key = `${taskId}:${path.toLowerCase()}`;
+    if (this.writing.has(key)) throw new ConflictException('This artefact file is being saved by another session. Try again.');
+    this.writing.add(key);
+    try {
+      const directory = await this.sourceDirectory(taskId, task, true);
+      this.assertSameTarget(task, this.publicationTarget(taskId, sessionId));
+      signal.throwIfAborted();
+      await createArtefactFileParents(directory, path);
+      const { revision } = await codeWrite({ root: directory }, {
+        path: `/${path}`, content: bytes.toString('base64'), revision: expectedFileRevision ?? null,
+      }, async () => {
+        if (directory !== await this.sourceDirectory(taskId, task, false)) {
+          throw new ConflictException('The managed artefact directory changed while saving.');
+        }
+        this.assertSameTarget(task, this.publicationTarget(taskId, sessionId));
+      }, signal);
+      this.assertSameTarget(task, this.publicationTarget(taskId, sessionId));
+      return { directory, path, fileRevision: revision, bytes: bytes.length };
+    } catch (error) {
+      // A permanent deletion can race directory creation for a legacy workspace.
+      if (!this.db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, taskId)).get()) {
+        await removeManagedArtefactDirectory([task.projectId, task.repoId, taskId]);
+      }
+      publicFileError(error);
+    } finally {
+      this.writing.delete(key);
+    }
+  }
+
   async publish(taskId: number, sessionId: number, input: ArtefactPublication, signal: AbortSignal): Promise<TaskArtefact> {
     signal.throwIfAborted();
     if (new Set(input.parts.map(part => part.id)).size !== input.parts.length) {
@@ -78,7 +131,10 @@ export class TaskArtefactsService {
     }
     if (input.format !== 'html' && input.parts.length) throw new BadRequestException('Custom parts are supported for HTML. Markdown and charts supply their own parts.');
     const task = this.publicationTarget(taskId, sessionId);
-    const payload = await artefactContent(task.path, input, signal);
+    const root = input.source === 'managed' && input.path !== undefined
+      ? await this.sourceDirectory(taskId, task, false).catch(publicFileError)
+      : task.path;
+    const payload = await artefactContent(root, input, signal);
     signal.throwIfAborted();
     const { id, title, folder, entry, format, expectedRevision, versionLabel } = input;
     const parts = payload.parts ?? input.parts;
@@ -88,10 +144,7 @@ export class TaskArtefactsService {
     ])).digest('hex');
     const result = this.db.transaction(tx => {
       const latestTask = this.publicationTarget(taskId, sessionId, tx);
-      if (latestTask.createdAt !== task.createdAt || latestTask.path !== task.path ||
-          latestTask.poolWorktreeId !== task.poolWorktreeId) {
-        throw new ConflictException('The task checkout changed while publishing.');
-      }
+      this.assertSameTarget(task, latestTask);
       const latest = tx.select({ artefact: metadata, fingerprint }).from(taskArtefacts)
         .where(and(byId(taskId, id), isCurrent)).get();
       if (latest?.fingerprint === hash) return { artefact: latest.artefact, changed: false };
@@ -115,15 +168,18 @@ export class TaskArtefactsService {
     return publicMetadata(result.artefact);
   }
 
-  private publicationTarget(taskId: number, sessionId: number, db: Pick<DrizzleDB, 'select'> = this.db) {
-    const row = db.select({
-      path: workspaces.path, createdAt: workspaces.createdAt, poolWorktreeId: workspaces.poolWorktreeId,
-    }).from(workspaces).innerJoin(sessions, and(eq(sessions.workspaceId, workspaces.id), eq(sessions.id, sessionId)))
-      .where(and(
-        eq(workspaces.id, taskId), eq(workspaces.isDefault, false), eq(workspaces.taskState, 'ready'),
-        eq(workspaces.linkStatus, 'linked'), sql`${workspaces.archivedAt} is null`,
-        sql`${sessions.status} <> 'archived'`,
-      )).get();
+  private sourceDirectory(taskId: number, task: ArtefactTarget, create: boolean) {
+    return managedArtefactDirectory([task.projectId, task.repoId, taskId], [task.repoPath, task.path], create);
+  }
+
+  private assertSameTarget(before: ArtefactTarget, after: ArtefactTarget) {
+    if (!sameArtefactTarget(before, after)) {
+      throw new ConflictException('The task checkout changed during the artefact operation.');
+    }
+  }
+
+  private publicationTarget(taskId: number, sessionId: number, db: Pick<DrizzleDB, 'select'> = this.db): ArtefactTarget {
+    const row = activeArtefactTarget(db, sessionId, taskId);
     if (!row) throw new ConflictException('Publishing requires an active session in a ready coding task.');
     return row;
   }

@@ -1,5 +1,6 @@
 import { ClaudeSessionRuntime } from './claude-session-runtime.js';
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
+import * as artefactTarget from '../task-artefacts/task-artefact-target.js';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
 import { EventEmitter } from 'events';
@@ -567,6 +568,25 @@ describe('ClaudeRuntimeService', () => {
     });
     expect(baseOptions.disallowedTools).toBeUndefined();
     expect(baseOptions.env.ELEVENEX_AGENT_TOKEN).toBe('evx_claude_test');
+  });
+
+  it('adds the managed artefact directory to Claude without moving its cwd', async () => {
+    const directory = '/tmp/elevenex-data/artefacts/1/1/42';
+    const resolveDirectory = jest.spyOn(artefactTarget, 'resolveNativeArtefactDirectory').mockResolvedValue(directory);
+    try {
+      const options = await (service as any).buildQueryOptions(
+        7, '/tmp/project', 'claude-session-1', null, null, false, 'acceptEdits',
+        true, jest.fn(), jest.fn(), 'session', null, 42,
+      );
+      expect(options).toMatchObject({
+        cwd: '/tmp/project',
+        additionalDirectories: [directory],
+        permissionMode: 'plan',
+        systemPrompt: { append: expect.stringContaining(directory) },
+      });
+    } finally {
+      resolveDirectory.mockRestore();
+    }
   });
 
   it('runs review-autonomy agent sessions in auto mode but still asks for destructive elevenex tools', async () => {

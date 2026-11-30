@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { SESSION_TOOL_INSTRUCTIONS } from '../mcp/session-tool-context.js';
+import * as artefactTarget from '../task-artefacts/task-artefact-target.js';
 import { jest } from '@jest/globals';
 
 jest.mock('../session-title/session-title.service.js', () => ({
@@ -2043,6 +2044,7 @@ describe('CodexRuntimeService', () => {
   const session = {
     id: 7,
     repoId: 1,
+    workspaceId: null as number | null,
     worktreePath: '/tmp/project',
     codexSessionId: '-1',
     planMode: false as boolean | null,
@@ -4315,6 +4317,37 @@ describe('CodexRuntimeService', () => {
     });
     await iterator.next();
     await iterator.next();
+  });
+
+  it('lets Codex write artefacts through native tools while keeping the checkout as cwd', async () => {
+    const directory = '/tmp/elevenex-data/artefacts/1/1/42';
+    const resolveDirectory = jest.spyOn(artefactTarget, 'resolveNativeArtefactDirectory').mockResolvedValue(directory);
+    try {
+      const { service, appServer, sessionsService } = createService();
+      sessionsService.findOne.mockResolvedValue({ ...session, workspaceId: 42 });
+      const wire = wireAppServerTurn(appServer);
+      const turn = await startAppServerTurn(service, 'default');
+      try {
+        expect(wire.turnStartParams).toMatchObject({
+          cwd: session.worktreePath,
+          sandboxPolicy: { type: 'workspaceWrite', writableRoots: [session.worktreePath, directory] },
+          collaborationMode: { settings: { developer_instructions: expect.stringContaining(directory) } },
+        });
+      } finally {
+        await turn.return(undefined);
+      }
+
+      const planWire = wireAppServerTurn(appServer);
+      const plan = await startAppServerTurn(service, 'default', true);
+      try {
+        expect(planWire.turnStartParams).toMatchObject({ sandboxPolicy: { type: 'readOnly' } });
+        expect(resolveDirectory).toHaveBeenCalledTimes(1);
+      } finally {
+        await plan.return(undefined);
+      }
+    } finally {
+      resolveDirectory.mockRestore();
+    }
   });
 
   it('gives Codex missions the full Elevenex toolset and current autonomy instructions', async () => {

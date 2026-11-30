@@ -17,6 +17,7 @@ import { imageType } from '../desktop-workspace/desktop-chat-media.js';
 
 export interface ArtefactSource {
   readonly format: TaskArtefactFormat;
+  readonly source?: 'managed' | 'checkout';
   readonly content?: string;
   readonly path?: string;
   readonly chart?: unknown;
@@ -24,7 +25,7 @@ export interface ArtefactSource {
   readonly files?: readonly string[];
 }
 
-/** Read precisely one regular checkout file. The source path never reaches storage or the UI. */
+/** Read one regular file under the selected root. The path is never part of the snapshot. */
 async function importFile(root: string, path: string): Promise<Buffer> {
   if (path.includes('\\') || path.includes(':') ||
       path.split('/').some(part => !part || part.startsWith('.'))) {
@@ -34,7 +35,7 @@ async function importFile(root: string, path: string): Promise<Buffer> {
     const imported = await codeRead({ root: await realpath(root) }, `/${path}`);
     return Buffer.from(imported.content, 'base64');
   } catch {
-    throw new BadRequestException('Could not read that task file. Check that it is a regular file in this checkout.');
+    throw new BadRequestException('Could not read that task file. Check that it is a regular file in the selected source directory.');
   }
 }
 
@@ -59,7 +60,7 @@ async function importBundle(root: string, source: ArtefactSource, signal: AbortS
   if (source.format !== 'html' || source.content !== undefined || source.chart !== undefined ||
       !isTaskArtefactFilePath(path) || taskArtefactFileType(path) !== 'text/html' ||
       (bundleRoot !== undefined && !isTaskArtefactFilePath(bundleRoot))) {
-    throw new BadRequestException('Supply an HTML entry path, optional checkout-relative bundleRoot, and bundle-relative files.');
+    throw new BadRequestException('Supply an HTML entry path, optional source-relative bundleRoot, and bundle-relative files.');
   }
   if (files.length >= TASK_ARTEFACT_BUNDLE_FILES || files.some(file => !isTaskArtefactFilePath(file) || !taskArtefactFileType(file)) ||
       new Set([path, ...files].map(file => file.toLowerCase())).size !== files.length + 1) {
