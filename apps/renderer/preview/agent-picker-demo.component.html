@@ -32,6 +32,10 @@
     >
       {{ disabled() ? "Enable" : "Disable" }}
     </button>
+    <button exButton variant="secondary" size="sm" [attr.aria-pressed]="failNextRefresh()"
+      (click)="failNextRefresh.set(!failNextRefresh())">
+      Fail next refresh
+    </button>
   </div>
   <section class="stage" aria-label="Agent picker specimen">
     <ex-agent-picker
@@ -40,6 +44,10 @@
       [locked]="locked()"
       [busy]="busy()"
       [disabled]="disabled()"
+      [modelsRefreshAvailable]="true"
+      [modelsLoading]="modelsLoading()"
+      [modelsError]="modelsError()"
+      (modelsRefreshRequested)="refreshModels()"
       [canCompact]="true"
       [fastAvailable]="fastAvailable()"
       (changed)="agent.set($event)"

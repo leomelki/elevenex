@@ -65,6 +65,7 @@ export class AgentPickerComponent {
   readonly disabled = input(false);
   readonly busy = input(false);
   readonly modelsRefreshAvailable = input(false);
+  readonly modelsLoading = input(false);
   readonly modelsError = input('');
   readonly modelsRefreshRequested = output<void>();
   readonly showFork = input(true);
@@ -91,6 +92,7 @@ export class AgentPickerComponent {
       locked: this.locked(),
       busy: this.busy(),
       modelsRefreshAvailable: this.modelsRefreshAvailable(),
+      modelsLoading: this.modelsLoading(),
       modelsError: this.modelsError(),
       showFork: this.showFork(),
       showSavePreset: this.showSavePreset(),
@@ -221,7 +223,10 @@ export class AgentPickerComponent {
       if (usageRef) usageRef.overlayElement.style.pointerEvents = "none";
       if (open && trap && !this.focused) {
         this.focused = true;
-        void trap.focusTrap.focusInitialElementWhenReady();
+        void trap.focusTrap.focusInitialElementWhenReady().then(() => {
+          const filter = this.dialog()?.nativeElement.querySelector<HTMLInputElement>("input[cdkFocusInitial]");
+          if (this.open() && filter && filter === document.activeElement) filter.select();
+        });
       }
       if (!open) this.focused = false;
       if (open && this.busy()) {
@@ -286,7 +291,7 @@ export class AgentPickerComponent {
     // needs a stable focus destination until its controls become available.
     if (
       event.key === "Tab" &&
-      !this.dialog()?.nativeElement.querySelector("button:not(:disabled)")
+      !this.dialog()?.nativeElement.querySelector("button:not(:disabled), input:not(:disabled)")
     ) {
       event.preventDefault();
       event.stopPropagation();

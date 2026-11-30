@@ -29,7 +29,7 @@ import { AgentMarkComponent } from "./agent-mark.component";
 import { limitingPlan, resetLabel, usagePercent } from "./agent-usage";
 import { ThinkingSliderComponent } from "./thinking-slider.component";
 
-/** Lists longer than this get a filter field; shorter ones use type-ahead. */
+/** The preset form offers search for long lists and type-ahead for short ones. */
 const FILTER_FROM = 8;
 
 /**
@@ -68,6 +68,7 @@ export class AgentMenuComponent {
   /** A model catalog is loading: harnesses stay selectable, model, thinking
    * and fast choices wait for it. */
   readonly modelsLoading = input(false);
+  readonly showFilter = input(false);
   /** Read after the harness name while it cannot change. */
   readonly lockedHint = input("fixed for this conversation");
   readonly modelsRefreshAvailable = input(false);
@@ -90,6 +91,9 @@ export class AgentMenuComponent {
   protected readonly choicesBusy = computed(
     () => this.busy() || this.modelsLoading(),
   );
+  protected readonly refreshLabel = computed(() =>
+    this.modelsLoading() ? "Refreshing models…" : this.modelsError() ? "Retry model refresh" : "Refresh models",
+  );
   protected readonly harness = computed(() =>
     this.harnesses().find((harness) => harness.id === this.value().harness),
   );
@@ -105,12 +109,13 @@ export class AgentMenuComponent {
   private readonly harnessId = computed(() => this.value().harness);
   /** Once offered, search stays mounted for this harness until the menu closes.
    * Catalog refreshes must not remove a focused field or hide an active query. */
-  protected readonly filterable = linkedSignal({
+  private readonly longListFilter = linkedSignal({
     source: () => ({ harness: this.harnessId(), count: this.models().length }),
     computation: ({ harness, count }, previous): boolean =>
       count > FILTER_FROM ||
       (previous?.source.harness === harness && previous.value),
   });
+  protected readonly filterable = computed(() => this.showFilter() || this.longListFilter());
   /** A filter belongs to one harness's list. */
   protected readonly query = linkedSignal({
     source: this.harnessId,
@@ -127,9 +132,9 @@ export class AgentMenuComponent {
   protected readonly selectedModel = computed(() =>
     this.models().find((model) => model.id === this.value().model),
   );
-  /** Focus lands on the chosen model; while busy, on the stable heading. */
+  /** When the filter is absent, focus lands on the chosen model or the heading. */
   protected readonly initialModel = computed(() =>
-    this.disabled() || this.choicesBusy()
+    this.filterable() || this.disabled() || this.choicesBusy()
       ? undefined
       : this.visible().find((model) => model.id === this.value().model)?.id,
   );
@@ -224,6 +229,9 @@ export class AgentMenuComponent {
     this.host.querySelector<HTMLElement>(".heading")?.focus();
     this.compactRequested.emit();
   }
+  protected refreshModels(): void {
+    if (!this.disabled() && !this.choicesBusy()) this.modelsRefreshRequested.emit();
+  }
 
   /** Arrow keys move and select, as in any radio group. */
   protected railKey(event: KeyboardEvent, index: number): void {
@@ -273,11 +281,14 @@ export class AgentMenuComponent {
   protected filterKey(event: KeyboardEvent): void {
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      this.buttons(".model")[0]?.focus();
+      const selector = this.query().trim() ? ".model" : '.model[tabindex="0"]';
+      this.host.querySelector<HTMLButtonElement>(selector)?.focus();
     } else if (event.key === "Enter") {
       event.preventDefault();
-      const first = this.visible()[0];
-      if (first) this.modelChange(first);
+      const model = this.query().trim()
+        ? this.visible()[0]
+        : this.visible().find(option => option.id === this.tabbableModel());
+      if (model) this.modelChange(model);
     } else if (event.key === "Escape" && this.query()) {
       // The first Escape clears the filter; the next one closes the menu.
       event.preventDefault();

@@ -468,8 +468,9 @@
         store.offline() || store.waitingPending() || !!store.uncertain() || !store.state() ||
         (store.state()?.provider === 'antigravity' && store.state()?.canInterrupt === true)
       "
-      [settingsBusy]="!!store.busy() || store.sending() || store.loading() || modelCatalog.loading()"
-      [modelsRefreshAvailable]="!!store.state()?.presetCatalogs"
+      [settingsBusy]="!!store.busy() || store.sending() || store.loading()"
+      [modelsLoading]="modelCatalog.loading()"
+      [modelsRefreshAvailable]="canRefreshModels()"
       [modelsError]="modelCatalog.error()"
       (modelsRefreshRequested)="refreshModels()"
       [showFork]="false"

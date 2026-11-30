@@ -69,6 +69,10 @@ export default async function* (capture) {
   await capture.click(pencil('deep'));
   await capture.waitFor(() => document.activeElement?.matches('.preset-creator .identity input'));
   assert.equal(await capture.evaluate(() => document.querySelector('.preset-creator .identity input').value), 'Deep work');
+  assert.deepEqual(await capture.evaluate(() => {
+    const name = document.querySelector('.preset-creator .identity input');
+    return [name.selectionStart, name.selectionEnd];
+  }), [0, 'Deep work'.length]);
   assert.deepEqual(await headingButtons(), ['Edit', 'New preset']);
   assert.equal(await capture.evaluate(() => !!document.querySelector('.preset-tile .grip')), false);
   await settle();

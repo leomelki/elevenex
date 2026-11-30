@@ -533,6 +533,12 @@ reconciles the new selection and loads that harness's model/permission options.
 Interrupted changes are never replayed. Started conversations keep their harness;
 create a new session to choose another.
 
+A committed thinking choice appears immediately for the selected model. The
+store serializes setting writes and keeps the requested effort through command
+acknowledgement, including when a pre-command read reports the old setting.
+After success, the next bounded read resumes at the existing cursor. A rejected
+write restores the authoritative effort and surfaces the command error.
+
 Cold sessions are observed without invoking provider attachment/prewarming hooks.
 A non-initializing runtime-state read prevents OpenCode from creating a native
 conversation just by displaying the picker. Once a native conversation starts,

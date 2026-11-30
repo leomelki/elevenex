@@ -1,8 +1,10 @@
 <div class="head">
   <label class="name" [for]="id">Thinking</label>
-  <span class="level" [class.unset]="unset()" aria-hidden="true">{{
-    label()
-  }}</span>
+  <span class="level" [class.unset]="unset()" aria-hidden="true">
+    @for (text of levelText(); track text.label) {
+      <span [animate.enter]="live() ? 'level-enter' : ''">{{ text.label }}</span>
+    }
+  </span>
   <ng-content />
 </div>
 <div class="track" [class.unset]="unset()" [style.--fill]="fraction()">
@@ -15,6 +17,7 @@
         [style.--at]="tick.at"
       ></span>
     }
+    <span class="thumb"></span>
   </span>
   <input
     type="range"
@@ -24,9 +27,11 @@
     step="1"
     [value]="unset() ? 0 : shown()"
     [disabled]="disabled()"
+    [attr.aria-disabled]="busy() || null"
     [attr.aria-valuetext]="label()"
     aria-label="Thinking level"
     (keydown)="initialKey($event)"
+    (pointerdown)="blockPointer($event)"
     (pointerup)="commitInitial($event)"
     (input)="preview($event)"
     (change)="commit($event)"

@@ -105,7 +105,7 @@
     @if (showSettings() && modeAvailable()) {
       <ex-mode-toggle
         [value]="mode()"
-        [disabled]="disabled() || settingsDisabled() || settingsBusy()"
+        [disabled]="disabled() || settingsDisabled() || settingsBusy() || modelsLoading()"
         (changed)="modeChanged.emit($event)"
       />
     }
@@ -119,6 +119,7 @@
           [disabled]="disabled() || settingsDisabled()"
           [busy]="settingsBusy()"
           [modelsRefreshAvailable]="modelsRefreshAvailable()"
+          [modelsLoading]="modelsLoading()"
           [modelsError]="modelsError()"
           (modelsRefreshRequested)="modelsRefreshRequested.emit()"
           [showFork]="showFork()"
@@ -145,6 +146,7 @@
               disabled() ||
               settingsDisabled() ||
               settingsBusy() ||
+              modelsLoading() ||
               mode() !== 'code'
             "
             (changed)="permissionChanged.emit($event)"
@@ -156,6 +158,7 @@
               disabled() ||
               settingsDisabled() ||
               settingsBusy() ||
+              modelsLoading() ||
               mode() !== 'code'
             "
             (changed)="permissionChanged.emit($event)"

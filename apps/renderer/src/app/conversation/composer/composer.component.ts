@@ -104,6 +104,7 @@ export class ComposerComponent implements OnChanges {
   readonly settingsDisabled = input(false);
   readonly settingsBusy = input(false);
   readonly modelsRefreshAvailable = input(false);
+  readonly modelsLoading = input(false);
   readonly modelsError = input('');
   readonly modelsRefreshRequested = output<void>();
   readonly modeAvailable = input(true);
@@ -426,6 +427,7 @@ export class ComposerComponent implements OnChanges {
       this.modeAvailable() &&
       !this.settingsDisabled() &&
       !this.settingsBusy() &&
+      !this.modelsLoading() &&
       event.shiftKey &&
       event.key === "Tab"
     ) {

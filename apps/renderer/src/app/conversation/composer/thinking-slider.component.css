@@ -29,6 +29,19 @@
   color: var(--ink-muted);
   font-weight: var(--text-body-weight);
 }
+.level > span {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+}
+.level-enter {
+  animation: level-in var(--dur-fast) var(--ease-out);
+}
+@keyframes level-in {
+  from { opacity: 0.75; transform: translateY(2px); }
+}
 /* The painted rail sits under a transparent native range of the same width. */
 .track {
   position: relative;
@@ -47,11 +60,12 @@
 }
 .filled {
   position: absolute;
-  inset: 0 auto 0 0;
-  width: calc(var(--fill) * 100%);
+  inset: 0;
   border-radius: inherit;
   background: var(--accent);
-  transition: width var(--dur-fast) var(--ease-out);
+  transform: scaleX(var(--fill));
+  transform-origin: left;
+  transition: transform var(--dur-base) var(--ease-out);
 }
 .unset .filled {
   opacity: 0;
@@ -100,32 +114,49 @@ input::-webkit-slider-thumb {
   height: var(--thumb);
   margin-top: calc((22px - var(--thumb)) / 2);
   border: 0;
+  background: transparent;
+  appearance: none;
+}
+.thumb {
+  position: absolute;
+  top: 50%;
+  left: calc(var(--fill) * 100%);
+  width: var(--thumb);
+  height: var(--thumb);
   border-radius: var(--radius-full);
   background: var(--surface-raised);
   box-shadow:
     var(--shadow-raised),
     inset 0 0 0 1.5px var(--accent);
-  appearance: none;
-  transition: transform var(--dur-instant) var(--ease-out);
+  transform: translate(-50%, -50%);
+  transition:
+    left var(--dur-base) var(--ease-glide),
+    scale var(--dur-fast) var(--ease-out);
 }
-input:hover:not(:disabled)::-webkit-slider-thumb {
-  transform: scale(1.1);
+.track:has(input:hover:not(:disabled, [aria-disabled="true"])) .thumb {
+  scale: 1.08;
 }
-input:active:not(:disabled)::-webkit-slider-thumb {
-  transform: scale(0.94);
+.track:has(input:active:not(:disabled, [aria-disabled="true"])) :is(.filled, .thumb) {
+  transition: none;
 }
-.unset input:not(:focus-visible)::-webkit-slider-thumb {
+.track:has(input:active:not(:disabled, [aria-disabled="true"])) .thumb {
+  scale: 1.12;
+}
+.unset:not(:has(input:focus-visible)) .thumb {
   box-shadow:
     var(--shadow-raised),
     inset 0 0 0 1.5px var(--line-strong);
 }
-input:focus-visible::-webkit-slider-thumb {
+.track:has(input:focus-visible) .thumb {
   box-shadow:
     var(--focus-ring),
     inset 0 0 0 1.5px var(--accent);
 }
 input:disabled {
   cursor: default;
+}
+input[aria-disabled="true"] {
+  cursor: progress;
 }
 .ends {
   display: flex;
@@ -142,7 +173,15 @@ input:disabled {
 }
 @media (prefers-reduced-motion: reduce) {
   .filled,
-  input::-webkit-slider-thumb {
+  .thumb,
+  :host(:has(input:disabled)) .track,
+  :host(:has(input:disabled)) .ends {
     transition: none;
+  }
+  .track:has(input:is(:hover, :active)) .thumb {
+    scale: 1;
+  }
+  .level-enter {
+    animation: none;
   }
 }

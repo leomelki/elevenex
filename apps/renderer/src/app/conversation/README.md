@@ -45,7 +45,7 @@ These standalone OnPush components consume renderer view models and emit typed i
   label independently of its live menu catalog, so later model discovery does
   not resize the composer toolbar. Without it the picker resolves the catalog
   label, then the configured model ID as before.
-- `Composer` and `AgentPicker` accept `modelsRefreshAvailable` and `modelsError`, and emit `modelsRefreshRequested`. The owner supplies catalog loading through `settingsBusy` / `busy`, performs the scoped read, and retains authoritative choices during refresh. The menu owns no transport; refresh stays inside the open surface and preserves its focus.
+- `Composer` and `AgentPicker` accept `modelsRefreshAvailable`, `modelsLoading` and `modelsError`, and emit `modelsRefreshRequested`. The owner performs the scoped read and retains the current choices during refresh. The provider header's icon keeps focus while loading and offers a retry on failure.
 - `QuestionCard` owns unfinished answers and navigation. Listed single choices answer immediately; multiple questions emit one answer map only when complete. Custom answers remain selected as they are edited. Pass `answers` to render a resolved result. `ApprovalCard` remains controlled and emits the exact resolution intent.
 - Use `ApprovalCard.kind="confirmation"` for an engine-advertised empty-form confirmation. Supply the provider's `heading`, `tool` label and `reason`, and set `responding` while the answer is in flight. The focused Allow button uses native activation, and Escape within the card declines. The owner sends an empty answer to the current request and removes the card when that request is no longer pending.
 - `Chat.centerComposer` centers its existing composer region for an empty session, preserving the composer instance, draft and focus when the first turn starts. Keep it false when decisions or history need to be visible.
@@ -478,9 +478,9 @@ defines the chip's meters and hover card. The `/agent-picker` preview supplies
 Claude Code, Codex, Pi, Antigravity, OpenCode (a long, filterable list) and a
 harness without a logo, plus optional context/plan data and busy, locked and
 disabled states.
-Its `harnesses` signal supports catalog refresh scenarios. Once shown, model
-search stays mounted for that harness until the menu closes or the harness
-changes, including after the catalog shrinks or the query is cleared. Space
+Its `harnesses` signal supports catalog refresh scenarios. The composer picker
+always shows model search. The query resets when the harness changes and
+stays in place across catalog refreshes. Space
 activates the focused model; printable text starts search. From an unset thinking
 level, the first arrow/Home interaction or a click on the first step explicitly
 chooses the lowest reported level without changing the setting on open.
@@ -493,8 +493,8 @@ thinking level beside it. The accessible name still includes the harness.
   positioning, focus trapping/restoration and their lifetimes. It preserves
   `open` and `openPicker()` for the composer shortcut. Its menu portal stays
   mounted through exit, immediately becomes inert and releases its backdrop's
-  pointer handling. Reopening interrupts that exit. Focus starts on the chosen
-  model (on the menu heading while busy) and returns to the opener on close.
+  pointer handling. Reopening interrupts that exit. Focus starts in the model
+  filter and returns to the opener on close.
   Opening the menu consumes the current usage hover/focus; restored focus does
   not reopen usage until a fresh hover or focus interaction. The menu is 340px
   with the harness rail and 296px without, and eases its height (`AutoHeight`)
@@ -504,15 +504,18 @@ thinking level beside it. The accessible name still includes the harness.
   the menu open. The rail is a radio group (arrows move and choose) whose thumb
   is the shared `FittedHighlight`; it shows only while the harness is unlocked.
   The model list is a listbox: arrows move focus only, ↵/click chooses, typing
-  jumps by first letter, and lists over eight models get a filter whose first
-  Escape clears it. While `busy`, rail and model rows stay focusable with
-  `aria-disabled` so keyboard position survives the update; the track, fast pill
-  and actions are disabled. `disabled` disables everything. A compaction intent
+  starts the filter when available and jumps by first letter otherwise. The
+  filter's first Escape clears it. In the preset creator, it appears for lists
+  over eight models and the name field receives initial focus with its text
+  selected. While `busy`, rail and model rows stay focusable with
+  `aria-disabled` so keyboard position survives the update. The track and refresh
+  icon also retain focus with `aria-disabled`; the other actions are disabled.
+  `disabled` disables everything. A compaction intent
   focuses the heading before its button can disappear. `modelsLoading` shows
   skeleton rows and “Loading models…” and holds model, thinking and fast choices
   like `busy`, while the rail stays usable so a slow read can be abandoned.
   `lockedHint` names why a locked harness is fixed (default “fixed for this
-  conversation”). With `modelsError`, the refresh action reads Try again.
+  conversation”). With `modelsError`, the refresh icon offers “Retry model refresh.”
   Model rows that arrive after first paint (another harness, a cleared filter)
   ink in. With the rail, the list keeps six rows of height unless the host sets
   `--agent-menu-list-height` (the preset creator uses `auto`, from three rows up
@@ -521,8 +524,10 @@ thinking level beside it. The accessible name still includes the harness.
   behave identically in the composer and in a preset draft.
 - Internal `ThinkingSlider` is a native range over the model's own levels,
   provider IDs kept exact and ordered as reported. Dragging previews; a level is
-  emitted once committed, and a rejected change returns the thumb to the actual
-  level when the update settles. An absent thinking value shows “Default”
+  emitted once committed. The current step remains visible while the owner
+  applies it, and a rejection returns the thumb to the actual level. The fill
+  and thumb follow the pointer during a drag and ease to keyboard steps from
+  their current position. Reduced motion makes these changes immediate. An absent thinking value shows “Default”
   rather than claiming the first level.
 - Internal `AgentMark` renders the bundled Antigravity, Claude Code, Codex,
   OpenCode and Pi logos at `--agent-mark-size`. See `agent-logos.ts` for asset

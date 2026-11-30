@@ -86,7 +86,7 @@ export default async function* (capture) {
     yield { name: theme + '-cleared-search-space-selects', selector: '.agent-settings', inspect: ['.filter input', '.models'] };
     await close();
     await open({ harness: 'opencode', mark: 'Oc', model: 'claude-sonnet-5.5', thinking: 'low' });
-    assert.equal(await capture.evaluate(() => !!document.querySelector('.filter input')), false, 'Search resets on a new menu');
+    assert.equal(await capture.evaluate(() => document.querySelector('.filter input').value), '', 'Search resets on a new menu');
     await close();
 
     await capture.component('ex-agent-picker-demo', c => c.locked.set(false));
@@ -113,11 +113,11 @@ export default async function* (capture) {
     yield { name: theme + '-scroll-cleans-tooltip', selector: '.agent-settings', metadata: { cleanup } };
     // Switching harness also resets retained search state.
     await capture.click('.rail [aria-label="OpenCode"]');
-    assert.equal(await capture.evaluate(() => !!document.querySelector('.filter input')), false);
+    assert.equal(await capture.evaluate(() => document.querySelector('.filter input').value), '');
     await capture.component('ex-agent-picker-demo', (c, catalog) => c.harnesses.set(catalog), catalog);
     await capture.fill('.filter input', 'Kimi');
     await capture.click('.rail [aria-label="Claude Code"]');
-    assert.equal(await capture.evaluate(() => !!document.querySelector('.filter input')), false);
+    assert.equal(await capture.evaluate(() => document.querySelector('.filter input').value), '');
     await capture.viewport(360, 760); await capture.reducedMotion(true); await finish();
     yield { name: theme + '-narrow-reduced', inspect: ['.agent-settings', 'ex-thinking-slider'] };
     await close();

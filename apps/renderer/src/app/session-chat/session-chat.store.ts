@@ -122,6 +122,16 @@ export class SessionChatStore {
   readonly presetRemoval = signal<SessionChatCommandReply["presetRemoval"]>(undefined);
   readonly notice = signal("");
   readonly busy = signal("");
+  private readonly requestedReasoning = signal<{
+    readonly provider: string;
+    readonly model: string | null;
+    readonly effort: string | null;
+  } | undefined>(undefined);
+  readonly pendingReasoning = computed(() => {
+    const requested = this.requestedReasoning(), state = this.state();
+    return requested && state?.provider === requested.provider && state.model === requested.model
+      ? requested.effort : undefined;
+  });
   readonly readOnly = signal(false);
   readonly historical = signal(false);
   readonly before = signal<string | null>(null);
@@ -393,6 +403,7 @@ export class SessionChatStore {
     if (this.startingId === starting.id && this.entry === starting.draft) { this.selectedScope.set(starting.scopeId); return; }
     this.outbox?.setEditing(null);
     this.remember(); this.stopRead(); this.epoch++;
+    this.requestedReasoning.set(undefined);
     this.selection = null; this.startingId = starting.id; this.starting.set(true); this.hadStartupDraft.set(false);
     this.work.select(null);
     this.tools.select(null);
@@ -433,6 +444,7 @@ export class SessionChatStore {
     const previousEntry = this.entry, previousCursor = this.cursor, previousBefore = this.before(), historical = this.historical();
     this.stopRead();
     this.epoch++;
+    this.requestedReasoning.set(undefined);
     this.selection = selection;
     this.streamAvailable = streamAvailable;
     this.selectedTarget.set(`${selection.taskId}/${selection.sessionId}`);
@@ -1170,6 +1182,8 @@ export class SessionChatStore {
     this.error.set("");
     if (action.type === 'edit-prompt') this.promptEditError.set(null);
     const state = this.state();
+    if (action.type === 'reasoning' && state)
+      this.requestedReasoning.set({ provider: state.provider, model: state.model, effort: action.effort });
     const queuedPrompt = action.type === 'steer-queued' ? state?.queue.find(item => item.id === action.id)
       : action.type === 'resume-queue' && state?.phase === 'idle' && !state.canInterrupt ? state.queue[0]
       : undefined;
@@ -1206,6 +1220,16 @@ export class SessionChatStore {
     )
       entry.uncertain.set("");
     if (this.disposed || epoch !== this.epoch) return result.ok;
+    if (action.type === 'reasoning') {
+      if (result.ok) {
+        // A read begun before the acknowledgement can still carry the old
+        // setting. Restart at the current cursor and keep the acknowledged
+        // choice visible while that incremental read catches up.
+        this.state.update(current => current && current.provider === state?.provider && current.model === state.model
+          ? { ...current, reasoning: action.effort } : current);
+      }
+      this.requestedReasoning.set(undefined);
+    }
     if (!result.ok || (!configuration && action.type !== 'edit-prompt')) {
       this.commands.delete(commandId);
       this.busy.set(this.commands.values().next().value ?? "");
@@ -1257,7 +1281,7 @@ export class SessionChatStore {
         this.state.set(null);
       this.commands.delete(commandId);
       this.busy.set(this.commands.values().next().value ?? "");
-    } else if (!this.streamAvailable || (!this.stream && !this.request)) {
+    } else if (action.type === 'reasoning' || !this.streamAvailable || (!this.stream && !this.request)) {
       // A confirmed write only invalidates the incremental window. Its follow-up
       // read must not turn a successful send into a loading/error state.
       this.stopRead();

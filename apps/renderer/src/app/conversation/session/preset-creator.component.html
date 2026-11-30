@@ -43,6 +43,7 @@
               cdkFocusInitial
               [id]="nameId"
               [value]="name()"
+              (focus)="selectInitialName($event)"
               (input)="updateName($event)"
               maxlength="48"
               required
@@ -75,7 +76,7 @@
             [busy]="busy()"
             [modelsLoading]="catalogBusy()"
             [modelsError]="catalogError()"
-            [modelsRefreshAvailable]="!!catalogError()"
+            [modelsRefreshAvailable]="!!catalogError() || retryingCatalog()"
             [showFork]="false"
             [showSavePreset]="false"
             [reasoningAvailable]="canReason()"

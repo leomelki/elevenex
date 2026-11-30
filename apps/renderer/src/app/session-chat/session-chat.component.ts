@@ -201,10 +201,11 @@ export class SessionChatComponent {
     return selection && state?.presetCatalogs && this.active() && !this.store.offline() && !this.archived()
       ? `${selection.scopeId}/${selection.taskId}/${selection.sessionId}/${state.provider}` : null;
   });
+  readonly canRefreshModels = computed(() => !!this.catalogTarget() && !this.store.historical());
   refreshModels(): void {
     const selection = this.selection();
     const provider = this.store.state()?.provider;
-    if (this.catalogTarget() && selection && provider && !this.store.busy() && !this.store.historical())
+    if (this.canRefreshModels() && selection && provider && !this.blocked() && !this.store.loading())
       void this.modelCatalog.load(selection, provider, true);
   }
   readonly media = inject(SessionChatMedia);
@@ -401,6 +402,7 @@ export class SessionChatComponent {
     const discovered = state.provider === 'antigravity' && !state.providerLocked && catalog?.provider === state.provider
       ? catalog : null;
     const model = state.model ?? discovered?.model ?? '';
+    const pendingReasoning = this.store.pendingReasoning();
     return {
       preset: this.presetFlow.selectedPreset()?.preset,
       presetEdited: this.showWelcome() && !!this.presetFlow.drift(),
@@ -412,7 +414,8 @@ export class SessionChatComponent {
       model,
       modelLabel: state.models.find(option => option.id === model)?.label ??
         discovered?.models.find(option => option.id === model)?.label ?? model,
-      thinking: state.reasoning ?? (model === discovered?.model ? discovered?.reasoning ?? undefined : undefined),
+      thinking: pendingReasoning !== undefined ? pendingReasoning ?? undefined :
+        state.reasoning ?? (model === discovered?.model ? discovered?.reasoning ?? undefined : undefined),
       fast: state.fast,
       context: state.context ? state.context.percentage / 100 : undefined,
       tokens: state.context

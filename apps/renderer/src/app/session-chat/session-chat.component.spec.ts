@@ -1408,7 +1408,7 @@ describe("connected composer controls", () => {
         expect(fixture.componentInstance.agent()).toMatchObject({ model: 'sonnet', thinking: 'high' });
       }
       expect(document.querySelector('.agent-settings')?.textContent).not.toContain('No models reported yet');
-      const refresh = Array.from(document.querySelectorAll<HTMLButtonElement>('.agent-settings button')).find(button => button.textContent?.includes('Refresh models'))!;
+      const refresh = document.querySelector<HTMLButtonElement>('.agent-settings header button[aria-label="Refresh models"]')!;
       refresh.click();
       await settle(fixture);
       expect(bridge.sessionChatCatalog).toHaveBeenLastCalledWith('scope', expect.objectContaining({ provider, refresh: true }));
@@ -1435,6 +1435,58 @@ describe("connected composer controls", () => {
     expect(fixture.componentInstance.store.draft()).toBe("Keep this draft");
     complete();
     await settle(fixture);
+  });
+  it("keeps the committed effort across an old read and a delayed acknowledgement, then rolls back a rejected step", async () => {
+    const { fixture, root, bridge, complete } = setup([], capabilities);
+    await settle(fixture);
+    root.querySelector<HTMLButtonElement>("ex-agent-picker > button")!.click();
+    await settle(fixture);
+    const slider = document.querySelector<HTMLInputElement>('.agent-settings input[type="range"]')!;
+    slider.focus();
+    const select = async (index: number) => {
+      slider.value = String(index);
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle(fixture);
+    };
+    const expectEffort = (label: string, index: number) => {
+      expect(slider.getAttribute("aria-valuetext")).toBe(label);
+      expect(slider.value).toBe(String(index));
+      expect(document.querySelector(".agent-settings .level")?.textContent?.trim()).toBe(label);
+      expect(document.activeElement).toBe(slider);
+    };
+    expectEffort("High", 1);
+    await select(0);
+    expectEffort("Low", 0);
+    expect(slider.getAttribute("aria-disabled")).toBe("true");
+    await select(1);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(1);
+    expectEffort("Low", 0);
+
+    // The old runtime snapshot can arrive even while the command is pending.
+    await fixture.componentInstance.store.refresh();
+    await settle(fixture);
+    expectEffort("Low", 0);
+    let receive!: (result: BackendResult<SessionChatPage>) => void;
+    bridge.sessionChatRead.mockImplementationOnce(() => new Promise(resolve => { receive = resolve; }));
+    complete();
+    await settle(fixture);
+    expectEffort("Low", 0);
+    expect(slider.hasAttribute("aria-disabled")).toBe(false);
+    receive({ ok: true, value: {
+      taskId: 1, sessionId: 2, cursor: "after-effort", reset: false,
+      before: null, items: [], events: [], state: { ...capabilities, reasoning: "low" },
+    } });
+    await settle(fixture);
+    expectEffort("Low", 0);
+
+    await select(1);
+    expectEffort("High", 1);
+    complete({ ok: false, error: { code: "http", status: 400, message: "Thinking level unavailable" } });
+    await settle(fixture);
+    expectEffort("Low", 0);
+    expect(fixture.componentInstance.store.error()).toBe("Thinking level unavailable");
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(2);
   });
   for (const accepted of [true, false]) {
     it(`keeps the connected agent menu open after a ${accepted ? "successful" : "rejected"} harness change`, async () => {
