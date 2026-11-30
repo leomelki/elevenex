@@ -5,6 +5,7 @@ const { mkdtempSync } = require('node:fs');
 const { rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
+const { PublicArtefactResources } = require('../dist/artefacts/public-resource');
 const { ArtefactFrames } = require('../dist/artefacts/frames');
 const { CodeFrameRouter } = require('../dist/code/frame-router');
 const { contentSecurityPolicy } = require('../dist/security');
@@ -16,6 +17,16 @@ app.setPath('userData', profile);
 async function test() {
   const live = session.fromPartition('artefact-native-test');
   const frames = new ArtefactFrames();
+  const read = PublicArtefactResources.prototype.read;
+  PublicArtefactResources.prototype.read = function(request, url) {
+    if (url.href === 'https://example.com/artefact-script.js') {
+      return new globalThis.Response('window.publicScriptRan = true;', { headers: { 'Content-Type': 'text/javascript' } });
+    }
+    if (url.href === 'https://example.com/artefact-document.html') {
+      return new globalThis.Response('<h1>Remote document</h1>', { headers: { 'Content-Type': 'text/html' } });
+    }
+    return read.call(this, request, url);
+  };
   const router = new CodeFrameRouter(live, undefined, frames);
   const window = new BrowserWindow({
     show: false, webPreferences: { session: live, sandbox: true, nodeIntegration: false, contextIsolation: true, webSecurity: true },
@@ -31,12 +42,16 @@ async function test() {
       <link rel="stylesheet" href="style.css">
       <script>window.agentScriptRan = true;</script>
       <script type="module" src="interactive.mjs"></script>
+      <script src="https://example.com/artefact-script.js"></script>
+      <script src="https://127.0.0.1/private.js"></script>
 
       </head><body>
       <details><summary>Details</summary><h2 id="part" style="background-color: rgb(30, 40, 50)" onclick="window.agentScriptRan = true">Quarterly results</h2></details>
       <iframe id="outside-frame" src="http://127.0.0.1:54321/"></iframe>
       <iframe id="inline" title="Inline proof"></iframe>
       <iframe id="bundled" title="Bundled page" src="nested/detail.html"></iframe>
+      <iframe id="notes" title="Bundled notes" src="notes.txt"></iframe>
+      <iframe id="public" title="Public document" src="https://example.com/artefact-document.html"></iframe>
       <script>
         document.getElementById('inline').srcdoc =
           '<h2>Inline result</h2><script>window.inlineScriptRan = true;</' + 'script>';
@@ -47,6 +62,7 @@ async function test() {
       entryPage: 'index.html',
       files: [
         { path: 'interactive.mjs', base64: Buffer.from("document.body.dataset.result = await (await fetch('./data.json')).text();").toString('base64') },
+        { path: 'notes.txt', base64: Buffer.from('Saved notes').toString('base64') },
         { path: 'data.json', base64: Buffer.from('"module and fetch"').toString('base64') },
         { path: 'style.css', base64: Buffer.from('#part { color: rgb(10, 20, 30); }').toString('base64') },
         { path: 'nested/detail.html', base64: Buffer.from('<h1 id="details">Details page</h1><img id="plot" src="../plot.svg"><a id="back" href="../index.html">Back</a>').toString('base64') },
@@ -73,7 +89,11 @@ async function test() {
     await until(() => contents.executeJavaScript(`window.messages.some(item => item.type === 'elevenex-artefact:ready' && item.origin === ${JSON.stringify(new URL(url).origin)})`));
     const frame = contents.mainFrame.frames[0];
     assert.equal(frame.url, url);
+    await until(() => frame.executeJavaScript(`window.publicScriptRan === true`));
+    const remote = await until(() => frame.frames.find(child => child.url === 'https://example.com/artefact-document.html'));
+    await until(() => remote.executeJavaScript(`document.querySelector('h1')?.textContent === 'Remote document'`));
     await until(() => frame.executeJavaScript(`document.body.dataset.result === '"module and fetch"'`));
+    await until(() => frame.executeJavaScript(`document.getElementById('notes').contentDocument?.body?.textContent.trim() === 'Saved notes'`));
     await until(() => frame.executeJavaScript(`document.getElementById('inline').contentWindow.inlineScriptRan === true`));
     await until(() => frame.executeJavaScript(`document.getElementById('bundled').contentDocument?.getElementById('details') !== null &&
       document.getElementById('bundled').contentDocument?.getElementById('details') !== undefined`));
@@ -105,6 +125,7 @@ async function test() {
     await detail.executeJavaScript(`document.getElementById('back').click()`);
     await until(() => contents.executeJavaScript(`window.messages.filter(item => item.type === 'elevenex-artefact:ready' && item.page === 'index.html').length === 2`));
   } finally {
+    PublicArtefactResources.prototype.read = read;
     frames.close(contents.id);
     stop();
     router.dispose();
@@ -113,7 +134,7 @@ async function test() {
 }
 
 app.whenReady().then(test).then(async () => {
-  console.log('Verified native artefact scripts, modules, fetch, nested frames, shell isolation and display controls');
+  console.log('Verified native artefact scripts, modules, fetch, public resources, nested frames and shell isolation');
   await rm(profile, { recursive: true, force: true }).catch(() => undefined);
   app.exit(0);
 }, async error => {

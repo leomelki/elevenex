@@ -47,7 +47,7 @@ export const publishArtefactTool = defineTool({
   mutates: true,
   annotations: { idempotentHint: true },
   description:
-    'Publish a durable document or visualization to the current task’s Artefacts tab. Pass inline content, a file, an HTML bundle, or chart data. The desktop serves HTML on an isolated preview origin with JavaScript and bundled assets. External network requests are blocked. Call artefact_format_guide for preview details. For an HTML bundle, set path to the entry and files to the other resources. Use the same ID and current expectedRevision to publish v2, v3 and later versions; add a versionLabel to tell them apart. Include the returned chatLink in your reply.',
+    'Publish a durable document or visualization to the current task’s Artefacts tab. Pass inline content, a file, an HTML bundle, or chart data. The desktop serves HTML on an isolated preview origin with JavaScript and bundled assets. Public HTTPS resources are supported. Call artefact_format_guide for preview details. For an HTML bundle, set path to the entry and files to the other resources. Use the same ID and current expectedRevision to publish v2, v3 and later versions; add a versionLabel to tell them apart. Include the returned chatLink in your reply.',
   inputShape: {
     ...scope,
     id: artefactId,
@@ -97,7 +97,7 @@ export const artefactFormatGuideTool = defineTool({
     data: {
       html: 'HTML, CSS, inline SVG and JavaScript, including modules and same-origin fetch. A bundle can include HTML, CSS, JavaScript, JSON, images, fonts, audio and video.',
       frames: 'Embedded HTML can use srcdoc or bundled HTML pages addressed by relative URL.',
-      previewPolicy: 'The preview serves saved bundle files only. External network loads, workers, popups and native permissions are disabled.',
+      previewPolicy: 'The preview serves listed bundle files and public HTTPS resources. Private network access, workers, popups and native permissions are disabled.',
       otherFormats: 'Markdown, plain text, PNG, JPEG, WebP, GIF, and native bar or line charts.',
     },
   }),

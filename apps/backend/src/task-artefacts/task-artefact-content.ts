@@ -63,7 +63,7 @@ async function importBundle(root: string, source: ArtefactSource, signal: AbortS
   }
   if (files.length >= TASK_ARTEFACT_BUNDLE_FILES || files.some(file => !isTaskArtefactFilePath(file) || !taskArtefactFileType(file)) ||
       new Set([path, ...files].map(file => file.toLowerCase())).size !== files.length + 1) {
-    throw new BadRequestException('A bundle needs distinct HTML, CSS or image paths, up to 64 files including the entry.');
+    throw new BadRequestException('A bundle needs distinct paths of supported types, up to 64 files including the entry.');
   }
   const read = (file: string) => importFile(root, bundleRoot ? `${bundleRoot}/${file}` : file);
   const entry = await read(path);
@@ -77,8 +77,9 @@ async function importBundle(root: string, source: ArtefactSource, signal: AbortS
     total += bytes.length;
     if (total > TASK_ARTEFACT_BUNDLE_BYTES) throw new BadRequestException('An artefact bundle must be at most 3 MiB.');
     const type = taskArtefactFileType(file);
-    if (type?.startsWith('text/') || type === 'image/svg+xml') decodeText(bytes);
-    else if (bytes.length > TASK_ARTEFACT_IMAGE_BYTES || imageType(bytes) !== type) {
+    if (type?.startsWith('text/') || type === 'image/svg+xml' || type === 'application/json') decodeText(bytes);
+    else if (type && ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type) &&
+        (bytes.length > TASK_ARTEFACT_IMAGE_BYTES || imageType(bytes) !== type)) {
       throw new BadRequestException('Raster image bytes must match the file type and stay within 2 MiB.');
     }
     saved.push({ path: file, base64: bytes.toString('base64') });

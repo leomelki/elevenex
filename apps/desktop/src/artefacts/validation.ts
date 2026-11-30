@@ -75,7 +75,10 @@ function artefactBundle(value: unknown, entryBytes: number): TaskArtefactBundle 
         base64.length % 4 !== 0 || /^[A-Za-z0-9+/]*={0,2}$/.exec(base64)?.[0] !== base64) throw invalidResponse();
     const type = taskArtefactFileType(path);
     const size = Buffer.byteLength(base64, 'base64');
-    const limit = type?.startsWith('text/') || type === 'image/svg+xml' ? TASK_ARTEFACT_TEXT_BYTES : TASK_ARTEFACT_IMAGE_BYTES;
+    const limit = type?.startsWith('text/') || type === 'image/svg+xml' || type === 'application/json'
+      ? TASK_ARTEFACT_TEXT_BYTES
+      : type && ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type)
+        ? TASK_ARTEFACT_IMAGE_BYTES : TASK_ARTEFACT_BUNDLE_BYTES;
     bytes += size;
     if (!type || size > limit || bytes > TASK_ARTEFACT_BUNDLE_BYTES) throw invalidResponse();
     seen.add(path.toLowerCase());

@@ -81,11 +81,11 @@ export function artefactFrameDocument(content: string, shellOrigin: string, bund
     (content.startsWith('\uFEFF') ? 1 : 0);
   const body = content.slice(0, doctypeEnd) + bridge + content.slice(doctypeEnd);
   // This policy is served only on the isolated, revocable artefact origin.
-  // The app shell has its own policy. The request router confines egress to saved files.
+  // The app shell has its own policy. The request router and pinned transport enforce public HTTPS isolation.
   const csp = [
-    "default-src 'self' data: blob:", "script-src 'self' 'unsafe-inline' data: blob:",
-    "style-src 'self' 'unsafe-inline' data: blob:", "connect-src 'self'",
-    "frame-src 'self' about: data: blob:", "worker-src 'none'", "object-src 'none'",
+    "default-src 'self' https: data: blob:", "script-src 'self' https: 'unsafe-inline' data: blob:",
+    "style-src 'self' https: 'unsafe-inline' data: blob:", "connect-src 'self' https:",
+    "frame-src 'self' https: about: data: blob:", "worker-src 'none'", "object-src 'none'",
     "base-uri 'self'", "form-action 'none'", `frame-ancestors ${shellOrigin} ${bundle ? bundle.url.origin : "'self'"}`,
     'sandbox allow-scripts allow-same-origin',
   ].join('; ');

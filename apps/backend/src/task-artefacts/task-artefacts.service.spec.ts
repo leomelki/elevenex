@@ -62,13 +62,23 @@ describe('task artefact snapshots', () => {
   it('saves a linked bundle atomically with each version and rejects unsafe bundle paths', async () => {
     await writeFile(join(root, 'index.html'), '<a href="detail.html">Open detail</a>');
     await writeFile(join(root, 'detail.html'), '<h1>Original detail</h1>');
-    const input = { ...markdown, format: 'html' as const, content: undefined, path: 'index.html', files: ['detail.html'] };
+    await writeFile(join(root, 'data.json'), '{"label":"Published data"}');
+    await writeFile(join(root, 'app.mjs'), 'export const answer = 42;');
+    await writeFile(join(root, 'notes.txt'), 'Published notes');
+    const input = { ...markdown, format: 'html' as const, content: undefined, path: 'index.html',
+      files: ['detail.html', 'data.json', 'app.mjs', 'notes.txt'] };
     const first = await artefacts.publish(1, 1, input, signal);
     await writeFile(join(root, 'detail.html'), '<h1>Updated detail</h1>');
     const second = await artefacts.publish(1, 1, { ...input, expectedRevision: first.revision, versionLabel: 'Updated' }, signal);
     expect(second).toMatchObject({ version: 2, versionLabel: 'Updated' });
     expect(artefacts.read(first).bundle).toEqual({
-      entryPage: 'index.html', files: [{ path: 'detail.html', base64: Buffer.from('<h1>Original detail</h1>').toString('base64') }],
+      entryPage: 'index.html',
+      files: [
+        { path: 'app.mjs', base64: Buffer.from('export const answer = 42;').toString('base64') },
+        { path: 'data.json', base64: Buffer.from('{"label":"Published data"}').toString('base64') },
+        { path: 'detail.html', base64: Buffer.from('<h1>Original detail</h1>').toString('base64') },
+        { path: 'notes.txt', base64: Buffer.from('Published notes').toString('base64') },
+      ],
     });
     await expect(artefacts.publish(1, 1, { ...input, files: ['../detail.html'] }, signal)).rejects.toMatchObject({ status: 400 });
     await expect(artefacts.publish(1, 1, { ...input, files: ['missing.html'] }, signal)).rejects.toMatchObject({ status: 400 });

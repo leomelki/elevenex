@@ -74,8 +74,9 @@ The desktop serves the HTML at a private HTTPS origin. Inline scripts,
 modules, styles, native controls and frames use the browser's normal HTML
 loading behavior. An iframe can embed `srcdoc` or another HTML page in
 the bundle. Use relative URLs for resources, including script imports and
-`fetch()` requests. The preview serves the saved bundle and blocks external
-network loads, workers, popups and native permissions. Agents can call
+`fetch()` requests. The preview serves the saved bundle and public HTTPS resources. Private
+network access, workers, popups and native permissions remain blocked. Remote
+servers retain their CORS and embed policies. Agents can call
 `artefact_format_guide` for supported formats.
 
 ### Linked HTML pages
@@ -99,8 +100,9 @@ Inside `index.html`, use `href="details/metrics.html"`,
 on an image. Inside a nested page, use relative links such as
 `../index.html` to return to the entry. Each snapshot can hold up to 64
 files and 3 MiB total. Bundle types include HTML, CSS, JS, MJS, JSON, images,
-fonts, audio and video. Use URL-safe file
-names with forward slashes. References from a linked page preserve that page
+fonts, audio, video, PDF and text documents. List each file relative to
+`bundleRoot`. The published version contains only the listed files. Use
+URL-safe file names with forward slashes. References from a linked page preserve that page
 inside its saved version.
 
 Use `list_artefacts` to find the current revision, `list_artefact_versions` to

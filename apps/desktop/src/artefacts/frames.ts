@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { OnBeforeRequestListenerDetails, WebContentsWillFrameNavigateEventParams, WebFrameMain } from 'electron';
 import { taskArtefactFileType, type TaskArtefactBundle } from '@elevenex/shared';
 import { isAppUrl } from '../security';
+import { isPublicArtefactUrl } from './public-resource';
 import { artefactFrameDocument } from './frame-document';
 
 export function isArtefactFrameOrigin(url: URL): boolean {
@@ -73,8 +74,9 @@ export class ArtefactFrames {
     const owned = source === destination.origin || this.owningFrame(details.frame ?? undefined) === frame;
     if (details.resourceType === 'subFrame') {
       const parent = details.frame?.parent;
+      if (owned) return this.canEmbed(frame, destination.pathname);
       return frame.pages.has(destination.pathname) &&
-        (owned || isAppUrl(source, devUrl) ||
+        (isAppUrl(source, devUrl) ||
           (!source && parent === details.webContents?.mainFrame && isAppUrl(parent?.url ?? '', devUrl)));
     }
     return owned && (frame.assets.has(destination.pathname) || frame.pages.has(destination.pathname)) &&
@@ -84,8 +86,14 @@ export class ArtefactFrames {
   allowsNavigation(event: WebContentsWillFrameNavigateEventParams, destination: URL, windowId: number, devUrl?: string): boolean {
     const frame = this.frame(destination);
     const parent = event.frame?.parent;
-    return !!frame && frame.windowId === windowId && !event.isMainFrame && frame.pages.has(destination.pathname) &&
-      !!parent && (!parent.parent && isAppUrl(parent.url, devUrl) || this.owningFrame(parent) === frame);
+    if (!frame || frame.windowId !== windowId || event.isMainFrame || !parent) return false;
+    if (this.owningFrame(parent) === frame) return this.canEmbed(frame, destination.pathname);
+    return !parent.parent && isAppUrl(parent.url, devUrl) && frame.pages.has(destination.pathname);
+  }
+
+  private canEmbed(frame: ArtefactFrame, path: string): boolean {
+    const type = frame.assets.get(path)?.type;
+    return frame.pages.has(path) || type === 'text/plain' || type === 'text/csv' || type === 'application/pdf';
   }
 
   allowsEmbeddedFrame(event: WebContentsWillFrameNavigateEventParams, destination: URL, windowId: number): boolean {
@@ -93,6 +101,17 @@ export class ArtefactFrames {
     if (!frame || frame.windowId !== windowId) return false;
     return destination.href === 'about:srcdoc' || destination.href === 'about:blank' ||
       destination.protocol === 'data:' || (destination.protocol === 'blob:' && destination.origin === frame.url.origin);
+  }
+
+  allowsPublicRequest(details: OnBeforeRequestListenerDetails, destination: URL): boolean {
+    const owner = this.owningFrame(details.frame ?? undefined);
+    return isPublicArtefactUrl(destination) && !!owner && owner.windowId === details.webContentsId &&
+      ['GET', 'HEAD', 'OPTIONS'].includes(details.method) && details.resourceType !== 'mainFrame';
+  }
+
+  allowsPublicNavigation(event: WebContentsWillFrameNavigateEventParams, destination: URL, windowId: number): boolean {
+    const owner = this.owningFrame(event.frame?.parent ?? undefined);
+    return isPublicArtefactUrl(destination) && !!owner && owner.windowId === windowId;
   }
 
   /** Browser-created srcdoc, data and blob frames can lack a useful initiator. */

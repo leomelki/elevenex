@@ -11,6 +11,8 @@ export const TASK_ARTEFACT_FILE_TYPES = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
   woff: 'font/woff', woff2: 'font/woff2', mp4: 'video/mp4', webm: 'video/webm',
   mp3: 'audio/mpeg', wav: 'audio/wav',
+  txt: 'text/plain', csv: 'text/csv', md: 'text/markdown', pdf: 'application/pdf',
+  avif: 'image/avif', ico: 'image/x-icon', otf: 'font/otf', ttf: 'font/ttf',
 } as const;
 
 export interface TaskArtefactBundle {
