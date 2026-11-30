@@ -662,6 +662,55 @@ describePosix('global shell environment replacement', () => {
   });
 });
 
+describe('explicit worktree environment refresh', () => {
+  const cwd = '/repo/terminal';
+  const refresh = { refreshWorktree: true };
+
+  beforeEach(async () => {
+    Object.defineProperty(process, 'platform', {
+      ...originalPlatform,
+      value: 'linux',
+    });
+    process.env.PATH = '/usr/bin:/bin';
+    process.env.ELEVENEX_SHELL_COLD_WAIT_MS = '1000';
+    loadSystemPaths();
+    mockSpawn.mockImplementation(() => createShellProcess());
+    const cold = systemPaths.buildAugmentedEnvAsync(process.env, cwd);
+    await closeShellProcess(children[0], envOutput('/global/bin'));
+    await closeShellProcess(children[1], envOutput('/before-install/bin'));
+    await cold;
+  });
+
+  it('joins a fresh capture within the cache interval while ordinary reads stay warm', async () => {
+    const first = systemPaths.buildAugmentedEnvAsync(process.env, cwd, refresh);
+    const second = systemPaths.buildAugmentedEnvAsync(process.env, cwd, refresh);
+    const warm = await systemPaths.buildAugmentedEnvAsync(process.env, cwd);
+    expect(warm.PATH).toMatch(/^\/before-install\/bin:/);
+    expect(mockSpawn).toHaveBeenCalledTimes(3);
+
+    await closeShellProcess(children[2], envOutput('/new-tools/bin'));
+    for (const env of await Promise.all([first, second])) {
+      expect(env.PATH).toMatch(/^\/new-tools\/bin:/);
+    }
+  });
+
+  it('uses the last successful environment when the refresh fails', async () => {
+    const pending = systemPaths.buildAugmentedEnvAsync(process.env, cwd, refresh);
+    children[2].emit('exit', 1, null);
+    expect((await pending).PATH).toMatch(/^\/before-install\/bin:/);
+  });
+
+  it('falls back at the caller deadline while the shared capture continues', async () => {
+    const pending = systemPaths.buildAugmentedEnvAsync(process.env, cwd, refresh);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect((await pending).PATH).toMatch(/^\/before-install\/bin:/);
+
+    await closeShellProcess(children[2], envOutput('/new-tools/bin'));
+    const warm = await systemPaths.buildAugmentedEnvAsync(process.env, cwd);
+    expect(warm.PATH).toMatch(/^\/new-tools\/bin:/);
+  });
+});
+
 describePosix('system-paths bounded shell refreshes', () => {
   async function seedGlobalEnv(): Promise<void> {
     mockSpawn.mockImplementation(() => createShellProcess());
@@ -1370,6 +1419,7 @@ describe('system-paths Windows env handling', () => {
     const asyncEnv = await systemPaths.buildAugmentedEnvAsync(
       baseEnv,
       'C:\\repo',
+      { refreshWorktree: true },
     );
 
     expect(mockSpawn).not.toHaveBeenCalled();

@@ -933,8 +933,10 @@ async function captureAugmentedEnv(
   base: NodeJS.ProcessEnv = process.env,
   cwd?: string,
   signal?: AbortSignal,
+  refreshWorktree = false,
 ): Promise<NodeJS.ProcessEnv> {
-  if (!IS_WINDOWS && !_shellEnvCache) {
+  const hasWorktreeCapture = cwd && _cwdEnvCache.get(cwd)?.captured;
+  if (!IS_WINDOWS && !_shellEnvCache && !hasWorktreeCapture) {
     await refreshLoginShellEnv();
   }
   signal?.throwIfAborted();
@@ -943,8 +945,9 @@ async function captureAugmentedEnv(
 
   if (!IS_WINDOWS && cwd) {
     const entry = _cwdEnvCache.get(cwd);
-    if (!entry?.captured) {
+    if (refreshWorktree || !entry?.captured) {
       if (
+        !refreshWorktree &&
         entry?.attempted &&
         !shellRefreshes.has(cwd) &&
         Date.now() >= entry.lastRefreshAttemptAt &&
@@ -954,7 +957,13 @@ async function captureAugmentedEnv(
       // Use this caller's capture directly. The LRU can evict its entry while
       // it waits, and rereading the cache would return a different fallback
       // (and schedule yet another capture).
-      const captured = await refreshCwdEnvAsync(cwd, Date.now(), true);
+      // Warm terminal launches can use the last environment if the queue
+      // cannot admit the refresh. Cold launches still need a required read.
+      const captured = await refreshCwdEnvAsync(
+        cwd,
+        Date.now(),
+        !entry?.captured,
+      );
       signal?.throwIfAborted();
       if (shellEnvironmentDisposed)
         throw new Error('Shell environment is shutting down.');
@@ -972,19 +981,27 @@ async function captureAugmentedEnv(
   return buildAugmentedEnv(base, cwd);
 }
 
-/** Warm reads never wait for refresh. Cold callers own a deadline, not the shared capture. */
+/** Callers own a deadline, not the shared capture. Warm reads are immediate unless requested. */
 export async function buildAugmentedEnvAsync(
   base: NodeJS.ProcessEnv = process.env,
   cwd?: string,
-  options: { readonly signal?: AbortSignal } = {},
+  options: {
+    readonly signal?: AbortSignal;
+    readonly refreshWorktree?: boolean;
+  } = {},
 ): Promise<NodeJS.ProcessEnv> {
   if (shellEnvironmentDisposed)
     throw new Error('Shell environment is shutting down.');
   options.signal?.throwIfAborted();
-  if (IS_WINDOWS || (cwd ? _cwdEnvCache.get(cwd)?.captured : _shellEnvCache))
+  const cachedWorktree = cwd ? _cwdEnvCache.get(cwd) : undefined;
+  const refreshWorktree = Boolean(cwd && options.refreshWorktree);
+  if (
+    IS_WINDOWS ||
+    (!refreshWorktree && (cwd ? cachedWorktree?.captured : _shellEnvCache))
+  )
     return buildAugmentedEnv(base, cwd);
   const waiter = new AbortController();
-  const pending = captureAugmentedEnv(base, cwd, waiter.signal);
+  const pending = captureAugmentedEnv(base, cwd, waiter.signal, refreshWorktree);
   return new Promise((resolve, reject) => {
     const finish = () => {
       clearTimeout(timer);
@@ -998,6 +1015,14 @@ export async function buildAugmentedEnvAsync(
     const timer = setTimeout(() => {
       waiter.abort();
       finish();
+      if (cachedWorktree?.captured && !shellEnvironmentDisposed) {
+        try {
+          resolve(mergeAugmentedEnv(base, cwd, cachedWorktree.env));
+        } catch (error) {
+          reject(error);
+        }
+        return;
+      }
       reject(
         new Error(
           'Shell environment is still preparing. Retry after startup finishes.',

@@ -109,7 +109,13 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
     this.desktopStreams.set(id, stream);
     const promise = Promise.resolve()
       .then(async () => {
-        const inherited = stripInheritedTmuxEnv(await buildAugmentedEnvAsync(process.env, cwd));
+        // A new shell should see login-profile edits made since the backend
+        // cached this worktree. Explicit login shells read their own profiles.
+        const inherited = stripInheritedTmuxEnv(
+          await buildAugmentedEnvAsync(process.env, cwd, {
+            refreshWorktree: !script && !launch.profile?.login,
+          }),
+        );
         // Desktop/backend capabilities must never become shell environment data.
         delete inherited.ELEVENEX_CODE_ACCESS; delete inherited.ELEVENEX_DESKTOP_SOCKET;
         for (const [key, value] of Object.entries(launch.profile?.env ?? {})) {

@@ -181,6 +181,37 @@ describe('UserPtyManager', () => {
     );
   });
 
+  it('waits for a refreshed worktree environment before opening a desktop shell', async () => {
+    const env = createDeferred<NodeJS.ProcessEnv>();
+    mockBuildAugmentedEnvAsync.mockReturnValue(env.promise);
+    const pending = manager.spawnDesktop(
+      3,
+      '/repo/worktree',
+      '/bin/zsh',
+      null,
+      0,
+      false,
+    );
+    await Promise.resolve();
+
+    expect(mockBuildAugmentedEnvAsync).toHaveBeenCalledWith(
+      process.env,
+      '/repo/worktree',
+      { refreshWorktree: true },
+    );
+    expect(mockSpawn).not.toHaveBeenCalled();
+
+    env.resolve({ PATH: '/new-tools/bin:/usr/bin' });
+    await pending;
+    expect(mockSpawn).toHaveBeenCalledWith(
+      '/bin/zsh',
+      [],
+      expect.objectContaining({
+        env: expect.objectContaining({ PATH: '/new-tools/bin:/usr/bin' }),
+      }),
+    );
+  });
+
   it('reattaches to an existing tmux shell without another login environment probe', async () => {
     mockFindBinary.mockReturnValue('/usr/bin/tmux');
     manager = new UserPtyManager({

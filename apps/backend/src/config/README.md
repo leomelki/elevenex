@@ -56,8 +56,12 @@ environment warm-up; already running agents retain their process and environment
 
 ## Slow shells and resource tuning
 
-Warm global/worktree reads return the last successful environment immediately,
-including while a background refresh is queued or running. Failed refreshes
+Warm global/worktree reads normally return the last successful environment immediately,
+including while a background refresh is queued or running. New desktop terminal
+shells that rely on captured login exports request and await a worktree refresh
+even within the usual cache interval. Concurrent launches in the same worktree
+share the capture. A warm launch can use its cached environment if the refresh
+fails, cannot enter the queue, or exceeds the caller deadline. Failed refreshes
 retain that environment. Failed cold captures are throttled to avoid repeated
 shell launches. Cold callers have a deadline across global and worktree setup;
 cancelling a caller stops its later work without killing a capture shared by

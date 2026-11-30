@@ -161,6 +161,9 @@ Existing saved default/custom shell profiles remain supported per machine
 in a private, atomic file under desktop application data, without a settings UI.
 Executable, literal argument arrays, environment overrides/removals and POSIX
 login mode apply to new shells. Shells use explicit argument arrays in the resolved task directory.
+New POSIX desktop shells using captured login exports refresh the worktree
+environment before starting, so edits to login profile exports such as `PATH`
+can take effect in the next tab. Existing shells keep their own environment.
 Profiles with startup arguments/login mode bypass injected hooks so the user's
 initialization wins; ordinary supported shells retain optional integration.
 Engine capability variables are not inherited by desktop shells. Saved profiles do not
