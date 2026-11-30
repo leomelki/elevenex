@@ -67,6 +67,7 @@ import { SessionPromptEditorComponent } from './session-prompt-editor.component'
 import { SessionAgentComponent } from './session-agent.component';
 import { SessionActivityComponent } from "./session-activity.component";
 import { SessionChatPresets } from "./session-chat-presets";
+import { SessionPresetChangesComponent } from "./session-preset-changes.component";
 import { SessionChatClient } from "../backend/session-chat-client.service";
 import { sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
 import { presentSessionTool } from './session-chat-tools';
@@ -110,6 +111,7 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
     QuestionCardComponent,
     PresetPickerComponent,
     PresetCreatorComponent,
+    SessionPresetChangesComponent,
     ToolContentComponent,
     ButtonComponent,
     IconComponent,
@@ -131,6 +133,8 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SessionChatComponent {
+  // Retain the preset override UI while its placement is under review.
+  protected readonly showPresetChanges = false;
   private readonly document = inject(DOCUMENT);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly foreground = signal(this.document.hasFocus() && !this.document.hidden);
@@ -383,18 +387,6 @@ export class SessionChatComponent {
     }
     this.presetFlow.presetShortcut(event);
   }
-  nameNewPreset(): void {
-    this.presetFlow.startNaming();
-    afterNextRender(() => {
-      this.element.querySelector<HTMLInputElement>(".preset-change input")?.focus();
-    }, { injector: this.injector });
-  }
-  cancelPresetName(): void {
-    this.presetFlow.naming.set(false);
-    afterNextRender(() => {
-      this.element.querySelector<HTMLButtonElement>("[data-name-preset]")?.focus();
-    }, { injector: this.injector });
-  }
   readonly agent = computed<AgentConfig | undefined>(() => {
     const state = this.store.state();
     if (!state) return undefined;
@@ -403,9 +395,10 @@ export class SessionChatComponent {
       ? catalog : null;
     const model = state.model ?? discovered?.model ?? '';
     const pendingReasoning = this.store.pendingReasoning();
+    const adjusted = this.showWelcome() && !!this.presetFlow.drift();
     return {
-      preset: this.presetFlow.selectedPreset()?.preset,
-      presetEdited: this.showWelcome() && !!this.presetFlow.drift(),
+      preset: adjusted && !this.showPresetChanges ? undefined : this.presetFlow.selectedPreset()?.preset,
+      presetEdited: this.showPresetChanges && adjusted,
       harnessLabel: this.providerLabel(),
       harness: state.provider,
       mark:
@@ -431,6 +424,11 @@ export class SessionChatComponent {
     const agent = this.agent();
     return saved && agent ? { ...agent, id: saved.id, preset: saved.preset, default: saved.default } : undefined;
   }, { equal: equalViewData });
+  protected readonly presetPickerValue = computed(() => {
+    const changed = this.presetFlow.drift();
+    if (changed) return this.showPresetChanges ? changed.saved.id : '';
+    return this.presetFlow.selectedPreset()?.id ?? 'custom';
+  });
   readonly fastAvailable = computed(() => {
     const state = this.store.state();
     return (

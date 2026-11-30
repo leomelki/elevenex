@@ -728,10 +728,11 @@ Removing the default selects the first eligible preset in the remaining order.
 Undo restores the original position and defaults if the catalog revision is
 still current.
 
-When a user adjusts the starting preset through the composer, the grid retains
-the association with the saved preset and the callout shows the changed fields.
-Revert applies the saved mix to the current chat. Update preset writes the
-current mix to the saved preset, and Save as new gives the mix its own name.
+When a user adjusts a saved starting preset through the composer, the chat
+uses the adjusted settings and the grid clears its selection. Choosing the
+saved preset again reapplies its settings. The chat-only override popover
+is retained behind `SessionChatComponent.showPresetChanges`, disabled while
+its placement is under review.
 The existing edit dialog can also take the current mix as a draft. If the
 chat still uses the preset being edited, saving a changed mix reapplies it.
 Chat-specific adjustments are preserved.

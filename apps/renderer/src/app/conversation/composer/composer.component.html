@@ -167,6 +167,7 @@
       </ex-presence>
     }
     <span class="grow"></span>
+    <ng-content select="[composerActions]" />
     @if (waitingFor(); as machine) {
       <div class="offline-chip" [title]="machine + ' is offline'">
         <ex-icon name="server" [size]="14" />

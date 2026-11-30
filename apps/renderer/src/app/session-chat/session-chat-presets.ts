@@ -24,6 +24,13 @@ interface PresetOwner {
   readonly focusPreset: (id?: string) => void;
 }
 
+type SavedChatPreset = AgentConfig & { readonly id: string; readonly preset: string };
+
+export interface PresetChanges {
+  readonly saved: SavedChatPreset;
+  readonly fields: readonly { readonly label: string; readonly from: string; readonly to: string }[];
+}
+
 function matchesMix(preset: AgentConfig, state: SessionChatState): boolean {
   return preset.harness === state.provider &&
     preset.model === (state.model ?? "") &&
@@ -34,7 +41,7 @@ function matchesMix(preset: AgentConfig, state: SessionChatState): boolean {
 /** Owns the starting choice and retained creator, independently of transcript rendering. */
 export class SessionChatPresets {
   private disposed = false;
-  private readonly tweakBase = signal<AgentConfig | undefined>(undefined);
+  private readonly tweakedPresetId = signal<string | undefined>(undefined);
   constructor(private readonly owner: PresetOwner) {}
   readonly presetDraft = signal<{
     readonly id: string;
@@ -50,11 +57,7 @@ export class SessionChatPresets {
   readonly defaultNoticeOpen = signal(false);
   readonly undoBusy = signal(false);
   readonly editing = signal(false);
-  readonly naming = signal(false);
-  readonly newName = signal("");
   readonly changeNotice = signal("");
-  readonly changeNoticeOpen = signal(false);
-  private noticeTimer?: ReturnType<typeof setTimeout>;
   readonly removal = signal<{
     readonly label: string;
     readonly detail?: string;
@@ -84,7 +87,7 @@ export class SessionChatPresets {
     })),
   );
 
-  readonly presets = computed<readonly AgentConfig[]>(() =>
+  readonly presets = computed<readonly SavedChatPreset[]>(() =>
     (this.owner.store.state()?.presets ?? []).map((preset) => ({
       id: preset.id,
       default: preset.id === this.defaultPreset()?.id,
@@ -135,38 +138,32 @@ export class SessionChatPresets {
       matching[0]
     );
   });
-  readonly drift = computed(() => {
-    const base = this.tweakBase();
-    const saved = base?.id && this.presets().find((preset) => preset.id === base.id);
+  readonly drift = computed<PresetChanges | null>(() => {
+    const id = this.tweakedPresetId();
+    const saved = id ? this.presets().find((preset) => preset.id === id) : undefined;
     const state = this.owner.store.state();
-    if (!saved || !base || !state || !this.canEdit() || matchesMix(base, state)) return null;
+    if (!saved || !state || !this.canEdit()) return null;
     const harness = this.owner.harnesses().find(item => item.id === state.provider);
     const fields = [
       { label: "Harness", from: saved.harnessLabel ?? saved.harness, to: harness?.label ?? state.provider, changed: saved.harness !== state.provider },
-      { label: "Model", from: saved.modelLabel || saved.model, to: this.owner.models().find(item => item.id === state.model)?.label ?? state.model ?? "Provider default", changed: saved.model !== (state.model ?? "") },
+      { label: "Model", from: saved.modelLabel || saved.model || "Provider default", to: this.owner.models().find(item => item.id === state.model)?.label ?? state.model ?? "Provider default", changed: saved.model !== (state.model ?? "") },
       { label: "Thinking", from: saved.thinking ?? "Default", to: state.reasoning ?? "Default", changed: (saved.thinking ?? null) !== state.reasoning },
       { label: "Fast mode", from: saved.fast ? "On" : "Off", to: state.fast ? "On" : "Off", changed: !!saved.fast !== !!state.fast },
     ].filter(field => field.changed);
     return fields.length ? { saved, fields } : null;
   });
-  readonly invalidNewName = computed(() => {
-    const name = this.newName().trim().toLowerCase();
-    return !name || this.presets().some(preset => preset.preset?.toLowerCase() === name);
-  });
 
   trackTweak(): void {
     if (!this.owner.showWelcome() || !this.canEdit()) return;
-    if (!this.drift()) this.tweakBase.set(this.selectedPreset());
-    this.naming.set(false);
-    this.clearChangeNotice();
+    if (!this.drift()) this.tweakedPresetId.set(this.selectedPreset()?.id);
+    this.changeNotice.set("");
   }
 
   setEditing(value: boolean): void {
     if (value === this.editing() || (value && !this.canEdit())) return;
     if (value) this.owner.closeAgent();
     this.editing.set(value);
-    this.naming.set(false);
-    this.clearChangeNotice();
+    this.changeNotice.set("");
   }
 
   openPresetEditor(id: string): void {
@@ -339,7 +336,7 @@ export class SessionChatPresets {
     if (saved) {
       if (!draft.editing) {
         this.owner.store.preferPreset(draft.id);
-        this.tweakBase.set(undefined);
+        this.tweakedPresetId.set(undefined);
       }
       // An edit saves the preset first, then makes it the default against the
       // revision that save produced. Both are guarded mutations on their own.
@@ -387,7 +384,7 @@ export class SessionChatPresets {
       this.openPresetCreator();
       return;
     }
-    this.clearChangeNotice();
+    this.changeNotice.set("");
     if (id === this.selectedPreset()?.id && !this.drift()) {
       this.owner.focusComposer();
       return;
@@ -406,8 +403,7 @@ export class SessionChatPresets {
       !this.disposed
     ) {
       this.owner.store.preferPreset(id);
-      this.tweakBase.set(undefined);
-      this.naming.set(false);
+      this.tweakedPresetId.set(undefined);
       this.owner.focusComposer();
     }
   }
@@ -435,8 +431,7 @@ export class SessionChatPresets {
       identity === this.owner.identity()
     ) {
       this.owner.store.preferPreset(id);
-      this.tweakBase.set(undefined);
-      this.naming.set(false);
+      this.tweakedPresetId.set(undefined);
       this.showDefaultUndo();
       this.owner.focusComposer();
     }
@@ -508,44 +503,25 @@ export class SessionChatPresets {
       ...this.presetFields(saved.id, { ...agent, preset: saved.preset }),
     })) {
       this.owner.store.preferPreset(saved.id);
-      this.tweakBase.set(undefined);
+      this.tweakedPresetId.set(undefined);
       this.owner.store.notice.set("Preset updated");
-      this.showChangeNotice(`“${saved.preset}” updated`);
+      this.changeNotice.set(`Updated “${saved.preset}”`);
       this.owner.focusComposer();
     }
   }
 
-  startNaming(): void {
-    this.newName.set("");
-    this.naming.set(true);
-  }
-
-  async saveChatAsNew(event: Event): Promise<void> {
-    event.preventDefault();
+  async saveChatAsNew(name: string): Promise<void> {
     const agent = this.owner.agent();
-    if (!agent || !this.drift() || this.invalidNewName() || this.presets().length >= 24) return;
+    if (!agent || !this.drift() || !name.trim() || this.presets().length >= 24) return;
     const id = crypto.randomUUID();
-    const { provider, ...fields } = this.presetFields(id, { ...agent, preset: this.newName() });
+    const { provider, ...fields } = this.presetFields(id, { ...agent, preset: name });
     if (await this.performEdit({ type: "save-preset", ...fields, expectedProvider: provider })) {
       this.owner.store.preferPreset(id);
-      this.tweakBase.set(undefined);
-      this.naming.set(false);
+      this.tweakedPresetId.set(undefined);
       this.owner.store.notice.set("Preset created");
-      this.showChangeNotice(`Saved as “${fields.name}”`);
+      this.changeNotice.set(`Saved as “${fields.name}”`);
       this.owner.focusComposer();
     }
-  }
-
-  private showChangeNotice(text: string): void {
-    this.clearChangeNotice();
-    this.changeNotice.set(text);
-    this.changeNoticeOpen.set(true);
-    this.noticeTimer = setTimeout(() => this.changeNoticeOpen.set(false), 2400);
-  }
-
-  private clearChangeNotice(): void {
-    clearTimeout(this.noticeTimer);
-    this.changeNoticeOpen.set(false);
   }
 
   private presetFields(id: string, config: AgentConfig) {
@@ -635,15 +611,13 @@ export class SessionChatPresets {
     this.defaultNoticeOpen.set(false);
     this.defaultUndo.set(null);
     this.undoBusy.set(false);
-    this.tweakBase.set(undefined);
+    this.tweakedPresetId.set(undefined);
     this.editing.set(false);
-    this.naming.set(false);
     this.removal.set(null);
     this.removalOpen.set(false);
-    this.clearChangeNotice();
+    this.changeNotice.set("");
   }
   dispose(): void {
-    this.clearChangeNotice();
     this.disposed = true;
   }
 }

@@ -165,28 +165,41 @@ export default async function* (capture) {
   assert.equal(await capture.evaluate(() => document.querySelector('ex-composer').inert), false);
 
   await capture.click(card('deep'));
-  await capture.component('ex-session-chat', component => component.agentChanged({ ...component.agent(), thinking: 'low' }));
-  await capture.waitFor(() => document.querySelector('.preset-change del')?.textContent === 'medium');
-  await settle();
-  yield { name: 'light-changed-for-this-chat', inspect: ['.preset-change', 'ex-agent-picker', composer] };
-  await capture.click('.preset-change button:last-child');
-  await capture.waitFor(() => document.querySelector('.preset-result')?.textContent.includes('updated'));
-  assert.equal(await capture.component('ex-session-chat', component => component.store.state().presets.find(preset => preset.id === 'deep').reasoning), 'low');
+  const layout = () => capture.evaluate(selectors => selectors.map(selector => {
+    const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
+    return [x, y, width, height];
+  }), ['.start h1', 'ex-preset-picker', 'ex-composer', composer, 'ex-composer .send']);
+  const checkOverride = async () => {
+    await settle();
+    const before = await layout();
+    await capture.component('ex-session-chat', component => component.agentChanged({ ...component.agent(), thinking: 'low' }));
+    await capture.waitFor(() => !document.querySelector('ex-preset-card button[aria-pressed="true"]'));
+    await settle();
+    assert.deepEqual(await layout(), before);
+    assert.deepEqual(await capture.evaluate(() => ({
+      override: !!document.querySelector('ex-session-preset-changes, .preset-changes, .preset-result'),
+      edited: !!document.querySelector('ex-preset-card .edited, ex-agent-picker .preset-edited'),
+    })), { override: false, edited: false });
+    assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), composer), true);
+    assert.equal(await capture.component('ex-session-chat', component => component.store.state().reasoning), 'low');
+    assert.equal(await capture.component('ex-session-chat', component => component.store.state().presets.find(preset => preset.id === 'deep').reasoning), 'medium');
+  };
+  await checkOverride();
+  yield { name: 'light-edited-no-selection', inspect: ['ex-preset-picker', 'ex-composer', composer] };
+  await capture.click(card('deep'));
+  await capture.waitFor(() => !!document.querySelector('[data-flip="deep"] ex-preset-card [aria-pressed="true"]'));
+  assert.equal(await capture.component('ex-session-chat', component => component.store.state().reasoning), 'medium');
+
+  await capture.theme('dark');
+  await capture.viewport(900, 640);
+  await capture.reducedMotion(true);
+  await checkOverride();
+  yield { name: 'dark-narrow-edited-no-selection', inspect: ['ex-preset-picker', 'ex-composer', composer] };
   await capture.component('ex-session-chat', component => component.agentChanged({ ...component.agent(), thinking: 'medium' }));
-  await capture.waitFor(() => document.querySelector('.preset-change del')?.textContent === 'low');
-  await settle();
-  await capture.click('.preset-change-actions button:nth-child(2)');
-  await capture.waitFor(() => document.activeElement?.matches('.preset-change input'));
-  await capture.fill('.preset-change input', 'Focused variant');
-  await capture.press('Enter');
-  await capture.waitFor(() => document.querySelector('.preset-result')?.textContent.includes('Focused variant'));
-  assert.equal(await capture.component('ex-session-chat', component => component.store.state().presets.find(preset => preset.id === 'deep').reasoning), 'low');
+  await capture.waitFor(() => !!document.querySelector('[data-flip="deep"] ex-preset-card [aria-pressed="true"]'));
   assert.equal(await capture.evaluate(selector => document.querySelector(selector).value, composer), 'Keep this draft while editing presets');
 
-  await capture.waitFor(() => !document.querySelector('.preset-grid-section ex-fold.open'));
-  await capture.theme('dark');
   await capture.viewport(1050, 700);
-  await capture.reducedMotion(true);
   await catalog('full');
   await capture.waitFor(() => document.querySelectorAll('.adaptive [data-flip]').length === 25);
   assert.equal(await capture.evaluate(() => getComputedStyle(document.querySelector('[data-flip="custom"]')).display), 'none');
