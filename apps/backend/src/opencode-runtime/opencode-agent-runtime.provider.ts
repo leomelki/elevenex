@@ -1,3 +1,4 @@
+import { codingInstructions } from '../mcp/orchestrator-instructions.js';
 import {
   elevenexMcpUrl,
   SESSION_TOOL_INSTRUCTIONS,
@@ -318,7 +319,7 @@ export class OpenCodeAgentRuntimeProvider
     const system =
       session.surface === 'agent'
         ? buildMetaAgentPrompt(session.agentAutonomyMode)
-        : SESSION_TOOL_INSTRUCTIONS;
+        : codingInstructions(session.surface, SESSION_TOOL_INSTRUCTIONS);
     if (this.destroyed || (this.generations.get(sessionId) ?? 0) !== generation)
       throw new Error('OpenCode session closed during startup.');
     const server = new OpenCodeServer({ cwd: session.worktreePath, config });

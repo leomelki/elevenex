@@ -1,4 +1,4 @@
-import { getEventListeners } from 'node:events';
+import { getEventListeners, once } from 'node:events';
 import { AgentHumanChannelService } from '../human-channel/human-channel.js';
 import { DeltaCursorStore } from '../tool-registry/delta-cursor.store.js';
 import { DeepLinkBuilder } from '../deep-link/deep-link.builder.js';
@@ -20,7 +20,7 @@ function makeCtx(
   const agentSessionId = opts.agentSessionId ?? 42;
   const signal = opts.signal ?? new AbortController().signal;
   return {
-    services: {} as never,
+    services: { sessions: { findOne: async () => ({ surface: 'session' }) } } as never,
     agentSessionId,
     caps: {
       isAgent: agentSessionId !== null,
@@ -203,13 +203,12 @@ describe('human-channel tools', () => {
   it('pendingApprovals tracks unresolved escalations for panel replay', async () => {
     const channel = new AgentHumanChannelService();
     const ctx = makeCtx(channel);
-    // Start an approval but don't resolve it yet.
+    const opened = once(channel, 'approval');
     const pending = requestApprovalTool.handler(
       { title: 'wait', timeoutMs: 5000 } as never,
       ctx,
     );
-    // Give the microtask queue a tick so the request registers.
-    await Promise.resolve();
+    await opened;
     const open = channel.pendingApprovals(42);
     expect(open).toHaveLength(1);
     channel.resolveApproval({ id: open[0].id, decision: 'approve' });

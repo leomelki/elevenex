@@ -1,5 +1,7 @@
 # Desktop backend client
 
+Repository orchestrators use the optional `orchestrators` capability, named scoped list/create/work/answer operations, and the shared chat transport. The engine publishes a decision inbox revision for lightweight sidebar updates. Separate orchestrator-parent and cross-task worker fields preserve older clients’ task-local delegation checks. See [repository orchestrators](repository-orchestrators.md) for ownership, user decisions and delivery recovery.
+
 Conversation reads optionally select `loadingMode: 'window' | 'progressive'`
 through the existing scope-bound `sessionChatRead`. Window mode caps records at
 320 / 2 MiB; progressive mode and omitted options retain 80 / 512 KiB. Adjacent

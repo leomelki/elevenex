@@ -4,6 +4,7 @@ export * from './repo-worktrees.schema.js';
 export * from './workspaces.schema.js';
 export * from './task-reservations.schema.js';
 export * from './sessions.schema.js';
+export * from './orchestrator-questions.schema.js';
 export * from './session-launches.schema.js';
 export * from './session-prompt-receipts.schema.js';
 export * from './session-completion-notices.schema.js';

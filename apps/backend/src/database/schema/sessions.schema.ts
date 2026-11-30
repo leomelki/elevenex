@@ -116,6 +116,7 @@ export const sessions = sqliteTable(
   },
   (table) => [
     index('sessions_delegated_by_idx').on(table.delegatedBySessionId),
+    index('sessions_orchestrator_idx').on(table.repoId, table.id).where(sql`surface = 'orchestrator'`),
     index('sessions_nesting_order_idx').on(table.parentSessionId, table.workspaceId, table.nestingOrder, table.id),
     index('sessions_parent_idx').on(table.parentSessionId, table.workspaceId, table.status, table.id),
     index('sessions_repo_activity_idx').on(

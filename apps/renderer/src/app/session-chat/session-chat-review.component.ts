@@ -42,6 +42,7 @@ export type ChatReviewTarget = ChatSelection & {
 export class SessionChatReviewComponent {
   readonly target = input.required<ChatReviewTarget>();
   readonly wide = input(false);
+  readonly openFilesAvailable = input(true);
   readonly unreachable = input<string>();
   readonly reconnectRequested = output<void>();
   readonly wideChange = output<boolean>();

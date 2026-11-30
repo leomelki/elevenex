@@ -12,6 +12,12 @@ export class NavigationEventsService
 {
   private currentRevision = 0;
   private destroyed = false;
+  private inboxRevision = 0;
+  get orchestratorInboxRevision(): number { return this.inboxRevision; }
+  orchestratorInboxChanged(): void {
+    this.inboxRevision = this.currentRevision + 1;
+    this.invalidate();
+  }
   private readonly appOpens = new Map<string, { revision: number; runId: string; taskId: number; sessionId: number }>();
   private readonly artefactChanges = new Map<number, { revision: number; taskId: number }>();
 

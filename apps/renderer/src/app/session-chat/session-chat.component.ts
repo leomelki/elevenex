@@ -154,6 +154,8 @@ export class SessionChatComponent {
   readonly creationDiscard = output<void>();
   readonly archived = input(false);
   readonly artefactsAvailable = input(true);
+  /** The orchestrator owner validates cross-task artefact requests against its task inventory. */
+  readonly crossTaskArtefacts = input(false);
   readonly workspaceUnavailable = input(false);
   readonly active = input(true);
   readonly machineName = input('the machine');
@@ -751,9 +753,9 @@ export class SessionChatComponent {
     const id = session.sessionId;
     const active = this.store.state()?.work?.sessions?.find(row => row.session.sessionId === id);
     if (this.archived() || !active || (active.status !== 'running' && active.status !== 'waiting') ||
-        active.session.taskId !== source.taskId || this.stoppingAgents.has(id)) return;
+        !active.session.taskId || (session.taskId !== undefined && active.session.taskId !== session.taskId) || this.stoppingAgents.has(id)) return;
     this.stoppingAgents.add(id);
-    const result = await this.agentClient.command(source.scopeId, { taskId: source.taskId, sessionId: id, action: { type: 'stop' } });
+    const result = await this.agentClient.command(source.scopeId, { taskId: active.session.taskId, sessionId: id, action: { type: 'stop' } });
     if (source !== this.selection()) return;
     if (result.ok || result.error.code !== 'outcome-unknown') this.stoppingAgents.delete(id);
     if (!result.ok) this.store.error.set(result.error.message);
@@ -827,7 +829,7 @@ export class SessionChatComponent {
       const selection = this.selection();
       if (!this.artefactsAvailable()) {
         this.store.error.set('This machine needs an update to open artefacts.');
-      } else if (selection?.taskId === address.taskId && !this.store.offline()) {
+      } else if (selection && (selection.taskId === address.taskId || this.crossTaskArtefacts()) && !this.store.offline()) {
         this.agentId.set(null);
         this.artefactRequested.emit({ ...selection, address });
       } else {

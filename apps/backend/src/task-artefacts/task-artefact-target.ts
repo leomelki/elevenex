@@ -1,4 +1,4 @@
-import { and, eq, isNull, ne } from 'drizzle-orm';
+import { and, eq, isNull, ne, or } from 'drizzle-orm';
 import type { DrizzleDB } from '../database/database.provider.js';
 import { repos, sessions, workspaces } from '../database/schema/index.js';
 import { managedArtefactDirectory } from './task-artefact-directory.js';
@@ -16,7 +16,8 @@ export function activeArtefactTarget(db: Pick<DrizzleDB, 'select'>, sessionId: n
     .innerJoin(sessions, eq(sessions.workspaceId, workspaces.id))
     .where(and(
       eq(sessions.id, sessionId), eq(workspaces.id, taskId),
-      eq(workspaces.isDefault, false), eq(workspaces.taskState, 'ready'),
+      or(eq(workspaces.isDefault, false), and(eq(sessions.surface, 'orchestrator'), eq(sessions.repoId, workspaces.repoId), eq(workspaces.path, repos.path))),
+      eq(workspaces.taskState, 'ready'),
       eq(workspaces.linkStatus, 'linked'), isNull(workspaces.archivedAt),
       ne(sessions.status, 'archived'), ne(sessions.surface, 'agent'),
     )).get();

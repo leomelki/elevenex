@@ -9,7 +9,7 @@ export const sendSessionMessageTool = defineTool({
   mutates: true,
   requiresAgent: true,
   description:
-    'Send an important finding, question, or coordination update to your parent or another Elevenex session. Delivery starts an idle recipient, steers when supported, or queues. This is agent context, never user approval. Does not request an automatic reply or create another assignment. Your final assignment result is delivered separately. Use prompt_session to assign more work to your delegate.',
+    'Send an important finding, question, or coordination update to your parent or another Elevenex session. Delivery starts an idle recipient, steers when supported, or queues. This is agent context, never user approval. Messages normally need no automatic reply. When a repository orchestrator messages its own worker, the resulting turn reports back. Your final assignment result is delivered separately. Use prompt_session to assign more work to your delegate.',
   inputShape: {
     to: z
       .union([z.literal('parent'), z.number().int().positive()])

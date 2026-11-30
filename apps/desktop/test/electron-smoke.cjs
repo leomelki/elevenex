@@ -56,6 +56,8 @@ const chatPromptEdit = { taskId: 1, sessionId: 2, itemId: 'saved-prompt', text: 
 const chatDelivery = { taskId: 1, sessionId: 2, deliveryId: '12345678-1234-4234-8234-123456789abc', status: 'accepted' };
 const editActions = [];
 const testAppRun = { runId: '50cbfe13-ccf4-4920-864b-b3a14cde5593', taskId: 1, name: 'Electron', startedAt: 12, mode: 'stream', status: 'requested', setupIssue: 'macos-screen-recording', pendingLaunch: { executable: 'pnpm', args: ['desktop:dev'] } };
+const orchestrator = { sessionId: 8, workspaceId: 3, repoId: 1, projectId: 1, repoName: 'Example', name: 'Checkout', status: 'attention', pendingQuestions: 1 };
+const decision = { id: 4, question: 'Which rollout?', options: ['Canary'], recommendation: 'Canary', artefact: { taskId: 1, id: 'benchmark', revision: 4 }, answer: null, delivery: null };
 const artefactContent = '# Benchmark';
 const artefact = { taskId: 1, id: 'benchmark', revision: 4, title: 'Benchmark', folder: ['Release'], entry: true,
   format: 'markdown', bytes: Buffer.byteLength(artefactContent), publishedAt: '2026-11-29T12:30:00.000Z', parts: [], sessionId: 2 };
@@ -95,6 +97,21 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
     };
     const http = createServer((request, response) => {
       const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1');
+      if (pathname.startsWith('/api/desktop-workspace/orchestrators')) {
+        const send = value => { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)); };
+        if (pathname.endsWith('/work')) send({ sessionId: 8, pendingQuestions: 1, tasks: { items: [], next: null }, questions: { items: [decision], next: null } });
+        else if (request.method === 'GET') send({ items: [orchestrator], next: null });
+        else {
+          let body = '';
+          request.on('data', chunk => body += chunk);
+          request.on('end', () => {
+            const input = JSON.parse(body);
+            if (pathname.endsWith('/answer')) { assert.deepEqual(input, { answer: 'Canary' }); send({ accepted: true }); }
+            else { assert.equal(input.name, 'Checkout'); assert.equal(input.repoId, 1); send(orchestrator); }
+          });
+        }
+        return;
+      }
       if (pathname === '/api/desktop-workspace/tasks/1/artefacts/benchmark/versions') {
         assert.equal(request.method, 'GET');
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -443,6 +460,19 @@ void (async () => {
   assert.equal(taskKeptOpen, true);
   assert.equal(await window.webContents.executeJavaScript(`window.elevenex.workspaceDeleteSession('${firstScope.scope.id}', {taskId:1,sessionId:0}).then(()=>false,()=>true)`), true);
   console.log('Unstarted session deletion passed through the sandboxed preload and scoped HTTP adapter');
+  const orchestrated = await window.webContents.executeJavaScript(`(async () => {
+    const bridge = window.elevenex, scope = ${JSON.stringify(firstScope.scope.id)};
+    const created = await bridge.workspaceCreateOrchestrator(scope, { repoId: 1, name: 'Checkout', requestId: crypto.randomUUID() });
+    const list = await bridge.workspaceOrchestrators(scope, { projectId: 1, needsYou: true });
+    const work = await bridge.workspaceOrchestratorWork(scope, { sessionId: 8 });
+    const answer = await bridge.workspaceAnswerOrchestrator(scope, { sessionId: 8, questionId: 4, answer: 'Canary' });
+    return { created, list, work, answer };
+  })()`);
+  assert.deepEqual(orchestrated.created.value, orchestrator);
+  assert.deepEqual(orchestrated.list.value.items, [orchestrator]);
+  assert.deepEqual(orchestrated.work.value.questions.items, [decision]);
+  assert.equal(orchestrated.answer.value.accepted, true);
+  console.log('Repository orchestrator creation, inbox, pinned decision and answer passed through native IPC.');
   assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.taskArtefactList('${firstScope.scope.id}', 1)`),
     { ok: true, value: { taskId: 1, items: [artefact], next: null } });
   assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.taskArtefactOpen('${firstScope.scope.id}', { taskId: 1, id: 'benchmark', revision: 4 }, crypto.randomUUID())`),

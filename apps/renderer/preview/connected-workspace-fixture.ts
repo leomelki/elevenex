@@ -5,6 +5,8 @@ import { MachineStartupFixture } from './machine-startup-fixture';
 import { SessionChatFixture } from './session-chat-fixture';
 import { seedDelegation, type DelegationScene } from './session-delegation-fixture';
 import { ArtefactsFixture } from './artefacts-fixture';
+import { OrchestratorsFixture } from './orchestrators-fixture';
+import type { OrchestratorAnswer, OrchestratorCreate, OrchestratorListQuery, OrchestratorWorkQuery } from '@elevenex/shared';
 import type { TaskArtefactAddress } from '@elevenex/shared';
 
 const stamp = '2026-10-26T12:30:00.000Z';
@@ -16,6 +18,15 @@ const page = <T>(items: readonly T[]): WorkspacePage<T> => ({ items, nextCursor:
 export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   readonly chat = new SessionChatFixture(inject(DestroyRef));
   readonly artefacts = new ArtefactsFixture();
+  private readonly orchestrators = new OrchestratorsFixture();
+  workspaceOrchestrators = async (_scope: string, query: OrchestratorListQuery) => this.orchestrators.list(query);
+  workspaceCreateOrchestrator = async (_scope: string, input: OrchestratorCreate) => {
+    const result = this.orchestrators.create(input); this.navigationRevision++; return result;
+  };
+  workspaceOrchestratorWork = async (_scope: string, query: OrchestratorWorkQuery) => this.orchestrators.work(query);
+  workspaceAnswerOrchestrator = async (_scope: string, input: OrchestratorAnswer) => {
+    const result = this.orchestrators.answer(input); this.navigationRevision++; return result;
+  };
   private artefactsEnabled = false;
   artefactsScene(): void {
     this.artefactsEnabled = true;
@@ -197,7 +208,8 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   failure(): void { this.failReads = true; this.ready(); }
   recoverWorkspace(): void { this.failReads = false; this.ready(); }
   override workspaceRevision = async (after = 0) => success({ revision: this.navigationRevision, version: 1 as const, ...(this.revisionWaitEnabled ? { revisionWait: true as const } : {}), taskRequests: true as const, commitPanel: true as const, projectImages: true as const, sessionArchive: true as const, sessionArchiveHistory: true as const, sessionPriority: true as const, sessionArchiveChildren: true as const, sessionNesting: true as const, sessionNestingOrder: true as const,
-    ...(this.artefactsEnabled ? { taskArtefacts: true as const, artefactChanges: this.artefacts.revision > after ? [{ taskId: 11, revision: this.artefacts.revision }] : [] } : {}),
+      orchestrators: true as const,
+      ...(this.artefactsEnabled ? { taskArtefacts: true as const, artefactChanges: this.artefacts.revision > after ? [{ taskId: 11, revision: this.artefacts.revision }] : [] } : {}),
   });
   override workspaceProjects = async () => this.failReads
     ? { ok: false as const, error: { code: 'transport' as const, message: 'The workspace could not be loaded.' } }

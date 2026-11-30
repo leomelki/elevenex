@@ -1,5 +1,9 @@
 const scope = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const calls = [
+  ['workspaceOrchestrators', 'workspace:orchestrators', [scope, { projectId: null }]],
+  ['workspaceCreateOrchestrator', 'workspace:create-orchestrator', [scope, { repoId: 1, name: 'Checkout', requestId: scope }]],
+  ['workspaceOrchestratorWork', 'workspace:orchestrator-work', [scope, { sessionId: 2 }]],
+  ['workspaceAnswerOrchestrator', 'workspace:answer-orchestrator', [scope, { sessionId: 2, questionId: 3, answer: 'Use the staged rollout.' }]],
   ['workspaceCommitPreview', 'workspace:commit-preview', [scope, { taskId: 1, includeUnstaged: true, excluded: [], includedSecrets: [] }]],
   ['workspaceClosePreview', 'workspace:close-preview', [scope, 1]],
   ['workspaceWait', 'workspace:wait', [scope, { after: 1, requestId: scope }]],

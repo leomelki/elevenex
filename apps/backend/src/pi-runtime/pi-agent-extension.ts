@@ -1,3 +1,4 @@
+import { codingInstructions } from '../mcp/orchestrator-instructions.js';
 import { PiMcpBridge } from './pi-mcp-bridge.js';
 import { SESSION_TOOL_INSTRUCTIONS } from '../mcp/session-tool-context.js';
 import { readFile } from 'fs/promises';
@@ -259,7 +260,7 @@ export default function elevenexAgentExtension(pi: PiExtensionApi): void {
   pi.on('before_agent_start', async (event) => ({
     systemPrompt: isMission
       ? await readFile(process.env.ELEVENEX_AGENT_PROMPT!, 'utf8')
-      : `${(event as { systemPrompt: string }).systemPrompt}\n\n${SESSION_TOOL_INSTRUCTIONS}`,
+      : `${(event as { systemPrompt: string }).systemPrompt}\n\n${codingInstructions(process.env.ELEVENEX_SESSION_SURFACE, SESSION_TOOL_INSTRUCTIONS)}`,
   }));
 
   pi.on('session_shutdown', async () => {

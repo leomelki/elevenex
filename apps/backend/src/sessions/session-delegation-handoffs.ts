@@ -1,4 +1,4 @@
-import { and, asc, eq, gt } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray } from 'drizzle-orm';
 import { Logger } from '@nestjs/common';
 import type { DrizzleDB } from '../database/database.provider.js';
 import { sessionReplyReturns, sessions } from '../database/schema/index.js';
@@ -66,7 +66,7 @@ export class SessionDelegationHandoffs {
     if (!itemId || itemId.length > 1000 || sessionId === recipientId) return;
     try {
       const recipient = this.db.select({ id: sessions.id }).from(sessions)
-        .where(and(eq(sessions.id, recipientId), eq(sessions.surface, 'session'))).get();
+        .where(and(eq(sessions.id, recipientId), inArray(sessions.surface, ['session', 'orchestrator']))).get();
       if (!recipient) return;
       const inserted = this.db.insert(sessionReplyReturns).values({
         sessionId, itemId, recipientId, at: new Date().toISOString(),

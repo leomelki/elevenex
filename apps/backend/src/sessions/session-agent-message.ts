@@ -8,6 +8,7 @@ const assignmentHeaders = [DELEGATED_ASSIGNMENT_CONTEXT, priorAssignmentContext,
 
 type SessionIdentity = SessionProviderColumns & {
   id: number;
+  surface?: string;
   name?: string | null;
   workspaceId?: number | null;
   agentSelection?: { provider: string; model?: string | null; reasoningEffort?: string | null } | null;
@@ -18,6 +19,7 @@ export function sessionAgentReference(session: SessionIdentity): SessionAgentRef
   const selection = session.agentSelection?.provider === provider ? session.agentSelection : undefined;
   return {
     sessionId: session.id,
+    ...(session.surface === 'orchestrator' ? { orchestrator: true as const } : {}),
     ...(session.workspaceId ? { taskId: session.workspaceId } : {}),
     ...(session.name ? { title: session.name.slice(0, 300) } : {}),
     selection: {
@@ -61,6 +63,7 @@ export function splitSessionAgentPrompt(text: string): { text: string; sender?: 
       session = {
         sessionId,
         taskId: positive(saved.taskId) ? saved.taskId : undefined,
+        ...(saved.orchestrator === true ? { orchestrator: true } : {}),
         title: field(saved.title, 300),
         selection: provider ? { provider, model: field(saved.selection?.model, 160), effort: field(saved.selection?.effort, 80) } : undefined,
       };

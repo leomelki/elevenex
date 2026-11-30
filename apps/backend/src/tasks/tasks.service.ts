@@ -602,7 +602,7 @@ export class TasksService
     return { task, timedOut: timedOut && task.taskState === 'preparing' };
   }
 
-  async create(repoId: number, input: TaskSetup, temporaryCreatorId?: number) {
+  async create(repoId: number, input: TaskSetup, creatorSessionId?: number, temporary = creatorSessionId !== undefined) {
     const repo = await this.repo(repoId);
     await this.projects.assertProjectIsActive(repo.projectId);
     const existing = (
@@ -611,7 +611,7 @@ export class TasksService
         .from(schema.workspaces)
         .where(eq(schema.workspaces.taskRequestId, input.requestId))
     )[0];
-    const creatorId = temporaryCreatorId ?? null;
+    const creatorId = creatorSessionId ?? null;
     if (existing) {
       if (existing.repoId !== repoId)
         throw new ConflictException('This request belongs to another repository.');
@@ -639,7 +639,7 @@ export class TasksService
         taskState: 'preparing',
         taskRequestId: input.requestId,
         taskCreatedBySessionId: creatorId,
-        taskTemporary: creatorId !== null,
+        taskTemporary: temporary,
         taskConfig: JSON.stringify(setup),
         sourceRef: setup.branchName,
         checkoutMode: setup.checkoutMode,
@@ -900,6 +900,8 @@ export class TasksService
         throw new ConflictException(
           'Wait for this task’s worktree before opening a conversation.',
         );
+      const owner = task.taskCreatedBySessionId && this.db.select({ id: schema.sessions.id }).from(schema.sessions)
+        .where(and(eq(schema.sessions.id, task.taskCreatedBySessionId), eq(schema.sessions.surface, 'orchestrator'))).get();
       const session = (
         await this.db
           .select()
@@ -908,6 +910,7 @@ export class TasksService
             and(
               eq(schema.sessions.workspaceId, id),
               eq(schema.sessions.surface, 'session'),
+              owner ? eq(schema.sessions.delegatedBySessionId, owner.id) : undefined,
               sql`${schema.sessions.status} != 'archived'`,
             ),
           )
@@ -916,7 +919,7 @@ export class TasksService
       )[0];
       return (
         session ??
-        this.sessions.create({ repoId: task.repoId, workspaceId: id })
+          this.sessions.create({ repoId: task.repoId, workspaceId: id, ...(owner ? { delegatingSessionId: owner.id } : {}) })
       );
     })().finally(() => this.conversations.delete(id));
     this.conversations.set(id, operation);

@@ -70,6 +70,8 @@ export class DesktopWorkspaceController {
       chatStream: true,
       taskApps: true,
       taskArtefacts: true,
+      orchestrators: true,
+      orchestratorInboxRevision: this.navigation.orchestratorInboxRevision,
       sessionPriority: true,
       sessionNesting: true,
       sessionNestingOrder: true,

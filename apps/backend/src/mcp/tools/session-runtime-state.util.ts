@@ -17,11 +17,11 @@ type ActionState = SessionRuntimeSnapshot & {
   pendingUserInputRequest?: { requestId: string; isBlocking?: boolean };
 };
 
-export function pendingActionKey(state: ActionState): string | null {
+export function pendingActionKey(state: ActionState, includeNonblocking = false): string | null {
   const permission = state.pendingPermissionRequest?.requestId;
   if (permission) return `permission:${permission}`;
   const input = state.pendingUserInputRequest;
-  return input?.requestId && input.isBlocking !== false
+  return input?.requestId && (input.isBlocking !== false || includeNonblocking)
     ? `input:${input.requestId}`
     : null;
 }

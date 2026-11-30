@@ -1,3 +1,4 @@
+import { codingInstructions } from '../mcp/orchestrator-instructions.js';
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
 import { nativeArtefactDirectoryInstructions } from '../mcp/artefact-instructions.js';
 import { resolveNativeArtefactDirectory } from '../task-artefacts/task-artefact-target.js';
@@ -6113,7 +6114,7 @@ export class ClaudeRuntimeService
     this.claudeHooksService.updateRuntimeActivity(
       sessionId,
       this.toSidebarActivity(state),
-      { authoritative: state.surface === 'session', provider: 'claude' },
+      { authoritative: state.surface === 'session' || state.surface === 'orchestrator', provider: 'claude' },
     );
     this.emitEvent({
       type: 'run_state',
@@ -6537,6 +6538,7 @@ export class ClaudeRuntimeService
     taskId?: number | null,
   ): Promise<Options> {
     const isAgentSession = surface === 'agent';
+    const coding = codingInstructions(surface, SESSION_TOOL_INSTRUCTIONS);
     // For the meta-agent, autonomy drives the permission mode unless the human has
     // explicitly toggled plan mode (the plan→review round trip flips state.planMode).
     const autonomyPolicy = isAgentSession
@@ -6622,8 +6624,8 @@ export class ClaudeRuntimeService
             type: 'preset' as const,
             preset: 'claude_code' as const,
             append: artefactDirectory
-              ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
-              : SESSION_TOOL_INSTRUCTIONS,
+              ? `${coding}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
+              : coding,
           },
       mcpServers: {
         elevenex: {

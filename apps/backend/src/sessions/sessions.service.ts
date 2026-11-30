@@ -52,6 +52,7 @@ const VALID_STATUSES = ['created', 'active', 'archived', 'stopped'] as const;
 type SessionStatus = (typeof VALID_STATUSES)[number];
 const VALID_SURFACES = [
   'session',
+  'orchestrator',
   'embedded_plan_chat',
   // Side discussions opened from the code review workspace. Hidden like
   // plan chats until the user promotes one into a standalone session.
@@ -94,6 +95,8 @@ export class SessionsService extends EventEmitter {
       this.emit('session-handoff-changed', { sessionId }));
   }
   readonly delegationHandoffs: SessionDelegationHandoffs;
+
+  invalidateOrchestratorInbox(): void { this.navigationEvents?.orchestratorInboxChanged(); }
 
   async create(dto: {
     repoId: number;
@@ -160,7 +163,7 @@ export class SessionsService extends EventEmitter {
     };
     dto.signal?.throwIfAborted();
     if (dto.launch || dto.delegatingSessionId !== undefined) {
-      if (!resolved.workspaceId || surface !== 'session' || dto.isTemporary ||
+      if (!resolved.workspaceId || (surface !== 'session' && surface !== 'orchestrator') || dto.isTemporary ||
           (dto.delegatingSessionId !== undefined && dto.folderId !== undefined))
         throw new BadRequestException('Delegation requires a durable task session.');
       const result = insertTaskSession(this.db, { ...values, workspaceId: resolved.workspaceId }, dto.delegatingSessionId, dto.launch);
@@ -810,6 +813,8 @@ export class SessionsService extends EventEmitter {
     }
 
     const session = await this.findOne(id);
+    if (session.surface === 'orchestrator' && normalized === 'antigravity')
+      throw new BadRequestException('Choose an orchestrator harness that accepts automatic worker updates.');
     if (session.activeAgentProvider === normalized) {
       return session;
     }
@@ -1573,7 +1578,7 @@ export class SessionsService extends EventEmitter {
 
   async assertSessionWorkspaceLinked(sessionId: number) {
     const rows = await this.db
-      .select({ workspace: schema.workspaces })
+      .select({ workspace: schema.workspaces, surface: schema.sessions.surface, cwd: schema.sessions.worktreePath })
       .from(schema.sessions)
       .leftJoin(
         schema.workspaces,
@@ -1582,6 +1587,11 @@ export class SessionsService extends EventEmitter {
       .where(eq(schema.sessions.id, sessionId));
 
     const workspace = rows[0]?.workspace ?? null;
+    if (rows[0]?.surface === 'orchestrator') {
+      const repo = workspace?.isDefault && this.db.select({ path: schema.repos.path }).from(schema.repos).where(eq(schema.repos.id, workspace.repoId)).get();
+      if (!workspace || !repo || repo.path !== workspace.path || repo.path !== rows[0].cwd)
+        throw new ConflictException('This orchestrator’s repository checkout is no longer available.');
+    }
     if (workspace) {
       await this.assertWorkspaceLinked(workspace);
     }

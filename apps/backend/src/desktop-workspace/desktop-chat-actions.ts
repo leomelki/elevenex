@@ -74,7 +74,8 @@ export async function executeChatAction(
           ? await appendChatMentions(input, action.sessionIds, exports)
           : input;
         const images = await chatPromptImages(input, sessionId, session.worktreePath, provider);
-        if (session.status === 'stopped') await sessions.reactivateRuntime(sessionId);
+        if (session.surface === 'orchestrator' && (session.status === 'created' || session.status === 'stopped')) await sessions.start(sessionId);
+        else if (session.status === 'stopped') await sessions.reactivateRuntime(sessionId);
         await provider.submitPrompt(sessionId, prompt, provider.info.id === 'antigravity' ? input : undefined, images, {
           human: true,
           ...(provider.info.id === 'antigravity' ? { origin: 'desktop-chat' } : {}),

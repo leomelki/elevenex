@@ -71,7 +71,7 @@ export const sessionStatusTool = defineTool({
         pendingPermissionRequest?: unknown;
         pendingUserInputRequest?: unknown;
       };
-      queuedWork = hasQueuedWork(state);
+      queuedWork = hasQueuedWork(state) || (sessions.delegationHandoffs?.outbox.hasOutstandingChildren(session.id) ?? false);
       queuePaused = state.queuePaused === true;
       pausedQueue = hasPausedQueue(state);
       attention = getSessionAttentionStatus(state);

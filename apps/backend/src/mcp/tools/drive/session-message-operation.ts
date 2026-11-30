@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { AgentPromptDisposition } from '../../../agent-runtime/agent-runtime.types.js';
 import { attachSessionMentions } from './session-prompt-context.js';
 import {
+  DELEGATED_ASSIGNMENT_CONTEXT,
   sessionAgentPrompt,
   sessionAgentReference,
 } from '../../../sessions/session-agent-message.js';
@@ -66,7 +67,11 @@ export async function deliverSessionMessage(
       : await sessions.findOne(ctx.agentSessionId).catch(() => null);
   const delegated =
     caller !== null && session.delegatedBySessionId === ctx.agentSessionId;
-  const notify = args.notifyOnCompletion ?? delegated;
+  // An answer to an idle delegate starts a new turn even after the original assignment has returned.
+  const orchestratedContinuation = options.resumeStopped === false && caller?.surface === 'orchestrator' && delegated;
+  const notify = orchestratedContinuation || (args.notifyOnCompletion ?? delegated);
+  if (caller?.surface === 'orchestrator' && options.resumeStopped !== false && (!delegated || !notify))
+    throw new ToolError({ code: 'orchestrator_assignment_scope', message: 'Assign work to your own delegate with completion reporting. Use send_session_message for coordination.' });
   if (notify && !delegated)
     throw new ToolError({
       code: 'not_your_delegate',
@@ -207,8 +212,8 @@ export async function deliverSessionMessage(
     const message =
       caller?.id === ctx.agentSessionId
         ? sessionAgentPrompt(
-            prompt,
-            sessionAgentReference(caller),
+              notify && caller.surface === 'orchestrator' ? `${DELEGATED_ASSIGNMENT_CONTEXT}\n\n${prompt}` : prompt,
+              sessionAgentReference(caller),
             notify ? 'assignment' : 'message',
             messageId,
           )

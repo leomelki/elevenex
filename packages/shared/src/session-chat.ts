@@ -462,6 +462,7 @@ export interface SessionChatWorkEvent {
   readonly parentToolUseId?: string;
 }
 export interface SessionChatWork {
+  readonly orchestratedSessions?: readonly DelegatedSessionWork[];
   /** At most 16 live items; waiting work first, then oldest first. */
   readonly running: readonly SessionChatBackgroundWork[];
   /** At most 12 events, newest first. Routine successes are never included. */

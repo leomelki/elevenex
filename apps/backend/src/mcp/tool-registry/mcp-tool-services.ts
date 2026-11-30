@@ -1,3 +1,5 @@
+import { RepositoryOrchestratorsService } from '../../orchestrators/repository-orchestrators.service.js';
+import { OrchestratorQuestionsService } from '../../orchestrators/orchestrator-questions.service.js';
 import { TaskAppHost } from '../../task-apps/task-app-host.js';
 import { TaskArtefactsService } from '../../task-artefacts/task-artefacts.service.js';
 import { DesktopBrowserService } from '../../desktop-browser/desktop-browser.service.js';
@@ -63,5 +65,7 @@ export class McpToolServices {
     readonly browsers: DesktopBrowserService,
     readonly apps: TaskAppHost,
     readonly artefacts: TaskArtefactsService,
+    readonly orchestrators: RepositoryOrchestratorsService,
+    readonly orchestratorQuestions: OrchestratorQuestionsService,
   ) {}
 }

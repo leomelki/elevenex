@@ -25,7 +25,7 @@ export const createSessionTool = defineTool({
   mutates: true,
   currentSessionScope: 'task',
   description:
-    'Create a task conversation or launch a subagent. A first prompt in your own task starts a background child that reports back automatically. Use mode:"wait" for a result needed now, or mode:"standalone" for an independent conversation. Prefer native subagents when they meet the request.',
+    'Create a task conversation or launch a subagent. A first prompt in your own task, or in a task owned by your repository orchestrator, starts a child that reports back automatically. Use mode:"wait" for a result needed now, or mode:"standalone" for an independent conversation. Prefer native subagents when they meet the request.',
   inputShape: {
     taskId: z
       .number()
@@ -86,7 +86,7 @@ export const createSessionTool = defineTool({
         'Required with prompt. Reuse the same caller/task requestId and inputs after a timeout to recover the original session and delivery state.',
       ),
     mode: z.enum(['standalone', 'async', 'wait']).optional().describe(
-      'Standalone creates at task level. Async (default for a first prompt in your own task) wakes the parent. Wait blocks for a child result or decision. Async and wait require a prompt in your own task.',
+      'Standalone creates at task level. Async (default for a first prompt in your own task) wakes the parent. Wait blocks for a child result or decision. Async and wait require a prompt in your own task or a task owned by your orchestrator.',
     ),
     timeoutMs: z.number().int().min(1).max(45_000).optional().describe(
       'Mode wait only, up to 45000 ms. A timeout leaves the child running and enables a later wake.',
@@ -121,17 +121,18 @@ export const createSessionTool = defineTool({
         code: 'invalid_session_delegation_mode',
         message: 'timeoutMs is only available with mode:"wait".',
       });
-    const caller = ctx.agentSessionId !== null && (args.prompt || (args.mode !== 'standalone' && args.folderId === undefined))
+    const caller = ctx.agentSessionId !== null
       ? await sessions.findOne(ctx.agentSessionId) : null;
     const delegatingSessionId =
-      caller?.surface === 'session' && !caller.isTemporary && caller.workspaceId === args.taskId &&
+      caller && !caller.isTemporary && (caller.surface === 'orchestrator' ||
+        (caller.surface === 'session' && caller.workspaceId === args.taskId)) &&
       args.mode !== 'standalone' && args.folderId === undefined
         ? caller.id : undefined;
     const notifyOnCompletion = !!args.prompt && delegatingSessionId !== undefined;
     if ((args.mode === 'async' || args.mode === 'wait') && !notifyOnCompletion)
       throw new ToolError({
         code: 'invalid_session_completion',
-        message: 'Modes async and wait require a first prompt in the caller’s task without a folder. Use standalone for an independent conversation.',
+        message: 'Modes async and wait need a first prompt without a folder in the caller’s task or its orchestrated task. Use standalone for an independent conversation.',
       });
     const launch = args.requestId
       ? {
@@ -156,6 +157,9 @@ export const createSessionTool = defineTool({
     const canWakeParent = !caller || sessionAgentProvider(caller) !== 'antigravity';
     const create = async () => {
       const task = await tasks.record(args.taskId);
+      if (caller?.surface === 'orchestrator' && (task.taskCreatedBySessionId !== caller.id || task.repoId !== caller.repoId ||
+        args.mode === 'standalone' || args.folderId !== undefined))
+        throw new ToolError({ code: 'orchestrator_assignment_scope', message: 'Launch a delegate in a task created by this orchestrator, using async or wait and no folder.' });
       if (caller && args.prompt) assertCanDelegatePrompt(caller);
       const provider =
         args.provider ??

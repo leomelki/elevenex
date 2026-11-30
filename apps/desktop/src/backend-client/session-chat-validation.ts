@@ -478,9 +478,11 @@ export function parseChatAgentPage(value: unknown, agentId: string): SessionChat
 }
 function work(value: unknown, sessionId?: number, taskId?: number): SessionChatWork {
   const raw = chatObject(value);
+  if (raw['orchestratedSessions'] !== undefined && raw['sessions'] !== undefined) throw invalid();
   return {
     ...(raw["totalRunning"] === undefined ? {} : { totalRunning: workCount(raw["totalRunning"]) }),
     ...(raw["sessions"] === undefined ? {} : { sessions: parseDelegatedWork(raw["sessions"], sessionId, taskId) }),
+    ...(raw["orchestratedSessions"] === undefined ? {} : { sessions: parseDelegatedWork(raw["orchestratedSessions"], sessionId, taskId, true) }),
     ...(raw["totalSessionsRunning"] === undefined ? {} : { totalSessionsRunning: workCount(raw["totalSessionsRunning"]) }),
     running: array(raw["running"], 16, (value): SessionChatBackgroundWork => {
       const item = chatObject(value);

@@ -5,10 +5,11 @@ import { StatusSummaryComponent, TaskGroupComponent, TaskListComponent, type Tas
 import { ButtonComponent, IconButtonComponent, IconComponent, TooltipDirective } from '../ui';
 import { SidebarPreferencesService } from './sidebar-preferences.service';
 import { WorkspaceStore } from './workspace.store';
+import { OrchestratorEntryComponent, OrchestratorListComponent } from '../orchestrators';
 
 @Component({
   selector: 'ex-workspace-navigation',
-  imports: [StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
+  imports: [OrchestratorEntryComponent, OrchestratorListComponent, StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
   templateUrl: './workspace-navigation.component.html',
   styleUrl: './workspace-navigation.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

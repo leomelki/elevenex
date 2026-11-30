@@ -20,6 +20,7 @@ import { setProviderTool } from '../tools/drive/set-provider.tool.js';
 import { setModelTool } from '../tools/drive/set-model.tool.js';
 import { setPermissionModeTool } from '../tools/drive/set-permission-mode.tool.js';
 import { DRIVE_TOOLS } from '../tools/drive/index.js';
+import { answerWorkerQuestionTool } from '../tools/drive/answer-worker-question.tool.js';
 
 function makeCtx(services: unknown): ToolContext {
   return {
@@ -143,6 +144,7 @@ describe('Drive tool group', () => {
     const names = DRIVE_TOOLS.map((t) => t.name).sort();
     expect(names).toEqual(
       [
+        'answer_worker_question',
         'archive_session',
         'cancel_session_delegation',
         'rename_session',
@@ -916,6 +918,22 @@ describe('Drive tool group', () => {
         pending: { kind: 'user_input', requestId: 'ui-1' },
       });
     });
+  });
+
+  it('relays a current worker question and rejects stale IDs, other parents and provider confirmations', async () => {
+    const pending = { requestId: 'q1', mode: 'form', questions: [{ id: 'rollout', question: 'Which rollout?', options: [] }] };
+    const read = jest.fn().mockResolvedValue({ pendingUserInputRequest: pending });
+    const runtime = makeRuntime({ answerUserInput: jest.fn(), getRuntimeState: read });
+    const child = { id: 8, delegatedBySessionId: 42, activeAgentProvider: 'codex' };
+    const { services } = makeServices({ runtime, session: child });
+    const ctx = makeCtx(services);
+    const input = { sessionId: 8, requestId: 'q1', answers: { rollout: 'Canary' } };
+    expect(await answerWorkerQuestionTool.handler(input, ctx)).toMatchObject({ data: { answered: true } });
+    await expect(answerWorkerQuestionTool.handler({ ...input, requestId: 'stale' }, ctx)).rejects.toMatchObject({ code: 'worker_question_changed' });
+    await expect(answerWorkerQuestionTool.handler(input, { ...ctx, agentSessionId: 17 })).rejects.toMatchObject({ code: 'not_your_delegate' });
+    read.mockResolvedValue({ pendingUserInputRequest: { ...pending, decision: 'confirm' } });
+    await expect(answerWorkerQuestionTool.handler(input, ctx)).rejects.toMatchObject({ code: 'worker_question_changed' });
+    expect(services.agentRuntime.getProviderFeature).toHaveBeenCalledTimes(1);
   });
 
   describe('resolve_action', () => {

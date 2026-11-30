@@ -11,6 +11,7 @@ import { archiveSessionTool } from './archive-session.tool.js';
 import { resetSessionTool } from './reset-session.tool.js';
 import { getPendingActionTool } from './get-pending-action.tool.js';
 import { resolveActionTool } from './resolve-action.tool.js';
+import { answerWorkerQuestionTool } from './answer-worker-question.tool.js';
 import { setProviderTool } from './set-provider.tool.js';
 import { setModelTool } from './set-model.tool.js';
 import { setPermissionModeTool } from './set-permission-mode.tool.js';
@@ -33,6 +34,7 @@ export const DRIVE_TOOLS: ToolDefinition[] = [
   resetSessionTool,
   getPendingActionTool,
   resolveActionTool,
+  answerWorkerQuestionTool,
   setProviderTool,
   setModelTool,
   setPermissionModeTool,

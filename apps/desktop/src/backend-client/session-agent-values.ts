@@ -62,10 +62,17 @@ export function parseAgentReference(value: unknown): SessionAgentReference {
   const row = chatObject(value);
   return {
     sessionId: identity(row['sessionId']),
+    ...(row['orchestrator'] === undefined ? {} : { orchestrator: trueValue(row['orchestrator']) }),
     taskId: optional(row, 'taskId', identity),
     title: optional(row, 'title', value => chatText(value, 300)),
     selection: optional(row, 'selection', parseAgentSelection),
   };
+}
+
+export function parseOrchestratorParent(value: unknown, sessionId?: number, taskId?: number): SessionAgentReference {
+  const parent = parseAgentReference(value);
+  if (!parent.orchestrator || !parent.taskId || parent.sessionId === sessionId || parent.taskId === taskId) throw invalid();
+  return parent;
 }
 
 export function parseAgentSender(value: unknown): SessionAgentSender {
@@ -79,24 +86,26 @@ export function parseAgentSender(value: unknown): SessionAgentSender {
 
 export function parseAgentContext(value: unknown, sessionId: number | undefined, taskId: number | undefined): SessionAgentContext {
   const row = chatObject(value);
-  const parent = optional(row, 'parent', parseAgentReference);
-  const parentWaiting = optional(row, 'parentWaiting', trueValue);
+  const cross = row['orchestratorParent'] === undefined ? undefined : parseOrchestratorParent(row['orchestratorParent'], sessionId, taskId);
+  if (cross && (row['parent'] !== undefined || row['parentWaiting'] !== undefined) || !cross && row['orchestratorWaiting'] !== undefined) throw invalid();
+  const parent = cross ?? optional(row, 'parent', parseAgentReference);
+  const parentWaiting = optional(row, cross ? 'orchestratorWaiting' : 'parentWaiting', trueValue);
   const returns = optional(row, 'returns', items => list(items, 12, item => {
     const receipt = chatObject(item);
     const recipient = parseAgentReference(receipt['recipient']);
     if (recipient.sessionId === sessionId) throw invalid();
     return { itemId: requiredText(receipt['itemId']), recipient, at: time(receipt['at']) };
   }));
-  if ((parent && (parent.sessionId === sessionId || (taskId !== undefined && parent.taskId !== taskId))) ||
+  if ((parent && (parent.sessionId === sessionId || (!cross && taskId !== undefined && parent.taskId !== taskId))) ||
       (parentWaiting && !parent)) throw invalid();
   return { parent, parentWaiting, returns, selection: optional(row, 'selection', parseAgentSelection) };
 }
 
-export function parseDelegatedWork(value: unknown, sessionId: number | undefined, taskId: number | undefined): readonly DelegatedSessionWork[] {
+export function parseDelegatedWork(value: unknown, sessionId: number | undefined, taskId: number | undefined, acrossTasks = false): readonly DelegatedSessionWork[] {
   const rows = list(value, 28, (item): DelegatedSessionWork => {
     const row = chatObject(item);
     const session = parseAgentReference(row['session']);
-    if (session.sessionId === sessionId || (taskId !== undefined && session.taskId !== taskId)) throw invalid();
+    if (session.sessionId === sessionId || (acrossTasks ? !session.taskId || session.taskId === taskId : taskId !== undefined && session.taskId !== taskId)) throw invalid();
     return {
       session, status: status(row['status']), detail: chatText(row['detail'], 300),
       startedAt: row['startedAt'] === null ? null : time(row['startedAt']),

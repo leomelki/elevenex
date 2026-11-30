@@ -1,0 +1,14 @@
+<form (submit)="$event.preventDefault(); submit()">
+  <h1>New orchestrator</h1>
+  <p>Work from this repository’s current checkout and delegate feature work to isolated tasks.</p>
+  <label for="orchestrator-name">Name</label>
+  <input #nameInput id="orchestrator-name" required maxlength="160" placeholder="e.g. Checkout redesign" autocomplete="off" [value]="name()" (input)="name.set($event.target.value)" [disabled]="store.busy()" />
+  @if (!store.workspace.selectedProject()) {
+    <div><span>Project</span><ex-dropdown label="Project" [value]="projectId()" [options]="projects()" [disabled]="store.busy()" (changed)="projectId.set($event)" /></div>
+  }
+  <div><span>Repository</span><ex-dropdown label="Repository" [value]="repoId()" [options]="repoOptions()" [placeholder]="repositories.loading() ? 'Loading…' : 'Choose repository'" [disabled]="store.busy()" (changed)="repoId.set($event)" /></div>
+  <div><span>Harness</span><ex-dropdown label="Orchestrator harness" [value]="provider() ?? 'default'" [options]="providers" [disabled]="store.busy()" (changed)="selectProvider($event)" /></div>
+  @if (repositories.error()) { <p role="alert">{{ repositories.error() }} <button exButton type="button" size="sm" (click)="repositories.refresh()">Retry</button></p> }
+  @if (store.mutationError()) { <p role="alert">{{ store.mutationError() }}</p> }
+  <footer><button exButton variant="primary" type="submit" [disabled]="!name().trim() || !repoId() || store.busy() || store.workspace.offline()">{{ store.busy() ? 'Creating…' : 'Create orchestrator' }}</button></footer>
+</form>

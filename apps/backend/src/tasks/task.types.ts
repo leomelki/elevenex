@@ -9,6 +9,8 @@ export type TaskState =
   | 'released';
 
 export interface TaskSetup {
+  /** Optional grouping within one orchestrator's task inventory. */
+  parentTaskId?: number;
   requestId: string;
   name?: string;
   branchName: string;

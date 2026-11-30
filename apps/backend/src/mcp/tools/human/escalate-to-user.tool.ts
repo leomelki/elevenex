@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { defineTool } from '../../tool-registry/tool.types.js';
+import { assertHumanChannelRoute } from './orchestrator-decision-route.js';
 import { resolveDeepLink } from './deep-link-arg.js';
 
 /**
@@ -41,6 +42,7 @@ export const escalateToUserTool = defineTool({
       .describe('Max wait before resolving as the first option (denied) (1s–60m). Default 30m.'),
   },
   handler: async (args, ctx) => {
+    await assertHumanChannelRoute(ctx);
     const deepLink = resolveDeepLink(ctx, args);
     const resolution = await ctx.human.requestApproval({
       title: args.blockedOn,

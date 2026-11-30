@@ -1,3 +1,6 @@
+@if (store.orchestratorsOpen()) {
+  <ex-orchestrator-list />
+} @else {
 <div class="sidebar" [attr.aria-busy]="store.loading()">
   <header>
     @if (store.selectedProject(); as project) {
@@ -7,6 +10,9 @@
     } @else { <h1>{{ label() }}</h1> }
     <ex-icon-button icon="plus" label="New task" [disabled]="!store.projects().length || store.busy() || !store.scopeId()" (pressed)="store.openNewTask()" />
   </header>
+  @if (store.orchestratorsAvailable() && store.projects().length) {
+    <ex-orchestrator-entry />
+  }
   @if (!store.closed()) {
     <ex-status-summary [counts]="store.counts()" [active]="store.filter()" (selectStatus)="store.filter.set($event)" />
   }
@@ -46,3 +52,4 @@
     <ex-icon-button class="refresh" icon="refresh" label="Refresh workspace" [disabled]="store.loading() || store.busy() || !store.scopeId()" (pressed)="store.refresh()" />
   </footer>
 </div>
+}

@@ -1168,6 +1168,7 @@ export class PiRuntimeService
       }
       const agentEnv: NodeJS.ProcessEnv = {
         ELEVENEX_AGENT_TOKEN: token,
+        ELEVENEX_SESSION_SURFACE: session.surface,
         ELEVENEX_AGENT_PROMPT: agentConfigDir
           ? join(agentConfigDir, 'prompt.txt')
           : '',

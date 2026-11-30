@@ -6,6 +6,7 @@ export interface SessionAgentSelection {
 }
 
 export interface SessionAgentReference {
+  readonly orchestrator?: true;
   readonly sessionId: number;
   readonly taskId?: number;
   readonly title?: string;
@@ -39,6 +40,9 @@ export interface SessionAgentReturn {
 }
 
 export interface SessionAgentContext {
+  /** Separate wire fields let older desktops retain their task-local parent validation. */
+  readonly orchestratorParent?: SessionAgentReference;
+  readonly orchestratorWaiting?: true;
   readonly parent?: SessionAgentReference;
   readonly selection?: SessionAgentSelection;
   readonly parentWaiting?: true;

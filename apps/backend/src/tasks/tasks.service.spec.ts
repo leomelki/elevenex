@@ -136,7 +136,7 @@ describe('Task lifecycle with real Git and migrations', () => {
     terminals.hasTmuxSessionForTerminal.mockResolvedValue(false);
     gitService = new TaskGitService();
     const sessions = {
-      create: jest.fn(async ({ workspaceId }: { workspaceId: number }) => {
+      create: jest.fn(async ({ workspaceId, delegatingSessionId }: { workspaceId: number; delegatingSessionId?: number }) => {
         const task = (
           await db
             .select()
@@ -147,9 +147,10 @@ describe('Task lifecycle with real Git and migrations', () => {
           await db
             .insert(schema.sessions)
             .values({
-              repoId: repo.id,
-              workspaceId,
-              worktreePath: task.path,
+                repoId: repo.id,
+                workspaceId,
+                delegatedBySessionId: delegatingSessionId,
+                worktreePath: task.path,
               transcriptWorktreePath: task.path,
               branchName: task.taskBranch!,
               name: 'Conversation',
@@ -275,6 +276,22 @@ describe('Task lifecycle with real Git and migrations', () => {
     await expect(service.releaseWorktree(task.id, true)).rejects.toThrow();
     expect((await service.record(task.id)).linkStatus).toBe('linked');
     expect(apps.stopAll).toHaveBeenCalledWith(task.id);
+  });
+
+  it('allocates a separate Git checkout and opens the orchestrator’s durable initial worker', async () => {
+    const workspace = db.insert(schema.workspaces).values({ repoId: repo.id, name: 'Current checkout', path: repoPath, isDefault: true }).onConflictDoNothing().returning().get()
+      ?? db.select().from(schema.workspaces).where(eq(schema.workspaces.isDefault, true)).get()!;
+    const owner = db.insert(schema.sessions).values({ repoId: repo.id, workspaceId: workspace.id, name: 'Feature',
+      worktreePath: repoPath, branchName: 'main', surface: 'orchestrator' }).returning().get();
+    const input: TaskSetup = { requestId: randomUUID(), mode: 'new', branchName: 'feature-worker', baseRef: 'main' };
+    const task = await settled((await service.create(repo.id, input, owner.id, false)).id);
+    expect(task).toMatchObject({ taskState: 'ready', taskCreatedBySessionId: owner.id, taskTemporary: false, taskBranch: 'feature-worker' });
+    expect(task.path).not.toBe(repoPath);
+    expect((await service.create(repo.id, input, owner.id, false)).id).toBe(task.id);
+    db.insert(schema.sessions).values({ repoId: repo.id, workspaceId: task.id, branchName: 'feature-worker', worktreePath: task.path, name: 'Independent chat' }).run();
+    const worker = await service.openConversation(task.id);
+    expect(worker).toMatchObject({ workspaceId: task.id, delegatedBySessionId: owner.id, parentSessionId: null });
+    expect(await worktreeSimpleGit(repoPath).revparse(['--abbrev-ref', 'HEAD'])).toBe('main');
   });
 
   it('lets the creating session finish a clean temporary task and preserves conversation history', async () => {

@@ -1,5 +1,7 @@
 import { isWorkspacePriorityStatus, isWorkspaceProjectImage, WORKSPACE_ARCHIVE_AGENT_LIMIT, WORKSPACE_BRANCH_NAME_LIMIT, WORKSPACE_BRANCH_REF_LIMIT, WORKSPACE_PROJECT_IMAGE_LIMIT } from '@elevenex/shared';
-import { parseAgentReference, parseAgentSelection, parseChildSummary } from './session-agent-values';
+import { ORCHESTRATOR_PROVIDERS, isSessionChatDeliveryId } from '@elevenex/shared';
+import { orchestratorList, orchestratorSummary, orchestratorWork } from './orchestrators';
+import { parseAgentReference, parseAgentSelection, parseChildSummary, parseOrchestratorParent } from './session-agent-values';
 import type {
   BackendResult,
   InvokeContracts,
@@ -108,7 +110,7 @@ function parseRevision(value: unknown): WorkspaceRevision {
     previous = change;
     return { taskId: id(row['taskId']), revision: change };
   });
-  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'taskArtefacts', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'projectImages']) {
+  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'taskArtefacts', 'orchestrators', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'projectImages']) {
     if (response[capability] !== undefined && response[capability] !== true) throw invalidResponse();
   }
   return {
@@ -116,6 +118,8 @@ function parseRevision(value: unknown): WorkspaceRevision {
     ...(appOpens?.length ? { appOpens } : {}),
     ...(response['revisionWait'] === true ? { revisionWait: true } : {}),
     ...(response['taskApps'] === true ? { taskApps: true } : {}),
+    ...(response['orchestrators'] === true ? { orchestrators: true } : {}),
+    ...(response['orchestratorInboxRevision'] === undefined ? {} : { orchestratorInboxRevision: count(response['orchestratorInboxRevision']) }),
     ...(response['taskArtefacts'] === true ? { taskArtefacts: true } : {}),
     ...(artefactChanges?.length ? { artefactChanges } : {}),
     ...(response['chatStream'] === true ? { chatStream: true } : {}),
@@ -266,8 +270,9 @@ function commitPhase(value: unknown): 'writing' | 'committing' | 'pushing' {
 function session(value: unknown): WorkspaceSession {
   const raw = object(value);
   const sessionId = id(raw['id']), taskId = id(raw['taskId']);
-  const delegatedBy = raw['delegatedBy'] === undefined ? undefined : parseAgentReference(raw['delegatedBy']);
-  if (delegatedBy && (delegatedBy.sessionId === sessionId || delegatedBy.taskId !== taskId)) throw invalidResponse();
+  const parent = raw['delegatedBy'] === undefined ? undefined : parseAgentReference(raw['delegatedBy']);
+  if (parent && (parent.sessionId === sessionId || parent.taskId !== taskId || raw['orchestratorParent'] !== undefined)) throw invalidResponse();
+  const delegatedBy = raw['orchestratorParent'] === undefined ? parent : parseOrchestratorParent(raw['orchestratorParent'], sessionId, taskId);
   if (raw['parentWaiting'] !== undefined && (raw['parentWaiting'] !== true || !delegatedBy)) throw invalidResponse();
   return {
     id: sessionId,
@@ -845,6 +850,39 @@ export function registerWorkspaceIpc(
       if (restored.id !== sessionId || restored.taskId !== taskId || restored.status === 'archived') throw invalidResponse();
       return restored;
     });
+  });
+  register('workspace:orchestrators', (window, scope, input) => {
+    const raw = object(input), projectId = raw['projectId'] === null ? null : id(raw['projectId']);
+    const after = raw['after'] === undefined ? undefined : id(raw['after']);
+    const needsYou = raw['needsYou'] === undefined ? undefined : boolean(raw['needsYou']);
+    const sessionId = raw['sessionId'] === undefined ? undefined : id(raw['sessionId']);
+    return read(window, scope, base + '/orchestrators?' + queryString({ projectId, sessionId, after, needsYou }), value => {
+      const page = orchestratorList(value, projectId, after);
+      if (sessionId !== undefined && page.items.some(row => row.sessionId !== sessionId)) throw invalidResponse();
+      return page;
+    });
+  });
+  register('workspace:create-orchestrator', (window, scope, input) => {
+    const raw = object(input), repoId = id(raw['repoId']), name = required(raw['name'], 160), requestId = raw['requestId'];
+    const provider = ORCHESTRATOR_PROVIDERS.find(item => item === raw['provider']);
+    if (!isSessionChatDeliveryId(requestId) || (raw['provider'] !== undefined && !provider)) throw invalidResponse();
+    return write(window, scope, base + '/orchestrators', { repoId, name, requestId, provider }, value => {
+      const row = orchestratorSummary(value);
+      if (row.repoId !== repoId) throw invalidResponse();
+      return row;
+    }, 'POST', 30000, { orchestrator_harness: 'This harness needs a desktop send to start a turn. Choose another harness for automatic worker updates.' });
+  });
+  register('workspace:orchestrator-work', (window, scope, input) => {
+    const raw = object(input), sessionId = id(raw['sessionId']);
+    const tasksAfter = raw['tasksAfter'] === undefined ? undefined : id(raw['tasksAfter']);
+    const questionsAfter = raw['questionsAfter'] === undefined ? undefined : id(raw['questionsAfter']);
+    const answered = raw['answered'] === undefined ? undefined : boolean(raw['answered']);
+    return read(window, scope, base + '/orchestrators/' + sessionId + '/work?' + queryString({ tasksAfter, questionsAfter, answered }),
+      value => orchestratorWork(value, { sessionId, tasksAfter, questionsAfter, answered }));
+  });
+  register('workspace:answer-orchestrator', (window, scope, input) => {
+    const raw = object(input), sessionId = id(raw['sessionId']), questionId = id(raw['questionId']);
+    return write(window, scope, base + '/orchestrators/' + sessionId + '/questions/' + questionId + '/answer', { answer: required(raw['answer'], 4000) }, accepted);
   });
   register('workspace:create-session', (window, scope, input) => {
     const raw = object(input);

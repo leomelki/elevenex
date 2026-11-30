@@ -196,7 +196,7 @@ export class ToolRegistryService {
       // Conversation forks/review chats inherit the same task context. Only
       // orchestration missions must avoid defaulting to their hidden workspace.
       if (session.surface !== 'agent') {
-        if (field === 'taskId' && session.workspaceId == null) {
+        if (field === 'taskId' && (session.workspaceId == null || session.surface === 'orchestrator')) {
           throw new ToolError({
             code: 'no_current_task',
             message: 'This session has no task. Pass an explicit taskId.',

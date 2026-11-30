@@ -45,7 +45,7 @@ export class DesktopChatController {
   async upload(@Param('taskId') task: string, @Param('sessionId') session: string, @Body() body: unknown) {
     const sessionId = resourceId(session);
     const target = await this.sessions.findOne(sessionId);
-    if (target.workspaceId !== resourceId(task) || target.surface !== 'session' || target.status === 'archived' || target.workspaceArchivedAt)
+    if (target.workspaceId !== resourceId(task) || (target.surface !== 'session' && target.surface !== 'orchestrator') || target.status === 'archived' || target.workspaceArchivedAt)
       throw new BadRequestException('Attachments require an active session in this task.');
     await this.sessions.assertSessionWorkspaceLinked(sessionId);
     return this.attachments.chunk(sessionId, record(body));

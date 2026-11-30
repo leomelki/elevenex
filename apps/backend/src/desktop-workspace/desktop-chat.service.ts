@@ -248,7 +248,7 @@ export class DesktopChatService implements OnModuleDestroy {
 
   private async target(taskId: number, sessionId: number) {
     const session = await this.sessions.findOne(sessionId);
-    if (session.workspaceId !== taskId || session.surface !== 'session')
+    if (session.workspaceId !== taskId || (session.surface !== 'session' && session.surface !== 'orchestrator'))
       throw new BadRequestException('Session does not belong to this task.');
     return session;
   }
@@ -275,7 +275,7 @@ export class DesktopChatService implements OnModuleDestroy {
       ...(feed?.settledDeliveryId ? { settledDeliveryId: feed.settledDeliveryId } : {}),
       unseenCompletionAt: session.hasUnreviewedCompletion ? session.lastCompletionAt : null,
       attachments: true,
-      browserElements: provider.info.capabilities.multimodalPrompts === true,
+      browserElements: session.surface !== 'orchestrator' && provider.info.capabilities.multimodalPrompts === true,
       sessionMentions: true,
       presetCatalogs: true,
       presetEditing: true,
@@ -291,7 +291,8 @@ export class DesktopChatService implements OnModuleDestroy {
         session.activeAgentProvider,
         provider.info.permissionModes,
       ),
-      work: delegates?.sessions ? { ...work, sessions: delegates.sessions, totalSessionsRunning: delegates.totalSessionsRunning } : work,
+      work: delegates?.sessions ? { ...work, ...(session.surface === 'orchestrator' ? { orchestratedSessions: delegates.sessions } : { sessions: delegates.sessions }),
+        totalSessionsRunning: delegates.totalSessionsRunning } : work,
       ...(typeof provider.getSubagentHistory === 'function' ? { nativeAgentInspection: true } : {}),
       ...(delegates?.delegation ? { delegation: delegates.delegation } : {}),
       activity: legacyActivity(work),

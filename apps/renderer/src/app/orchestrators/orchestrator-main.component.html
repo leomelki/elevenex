@@ -1,0 +1,77 @@
+@if (store.workspace.offline()) {
+  <div class="empty"><h1>Orchestrators are offline</h1><button exButton (click)="reconnectRequested.emit()">Reconnect</button></div>
+} @else if (store.creating()) {
+  <ex-new-orchestrator />
+} @else if (store.current(); as root) {
+  <header>
+    <div class="heading"><span><ex-icon name="repo" [size]="13" />{{ root.repoName }} · Current checkout</span><h1>{{ root.name }}</h1></div>
+    <nav aria-label="Orchestrator views">
+      <button exButton size="sm" [attr.aria-current]="store.tab() === 'conversation' ? 'page' : null" (click)="tab('conversation')">Chat</button>
+      <button exButton size="sm" [attr.aria-current]="store.tab() === 'tasks' ? 'page' : null" (click)="tab('tasks')">Tasks</button>
+      <button exButton size="sm" [attr.aria-current]="store.tab() === 'decisions' ? 'page' : null" (click)="tab('decisions')">Decisions @if (root.pendingQuestions) { <b>{{ root.pendingQuestions }}</b> }</button>
+    </nav>
+  </header>
+  @if (store.evidence()) {
+    <div class="return"><button exButton size="sm" variant="ghost" data-context-back (click)="closeContext()"><ex-icon name="back" [size]="13" />Back to {{ store.tab() === 'decisions' ? 'decisions' : 'chat' }}</button></div>
+    <ex-artefacts [items]="artefacts.items()" [selected]="artefacts.selected()" [document]="artefacts.document()" [loading]="artefacts.loading()" [error]="artefacts.error()"
+      [versions]="artefacts.versions()" [versionsMore]="artefacts.versionsMore()" [versionsError]="artefacts.versionsError()" [versionsLoading]="artefacts.versionsLoading()"
+      [more]="artefacts.more()" [olderWindow]="artefacts.olderWindow()" [notice]="notice()" (selectedChange)="artefacts.select($event)" (loadMore)="artefacts.loadMore()"
+      (loadVersions)="artefacts.loadVersions($event)" (retry)="artefacts.retry()" (latestRequested)="artefacts.latest()" (copyRequested)="copy()" (codeCopyRequested)="copy($event)" />
+  } @else if (store.tab() === 'conversation') {
+    @if (store.worker(); as worker) { <div class="return"><button exButton size="sm" variant="ghost" (click)="tab('conversation')"><ex-icon name="back" [size]="13" />{{ root.name }}</button><span>{{ worker.title }}</span><button exButton size="sm" [disabled]="navigating()" (click)="openTask({kind:'open'})">Open task</button></div> }
+    @if (navigationError()) { <p role="alert">{{ navigationError() }}</p> }
+    @if (selectedReview(); as target) {
+      <div class="return"><button exButton size="sm" (click)="review.set(null)">Back to chat</button></div>
+      <ex-session-chat-review [target]="target" [openFilesAvailable]="!!store.worker()" (openFileRequested)="openTask({kind:'file',path:$event})" (exitRequested)="review.set(null)" />
+    } @else {
+      <ex-session-chat #chat [selection]="store.selection()" [active]="active()" [machineName]="machineName()" [sessionTitle]="store.worker()?.title ?? root.name"
+        [crossTaskArtefacts]="!store.worker()" (fileLinkRequested)="store.worker() ? openTask({kind:'file',path:$event.path}) : chat.openFile($event.path)"
+        (appRequested)="openTask({kind:'app',runId:$event.runId})" (browserPickRequested)="openTask({kind:'browser',tabId:$event.tabId})"
+        [archived]="!!store.worker()?.archived" [streamAvailable]="store.workspace.orchestratorStreamAvailable()"
+        (agentSessionRequested)="openSession($event.intent.target.session)" (artefactRequested)="openArtefact($event.address)" (reviewRequested)="review.set($event)" (reconnectRequested)="reconnectRequested.emit()" />
+    }
+  } @else {
+    <section class="work" [attr.aria-label]="store.tab() === 'decisions' ? 'Orchestrator decisions' : 'Assigned tasks'">
+      @if (store.work.error()) { <p role="alert">{{ store.work.error() }} <button exButton size="sm" (click)="store.work.refresh()">Retry</button></p> }
+      @if (!store.work.value() && store.work.loading()) { <p role="status">Loading…</p> }
+      @if (store.work.value(); as work) {
+        @if (store.tab() === 'decisions') {
+          <div class="toolbar"><h2>{{ store.answered() ? 'Answered decisions' : 'Needs you' }}</h2><button exButton size="sm" variant="ghost" (click)="store.questionsAfter.set(undefined); store.answered.set(!store.answered())">{{ store.answered() ? 'Needs you' : 'Show answered' }}</button></div>
+          @if (store.message()) { <p role="status">{{ store.message() }}</p> }
+          @if (store.mutationError()) { <p role="alert">{{ store.mutationError() }}</p> }
+          @for (card of cards(); track card.row.id) {
+            <article>
+              <div class="toolbar"><small>Decision #{{ card.row.id }} @if (card.row.source; as worker) { · {{ worker.name }} }</small><button exButton size="sm" variant="ghost" [attr.aria-label]="'View context for ' + card.row.question" [attr.data-question-context]="card.row.id" (click)="openArtefact(card.row.artefact, card.row.id)"><ex-icon name="layers" [size]="13" />View context</button></div>
+              @if (card.row.recommendation) { <p class="recommendation">Recommended · {{ card.row.recommendation }}</p> }
+              @if (card.row.answer !== null) {
+                <h3>{{ card.row.question }}</h3><p>{{ card.row.answer }}</p>
+                @if (card.row.delivery !== 'accepted') { <p role="status">{{ card.row.delivery === 'failed' ? 'Delivery failed.' : 'Delivery unconfirmed. Check the conversation.' }}
+                  @if (card.row.delivery !== 'unconfirmed') { <button exButton size="sm" [disabled]="store.busy()" (click)="store.answer(card.row.id, card.row.answer)">Check delivery</button> }</p> }
+              } @else {
+                <ex-question-card [questions]="card.questions" [disabled]="store.busy()" (submitted)="store.answer(card.row.id, $event['' + card.row.id]?.[0] ?? '')" />
+              }
+            </article>
+          } @empty { <p>{{ store.answered() ? 'No answered decisions on this page.' : 'No decisions waiting.' }}</p> }
+          <footer>@if (store.questionsAfter()) { <button exButton size="sm" (click)="store.questionsAfter.set(undefined)">Newest decisions</button> }
+            @if (work.questions.next; as next) { <button exButton size="sm" (click)="store.questionsAfter.set(next)">Next decisions</button> }</footer>
+        } @else {
+          <h2>Assigned tasks</h2>
+          @for (receipt of work.unconfirmedReturns; track receipt.assignmentId) {
+            <div class="task"><div><h3>{{ receipt.name }}</h3><small>Result delivery unconfirmed · Assignment #{{ receipt.assignmentId }}</small></div>
+              <button exButton size="sm" (click)="openSession({ taskId: receipt.taskId, sessionId: receipt.sessionId, title: receipt.name })">Inspect result</button></div>
+          }
+          @for (task of work.tasks.items; track task.id) {
+            <div class="task"><ex-icon name="branch" [size]="15" /><div><h3>{{ task.name }}</h3><small>{{ task.state }} · Task #{{ task.id }} @if (task.parentTaskId) { · Subtask of #{{ task.parentTaskId }} }</small></div>
+              @if (task.sessionId; as id) { <button exButton size="sm" (click)="openSession({taskId:task.id, sessionId:id, title:task.name}, task.state === 'finished')">Open worker</button> }</div>
+          } @empty { <p>Tasks assigned by {{ root.name }} will appear here.</p> }
+          <footer>@if (store.tasksAfter()) { <button exButton size="sm" (click)="store.tasksAfter.set(undefined)">Newest tasks</button> }
+            @if (work.tasks.next; as next) { <button exButton size="sm" (click)="store.tasksAfter.set(next)">Next tasks</button> }</footer>
+        }
+      }
+    </section>
+  }
+} @else {
+  <div class="empty"><ex-icon name="agent" [size]="28" /><h1>{{ store.list.value()?.items?.length ? 'Choose an orchestrator' : 'Start an orchestrator' }}</h1>
+    <p>Give a feature its own conversation to coordinate tasks and review decisions.</p>
+    <button exButton variant="primary" [disabled]="!store.workspace.projects().length" (click)="store.start()">New orchestrator</button></div>
+}

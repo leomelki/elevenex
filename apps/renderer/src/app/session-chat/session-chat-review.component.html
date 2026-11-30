@@ -53,7 +53,7 @@
     [wrap]="wrap()"
     [fullFilesAvailable]="false"
     [commentsEnabled]="false"
-    [openFilesAvailable]="!unreachable()"
+    [openFilesAvailable]="openFilesAvailable() && !unreachable()"
     (openFileRequested)="openFileRequested.emit($event)"
     (fileSelected)="activeFile.set($event)"
     (fileRequested)="request($event)"

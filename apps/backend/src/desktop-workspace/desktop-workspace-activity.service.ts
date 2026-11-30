@@ -203,6 +203,12 @@ export class DesktopWorkspaceActivityService
     return [...ids];
   }
 
+  attentionIds(): readonly number[] {
+    const ids = new Set([...this.hookActive].filter(id => this.hooks.getActivity(id).activityStatus === 'waiting'));
+    for (const entry of this.runtime.values()) if (entry.turn === 'attention') ids.add(entry.sessionId);
+    return [...ids];
+  }
+
   turnStatus(session: WorkspaceSessionActivity): string {
     return this.resolve(session, false);
   }

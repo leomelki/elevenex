@@ -1,5 +1,5 @@
 <div class="workspace-frame" [class.ex-offline]="store.offline() || !active()" [class.onboarding]="onboarding() && launch() !== 'flying'" [attr.inert]="onboarding() && launch() !== 'flying' ? '' : null" [attr.aria-hidden]="onboarding() && launch() !== 'flying' ? 'true' : null">
-  <ex-app-shell #shell [titleBar]="false" [panelOpen]="panelOpen()" [wideReview]="wideReview()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (reviewExited)="wideReview.set(false)">
+  <ex-app-shell #shell [titleBar]="false" [panelOpen]="!store.orchestratorsOpen() && panelOpen()" [wideReview]="!store.orchestratorsOpen() && wideReview()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (reviewExited)="wideReview.set(false)">
     <ex-workspace-project-rail shellRail />
     <ex-workspace-navigation shellSidebar />
     <div shellMain class="main-content">
@@ -13,7 +13,9 @@
       }
       </div></div></div></ex-fold>
       <ex-fold class="snapshot-region" [open]="store.offline()"><p class="as-of" role="status">As of {{ store.asOfLabel() }} · updates resume when {{ machine().name }} is back</p></ex-fold>
-      @if (store.chatOpen()) {
+      @if (store.orchestratorsOpen()) {
+        <ex-orchestrator-main [active]="active()" [machineName]="machine().name" (reconnectRequested)="reconnectRequested.emit()" (taskOpened)="orchestratorTaskOpened($event)" />
+      } @else if (store.chatOpen()) {
         <ex-workspace-task-header [panelOpen]="panelOpen()" (panelToggle)="togglePanel()" />
         @if (workspaceNotice(); as notice) {
           <div class="workspace-recovery" [class.attention]="notice.tone === 'attention'" role="status">
@@ -61,6 +63,7 @@
         </section>
       }
     </div>
+    @if (!store.orchestratorsOpen()) {
     <ex-workspace-panels [codeActions]="workspaceCode.actions() ?? null" [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" shellPanel [panel]="panel()" [appsVisible]="panel() === 'apps' || (taskApps()?.hasActiveApp() ?? false)" [artefactsVisible]="store.taskArtefactsAvailable()" [artefactsUnread]="artefacts.unread()" (panelChange)="store.selectPanel($event)" [wide]="shell.panelWide()" (wideChange)="wideReview.set($event)" (closed)="closePanel()">
       <ex-code-panel workspaceCode #workspaceCode [target]="codeTarget()" [file]="codeFile()" [taskName]="store.selectedTask()?.name ?? ''" [branch]="store.selectedTask()?.branchName ?? ''" [active]="panelOpen() && panel() === 'code' && active()" [retained]="shell.panelPresent() && panel() === 'code' && active()" [panelResizing]="shell.panelResizing()" [connected]="!store.offline()" [wide]="shell.panelWide()" (wideChange)="wideReview.set($event)" />
       <ex-task-terminal workspaceTerminal #workspaceTerminal [machineId]="machine().id" [selection]="terminalSelection()" [available]="!store.offline()" [visible]="active() && panelOpen() && panel() === 'terminal'" [askAvailable]="!!store.selected() && store.selectedSession()?.status !== 'archived'" [browserState]="terminalBrowserState()" (question)="askTerminal($event)" (browserRequested)="openTerminalPort($event)" (browserCopyRequested)="openTerminalPort($event, true)" (lastClosed)="closePanel()" />
@@ -89,6 +92,7 @@
       </div>
       <ex-task-browser [windowContext]="browserWindowContext()" workspaceBrowser #workspaceBrowser [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="store.selectedTask()?.state === 'ready' ? store.selectedTask()!.id : null" [sessionId]="store.selected()?.sessionId ?? null" [active]="active() && panelOpen() && panel() === 'browser' && !store.offline()" (attentionRequested)="browserAttention()" (contextRequested)="browserContext($event)" />
     </ex-workspace-panels>
+    }
   </ex-app-shell>
 </div>
 @if (onboarding()) {

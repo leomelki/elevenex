@@ -1,3 +1,4 @@
+import { codingInstructions } from '../mcp/orchestrator-instructions.js';
 import { mergeTranscriptRows } from '../agent-runtime/transcript-order.js';
 import { codexImageResult, codexImageViewInput, codexImageViewResult } from './codex-image-result.js';
 import { codexUserMessage } from './codex-user-message.js';
@@ -4303,11 +4304,12 @@ export class CodexRuntimeService
           })
         : undefined;
       if (signal.aborted) return;
+      const coding = codingInstructions(session.surface, SESSION_TOOL_INSTRUCTIONS);
       const instructions = isMission
         ? buildMetaAgentPrompt(session.agentAutonomyMode)
         : artefactDirectory
-          ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
-          : SESSION_TOOL_INSTRUCTIONS;
+          ? `${coding}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
+          : coding;
       const sandboxPolicies = {
         'read-only': { type: 'readOnly' },
         'workspace-write': {

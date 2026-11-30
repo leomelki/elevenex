@@ -1,10 +1,11 @@
+import { OrchestratorMainComponent, OrchestratorStore, type OrchestratorTaskIntent } from '../../orchestrators';
 import { TaskAppsComponent } from '../../task-apps';
 import { ArtefactsComponent, artefactPartLabel } from '../../artefacts';
 import { ArtefactStore } from '../../artefacts/artefact-store';
 import { CodePanelComponent } from '../../code';
 import { isTaskArtefactFilePath, isTaskArtefactPart, taskArtefactMarkdownLink, type TaskArtefactAddress, type CodeTarget, type CodeFileIntent } from '@elevenex/shared';
 import type { TaskBrowserWindowContext } from '@elevenex/shared';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { TaskBrowserComponent, type BrowserComposerIntent } from '../../task-browser';
 import { TaskTerminalComponent, type TerminalQuestion, type TerminalBrowserState } from '../../task-terminal';
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
@@ -28,8 +29,8 @@ import { SessionChatClient } from '../../backend/session-chat-client.service';
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal],
-  imports: [TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, AutoHeightDirective, FoldComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent],
+  providers: [WorkspaceStore, OrchestratorStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal],
+  imports: [OrchestratorMainComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, AutoHeightDirective, FoldComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -47,6 +48,8 @@ export class MachineWorkspaceComponent {
   readonly reconnectRequested = output<void>();
   readonly desktopSessionRequested = output<void>();
   readonly store = inject(WorkspaceStore);
+  private readonly orchestrators = inject(OrchestratorStore);
+  private readonly injector = inject(Injector);
   /** Lifecycle of the open session's workspace while it isn't simply ready. */
   protected readonly workspaceNotice = computed(() => { const task = this.store.selectedTask(); return task ? workspaceTaskSignal(task) : null; });
   readonly outbox = inject(SessionChatOutbox);
@@ -99,6 +102,13 @@ export class MachineWorkspaceComponent {
     this.panelOpen.set(true);
     this.wideReview.set(true);
   }
+  orchestratorTaskOpened({ selection, intent }: { selection: ChatSelection; intent: OrchestratorTaskIntent }): void {
+    if (this.store.selected() !== selection) return;
+    if (intent.kind === 'file') this.openChatFile({ ...selection, path: intent.path });
+    if (intent.kind === 'app') this.store.openApp({ ...selection, runId: intent.runId });
+    if (intent.kind === 'browser') afterNextRender(() => this.pickBrowserElement({ ...selection, tabId: intent.tabId }), { injector: this.injector });
+  }
+
   openChatFile(intent: CodeTarget & { readonly sessionId: number; readonly path: string }): void {
     const selected = this.store.selected(), target = this.codeTarget();
     if (!target || this.store.offline() || selected?.scopeId !== intent.scopeId ||
@@ -219,7 +229,7 @@ export class MachineWorkspaceComponent {
     effect(() => this.store.connect(this.machine(), this.active() || this.preparing(), this.active()));
     effect(() => {
       const target = this.store.taskArtefactsAvailable() && !this.store.offline() ? this.store.taskSelection() : null;
-      const visible = this.active() && this.panel() === 'artefacts' && (this.panelOpen() || this.shell()?.panelPresent() === true);
+      const visible = !this.store.orchestratorsOpen() && this.active() && this.panel() === 'artefacts' && (this.panelOpen() || this.shell()?.panelPresent() === true);
       untracked(() => this.artefacts.connect(target, visible));
     });
     effect(() => {
@@ -398,6 +408,11 @@ export class MachineWorkspaceComponent {
     this.agentNavigationError.set('');
     const previousError = this.store.error();
     try {
+      if (session.orchestrator) {
+        if (!await this.orchestrators.openParent(source, session.sessionId, session.taskId) && this.store.selected() === source)
+          this.agentNavigationError.set('This orchestrator is no longer available.');
+        return;
+      }
       const selected = await this.store.openLinkedSession(source, session);
       if (!selected) {
         if (this.store.selected() === source) {
@@ -453,6 +468,7 @@ export class MachineWorkspaceComponent {
   shortcut(event: KeyboardEvent): void {
     if (!this.active() || this.root.closest('[hidden]') || event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) || this.store.dialogOpen() || document.querySelector('.cdk-overlay-container [role="dialog"], ex-commit-panel [role="dialog"]')) return;
     const key = event.key.toLowerCase();
+    if (this.store.orchestratorsOpen() && !/^[0-9]$/.test(key)) return;
     if ((key === 'n' || event.code === 'KeyN') && event.altKey && !event.shiftKey && this.store.selectedTask() && !this.store.busy() && this.store.selectedTask()?.state === 'ready') {
       event.preventDefault(); void this.store.createSession(String(this.store.selectedTask()!.id));
     } else if (key === 'n' && !event.shiftKey && !event.altKey && this.store.projects().length) {

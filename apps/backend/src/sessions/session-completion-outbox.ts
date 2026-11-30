@@ -50,6 +50,7 @@ export class SessionCompletionOutbox {
         completionAfter: notices.completionAfter,
         actionKey: notices.actionKey,
         provider: sessions.activeAgentProvider,
+        orchestrated: sql<number>`exists(select 1 from workspaces t join sessions owner on owner.id = t.task_created_by_session_id where t.id = ${sessions.workspaceId} and owner.surface = 'orchestrator')`,
         status: sessions.status,
         lastCompletionAt: sessions.lastCompletionAt,
         delivery: sql<
@@ -91,10 +92,16 @@ export class SessionCompletionOutbox {
       .all();
   }
 
+  hasOutstandingChildren(recipientId: number): boolean {
+    return !!this.db.select({ id: notices.id }).from(notices).where(and(eq(notices.recipientId, recipientId),
+      inArray(notices.state, ['waiting', 'ready', 'dispatching']))).limit(1).get();
+  }
+
   settle(
     id: number,
     outcome: Outcome,
     reply?: { id: string; content?: string },
+    completionAt?: string | null,
   ) {
     const notice = this.db
       .select()
@@ -102,6 +109,8 @@ export class SessionCompletionOutbox {
       .where(eq(notices.id, id))
       .get();
     if (!notice || notice.state !== 'waiting') return;
+    if (outcome === 'completed' && (this.hasOutstandingChildren(notice.sessionId) ||
+      (completionAt && notice.completionAfter === completionAt))) return;
     const returned =
       reply &&
       this.db
@@ -153,6 +162,8 @@ export class SessionCompletionOutbox {
         outcome: notices.outcome,
         assignmentId: notices.id,
         promptId: notices.promptId,
+        completionAfter: notices.completionAfter,
+        actionKey: notices.actionKey,
       })
       .from(notices)
       .where(
@@ -182,6 +193,21 @@ export class SessionCompletionOutbox {
       )
       .orderBy(desc(notices.id))
       .get();
+  }
+
+  unconfirmedReturns(recipientId: number) {
+    return this.db.select({ assignmentId: notices.id, sessionId: notices.sessionId, taskId: sessions.workspaceId, name: sessions.name })
+      .from(notices).innerJoin(sessions, eq(sessions.id, notices.sessionId))
+      .where(and(eq(notices.recipientId, recipientId), eq(notices.state, 'unconfirmed')))
+      .orderBy(asc(notices.id)).limit(16).all().flatMap(row => row.taskId ? [{ ...row, taskId: row.taskId, name: row.name ?? 'Worker' }] : []);
+  }
+
+  collectReturn(recipientId: number, assignmentId: number) {
+    // Re-reading the same receipt is safe even if the acknowledgement was lost.
+    return this.db.update(notices).set({ state: 'consumed' })
+      .where(and(eq(notices.recipientId, recipientId), eq(notices.id, assignmentId), isNotNull(notices.outcome),
+        inArray(notices.state, ['unconfirmed', 'consumed'])))
+      .returning({ sessionId: notices.sessionId, outcome: notices.outcome, replyId: notices.replyId, reply: notices.replyText }).get();
   }
 
   assignment(promptId: string) {
@@ -224,7 +250,7 @@ export class SessionCompletionOutbox {
     return this.db.transaction(
       (tx) => {
         if (!this.eligible(tx, recipientId, provider)) return [];
-        return tx
+        const claimed = tx
           .update(notices)
           .set({ state: 'dispatching' })
           .where(
@@ -237,6 +263,12 @@ export class SessionCompletionOutbox {
           .returning({ id: notices.id })
           .all()
           .map((row) => row.id);
+        // A worker can finish its visible turn while waiting for its own delegates.
+        // Its upstream assignment now needs the synthesis after this wake, including across restart.
+        if (claimed.length) tx.update(notices).set({
+          completionAfter: sql`(select last_completion_at from sessions where id = ${recipientId})`,
+        }).where(and(eq(notices.sessionId, recipientId), eq(notices.state, 'waiting'))).run();
+        return claimed;
       },
       { behavior: 'immediate' },
     );
@@ -268,7 +300,7 @@ export class SessionCompletionOutbox {
       sessionAgentProvider(recipient) === provider &&
       recipient.status === 'active' &&
       !recipient.planMode &&
-      recipient.surface === 'session' &&
+      (recipient.surface === 'session' || (recipient.surface === 'orchestrator' && recipient.workspace.isDefault)) &&
       !recipient.workspace.archivedAt &&
       !recipient.workspace.taskFinishRequest &&
       recipient.workspace.linkStatus === 'linked' &&
@@ -367,7 +399,7 @@ export class SessionCompletionOutbox {
       this.db
         .update(notices)
         .set({ state })
-        .where(and(eq(notices.state, 'dispatching'), inArray(notices.id, ids)))
+        .where(and(inArray(notices.state, state === 'accepted' ? ['dispatching', 'unconfirmed'] : ['dispatching']), inArray(notices.id, ids)))
         .run();
   }
 

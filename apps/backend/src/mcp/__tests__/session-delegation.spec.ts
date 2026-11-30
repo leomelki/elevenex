@@ -45,7 +45,7 @@ async function eventually(assertion: () => void) {
 }
 
 describe('cross-harness delegation through MCP', () => {
-  async function fixture(parentProvider = 'claude') {
+  async function fixture(parentProvider = 'claude', orchestrator = false) {
     const { db, sqlite } = createTestDb();
     const project = db
       .insert(schema.projects)
@@ -68,11 +68,15 @@ describe('cross-harness delegation through MCP', () => {
       })
       .returning()
       .get();
+    const checkout = orchestrator ? db.insert(schema.workspaces).values({
+      repoId: repo.id, name: 'Main checkout', path: repo.path, isDefault: true,
+    }).returning().get() : task;
     const root = db
       .insert(schema.sessions)
       .values({
         repoId: repo.id,
-        workspaceId: task.id,
+        workspaceId: checkout.id,
+        surface: orchestrator ? 'orchestrator' : 'session',
         branchName: 'main',
         worktreePath: task.path,
         name: 'Coordinator',
@@ -80,6 +84,7 @@ describe('cross-harness delegation through MCP', () => {
       })
       .returning()
       .get();
+    if (orchestrator) db.update(schema.workspaces).set({ taskCreatedBySessionId: root.id }).where(eq(schema.workspaces.id, task.id)).run();
     const navigation = new NavigationEventsService();
     const sessions = new SessionsService(
       db,
@@ -154,7 +159,7 @@ describe('cross-harness delegation through MCP', () => {
     ]);
     let notices: SessionCompletionNoticesService | undefined;
     const tasks = {
-      record: async () => task,
+      record: async (id: number) => db.select().from(schema.workspaces).where(eq(schema.workspaces.id, id)).get(),
       repo: async () => repo,
     } as unknown as TasksService;
     const hooks = Object.assign(new EventEmitter(), {
@@ -252,6 +257,75 @@ describe('cross-harness delegation through MCP', () => {
       },
     };
   }
+
+  it('recovers a cross-checkout completion after restart and wakes only its repository orchestrator', async () => {
+    const f = await fixture('claude', true);
+    try {
+      await f.sessions.updateStatus(f.root.id, 'active');
+      const call = await f.connect(f.root.id);
+      const args = { taskId: f.task.id, requestId: 'repository-worker', provider: 'codex', prompt: 'Verify checkout' };
+      expect(await call('create_session', args)).toMatchObject({ data: {
+        parentSessionId: null, delegatedBySessionId: f.root.id, completion: 'notify', accepted: true,
+      } });
+      await call('create_session', args);
+      expect(f.runtime.submitPrompt).toHaveBeenCalledTimes(1);
+      const worker = f.db.select().from(schema.sessions).where(eq(schema.sessions.delegatedBySessionId, f.root.id)).get()!;
+      expect(worker.workspaceId).not.toBe(f.root.workspaceId);
+      expect(f.delegates.read(f.root, false).sessions?.[0].session).toMatchObject({ sessionId: worker.id, taskId: f.task.id });
+      await f.sessions.markCompletionUnreviewed(worker.id);
+      f.startNotices();
+      await eventually(() => expect(f.parentRuntime.submitPrompt).toHaveBeenCalledTimes(1));
+      expect(f.parentRuntime.submitPrompt.mock.calls[0][0]).toBe(f.root.id);
+      expect(f.parentRuntime.submitPrompt.mock.calls[0][1]).toContain('**Reviewed.**');
+      expect(await call('session_status', { sessionId: worker.id })).toMatchObject({ data: { completionNotice: { state: 'accepted' } } });
+      f.startNotices();
+      await delay(120);
+      expect(f.parentRuntime.submitPrompt).toHaveBeenCalledTimes(1);
+    } finally { await f.close(); }
+  });
+
+  it('re-arms the return when the orchestrator answers an idle worker after its earlier assignment finished', async () => {
+    const f = await fixture('claude', true);
+    try {
+      await f.sessions.updateStatus(f.root.id, 'active');
+      const root = await f.connect(f.root.id);
+      await root('create_session', { taskId: f.task.id, requestId: 'original', provider: 'codex', prompt: 'Investigate retries' });
+      const child = f.db.select().from(schema.sessions).where(eq(schema.sessions.delegatedBySessionId, f.root.id)).get()!;
+      f.startNotices();
+      await f.sessions.markCompletionUnreviewed(child.id);
+      await eventually(() => expect(f.parentRuntime.submitPrompt).toHaveBeenCalledTimes(1));
+      const answer = { to: child.id, message: 'Use the canary rollout.', requestId: 'decision-17' };
+      expect(await root('send_session_message', answer)).toMatchObject({ data: { completion: 'notify' } });
+      await root('send_session_message', answer);
+      expect(f.runtime.submitPrompt).toHaveBeenCalledTimes(2);
+      await f.sessions.markCompletionUnreviewed(child.id);
+      await eventually(() => expect(f.parentRuntime.submitPrompt).toHaveBeenCalledTimes(2));
+    } finally { await f.close(); }
+  });
+
+  it('waits for a nested worker and forwards the intermediate agent’s later synthesis to the repository orchestrator', async () => {
+    const f = await fixture('claude', true);
+    try {
+      await f.sessions.updateStatus(f.root.id, 'active');
+      const root = await f.connect(f.root.id);
+      await root('create_session', { taskId: f.task.id, requestId: 'owner', provider: 'codex', prompt: 'Coordinate a review' });
+      const lead = f.db.select().from(schema.sessions).where(eq(schema.sessions.delegatedBySessionId, f.root.id)).get()!;
+      const send = await f.connect(lead.id);
+      await send('create_session', { requestId: 'nested', provider: 'codex', prompt: 'Review the code' });
+      const reviewer = f.db.select().from(schema.sessions).where(eq(schema.sessions.delegatedBySessionId, lead.id)).get()!;
+      await f.sessions.markCompletionUnreviewed(lead.id);
+      f.startNotices();
+      await f.sessions.markCompletionUnreviewed(reviewer.id);
+      await eventually(() => expect(f.runtime.submitPrompt.mock.calls.some(([id, prompt]) => id === lead.id && prompt.includes('background delegation update'))).toBe(true));
+      expect(f.parentRuntime.submitPrompt).not.toHaveBeenCalled();
+      f.startNotices();
+      await delay(120);
+      expect(f.parentRuntime.submitPrompt).not.toHaveBeenCalled();
+      await f.sessions.markCompletionUnreviewed(lead.id);
+      await eventually(() => expect(f.parentRuntime.submitPrompt).toHaveBeenCalledTimes(1));
+      expect(f.parentRuntime.submitPrompt.mock.calls[0][1]).toContain(`Session #${lead.id}: completed.`);
+    } finally { await f.close(); }
+  });
 
   it('launches with prior session context and reuses the first delivery on retry', async () => {
     const f = await fixture();

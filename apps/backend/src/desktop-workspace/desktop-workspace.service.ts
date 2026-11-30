@@ -447,7 +447,8 @@ export class DesktopWorkspaceService {
     return rows.map(({ session, childCount }) => {
       const delegatedBy = parentRefs?.get(session.id);
       return { ...this.sessionView(session, taskId), childCount,
-        ...(delegatedBy ? { delegatedBy, ...this.delegates?.sidebarDetail(session, delegatedBy) } : {}),
+        ...(delegatedBy?.orchestrator ? { orchestratorParent: delegatedBy } :
+          delegatedBy ? { delegatedBy, ...this.delegates?.sidebarDetail(session, delegatedBy) } : {}),
         ...summaries?.get(session.id) };
     });
   }
@@ -684,7 +685,7 @@ export class DesktopWorkspaceService {
     await this.activeTaskSession(taskId, sessionId);
     const moved = moveSession(this.db, taskId, sessionId, parentSessionId === null ? null : resourceId(parentSessionId));
     const delegatedBy = this.delegates?.parentReferences([moved], taskId).get(moved.id);
-    return { ...this.sessionView(moved, taskId), ...(delegatedBy ? { delegatedBy } : {}) };
+    return { ...this.sessionView(moved, taskId), ...(delegatedBy?.orchestrator ? { orchestratorParent: delegatedBy } : delegatedBy ? { delegatedBy } : {}) };
   }
   async deleteSession(taskId: number, sessionId: number) {
     await this.activeTaskSession(taskId, sessionId);

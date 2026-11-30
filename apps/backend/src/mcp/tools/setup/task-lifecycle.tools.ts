@@ -24,17 +24,30 @@ export const TASK_LIFECYCLE_TOOLS = [
           'Stable caller-generated request key (UUID recommended). Reuse for retries of this operation; use a new key for a different task.',
         ),
       ...setupShape,
+      parentTaskId: taskId.optional().describe('Create an isolated subtask of a task owned by this repository orchestrator.'),
       temporary: z.boolean().optional().describe('Allow the creating session to close this task after collecting its result. Use only for temporary work you initiate.'),
     },
     handler: async (args, ctx) => {
       if (args.temporary && ctx.agentSessionId === null)
         throw new ToolError({ code: 'temporary_task_requires_session', message: 'Temporary tasks require an authenticated creating session.' });
       const { temporary, ...setup } = args;
-      const task = await taskOperation(() =>
-        temporary && ctx.agentSessionId !== null
-          ? ctx.services.tasks.create(args.repoId, setup, ctx.agentSessionId)
-          : ctx.services.tasks.create(args.repoId, setup),
-      );
+      const caller = ctx.agentSessionId === null ? null : await ctx.services.sessions.findOne(ctx.agentSessionId);
+      if (setup.parentTaskId !== undefined) {
+        const parent = await ctx.services.tasks.record(setup.parentTaskId);
+        if (caller?.surface !== 'orchestrator' || parent.taskCreatedBySessionId !== caller.id || parent.repoId !== args.repoId || parent.archivedAt)
+          throw new ToolError({ code: 'orchestrator_parent_scope', message: 'Choose an open parent task owned by this orchestrator.' });
+        if (setup.mode === 'new' && !setup.baseRef) {
+          setup.baseRef = parent.taskBranch ? `refs/heads/${parent.taskBranch}` : parent.startingCommit ?? undefined;
+          if (!setup.baseRef) throw new ToolError({ code: 'parent_base_unavailable', message: 'Wait for the parent checkout or supply an explicit baseRef.' });
+        }
+      }
+      if (caller?.surface === 'orchestrator' && caller.repoId !== args.repoId)
+        throw new ToolError({ code: 'orchestrator_repo_scope', message: 'Create tasks in this orchestrator’s repository.' });
+      const task = await taskOperation(() => {
+        if (caller?.surface === 'orchestrator') return ctx.services.tasks.create(args.repoId, setup, caller.id, !!temporary);
+        if (temporary && ctx.agentSessionId !== null) return ctx.services.tasks.create(args.repoId, setup, ctx.agentSessionId);
+        return ctx.services.tasks.create(args.repoId, setup);
+      });
       return {
         data: taskHandle(task, ctx),
         touched: { taskId: task.id },

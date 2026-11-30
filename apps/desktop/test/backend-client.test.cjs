@@ -26,6 +26,19 @@ const chatState = {
   reasoning: null, plan: false, permissionMode: null, permissionModes: [], context: null,
   queue: [], queuePaused: false, permission: null, question: null, activity: [],
 };
+test('scoped chat accepts explicit repository delegation and keeps legacy task-local checks', () => {
+  const { parseChatState } = require('../dist/backend-client/session-chat-validation');
+  const root = { sessionId: 42, taskId: 3, orchestrator: true };
+  const entry = { session: { sessionId: 18, taskId: 7 }, status: 'running', detail: 'Verifying', startedAt: null, endedAt: null };
+  const work = { running: [], recent: [] };
+  const parsed = parseChatState({ ...chatState, work: { ...work, orchestratedSessions: [entry] } }, 42, 3);
+  assert.equal(parsed.work.sessions[0].session.taskId, 7);
+  assert.equal(parseChatState({ ...chatState, delegation: { orchestratorParent: root } }, 18, 7).delegation.parent.sessionId, 42);
+  assert.throws(() => parseChatState({ ...chatState, work: { ...work, sessions: [entry] } }, 42, 3));
+  assert.throws(() => parseChatState({ ...chatState, delegation: { parent: root } }, 18, 7));
+  assert.throws(() => parseChatState({ ...chatState, work: { ...work, orchestratedSessions: [entry], sessions: [] } }, 42, 3));
+});
+
 const chatCursor = sequence => 'a'.repeat(36) + `:${sequence}:0`;
 const chatPacket = (sequence, overrides = {}) => ({
   taskId: 1, sessionId: 2, cursor: chatCursor(sequence), reset: sequence === 1,

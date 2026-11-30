@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/sqlite-core';
 import type { DelegatedSessionWork, SessionAgentContext, SessionAgentReference, SessionAgentStatus, SessionChildSummary } from '@elevenex/shared';
 import { WORKSPACE_ARCHIVE_AGENT_LIMIT } from '@elevenex/shared';
@@ -61,13 +61,14 @@ export class DesktopSessionDelegates {
     const { selection } = sessionAgentReference(session);
     const returns = this.returned(session.id);
     const delegation = parent || returns.length ? {
-      ...(parent ? { parent, selection } : {}),
+      ...(parent?.orchestrator ? { orchestratorParent: parent, selection } : parent ? { parent, selection } : {}),
       ...(parent && !archived && this.runtimeSessions.delegationHandoffs.waiting(parent.sessionId, session.id)
-        ? { parentWaiting: true as const } : {}),
+        ? parent.orchestrator ? { orchestratorWaiting: true as const } : { parentWaiting: true as const } : {}),
       ...(returns.length ? { returns } : {}),
     } : undefined;
     if (!session.workspaceId || archived) return { delegation };
-    const filter = and(eq(sessions.delegatedBySessionId, session.id), eq(sessions.workspaceId, session.workspaceId), usable);
+    const filter = and(eq(sessions.delegatedBySessionId, session.id), eq(sessions.repoId, session.repoId),
+      session.surface === 'orchestrator' ? undefined : eq(sessions.workspaceId, session.workspaceId), usable);
     const query = () => this.db.select({ session: sessions, delivery: sessionLaunches.delivery })
       .from(sessions).leftJoin(sessionLaunches, eq(sessionLaunches.sessionId, sessions.id));
     const recent = query().where(filter).orderBy(desc(sessions.id)).limit(MAX_RECENT + MAX_LIVE).all();
@@ -121,7 +122,8 @@ export class DesktopSessionDelegates {
     const ids = [...new Set(rows.flatMap(row => row.delegatedBySessionId ?? []))];
     if (!taskId || !ids.length) return new Map();
     const parents = this.db.select().from(sessions)
-      .where(and(eq(sessions.workspaceId, taskId), eq(sessions.surface, 'session'), inArray(sessions.id, ids))).all();
+      .where(and(inArray(sessions.id, ids), or(eq(sessions.surface, 'orchestrator'),
+        and(eq(sessions.workspaceId, taskId), eq(sessions.surface, 'session'))))).all();
     const byId = new Map(parents.map(row => [row.id, sessionAgentReference(row)]));
     return new Map(rows.flatMap(row => {
       const parent = row.delegatedBySessionId ? byId.get(row.delegatedBySessionId) : undefined;

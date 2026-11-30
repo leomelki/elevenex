@@ -6,6 +6,8 @@ import { SESSION_DELEGATION_INSTRUCTIONS } from './session-delegation-instructio
 export const ELEVENEX_SERVER_INSTRUCTIONS = `
 Elevenex organizes coding work into projects, repositories, tasks, and conversations. Coding-session agents continue the current task with native coding tools; orchestration missions coordinate other agents through Elevenex.
 
+Repository orchestrators run in the current repository checkout and own independent feature tasks. In an orchestrator use create_task, await_task_ready, then open_task_session and prompt_session, or create_session with the explicit taskId. Owned workers report back across checkouts. get_orchestrator_work restores the bounded inventory and ask_orchestrator_user posts a decision with pinned context.
+
 ## Identity and scope
 - get_current_session identifies YOUR authenticated caller: sessionId, projectId, repoId, taskId, workspaceId, worktreeId, branch, and checkout path. It never follows UI focus or returns credentials. Call it only when an operation needs unknown Elevenex IDs or you need to resolve uncertainty about the current task/checkout assignment. Do not call it routinely at startup or on each turn.
 - taskId is the stable unit of work and is also its workspaceId. Worktree paths are temporary assignments: a finished task keeps its history even after its clean checkout is reused. A default/main workspace is not a task.

@@ -83,6 +83,11 @@ export class WorkspaceStore {
   readonly hierarchy = new WorkspaceSessionHierarchy();
   readonly taskAppsAvailable = signal(false);
   readonly taskArtefactsAvailable = signal(false);
+  readonly orchestratorsAvailable = signal(false);
+  readonly orchestratorsOpen = signal(false);
+  readonly orchestratorStreamAvailable = computed(() => !!this.scopeId() && this.scopeId() === this.chatStreamScope());
+  readonly orchestratorRevision = signal(0);
+  readonly orchestratorInboxRevision = signal(0);
   private readonly artefacts = inject(ArtefactStore, { optional: true });
   readonly appLink = signal<(WorkspaceSelection & { readonly runId: string }) | null>(null);
   private showingWorkspace = false;
@@ -283,10 +288,13 @@ export class WorkspaceStore {
             const result = await this.bridge.workspaceRevision(next);
             if (result.ok) this.applyCapabilities(next, result.value);
             return result;
-          }, () => this.valid(next) && !this.loading() && !this.busy() && !this.pendingTask() && !this.sessionCreation.items().some(item => item.status === 'creating'), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: async (after, requestId) => {
+          }, () => this.valid(next) && (this.orchestratorsOpen() || !this.loading() && !this.busy() && !this.pendingTask() && !this.sessionCreation.items().some(item => item.status === 'creating')), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: async (after, requestId) => {
             const wait = () => this.bridge.workspaceWait(next, { after, requestId });
             const result = await (this.taskAppsAvailable() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait());
-            if (result.ok && this.valid(next)) this.artefacts?.invalidate(next, result.value.artefactChanges);
+            if (result.ok && this.valid(next)) {
+              this.artefacts?.invalidate(next, result.value.artefactChanges);
+              this.orchestratorInboxRevision.set(result.value.orchestratorInboxRevision ?? 0);
+            }
             return result;
           }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) });
         }
@@ -461,7 +469,14 @@ export class WorkspaceStore {
     this.restoring.set(false); this.resumeContext = null; this.revision++;
   }
 
+  closeOrchestrators(): void {
+    this.orchestratorsOpen.set(false);
+    const scope = this.scopeId();
+    if (scope && this.valid(scope) && !this.busy() && !this.loading()) void this.refreshVisible().catch(() => this.observer?.restartWait());
+  }
+
   private refreshVisible(): Promise<void> {
+    if (this.orchestratorsOpen()) { this.orchestratorRevision.update(value => value + 1); return Promise.resolve(); }
     const reading = this.readVisibleNavigation();
     this.navigationRefresh = reading;
     return reading.finally(() => {
@@ -686,15 +701,16 @@ export class WorkspaceStore {
   }
 
   /** A chat link may point outside the loaded outline. Resolve its exact scoped row first. */
-  async openLinkedSession(source: WorkspaceSelection, target: SessionAgentReference): Promise<WorkspaceSelection | null> {
+  async openLinkedSession(source: WorkspaceSelection, target: SessionAgentReference, externalOrigin?: () => boolean): Promise<WorkspaceSelection | null> {
     const { scopeId } = source;
     const taskId = target.taskId ?? source.taskId, sessionId = target.sessionId;
-    if (!this.valid(scopeId) || this.offline() || this.chosen() !== source) return null;
-    if (taskId === source.taskId && sessionId === source.sessionId) return source;
+    const previous = this.chosen(), validOrigin = externalOrigin ?? (() => this.chosen() === source);
+    if (!this.valid(scopeId) || this.offline() || !validOrigin()) return null;
+    if (!externalOrigin && taskId === source.taskId && sessionId === source.sessionId) return source;
 
     const request = ++this.linkedSessionRequest;
     const project = this.activeProject(), closed = this.closed();
-    const current = () => this.valid(scopeId) && this.chosen() === source && project === this.activeProject() &&
+    const current = () => this.valid(scopeId) && validOrigin() && project === this.activeProject() &&
       closed === this.closed() && request === this.linkedSessionRequest;
     const task = this.taskRecords().find(row => row.id === taskId);
     if (!task) {
@@ -714,7 +730,7 @@ export class WorkspaceStore {
       const revision = ++this.listRevision;
       await this.hydrateTasks(scopeId, revision, window.page, window.cursor, window);
       if (!this.valid(scopeId) || request !== this.linkedSessionRequest || revision !== this.listRevision ||
-          (this.chosen() !== source && this.chosen() !== null)) return null;
+          (this.chosen() !== previous && this.chosen() !== null)) return null;
     } else if (!this.navigationSessions().get(taskId)?.some(row => row.id === sessionId) &&
         !this.archives.pages().get(taskId)?.sessions.some(row => row.id === sessionId)) {
       const exact = async (id: number, state?: 'normal' | 'archived') => this.read(scopeId, () =>
@@ -1450,6 +1466,8 @@ export class WorkspaceStore {
     this.projectImagesAvailable.set(capability?.projectImages === true);
     this.taskAppsAvailable.set(capability?.taskApps === true);
     this.taskArtefactsAvailable.set(capability?.taskArtefacts === true);
+    this.orchestratorsAvailable.set(capability?.orchestrators === true);
+    this.orchestratorInboxRevision.set(capability?.orchestratorInboxRevision ?? 0);
     this.artefacts?.invalidate(scope, capability?.artefactChanges);
     this.sessionPriorityAvailable.set(capability?.sessionPriority === true);
     this.sessionNestingAvailable.set(capability?.sessionNesting === true);
@@ -1460,6 +1478,7 @@ export class WorkspaceStore {
   }
   private current(scope: string, revision: number): boolean { return this.valid(scope) && this.revision === revision; }
   private reset(scope: string | null): void {
+    this.orchestratorsOpen.set(false); this.orchestratorsAvailable.set(false);
     this.chatStreamScope.set(null);
     this.taskAppsAvailable.set(false); this.appLink.set(null); this.appReveal.reset();
     this.taskArtefactsAvailable.set(false);

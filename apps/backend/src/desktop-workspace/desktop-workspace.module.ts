@@ -1,3 +1,5 @@
+import { OrchestratorsModule } from '../orchestrators/orchestrators.module.js';
+import { DesktopOrchestratorsController } from './desktop-orchestrators.controller.js';
 import { DesktopChatAttachments } from './desktop-chat-attachments.js';
 import { SettingsModule } from '../settings/settings.module.js';
 import { TurnChangesModule } from '../agent-runtime/turn-changes.module.js';
@@ -22,6 +24,7 @@ import { DesktopProjectDeletionService } from './desktop-project-deletion.servic
 @Module({
   imports: [
     SettingsModule,
+    OrchestratorsModule,
     GitModule,
     AgentRuntimeModule,
     TurnChangesModule,
@@ -33,7 +36,7 @@ import { DesktopProjectDeletionService } from './desktop-project-deletion.servic
     SessionsModule,
     BranchesModule,
   ],
-  controllers: [DesktopWorkspaceController, DesktopChatController],
+  controllers: [DesktopWorkspaceController, DesktopChatController, DesktopOrchestratorsController],
   providers: [
     DesktopChatAttachments,
     DesktopChatService,

@@ -34,6 +34,8 @@ import type { ChatAttachmentUpload, ChatAttachmentReceipt } from './chat-attachm
 export type * from './chat-attachments';
 import type { WorkspaceCommitPreview, WorkspaceCommitQuery } from './workspace-commit';
 import type { WorkspaceRevision, WorkspaceRevisionWait, WorkspaceMoveSession, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceClosePreview, WorkspaceGitSummary, WorkspaceGitAction, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceFolder, WorkspaceFolderQuery, WorkspacePage, WorkspacePageQuery, WorkspaceProject, WorkspaceProjectDetail, WorkspaceRenameTask, WorkspaceSession, WorkspaceSessionPage, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskRecovery, WorkspaceTaskQuery, WorkspaceUpdateProject } from './workspace';
+import type { OrchestratorAnswer, OrchestratorCreate, OrchestratorListQuery, OrchestratorPage, OrchestratorSummary, OrchestratorWork, OrchestratorWorkQuery } from './orchestrators';
+export * from './orchestrators';
 export type * from './workspace';
 export { isWorkspacePriorityStatus, WORKSPACE_ARCHIVE_AGENT_LIMIT, WORKSPACE_BRANCH_NAME_LIMIT, WORKSPACE_BRANCH_REF_LIMIT } from './workspace';
 export * from './workspace-project-image';
@@ -187,6 +189,10 @@ export interface InvokeContracts {
   'workspace:move-session': { args: [scopeId: string, input: WorkspaceMoveSession]; result: BackendResult<WorkspaceSession> };
   'workspace:restore-session': { args: [scopeId: string, input: WorkspaceRestoreSession]; result: BackendResult<WorkspaceSession> };
   'workspace:create-session': { args: [scopeId: string, input: WorkspaceCreateSession]; result: BackendResult<WorkspaceSession> };
+  'workspace:orchestrators': { args: [scopeId: string, input: OrchestratorListQuery]; result: BackendResult<OrchestratorPage<OrchestratorSummary>> };
+  'workspace:create-orchestrator': { args: [scopeId: string, input: OrchestratorCreate]; result: BackendResult<OrchestratorSummary> };
+  'workspace:orchestrator-work': { args: [scopeId: string, input: OrchestratorWorkQuery]; result: BackendResult<OrchestratorWork> };
+  'workspace:answer-orchestrator': { args: [scopeId: string, input: OrchestratorAnswer]; result: BackendResult<{ readonly accepted: true }> };
   'workspace:rename-task': { args: [scopeId: string, input: WorkspaceRenameTask]; result: BackendResult<WorkspaceTask> };
   'workspace:keep-task-open': { args: [scopeId: string, taskId: number]; result: BackendResult<WorkspaceTask> };
   'workspace:finish-task': { args: [scopeId: string, input: WorkspaceFinishTask]; result: BackendResult<WorkspaceTask> };
@@ -392,6 +398,10 @@ export interface ElevenexBridge {
   workspaceMoveSession(scopeId: string, input: WorkspaceMoveSession): Promise<BackendResult<WorkspaceSession>>;
   workspaceRestoreSession(scopeId: string, input: WorkspaceRestoreSession): Promise<BackendResult<WorkspaceSession>>;
   workspaceCreateSession(scopeId: string, input: WorkspaceCreateSession): Promise<BackendResult<WorkspaceSession>>;
+  workspaceOrchestrators(scopeId: string, input: OrchestratorListQuery): Promise<BackendResult<OrchestratorPage<OrchestratorSummary>>>;
+  workspaceCreateOrchestrator(scopeId: string, input: OrchestratorCreate): Promise<BackendResult<OrchestratorSummary>>;
+  workspaceOrchestratorWork(scopeId: string, input: OrchestratorWorkQuery): Promise<BackendResult<OrchestratorWork>>;
+  workspaceAnswerOrchestrator(scopeId: string, input: OrchestratorAnswer): Promise<BackendResult<{ readonly accepted: true }>>;
   workspaceRenameTask(scopeId: string, input: WorkspaceRenameTask): Promise<BackendResult<WorkspaceTask>>;
   workspaceKeepTaskOpen(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceTask>>;
   workspaceFinishTask(scopeId: string, input: WorkspaceFinishTask): Promise<BackendResult<WorkspaceTask>>;

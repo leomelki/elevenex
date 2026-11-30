@@ -132,12 +132,13 @@ export function waitForSessionEvent(
               ctx.agentSessionId,
             );
       const assignmentPending =
-        assignment?.promptId && assignment.state === 'waiting';
+        assignment?.state === 'waiting' && (assignment.promptId || assignment.completionAfter ||
+          sessions.delegationHandoffs.outbox.hasOutstandingChildren(target.id));
       const event = terminal
         ? 'failed'
         : assignment?.outcome === 'failed'
           ? 'failed'
-          : (attention ??
+          : ((assignment?.state === 'waiting' && assignment.actionKey ? 'requires_action' : attention) ??
             (!launchPending &&
             !assignmentPending &&
             isSessionSettled(target.state)
@@ -153,7 +154,7 @@ export function waitForSessionEvent(
           event,
           target,
           state: target.state,
-          actionKey: target.actionKey,
+          actionKey: target.actionKey ?? assignment?.actionKey,
           assignmentId: assignment?.assignmentId,
         });
     };

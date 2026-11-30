@@ -270,6 +270,8 @@ export interface WorkspaceMoveSession {
 
 /** Optional capability retains compatibility with engines using revision polling. */
 export interface WorkspaceRevision {
+  readonly orchestrators?: true;
+  readonly orchestratorInboxRevision?: number;
   readonly revision: number;
   readonly version: 1;
   readonly revisionWait?: true;

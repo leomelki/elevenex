@@ -1,0 +1,24 @@
+<nav aria-label="Orchestrators">
+  <button class="back" exButton size="sm" variant="ghost" (click)="store.workspace.closeOrchestrators()"><ex-icon name="back" [size]="14" />Tasks</button>
+  <header><h1>Orchestrators</h1><ex-icon-button icon="plus" label="New orchestrator" [disabled]="store.busy() || store.workspace.offline()" (pressed)="store.start()" /></header>
+  <div class="filters" role="group" aria-label="Filter orchestrators">
+    <button exButton size="sm" [attr.aria-pressed]="!store.needsYou()" (click)="store.filter(false)">All</button>
+    <button exButton size="sm" [attr.aria-pressed]="store.needsYou()" (click)="store.filter(true)">Needs you</button>
+  </div>
+  <div class="rows" [attr.aria-busy]="store.list.loading()">
+    @for (row of store.list.value()?.items; track row.sessionId) {
+      <button class="row" type="button" [attr.aria-current]="store.selected()?.sessionId === row.sessionId ? 'page' : null" (click)="store.select(row)">
+        <ex-status-glyph [status]="status(row.status)" [size]="14" />
+        <span><strong>{{ row.name }}</strong><small>{{ row.repoName }} · {{ row.pendingQuestions ? row.pendingQuestions + (row.pendingQuestions === 1 ? ' decision' : ' decisions') : labels[status(row.status)] }}</small></span>
+      </button>
+    } @empty {
+      @if (store.list.value() && !store.list.error()) { <p>{{ store.needsYou() ? 'No orchestrators need a decision.' : 'No orchestrators on this page.' }}</p> }
+      @if (!store.list.value() && store.list.loading()) { <p role="status">Loading orchestrators…</p> }
+    }
+  </div>
+  @if (store.list.error()) { <p role="alert">{{ store.list.error() }} <button exButton size="sm" (click)="store.list.refresh()">Retry</button></p> }
+  @if (store.after() || store.list.value()?.next) {
+    <footer>@if (store.after()) { <button exButton size="sm" (click)="store.after.set(undefined)">Newest</button> }
+      @if (store.list.value()?.next; as next) { <button exButton size="sm" (click)="store.after.set(next)">Next page</button> }</footer>
+  }
+</nav>

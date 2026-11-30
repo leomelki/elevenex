@@ -12,7 +12,7 @@ import {
   type TaskArtefactPart,
 } from '@elevenex/shared';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
-import { taskArtefacts, workspaces } from '../database/schema/index.js';
+import { taskArtefacts, sessions, workspaces } from '../database/schema/index.js';
 import { codeWrite, publicFileError } from '../code-workspace/code-files.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import { artefactContent, type ArtefactSource } from './task-artefact-content.js';
@@ -61,6 +61,14 @@ export class TaskArtefactsService {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly navigation: NavigationEventsService,
   ) {}
+
+  /** Desktop catalogue access also covers a repository workspace with an orchestrator. */
+  assertReadable(workspaceId: number): void {
+    const row = this.db.select({ isDefault: workspaces.isDefault }).from(workspaces).where(eq(workspaces.id, workspaceId)).get();
+    if (!row || (row.isDefault && !this.db.select({ id: sessions.id }).from(sessions)
+      .where(and(eq(sessions.workspaceId, workspaceId), eq(sessions.surface, 'orchestrator'))).limit(1).get()))
+      throw new NotFoundException('Artefact workspace not found.');
+  }
 
   list(taskId: number, after?: number): TaskArtefactPage {
     const items = this.db.select(metadata).from(taskArtefacts).where(and(

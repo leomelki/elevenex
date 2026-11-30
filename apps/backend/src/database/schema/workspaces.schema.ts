@@ -67,6 +67,7 @@ export const workspaces = sqliteTable(
       .on(table.repoId)
       .where(sql`${table.isDefault} = 1`),
     index('workspaces_repo_lifecycle_idx').on(table.repoId, table.archivedAt),
+    index('workspaces_creator_idx').on(table.taskCreatedBySessionId, table.id),
     index('workspaces_assignment_idx').on(
       table.poolWorktreeId,
       table.linkStatus,

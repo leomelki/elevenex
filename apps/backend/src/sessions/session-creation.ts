@@ -1,6 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import type { DrizzleDB } from '../database/database.provider.js';
 import {
   sessionLaunches,
@@ -57,7 +57,7 @@ export function insertTaskSession(
       if (
         !task ||
         task.repoId !== values.repoId ||
-        task.isDefault ||
+        task.isDefault !== (values.surface === 'orchestrator') ||
         task.archivedAt ||
         task.linkStatus !== 'linked' ||
         task.taskState !== 'ready' ||
@@ -74,25 +74,31 @@ export function insertTaskSession(
               .select({
                 id: sessions.id,
                 status: sessions.status,
+                surface: sessions.surface,
                 parentSessionId: sessions.parentSessionId,
               })
               .from(sessions)
               .where(
                 and(
                   eq(sessions.id, callerSessionId),
-                  eq(sessions.workspaceId, values.workspaceId),
                   eq(sessions.repoId, values.repoId),
-                  eq(sessions.surface, 'session'),
+                  or(and(eq(sessions.workspaceId, values.workspaceId), eq(sessions.surface, 'session')),
+                    task.taskCreatedBySessionId === callerSessionId ? eq(sessions.surface, 'orchestrator') : undefined),
                   eq(sessions.isTemporary, false),
                 ),
               )
               .get();
+      if (callerSessionId !== undefined && !caller)
+        throw new ConflictException('The delegating session does not own this assignment.');
       if (caller?.status === 'archived')
         throw new ConflictException('The delegating session was archived.');
       if (launch?.notifyOnCompletion && (!caller || !launch.hasPrompt))
         throw new ConflictException('Completion notices require a launched delegate in the caller’s task.');
 
-      if (caller) {
+      if (caller?.surface === 'orchestrator') {
+        // Provenance crosses checkouts. Sidebar grouping stays inside the worker’s task.
+        values = { ...values, delegatedBySessionId: caller.id };
+      } else if (caller) {
         // The desktop shows two levels. Siblings can delegate while retaining
         // their own identity as sender and sharing the same visual group.
         const parentSessionId = caller.parentSessionId ?? caller.id;

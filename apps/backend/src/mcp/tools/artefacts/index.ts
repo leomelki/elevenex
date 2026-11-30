@@ -39,6 +39,7 @@ async function caller(ctx: ToolContext, taskId?: number) {
       (taskId !== undefined && taskId !== session.workspaceId)) {
     throw new ToolError({ code: 'artefact_scope', message: 'Choose an artefact in your current coding task.' });
   }
+  if (session.surface === 'orchestrator') return { taskId: session.workspaceId, sessionId: session.id };
   const task = await ctx.services.tasks.record(session.workspaceId);
   return { taskId: task.id, sessionId: session.id };
 }

@@ -79,12 +79,16 @@ export const getPendingActionTool = defineTool({
             toolName: input.serverName,
             title: input.title ?? input.displayName ?? input.serverName,
             description: input.description ?? input.message ?? null,
+            ...(input.questions?.length ? { questions: input.questions.slice(0, 20).map(q => ({
+              id: (q.id ?? q.question).slice(0, 1000), question: q.question.slice(0, 1000),
+              options: q.options.slice(0, 16).map(option => option.label.slice(0, 160)), multiSelect: !!q.multiSelect,
+            })) } : {}),
           },
           state: sessionState,
         },
         deepLink: ctx.deepLink.session(args.sessionId),
         nextStep:
-          'A user-input request is pending; surface it to the human (resolve_action handles permission prompts).',
+          input.questions?.length ? 'For an assigned worker, use answer_worker_question with the pending ID and answers keyed by question ID. Route user decisions through the orchestrator.' : 'Open the worker to respond to this provider request.',
       };
     }
 

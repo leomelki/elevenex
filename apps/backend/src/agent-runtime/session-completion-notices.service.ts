@@ -38,6 +38,7 @@ export class SessionCompletionNoticesService
   private readonly changedSessions = new Set<number>();
   private readonly recipients = new Set<number>();
   private readonly delivering = new Set<number>();
+  private readonly retryTimers = new Map<number, NodeJS.Timeout>();
   private readonly reconciling = new Map<number, Promise<void>>();
   private readonly listeners = new Map<
     AgentRuntimeProvider,
@@ -136,6 +137,17 @@ export class SessionCompletionNoticesService
     this.timer.unref();
   }
 
+  /** Retry only outstanding reads that failed before dispatch. The durable claim still fences every send. */
+  private retryRead(sessionId: number): void {
+    if (this.shutdown.signal.aborted || this.retryTimers.has(sessionId)) return;
+    const timer = setTimeout(() => {
+      this.retryTimers.delete(sessionId);
+      this.sessionChanged({ sessionId });
+    }, 15_000);
+    timer.unref();
+    this.retryTimers.set(sessionId, timer);
+  }
+
   private async recover(): Promise<void> {
     this.sessions.delegationHandoffs.prompts.recover();
     this.outbox.recoverInterruptedDispatches();
@@ -215,8 +227,9 @@ export class SessionCompletionNoticesService
     const state = await this.readRuntime(runtime, sessionId).catch(
       () => undefined,
     );
+    if (!state) this.retryRead(sessionId);
     let history: AgentTranscriptItem[] | undefined;
-    const settled = isSessionSettled(state);
+    const settled = isSessionSettled(state) && !this.outbox.hasOutstandingChildren(sessionId);
     if (settled && first.lastCompletionAt)
       history = await untilSessionDeadline(
         runtime.getHistory(sessionId, { changeDetails: 'summary' }),
@@ -243,7 +256,7 @@ export class SessionCompletionNoticesService
           child.delivery === 'unconfirmed' ||
           !child.promptId
         ) {
-          const action = state ? pendingActionKey(state) : null;
+          const action = state ? pendingActionKey(state, !!child.orchestrated) : child.actionKey;
           if (action !== child.actionKey)
             this.outbox.setAction(sessionId, action);
           if (action) this.recipients.add(child.recipientId);
@@ -252,7 +265,7 @@ export class SessionCompletionNoticesService
             child.lastCompletionAt !== child.completionAfter;
           // Providers version successful replies, not failed turns.
           if (state?.runPhase === 'error') outcome = 'failed';
-          else if (completed && settled) {
+          else if (completed && settled && !(child.orchestrated && action)) {
             reply =
               history &&
               sessionAssignmentReply(history, child.messageId, dispositions);
@@ -271,7 +284,7 @@ export class SessionCompletionNoticesService
           }
         }
         if (outcome) {
-          const recipient = this.outbox.settle(child.id, outcome, reply);
+          const recipient = this.outbox.settle(child.id, outcome, reply, child.lastCompletionAt);
           if (recipient !== undefined) this.recipients.add(recipient);
           this.sessions.emit('session-handoff-changed', { sessionId });
         }
@@ -351,6 +364,7 @@ export class SessionCompletionNoticesService
         return;
       const runtime = this.registry.getProvider(recipient.activeAgentProvider);
       const state = await this.readRuntime(runtime, recipientId);
+      if (!state) this.retryRead(recipientId);
       if (!this.deliveryMode(runtime, state)) return;
       await this.sessions.assertSessionWorkspaceLinked(recipientId);
       if (this.shutdown.signal.aborted) return;
@@ -379,7 +393,7 @@ export class SessionCompletionNoticesService
             row.sessionId,
           );
           if (!state) return [];
-          const actionKey = pendingActionKey(state);
+          const actionKey = pendingActionKey(state, !!child.orchestrated);
           if (actionKey !== row.actionKey) {
             this.outbox.setAction(row.sessionId, actionKey);
             if (actionKey) this.sessionChanged(row);
@@ -391,6 +405,7 @@ export class SessionCompletionNoticesService
       );
       if (this.shutdown.signal.aborted) return;
       const current = await this.readRuntime(runtime, recipientId);
+      if (!current) this.retryRead(recipientId);
       const mode = this.deliveryMode(runtime, current);
       if (
         !mode ||
@@ -458,6 +473,7 @@ export class SessionCompletionNoticesService
               claimed,
               delivery === 'accepted' ? 'accepted' : 'unconfirmed',
             );
+            if (recipient.surface === 'orchestrator') this.sessions.invalidateOrchestratorInbox();
             if (delivery === 'accepted') {
               for (const id of claimed) {
                 const item = replies.get(id);
@@ -469,6 +485,10 @@ export class SessionCompletionNoticesService
           },
         },
       );
+      if (!disposition && claimed.length) {
+        this.outbox.record(claimed, 'unconfirmed');
+        if (recipient.surface === 'orchestrator') this.sessions.invalidateOrchestratorInbox();
+      }
       // A steered batch may not produce an idle event for a long-running turn.
       if (
         disposition &&
@@ -479,6 +499,9 @@ export class SessionCompletionNoticesService
         this.recipients.add(recipientId);
         this.schedule();
       }
+    } catch (error) {
+      if (this.outbox.ready(recipientId).length || this.outbox.readyActions(recipientId).length) this.retryRead(recipientId);
+      throw error;
     } finally {
       this.delivering.delete(recipientId);
     }
@@ -513,6 +536,8 @@ export class SessionCompletionNoticesService
 
   onModuleDestroy(): void {
     this.shutdown.abort();
+    for (const timer of this.retryTimers.values()) clearTimeout(timer);
+    this.retryTimers.clear();
     if (this.timer) clearTimeout(this.timer);
     for (const event of this.sessionEvents)
       this.sessions.off(event, this.sessionChanged);
