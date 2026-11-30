@@ -11,15 +11,15 @@ export default async function* (capture) {
   };
   const normal = '[data-task-id="11"] .tree ex-working-sessions [data-session-id="102"]';
   const archived = '[data-task-id="11"] ex-archived-sessions [data-session-id="102"]';
-  const toggle = '[data-task-id="11"] ex-archived-sessions > .toggle';
-  const inspect = ['[data-task-id="11"]', 'ex-archived-sessions', 'ex-archived-sessions .select', 'ex-toast'];
+  const toggle = '[data-task-id="11"] header button[aria-label="Archived sessions"]';
+  const inspect = ['[data-task-id="11"]', toggle, 'ex-archived-sessions', 'ex-archived-sessions .select', 'ex-toast'];
   await owner(component => component.store.selectProject('1')); await finish();
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme); await capture.viewport(1440,900); await capture.reducedMotion(false);
     assert.equal(await capture.evaluate(() => !!document.querySelector('[data-task-id="11"] ex-archived-sessions')), false);
     yield {name:`${theme}-no-archives`, inspect};
     await capture.click(`${normal} .select`); await capture.hover(`${normal} .select`);
-    await capture.click(`${normal} .archive`); await finish();
+    await capture.click(`${normal} .archive`);
     await capture.waitFor(() => document.querySelector('ex-toast'));
     await capture.click('ex-toast button[aria-label="Dismiss notification"]'); await finish();
     if (!(await capture.evaluate(selector => document.querySelector(selector).getAttribute('aria-expanded') === 'true', toggle))) await capture.click(toggle);
@@ -44,7 +44,24 @@ export default async function* (capture) {
   }
   await capture.component('ex-connected-workspace-demo', component => component.fixture.archivedHistory());
   await owner(component => component.store.refresh()); await finish();
-  await capture.click(toggle); await finish();
+  const taskToggle = '[data-task-id="11"] header .toggle';
+  await capture.click(taskToggle); await finish();
+  await capture.evaluate(selector => document.querySelector(selector).focus(), taskToggle);
+  await capture.press('Tab');
+  assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), toggle), true);
+  assert.equal(await capture.evaluate(selector => document.querySelector(selector).getAttribute('aria-expanded'), toggle), 'false');
+  assert.equal(await capture.evaluate(() => document.querySelector('[data-task-id="11"] ex-archived-sessions').getBoundingClientRect().height), 0);
+  yield {name:'dark-narrow-folded-task-with-archives', inspect};
+  await capture.press('Enter'); await finish();
+  assert.equal(await capture.evaluate(selector => document.querySelector(selector).getAttribute('aria-expanded'), taskToggle), 'true');
+  assert.equal(await capture.evaluate(selector => document.querySelector(selector).getAttribute('aria-expanded'), toggle), 'true');
+  await capture.press('Enter'); await finish();
+  assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), toggle), true);
+  assert.equal(await capture.evaluate(selector => document.querySelector(selector).getAttribute('aria-expanded'), taskToggle), 'true');
+  assert.equal(await capture.evaluate(selector => document.querySelector(selector).getAttribute('aria-expanded'), toggle), 'false');
+  assert.equal(await capture.evaluate(() => document.querySelector('[data-task-id="11"] ex-archived-sessions').getBoundingClientRect().height), 0);
+  yield {name:'dark-narrow-archive-closed', inspect};
+  await capture.press('Enter'); await finish();
   assert.equal(await owner(component => component.store.tasks().find(task => task.id === '11').archive.sessions.length), 20);
   const pageButton = async text => capture.evaluate(text => [...document.querySelectorAll('[data-task-id="11"] ex-archived-sessions button')].find(button => button.textContent.includes(text))?.textContent, text);
   assert.ok(await pageButton('Earlier archived sessions'));

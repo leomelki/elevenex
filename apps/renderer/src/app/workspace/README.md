@@ -387,14 +387,15 @@ remaining hidden identities; only Show fewer resets the task's disclosure.
 The map retains at most 200 task entries and is released on scope reset, so
 unrelated backends cannot inherit disclosures for coincidentally equal IDs.
 
-Backends advertising `sessionArchiveHistory` also expose a collapsible Archived
-section for each ready active task. `WorkspaceSessionArchives` owns independent
-newest-first 20-session keyset windows, retained only for the current bounded
-task page. A bounded one-session probe establishes whether each task has any archives;
-empty tasks omit the section. First opening loads the full bounded history page,
-and refresh reconciles requested windows without enumerating all archives.
-Restoring the last archived conversation removes the section. Empty older pages
-reconcile against the newest window before deciding whether any history remains. Main validates the optional lifecycle
+Backends advertising `sessionArchiveHistory` expose archived history from the
+Archived sessions icon in each ready active task's sidebar header.
+`WorkspaceSessionArchives` owns independent newest-first 20-session keyset windows,
+retained only for the current bounded task page. A one-session probe establishes
+whether each task has any archives. Tasks without archived sessions omit the icon.
+First opening loads the full bounded history page, and refresh reconciles requested
+windows without enumerating all archives. Restoring the last archived conversation
+removes the icon. Empty older pages reconcile against the newest window before
+deciding whether any history remains. Main validates the optional lifecycle
 filter and rejects replies from the wrong task or lifecycle. Older runtimes keep
 their existing behavior and do not receive archive-history reads.
 

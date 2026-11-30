@@ -71,6 +71,9 @@ controls expose model inputs where two-way binding is useful. Most actions
 remain controlled: apply the emitted value explicitly so loading, rejection and
 optimistic updates have a clear owner.
 
+`IconButton` uses `active` for pressed actions. A disclosure uses `expanded`
+and `controls` to announce its state and identify the controlled element.
+
 Substantial templates and styles are beside their owning component. Tiny marks
 and native-control wrappers use inline templates. Shared primitives are small
 standalone imports, not feature services. Browser and Terminal expose trusted projection slots; their controls emit typed
