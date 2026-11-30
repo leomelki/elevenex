@@ -154,6 +154,10 @@ the supplied project and set its active ID. Existing tiles glide down; later
 additions spring in after a short delay with one ring in the project hue. Initial
 history stays still, and the first project retains its separate jumpHome owner.
 The rail owns and cleans up insertion animations and handles reduced motion.
+Each rail tile shows a compact tooltip to its side after a short hover or
+immediately on keyboard focus. Moving between nearby tiles after a tooltip has
+opened reveals their labels immediately. Project tiles show the full project
+name and expose activity through their accessible name.
 Workbench forwards the same element through `projectAdded`. `/projects` demonstrates
 first-project flight, later creation, controlled selection and cancellation.
 

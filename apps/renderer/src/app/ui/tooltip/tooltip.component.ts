@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, input } from "@angular/core";
 @Component({
   selector: "ex-tooltip",
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { role: "tooltip", "[id]": "tooltipId()" },
+  host: { role: "tooltip", "[id]": "tooltipId()", "[class.sideways]": "sideways()" },
   template: `{{ label() }}
     @if (kbd()) {
       <span>{{ kbd() }}</span>
@@ -26,6 +26,10 @@ import { ChangeDetectionStrategy, Component, input } from "@angular/core";
       pointer-events: none;
       animation: appear var(--dur-fast) var(--ease-out);
     }
+    :host(.sideways) {
+      max-width: min(32ch, 100%, calc(100vw - var(--space-8)));
+      animation-name: fade;
+    }
     span {
       font-family: var(--font-mono);
       opacity: 0.8;
@@ -36,8 +40,11 @@ import { ChangeDetectionStrategy, Component, input } from "@angular/core";
         transform: translateY(2px);
       }
     }
+    @keyframes fade {
+      from { opacity: 0; }
+    }
     @media (prefers-reduced-motion: reduce) {
-      :host {
+      :host, :host(.sideways) {
         animation: none;
       }
     }
@@ -47,4 +54,5 @@ export class TooltipComponent {
   readonly label = input.required<string>();
   readonly kbd = input("");
   readonly tooltipId = input("");
+  readonly sideways = input(false);
 }
