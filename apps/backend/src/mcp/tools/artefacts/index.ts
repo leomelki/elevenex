@@ -17,6 +17,9 @@ import {
   type TaskArtefact,
 } from '@elevenex/shared';
 import { defineTool, ToolError, type ToolContext } from '../../tool-registry/tool.types.js';
+import { htmlPartSource } from '../../../task-artefacts/artefact-html-inspection.js';
+import { documentStyle } from '../../../task-artefacts/document-v1.js';
+import { artefactIntents, artefactRecipes } from './recipes.js';
 
 const positive = z.number().int().positive().safe();
 const scope = { taskId: positive.optional().describe('Defaults to the authenticated coding session’s task.') };
@@ -54,16 +57,55 @@ export const writeArtefactFileTool = defineTool({
   inputShape: {
     ...scope,
     path: z.string().refine(isTaskArtefactFilePath).describe('File path relative to the managed directory. Parent directories are created automatically.'),
-    content: z.string().max(Math.ceil(TASK_ARTEFACT_BUNDLE_BYTES / 3) * 4).describe('Up to 3 MiB of UTF-8 text or bytes encoded as base64.'),
+    content: z.string().max(Math.ceil(TASK_ARTEFACT_BUNDLE_BYTES / 3) * 4).optional().describe('Up to 3 MiB of UTF-8 text or bytes encoded as base64. Supply either content or asset.'),
+    asset: z.literal('document-v1.css').optional().describe('Stage the optional Elevenex document stylesheet in a managed bundle. Choose a .css path, then link it from any HTML page.'),
     encoding: z.enum(['utf8', 'base64']).optional().describe('Defaults to UTF-8.'),
     expectedFileRevision: z.string().regex(/^[a-f0-9]{64}$/).optional()
       .describe('Pass the fileRevision from the previous write to replace different bytes. Omit to create a file.'),
   },
   handler: async (args, ctx) => {
     const { taskId, sessionId } = await caller(ctx, args.taskId);
-    return { data: await ctx.services.artefacts.writeFile(taskId, sessionId, args, ctx.signal) };
+    if (args.asset && (args.content !== undefined || args.encoding === 'base64' || !args.path.toLowerCase().endsWith('.css'))) {
+      throw new ToolError({ code: 'artefact_asset', message: 'For the stylesheet asset supply a .css path and omit content and base64 encoding.' });
+    }
+    const content = args.asset ? documentStyle : args.content;
+    if (content === undefined) throw new ToolError({ code: 'artefact_content', message: 'Supply content or choose an asset.' });
+    return { data: await ctx.services.artefacts.writeFile(taskId, sessionId, { ...args, content }, ctx.signal) };
   },
 });
+
+const publicationShape = {
+  ...scope,
+  id: artefactId,
+  title: userLabel(120).describe('Human-facing title, independent of file name or format.'),
+  folder: z.array(userLabel(60)).max(5).default([])
+    .describe('Virtual folders from outermost to innermost, e.g. ["Release", "Benchmarks"].'),
+  entry: z.boolean().default(false).describe('Prefer this artefact when opening its folder.'),
+  format: z.enum(TASK_ARTEFACT_FORMATS),
+  body: z.string().max(524_288).optional().describe('Optional HTML body fragment for a responsive Elevenex-styled document. Use instead of content, path or chart. Custom CSS and scripts work. For a fully custom page use content or path.'),
+  source: z.enum(['managed', 'checkout']).optional()
+    .describe('Use "managed" for files in the supplied artefact directory, including native file-tool writes. Defaults to "checkout" for repository files.'),
+  path: z.string().min(1).max(1024).optional()
+    .describe('File to open first, relative to bundleRoot if supplied or to the selected source directory.'),
+  bundleRoot: z.string().refine(isTaskArtefactFilePath).optional().describe('Optional directory for all bundle files, relative to the selected source directory.'),
+  files: z.array(z.string().refine(isTaskArtefactFilePath)).max(TASK_ARTEFACT_BUNDLE_FILES - 1).optional()
+    .describe('Other bundle-relative paths copied with the HTML entry. Include every locally referenced resource. Links use relative URLs. Limit 3 MiB total.'),
+  versionLabel: userLabel(80).optional().describe('Short label for this version, for example Revised forecast.'),
+  content: z.string().max(2_800_000).optional()
+    .describe('Inline UTF-8 HTML, Markdown or text, or base64 PNG/JPEG/WebP/GIF for image. Use either content, path or chart.'),
+  chart: z.object({
+    type: z.enum(['bar', 'line']),
+    labels: z.array(userLabel(80)).min(1).max(60),
+    series: z.array(z.object({ label: userLabel(80), values: z.array(z.number().finite()).min(1).max(60) }).strict()).min(1).max(6),
+    unit: userLabel(24).optional(),
+  }).strict().optional().describe('Ready-to-render visualization. Each series has one value per label.'),
+  parts: z.array(z.object({
+    id: z.string().refine(isTaskArtefactPart),
+    label: userLabel(80),
+  }).strict()).max(TASK_ARTEFACT_PART_LIMIT).default([])
+    .describe('Named HTML sections. Set each matching HTML element’s id to the part ID.'),
+  expectedRevision: positive.optional().describe('Required when changing an existing ID. Use the current revision from list_artefacts or read_artefact.'),
+};
 
 export const publishArtefactTool = defineTool({
   ...currentTask,
@@ -72,38 +114,8 @@ export const publishArtefactTool = defineTool({
   mutates: true,
   annotations: { idempotentHint: true },
   description:
-    'Share a document, image, bundle or chart in the current task’s Artefacts tab. Publish small documents inline. For a file saved with write_artefact_file, set source to "managed". Use source "checkout" to share an existing or intentionally versioned repo file. For HTML bundles, set path to the entry and list the other resources in files. Call artefact_format_guide for preview details. Reuse the ID and current expectedRevision for a new version. Include the returned chatLink in your reply.',
-  inputShape: {
-    ...scope,
-    id: artefactId,
-    title: userLabel(120).describe('Human-facing title, independent of file name or format.'),
-    folder: z.array(userLabel(60)).max(5).default([])
-      .describe('Virtual folders from outermost to innermost, e.g. ["Release", "Benchmarks"].'),
-    entry: z.boolean().default(false).describe('Prefer this artefact when opening its folder.'),
-    format: z.enum(TASK_ARTEFACT_FORMATS),
-    source: z.enum(['managed', 'checkout']).optional()
-      .describe('Use "managed" for files in the supplied artefact directory, including native file-tool writes. Defaults to "checkout" for repository files.'),
-    path: z.string().min(1).max(1024).optional()
-      .describe('File to open first, relative to bundleRoot if supplied or to the selected source directory.'),
-    bundleRoot: z.string().refine(isTaskArtefactFilePath).optional().describe('Optional directory for all bundle files, relative to the selected source directory.'),
-    files: z.array(z.string().refine(isTaskArtefactFilePath)).max(TASK_ARTEFACT_BUNDLE_FILES - 1).optional()
-      .describe('Other bundle-relative paths copied with the HTML entry. Include every locally referenced resource. Links use relative URLs. Limit 3 MiB total.'),
-    versionLabel: userLabel(80).optional().describe('Short label for this version, for example Revised forecast.'),
-    content: z.string().max(2_800_000).optional()
-      .describe('Inline UTF-8 HTML, Markdown or text, or base64 PNG/JPEG/WebP/GIF for image. Use either content, path or chart.'),
-    chart: z.object({
-      type: z.enum(['bar', 'line']),
-      labels: z.array(userLabel(80)).min(1).max(60),
-      series: z.array(z.object({ label: userLabel(80), values: z.array(z.number().finite()).min(1).max(60) }).strict()).min(1).max(6),
-      unit: userLabel(24).optional(),
-    }).strict().optional().describe('Ready-to-render visualization. Each series has one value per label.'),
-    parts: z.array(z.object({
-      id: z.string().refine(isTaskArtefactPart),
-      label: userLabel(80),
-    }).strict()).max(TASK_ARTEFACT_PART_LIMIT).default([])
-      .describe('Named HTML sections. Set each matching HTML element’s id to the part ID.'),
-    expectedRevision: positive.optional().describe('Required when changing an existing ID. Use the current revision from list_artefacts or read_artefact.'),
-  },
+    'Share a snapshot in the task’s Artefacts tab. For HTML, body adds optional Elevenex styling; content or path preserves your design. Reuse the ID and expectedRevision for updates. Return chatLink to the user.',
+  inputShape: publicationShape,
   handler: async (args, ctx) => {
     const { taskId, sessionId } = await caller(ctx, args.taskId);
     const artefact = await ctx.services.artefacts.publish(taskId, sessionId, args, ctx.signal);
@@ -120,10 +132,12 @@ export const artefactFormatGuideTool = defineTool({
   annotations: { readOnlyHint: true },
   name: 'artefact_format_guide',
   title: 'Artefact format guide',
-  description: 'Read format and HTML preview capabilities for published task artefacts.',
-  inputShape: {},
-  handler: async () => ({
-    data: {
+  description: 'Discover formats and optional design help. Supply an intent for one editable, ready-to-publish example.',
+  inputShape: { intent: z.enum(artefactIntents).optional().describe('Choose one example for the reader’s task.') },
+  handler: async ({ intent }) => ({
+    data: intent ? { recipe: artefactRecipes[intent] } : {
+      intents: artefactIntents,
+      authoring: 'The normal side panel is 440px wide and can expand. Use HTML body for offline document styles, or content/path for your own design. To reuse the styles in a bundle, call write_artefact_file with asset "document-v1.css" and a .css path. check_artefact offers a static draft check.',
       html: 'HTML, CSS, inline SVG and JavaScript, including modules and same-origin fetch. A bundle can include HTML, CSS, JavaScript, JSON, images, fonts, audio and video.',
       frames: 'Embedded HTML can use srcdoc or bundled HTML pages addressed by relative URL.',
       previewPolicy: 'The preview serves listed bundle files and public HTTPS resources. Private network access, workers, popups and native permissions are disabled.',
@@ -135,6 +149,18 @@ export const artefactFormatGuideTool = defineTool({
       },
     },
   }),
+});
+
+export const checkArtefactTool = defineTool({
+  ...read,
+  name: 'check_artefact',
+  title: 'Check artefact draft',
+  description: 'Check publish inputs and report saved bytes, missing local HTML references and missing entry-page parts. Takes the same arguments as publish_artefact. Does not publish, render, run scripts or check revision conflicts.',
+  inputShape: publicationShape,
+  handler: async (args, ctx) => {
+    const { taskId, sessionId } = await caller(ctx, args.taskId);
+    return { data: await ctx.services.artefacts.check(taskId, sessionId, args, ctx.signal) };
+  },
 });
 
 export const listArtefactsTool = defineTool({
@@ -187,7 +213,12 @@ export const readArtefactTool = defineTool({
     }
     let part = artefact.parts.find(part => part.id === partId);
     let point: { readonly series: string; readonly label: string; readonly value: number; readonly unit?: string } | undefined;
-    if (partId && artefact.format === 'markdown') {
+    let htmlPartFound: boolean | undefined;
+    if (partId && artefact.format === 'html') {
+      const section = htmlPartSource(source, partId);
+      htmlPartFound = section !== undefined;
+      if (section !== undefined) source = section;
+    } else if (partId && artefact.format === 'markdown') {
       const section = markdownArtefactSections(content).find(section => section.part?.id === partId);
       if (section) source = section.text;
     } else if (partId && artefact.format === 'chart') {
@@ -208,6 +239,7 @@ export const readArtefactTool = defineTool({
         artefact, chatLink: taskArtefactMarkdownLink({ ...artefact, page, part: partId }, artefact.title),
         ...(bundle ? { entryPage: bundle.entryPage, files: bundle.files.map(file => file.path) } : {}),
         ...(part ? { part } : {}), ...(point ? { point } : {}),
+        ...(htmlPartFound !== undefined ? { htmlPartFound } : {}),
         ...(isText ? { content: source.slice(args.offset, end), offset: args.offset, next } : {}),
       },
       truncated: next !== null,
@@ -232,5 +264,5 @@ export const listArtefactVersionsTool = defineTool({
 });
 
 export const ARTEFACT_TOOLS = [
-  writeArtefactFileTool, publishArtefactTool, artefactFormatGuideTool, listArtefactsTool, readArtefactTool, listArtefactVersionsTool,
+  writeArtefactFileTool, publishArtefactTool, checkArtefactTool, artefactFormatGuideTool, listArtefactsTool, readArtefactTool, listArtefactVersionsTool,
 ];

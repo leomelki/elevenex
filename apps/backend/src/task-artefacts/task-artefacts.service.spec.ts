@@ -12,6 +12,8 @@ import { publishArtefactTool, readArtefactTool, writeArtefactFileTool } from '..
 import { removeManagedArtefactDirectory } from './task-artefact-directory.js';
 import { resolveNativeArtefactDirectory } from './task-artefact-target.js';
 import { TaskArtefactsService, type ArtefactPublication } from './task-artefacts.service.js';
+import { artefactRecipes } from '../mcp/tools/artefacts/recipes.js';
+import { z } from 'zod';
 
 const markdown = {
   id: 'benchmark', title: 'Benchmark', folder: ['Release', 'Evidence'], entry: true,
@@ -68,6 +70,45 @@ describe('task artefact snapshots', () => {
     expect(artefacts.read(first)).toEqual({ artefact: first, content: markdown.content });
     expect(() => artefacts.read({ ...first, taskId: 2 })).toThrow('not found');
     await expect(artefacts.publish(2, 1, markdown, signal)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('accepts each guide example through the publication schema and snapshots document styling offline', async () => {
+    for (const { example } of Object.values(artefactRecipes)) {
+      const input = z.object(publishArtefactTool.inputShape).parse(example);
+      const check = await artefacts.check(1, 1, input, signal);
+      expect(artefacts.versions(1, input.id).items).toHaveLength(0);
+      const saved = await artefacts.publish(1, 1, input, signal);
+      expect(check).toMatchObject({ bytes: saved.bytes, files: 1 });
+      if (input.body) {
+        expect(check.findings).toEqual([]);
+        const { content } = artefacts.read(saved);
+        expect(content).toContain('<style>');
+        expect(content).toContain(input.body);
+        expect(content).not.toContain('https://');
+        expect(await artefacts.publish(1, 1, input, signal)).toEqual(saved);
+      }
+    }
+    const input = { ...markdown, format: 'html' as const, title: 'Evidence </title>', body: '<p>Draft</p>' };
+    await expect(artefacts.check(1, 1, input, signal)).rejects.toThrow('body alone');
+    const saved = await artefacts.publish(1, 1, { ...input, content: undefined }, signal);
+    expect(artefacts.read(saved).content).toContain('Evidence &lt;/title&gt;</title>');
+    await expect(artefacts.check(2, 1, input, signal)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('checks nested bundle resources and entry parts without publishing or fetching dependencies', async () => {
+    const checkout = join(root, 'checkout');
+    await mkdir(join(checkout, 'pages'));
+    await writeFile(join(checkout, 'index.html'), '<a href="pages/detail.html">More</a>');
+    await writeFile(join(checkout, 'pages/detail.html'), '<a href="../index.html">Back</a><script src="https://example.com/code.js"></script><img src="absent.png">');
+    const input = { ...markdown, format: 'html' as const, content: undefined, path: 'index.html', files: ['pages/detail.html'],
+      parts: [{ id: 'result', label: 'Result' }] };
+    const check = await artefacts.check(1, 1, input, signal);
+    expect(check).toMatchObject({ files: 2, truncated: false, findings: [
+      { issue: 'missing-part', page: 'index.html', target: 'result' },
+      { issue: 'missing-file', page: 'pages/detail.html', target: '/pages/absent.png' },
+    ] });
+    expect(navigation.artefactChangesSince(0)).toEqual([]);
+    expect(artefacts.list(1).items).toEqual([]);
   });
 
   it('saves a linked bundle atomically with each version and rejects unsafe bundle paths', async () => {
@@ -139,6 +180,10 @@ describe('task artefact snapshots', () => {
     const directory = join(await realpath(root), 'data', 'artefacts', '1', '1', '1');
     expect(saved).toMatchObject({ directory, path });
     await expect(readFile(join(directory, path), 'utf8')).resolves.toBe(input.content);
+    const stylesheet = { path: 'choices/base.css', asset: 'document-v1.css' as const };
+    await writeArtefactFileTool.handler(stylesheet, ctx);
+    expect(await readFile(join(directory, stylesheet.path), 'utf8')).toContain('@layer elevenex-document');
+    await expect(writeArtefactFileTool.handler({ ...stylesheet, content: 'custom' }, ctx)).rejects.toMatchObject({ code: 'artefact_asset' });
     await expect(readFile(join(root, 'checkout', path))).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(writeArtefactFileTool.handler({ ...input, taskId: 2 }, ctx)).rejects.toMatchObject({ code: 'artefact_scope' });
     await expect(artefacts.writeFile(1, 1, { ...input, path: '../escape.md' }, signal)).rejects.toMatchObject({ status: 400 });
@@ -241,6 +286,21 @@ describe('task artefact snapshots', () => {
       .rejects.toMatchObject({ code: 'artefact_scope' });
     await expect(readArtefactTool.handler({ link: target, id: 'another', offset: 0 }, ctx))
       .rejects.toMatchObject({ code: 'artefact_address' });
+    const section = '<section id="result"><p>' + 'evidence '.repeat(1600) + '</p></section>';
+    await writeFile(join(root, 'checkout', 'index.html'), '<a href="details.html">Details</a>');
+    await writeFile(join(root, 'checkout', 'details.html'), '<p>Introduction</p>' + section);
+    const html = await artefacts.publish(1, 1, { ...markdown, id: 'report', format: 'html', content: undefined,
+      path: 'index.html', files: ['details.html'] }, signal);
+    const pageLink = `elevenex-artefact:1/report@${html.revision}?page=details.html`;
+    for (const offset of [0, 12000]) {
+      expect((await readArtefactTool.handler({ link: pageLink + '#result', offset }, ctx)).data).toMatchObject({
+        htmlPartFound: true, content: section.slice(offset, offset + 12000),
+        next: offset ? null : 12000,
+      });
+    }
+    expect((await readArtefactTool.handler({ link: pageLink + '#dynamic', offset: 0 }, ctx)).data).toMatchObject({
+      htmlPartFound: false, content: expect.stringContaining('<p>Introduction</p>'),
+    });
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=';
     await artefacts.publish(1, 1, { ...markdown, id: 'sample', format: 'image', content: png }, signal);
     const imageRead = { id: 'sample', offset: 0 };

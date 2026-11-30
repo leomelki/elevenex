@@ -51,6 +51,11 @@ write them to their usual location in the checkout. Publish a snapshot with
 `source: "checkout"` and a checkout-relative path. Existing calls that omit
 `source` retain checkout-relative path handling.
 
+For a working example, call `artefact_format_guide` with an optional `intent`:
+`decision`, `benchmark`, `walkthrough`, `diagram`, or `interactive`. Each
+`recipe.example` is a complete set of publish arguments. Adapt its content,
+use a project design system, or author a completely custom artefact.
+
 ### Interactive charts with one call
 
 Give the viewer the data. It draws the chart, adds a legend and supports
@@ -94,6 +99,42 @@ Use `"bar"` for a comparison. Supply one value per label in each series, up to
   and raster images to 2 MiB. Imports copy regular files from the selected task directory.
 
 ### HTML preview
+
+For a styled single-page document, pass an HTML fragment as `body`:
+
+```json
+{
+  "id": "rollout-review",
+  "title": "Rollout review",
+  "format": "html",
+  "body": "<main><h1>Start with one pool</h1><section id='evidence'><h2>Why this pool?</h2><p>It handles the smallest share of traffic and has a dedicated rollback switch.</p></section></main>",
+  "parts": [{ "id": "evidence", "label": "Evidence" }]
+}
+```
+
+The generated page includes a viewport and embedded, theme-aware styles for
+headings, tables, figures, captions, quotations, code and native controls.
+Use the optional `result` class to emphasize a measurement or calculated output.
+Normal author CSS overrides the defaults. Supply the visible heading and the
+language of your content (for example `<main lang="fr">`). The saved HTML
+contains the styles it was published with. Full pages, designs with their own
+branding, and bundles continue to use `content` or `path`. The usual panel is
+440 px wide and readers can expand it.
+
+To reuse the kit in a custom bundle, call `write_artefact_file` with
+`{"path":"review/document.css","asset":"document-v1.css"}`. Link
+`document.css` from your page, and include it in `files` when publishing
+with `source: "managed"` and `bundleRoot: "review"`. The file is editable
+and uses normal managed-file revision checks. No package install is required.
+
+To check a draft, pass the same publish arguments to `check_artefact`. It
+imports the candidate under the normal task and size limits and reports the
+file count and payload bytes. For HTML it inspects static `src`, `poster`,
+stylesheet/link and anchor references across the listed HTML pages, and
+declared part IDs on the entry page. Findings include the page and target,
+with at most 30 returned. This read-only check neither creates a revision nor
+reserves one. CSS URLs, JS imports, dynamically created elements, responsive
+image candidates, external availability, layout and behavior need a browser check.
 
 The desktop serves the HTML at a private HTTPS origin. Inline scripts,
 modules, styles, native controls and frames use the browser's normal HTML
@@ -142,7 +183,10 @@ Earlier links continue to open their saved revision. A link has the form
 When the user mentions a publication, pass the whole Markdown link or its
 `elevenex-artefact:` destination as `link` to `read_artefact`. This opens the
 referenced version directly, including its page and part. Continue long reads
-with the returned `next` as `offset`. Image reads return metadata by default.
+with the returned `next` as `offset`. For HTML part links, offsets are relative
+to the element's saved source. If an ID exists only after a script runs or
+is missing, `htmlPartFound: false` accompanies the page source as a fallback.
+Image reads return metadata by default.
 Set `includeImage: true` to inspect the saved image as an MCP image attachment.
 
 ## Desktop boundary

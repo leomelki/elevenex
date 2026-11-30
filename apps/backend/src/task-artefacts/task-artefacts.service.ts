@@ -16,6 +16,8 @@ import { taskArtefacts, workspaces } from '../database/schema/index.js';
 import { codeWrite, publicFileError } from '../code-workspace/code-files.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import { artefactContent, type ArtefactSource } from './task-artefact-content.js';
+import { artefactDocument } from './artefact-document.js';
+import { inspectArtefactHtml } from './artefact-html-inspection.js';
 import { createArtefactFileParents, managedArtefactDirectory, removeManagedArtefactDirectory } from './task-artefact-directory.js';
 import { activeArtefactTarget, sameArtefactTarget, type ArtefactTarget } from './task-artefact-target.js';
 
@@ -41,6 +43,7 @@ const isCurrent = sql`${current} = 1`;
 const byId = (taskId: number, id: string) => and(eq(taskArtefacts.taskId, taskId), eq(taskArtefacts.id, id));
 
 export interface ArtefactPublication extends ArtefactSource {
+  readonly body?: string;
   readonly id: string;
   readonly title: string;
   readonly folder: readonly string[];
@@ -124,7 +127,7 @@ export class TaskArtefactsService {
     }
   }
 
-  async publish(taskId: number, sessionId: number, input: ArtefactPublication, signal: AbortSignal): Promise<TaskArtefact> {
+  private async prepare(taskId: number, sessionId: number, input: ArtefactPublication, signal: AbortSignal) {
     signal.throwIfAborted();
     if (new Set(input.parts.map(part => part.id)).size !== input.parts.length) {
       throw new BadRequestException('Artefact part IDs must be distinct.');
@@ -134,8 +137,34 @@ export class TaskArtefactsService {
     const root = input.source === 'managed' && input.path !== undefined
       ? await this.sourceDirectory(taskId, task, false).catch(publicFileError)
       : task.path;
-    const payload = await artefactContent(root, input, signal);
+    let source: ArtefactSource = input;
+    if (input.body !== undefined) {
+      if (input.format !== 'html' || !input.body.trim() || input.content !== undefined || input.path !== undefined ||
+          input.chart !== undefined || input.bundleRoot !== undefined || input.files !== undefined) {
+        throw new BadRequestException('Supply body alone with format "html" for a styled document fragment.');
+      }
+      source = { format: 'html', content: artefactDocument(input.title, input.body) };
+    }
+    const payload = await artefactContent(root, source, signal);
     signal.throwIfAborted();
+    return { task, payload };
+  }
+
+  async check(taskId: number, sessionId: number, input: ArtefactPublication, signal: AbortSignal) {
+    const { task, payload } = await this.prepare(taskId, sessionId, input, signal);
+    const files = payload.bundle?.files ?? [];
+    const inspection = input.format === 'html' ? await inspectArtefactHtml(payload.content, input.parts, payload.bundle, signal) : undefined;
+    signal.throwIfAborted();
+    this.assertSameTarget(task, this.publicationTarget(taskId, sessionId));
+    return {
+      bytes: payload.bytes + files.reduce((total, file) => total + Buffer.byteLength(file.base64, 'base64'), 0),
+      files: 1 + files.length,
+      ...inspection,
+    };
+  }
+
+  async publish(taskId: number, sessionId: number, input: ArtefactPublication, signal: AbortSignal): Promise<TaskArtefact> {
+    const { task, payload } = await this.prepare(taskId, sessionId, input, signal);
     const { id, title, folder, entry, format, expectedRevision, versionLabel } = input;
     const parts = payload.parts ?? input.parts;
     const hash = createHash('sha256').update(JSON.stringify([
