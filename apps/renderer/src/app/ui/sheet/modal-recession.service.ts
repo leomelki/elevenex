@@ -10,10 +10,10 @@ export interface ModalRecessionLease {
 @Injectable({ providedIn: 'root' })
 export class ModalRecessionService {
   private readonly document = inject(DOCUMENT);
-  private readonly backgrounds = new Map<HTMLElement, { count: number; inert: boolean }>();
+  private readonly backgrounds = new Map<HTMLElement, { count: number; receding: number; inert: boolean }>();
   private readonly layers: { token: object; overlay?: HTMLElement }[] = [];
 
-  acquire(origin: HTMLElement, overlay?: HTMLElement): ModalRecessionLease {
+  acquire(origin: HTMLElement, overlay?: HTMLElement, recede = true): ModalRecessionLease {
     const window = origin.closest<HTMLElement>('[data-modal-window], .ex-window, ex-app-shell');
     const background = window
       ? window.querySelector<HTMLElement>(':scope > .ex-shell, :scope > .regions, ex-app-shell > .regions, [data-modal-background], ex-machine-launch .launch:not(.open) > .home')
@@ -22,11 +22,14 @@ export class ModalRecessionService {
     this.layers.at(-1)?.overlay?.setAttribute('inert', '');
     this.layers.push({ token, overlay });
     if (background) {
-      const state = this.backgrounds.get(background) ?? { count: 0, inert: background.hasAttribute('inert') };
+      const state = this.backgrounds.get(background) ?? { count: 0, receding: 0, inert: background.hasAttribute('inert') };
       state.count++;
       this.backgrounds.set(background, state);
-      background.classList.add('ex-recession-surface', 'is-receded');
-      background.setAttribute('data-recede', String(state.count));
+      if (recede) {
+        state.receding++;
+        background.classList.add('ex-recession-surface', 'is-receded');
+        background.setAttribute('data-recede', String(state.receding));
+      }
       background.setAttribute('inert', '');
     }
     let active = true;
@@ -43,9 +46,12 @@ export class ModalRecessionService {
         const state = this.backgrounds.get(background);
         if (!state) return;
         state.count--;
-        background.setAttribute('data-recede', String(state.count));
+        if (recede) {
+          state.receding--;
+          background.setAttribute('data-recede', String(state.receding));
+          if (!state.receding) background.classList.remove('is-receded');
+        }
         if (!state.count) {
-          background.classList.remove('is-receded');
           if (!state.inert) background.removeAttribute('inert');
           this.backgrounds.delete(background);
         }

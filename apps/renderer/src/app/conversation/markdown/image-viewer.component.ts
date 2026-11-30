@@ -4,12 +4,15 @@ import {
   afterRenderEffect,
   computed,
   input,
+  linkedSignal,
   output,
   signal,
+  untracked,
   viewChild,
   type ElementRef,
 } from "@angular/core";
 import { ButtonComponent, IconButtonComponent, ModalLayerComponent, TooltipDirective } from "../../ui";
+import { ImageViewerMotion, fitImageScale, measureImageViewport } from "./image-viewer-motion";
 
 /** Image-local interaction; ModalLayer owns presence, focus and dismissal. */
 @Component({
@@ -24,22 +27,23 @@ export class ImageViewerComponent {
   readonly label = input.required<string>();
   readonly from = input.required<HTMLElement>();
   readonly open = input(true);
+  readonly count = input(1);
+  readonly index = input(0);
+  readonly step = output<number>();
   readonly closeRequested = output<void>();
   readonly closed = output<void>();
   readonly viewport = viewChild<ElementRef<HTMLElement>>("viewport");
-  readonly loading = signal(true);
-  readonly failed = signal(false);
-  readonly naturalSize = signal({ width: 0, height: 0 });
+  readonly loading = linkedSignal({ source: this.source, computation: () => true });
+  readonly failed = linkedSignal({ source: this.source, computation: () => false });
+  readonly naturalSize = linkedSignal({ source: this.source, computation: () => ({ width: 0, height: 0 }) });
   readonly viewportSize = signal({ width: 0, height: 0 });
-  readonly zoom = signal(0);
-  readonly pan = signal({ x: 0, y: 0 });
+  readonly zoom = linkedSignal({ source: this.source, computation: () => 0 });
+  readonly pan = linkedSignal({ source: this.source, computation: () => ({ x: 0, y: 0 }) });
   readonly dragging = signal(false);
-  readonly fitScale = computed(() => {
-    const image = this.naturalSize(), viewport = this.viewportSize();
-    return image.width && image.height && viewport.width && viewport.height
-      ? Math.min(1, viewport.width / image.width, viewport.height / image.height)
-      : 1;
-  });
+  readonly fitScale = computed(() => fitImageScale(this.naturalSize(), this.viewportSize()));
+  readonly description = computed(() => this.count() > 1
+    ? 'Use left and right arrows to browse. Use plus and minus to zoom, arrow keys to pan when zoomed, and 0 to fit. Escape closes the preview.'
+    : 'Use plus and minus to zoom, arrow keys to pan, and 0 to fit. Escape closes the preview.');
   readonly scale = computed(() => Math.max(this.fitScale(), this.zoom()));
   readonly enlarged = computed(() => this.scale() > this.fitScale());
   readonly unavailable = computed(() => this.loading() || this.failed());
@@ -49,19 +53,21 @@ export class ImageViewerComponent {
   );
   private drag?: { id: number; x: number; y: number; pan: { x: number; y: number } };
   private dragged = false;
+  private motion?: ImageViewerMotion;
+  readonly createMotion = (layer: HTMLElement) => this.motion = new ImageViewerMotion(layer);
 
   constructor() {
     afterRenderEffect((cleanup) => {
       const viewport = this.viewport()?.nativeElement;
       if (!viewport) return;
       const measure = () => {
-        const style = getComputedStyle(viewport);
-        this.viewportSize.set({
-          width: Math.max(0, viewport.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)),
-          height: Math.max(0, viewport.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)),
-        });
+        const previous = this.viewportSize();
+        const size = measureImageViewport(viewport);
+        if (previous.width && previous.height && (size.width !== previous.width || size.height !== previous.height)) this.motion?.finish();
+        this.viewportSize.set(size);
         this.pan.set(this.clampPan(this.pan()));
       };
+      untracked(measure);
       const observer = new ResizeObserver(measure);
       observer.observe(viewport);
       const wheel = (event: WheelEvent) => this.onWheel(event);
@@ -74,10 +80,24 @@ export class ImageViewerComponent {
     });
   }
 
-  loaded(event: Event): void {
-    if (!(event.target instanceof HTMLImageElement)) return;
-    this.naturalSize.set({ width: event.target.naturalWidth, height: event.target.naturalHeight });
+  loaded(image: HTMLImageElement): void {
+    this.naturalSize.set({ width: image.naturalWidth, height: image.naturalHeight });
     this.loading.set(false);
+  }
+
+  dismissEmpty(event: MouseEvent): void {
+    if (event.target instanceof HTMLElement && event.target.matches('.image-viewer, .viewport')) {
+      this.closeRequested.emit();
+    }
+  }
+
+  browse(delta: number): void {
+    this.motion?.finish();
+    this.drag = undefined;
+    this.dragging.set(false);
+    this.dragged = false;
+    this.fit();
+    this.step.emit(delta);
   }
 
   fit(): void {
@@ -112,6 +132,9 @@ export class ImageViewerComponent {
         x: pan.x + (event.key === "ArrowLeft" ? 48 : event.key === "ArrowRight" ? -48 : 0),
         y: pan.y + (event.key === "ArrowUp" ? 48 : event.key === "ArrowDown" ? -48 : 0),
       }));
+    }
+    else if (this.count() > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      this.browse(event.key === "ArrowLeft" ? -1 : 1);
     }
     else return;
     event.preventDefault();

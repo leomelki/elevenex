@@ -1,5 +1,5 @@
 @if (comparison()) {
-  <figure class="comparison">
+  <figure class="comparison" [style.--compare-ratio]="comparisonRatio()">
     <div class="compare-images" [attr.aria-busy]="slots()[0]?.loading || slots()[1]?.loading">
       @for (slot of slots(); track slot.path; let first = $first) {
         @if (slot.image; as image) {
@@ -20,18 +20,21 @@
     <div class="compare-controls">
       <label>Compare before and after<input type="range" min="0" max="100" [value]="wipe()"
         [disabled]="!comparisonReady()" (input)="changeWipe($event)" aria-label="Before and after comparison" /></label>
-      <ex-icon-button icon="expand" label="Enlarge comparison images" size="sm"
-        [disabled]="!images().length" (pressed)="open(images()[0]!.path)" />
+      <span #compareOrigin>
+        <ex-icon-button icon="expand" label="Enlarge comparison images" size="sm"
+          [disabled]="!images().length" (pressed)="open(images()[0]!.path, compareOrigin)" />
+      </span>
     </div>
   </figure>
 } @else {
-  <div class="images" [class.strip]="items().length > 2">
+  <div class="images">
     @for (slot of slots(); track slot.path) {
-      <figure>
+      <figure [style.--image-ratio]="slot.ratio" [style.--image-width.px]="slot.width">
         <div class="image-slot" [attr.aria-busy]="slot.loading">
           @if (slot.image; as image) {
-            <button type="button" class="image" [attr.aria-label]="'Enlarge ' + (image.caption || image.path)" (click)="open(image.path)">
-              <img [src]="image.src" [alt]="image.caption" loading="lazy" (error)="failed(image.src)" />
+            <button #imageTrigger type="button" class="image" [attr.aria-label]="'Enlarge ' + (image.caption || image.path)" (click)="open(image.path, imageTrigger)">
+              <img [src]="image.src" [alt]="image.caption" [attr.width]="image.w > 0 ? image.w : null"
+                [attr.height]="image.h > 0 ? image.h : null" loading="lazy" (error)="failed(image.src)" />
             </button>
           } @else if (slot.asset?.kind === 'video' || slot.asset?.kind === 'page') {
             <ex-markdown-media [path]="slot.path" [caption]="slot.caption" [showCaption]="false" [compact]="true" [asset]="slot.asset" [active]="active()"
@@ -43,24 +46,15 @@
             </div>
           }
         </div>
-        <figcaption>{{ slot.caption }}</figcaption>
+        <figcaption [title]="slot.caption">{{ slot.caption }}</figcaption>
       </figure>
     }
   </div>
 }
-<dialog tabindex="-1" #viewer [attr.aria-label]="current()?.caption || 'Image viewer'"
-  (keydown)="onKey($event)" (close)="viewerOpen.set(false)">
-  <div [cdkTrapFocus]="viewerOpen()" [cdkTrapFocusAutoCapture]="viewerOpen()">
-    <header><span>{{ viewerIndex() + 1 }} of {{ images().length }}</span>
-      <ex-icon-button icon="x" label="Close image viewer (Esc)" (pressed)="close()" />
-    </header>
-    @if (current(); as image) {
-      <img [src]="image.src" [alt]="image.caption" [width]="image.w" [height]="image.h" />
-      <footer>
-        <button type="button" class="previous" aria-label="Previous image (Left arrow)" (click)="step(-1)">←</button>
-        <span>{{ image.caption }}</span>
-        <ex-icon-button icon="chevron-right" label="Next image (Right arrow)" (pressed)="step(1)" />
-      </footer>
-    }
-  </div>
-</dialog>
+@if (viewer(); as preview) {
+  @if (current(); as image) {
+    <ex-image-viewer [source]="image.src" [label]="image.caption || image.path" [from]="preview.from"
+      [count]="images().length" [index]="viewerIndex()" (step)="step($event)"
+      [open]="active() && viewerOpen()" (closeRequested)="viewerOpen.set(false)" (closed)="viewer.set(null)" />
+  }
+}

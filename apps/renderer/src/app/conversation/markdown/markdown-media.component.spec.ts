@@ -30,11 +30,15 @@ describe("media presentation", () => {
     expect(root.querySelector('.media-frame')).toBe(frame);
     expect(root.querySelector('figcaption')).toBe(caption);
     expect(root.querySelector('img')?.getAttribute('src')).toBe(imageSource);
+    expect(root.querySelector('img')?.getAttribute('width')).toBe('1800');
+    expect(root.querySelector('img')?.getAttribute('height')).toBe('2800');
+    expect(frame?.classList.contains('placeholder')).toBe(false);
     root.querySelector('img')?.dispatchEvent(new Event('error'));
     fixture.detectChanges();
     expect(root.querySelector('.media-frame')).toBe(frame);
     expect(root.querySelector('img')).toBeNull();
     expect(frame?.textContent).toContain('Image unavailable');
+    expect(frame?.classList.contains('placeholder')).toBe(true);
     const open = vi.fn(); fixture.componentInstance.openFile.subscribe(open);
     frame?.querySelector<HTMLButtonElement>('button')?.click();
     expect(open).toHaveBeenCalledWith('/screen.png');

@@ -266,15 +266,16 @@ content and viewport also reconciles the control after layout changes.
 
 Markdown becomes a typed AST rendered as text nodes and semantic Angular templates. Raw HTML is always inert text. Active link schemes and credential-bearing URLs are rejected. File and web links emit separate intents; copying code emits `copyCode`. Mermaid fences remain code until a future trusted diagram adapter is supplied.
 
-Raster previews fill their available width with a height derived from 16:9 and
-capped at 380px (148px in compact attachment cards) through missing, loading,
-ready and error states. Natural image dimensions
-belong to the full-size viewer; decoding a tall image never expands the transcript.
-Gallery grid/strip and Before/After comparison geometry come from the embed list
-and captions before sources arrive. Resolved recordings and pages use regular
-gallery slots, including when their captions say Before and After. Slots stay keyed by path; partial failures
-retain their place, comparison controls remain disabled until both images are
-ready, and a gallery selection survives other images completing out of order.
+Raster thumbnails follow their intrinsic aspect ratio up to the available
+width and a 380px height cap (148px in compact attachment cards). Their controls
+end at the image edges, and their transparent pixels show the surrounding
+surface. Missing, loading and unavailable images use a bounded placeholder.
+Gallery slots share a bounded height in a horizontal strip and use known image
+dimensions for their widths. Before/After uses a shared stage sized for both
+images. Resolved recordings and pages use regular gallery slots, including when
+their captions say Before and After. Slots stay keyed by path as widths become
+known, comparison controls remain disabled until both images are ready, and a
+gallery selection survives other images completing out of order.
 Grouped images retain previous/next keyboard navigation. Recordings reserve their
 preview and control row while loading or unavailable; `MarkdownRecording.loading`
 and `error` describe asynchronous resolver state. Playback, seek, speed,
@@ -634,20 +635,22 @@ outside the workspace. Failed browser decoding also has a readable status.
 Zero/unknown image dimensions omit the native width/height attributes until the
 image's intrinsic dimensions are available.
 
-Image previews retain their source and thumbnail origin through a shared
-`ModalLayer` entry/exit. The viewer grows from the thumbnail and returns focus
-after closing. Escape, the close control, the outer backdrop and empty canvas
-all dismiss it; image and toolbar interaction stay inside.
+Standalone images and galleries share the window-filling image viewer.
+`ModalLayer` owns focus, presence and dismissal. A matching visible thumbnail
+flies to the fitted pose on entry and returns on exit while the backdrop and
+controls fade on their own tracks. Escape during entry starts the return from
+the current painted pose. A zoomed view, changed image or clipped origin exits
+with a fade. Escape, the close control and empty canvas dismiss the viewer.
 Initial focus lands on the labelled viewer, so opening it does not summon a
 control tooltip. Tab reaches Close first; deliberate control focus and hover
 retain their tooltips, which disappear on blur or pointer exit.
 The header shows only its title and the shared icon-only close control; the
 centered zoom readout also resets to Fit, without duplicate controls or metadata.
 Zoom controls and `+`/`−`/`0` support up to 300%, with pinch zoom and
-drag/arrow-key/two-finger panning.
+drag/arrow-key/two-finger panning. At Fit, left and right arrows browse galleries.
 Each viewer owns its resize observer and non-passive wheel listener. Reduced
 motion uses the same immediate modal boundary without movement. The Conversation
-preview includes landscape, portrait and small-image examples.
+preview includes landscape, portrait, small and transparent image examples.
 
 
 ### File attachments

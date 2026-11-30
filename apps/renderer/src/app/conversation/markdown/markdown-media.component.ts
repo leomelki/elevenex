@@ -47,6 +47,10 @@ export class MarkdownMediaComponent {
     const source = this.safeSource();
     return asset?.kind === 'image' && !asset.loading && !asset.error && source !== this.failedSource() ? source : '';
   });
+  readonly imageSize = computed(() => {
+    const asset = this.asset();
+    return asset?.kind === 'image' && asset.w > 0 && asset.h > 0 ? asset : null;
+  });
   readonly imageStatus = computed(() => {
     const asset = this.asset();
     if (asset?.kind === 'image' && asset.loading) return 'Loading image…';
@@ -58,8 +62,9 @@ export class MarkdownMediaComponent {
     });
   }
   showViewer(from: HTMLElement): void {
-    if (!this.active()) return;
-    this.viewer.set({ source: this.safeSource(), label: this.caption() || this.path(), from });
+    const source = this.imageSource();
+    if (!this.active() || !source) return;
+    this.viewer.set({ source, label: this.caption() || this.path(), from });
     this.viewerOpen.set(true);
   }
 }

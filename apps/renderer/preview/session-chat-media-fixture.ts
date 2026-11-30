@@ -1,13 +1,17 @@
 /** Deterministic bitmap for exercising the media adapter without an agent/account. */
-export function previewChatImage(width = 640, height = 360): string {
+export function previewChatImage(width = 640, height = 360, transparent = false): string {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Preview canvas unavailable.");
-  context.scale(width / 640, height / 360);
-  context.fillStyle = "#e6f2f1";
-  context.fillRect(0, 0, 640, 360);
+  if (!transparent) {
+    context.fillStyle = "#e6f2f1";
+    context.fillRect(0, 0, width, height);
+  }
+  const scale = Math.min(width / 640, height / 360);
+  context.translate((width - 640 * scale) / 2, (height - 360 * scale) / 2);
+  context.scale(scale, scale);
   context.fillStyle = "#2d7774";
   context.beginPath();
   context.roundRect(248, 80, 144, 110, 24);

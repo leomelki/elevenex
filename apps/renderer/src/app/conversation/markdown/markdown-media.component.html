@@ -21,11 +21,13 @@
   }
 } @else {
   <figure>
-    <div class="media-frame" [attr.aria-busy]="imageLoading() ? 'true' : null">
-      @if (imageSource(); as source) {
+    @let source = imageSource();
+    <div class="media-frame" [class.placeholder]="!source" [attr.aria-busy]="imageLoading() ? 'true' : null">
+      @if (source) {
         <button #imageTrigger type="button" class="image" (click)="showViewer(imageTrigger)"
           [attr.aria-label]="'Enlarge ' + (caption() || path())">
-          <img [src]="source" [alt]="caption()" loading="lazy" (error)="failedSource.set(source)" />
+          <img [src]="source" [alt]="caption()" [attr.width]="imageSize()?.w" [attr.height]="imageSize()?.h"
+            loading="lazy" (error)="failedSource.set(source)" />
         </button>
       } @else {
         <div class="media-status" role="status">

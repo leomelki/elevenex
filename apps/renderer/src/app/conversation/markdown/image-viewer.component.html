@@ -1,10 +1,11 @@
-<ex-modal-layer [open]="open()" [from]="from()" (closeRequested)="closeRequested.emit()" (closed)="closed.emit()">
+<ex-modal-layer [open]="open()" [from]="from()" [createMotion]="createMotion" [recede]="false"
+  (closeRequested)="closeRequested.emit()" (closed)="closed.emit()">
   <section class="image-viewer" role="dialog" aria-modal="true" tabindex="-1" cdkFocusInitial [attr.aria-label]="label()"
-    aria-description="Use plus and minus to zoom, arrow keys to pan, and 0 to fit. Escape closes the preview."
-    (keydown)="onKey($event)">
+    [attr.aria-description]="description()" (keydown)="onKey($event)" (click)="dismissEmpty($event)">
+    <div class="viewer-backdrop" aria-hidden="true"></div>
     <header>
       <h2 [title]="label()">{{ label() }}</h2>
-      <ex-icon-button class="close" icon="x" label="Close image preview" (pressed)="closeRequested.emit()" />
+      <ex-icon-button class="close" icon="x" label="Close image preview" tooltipSide="bottom" (pressed)="closeRequested.emit()" />
     </header>
     <div #viewport class="viewport" [attr.aria-busy]="loading()">
       <button class="canvas-dismiss" type="button" tabindex="-1" aria-label="Close image preview background" (click)="closeRequested.emit()"></button>
@@ -23,12 +24,21 @@
           [style.transform]="transform()" (click)="toggleZoom()"
           (pointerdown)="pointerDown($event)" (pointermove)="pointerMove($event)"
           (pointerup)="pointerEnd($event)" (pointercancel)="pointerEnd($event)" (lostpointercapture)="pointerEnd($event)">
-          <img [src]="source()" [alt]="label()" draggable="false"
-            (load)="loaded($event)" (error)="loading.set(false); failed.set(true)" />
+          @for (src of [source()]; track src) {
+            <img #image [src]="src" [alt]="label()" draggable="false"
+              (load)="loaded(image)" (error)="loading.set(false); failed.set(true)" />
+          }
         </button>
       }
     </div>
     <footer>
+      @if (count() > 1) {
+        <div class="navigation" role="group" aria-label="Gallery navigation">
+          <ex-icon-button icon="back" label="Previous image" (pressed)="browse(-1)" />
+          <span class="counter" aria-live="polite">{{ index() + 1 }} / {{ count() }}</span>
+          <ex-icon-button icon="forward" label="Next image" (pressed)="browse(1)" />
+        </div>
+      }
       <div class="zoom" role="group" aria-label="Image zoom">
         <ex-icon-button icon="minus" label="Zoom out" [disabled]="unavailable() || !enlarged()" (pressed)="changeZoom(-1)" />
         <button exButton variant="ghost" size="sm" class="zoom-value" [disabled]="unavailable()"
@@ -38,5 +48,6 @@
         <ex-icon-button icon="plus" label="Zoom in" [disabled]="unavailable() || scale() >= 3" (pressed)="changeZoom(1)" />
       </div>
     </footer>
+    <img class="flight" alt="" aria-hidden="true" hidden />
   </section>
 </ex-modal-layer>
