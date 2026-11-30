@@ -5,6 +5,13 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewEncapsu
 import { ModalRecessionService } from './modal-recession.service';
 import { ModalMotion } from './modal-motion';
 
+/** Visual lifecycle for a projected surface with its own transition. */
+export interface ModalLayerMotion {
+  readonly returnTarget?: HTMLElement | null;
+  retarget(open: boolean, from: HTMLElement | null): Promise<boolean>;
+  dispose(): void;
+}
+
 /** The caller supplies a labelled dialog. The layer owns focus, dismissal and its overlay lifetime. */
 @Component({
   selector: 'ex-modal-layer',
@@ -19,6 +26,8 @@ export class ModalLayerComponent {
   readonly open = input(true);
   readonly align = input<'center' | 'top'>('center');
   readonly from = input<HTMLElement | null>(null);
+  readonly createMotion = input<(layer: HTMLElement) => ModalLayerMotion>();
+  readonly recede = input(true);
   readonly closeRequested = output<void>();
   /** Emitted after the retained exit completes, focus is restored and the portal detaches. */
   readonly closed = output<void>();
@@ -32,7 +41,7 @@ export class ModalLayerComponent {
   private stopKeyboard?: () => void;
   private returnFocus?: HTMLElement;
   private returnAncestor?: HTMLElement;
-  private motion?: ModalMotion;
+  private motion?: ModalLayerMotion;
   private mode?: 'open' | 'closing';
   private lease?: ReturnType<ModalRecessionService['acquire']>;
 
@@ -45,8 +54,10 @@ export class ModalLayerComponent {
         // A newly attached portal must read the entry state on its first template check.
         this.leaving.set(false);
         if (!this.overlayRef) {
+          const createMotion = this.createMotion();
           const active = this.origin.ownerDocument.activeElement;
-          this.returnFocus = active instanceof HTMLElement && active !== this.origin.ownerDocument.body ? active : undefined;
+          this.returnFocus = (createMotion ? this.from() : null)
+            ?? (active instanceof HTMLElement && active !== this.origin.ownerDocument.body ? active : undefined);
           // Removal dialogs can delete their own opener. Remember its nearest
           // keyboard region while the opener still belongs to the document.
           this.returnAncestor = (this.from() ?? this.returnFocus)?.parentElement?.closest<HTMLElement>('[tabindex], button, a[href], input, select, textarea') ?? undefined;
@@ -67,10 +78,18 @@ export class ModalLayerComponent {
           });
           this.stopKeyboard = () => keyboard.unsubscribe();
           const layer = this.overlayRef.overlayElement.querySelector<HTMLElement>('.ex-modal-layer');
-          if (layer) this.motion = new ModalMotion(layer, this.from());
+          if (layer) {
+            if (createMotion) {
+              layer.classList.add('ex-modal-layer-custom-motion');
+              this.motion = createMotion(layer);
+              void this.motion.retarget(true, this.from());
+            } else {
+              this.motion = new ModalMotion(layer, this.from());
+            }
+          }
         }
         this.mode = 'open';
-        this.lease ??= this.recession.acquire(this.origin, this.overlayRef.overlayElement);
+        this.lease ??= this.recession.acquire(this.origin, this.overlayRef.overlayElement, this.recede());
         if (reopening) {
           const layer = this.overlayRef.overlayElement.querySelector<HTMLElement>('.ex-modal-layer');
           // Inert blurs the outgoing control. CDK's initial auto-capture does
@@ -112,7 +131,13 @@ export class ModalLayerComponent {
   private disposeOverlay(): void {
     this.stopKeyboard?.();
     this.stopKeyboard = undefined;
-    const opener = [this.returnFocus, this.motion?.returnTarget, this.returnAncestor]
+    const document = this.origin.ownerDocument;
+    const active = document.activeElement;
+    const focusMoved = this.mode === 'closing' && this.createMotion() && active instanceof HTMLElement && active !== document.body
+      && !this.overlayRef?.overlayElement.contains(active);
+    // CDK also restores its captured element during dispose. Give a deliberate
+    // click during a custom exit the final focus, if it moved outside the layer.
+    const opener = focusMoved ? active : [this.returnFocus, this.motion?.returnTarget, this.returnAncestor]
       .find(element => element?.isConnected && !element.closest('[inert]') && !element.matches(':disabled')
         && (element.tabIndex >= 0 || element.hasAttribute('tabindex')));
     this.motion?.dispose();

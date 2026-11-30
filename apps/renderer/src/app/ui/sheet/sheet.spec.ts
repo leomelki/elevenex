@@ -109,9 +109,14 @@ describe('settings surfaces', () => {
     expect(sheet.isTop()).toBe(true);
     expect(shell.classList.contains('is-receded')).toBe(true);
     expect(shell.getAttribute('data-recede')).toBe('1');
+    const viewer = recession.acquire(origin, undefined, false);
     sheet.release();
-    expect(shell.hasAttribute('inert')).toBe(false);
+    expect(viewer.isTop()).toBe(true);
+    expect(shell.getAttribute('data-recede')).toBe('0');
+    expect(shell.hasAttribute('inert')).toBe(true);
     expect(shell.classList.contains('is-receded')).toBe(false);
+    viewer.release();
+    expect(shell.hasAttribute('inert')).toBe(false);
     window.remove();
   });
 

@@ -631,10 +631,16 @@ preview with `--url`. Optional
 `{id, items, state}` recorded pages for transcript replay; this is preview evidence,
 not a live backend or packaged-app test.
 
-`scenarios/session-media-loading.mjs` checks full-width image, gallery,
-comparison and recording geometry through loading, out-of-order readiness and errors, plus image-viewer
-keyboard navigation and focus restoration in both themes and narrow reduced
-motion. Run it against the same preview URL.
+`scenarios/session-media-loading.mjs` checks gallery and comparison widths,
+reserved heights and recording geometry through loading and errors. It also
+covers gallery navigation and focus restoration. `scenarios/image-viewer.mjs`
+checks the intrinsic image bounds, the thumbnail-to-viewer transition and its
+reversal, zoom, and focus. Both scenarios cover light, dark and narrow
+reduced-motion layouts against the same preview URL.
+
+`scenarios/session-attachments.mjs` exercises selected files, sent thumbnails,
+fullscreen image dismissal and native video controls. It uses the workspace's
+`ffmpeg-static` to encode the recording fixture for offscreen capture.
 
 `scenarios/session-reply-layout.mjs` measures reply and media positions, natural
 scroll height and unwanted reply height animations from the first painted frame

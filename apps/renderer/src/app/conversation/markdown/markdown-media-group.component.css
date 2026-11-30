@@ -1,19 +1,19 @@
 :host {
   display: block;
   margin: var(--space-3) 0;
+  container-type: inline-size;
 }
 .images {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-}
-.images.strip {
+  --gallery-height: clamp(148px, 42cqi, 200px);
   display: flex;
+  gap: var(--space-2);
   overflow-x: auto;
+  scrollbar-width: thin;
   scroll-snap-type: x proximity;
 }
-.strip figure {
-  flex: 0 0 72%;
+.images figure {
+  flex: none;
+  inline-size: min(100%, var(--image-width, 100%), calc(var(--gallery-height) * var(--image-ratio, 1.7777778)));
   scroll-snap-align: start;
 }
 figure {
@@ -22,42 +22,49 @@ figure {
 }
 .image {
   display: block;
-  width: 100%;
+  max-inline-size: 100%;
   border: 0;
   padding: 0;
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  background: transparent;
   cursor: zoom-in;
 }
-.image:focus-visible,
 input:focus-visible {
   outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }
-img {
+.image:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.image img {
   display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  max-inline-size: 100%;
+  max-block-size: var(--gallery-height);
+  inline-size: auto;
+  block-size: auto;
+  border-radius: inherit;
 }
 figcaption {
   margin-top: var(--space-1);
   font-size: var(--text-caption-size);
   color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .comparison {
+  --compare-height: min(380px, 56.25cqi);
+  inline-size: min(100%, max(200px, calc(var(--compare-height) * var(--compare-ratio, 1.7777778))));
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: var(--surface-sunken);
+  background: var(--surface);
 }
 .compare-images {
   position: relative;
   inline-size: 100%;
-  aspect-ratio: 16 / 9;
-  max-height: 380px;
+  block-size: var(--compare-height);
 }
 .compare-images img {
   position: absolute;
@@ -66,6 +73,7 @@ figcaption {
   height: 100%;
   border-radius: 0;
   object-fit: contain;
+  background: var(--surface);
 }
 .wipe-line {
   position: absolute;
@@ -107,42 +115,6 @@ input {
   width: 100%;
   accent-color: var(--accent);
 }
-dialog {
-  max-width: 92vw;
-  max-height: 92vh;
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface-raised);
-  color: var(--ink);
-  box-shadow: var(--shadow-pop);
-}
-dialog::backdrop {
-  background: color-mix(in oklab, var(--canvas) 80%, transparent);
-  backdrop-filter: blur(var(--blur-glass));
-}
-dialog header,
-dialog footer {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-caption-size);
-  color: var(--ink-muted);
-}
-dialog header span {
-  flex: 1;
-}
-dialog footer span {
-  flex: 1;
-  text-align: center;
-}
-dialog img {
-  max-width: 86vw;
-  max-height: 72vh;
-  width: auto;
-  height: auto;
-  margin-block: var(--space-2);
-}
 .previous {
   display: grid;
   place-items: center;
@@ -167,17 +139,8 @@ dialog img {
 .image-slot {
   position: relative;
   inline-size: 100%;
-  min-height: 148px;
-  aspect-ratio: 16 / 9;
-  max-height: 380px;
-  overflow: hidden;
-  background: var(--surface-sunken);
+  block-size: var(--gallery-height);
   border-radius: var(--radius-md);
-}
-.image-slot > .image {
-  position: absolute;
-  inset: 0;
-  height: 100%;
 }
 .image-slot > ex-markdown-media { position: absolute; inset: 0; margin: 0; overflow: auto; }
 .media-status,
@@ -194,10 +157,12 @@ dialog img {
   font-size: var(--text-caption-size);
   text-align: center;
   overflow: auto;
+  border-radius: inherit;
+  background: var(--surface);
 }
 .media-status .previous,
 .compare-status .previous { width: auto; height: auto; padding: var(--space-1) var(--space-2); }
-.compare-status { inset: 0 0 0 50%; background: var(--surface-sunken); }
+.compare-status { inset: 0 0 0 50%; }
 .compare-status.before-status { inset: 0 50% 0 0; }
 .compare-images .before { z-index: 1; }
 .compare-status { z-index: 2; }

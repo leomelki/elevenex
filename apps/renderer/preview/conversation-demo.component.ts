@@ -89,11 +89,12 @@ export class ConversationDemoComponent {
       return { kind: 'image', src: '', w: 0, h: 0, loading: true };
     return { kind: 'image', src: previewChatImage(800, 1400), w: 800, h: 1400 };
   };
-  readonly imageShape = signal<"landscape" | "portrait" | "small">("landscape");
+  readonly imageShape = signal<"landscape" | "portrait" | "small" | "transparent">("landscape");
   private readonly previewImages = {
     landscape: { kind: "image" as const, src: previewChatImage(1600, 900), w: 1600, h: 900 },
     portrait: { kind: "image" as const, src: previewChatImage(800, 1400), w: 800, h: 1400 },
     small: { kind: "image" as const, src: previewChatImage(240, 135), w: 240, h: 135 },
+    transparent: { kind: "image" as const, src: previewChatImage(320, 180, true), w: 320, h: 180 },
   };
   readonly resolvePreviewImage = () => this.previewImages[this.imageShape()];
   readonly navigationTurns = signal<readonly TurnNavigationItem[]>([]);

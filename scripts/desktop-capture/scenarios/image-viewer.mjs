@@ -3,14 +3,35 @@ import assert from 'node:assert/strict';
 export default async function* (capture) {
   await capture.evaluate(() => { location.href = '/conversation'; });
   const trigger = '.image-preview-demo button.image';
-  await capture.waitFor(() => document.querySelector('.image-preview-demo img')?.complete);
+  await capture.waitFor(selector => document.querySelector(selector), trigger);
+  const pictureBounds = selector => capture.evaluate(selector => {
+    const node = document.querySelector(selector);
+    if (!node) return null;
+    const { left, top, width, height } = node.getBoundingClientRect();
+    return { left, top, width, height };
+  }, selector);
+  const matches = (from, to) => {
+    assert.ok(from && to, 'Both image poses must exist');
+    for (const key of ['left', 'top', 'width', 'height'])
+      assert.ok(Math.abs(from[key] - to[key]) < 1.5, `${key}: ${from[key]} vs ${to[key]}`);
+  };
+  const verifyThumbnail = () => capture.evaluate(selector => {
+    const thumb = document.querySelector(selector);
+    const image = thumb.querySelector('img');
+    const button = thumb.getBoundingClientRect(), pixels = image.getBoundingClientRect();
+    return Math.abs(button.width - pixels.width) < 1 && Math.abs(button.height - pixels.height) < 1
+      && Math.abs(pixels.width / pixels.height - image.naturalWidth / image.naturalHeight) < 0.02
+      && getComputedStyle(thumb).backgroundColor === 'rgba(0, 0, 0, 0)';
+  }, trigger);
+  const reveal = () => capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center', behavior: 'instant' }), trigger);
   const settled = async () => {
     await capture.settle();
     await capture.waitFor(() => document.getAnimations().every(animation =>
       !Number.isFinite(animation.effect?.getComputedTiming().endTime) || animation.playState !== 'running'));
   };
   const open = async () => {
-    await capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center' }), trigger);
+    await reveal();
+    await capture.waitFor(selector => document.querySelector(selector + ' img')?.naturalWidth > 0, trigger);
     await capture.click(trigger);
     await capture.waitFor(() => document.querySelector('.image-viewer .picture.ready'));
   };
@@ -30,15 +51,22 @@ export default async function* (capture) {
   };
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme); await capture.viewport(1440, 960); await capture.reducedMotion(false);
+    await reveal();
+    await capture.waitFor(selector => document.querySelector(selector + ' img')?.naturalWidth > 0, trigger);
+    assert.equal(await verifyThumbnail(), true, 'Landscape thumbnail bounds must match its pixels');
+    const origin = await pictureBounds(trigger + ' img');
+    yield { name: theme + '-chat-thumbnail', inspect: [trigger, trigger + ' img'] };
     await capture.motion.freeze(); await open();
-    for (const time of [0, 140, 280, 560]) {
+    for (const time of [0, 80, 160, 280]) {
       await seek(time);
-      yield { name: `${theme}-opening-${time}ms`, inspect: ['.image-viewer'], metadata: { animationTimeMs: time } };
+      if (time === 0) matches(origin, await pictureBounds('.flight:not([hidden])'));
+      yield { name: `${theme}-opening-${time}ms`, inspect: ['.image-viewer', '.flight:not([hidden])'], metadata: { animationTimeMs: time } };
     }
     await capture.motion.finish(); await capture.motion.play(); await settled();
     assert.equal(await capture.evaluate(() => document.activeElement?.matches('.image-viewer')), true);
     assert.equal(await capture.evaluate(() => !!document.querySelector('ex-tooltip')), false);
     assert.equal(await capture.evaluate(() => document.querySelector('.image-viewer header').textContent.trim()), 'Workspace illustration');
+    assert.equal(await capture.evaluate(() => getComputedStyle(document.querySelector('.image-viewer .viewport')).backgroundColor), 'rgba(0, 0, 0, 0)');
     yield { name: theme + '-fit', inspect: ['.image-viewer', '.picture', '.image-viewer .viewport'] };
     await capture.hover('.image-viewer .close button');
     await capture.waitFor(() => document.querySelector('ex-tooltip')?.textContent.includes('Close image preview'));
@@ -89,11 +117,22 @@ export default async function* (capture) {
     await capture.press('Escape'); await closed();
 
     // A close during entry retains the same surface until the reverse motion ends.
-    await capture.motion.freeze(); await open(); await seek(180);
-    await capture.press('Escape'); await seek(100);
+    await capture.motion.freeze(); await open(); await seek(60);
+    const moving = await pictureBounds('.flight:not([hidden])');
+    await capture.press('Escape'); await seek(0);
+    matches(moving, await pictureBounds('.flight:not([hidden])'));
+    await seek(80);
     assert.equal(await capture.evaluate(() => !!document.querySelector('.ex-modal-layer[inert] .image-viewer')), true);
     yield { name: theme + '-interrupted-exit', inspect: ['.image-viewer', '.ex-modal-layer'] };
-    await capture.motion.finish(); await capture.motion.play(); await closed();
+    const returning = await pictureBounds('.flight:not([hidden])');
+    await capture.click(trigger);
+    await seek(0);
+    matches(returning, await pictureBounds('.flight:not([hidden])'));
+    yield { name: theme + '-reopened-during-return', inspect: ['.image-viewer', '.flight:not([hidden])'] };
+    await capture.motion.finish(); await capture.motion.play(); await settled();
+    assert.equal(await capture.evaluate(() => document.activeElement?.matches('.image-viewer')), true);
+    await capture.press('Escape');
+    await closed();
 
     await open(); await settled();
     await capture.component('ex-image-viewer', component => component.loading.set(true));
@@ -105,6 +144,8 @@ export default async function* (capture) {
 
     await capture.component('ex-conversation-demo', component => component.imageShape.set('portrait'));
     await capture.viewport(420, 600); await capture.reducedMotion(true); await open(); await settled();
+    assert.equal(await verifyThumbnail(), true, 'Portrait thumbnail bounds must match its pixels');
+    assert.equal(await capture.evaluate(() => document.querySelector('.flight').hidden), true);
     const contained = await capture.evaluate(() => {
       const box = document.querySelector('.image-viewer').getBoundingClientRect();
       const image = document.querySelector('.picture').getBoundingClientRect();
@@ -117,6 +158,11 @@ export default async function* (capture) {
     await capture.component('ex-conversation-demo', component => component.imageShape.set('small'));
     await capture.viewport(420, 360); await open(); await settled();
     yield { name: theme + '-small-short-reduced', inspect: ['.image-viewer', '.picture', '.zoom'] };
+    await capture.click('.image-viewer .close'); await closed();
+    await capture.component('ex-conversation-demo', component => component.imageShape.set('transparent'));
+    await capture.viewport(420, 600); await open(); await settled();
+    assert.equal(await verifyThumbnail(), true, 'Transparent thumbnails keep their image bounds');
+    yield { name: theme + '-transparent-reduced', inspect: ['.image-viewer', '.picture', '.viewer-backdrop'] };
     await capture.click('.image-viewer .close'); await closed();
     await capture.component('ex-conversation-demo', component => component.imageShape.set('landscape'));
   }

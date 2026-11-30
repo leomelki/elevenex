@@ -13,6 +13,10 @@ ex-modal-layer { display: contents; }
 .ex-modal-layer > .ex-modal-face { z-index: 2; visibility: visible; }
 .ex-modal-layer > .ex-modal-shadow { background: transparent; }
 .ex-modal-layer.ex-modal-layer-retargeting, .ex-modal-layer.ex-modal-layer-retargeting > * { animation: none; }
+.ex-modal-layer.ex-modal-layer-custom-motion > * { animation: none; }
+.ex-modal-layer.ex-modal-layer-custom-motion > .ex-modal-dim { visibility: hidden; }
+/* The visual tail does not block a new click on the returning thumbnail. */
+.cdk-overlay-pane:has(> .ex-modal-layer-custom-motion.leaving) { pointer-events: none; }
 @keyframes ex-modal-layer-fade { from { opacity: 0; } }
 @keyframes ex-modal-layer-away { to { opacity: 0; } }
 @keyframes ex-modal-layer-pop { from { transform: translateY(8px) scale(.97); opacity: 0; } to { transform: none; opacity: 1; } }

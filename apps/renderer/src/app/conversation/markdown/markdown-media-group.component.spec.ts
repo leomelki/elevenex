@@ -8,6 +8,7 @@ const source = 'data:image/png;base64,iVBORw0KGgo=';
 const image = (src = source): MarkdownAsset => ({ kind: 'image', src, w: 1280, h: 720 });
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 });
 afterEach(() => { TestBed.resetTestingModule(); vi.unstubAllGlobals(); });
 
@@ -24,10 +25,10 @@ describe('asynchronous Markdown galleries', () => {
     const gallery = root.querySelector('.images');
     const slots = [...root.querySelectorAll('.image-slot')];
     expect(slots).toHaveLength(3);
-    expect(gallery?.classList.contains('strip')).toBe(true);
     assets.set(new Map([['/two.png', image()]])); fixture.detectChanges();
     const second = slots[1]?.querySelector('img');
     expect(second).not.toBeNull();
+    expect(slots[1]?.parentElement?.style.getPropertyValue('--image-ratio')).toBe(String(1280 / 720));
     assets.set(new Map([['/one.png', image(source + 'AA')], ['/two.png', image()], ['/three.png', { kind: 'image', src: '', w: 0, h: 0, error: 'Read failed' }]]));
     fixture.detectChanges();
     expect(root.querySelector('.images')).toBe(gallery);
@@ -51,6 +52,7 @@ describe('asynchronous Markdown galleries', () => {
     expect(root.querySelector('.compare-images')).toBe(frame); expect(slider?.disabled).toBe(true);
     assets.set(new Map([['/before.png', image()], ['/after.png', image(source + 'AA')]])); fixture.detectChanges();
     expect(root.querySelector('.compare-images')).toBe(frame); expect(root.querySelector('input')).toBe(slider);
+    expect(root.querySelector<HTMLElement>('.comparison')?.style.getPropertyValue('--compare-ratio')).toBe(String(1280 / 720));
     expect(slider?.disabled).toBe(false);
     root.querySelector('img')?.dispatchEvent(new Event('error')); fixture.detectChanges();
     expect(root.querySelector('.compare-images')).toBe(frame); expect(slider?.disabled).toBe(true);
@@ -73,18 +75,31 @@ describe('asynchronous Markdown galleries', () => {
     expect(root.querySelector('input[aria-label="Before and after comparison"]')).toBeNull();
   });
 
-  it('keeps the inspected image selected by path when an earlier image finishes loading', () => {
+  it('keeps the inspected image selected when an earlier image loads, then navigates in the same viewer', async () => {
     const fixture = TestBed.createComponent(MarkdownMediaGroupComponent);
     const assets = signal<ReadonlyMap<string, MarkdownAsset>>(new Map([['/two.png', image()]]));
     fixture.componentRef.setInput('items', [{ path: '/one.png', caption: 'One' }, { path: '/two.png', caption: 'Two' }]);
     fixture.componentRef.setInput('resolve', (path: string) => assets().get(path));
     fixture.detectChanges();
-    const dialog = (fixture.nativeElement as HTMLElement).querySelector('dialog')!;
-    dialog.showModal = vi.fn();
-    fixture.componentInstance.open('/two.png');
+    const opener = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[aria-label="Enlarge Two"]')!;
+    opener.focus();
+    opener.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const dialog = document.querySelector<HTMLElement>('.image-viewer')!;
+    expect(dialog.getAttribute('aria-label')).toBe('Two');
     assets.set(new Map([['/one.png', image(source + 'AA')], ['/two.png', image()]])); fixture.detectChanges();
-    expect(fixture.componentInstance.current()?.path).toBe('/two.png');
-    expect(fixture.componentInstance.viewerIndex()).toBe(1);
-    expect((fixture.nativeElement as HTMLElement).querySelector('dialog')).toBe(dialog);
+    expect(dialog.getAttribute('aria-label')).toBe('Two');
+    expect(dialog.querySelector('.counter')?.textContent?.trim()).toBe('2 / 2');
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    fixture.detectChanges();
+    expect(dialog.getAttribute('aria-label')).toBe('One');
+    expect(dialog.querySelector('.counter')?.textContent?.trim()).toBe('1 / 2');
+    expect(dialog.querySelector('.zoom-value')?.textContent?.trim()).toBe('Fit');
+    expect(document.querySelector('.image-viewer')).toBe(dialog);
+    dialog.querySelector<HTMLButtonElement>('.close button')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(opener);
   });
 });

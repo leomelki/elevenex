@@ -97,7 +97,10 @@ export default async function* (capture) {
     yield { name: theme + '-receipt-between-messages', inspect: [row('after-image'), row('second-result'), row('answer')], metadata: { tops } };
 
     await reveal(work);
-    await capture.waitFor(selector => document.querySelector(selector + ' .step-fold').getBoundingClientRect().height <= 1, row('late-result'));
+    await capture.waitFor(selectors => selectors.every(selector => {
+      const fold = document.querySelector(selector + ' .step-fold');
+      return fold?.hasAttribute('inert') && fold.getBoundingClientRect().height <= 1;
+    }), [row('second-result'), row('late-result')]);
     assert.equal(await hidden('second-result'), true);
     assert.equal(await hidden('late-result'), true);
   }

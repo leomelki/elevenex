@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+const ffmpeg = createRequire(new URL('../../../apps/backend/package.json', import.meta.url))('ffmpeg-static');
 
 /** Real selected files through the production composer; backend replies are preview-only. */
 export default async function* (capture) {
@@ -20,18 +25,12 @@ export default async function* (capture) {
       for (let i = 0; i < 3; i++) { ctx.fillStyle = ['#a6d8c7', '#68b49c', '#23856c'][i]; ctx.beginPath(); ctx.roundRect(54 + i * 235, 190, 210, 198, 16); ctx.fill(); }
       return canvas.toDataURL('image/png').split(',')[1];
     });
-    const video = await capture.evaluate(async () => {
-      const canvas = document.createElement('canvas'); canvas.width = 640; canvas.height = 360;
-      const ctx = canvas.getContext('2d'); ctx.fillStyle = '#174b43'; ctx.fillRect(0, 0, 640, 360);
-      ctx.fillStyle = '#d8f2e8'; ctx.font = '32px sans-serif'; ctx.fillText('Workspace walkthrough', 60, 180);
-      const stream = canvas.captureStream(6), chunks = [];
-      const recorder = new window.MediaRecorder(stream, { mimeType: 'video/webm' });
-      const blob = await new Promise(resolve => { recorder.ondataavailable = e => chunks.push(e.data); recorder.onstop = () => resolve(new window.Blob(chunks, { type: 'video/webm' })); recorder.start(); let frame = 0; const timer = window.setInterval(() => { ctx.fillStyle = '#3fd2c3'; ctx.fillRect(60, 240, ++frame * 42, 6); }, 60); setTimeout(() => { window.clearInterval(timer); recorder.stop(); }, 600); });
-      for (const track of stream.getTracks()) track.stop();
-      return await new Promise(resolve => { const reader = new window.FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]); reader.readAsDataURL(blob); });
-    });
     const png = join(directory, 'workspace-direction.png'), clip = join(directory, 'walkthrough.webm'), notes = join(directory, 'review-notes.txt');
-    await writeFile(png, Buffer.from(image, 'base64')); await writeFile(clip, Buffer.from(video, 'base64')); await writeFile(notes, 'Compare the spacing and motion in the attached direction.');
+    await writeFile(png, Buffer.from(image, 'base64'));
+    await writeFile(notes, 'Compare the spacing and motion in the attached direction.');
+    // Canvas recording can yield an empty WebM in the offscreen Windows capture.
+    await promisify(execFile)(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+      '-i', 'testsrc2=size=480x270:rate=8:duration=1.5', '-c:v', 'libvpx', '-threads', '1', clip], { timeout: 10000 });
     const settledComposer = () => capture.waitFor(() => [...document.querySelector('ex-composer').getAnimations({ subtree: true })].every(animation => !Number.isFinite(animation.effect?.getComputedTiming().endTime) || animation.playState !== 'running'));
     const control = async selector => { await settledComposer(); await capture.click(selector); };
     const choose = async files => {
@@ -59,6 +58,11 @@ export default async function* (capture) {
       assert.equal(await capture.evaluate(() => document.querySelector('ex-message.user video').getAttribute('aria-label')), 'walkthrough.webm');
       await capture.evaluate(() => document.querySelector('ex-message.user:has(video)').scrollIntoView({ block: 'center', behavior: 'instant' }));
       assert.equal(await capture.evaluate(() => [...document.querySelectorAll('ex-message.user .media')].every(card => card.getBoundingClientRect().height <= 180)), true, 'Sent previews should remain compact');
+      assert.equal(await capture.evaluate(() => {
+        const image = document.querySelector('ex-message.user .image img');
+        const bounds = image.getBoundingClientRect();
+        return Math.abs(bounds.width / bounds.height - image.naturalWidth / image.naturalHeight) < 0.02;
+      }), true, 'The sent thumbnail should follow the image aspect ratio');
       await capture.evaluate(() => document.querySelector('ex-message.user video').focus());
       for (const type of ['keyDown', 'keyUp']) await capture.cdp('Input.dispatchKeyEvent', { type, key: ' ', code: 'Space', windowsVirtualKeyCode: 32, ...(type === 'keyDown' ? { text: ' ' } : {}) });
       await capture.waitFor(() => document.querySelector('ex-message.user video')?.currentTime > 0);
@@ -70,9 +74,10 @@ export default async function* (capture) {
       await capture.settle();
       yield { name: `${theme}-sent-media`, inspect: ['ex-message.user', 'ex-message.user video', 'ex-message.user .attachments'] };
       await capture.click('ex-message.user button[aria-label^="Enlarge"]');
-      await capture.waitFor(() => document.querySelector('dialog[open] img'));
-      yield { name: `${theme}-image-viewer`, inspect: ['dialog[open]'] };
+      await capture.waitFor(() => document.querySelector('.image-viewer .picture.ready'));
+      yield { name: `${theme}-image-viewer`, inspect: ['.image-viewer', '.picture'] };
       await capture.press('Escape');
+      await capture.waitFor(() => !document.querySelector('.image-viewer'));
       assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('aria-label')?.startsWith('Enlarge')), true);
       // A failed upload stays removable/retryable and cannot be sent.
       await capture.component('ex-connected-workspace-demo', c => { c.fixture.chat.uploadState = 'failed'; });

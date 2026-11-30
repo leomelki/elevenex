@@ -6,7 +6,7 @@ export default async function* (capture) {
   const phase = value => capture.component('ex-conversation-demo', (owner, value) => owner.mediaPhase.set(value), value);
   const geometry = () => capture.evaluate(() => [...document.querySelectorAll('.image-preview-demo .media-frame, .async-media .image-slot, .async-media .compare-images, .async-media .media-window')].map(element => {
     const rect = element.getBoundingClientRect();
-    return { width: rect.width, height: rect.height, availableWidth: element.parentElement.clientWidth };
+    return { width: rect.width, height: rect.height };
   }));
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme);
@@ -16,23 +16,35 @@ export default async function* (capture) {
       await phase('loading');
       const before = await geometry();
       assert.equal(before.length, 6, 'Reserve the standalone image, three gallery slots, the comparison and the recording');
-      for (const frame of before) {
-        assert.ok(Math.abs(frame.width - frame.availableWidth) <= 1, 'The height cap narrowed a media frame');
-      }
       for (const value of ['partial', 'ready', 'error', 'ready']) {
         await phase(value);
-        assert.deepEqual(await geometry(), before, `${value} changed media geometry`);
+        assert.deepEqual((await geometry()).map(frame => frame.height), before.map(frame => frame.height),
+          `${value} changed gallery, comparison or recording height`);
       }
+      const ready = await geometry();
+      assert.ok(ready[1].width < before[1].width / 2, 'The portrait slot should narrow to the image');
+      assert.ok(ready[4].width < before[4].width, 'The comparison stage should fit its portrait images');
+      assert.equal(await capture.evaluate(() => {
+        const thumbs = [...document.querySelectorAll('.async-gallery .image img')];
+        return thumbs.length === 3 && thumbs.every((image, index) => {
+          const box = image.getBoundingClientRect();
+          const previous = thumbs[index - 1]?.getBoundingClientRect();
+          return Math.abs(box.width / box.height - image.naturalWidth / image.naturalHeight) < 0.02
+            && (!previous || box.left - previous.right <= 9);
+        });
+      }), true, 'Mixed viewport widths should keep tightly packed, undistorted thumbnails');
       await capture.evaluate(() => document.querySelector('.async-gallery').scrollIntoView({ block: 'center' }));
       await capture.evaluate(() => document.querySelector('.async-gallery .image').focus());
       await capture.press('Enter');
-      await capture.waitFor(() => document.querySelector('.async-gallery dialog[open]'));
+      await capture.waitFor(() => document.querySelector('.image-viewer[aria-label="One"] .picture.ready'));
       await capture.press('ArrowRight');
-      await capture.press('Escape');
-      await capture.waitFor(() => !document.querySelector('.async-gallery dialog[open]'));
-      assert.equal(await capture.evaluate(() => !!document.activeElement?.closest('.async-gallery')), true);
+      await capture.waitFor(() => document.querySelector('.image-viewer[aria-label="Two"] .picture.ready'));
       const prefix = `${theme}-${narrow ? 'narrow-reduced' : 'wide'}`;
-      yield { name: `${prefix}-gallery-ready`, inspect: ['.async-gallery .image-slot'], metadata: { frames: before } };
+      yield { name: `${prefix}-gallery-viewer`, inspect: ['.image-viewer', '.picture', '.navigation'] };
+      await capture.press('Escape');
+      await capture.waitFor(() => !document.querySelector('.image-viewer'));
+      assert.equal(await capture.evaluate(() => !!document.activeElement?.closest('.async-gallery')), true);
+      yield { name: `${prefix}-gallery-ready`, inspect: ['.async-gallery .image-slot'], metadata: { frames: ready } };
       await capture.evaluate(() => document.querySelector('.async-comparison').scrollIntoView({ block: 'center' }));
       yield { name: `${prefix}-comparison-ready`, inspect: ['.async-comparison .compare-images', '.async-comparison input'] };
       await phase('error');

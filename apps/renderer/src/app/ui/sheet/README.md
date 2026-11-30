@@ -11,6 +11,16 @@ restored focus. Owners can use it to hand off to another dialog while retaining
 the outgoing data until that boundary; cancelled/interrupted exits do not emit it.
 Keep the projected dialog/data present while the layer closes.
 
+The optional `createMotion` factory supplies a visual lifecycle for surfaces
+such as the image viewer. It receives the attached layer and returns a
+`ModalLayerMotion`. The layer calls `retarget` on entry, exit and reversals,
+and `dispose` when the portal detaches. The visual lifecycle returns `true`
+when the requested pose has settled and `false` when superseded, owns reduced
+motion and backdrop rendering, and releases its resources on disposal. The
+layer retains its dismissal and focus ownership, using `from` as the opener
+for a custom transition when an origin is supplied. `recede=false` skips the
+background transform while preserving its inert state and overlay ordering.
+
 With `from`, the dialog morphs out of the painted trigger over 560ms and returns
 over 500ms on the machine-launch curve. The box clips a uniformly cover-fit
 dialog, while the trigger's copied face rides it and fades. A separate shadow

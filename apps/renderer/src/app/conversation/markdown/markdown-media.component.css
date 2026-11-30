@@ -1,29 +1,15 @@
 :host {
   display: block;
   margin: var(--space-3) 0;
+  --thumbnail-height: 380px;
+  --thumbnail-radius: var(--radius-md);
+}
+:host.compact {
+  --thumbnail-height: 148px;
+  --thumbnail-radius: var(--radius-sm);
 }
 figure {
   margin: 0;
-}
-.image {
-  padding: 0;
-  display: block;
-  background: transparent;
-  border: 0;
-  cursor: zoom-in;
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  inset: 0;
-}
-img {
-  display: block;
-  max-width: 100%;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
 }
 figcaption {
   margin-top: var(--space-1);
@@ -43,6 +29,26 @@ button {
 button:focus-visible {
   outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
+}
+button.image {
+  display: block;
+  max-inline-size: 100%;
+  padding: 0;
+  border-radius: var(--thumbnail-radius);
+  background: transparent;
+  cursor: zoom-in;
+}
+.image img {
+  display: block;
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: 100%;
+  max-block-size: var(--thumbnail-height);
+  border-radius: inherit;
+}
+button.image:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 .page {
   border: 1px solid var(--line);
@@ -68,14 +74,14 @@ header span {
   width: 100%;
   border-radius: 0;
 }
-.media-frame {
+.media-frame.placeholder {
   position: relative;
   inline-size: 100%;
   aspect-ratio: 16 / 9;
-  max-height: 380px;
+  max-height: var(--thumbnail-height);
   overflow: hidden;
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  border-radius: var(--thumbnail-radius);
+  background: var(--surface);
 }
 .media-status {
   position: absolute;
@@ -91,8 +97,7 @@ header span {
   font-size: var(--text-caption-size);
   overflow: auto;
 }
-:host.compact .media-frame {
+:host.compact .media-frame.placeholder {
   aspect-ratio: auto;
   height: 148px;
-  border-radius: var(--radius-sm);
 }
