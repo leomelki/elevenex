@@ -3,6 +3,7 @@ import { signal } from '@angular/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackendResult, ElevenexBridge, WorkspaceCommitPreview, WorkspaceGitSummary } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceTaskGitService } from './workspace-task-git.service';
 import type { WorkspaceSelection } from './workspace.models';
@@ -16,11 +17,12 @@ async function settle(): Promise<void> { for (let index = 0; index < 8; index++)
 function setup() {
   const selected = signal<WorkspaceSelection | null>({ scopeId: 'scope', taskId: 1, sessionId: 2 });
   const task = signal({ state: 'ready', archivedAt: null });
-  const store = { taskSelection: selected, offline: signal(false), selected, selectedTask: task, commitPanelAvailable: signal(true), reconcileTaskBranch: vi.fn() };
+  const nativeHidden = signal(false);
+  const store = { taskSelection: selected, offline: signal(false), selected, selectedTask: task, selectedTaskHasActivity: signal(false), commitPanelAvailable: signal(true), reconcileTaskBranch: vi.fn() };
   const bridge = { workspaceGit: vi.fn(async () => ok(summary)), workspaceGitAction: vi.fn(async () => ok(summary)), workspaceCommitPreview: vi.fn(async (): Promise<BackendResult<WorkspaceCommitPreview>> => ({ ok: true, value: preview })) } satisfies Pick<ElevenexBridge, 'workspaceGit' | 'workspaceGitAction' | 'workspaceCommitPreview'>;
-  TestBed.configureTestingModule({ providers: [WorkspaceTaskGitService, { provide: WorkspaceStore, useValue: store }, { provide: ELEVENEX_BRIDGE, useValue: bridge }, { provide: BackendClientService, useValue: { state: signal({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' } } }) } }] });
+  TestBed.configureTestingModule({ providers: [WorkspaceTaskGitService, { provide: WorkspaceStore, useValue: store }, { provide: ELEVENEX_BRIDGE, useValue: bridge }, { provide: WindowVisibilityService, useValue: { nativeHidden } }, { provide: BackendClientService, useValue: { state: signal({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' } } }) } }] });
   const git = TestBed.inject(WorkspaceTaskGitService); TestBed.tick();
-  return { git, bridge, store, selected, task };
+  return { git, bridge, store, selected, task, nativeHidden };
 }
 afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
@@ -180,6 +182,35 @@ describe('WorkspaceTaskGitService', () => {
     expect(git.state()).toMatchObject({ files: 2, add: 5, del: 1 });
     await vi.advanceTimersByTimeAsync(5000); expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
     TestBed.resetTestingModule(); await vi.advanceTimersByTimeAsync(10000);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
+  });
+
+  it('backs off quiet Git scans, observes incoming commits, and refreshes immediately on activity', async () => {
+    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const { git, bridge, store } = setup(); await settle();
+    bridge.workspaceGit.mockResolvedValue(ok({ ...summary, behind: 10 }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(git.summary()?.behind).toBe(10);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(3);
+    const before = git.summary();
+    store.selectedTaskHasActivity.set(true); TestBed.tick(); await settle();
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(4);
+    expect(git.summary()).toBe(before);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(6);
+  });
+
+  it('pauses Git checks while the native window is minimized even if the document stays visible', async () => {
+    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const { bridge, nativeHidden } = setup(); await settle();
+    nativeHidden.set(true); TestBed.tick();
+    window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(1);
+    nativeHidden.set(false); TestBed.tick(); await settle();
     expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
   });
 

@@ -2,10 +2,20 @@ import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } f
 import { DOCUMENT } from '@angular/common';
 import type { WorkspaceCommitPreview, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 import type { GitState } from '../tasks';
 import { WorkspaceStore } from './workspace.store';
 
 type GitCommand<Action = WorkspaceGitAction> = Action extends WorkspaceGitAction ? Omit<Action, 'taskId'> : never;
+const activePollMs = 5000;
+const idlePollMs = 20_000;
+
+function sameLocalStatus(previous: WorkspaceGitSummary | null, next: WorkspaceGitSummary): boolean {
+  return !!previous && previous.taskId === next.taskId && previous.branch === next.branch &&
+    previous.changesRevision === next.changesRevision && previous.ahead === next.ahead &&
+    previous.files === next.files && previous.additions === next.additions &&
+    previous.deletions === next.deletions && previous.conflicted === next.conflicted;
+}
 
 /** Selected-task git state has its own request lifetime, independent of sidebar pages. */
 @Injectable()
@@ -14,6 +24,7 @@ export class WorkspaceTaskGitService {
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private readonly backend = inject(BackendClientService);
   private readonly document = inject(DOCUMENT);
+  private readonly visibility = inject(WindowVisibilityService);
   readonly summary = signal<WorkspaceGitSummary | null>(null);
   readonly commitPreview = signal<WorkspaceCommitPreview | null>(null);
   readonly loading = signal(false);
@@ -32,6 +43,7 @@ export class WorkspaceTaskGitService {
   private disposed = false;
   private selectionEpoch = 0;
   private pollTimer?: ReturnType<typeof setTimeout>;
+  private pollDelay = activePollMs;
   private reading = false;
   private previewGeneration = 0;
   private previewRevision?: string;
@@ -45,6 +57,7 @@ export class WorkspaceTaskGitService {
         this.selectionEpoch++;
         this.revision++;
         clearTimeout(this.pollTimer);
+        this.pollDelay = activePollMs;
         clearTimeout(this.phaseTimer);
         this.phase.set(null);
         this.summary.set(null);
@@ -73,18 +86,36 @@ export class WorkspaceTaskGitService {
         this.busy.set(null); this.phase.set(null);
       });
     });
-    const refreshVisible = () => { if (!this.document.hidden) void this.refresh(true); };
+    effect(() => {
+      if (this.store.selectedTaskHasActivity()) untracked(() => {
+        this.pollDelay = activePollMs;
+        if (!this.hidden()) void this.refresh(true, true);
+      });
+    });
+    const refreshVisible = () => {
+      clearTimeout(this.pollTimer);
+      this.pollDelay = activePollMs;
+      if (!this.hidden()) void this.refresh(true, true);
+    };
+    let wasNativelyHidden = false;
+    effect(() => {
+      const hidden = this.visibility.nativeHidden();
+      if (hidden === wasNativelyHidden) return;
+      wasNativelyHidden = hidden;
+      untracked(refreshVisible);
+    });
     this.document.addEventListener('visibilitychange', refreshVisible);
     this.document.defaultView?.addEventListener('focus', refreshVisible);
     inject(DestroyRef).onDestroy(() => { this.disposed = true; this.revision++; this.clearCommitPreview(); clearTimeout(this.pollTimer); clearTimeout(this.phaseTimer); this.document.removeEventListener('visibilitychange', refreshVisible); this.document.defaultView?.removeEventListener('focus', refreshVisible); });
   }
 
-  async refresh(background = false): Promise<void> {
+  async refresh(background = false, immediate = false): Promise<void> {
     const selected = this.store.taskSelection();
     if (!selected || !this.key() || this.busy() || !this.current(selected.scopeId, selected.taskId)) return;
     // An explicit pull status check can supersede a quiet poll. Only the latest read can publish.
     if (this.reading && (background || this.loading() || !this.pullError())) return;
     clearTimeout(this.pollTimer);
+    if (!background || immediate) this.pollDelay = activePollMs;
     const revision = ++this.revision;
     this.reading = true;
     if (!background) { this.loading.set(true); this.error.set(null); }
@@ -92,13 +123,26 @@ export class WorkspaceTaskGitService {
       const result = await this.bridge.workspaceGit(selected.scopeId, selected.taskId);
       if (!this.current(selected.scopeId, selected.taskId) || revision !== this.revision) return;
       if (result.ok) {
+        // Incoming upstream commits should update the header without keeping
+        // filesystem scans at the active cadence in an otherwise quiet task.
+        const quiet = background && !immediate && result.value.changesRevision &&
+          sameLocalStatus(this.summary(), result.value) && !this.store.selectedTaskHasActivity();
+        this.pollDelay = quiet ? Math.min(this.pollDelay * 2, idlePollMs) : activePollMs;
         this.acceptSummary(result.value);
         if (!background) this.pullError.set(null);
         if (!this.pullError()) this.uncertain.set(false);
         void this.preloadCommitPreview(selected.scopeId, selected.taskId);
       }
-      else if (!background) this.statusReadFailed(result.error.message);
-    } catch { if (!background && this.current(selected.scopeId, selected.taskId) && revision === this.revision) this.statusReadFailed('Git status could not be loaded.'); }
+      else {
+        this.pollDelay = activePollMs;
+        if (!background) this.statusReadFailed(result.error.message);
+      }
+    } catch {
+      if (this.current(selected.scopeId, selected.taskId) && revision === this.revision) {
+        this.pollDelay = activePollMs;
+        if (!background) this.statusReadFailed('Git status could not be loaded.');
+      }
+    }
     finally { if (revision === this.revision) { this.reading = false; this.loading.set(false); this.schedule(); } }
   }
 
@@ -116,6 +160,7 @@ export class WorkspaceTaskGitService {
     this.revision++; this.reading = false; this.loading.set(false);
     this.clearCommitPreview();
     clearTimeout(this.pollTimer);
+    this.pollDelay = activePollMs;
     this.busy.set(input.type); this.error.set(null);
     if (input.type === 'sync') this.pullError.set(null);
     if (input.type === 'commit') { this.phase.set(input.message ? 'committing' : 'writing'); this.watchPhase(selected.scopeId, selected.taskId, epoch); }
@@ -158,9 +203,12 @@ export class WorkspaceTaskGitService {
   private acceptSummary(summary: WorkspaceGitSummary): void {
     // A panel read has its own validated revision. Background working edits only
     // invalidate the cache; task changes and mutations invalidate its lifetime.
-    if (summary.changesRevision !== this.summary()?.changesRevision) {
+    const previous = this.summary();
+    if (summary.changesRevision !== previous?.changesRevision) {
       this.previewRequest = undefined; this.previewRevision = undefined; this.previewCheckedAt = 0;
     }
+    if (sameLocalStatus(previous, summary) && previous?.upstream === summary.upstream &&
+      previous.behind === summary.behind && previous.commitPhase === summary.commitPhase) return;
     this.summary.set(summary);
   }
 
@@ -171,7 +219,7 @@ export class WorkspaceTaskGitService {
 
   private async preloadCommitPreview(scope: string, taskId: number): Promise<void> {
     if (!this.summary()?.files || !this.store.commitPanelAvailable()) { this.clearCommitPreview(); return; }
-    if (this.document.hidden) return;
+    if (this.hidden()) return;
     const revision = this.summary()?.changesRevision;
     // Old engines omit the token and retain bounded polling. New engines skip unchanged pages.
     if (revision && this.commitPreview() && this.previewRevision === revision) return;
@@ -194,9 +242,10 @@ export class WorkspaceTaskGitService {
     }, 1000);
   }
   private current(scope: string, taskId: number): boolean { return !this.disposed && !!this.key() && this.backend.state().scope?.id === scope && this.store.taskSelection()?.scopeId === scope && this.store.taskSelection()?.taskId === taskId; }
+  private hidden(): boolean { return this.document.hidden || this.visibility.nativeHidden(); }
   private schedule(): void {
     clearTimeout(this.pollTimer);
-    if (this.disposed || this.document.hidden || !this.store.taskSelection() || this.store.offline()) return;
-    this.pollTimer = setTimeout(() => { this.pollTimer = undefined; if (!this.document.hidden) void this.refresh(true); }, 5000);
+    if (this.disposed || this.hidden() || !this.store.taskSelection() || this.store.offline()) return;
+    this.pollTimer = setTimeout(() => { this.pollTimer = undefined; if (!this.hidden()) void this.refresh(true); }, this.pollDelay);
   }
 }

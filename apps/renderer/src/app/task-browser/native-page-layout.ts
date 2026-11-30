@@ -105,7 +105,7 @@ export class NativePageLayout {
         });
     }
     if (moving) this.invalidate();
-    else if (!blocked) this.timer = setTimeout(() => this.measure(), heartbeatMs);
+    else if (visible) this.timer = setTimeout(() => this.measure(), heartbeatMs);
   }
   private checkOverlays(rect?: DOMRect): boolean {
     let blocked = !!this.overlays.querySelector('[role="dialog"], [role="menu"], [aria-modal="true"]');

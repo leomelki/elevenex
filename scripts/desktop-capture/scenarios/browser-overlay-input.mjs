@@ -5,6 +5,11 @@ import assert from 'node:assert/strict';
 export default async function* browserOverlayInput(capture) {
   await capture.evaluate(() => { location.href = '/task-browser'; });
   await capture.waitFor(() => document.querySelector('.start-page'));
+  await capture.evaluate(() => new Promise(resolve => setTimeout(resolve, 600)));
+  assert.equal(await capture.component('ex-task-browser', component => component.store.bridge.lastLayout), null,
+    'A blank tab never sends a page layout lease');
+  // The fixture supplies a URL and placeholder pixels without opening a guest.
+  await capture.click('.start-page .server-options button:first-child');
   const clearReceipt = () => capture.component('ex-task-browser', component => { component.store.bridge.lastLayout = null; });
   const ready = value => capture.waitFor(expected => {
     const owner = globalThis.ng.getComponent(document.querySelector('ex-task-browser'));

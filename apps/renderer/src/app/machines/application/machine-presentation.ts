@@ -11,6 +11,7 @@ const progress = (received: number, total: number | null): number | undefined =>
 export function localMachine(status: BackendStatus, name: string): Machine {
   const base = { id: 'local', name, kind: 'local', color: 'pine', address: 'Agents and files stay on this computer' } as const;
   switch (status.phase) {
+    case 'idle': return { ...base, conn: 'idle', last: 'Open to start' };
     case 'ready': return { ...base, conn: 'live', status: 'Ready to work' };
     case 'failed': return { ...base, conn: 'fail', last: status.message, error: { step: failureStep(status.message) } };
     case 'stopped': case 'stopping': return { ...base, conn: 'idle', last: 'Engine stopped · open to restart' };

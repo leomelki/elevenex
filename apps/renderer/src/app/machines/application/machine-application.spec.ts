@@ -21,6 +21,17 @@ describe('Production machine application', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); });
 
+  it('leaves the local engine idle on Home until its card is chosen', async () => {
+    const { platform, launcher } = setup();
+    const select = vi.spyOn(platform, 'selectEnvironment');
+    platform.setLocal({ phase: 'idle', version: null });
+    await flush();
+    expect(launcher.machines()[0]?.busy).toBeUndefined();
+    expect(select).not.toHaveBeenCalled();
+    await launcher.choose('local');
+    expect(select).toHaveBeenCalledExactlyOnceWith({ kind: 'local' });
+  });
+
   it('opens retained error details without retrying and ignores a stale error menu after recovery', async () => {
     const { platform } = setup(), actions = TestBed.inject(MachineActionsService); await flush();
     const message = 'Backend stopped during startup (1).\n\nstderr:\nCould not load better-sqlite3';

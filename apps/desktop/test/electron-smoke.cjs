@@ -328,14 +328,32 @@ void (async () => {
     version: await window.elevenex.appVersion(),
     status: await window.elevenex.gitStatus('/mock/workspace'),
     invalidRejected: await window.elevenex.gitStatus('').then(() => false, () => true),
-    backend: await window.elevenex.retryBackend(),
+    idleBackend: await window.elevenex.backendStatus(),
   }))()`);
   assert.equal(bridge.node, 'undefined');
-  assert.deepEqual(bridge.keys, ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, ...terminalMethods, ...appMethods, ...chatStreamMethods, 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatPromptEdit', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'taskBrowserRead', 'taskBrowserCommand', 'taskBrowserConfigure', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'].sort());
+  assert.deepEqual(bridge.keys, ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, ...terminalMethods, ...appMethods, ...chatStreamMethods, 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatPromptEdit', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'taskBrowserRead', 'taskBrowserCommand', 'taskBrowserConfigure', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'].sort());
   assert.equal(typeof bridge.version, 'string');
   assert.deepEqual(bridge.status, { path: '/mock/workspace', branch: 'main', staged: [], modified: ['README.md'], untracked: [], mock: true });
   assert.equal(bridge.invalidRejected, true);
-  assert.deepEqual(bridge.backend, { phase: 'ready', version: revision, url: backendUrl });
+  assert.deepEqual(bridge.idleBackend, { phase: 'idle', version: null });
+  window.show();
+  assert.equal(await window.webContents.executeJavaScript('window.elevenex.windowHidden()'), false);
+  const hidden = window.webContents.executeJavaScript(`new Promise(resolve => {
+    const stop = window.elevenex.onWindowHiddenChanged(value => { if (value) { stop(); resolve(value); } });
+  })`);
+  // An IPC round trip lets the preload install its listener before the OS event.
+  await window.webContents.executeJavaScript('window.elevenex.windowHidden()');
+  if (process.platform === 'win32') window.minimize();
+  else window.hide();
+  assert.equal(await hidden, true);
+  assert.equal(await window.webContents.executeJavaScript('window.elevenex.windowHidden()'), true);
+  if (window.isMinimized()) window.restore();
+  window.show();
+  assert.equal(await window.webContents.executeJavaScript('window.elevenex.windowHidden()'), false);
+  await window.webContents.executeJavaScript('window.elevenex.selectEnvironment({kind:"local"})');
+  assert.notEqual(await window.webContents.executeJavaScript('window.elevenex.backendStatus().then(status => status.phase)'), 'idle');
+  const backend = await window.webContents.executeJavaScript('window.elevenex.retryBackend()');
+  assert.deepEqual(backend, { phase: 'ready', version: revision, url: backendUrl });
   const machine = await window.webContents.executeJavaScript('window.elevenex.machineState()');
   assert.equal(machine.hasOpenedMachine, false);
   assert.equal(machine.localBackend.phase, 'ready');

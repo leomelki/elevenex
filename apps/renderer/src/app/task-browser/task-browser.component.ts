@@ -8,6 +8,7 @@ import { BrowserViewComponent, type BrowserTab, type BrowserTarget, type Browser
 import { ButtonComponent, DropdownComponent, FoldComponent, IconComponent, ModalLayerComponent } from '../ui';
 import { TaskBrowserStore } from './task-browser.store';
 import { NativePageLayout } from './native-page-layout';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 export interface BrowserComposerIntent { readonly scopeId: string; readonly taskId: number; readonly sessionId: number; readonly text: string; readonly element?: BrowserElementSnapshot }
 @Component({
   selector: 'ex-task-browser',
@@ -75,10 +76,15 @@ export class TaskBrowserComponent {
     return { x: point.x, y: point.y, pulse: raw.pulse };
   });
   private readonly overlays = inject(OverlayContainer);
+  private readonly visibility = inject(WindowVisibilityService);
   private readonly surface = viewChild<ElementRef<HTMLElement>>('surface');
   private readonly surfaces = viewChild(BrowserSurfacesComponent);
   private readonly layoutEpoch = computed(() => this.store.state()?.surfaceEpoch ?? 0);
   private readonly layoutGeneration = computed(() => this.current()?.generation ?? 0);
+  private readonly presentPage = computed(() => {
+    const tab = this.current();
+    return this.active() && !this.visibility.nativeHidden() && !!tab && !tab.detached && (!!tab.url || tab.by === 'agent');
+  });
   private pageLayout?: NativePageLayout;
   protected readonly browser = viewChild(BrowserViewComponent);
   private openedIdentity = '';
@@ -131,9 +137,9 @@ export class TaskBrowserComponent {
     });
     afterRenderEffect(onCleanup => {
       const scope = this.scopeId(), task = this.taskId();
-      if (!scope || !task || !this.active() || !this.store.bridge.taskBrowserLayout) return;
+      if (!scope || !task || !this.presentPage() || !this.store.bridge.taskBrowserLayout) return;
       const layout = new NativePageLayout(() => this.surface()?.nativeElement,
-        () => this.active(),
+        this.presentPage,
         input => this.store.bridge.taskBrowserLayout(scope, task, { ...input, ownerGeneration: this.layoutGeneration(), surfaceEpoch: this.layoutEpoch() }),
         () => this.store.bridge.taskBrowserHide(scope, task), this.layoutEpoch, this.overlays.getContainerElement(), this.layoutGeneration);
       this.pageLayout = layout;
@@ -143,7 +149,7 @@ export class TaskBrowserComponent {
       this.surface();
       this.layoutGeneration();
       this.layoutEpoch();
-      this.active();
+      this.presentPage();
       this.pageLayout?.invalidate();
     });
     // After picker ownership is recorded: a manual pick goes straight into the chat as a pin; there is no question card.

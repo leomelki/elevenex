@@ -9,6 +9,7 @@ import { DOCUMENT } from '@angular/common';
 import { isWorkspacePriorityStatus } from '@elevenex/shared';
 import type { BackendResult, EnvironmentContext, EnvironmentSelection, WorkspacePage, WorkspaceViewState, WorkspaceCreateProject, WorkspaceBranch, WorkspaceProject, WorkspaceProjectDetail, WorkspaceRepository, WorkspaceRevision, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 import type { Machine } from '../machines';
 import type { ConversationMention } from '../conversation';
 import type { SessionAgentReference } from '@elevenex/shared';
@@ -37,6 +38,7 @@ export class WorkspaceStore {
   private readonly backend = inject(BackendClientService);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private readonly document = inject(DOCUMENT);
+  private readonly visibility = inject(WindowVisibilityService);
   private readonly machineState = signal<Machine | null>(null);
   private readonly enabled = signal(false);
   private readonly projectRecords = signal<readonly WorkspaceProject[]>([]);
@@ -283,9 +285,16 @@ export class WorkspaceStore {
           }, () => this.valid(next) && !this.loading() && !this.busy() && !this.pendingTask() && !this.sessionCreation.items().some(item => item.status === 'creating'), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: (after, requestId) => {
             const wait = () => this.bridge.workspaceWait(next, { after, requestId });
             return this.taskAppsAvailable() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait();
-          }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) });
+          }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) }, this.visibility.nativeHidden);
         }
       });
+    });
+    let wasNativelyHidden = false;
+    effect(() => {
+      const hidden = this.visibility.nativeHidden();
+      if (hidden === wasNativelyHidden) return;
+      wasNativelyHidden = hidden;
+      untracked(() => this.observer?.visibilityChanged());
     });
     effect(() => {
       const scope = this.scopeId(), environment = this.backend.state().scope?.environment;

@@ -53,6 +53,10 @@ export default async function* (capture) {
       const glyph = document.querySelector(selector);
       return !!glyph.querySelector('svg[data-status="running"]') && !glyph.getAnimations().some(animation => animation.playState === 'running');
     }, runningCounter), true, 'Zero keeps its Running icon without continuous motion');
+    assert.equal(await capture.evaluate(() => {
+      const hidden = [...document.querySelectorAll('ex-task-signal .running.hidden ex-status-glyph')];
+      return hidden.length > 0 && hidden.every(glyph => glyph.getAnimations().every(animation => animation.playState !== 'running'));
+    }), true, 'Hidden running slots keep their space without drawing animation frames');
     yield { name: `${theme}-quiet-sidebar`, inspect: ['ex-status-summary'] };
 
     await capture.component('ex-connected-workspace-demo', component => component.fixture.sidebarState('many'));
@@ -63,10 +67,10 @@ export default async function* (capture) {
 
     const running = await capture.evaluate(() => {
       const animations = document.getAnimations().filter(animation =>
-        animation.effect?.getTiming().iterations === Infinity && animation.effect.target?.closest('ex-status-glyph'));
+        animation.playState === 'running' && animation.effect?.getTiming().iterations === Infinity && animation.effect.target?.closest('ex-status-glyph'));
       return { count: animations.length, htmlSurfaces: animations.every(animation => animation.effect.target instanceof window.HTMLElement) };
     });
-    assert.ok(running.count >= 30, 'Exercise the populated sidebar, not an empty animation sample');
+    assert.ok(running.count > 1, 'Visible running task and session indicators still animate');
     assert.equal(running.htmlSurfaces, true, 'Continuous status rotation must avoid SVG layout');
     // An rAF probe would itself request main-thread frames throughout this idle
     // interval. Let compositor-only indicators run without that measurement work.

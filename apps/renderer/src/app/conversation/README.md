@@ -206,7 +206,8 @@ The source prompt must be fully above a 12%-of-height reading buffer (clamped to
 prevents a barely clipped prompt from immediately being repeated. Viewports
 below 240px suppress it. Background history reads and failures retain the available reminder; their status
 sits at the lower left, clear of the reminder and return control. Removing a focused
-reminder hands focus to the transcript.
+reminder hands focus to the transcript. During a fast wheel scroll, the capsule
+holds its current prompt and catches up when scrolling settles.
 
 Motion: on first paint the reminder is simply there. Later it un-blurs and
 springs in from 88% scale (`dur-glide`, `ease-spring`) and leaves on `ease-in`

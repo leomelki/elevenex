@@ -16,8 +16,8 @@ export class WorkspaceNavigationObserver {
   private supportsWait = false;
   private resumeRequested = false;
   private requestId?: string;
-  private readonly visible = () => {
-    if (this.document.hidden) { clearTimeout(this.timer); this.cancelWait(); }
+  readonly visibilityChanged = () => {
+    if (this.hidden()) { clearTimeout(this.timer); this.cancelWait(); }
     else if (this.reading) this.resumeRequested = true;
     else void this.check();
   };
@@ -29,24 +29,25 @@ export class WorkspaceNavigationObserver {
     private readonly changed: () => Promise<void>,
     private readonly failed: (message: string) => void,
     private readonly waiter?: RevisionWaiter,
+    private readonly nativeHidden: () => boolean = () => false,
   ) {
-    this.document.addEventListener('visibilitychange', this.visible);
-    this.document.defaultView?.addEventListener('focus', this.visible);
+    this.document.addEventListener('visibilitychange', this.visibilityChanged);
+    this.document.defaultView?.addEventListener('focus', this.visibilityChanged);
     void this.check(true);
   }
 
   /** The focused conversation changed. Reuse the current watch slot immediately
    * so a later launch is observed against the new conversation's baseline. */
   restartWait(): void {
-    if (this.stopped || this.document.hidden) return;
+    if (this.stopped || this.hidden()) return;
     if (this.reading) { this.resumeRequested = true; this.cancelWait(); }
     else void this.check();
   }
 
   dispose(): void {
     this.stopped = true; clearTimeout(this.timer); this.cancelWait();
-    this.document.removeEventListener('visibilitychange', this.visible);
-    this.document.defaultView?.removeEventListener('focus', this.visible);
+    this.document.removeEventListener('visibilitychange', this.visibilityChanged);
+    this.document.defaultView?.removeEventListener('focus', this.visibilityChanged);
   }
 
   private cancelWait(): void {
@@ -56,7 +57,7 @@ export class WorkspaceNavigationObserver {
   private async check(initial = false): Promise<void> {
     if (this.stopped || this.reading) return;
     clearTimeout(this.timer);
-    if (!initial && (this.document.hidden || !this.canRefresh())) { this.schedule(200); return; }
+    if (!initial && (this.hidden() || !this.canRefresh())) { this.schedule(200); return; }
     this.reading = true;
     let delay = this.supportsWait ? 1000 : 5000;
     try {
@@ -65,7 +66,7 @@ export class WorkspaceNavigationObserver {
       const result = requestId && this.waiter && this.revision !== undefined
         ? await this.waiter.wait(this.revision, requestId) : await this.read();
       this.requestId = undefined;
-      if (this.stopped || (!initial && (this.document.hidden || !this.canRefresh()))) { delay = 200; return; }
+      if (this.stopped || (!initial && (this.hidden() || !this.canRefresh()))) { delay = 200; return; }
       if (result.ok && result.value.version === 1) {
         this.supportsWait = result.value.revisionWait === true && !!this.waiter;
         const changed = this.revision === undefined || result.value.revision !== this.revision;
@@ -83,8 +84,10 @@ export class WorkspaceNavigationObserver {
     }
   }
 
+  private hidden(): boolean { return this.document.hidden || this.nativeHidden(); }
+
   private schedule(delay: number): void {
     clearTimeout(this.timer);
-    if (!this.stopped && !this.document.hidden) this.timer = setTimeout(() => { this.timer = undefined; void this.check(); }, delay);
+    if (!this.stopped && !this.hidden()) this.timer = setTimeout(() => { this.timer = undefined; void this.check(); }, delay);
   }
 }

@@ -114,6 +114,8 @@ const bridge = Object.freeze<ElevenexBridge>({
   gitStatus: (path: string) => invoke('git:status', path),
   onThemeChanged: (listener) => subscribe('theme:changed', listener),
   onTitleBarPressed: listener => subscribe('window:title-bar-pressed', () => listener()),
+  windowHidden: () => invoke('window:hidden'),
+  onWindowHiddenChanged: listener => subscribe('window:hidden-changed', listener),
   backendStatus: () => invoke('backend:status'),
   retryBackend: () => invoke('backend:retry'),
   restartBackend: () => invoke('backend:restart'),

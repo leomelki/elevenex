@@ -125,4 +125,19 @@ describe('WorkspaceNavigationObserver', () => {
     expect(changed).not.toHaveBeenCalled(); expect(failed).toHaveBeenCalledWith('This backend needs an update before it can open the workspace.');
     observer.dispose();
   });
+
+  it('pauses and resumes polling with native visibility when the document is still visible', async () => {
+    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    let hidden = false;
+    const read = vi.fn(async () => ({ ok: true as const, value: { revision: 1, version: 1 as const } }));
+    const observer = new WorkspaceNavigationObserver(document, read, () => true, async () => undefined, vi.fn(), undefined, () => hidden);
+    await vi.advanceTimersByTimeAsync(0);
+    hidden = true; observer.visibilityChanged();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).toHaveBeenCalledTimes(1);
+    hidden = false; observer.visibilityChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledTimes(2);
+    observer.dispose();
+  });
 });

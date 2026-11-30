@@ -44,4 +44,4 @@ textarea { resize: vertical; }
 }
 
 /* Live-motion state is inherited; each component owns the visuals it freezes. */
-.ex-offline { --ex-live-play-state: paused; --ex-live-caret-visibility: hidden; }
+.ex-offline, .ex-window-hidden { --ex-live-play-state: paused; --ex-live-caret-visibility: hidden; }

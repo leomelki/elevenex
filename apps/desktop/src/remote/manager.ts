@@ -32,6 +32,7 @@ interface WindowState {
 }
 export interface RemoteManagerOptions extends Omit<ConnectionOptions, 'host' | 'changed'> {
   readonly settingsPath: string;
+  readonly startLocal?: () => void;
   readonly monitorNetwork?: (changed: () => void) => () => void;
 }
 
@@ -302,6 +303,7 @@ export class RemoteManager {
       this.assertWritable();
       if (this.windows.get(windowId) !== window || window.revision !== revision) return this.snapshot(windowId);
       if (next.kind === 'remote') this.connection(next.hostId).acquire(windowId, true);
+      else this.options.startLocal?.();
       this.changed({ windowId }); return this.snapshot(windowId);
     } catch (error) {
       if (this.windows.get(windowId) === window && window.revision === revision) {

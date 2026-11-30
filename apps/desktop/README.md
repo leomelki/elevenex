@@ -270,9 +270,15 @@ Shift+Cmd+N on macOS, or Shift+Ctrl+N elsewhere, opens another window.
 
 ## Local backend
 
-Every launch starts one application-owned backend shared by all windows. The
-renderer can open while installation proceeds; closing a window does not stop
-the backend while the application is alive.
+Selecting the local machine starts one application-owned backend shared by all
+windows. Home and SSH-only use can run without starting the local engine. The
+renderer can open while installation proceeds. Closing a window does not stop
+an engine that has started while the application is alive.
+
+The renderer combines document visibility with Electron's native window state.
+Minimized and hidden windows pause workspace status reads, page layout
+heartbeats and live status motion. Restoring a window refreshes its visible
+workspace. The shared engine continues running agents and terminals.
 
 ### Data locations
 

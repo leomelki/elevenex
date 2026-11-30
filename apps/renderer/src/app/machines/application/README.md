@@ -16,7 +16,8 @@ remain usable independently. The legacy frontend is unchanged.
 | `MachineApp` | Window composition, retained modals, title island, update/recovery presentation |
 | `MachineWorkspace` | Connected AppShell composition, scoped feature providers, first-project flight and side-view shells |
 
-Home starts passively: saved servers are not contacted until selected. Returning
+Home starts passively. Selecting a machine starts the local engine or connects
+to the selected SSH server. Returning
 Home keeps this window's connection until a different machine is selected or it
 is explicitly disconnected. Command/Ctrl-open sends a named new-window intent
 without changing this window. Existing RemoteManager callers retain their default

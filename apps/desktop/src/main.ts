@@ -10,7 +10,7 @@ import { registerTaskBrowser } from './browser/application';
 import { readFile, realpath } from 'node:fs/promises';
 import { extname, join, relative, isAbsolute } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { broadcast, handle, sendToWindow } from './ipc';
+import { broadcast, handle, handleForWindow, sendToWindow } from './ipc';
 import { APP_ORIGIN, contentSecurityPolicy, isAppUrl, isExternalUrl, rendererPath } from './security';
 import { WindowStateStore } from './window-state';
 import { observeTitleBarPress } from './title-bar-press';
@@ -78,6 +78,7 @@ const remoteArchives = new RemoteArchiveCache(runtimeRoot, remoteDevelopment?.ar
 const sshEnvironment = new SshEnvironment();
 const remote = new RemoteManager({
   root: runtimeRoot,
+  startLocal: () => { void backend.start(); },
   monitorNetwork: changed => monitorNetwork(() => net.isOnline(), changed),
   environment: signal => sshEnvironment.read(signal),
   prepareArchive: (release, signal, progress) => remoteArchives.prepare(release, signal, progress),
@@ -115,6 +116,10 @@ function openExternal(url: string): void {
   if (isExternalUrl(url)) void shell.openExternal(url).catch(console.error);
 }
 
+function windowHidden(window: BrowserWindow): boolean {
+  return !window.isVisible() || window.isMinimized();
+}
+
 function createWindow(launchSelection?: EnvironmentSelection | null, editorContext?: CodeWindowContext, editorConfiguration?: string, browserOnly = false, appContext?: TaskAppWindowContext): BrowserWindow {
   const window = new BrowserWindow({
     ...(browserOnly || appContext ? { width: 1120, height: 800, minWidth: 400, minHeight: 320 } : state.options()),
@@ -138,6 +143,17 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
     },
   });
   const contents = window.webContents;
+  let hidden = windowHidden(window);
+  const publishVisibility = () => {
+    const next = windowHidden(window);
+    if (hidden === next) return;
+    hidden = next;
+    if (!contents.isDestroyed()) contents.send('window:hidden-changed', hidden);
+  };
+  window.on('show', publishVisibility);
+  window.on('hide', publishVisibility);
+  window.on('minimize', publishVisibility);
+  window.on('restore', publishVisibility);
   observeTitleBarPress(window, () => {
     if (!contents.isDestroyed() && isAppUrl(contents.getURL(), devUrl)) {
       sendToWindow(contents.id, 'window:title-bar-pressed', undefined);
@@ -267,6 +283,12 @@ void app.whenReady().then(async () => {
     await registerRendererProtocol();
   }
   handle('app:version', trusted, () => app.getVersion());
+  const unregisterWindowVisibility = handleForWindow('window:hidden', trusted, (id, ...args) => {
+    if (args.length) throw new Error('Window visibility accepts no arguments');
+    const window = BrowserWindow.getAllWindows().find(window => window.webContents.id === id);
+    return !window || windowHidden(window);
+  });
+  app.once('will-quit', unregisterWindowVisibility);
   const unregisterClipboard = registerClipboardIpc(trusted);
   app.once('will-quit', unregisterClipboard);
   const unsubscribeBackend = registerBackendIpc(backend, trusted);
@@ -323,9 +345,6 @@ void app.whenReady().then(async () => {
     window.focus();
   }, () => { createWindow(); });
   createWindow();
-  // Window creation is independent of downloading: a future frontend can read
-  // the current snapshot and subscribe immediately, including after a reload.
-  void backend.start();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

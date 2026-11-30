@@ -64,6 +64,16 @@ async function setup(t, overrides = {}) {
 }
 const ready = (manager, window = 1) => until(() => manager.snapshot(window), value => value.connection?.phase === 'ready');
 
+test('only an explicit local selection starts the local engine', async t => {
+  let localStarts = 0;
+  const { manager, remote } = await setup(t, { startLocal: () => { localStarts++; } });
+  assert.equal(localStarts, 0);
+  await manager.select(1, remote);
+  assert.equal(localStarts, 0);
+  await manager.select(2, { kind: 'local' });
+  assert.equal(localStarts, 1);
+});
+
 test('only the selected window and currently waiting daemon can authorize force once', async t => {
   const instance = '11111111-1111-4111-8111-111111111111';
   let forced = 0;

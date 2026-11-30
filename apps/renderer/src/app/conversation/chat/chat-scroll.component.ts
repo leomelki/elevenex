@@ -37,6 +37,7 @@ interface ReadingAnchor {
 /** Resting on the reminder this long reads as intent; passing over it doesn't.
  * The capsule's charge transition in CSS lasts exactly as long. */
 const PEEK_DELAY = 320;
+const FAST_SCROLL_SETTLE_MS = 100;
 const historyMargin = (height: number) => Math.min(480, height * 0.75);
 
 /** Find the first ordered edge below a reading line. Most frames retain the
@@ -115,6 +116,9 @@ export class ChatScrollComponent {
       }
       target = target.parentElement;
     }
+    if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL &&
+        Math.abs(event.deltaY) >= Math.max(120, viewport.clientHeight / 3))
+      this.deferReminder();
     this.historyScroll?.prepareWheel(event);
     this.beginHistoryScroll(event.deltaY < 0 ? "before" : "following");
   }
@@ -282,6 +286,7 @@ export class ChatScrollComponent {
   private readonly rows = new WeakMap<Element, NodeListOf<Element>>();
   private scrollbarWidth = -1;
   private frame: number | null = null;
+  private reminderTimer?: ReturnType<typeof setTimeout>;
   private lastActive = "";
   private lastScrollHeight = 0;
   private lastViewportHeight = 0;
@@ -334,6 +339,7 @@ export class ChatScrollComponent {
       this.revealArrivals();
     });
     this.destroy.onDestroy(() => {
+      clearTimeout(this.reminderTimer);
       this.endPeek();
       this.surfaceMorph?.cancel();
       this.highlight?.cancel();
@@ -404,6 +410,7 @@ export class ChatScrollComponent {
   onScroll(): void {
     const viewport = this.viewport().nativeElement;
     const top = this.historyScroll?.top ?? viewport.scrollTop;
+    if (this.reminderTimer !== undefined) this.deferReminder();
     if (this.nativeScrollOrigin !== undefined && top !== this.nativeScrollOrigin)
       this.beginHistoryScroll(top < this.nativeScrollOrigin ? "before" : "following");
     // Layout can move the end after the last bottom write or restore its
@@ -702,6 +709,10 @@ export class ChatScrollComponent {
       this.lastActive = id;
       this.activeExchange.emit(id);
     }
+    if (!this.reminder()) { this.setReminder(null); return; }
+    // Swapping the capsule mid-fling changes text, dimensions and backdrop
+    // composition at the same time Chromium is rasterizing new transcript tiles.
+    if (this.reminderTimer !== undefined) return;
     // Both probes use the same ordered prompts. If a later prompt starts
     // inside the upper reading area, it is still visible and needs no reminder.
     const probe = viewport.top + Math.min(160, Math.max(48, viewport.height * 0.28));
@@ -710,13 +721,20 @@ export class ChatScrollComponent {
     // repeated. Relax it by 24px on return to avoid flickering at the boundary.
     const distance = Math.min(96, Math.max(48, viewport.height * 0.12));
     const next = this.messages[this.nextPromptIndex];
-    const useful = this.reminder() && candidate && viewport.height >= 240 &&
+    const useful = candidate && viewport.height >= 240 &&
       (!next || next.getBoundingClientRect().top > probe) &&
       viewport.top - candidate.getBoundingClientRect().bottom >= distance - (retained ? 24 : 0);
     const text = useful
       ? (candidate.querySelector(".content")?.textContent ?? candidate.textContent)?.trim() ?? ""
       : "";
     this.setReminder(text ? { id, text } : null);
+  }
+  private deferReminder(): void {
+    clearTimeout(this.reminderTimer);
+    this.reminderTimer = setTimeout(() => {
+      this.reminderTimer = undefined;
+      this.scheduleMeasure();
+    }, FAST_SCROLL_SETTLE_MS);
   }
   private setReminder(reminder: Reminder | null): void {
     if (!reminder && this.reminderElement()?.nativeElement.contains(document.activeElement))

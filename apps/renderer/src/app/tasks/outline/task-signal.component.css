@@ -50,6 +50,9 @@
       font-size: 11px;
     }
     .hidden {
+      /* Retained slots keep row width and exit motion, but their hidden glyphs
+         must not keep the compositor active. */
+      --ex-live-play-state: paused;
       opacity: 0;
       transform: scale(0.7);
       pointer-events: none;

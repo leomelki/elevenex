@@ -320,6 +320,9 @@ generator. A private index freezes selected changes before generation; excluded
 staged entries and edits made later by running sessions remain outside the commit.
 `WorkspaceTaskGitService` observes writing/committing/pushing phases only while
 its own operation is pending. Timers and replies belong to the selected task/scope.
+Quiet worktrees with a change token back off from five to twenty seconds.
+Focus, visibility, Git actions and known agent activity return to the
+five-second cadence. Hidden windows cancel their scheduled Git checks.
 The visible selected task preloads one default 100-file commit page. The optional
 `changesRevision` from Git status covers local HEAD/index/worktree state, so
 unchanged polls and incoming upstream commits do not reload the file preview.

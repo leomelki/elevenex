@@ -34,7 +34,7 @@ test('preload exposes only the typed bridge and strips event objects', async () 
       };
     },
   });
-  assert.deepEqual(Object.keys(bridge).sort(), ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remote.methods, ...machines.methods, ...workspace.methods, ...terminalMethods, ...appMethods, ...chatMethods, 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested'].sort());
+  assert.deepEqual(Object.keys(bridge).sort(), ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remote.methods, ...machines.methods, ...workspace.methods, ...terminalMethods, ...appMethods, ...chatMethods, 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested'].sort());
   assert.equal(Object.isFrozen(bridge), true);
   await bridge.appVersion();
   await bridge.gitStatus('/workspace');
@@ -110,6 +110,15 @@ test('preload exposes only the typed bridge and strips event objects', async () 
   listeners.get('window:title-bar-pressed')({ sender: 'private Electron object' }, 'unexpected payload');
   assert.deepEqual(presses, [[]]);
   assert.equal(stopTitleBar(), undefined);
+  calls.length = 0;
+  await bridge.windowHidden();
+  assert.deepEqual(calls, [['window:hidden']]);
+  const visibility = [];
+  const stopVisibility = bridge.onWindowHiddenChanged((...args) => visibility.push(args));
+  listeners.get('window:hidden-changed')({ sender: 'private object' }, true);
+  assert.deepEqual(visibility, [[true]]);
+  stopVisibility();
+  assert.equal(listeners.has('window:hidden-changed'), false);
   const stopBackend = bridge.onBackendChanged((...args) => received.push(args));
   listeners.get('backend:changed')({ sender: 'private Electron object' }, { phase: 'starting', version: 'abc' });
   assert.deepEqual(received[1], [{ phase: 'starting', version: 'abc' }]);
