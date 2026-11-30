@@ -85,7 +85,7 @@ export class ChatCompletedTurns {
       const item = items[end - 1];
       if (item.kind === 'assistant') {
         const projected = this.project(item);
-        if (projected.text.trim() || (!projected.error && projected.media?.some(media => media.inline))) {
+        if (projected.textSource || projected.text.trim() || (!projected.error && projected.media?.some(media => media.inline))) {
           if (item.assistantPhase !== 'commentary') break;
           progress ||= end;
         }

@@ -6,7 +6,6 @@ import {
   effect,
   inject,
   input,
-  model,
   output,
   signal,
   ElementRef,
@@ -15,17 +14,15 @@ import {
 } from "@angular/core";
 import { OpensWhenBackComponent } from "../machines";
 import type { SessionChatContent } from "@elevenex/shared";
-import type { ToolContentSource } from "../conversation";
 import { SessionChatClient } from "../backend/session-chat-client.service";
 import {
   ButtonComponent,
   IconButtonComponent,
   ModalLayerComponent,
-  SegmentedComponent,
 } from "../ui";
 import type { ChatSelection } from "./session-chat.store";
 
-/** A bounded original-content reader; output is always text, including tool-generated HTML. */
+/** A bounded text reader for tool output. */
 @Component({
   selector: "ex-session-chat-content",
   imports: [
@@ -33,7 +30,6 @@ import type { ChatSelection } from "./session-chat.store";
     ModalLayerComponent,
     ButtonComponent,
     IconButtonComponent,
-    SegmentedComponent,
   ],
   templateUrl: "./session-chat-content.component.html",
   styleUrl: "./session-chat-content.component.css",
@@ -42,39 +38,18 @@ import type { ChatSelection } from "./session-chat.store";
 export class SessionChatContentComponent {
   readonly selection = input.required<ChatSelection>();
   readonly itemId = input.required<string>();
-  readonly source = input<ToolContentSource>();
   readonly unreachable = input<string>();
   readonly reconnectRequested = output<void>();
   readonly closed = output<void>();
   readonly copyRequested = output<string>();
   readonly open = signal(true);
-  readonly part = model<"text" | "input">("text");
-  protected readonly parts = [{ id: 'text', label: 'Output' }, { id: 'input', label: 'Input' }] as const;
   readonly previousOffsets = signal<readonly number[]>([]);
   readonly offset = signal(0);
   readonly page = signal<SessionChatContent | null>(null);
-  readonly canReturnToLoaded = computed(() => {
-    const page = this.page();
-    return (
-      !!page &&
-      [this.itemId(), this.source()?.inputId, this.source()?.outputId].includes(
-        page.itemId,
-      )
-    );
-  });
-  readonly selectedId = computed(
-    () =>
-      (this.part() === "input"
-        ? this.source()?.inputId
-        : this.source()?.outputId) ?? this.itemId(),
-  );
+  readonly canReturnToLoaded = computed(() => this.page()?.itemId === this.itemId());
   readonly visiblePage = computed(() => {
     const page = this.page();
-    return page?.itemId === this.selectedId() &&
-      page.part === this.part() &&
-      page.offset === this.offset()
-      ? page
-      : null;
+    return page?.itemId === this.itemId() && page.part === "text" && page.offset === this.offset() ? page : null;
   });
   readonly busy = signal(true);
   readonly error = signal("");
@@ -95,8 +70,7 @@ export class SessionChatContentComponent {
     effect(() => {
       void this.load(
         this.selection(),
-        this.selectedId(),
-        this.part(),
+        this.itemId(),
         this.offset(),
       );
     });
@@ -110,12 +84,6 @@ export class SessionChatContentComponent {
   close(): void {
     this.open.set(false);
     this.cancel();
-  }
-  switchPart(part: string): void {
-    if ((part !== 'text' && part !== 'input') || part === this.part()) return;
-    this.part.set(part);
-    this.offset.set(0);
-    this.previousOffsets.set([]);
   }
   next(): void {
     const next = this.page()?.nextOffset;
@@ -135,22 +103,19 @@ export class SessionChatContentComponent {
   returnToLoaded(): void {
     const page = this.page();
     if (page && this.canReturnToLoaded()) {
-      this.part.set(page.part);
       this.offset.set(page.offset);
     }
   }
   reload(): void {
     void this.load(
       this.selection(),
-      this.selectedId(),
-      this.part(),
+      this.itemId(),
       this.offset(),
     );
   }
   private async load(
     target: ChatSelection,
     itemId: string,
-    part: "text" | "input",
     offset: number,
   ): Promise<void> {
     this.cancel();
@@ -167,7 +132,7 @@ export class SessionChatContentComponent {
       taskId: target.taskId,
       sessionId: target.sessionId,
       itemId,
-      part,
+      part: "text",
       offset,
       requestId,
     });

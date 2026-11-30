@@ -1,0 +1,84 @@
+@let change = changes();
+<span class="visually-hidden" role="status">{{ change ? 'Preset settings changed for this chat only.' : '' }}</span>
+<button
+  #trigger
+  cdkOverlayOrigin
+  #origin="cdkOverlayOrigin"
+  class="chip"
+  type="button"
+  aria-haspopup="dialog"
+  [class.visible]="!!change"
+  [attr.aria-expanded]="open()"
+  [attr.aria-label]="'Chat only: review changes to ' + change?.saved?.preset"
+  [disabled]="!change"
+  title="Review chat-only preset changes"
+  (click)="toggle()"
+>
+  <ex-icon name="pencil" [size]="12" />
+  <span>Chat only</span>
+  <ex-icon class="chevron" [name]="open() ? 'chevron-down' : 'chevron-up'" [size]="12" />
+</button>
+
+<ng-template
+  cdkConnectedOverlay
+  [cdkConnectedOverlayOrigin]="origin"
+  [cdkConnectedOverlayOpen]="open() && !!change"
+  [cdkConnectedOverlayPositions]="positions"
+  [cdkConnectedOverlayViewportMargin]="12"
+  [cdkConnectedOverlayPush]="true"
+  [cdkConnectedOverlayDisableClose]="true"
+  cdkConnectedOverlayWidth="min(340px, calc(100vw - var(--space-6)))"
+  (overlayOutsideClick)="outside($event)"
+  (overlayKeydown)="escape($event)"
+>
+  @if (change) {
+    <section #panel class="preset-changes" role="dialog" aria-label="Chat-only preset changes"
+      tabindex="-1" cdkTrapFocus [attr.aria-busy]="busy()">
+      <header>
+        <div>
+          <h2>This chat only</h2>
+          <p>From {{ change.saved.preset }}</p>
+        </div>
+        <ex-icon-button icon="x" label="Close preset changes" (pressed)="close()" />
+      </header>
+      <dl>
+        @for (field of change.fields; track field.label) {
+          <div class="field">
+            <dt>{{ field.label }}</dt>
+            <dd>
+              <del>{{ field.from }}</del>
+              <span class="visually-hidden">to</span>
+              <ex-icon name="forward" [size]="12" />
+              <strong>{{ field.to }}</strong>
+            </dd>
+          </div>
+        }
+      </dl>
+      @if (naming()) {
+        <form (submit)="submit($event)">
+          <label>
+            New preset name
+            <input #nameInput [value]="name()" (input)="name.set(nameInput.value)"
+              [readOnly]="busy()" maxlength="48" autocomplete="off" required />
+          </label>
+          @if (duplicateName()) { <p class="name-error" role="status">That name is already in use.</p> }
+          <footer>
+            <button exButton variant="ghost" size="sm" type="button" [disabled]="busy()" (click)="cancelNaming()">Cancel</button>
+            <button exButton variant="primary" size="sm" type="submit"
+              [attr.aria-disabled]="blocked()"
+              [disabled]="!normalizedName() || duplicateName() || names().length >= 24">Save preset</button>
+          </footer>
+        </form>
+      } @else {
+        <footer>
+          <button exButton variant="ghost" size="sm" type="button" [attr.aria-disabled]="blocked()"
+            (click)="!blocked() && reverted.emit(change.saved.id)">Revert</button>
+          <button #saveAsNew exButton variant="ghost" size="sm" type="button"
+            [disabled]="blocked() || names().length >= 24" (click)="startNaming()">Save as new…</button>
+          <button exButton variant="secondary" size="sm" type="button" [attr.aria-disabled]="blocked()"
+            (click)="!blocked() && updated.emit()">Update preset</button>
+        </footer>
+      }
+    </section>
+  }
+</ng-template>

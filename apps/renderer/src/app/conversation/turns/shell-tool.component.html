@@ -38,6 +38,9 @@
       <span class="duration">{{ shell().duration }}</span>
     }
     <span class="grow"></span>
+    @if (status() === "done" && shell().exitCode === 0) {
+      <span class="exit-code">Exit 0</span>
+    }
     <ex-icon-button
       icon="wrap"
       label="Wrap output"

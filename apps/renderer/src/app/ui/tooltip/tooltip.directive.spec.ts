@@ -177,7 +177,7 @@ describe('tooltip ownership', () => {
     const removeWindow = vi.spyOn(window, 'removeEventListener');
     TestBed.inject(TooltipTiming);
     TestBed.resetTestingModule();
-    for (const type of ['dragstart','dragover','dragend','drop','pointerdown'])
+    for (const type of ['dragstart','dragover','dragend','drop','pointerdown','keydown'])
       expect(removeDocument).toHaveBeenCalledWith(type, expect.any(Function), true);
     expect(removeWindow).toHaveBeenCalledWith('blur', expect.any(Function));
     removeDocument.mockRestore(); removeWindow.mockRestore();

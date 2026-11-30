@@ -21,11 +21,12 @@ import type {
 import { BackendClientService } from '../backend/backend-client.service';
 import { ambiguousChatDelivery, checkChatDelivery } from './session-chat-delivery';
 import { SessionChatOutbox } from './session-chat-outbox';
-import { chatTailContext, retainChatWindow } from './session-chat-tail';
+import { CHAT_TURN_TOO_LARGE, chatTailContext, completeChatTail, promptBefore, retainChatWindow } from './session-chat-tail';
 import { SessionChatLoadingPolicy, SESSION_CHAT_SLOW_OPEN_MS } from './session-chat-loading';
 import { completedTurnRecords, SessionChatTurnWork, SessionChatWorkCache } from './session-chat-turn-work';
 import { SessionChatToolCache, SessionChatToolDetails } from './session-chat-tool-details';
 import { SessionChatClient } from "../backend/session-chat-client.service";
+import { SessionChatMessageBodies } from './session-chat-message-bodies';
 import type { ChatExchange, ChatHistoryRequest, ComposerSubmission, MessageSendOrigin, ConversationMention, QueuedMessage, WaitingMessage } from "../conversation";
 import { SessionChatDrafts, SessionDraft, type StartingSession } from "./session-chat-drafts";
 import {
@@ -48,14 +49,6 @@ interface TurnArrival {
   readonly sendOrigin?: MessageSendOrigin;
 }
 
-function promptBefore(items: readonly SessionChatItem[], end: number): SessionChatItem | undefined {
-  for (let index = end - 1; index >= 0; index--) {
-    const item = items[index];
-    if (item?.kind === 'user') return item;
-  }
-  return undefined;
-}
-
 export interface ChatSelection extends SessionChatTarget {
   readonly scopeId: string;
 }
@@ -63,6 +56,8 @@ export interface ChatSelection extends SessionChatTarget {
 @Injectable()
 export class SessionChatStore {
   private readonly client = inject(SessionChatClient);
+  private readonly bodies = new SessionChatMessageBodies(this.client);
+  private readonly hydratedItems = new WeakMap<SessionChatItem, SessionChatItem>();
   private readonly injector = inject(Injector);
   readonly tools = new SessionChatToolDetails(this.client, inject(SessionChatToolCache), () => { void this.refresh(); });
   readonly work = new SessionChatTurnWork(this.client, inject(SessionChatWorkCache), {
@@ -114,6 +109,7 @@ export class SessionChatStore {
   private readonly trailingContext = signal<readonly SessionChatItem[]>([]);
   readonly fresh = signal<ReadonlySet<string>>(new Set(), { equal: (a, b) => a.size === b.size && [...a].every(id => b.has(id)) });
   readonly loading = signal(true);
+  readonly turnHistoryError = signal('');
   /** A new local conversation stays on its welcome view through initial hydration. */
   readonly starting = signal(false);
   /** Keeps the ready message for startup drafts on engines without preset support. */
@@ -129,6 +125,16 @@ export class SessionChatStore {
   readonly presetRemoval = signal<SessionChatCommandReply["presetRemoval"]>(undefined);
   readonly notice = signal("");
   readonly busy = signal("");
+  private readonly requestedReasoning = signal<{
+    readonly provider: string;
+    readonly model: string | null;
+    readonly effort: string | null;
+  } | undefined>(undefined);
+  readonly pendingReasoning = computed(() => {
+    const requested = this.requestedReasoning(), state = this.state();
+    return requested && state?.provider === requested.provider && state.model === requested.model
+      ? requested.effort : undefined;
+  });
   readonly readOnly = signal(false);
   readonly historical = signal(false);
   readonly before = signal<string | null>(null);
@@ -264,12 +270,29 @@ export class SessionChatStore {
     }
     // A distant history window may no longer contain the send boundary.
     const showPending = pending && (!this.historical() || pendingPromptStart(items, pending) > 0);
+    const work = new Map(this.work.open());
+    for (const [id, entry] of work) {
+      if (!entry.items) continue;
+      const hydrated = this.bodies.items(entry.items);
+      if (hydrated !== entry.items) work.set(id, { ...entry, items: hydrated });
+    }
+    const hydrated = items.map(item => {
+      const record = this.bodies.text(item);
+      if (!item.completedTurn) return record;
+      const reply = this.bodies.reply(item, item.completedTurn.reply);
+      if (reply === item.completedTurn.reply) return record;
+      const cached = this.hydratedItems.get(record);
+      if (cached?.completedTurn?.reply === reply) return cached;
+      const projected = { ...record, completedTurn: { ...item.completedTurn, reply } };
+      this.hydratedItems.set(record, projected);
+      return projected;
+    });
     const exchanges = this.transcript.project(
-      items,
+      hydrated,
       state,
       fresh,
       showPending ? pending : undefined,
-      this.work.open(),
+      work,
       !this.historical(),
     );
     if (!pending && !this.turnArrivals().size && !localDeliveryIds.size) return exchanges;
@@ -362,6 +385,13 @@ export class SessionChatStore {
         this.work.sync(items, available);
       });
     });
+    effect(() => {
+      const items = this.presentedItems();
+      const available = !!this.selectedTarget() && !!this.selectedScope() &&
+        this.active() && !this.offline() && !this.streamError() && !document.hidden;
+      const live = !this.historical() && this.running();
+      untracked(() => this.bodies.sync(items, available, live));
+    });
     let wasPaused: boolean | undefined;
     effect(() => {
       const paused = this.offline() || !this.active();
@@ -373,11 +403,13 @@ export class SessionChatStore {
       if (document.hidden) {
         this.stopRead();
         this.work.pause();
+        this.bodies.pause();
         this.tools.setAvailable(false);
       } else if (this.selection) {
         const available = this.active() && !this.offline();
         this.tools.setAvailable(available);
         this.work.sync(this.visibleItems(), available);
+        this.bodies.sync(this.presentedItems(), available && !this.streamError(), !this.historical() && this.running());
         void this.load(false);
       }
     };
@@ -390,6 +422,7 @@ export class SessionChatStore {
       this.epoch++;
       this.stopRead();
       this.work.select(null);
+      this.bodies.select(null);
       this.tools.select(null);
       this.transcript.clear();
       document.removeEventListener("visibilitychange", visible);
@@ -400,13 +433,15 @@ export class SessionChatStore {
     if (this.startingId === starting.id && this.entry === starting.draft) { this.selectedScope.set(starting.scopeId); return; }
     this.outbox?.setEditing(null);
     this.remember(); this.stopRead(); this.epoch++;
+    this.requestedReasoning.set(undefined);
     this.selection = null; this.startingId = starting.id; this.starting.set(true); this.hadStartupDraft.set(false);
     this.work.select(null);
+    this.bodies.select(null);
     this.tools.select(null);
     this.transcript.clear();
     this.selectedTarget.set(''); this.selectedScope.set(starting.scopeId);
     this.entry = starting.draft; this.activeEntry.set(this.entry);
-    this.state.set(null); this.items.set([]); this.leadingPrompt.set(null); this.trailingContext.set([]); this.before.set(null); this.next.set(null); this.historyLoading.set(false); this.historyError.set(''); this.cursor = undefined;
+    this.state.set(null); this.items.set([]); this.leadingPrompt.set(null); this.trailingContext.set([]); this.before.set(null); this.next.set(null); this.historyLoading.set(false); this.historyError.set(''); this.turnHistoryError.set(''); this.cursor = undefined;
     this.pending.set(null); this.pendingQueue.set(null); this.turnArrivals.set(new Map()); this.queueRenderIds.set(new Map());
     this.queuedDeliveries.set(new Map());
     this.fresh.set(new Set()); this.error.set(''); this.sendError.set(''); this.notice.set(''); this.busy.set(''); this.checked.set(false);
@@ -440,6 +475,7 @@ export class SessionChatStore {
     const previousEntry = this.entry, previousCursor = this.cursor, previousBefore = this.before(), historical = this.historical();
     this.stopRead();
     this.epoch++;
+    this.requestedReasoning.set(undefined);
     this.selection = selection;
     this.streamAvailable = streamAvailable;
     this.selectedTarget.set(`${selection.taskId}/${selection.sessionId}`);
@@ -448,6 +484,7 @@ export class SessionChatStore {
     this.activeEntry.set(this.entry);
     const recovery = sameSession && previousEntry === this.entry;
     this.work.select(selection, recovery);
+    this.bodies.select(selection, recovery);
     this.tools.select(selection);
     if (!recovery) this.transcript.clear();
     this.readOnly.set(readOnly);
@@ -465,6 +502,7 @@ export class SessionChatStore {
     this.before.set(recovery ? previousBefore : cached?.before ?? null);
     if (!recovery) this.next.set(null);
     this.historyLoading.set(false); this.historyError.set('');
+    this.turnHistoryError.set('');
     if (!recovery) this.fresh.set(new Set());
     this.error.set("");
     this.sendError.set("");
@@ -484,7 +522,7 @@ export class SessionChatStore {
     const state = this.state();
     // Opening always means the latest conversation. A paged reading window is
     // not a usable opening snapshot: showing it before the tail would jump.
-    if (this.selection && state && !this.historical() && !this.next())
+    if (this.selection && state && !this.historical() && !this.next() && !this.turnHistoryError())
       this.drafts.remember(this.selection, { items: this.items(), leadingPrompt: this.leadingPrompt(), state, before: this.before() });
   }
   setDraft(value: string): void {
@@ -542,7 +580,7 @@ export class SessionChatStore {
     if (reset || !this.state()) this.loading.set(true);
     if (direction) { this.historyLoading.set(true); this.historyError.set(""); }
     this.watchSlowOpen(selection, readEpoch, () => this.load(reset, position, direction, preserveTail));
-    const result = await this.client.read(selection.scopeId, {
+    let result = await this.client.read(selection.scopeId, {
       taskId: selection.taskId,
       sessionId: selection.sessionId,
       requestId,
@@ -558,6 +596,18 @@ export class SessionChatStore {
       return false;
     clearTimeout(this.slowOpenTimer);
     this.slowOpenTimer = undefined;
+    if (!direction && result.ok && this.needsTurnStart(result.value, reset)) {
+      const hydrated = await this.loadTurnStart(selection, result.value, readEpoch);
+      if (!hydrated) return false;
+      if (hydrated === 'rewritten') {
+        this.stopRead();
+        return this.load(true);
+      }
+      this.turnHistoryError.set(hydrated.error ?? '');
+      result = { ok: true, value: hydrated.page };
+    } else if (!direction && result.ok && result.value.reset && (!this.historical() || reset)) {
+      this.turnHistoryError.set('');
+    }
     this.request = undefined;
     this.requestMode = undefined;
     this.loading.set(false);
@@ -624,6 +674,17 @@ export class SessionChatStore {
       this.loading.set(false);
       this.streamError.set(message);
     };
+    const apply = (page: SessionChatPage, error?: string) => {
+      if (!current()) return false;
+      if (page.reset && (!this.historical() || (firstPage && reset))) this.turnHistoryError.set(error ?? '');
+      this.loading.set(false);
+      this.streamError.set('');
+      if (firstPage && reset) this.error.set('');
+      this.receivePage(page, firstPage && reset);
+      firstPage = false;
+      finish(true);
+      return true;
+    };
     if (reset || !this.state()) this.loading.set(true);
     this.requestMode = loadingMode;
     this.watchSlowOpen(selection, readEpoch, () => this.load(reset));
@@ -652,12 +713,17 @@ export class SessionChatStore {
         clearTimeout(this.slowOpenTimer);
         this.slowOpenTimer = undefined;
         this.requestMode = undefined;
-        this.loading.set(false);
-        this.streamError.set('');
-        if (firstPage && reset) this.error.set('');
-        this.receivePage({ ...event.page, state }, firstPage && reset);
-        firstPage = false;
-        finish(true);
+        const page = { ...event.page, state };
+        if (!this.needsTurnStart(page, firstPage && reset)) return apply(page);
+        // Main holds later stream events until this snapshot has been applied.
+        return this.loadTurnStart(selection, page, readEpoch).then(hydrated => {
+          if (!current() || !hydrated) return false;
+          if (hydrated === 'rewritten') {
+            void this.refresh();
+            return false;
+          }
+          return apply(hydrated.page, hydrated.error);
+        });
       }
       return true;
     });
@@ -666,6 +732,39 @@ export class SessionChatStore {
       if (current() && !result.ok) fail(result.error.message);
     });
     return first;
+  }
+
+  private needsTurnStart(page: SessionChatPage, reset: boolean): boolean {
+    const rewritten = this.historyRewritten(page);
+    if (!page.reset || !page.before || !page.items.length || page.leadingPrompt === null ||
+        page.items[0]?.kind === 'user' || (this.historical() && !reset && !rewritten))
+      return false;
+    // A previous full turn can already provide the prefix for this reset.
+    if (!rewritten && !this.historical()) {
+      const current = this.items();
+      const prompt = promptBefore(current, current.findIndex(item => item.id === page.items[0]?.id));
+      if (prompt && !prompt.completedTurn && (!page.leadingPrompt || prompt.id === page.leadingPrompt.id))
+        return false;
+    }
+    return true;
+  }
+
+  private async loadTurnStart(selection: ChatSelection, page: SessionChatPage, readEpoch: number) {
+    const profile = this.loadingPolicy.profile();
+    const current = () => readEpoch === this.readEpoch && this.active() && !this.offline() && !document.hidden;
+    const result = await completeChatTail(page, async before => {
+      if (!current()) return;
+      const requestId = crypto.randomUUID();
+      this.request = requestId;
+      const result = await this.client.read(selection.scopeId, {
+        taskId: selection.taskId, sessionId: selection.sessionId, requestId,
+        ...profile, deferToolDetails: true, before,
+      });
+      if (readEpoch !== this.readEpoch) return;
+      this.request = undefined;
+      return result;
+    });
+    return current() ? result : undefined;
   }
 
   private receivePage(page: SessionChatPage, reset: boolean, direction?: 'before' | 'following', preserveTail = false): void {
@@ -775,7 +874,8 @@ export class SessionChatStore {
     const { records: all, arrivals: queueArrivals } = !direction
       ? this.acceptQueuedDeliveries(page.state, previous, reordered, !page.reset, delivered?.id)
       : { records: reordered, arrivals: new Map<string, string>() };
-    const items = retainChatWindow(all, keepsOlder);
+    const atTail = !keepsOlder && (!direction || preserveTail || !page.next);
+    const items = retainChatWindow(all, keepsOlder, atTail);
     const evicted = all.length > items.length;
     if (keepsOlder && evicted) {
       const contextIds = new Set(all.map(item => item.id));
@@ -828,10 +928,13 @@ export class SessionChatStore {
     // Retain only the prompt owning the first item, even after its actual row
     // is evicted. Context never participates in pagination or delivery receipts.
     const cut = keepsOlder ? 0 : all.length - items.length;
+    const evictedPrompt = items[0]?.kind === 'user' ? undefined : promptBefore(all, cut);
     const prompt = items[0]?.kind === 'user' ? null
-      : promptBefore(all, cut)
+      : evictedPrompt
         ?? (older || (replacesTail && !keepsPrefix) || !previous.length
           ? page.leadingPrompt : this.leadingPrompt());
+    if (atTail && evictedPrompt) this.turnHistoryError.set(CHAT_TURN_TOO_LARGE);
+    else if (atTail && items[0]?.kind === 'user') this.turnHistoryError.set('');
     const oldPrompt = this.leadingPrompt();
     this.leadingPrompt.set(oldPrompt && prompt && JSON.stringify(oldPrompt) === JSON.stringify(prompt) ? oldPrompt : prompt ?? null);
     this.items.set(items);
@@ -1111,6 +1214,8 @@ export class SessionChatStore {
     this.error.set("");
     if (action.type === 'edit-prompt') this.promptEditError.set(null);
     const state = this.state();
+    if (action.type === 'reasoning' && state)
+      this.requestedReasoning.set({ provider: state.provider, model: state.model, effort: action.effort });
     const queuedPrompt = action.type === 'steer-queued' ? state?.queue.find(item => item.id === action.id)
       : action.type === 'resume-queue' && state?.phase === 'idle' && !state.canInterrupt ? state.queue[0]
       : undefined;
@@ -1147,6 +1252,16 @@ export class SessionChatStore {
     )
       entry.uncertain.set("");
     if (this.disposed || epoch !== this.epoch) return result.ok;
+    if (action.type === 'reasoning') {
+      if (result.ok) {
+        // A read begun before the acknowledgement can still carry the old
+        // setting. Restart at the current cursor and keep the acknowledged
+        // choice visible while that incremental read catches up.
+        this.state.update(current => current && current.provider === state?.provider && current.model === state.model
+          ? { ...current, reasoning: action.effort } : current);
+      }
+      this.requestedReasoning.set(undefined);
+    }
     if (!result.ok || (!configuration && action.type !== 'edit-prompt')) {
       this.commands.delete(commandId);
       this.busy.set(this.commands.values().next().value ?? "");
@@ -1198,7 +1313,7 @@ export class SessionChatStore {
         this.state.set(null);
       this.commands.delete(commandId);
       this.busy.set(this.commands.values().next().value ?? "");
-    } else if (!this.streamAvailable || (!this.stream && !this.request)) {
+    } else if (action.type === 'reasoning' || !this.streamAvailable || (!this.stream && !this.request)) {
       // A confirmed write only invalidates the incremental window. Its follow-up
       // read must not turn a successful send into a loading/error state.
       this.stopRead();

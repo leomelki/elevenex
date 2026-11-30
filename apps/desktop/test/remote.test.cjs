@@ -418,6 +418,8 @@ test('bridge forwards binary data with backpressure and closes accepted sockets 
 
 test('native OpenSSH configuration owns connection policy while the app reserves its command session', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-ssh-config-')); const config = join(root, 'config');
+  // Like a real ~/.ssh: Win32-OpenSSH rejects a config that other accounts can access, which a Temp folder may allow.
+  if (process.platform === 'win32') await require('../dist/remote/windows-private-directory').restrictToCurrentUser(root, AbortSignal.timeout(10000));
   const clients = new Set();
   const blackhole = tcpServer(socket => { clients.add(socket); socket.once('close', () => clients.delete(socket)); });
   const jumpPort = await listen(blackhole);
@@ -429,7 +431,9 @@ test('native OpenSSH configuration owns connection policy while the app reserves
   ssh.child.stdout.resume(); ssh.child.stderr.resume();
   t.after(async () => { controller.abort(); await ssh.stop(); await rm(root, { recursive: true, force: true }); });
   const output = await new Promise((resolve, reject) => {
-    const child = spawn('ssh', ['-G', ...ssh.child.spawnargs.slice(1, -1)], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = ''; let err = '';
+    // Win32-OpenSSH stalls on ordinary pipes after its first stderr write, as the app's own spawn documents.
+    const pipe = process.platform === 'win32' ? 'overlapped' : 'pipe';
+    const child = spawn('ssh', ['-G', ...ssh.child.spawnargs.slice(1, -1)], { stdio: ['ignore', pipe, pipe] }); let out = ''; let err = '';
     child.stdout.on('data', bytes => { out += bytes; }); child.stderr.on('data', bytes => { err += bytes; }); child.once('error', reject); child.once('exit', code => code === 0 ? resolve(out) : reject(new Error(err)));
   });
   for (const line of ['hostname 127.0.0.1', 'user nobody', 'port 1', 'proxyjump jump-alias', 'forwardagent yes',
@@ -529,7 +533,10 @@ test('real bootstrap reuses a healthy runtime and daemon across dropped transpor
   assert.throws(() => process.kill(initialInfo.pid, 0), { code: 'ESRCH' }); await third.close();
   assert.equal(occupied.listening, true);
   const { command, payload } = await bootstrapScript(release, 'abc123');
-  assert.ok(command.includes(`head -c ${payload.length}`));
+  // The command reads exactly one loader line; the loader reads exactly the compressed script after it.
+  assert.ok(command.includes('read -r loader'));
+  const loaderBytes = payload.indexOf(10) + 1;
+  assert.ok(loaderBytes > 0 && payload.subarray(0, loaderBytes).toString().includes(`head -c ${payload.length - loaderBytes} `));
   assert.ok(Buffer.byteLength(command) < 8192);
 });
 
@@ -564,6 +571,49 @@ test('SSH stderr reports login progress and keeps verbose output out of failure 
   kept += stderr.end();
   assert.deepEqual(states, ['authenticating', 'key-accepted', 'authenticating', 'authenticated']);
   assert.equal(kept, 'sign_and_send_pubkey: signing failed for ED25519 "k" from agent: agent refused operation\nEX11_CONFIGURATION: Invalid archive size');
+  // -v echoes a multi-line command; only its first line carries the debug prefix.
+  const command = "sh -c 'set -eu\nprintf \\'EX11_COMPATIBILITY: Install %s\\' head\nsh source.sh'";
+  const echoed = new SshStderr(undefined, command);
+  const lines = command.split('\n');
+  assert.equal(echoed.write(`debug1: Sending command: ${lines[0]}\n${lines[1]}\n${lines[2].slice(0, 5)}\n'sh' n'est pas reconnu en tant que commande interne\n`) + echoed.end(),
+    "'sh' n'est pas reconnu en tant que commande interne\n", 'a truncated echo is dropped and real output kept');
   const multiplexed = new SshStderr(); multiplexed.write('debug1: mux_client_request_session: master session id: 6\n');
   assert.equal(multiplexed.authentication, 'authenticated');
+});
+
+test('Windows runs a native OpenSSH client that can reach the Windows agent pipe', async () => {
+  const { sshExecutable } = require('../dist/remote/ssh');
+  const files = new Set(['C:\\Program Files\\Git\\usr\\bin\\ssh.exe', 'C:\\Program Files\\Git\\usr\\bin\\msys-2.0.dll',
+    'C:\\cygwin64\\bin\\ssh.exe', 'C:\\cygwin64\\bin\\cygwin1.dll', 'C:\\Program Files\\OpenSSH\\ssh.exe', 'D:\\Windows\\System32\\OpenSSH\\ssh.exe']);
+  const exists = async path => files.has(path);
+  const Path = 'relative\\bin;C:\\Program Files\\Git\\usr\\bin;"C:\\cygwin64\\bin";C:\\Program Files\\OpenSSH';
+  assert.equal(await sshExecutable({ Path, SystemRoot: 'D:\\Windows' }, 'win32', exists), 'C:\\Program Files\\OpenSSH\\ssh.exe', 'a newer native install on PATH wins; MSYS and Cygwin builds are skipped');
+  assert.equal(await sshExecutable({ PATH: 'C:\\Program Files\\Git\\usr\\bin', SYSTEMROOT: 'D:\\Windows' }, 'win32', exists), 'D:\\Windows\\System32\\OpenSSH\\ssh.exe');
+  assert.equal(await sshExecutable({ Path: '' }, 'win32', async () => false), 'ssh', 'a missing client still reports the usual launch failure');
+  assert.equal(await sshExecutable({ PATH: '/usr/bin' }, 'linux', () => assert.fail('POSIX uses the normal lookup')), 'ssh');
+});
+
+test('Windows private SSH directories get an explicit ACL for the user, SYSTEM and Administrators', async () => {
+  const { restrictToCurrentUser, currentUserSid } = require('../dist/remote/windows-private-directory');
+  const calls = [];
+  const run = async (tool, args) => { calls.push([tool, ...args]); return tool === 'whoami.exe' ? '"leopc\\melki","S-1-5-21-815717044-4133416403-2641246385-1001"\r\n' : ''; };
+  await restrictToCurrentUser('C:\\Users\\Me\\AppData\\Local\\Temp\\elevenex-ssh-x', new AbortController().signal, run);
+  assert.deepEqual(calls.at(-1), ['icacls.exe', 'C:\\Users\\Me\\AppData\\Local\\Temp\\elevenex-ssh-x', '/inheritance:r', '/grant:r',
+    '*S-1-5-21-815717044-4133416403-2641246385-1001:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F']);
+  await assert.rejects(currentUserSid(new AbortController().signal, async () => 'Informations sur l’utilisateur indisponibles'), /SID is unavailable/);
+  const { sshFailure } = require('../dist/remote/failure');
+  const problem = sshFailure('Bad permissions. Try removing permissions for user: UNKNOWN\\\\UNKNOWN (S-1-5-21-1-2-3-4) on file C:/Users/me/.ssh/config.\r\nBad owner or permissions on C:/Users/me/.ssh/config\r\n', 'authentication').failure;
+  assert.match(problem.message, /other accounts can access it/); assert.equal(problem.code, 'configuration');
+});
+
+test('the Windows engine task runs the signed node.exe through conhost, not a launcher built on the host', async () => {
+  const { bootstrapWindowsScript } = require('../dist/remote/runtime-install-windows');
+  const { gunzipSync } = require('node:zlib');
+  const version = 'c'.repeat(40);
+  const { payload } = await bootstrapWindowsScript(backendRelease({ version, tag: `runtime-${version}` }, 'win32', 'x64'), 'd'.repeat(32));
+  const script = gunzipSync(payload).toString();
+  assert.match(script, /\[Environment\]::OSVersion\.Version\.Build -ge 17763/);
+  assert.match(script, /\$arguments='--headless "'\+\$node\+'" "'\+\$runtime\+'" daemon "'\+\$root\+'" "'\+\$cache\+'" c{40}'/);
+  assert.match(script, /New-ScheduledTaskAction -Execute \$execute -Argument \$arguments/);
+  assert.match(script, /Actions\[0\]\.Execute -ne \$execute/, 'an idle task with the old launcher action is updated');
 });

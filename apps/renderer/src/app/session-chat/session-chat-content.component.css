@@ -11,7 +11,6 @@ section {
   color: var(--ink);
 }
 header,
-.content-choice,
 footer {
   display: flex;
   align-items: center;
@@ -24,9 +23,6 @@ header {
 h2 {
   font-size: var(--text-title-size);
   margin: 0;
-}
-.content-choice {
-  margin-block: var(--space-3);
 }
 pre {
   overflow: auto;

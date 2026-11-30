@@ -33,13 +33,19 @@ export class TooltipTiming {
     };
     const starts = ["dragstart", "dragover"] as const;
     const ends = ["dragend", "drop", "pointerdown"] as const;
+    const dismissOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") this.active?.();
+    };
     // One set of listeners per renderer, including drops after the source row unmounts.
     for (const type of starts) document.addEventListener(type, start, true);
     for (const type of ends) document.addEventListener(type, end, true);
+    // Hover never moves focus to the trigger. Escape must work from the current focus.
+    document.addEventListener("keydown", dismissOnEscape, true);
     document.defaultView?.addEventListener("blur", end);
     inject(DestroyRef).onDestroy(() => {
       for (const type of starts) document.removeEventListener(type, start, true);
       for (const type of ends) document.removeEventListener(type, end, true);
+      document.removeEventListener("keydown", dismissOnEscape, true);
       document.defaultView?.removeEventListener("blur", end);
       this.active?.();
     });
@@ -62,15 +68,18 @@ export class TooltipTiming {
     "(mouseleave)": "hide()",
     "(focusin)": "schedule(true)",
     "(focusout)": "hide()",
-    "(keydown.escape)": "hide()",
     "(click)": "hide()",
+    "(contextmenu)": "hide()",
   },
 })
 export class TooltipDirective implements OnChanges {
   readonly exTooltip = input.required<string>();
   readonly tooltipShortcut = input("");
+  /** Disable when the tooltip repeats the trigger's accessible name. */
+  readonly tooltipDescribe = input(true);
   /** `end` suits vertical stacks such as a rail, where above would cover a neighbour. */
   readonly tooltipSide = input<"top" | "bottom" | "end">("top");
+  readonly tooltipGap = input(8);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly overlay = inject(Overlay);
   private readonly describer = inject(AriaDescriber);
@@ -107,25 +116,28 @@ export class TooltipDirective implements OnChanges {
     // Hovering another control replaces a tooltip retained by keyboard focus.
     this.timing.activate(this.closeActive);
     const top = this.tooltipSide() === "top";
+    const side = this.tooltipSide() === "end";
+    const gap = this.tooltipGap();
     const position = this.overlay
       .position()
       .flexibleConnectedTo(this.element)
+      .withViewportMargin(side ? 8 : 0)
       .withPositions(
-        this.tooltipSide() === "end"
+        side
           ? [
               {
                 originX: "end",
                 originY: "center",
                 overlayX: "start",
                 overlayY: "center",
-                offsetX: 8,
+                offsetX: gap,
               },
               {
                 originX: "start",
                 originY: "center",
                 overlayX: "end",
                 overlayY: "center",
-                offsetX: -8,
+                offsetX: -gap,
               },
             ]
           : [
@@ -134,23 +146,25 @@ export class TooltipDirective implements OnChanges {
                 originY: top ? "top" : "bottom",
                 overlayX: "center",
                 overlayY: top ? "bottom" : "top",
-                offsetY: top ? -8 : 8,
+                offsetY: top ? -gap : gap,
               },
               {
                 originX: "center",
                 originY: top ? "bottom" : "top",
                 overlayX: "center",
                 overlayY: top ? "top" : "bottom",
-                offsetY: top ? 8 : -8,
+                offsetY: top ? gap : -gap,
               },
             ],
       );
     this.popup = this.overlay.create({
       positionStrategy: position,
+      minWidth: side ? 24 : undefined,
       scrollStrategy: this.overlay.scrollStrategies.close(),
     });
     this.detachment = this.popup.detachments().subscribe(() => this.hide());
     this.content = this.popup.attach(new ComponentPortal(TooltipComponent));
+    this.content.setInput("sideways", side);
     // Attach resets the pane's pointer events; the entire overlay must pass input through.
     this.popup.overlayElement.style.pointerEvents = "none";
     this.updateContent();
@@ -161,10 +175,11 @@ export class TooltipDirective implements OnChanges {
     const label = this.exTooltip();
     this.content?.setInput('label', label);
     this.content?.setInput('kbd', this.tooltipShortcut());
-    if (label === this.described) return;
+    const description = this.tooltipDescribe() ? label : "";
+    if (description === this.described) return;
     if (this.described) this.describer.removeDescription(this.element.nativeElement, this.described);
-    this.described = label;
-    this.describer.describe(this.element.nativeElement, label);
+    this.described = description;
+    if (description) this.describer.describe(this.element.nativeElement, description);
   }
 
   /**

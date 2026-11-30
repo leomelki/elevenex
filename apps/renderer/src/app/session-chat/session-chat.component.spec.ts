@@ -8,6 +8,7 @@ import type {
   SessionChatRead,
   SessionChatState,
   SessionChatCommandReply,
+  SessionChatContent,
   SessionChatContentRead,
 } from "@elevenex/shared";
 import {
@@ -113,7 +114,7 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
       if (initialRead) { const pending = initialRead; initialRead = undefined; return pending; }
       return { ok: true as const, value: page };
     }),
-    sessionChatContent: vi.fn(async (_scope: string, input: SessionChatContentRead) => ({ ok: true as const,
+    sessionChatContent: vi.fn<(scope: string, input: SessionChatContentRead) => Promise<BackendResult<SessionChatContent>>>(async (_scope, input) => ({ ok: true,
       value: { itemId: input.itemId, part: input.part, offset: input.offset, text: `Complete ${input.part} for ${input.itemId}`, total: 100, nextOffset: null } })),
     sessionChatCommand: vi.fn(
       () =>
@@ -589,7 +590,7 @@ describe("connected chat reply rendering", () => {
     finish(); await pending;
     expect(fixture.componentInstance.copiedCode()).toBe(change === 'newer-copy' ? 'latest' : null);
   });
-  it.each(['text', 'input'] as const)('opens shortened tool %s in the bounded reader and switches to the paired receipt', async part => {
+  it('opens the matching shortened output in the bounded reader without an input tab', async () => {
     const { root, fixture, bridge } = setup([
       item('u', 'user', 'Check the output'),
       { ...item('call', 'tool_use', ''), toolId: 'tool', toolKind: 'bash', input: '{"command":"pnpm test"}', truncated: true },
@@ -603,12 +604,11 @@ describe("connected chat reply rendering", () => {
     expect(root.querySelector('ex-tool-content')).toBeNull();
     root.querySelector<HTMLButtonElement>('ex-tool-step .head')!.click();
     await settle(fixture);
-    const button = [...root.querySelectorAll<HTMLButtonElement>('.full-content button')].find(button => button.textContent?.includes(part === 'text' ? 'output' : 'input'))!;
-    button.click(); await settle(fixture);
-    expect(bridge.sessionChatContent).toHaveBeenLastCalledWith('scope', expect.objectContaining({ itemId: part === 'text' ? 'result' : 'call', part }));
-    const other = [...document.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Tool content"] button')].find(button => button.textContent?.includes(part === 'text' ? 'Input' : 'Output'))!;
-    other.click(); await settle(fixture);
-    expect(bridge.sessionChatContent).toHaveBeenLastCalledWith('scope', expect.objectContaining({ itemId: part === 'text' ? 'call' : 'result', part: part === 'text' ? 'input' : 'text', offset: 0 }));
+    const buttons = root.querySelectorAll<HTMLButtonElement>('.full-content button');
+    expect([...buttons].map(button => button.textContent?.trim())).toEqual(['View full output']);
+    buttons[0]!.click(); await settle(fixture);
+    expect(bridge.sessionChatContent).toHaveBeenLastCalledWith('scope', expect.objectContaining({ itemId: 'result', part: 'text' }));
+    expect(document.querySelector('[role="radiogroup"][aria-label="Tool content"]')).toBeNull();
   });
   it.each(["idle", "running"] as const)(
     "keeps shortened tool inputs and results inside work during %s replies",
@@ -639,14 +639,44 @@ describe("connected chat reply rendering", () => {
     },
   );
 
-  it("retains full-message access for shortened assistant replies", async () => {
-    const { fixture, root } = setup([
-      item("prompt", "user", "Explain the changes"),
-      { ...item("answer", "assistant", "A shortened reply"), truncated: true },
-    ]);
+  it("renders and copies oversized saved messages inline, including reloaded Markdown", async () => {
+    const prompt = "Explain the changes. ".repeat(3300) + "End of saved prompt.";
+    const answer = "Verification output ".repeat(920) + "\n\n| Check | Result |\n| --- | --- |\n| Final check | Verified inline |\n";
+    const savedPrompt = { ...item("prompt", "user", prompt.slice(0, 64000)), truncated: true,
+      textSource: { total: prompt.length, revision: "a".repeat(64) } };
+    const savedReply = { ...item("answer", "assistant", answer.slice(0, 16000)), truncated: true,
+      textSource: { total: answer.length, revision: "b".repeat(64) } };
+    const assignment = { ...item("assignment", "user", "Investigate the parallel receipts.\n".repeat(10) + "End of assignment."),
+      sender: { session: { sessionId: 7 }, purpose: "assignment" as const } };
+    const { fixture, root, bridge, publish } = setup([savedPrompt, savedReply, assignment]);
+    let currentAnswer = answer;
+    bridge.sessionChatContent.mockImplementation(async (_scope, input) => {
+      const body = input.itemId === "prompt" ? prompt : currentAnswer;
+      const end = Math.min(input.offset + 500, body.length);
+      return { ok: true, value: {
+        itemId: input.itemId, part: input.part, offset: input.offset, text: body.slice(input.offset, end),
+        total: body.length, nextOffset: end < body.length ? end : null, revision: input.textSource?.revision,
+      } };
+    });
     await settle(fixture);
-    expect(root.querySelector("ex-turn .answer")?.textContent).toContain("A shortened reply");
-    expect(root.querySelector("ex-chat-scroll .content > button[exButton]")?.textContent).toContain("Read full message");
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(root.querySelector("[data-user-message] ex-element-prose")?.textContent?.includes("End of saved prompt.")).toBe(true);
+    });
+    const turn = root.querySelector("ex-turn");
+    expect(turn?.querySelector(".answer table")?.textContent).toContain("Verified inline");
+    expect(root.querySelector("ex-agent-assignment .brief")?.textContent).toContain("End of assignment.");
+    expect(root.textContent).not.toMatch(/Read full message|display shortened|Show the whole brief/i);
+    root.querySelector<HTMLButtonElement>('button[aria-label="Copy reply (C)"]')?.click();
+    expect(bridge.writeClipboardText).toHaveBeenLastCalledWith(answer);
+    currentAnswer = answer.replace("Verified inline", "Reconciled after reload");
+    const updated = { ...savedReply, textSource: { total: currentAnswer.length, revision: "c".repeat(64) } };
+    publish({ taskId: 1, sessionId: 2, state, cursor: "reset", reset: true, before: null, items: [savedPrompt, updated, assignment], events: [] });
+    await fixture.componentInstance.store.refresh();
+    await settle(fixture);
+    expect(root.querySelector("ex-turn")).toBe(turn);
+    expect(turn?.querySelector(".answer table")?.textContent).toContain("Reconciled after reload");
+    expect(turn?.textContent).not.toContain("Verified inline");
   });
 
   it.each(["claude", "codex", "opencode", "pi", "custom-agent"])(
@@ -817,11 +847,13 @@ describe("connected chat reply rendering", () => {
     work.click(); await settle(fixture);
     const tools = root.querySelectorAll('ex-tool-step');
     expect(tools).toHaveLength(2);
+    expect(tools[0]?.querySelector('.verb')?.textContent).toBe('Result');
+    expect(tools[0]?.querySelector('.head')?.textContent).toContain('Issue lookup');
     tools[0]!.querySelector<HTMLButtonElement>('.head')!.click();
     await settle(fixture);
     expect(tools[0]?.querySelector('.tool-preview')?.textContent).toContain('Retry safety');
     expect(tools[0]?.querySelector('.tool-preview')?.textContent).not.toContain('{');
-    expect(tools[1]?.querySelector('.verb')?.textContent).toBe('Attempted to edit');
+    expect(tools[1]?.querySelector('.verb')?.textContent).toBe('Edit file');
     expect(tools[1]?.querySelector('[aria-label="Completion unknown"]')).not.toBeNull();
     expect(tools[1]?.querySelector('ex-status-glyph')).toBeNull();
     expect(root.querySelector('ex-turn .summary-facts')?.textContent).not.toContain('edit');
@@ -884,14 +916,41 @@ describe("connected chat reply rendering", () => {
     expect(tools).toHaveLength(2);
     tools[0]!.querySelector<HTMLButtonElement>('.head')!.click();
     await settle(fixture);
-    expect(tools[0]?.querySelector(".verb")?.textContent).toBe("Read");
-    expect(tools[1]?.querySelector(".verb")?.textContent).toBe("Failed to run");
+    expect(tools[0]?.querySelector(".verb")?.textContent).toBe("Read file");
+    expect(tools[1]?.querySelector(".verb")?.textContent).toBe("Run command");
     expect(tools[0]?.querySelector("section.failed")).toBeNull();
     expect(tools[1]?.querySelector("section.failed")).not.toBeNull();
     tools[1]?.querySelector<HTMLButtonElement>(".head")?.click();
     await settle(fixture);
     expect(tools[1]?.querySelector(".tool-content")?.textContent).toContain("FAIL retry.spec.ts");
     expect(root.textContent).not.toContain("Script completed");
+  });
+
+  it("keeps a focused live disclosure mounted when its failure receipt arrives", async () => {
+    const active = { ...state, phase: "running" as const };
+    const items = [
+      item("u", "user", "Check the code"),
+      { ...item("check", "tool_use", ""), toolId: "check", toolKind: "bash", input: '{"command":"pnpm test"}' },
+    ];
+    const { fixture, root, publish } = setup(items, active);
+    await settle(fixture);
+    const head = root.querySelector<HTMLButtonElement>("ex-tool-step .head")!;
+    expect(head.textContent).toContain("Running");
+    head.focus();
+    head.click();
+    await settle(fixture);
+    publish({
+      taskId: 1, sessionId: 2, cursor: "failed-receipt", reset: true, before: null, events: [], state: active,
+      items: [...items, { ...item("receipt", "tool_result", "Dependency unavailable"), toolId: "check", error: true }],
+    });
+    await fixture.componentInstance.store.refresh();
+    await settle(fixture);
+    expect(root.querySelector("ex-tool-step .head")).toBe(head);
+    expect(document.activeElement).toBe(head);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(head.querySelector(".verb")?.textContent).toBe("Run command");
+    expect(head.querySelector(".state-text")?.textContent).toBe("Failed");
+    expect(root.querySelector("ex-tool-step .tool-preview")?.textContent).toContain("Dependency unavailable");
   });
 
   for (const phase of ["running", "idle"] as const) {
@@ -1380,7 +1439,7 @@ describe("connected composer controls", () => {
         expect(fixture.componentInstance.agent()).toMatchObject({ model: 'sonnet', thinking: 'high' });
       }
       expect(document.querySelector('.agent-settings')?.textContent).not.toContain('No models reported yet');
-      const refresh = Array.from(document.querySelectorAll<HTMLButtonElement>('.agent-settings button')).find(button => button.textContent?.includes('Refresh models'))!;
+      const refresh = document.querySelector<HTMLButtonElement>('.agent-settings header button[aria-label="Refresh models"]')!;
       refresh.click();
       await settle(fixture);
       expect(bridge.sessionChatCatalog).toHaveBeenLastCalledWith('scope', expect.objectContaining({ provider, refresh: true }));
@@ -1407,6 +1466,58 @@ describe("connected composer controls", () => {
     expect(fixture.componentInstance.store.draft()).toBe("Keep this draft");
     complete();
     await settle(fixture);
+  });
+  it("keeps the committed effort across an old read and a delayed acknowledgement, then rolls back a rejected step", async () => {
+    const { fixture, root, bridge, complete } = setup([], capabilities);
+    await settle(fixture);
+    root.querySelector<HTMLButtonElement>("ex-agent-picker > button")!.click();
+    await settle(fixture);
+    const slider = document.querySelector<HTMLInputElement>('.agent-settings input[type="range"]')!;
+    slider.focus();
+    const select = async (index: number) => {
+      slider.value = String(index);
+      slider.dispatchEvent(new Event("input", { bubbles: true }));
+      slider.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle(fixture);
+    };
+    const expectEffort = (label: string, index: number) => {
+      expect(slider.getAttribute("aria-valuetext")).toBe(label);
+      expect(slider.value).toBe(String(index));
+      expect(document.querySelector(".agent-settings .level")?.textContent?.trim()).toBe(label);
+      expect(document.activeElement).toBe(slider);
+    };
+    expectEffort("High", 1);
+    await select(0);
+    expectEffort("Low", 0);
+    expect(slider.getAttribute("aria-disabled")).toBe("true");
+    await select(1);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(1);
+    expectEffort("Low", 0);
+
+    // The old runtime snapshot can arrive even while the command is pending.
+    await fixture.componentInstance.store.refresh();
+    await settle(fixture);
+    expectEffort("Low", 0);
+    let receive!: (result: BackendResult<SessionChatPage>) => void;
+    bridge.sessionChatRead.mockImplementationOnce(() => new Promise(resolve => { receive = resolve; }));
+    complete();
+    await settle(fixture);
+    expectEffort("Low", 0);
+    expect(slider.hasAttribute("aria-disabled")).toBe(false);
+    receive({ ok: true, value: {
+      taskId: 1, sessionId: 2, cursor: "after-effort", reset: false,
+      before: null, items: [], events: [], state: { ...capabilities, reasoning: "low" },
+    } });
+    await settle(fixture);
+    expectEffort("Low", 0);
+
+    await select(1);
+    expectEffort("High", 1);
+    complete({ ok: false, error: { code: "http", status: 400, message: "Thinking level unavailable" } });
+    await settle(fixture);
+    expectEffort("Low", 0);
+    expect(fixture.componentInstance.store.error()).toBe("Thinking level unavailable");
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(2);
   });
   for (const accepted of [true, false]) {
     it(`keeps the connected agent menu open after a ${accepted ? "successful" : "rejected"} harness change`, async () => {

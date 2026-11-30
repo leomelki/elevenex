@@ -1,6 +1,6 @@
 // Real Code OSS + sandboxed cross-origin iframe + new backend file/search modules.
 // Run after backend/desktop builds with the installed Electron. No product test hooks.
-const { app, BrowserWindow, protocol } = require('electron');
+const { app, BrowserWindow, Menu, protocol } = require('electron');
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
 const { mkdtemp, mkdir, writeFile, readFile, realpath, rm } = require('node:fs/promises');
@@ -34,6 +34,7 @@ async function wait(predicate, message, timeout = 30_000) {
 app.whenReady().then(async () => {
   root = await mkdtemp(join(tmpdir(), 'elevenex-new-code-'));
   const links = process.argv.includes('--chat-links');
+  const htmlPreview = process.argv.includes('--html-preview');
   let profile = join(root, 'profile');
   if (links && process.platform === 'win32') {
     // Chromium keeps its profile locked until Electron exits on Windows.
@@ -47,8 +48,8 @@ app.whenReady().then(async () => {
   await mkdir(repository); await execute('git', ['init', repository]);
   await execute('git', ['-C', repository, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
   const large = process.argv.includes('--large');
-  const htmlPreview = process.argv.includes('--html-preview');
   const linkedFolder = join(root, 'linked-notes'), linkedFile = join(linkedFolder, 'outside.md');
+  const linkedHtml = join(root, 'Outside %20.HTML');
   const changedFile = join(root, 'changed%20#L2.txt');
   if (links) {
     await mkdir(join(repository, 'src'));
@@ -62,6 +63,7 @@ app.whenReady().then(async () => {
   await writeFile(join(repository, 'README.md'), '# Task Markdown preview\n\n**Formatted text**\n\n![Task diagram](./diagram.svg)\n');
   await writeFile(join(repository, 'diagram.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="teal"/></svg>');
   if (htmlPreview) {
+    await writeFile(linkedHtml, '<h1>Outside HTML preview</h1>');
     await mkdir(join(repository, 'site'));
     await writeFile(join(repository, 'site', 'Preview page.HTML'), `<!doctype html>
 <link rel="stylesheet" href="./preview.css">
@@ -83,7 +85,7 @@ app.whenReady().then(async () => {
   server = createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json');
     try {
-      if (request.method === 'GET') { response.end(JSON.stringify({ version: 1, ...workspace, root: undefined, fileLinks: links, literalFileLinks: links })); return; }
+      if (request.method === 'GET') { response.end(JSON.stringify({ version: 1, ...workspace, root: undefined, fileLinks: links || htmlPreview, literalFileLinks: links })); return; }
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
       const input = JSON.parse(Buffer.concat(chunks).toString());
       assert.equal(input.identity, workspace.identity);
@@ -198,6 +200,7 @@ app.whenReady().then(async () => {
     return finish('CODE_UPLOAD_SMOKE_OK');
   }
   if (htmlPreview) {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'View', submenu: [{ role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }] }]));
     await wait(() => codeState?.phase === 'ready', 'Task editor did not connect');
     await window.webContents.executeJavaScript("document.querySelector('iframe').style.width='432px'");
     await code.present(window.webContents.id, target, { visible: true, compact: true });
@@ -211,17 +214,31 @@ app.whenReady().then(async () => {
       if (${focus}) element.focus();
       return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
     })()`);
-    const click = async label => {
-      const point = await wait(() => button(label), `Missing editor action ${label}`);
-      const offset = await window.webContents.executeJavaScript('document.querySelector("iframe").getBoundingClientRect().toJSON()');
-      const position = { x: point.x + offset.x, y: point.y + offset.y };
+    const clickAt = async position => {
       await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position });
       for (const type of ['mousePressed', 'mouseReleased']) await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...position });
+    };
+    const codeOffset = () => window.webContents.executeJavaScript('document.querySelector("iframe").getBoundingClientRect().toJSON()');
+    const click = async label => {
+      const point = await wait(() => button(label), `Missing editor action ${label}`);
+      const offset = await codeOffset();
+      await clickAt({ x: point.x + offset.x, y: point.y + offset.y });
     };
     // The webview document that owns the page frames, and its visible page.
     const outer = () => frame.framesInSubtree.find(child => child.url.includes('/fake.html') &&
       child.parent?.url.includes('extensionId=elevenex.task-workspace'));
     const view = expression => outer()?.executeJavaScript(expression);
+    const previewPoint = async selector => {
+      const wrapper = outer(), webview = wrapper.parent;
+      const [code, frameRect, wrapperRect, target] = await Promise.all([
+        codeOffset(),
+        frame.executeJavaScript(`[...document.querySelectorAll('iframe')].find(iframe => iframe.src === ${JSON.stringify(webview.url)}).getBoundingClientRect().toJSON()`),
+        webview.executeJavaScript(`[...document.querySelectorAll('iframe')].find(iframe => iframe.src === ${JSON.stringify(wrapper.url)}).getBoundingClientRect().toJSON()`),
+        view(`document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().toJSON()`),
+      ]);
+      return { x: Math.round(code.x + frameRect.x + wrapperRect.x + target.x + target.width / 2),
+        y: Math.round(code.y + frameRect.y + wrapperRect.y + target.y + target.height / 2) };
+    };
     const currentOrigin = async () => {
       const source = await view("document.querySelector('#stage iframe:not(.incoming)')?.src ?? ''").catch(() => '');
       return source ? new URL(source).origin : undefined;
@@ -261,6 +278,40 @@ app.whenReady().then(async () => {
     await wait(async () => /Scripts don’t run/.test(await view("document.getElementById('notice').hidden ? '' : document.getElementById('notice-text').textContent")), 'Blocked page script was not explained');
     assert.equal(await inspectPage("document.querySelector('h1').textContent"), 'Task HTML preview', 'Page scripts must stay blocked');
 
+    const waitZoom = level => wait(async () => (await view("document.getElementById('zoom-value').value")) === String(level), `Zoom did not reach ${level}%`);
+    const width = await inspectPage('innerWidth'), shellZoom = window.webContents.getZoomFactor();
+    await clickAt(await previewPoint('#zoom-in'));
+    await waitZoom(110);
+    await wait(async () => Math.abs(await inspectPage('innerWidth') * 1.1 - width) <= 2, 'Page did not reflow at 110%');
+    assert.ok(await view("Math.abs(document.querySelector('#stage iframe').getBoundingClientRect().width - document.getElementById('stage').clientWidth) <= 2"), 'Zoom clipped or shrank the visible frame');
+    await clickAt(await previewPoint('#zoom-reset'));
+    await waitZoom(100);
+    await view("document.getElementById('zoom-value').focus()");
+    for (const type of ['keyDown', 'keyUp']) await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+    await waitZoom(400);
+    assert.equal(await view("document.getElementById('zoom-in').getAttribute('aria-disabled')"), 'true');
+    await clickAt(await previewPoint('#zoom-reset'));
+    await waitZoom(100);
+    const bodyPoint = await previewPoint('#stage iframe');
+    await clickAt(bodyPoint);
+    await wait(() => inspectPage('document.hasFocus()'), 'Preview page did not get focus');
+    const modifiers = process.platform === 'darwin' ? 4 : 2;
+    const shortcut = async (key, code, windowsVirtualKeyCode) => {
+      for (const type of ['keyDown', 'keyUp']) await window.webContents.debugger.sendCommand('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode, modifiers });
+    };
+    await shortcut('=', 'Equal', 187);
+    await waitZoom(110);
+    assert.equal(window.webContents.getZoomFactor(), shellZoom, 'The preview shortcut zoomed the app');
+    await shortcut('0', 'Digit0', 48);
+    await waitZoom(100);
+    await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...bodyPoint, modifiers, deltaX: 0, deltaY: -120 });
+    await waitZoom(110);
+    assert.equal(window.webContents.getZoomFactor(), shellZoom, 'The preview gesture zoomed the app');
+    await window.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...bodyPoint, deltaX: 0, deltaY: 80 });
+    await wait(() => inspectPage('scrollY > 0'), 'Plain wheel input did not scroll the preview');
+    await waitZoom(110);
+    await inspectPage('scrollTo(0, 0)');
+
     // External links ask before leaving, and never navigate the preview.
     const previousOrigin = await currentOrigin();
     await inspectPage("document.querySelector('#external').click()");
@@ -288,6 +339,7 @@ app.whenReady().then(async () => {
     // again only reveals it.
     await command('workbench.action.nextEditorInGroup');
     await wait(() => inspectPage("document.querySelector('h1')?.textContent === 'Updated after saving'"), 'Retained HTML preview did not refresh on save');
+    await waitZoom(110);
     const restored = await inspectPage('scrollY');
     assert.ok(Math.abs(restored - 900) <= 2, `Refresh did not keep the scroll position (${restored})`);
 
@@ -295,6 +347,7 @@ app.whenReady().then(async () => {
     await inspectPage("document.querySelector('a').click()");
     await wait(() => inspectPage("document.querySelector('h1')?.textContent === 'Second page'"), 'Relative HTML link did not navigate');
     await wait(() => tab('Preview · next.htm'), 'Preview title did not follow navigation');
+    await waitZoom(110);
     await click('Refresh Preview');
     await wait(async () => (await view("document.querySelectorAll('#stage iframe').length")) === 1 &&
       inspectPage("document.querySelector('h1')?.textContent === 'Second page'"), 'Refresh did not stay on the current page');
@@ -302,6 +355,17 @@ app.whenReady().then(async () => {
     // An agent's disk edit refreshes the visible preview without a save.
     await writeFile(join(worktree, 'site', 'next.htm'), '<h1>Edited on disk</h1>');
     await wait(() => inspectPage("document.querySelector('h1')?.textContent === 'Edited on disk'"), 'Disk edit did not refresh the preview', 20_000);
+
+    const linked = await code.openFile(window.webContents.id, target, { path: require('node:url').pathToFileURL(linkedHtml).href, fromChat: true });
+    assert.equal(linked.ok, true, JSON.stringify(linked));
+    await click('Open Preview');
+    await wait(() => inspectPage("document.querySelector('h1')?.textContent === 'Outside HTML preview'"), 'Linked HTML did not preview');
+    await waitZoom(110);
+    await writeFile(linkedHtml, '<h1>Updated outside HTML</h1>');
+    await click('Refresh Preview');
+    await wait(() => inspectPage("document.querySelector('h1')?.textContent === 'Updated outside HTML'"), 'Linked preview did not reread the file');
+    await click('Show Source');
+    await wait(() => button('Open Preview'), 'Show Source did not return to the linked HTML editor');
     assert.equal(await frame.executeJavaScript("document.querySelectorAll('.tab[aria-label^=\"Preview ·\"]').length"), 1);
     window.webContents.debugger.detach();
     return finish('HTML_PREVIEW_SMOKE_OK');

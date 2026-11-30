@@ -12,6 +12,13 @@ describe('Outage escalation', () => {
     expect(machineReach('dev-box', 0, 3000, remote, { id: 'key', kind: 'credential', prompt: 'Passphrase:', expiresAt: 10000 })).toMatchObject({ fresh: true, tone: 'warn', detail: 'Unlock your key' });
     expect(machineReach('dev-box', 0, 3000, { ...remote, failure: { stage: 'authentication', code: 'host-trust', message: 'Changed', action: 'verify-host', transient: false } }, null)?.tone).toBe('danger');
   });
+  it('explains the last failure while retrying and names a macOS Local Network block', () => {
+    const unreachable = { stage: 'authentication', code: 'unavailable', message: 'The server refused the SSH connection.', action: 'retry', transient: true } as const;
+    expect(machineReach('dev-box', 0, 3000, { ...remote, failure: unreachable }, null)?.detail).toBe('The server refused the SSH connection. Your loaded work stays here.');
+    expect(machineReach('dev-box', 0, 30000, { ...remote, failure: unreachable }, null)?.detail).toContain('refused the SSH connection');
+    const blocked = { ...remote, phase: 'paused', retryAt: null, failure: { stage: 'authentication', code: 'configuration', message: 'macOS is blocking local network access.', action: 'allow-local-network', transient: false } } as const;
+    expect(machineReach('dev-box', 0, 1000, blocked, null)).toMatchObject({ key: 'local-network', text: 'dev-box · allow local network access', detail: 'macOS is blocking local network access.', tone: 'warn' });
+  });
   it('reports a slow sign-in quietly instead of a network outage', () => {
     const waiting = { ...remote, stage: 'authentication', slowSignIn: true } as const;
     expect(machineReach('dev-box', 0, 1000, waiting, null)).toMatchObject({ key: 'slow-sign-in', text: 'dev-box · still signing in', tone: 'warn', fresh: false });

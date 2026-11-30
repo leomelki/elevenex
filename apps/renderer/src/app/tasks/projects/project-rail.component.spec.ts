@@ -1,6 +1,57 @@
 import { TestBed } from '@angular/core/testing';
 import { ProjectRailComponent } from './project-rail.component';
 
+it('reveals the project name after a dwell or keyboard focus and dismisses it without changing selection', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  try {
+    const fixture = TestBed.createComponent(ProjectRailComponent);
+    fixture.componentRef.setInput('projects', [{ id: 'checkout', name: 'Checkout', attention: 1 }]);
+    fixture.detectChanges();
+    const all = fixture.nativeElement.querySelector('.all') as HTMLButtonElement;
+    const tile = fixture.nativeElement.querySelector('[data-project-id="checkout"]') as HTMLButtonElement;
+    const add = fixture.nativeElement.querySelector('.add') as HTMLButtonElement;
+    const tooltip = () => document.querySelector<HTMLElement>('ex-tooltip');
+    const labels = () => tooltip()?.textContent?.trim();
+    expect([all, tile, add].every(button => !button.hasAttribute('title'))).toBe(true);
+
+    tile.dispatchEvent(new MouseEvent('mouseenter'));
+    vi.advanceTimersByTime(399);
+    expect(tooltip()).toBeNull();
+    tile.dispatchEvent(new MouseEvent('mouseleave'));
+    vi.advanceTimersByTime(400);
+    expect(tooltip()).toBeNull();
+
+    tile.dispatchEvent(new MouseEvent('mouseenter'));
+    vi.advanceTimersByTime(400);
+    fixture.detectChanges();
+    expect(labels()).toBe('Checkout');
+    expect(tile.getAttribute('aria-label')).toBe('Checkout, 1 need you');
+    expect(tile.hasAttribute('aria-describedby')).toBe(false);
+    expect(document.activeElement).not.toBe(tile);
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(tooltip()).toBeNull();
+
+    tile.focus();
+    vi.advanceTimersByTime(0);
+    fixture.detectChanges();
+    expect(labels()).toBe('Checkout');
+    tile.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(tooltip()).toBeNull();
+    expect(document.activeElement).toBe(tile);
+    expect(all.getAttribute('aria-current')).toBe('true');
+
+    all.focus();
+    vi.advanceTimersByTime(0);
+    fixture.detectChanges();
+    expect(labels()).toBe('All projects');
+    add.focus();
+    vi.advanceTimersByTime(0);
+    fixture.detectChanges();
+    expect(labels()).toBe('Add project');
+  } finally { TestBed.resetTestingModule(); vi.useRealTimers(); vi.unstubAllGlobals(); }
+});
+
 it('returns the actual add tile for the modal origin and selects supplied project identities', () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
   try {

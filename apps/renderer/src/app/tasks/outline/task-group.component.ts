@@ -8,10 +8,12 @@ import {
   computed,
   inject,
   input,
+  linkedSignal,
   model,
   output,
   signal,
 } from "@angular/core";
+import { _IdGenerator } from "@angular/cdk/a11y";
 import {
   FlipDirective,
   FoldComponent,
@@ -122,6 +124,19 @@ export class TaskGroupComponent implements OnChanges {
   readonly emptyTaskRequested = output<string>();
   readonly addSubtaskSession = output<string>();
   protected readonly collapsedValue = signal<boolean | null>(null);
+  protected readonly archiveId = inject(_IdGenerator).getId('ex-archived-sessions-');
+  protected readonly archive = computed(() => this.filter() ? undefined : this.task().archive);
+  private readonly selectedArchiveId = computed(() => {
+    const archive = this.archive();
+    if (!archive) return undefined;
+    const selected = this.selected();
+    return archive.sessions.some(session => session.id === selected) ? selected : null;
+  });
+  // Reveal a newly selected archive while preserving manual folds on refresh.
+  protected readonly archiveOpen = linkedSignal<string | null | undefined, boolean>({
+    source: this.selectedArchiveId,
+    computation: (selected, previous) => selected !== undefined && (selected !== null || (previous?.value ?? false)),
+  });
   protected readonly mergedOpen = signal(false);
   protected readonly moreSubtasks = signal(false);
   private readonly hoveredSubtask = signal<string | null>(null);
@@ -304,5 +319,13 @@ export class TaskGroupComponent implements OnChanges {
   }
   protected toggle(): void {
     this.collapsedValue.set(!this.collapsed());
+  }
+  protected toggleArchive(): void {
+    const archive = this.archive();
+    if (!archive || this.archiveDisabled()) return;
+    const open = this.collapsed() || !this.archiveOpen();
+    if (open) this.collapsedValue.set(false);
+    this.archiveOpen.set(open);
+    if (open && !archive.loaded && !archive.loading) this.archivedSessionsRequested.emit('latest');
   }
 }

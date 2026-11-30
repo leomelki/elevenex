@@ -17,6 +17,7 @@
               @else { <ex-remote-challenge-dialog [compact]="true" [challenge]="prompt" [machineName]="machine.name" [busy]="challengeBusy()" [error]="challengeError()" (answered)="answer($event)" /> }
             } @else {
               @if (connection.state()?.environment.connection?.failure?.code === 'host-trust') { <p>Check the fingerprint with your administrator and repair your OpenSSH known_hosts file. Elevenex cannot safely accept a replacement key here.</p> }
+              @if (connection.state()?.environment.connection?.failure?.action === 'allow-local-network') { <button exButton size="sm" variant="primary" (click)="openLocalNetworkSettings()">Open Local Network settings</button> }
               <button exButton size="sm" [disabled]="connection.state()?.environment.connection?.phase === 'awaiting-input'" (click)="retry()">{{ connection.state()?.environment.connection?.phase === 'paused' ? 'Try again' : 'Try now' }}</button>
             }
           </div>

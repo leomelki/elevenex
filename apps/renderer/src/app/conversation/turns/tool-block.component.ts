@@ -8,7 +8,7 @@ import { IconComponent, StatusGlyphComponent } from "../../ui";
 import type { ToolBlock } from "../tool-presentation";
 import { toolDiffLines } from "./tool-diff-lines";
 
-/** Shared inert evidence rendering for a concise preview and its full disclosure. */
+/** Shared inert renderer for parsed tool evidence. */
 @Component({
   selector: "ex-tool-block",
   imports: [IconComponent, StatusGlyphComponent],

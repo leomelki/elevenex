@@ -13,6 +13,7 @@ import {
   parseChatAction,
   parseChatCatalog,
   parseChatPage,
+  parseChatTextSource,
   parsePresetDefault,
   parseTurnWorkPage,
   parseTurnWorkRead,
@@ -409,17 +410,20 @@ export function registerSessionChatIpc(
         id = chatText(raw["itemId"]),
         part = raw["part"],
         offset = raw["offset"];
+      const source = raw['textSource'] === undefined ? undefined : parseChatTextSource(raw['textSource']);
       if (
         (part !== "input" && part !== "text") ||
         typeof offset !== "number" ||
         !Number.isSafeInteger(offset) ||
-        offset < 0
+        offset < 0 ||
+        (source && (part !== 'text' || offset >= source.total))
       )
         throw new Error("Invalid content window.");
       const query = new URLSearchParams({
         itemId: id,
         part,
         offset: String(offset),
+        ...(source ? { revision: source.revision, total: String(source.total) } : {}),
       });
       return client.execute(
         window,
@@ -437,6 +441,7 @@ export function registerSessionChatIpc(
               signal,
             ),
           );
+          const text = chatText(reply["text"], 16000);
           if (
             reply["itemId"] !== id ||
             reply["part"] !== part ||
@@ -444,11 +449,11 @@ export function registerSessionChatIpc(
             typeof reply["total"] !== "number" ||
             !Number.isSafeInteger(reply["total"]) ||
             reply["total"] < offset ||
-            (reply["nextOffset"] !== null &&
-              (typeof reply["nextOffset"] !== "number" ||
-                !Number.isSafeInteger(reply["nextOffset"]) ||
-                reply["nextOffset"] <= offset ||
-                reply["nextOffset"] > reply["total"]))
+            offset + text.length > reply["total"] ||
+            (reply["nextOffset"] === null
+              ? offset + text.length !== reply["total"]
+              : !text.length || reply["nextOffset"] !== offset + text.length || reply["nextOffset"] >= reply["total"]) ||
+            (source && (reply['revision'] !== source.revision || reply['total'] !== source.total))
           )
             throw new Error("Invalid content reply.");
           return {
@@ -456,8 +461,9 @@ export function registerSessionChatIpc(
             part,
             offset,
             total: reply["total"],
-            nextOffset: reply["nextOffset"],
-            text: chatText(reply["text"], 16000),
+            nextOffset: reply["nextOffset"] === null ? null : offset + text.length,
+            text,
+            ...(source ? { revision: source.revision } : {}),
           };
         },
       );

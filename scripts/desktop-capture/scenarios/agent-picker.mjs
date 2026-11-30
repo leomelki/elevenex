@@ -22,20 +22,22 @@ export default async function* (capture) {
       c.busy.set(false); c.disabled.set(false); c.locked.set(true);
     }, base);
     await open();
-    // A started session: no rail, the harness named and locked, focus on the chosen model.
+    // A started session: no rail, the harness named and locked, filter focused.
     const locked = await capture.evaluate(() => ({
       width: document.querySelector('.agent-settings').getBoundingClientRect().width,
       rail: !!document.querySelector('.agent-settings [aria-label="Harness"]'),
       heading: document.querySelector('.agent-settings .heading').textContent,
       logo: !!document.querySelector('.agent-settings .heading ex-agent-mark svg'),
-      focus: document.activeElement?.textContent.trim(),
+      focus: document.activeElement?.getAttribute('aria-label'),
     }));
     assert.equal(locked.width, 296); assert.equal(locked.rail, false); assert.equal(locked.logo, true);
     assert.match(locked.heading, /Claude Code/); assert.match(locked.heading, /Deep work/);
-    assert.equal(locked.focus, 'Opus 5.5');
+    assert.equal(locked.focus, 'Filter models');
     yield { name: theme + '-locked', selector: '.agent-settings', inspect: ['.agent-settings', '.heading', '.models', '.tune', 'footer'] };
 
     // Arrow keys move without choosing; ↵ chooses and keeps the menu open.
+    await capture.press('ArrowDown');
+    await capture.waitFor(() => document.activeElement?.matches('[role="option"][aria-selected="true"]'));
     await capture.press('ArrowDown');
     assert.equal(await selected(), 'Opus 5.5');
     await capture.press('Enter');

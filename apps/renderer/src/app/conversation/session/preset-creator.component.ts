@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   afterNextRender,
   effect,
   inject,
@@ -62,12 +63,15 @@ export class PresetCreatorComponent {
   readonly catalogProvider = input<PresetCatalogProvider>();
   readonly catalogBusy = signal(false);
   readonly catalogError = signal("");
+  protected readonly retryingCatalog = signal(false);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly catalogs = signal<ReadonlyMap<string, PresetAgentCatalog>>(
     new Map(),
   );
   private readonly savedDrafts = new Map<string, AgentConfig>();
   private readonly destroy = inject(DestroyRef);
   private catalogRequest?: AbortController;
+  private nameSelected = false;
   readonly availableHarnesses = computed(() =>
     this.harnesses().map((h) => this.catalogs().get(h.id)?.harness ?? h),
   );
@@ -180,7 +184,10 @@ export class PresetCreatorComponent {
   constructor() {
     afterNextRender(() => this.live.set(true));
     effect(() => {
-      if (!this.open()) this.cancelCatalog();
+      if (!this.open()) {
+        this.nameSelected = false;
+        this.cancelCatalog();
+      }
     });
     effect(() => {
       if (!this.editing() || !this.open() || !this.catalogProvider()) return;
@@ -189,6 +196,11 @@ export class PresetCreatorComponent {
       void untracked(() => this.loadCatalog());
     });
     this.destroy.onDestroy(() => this.cancelCatalog());
+  }
+  protected selectInitialName(event: FocusEvent): void {
+    if (this.nameSelected || !this.open() || !(event.target instanceof HTMLInputElement)) return;
+    this.nameSelected = true;
+    event.target.select();
   }
   useChatSettings(): void {
     const current = this.draft();
@@ -212,6 +224,7 @@ export class PresetCreatorComponent {
     this.catalogRequest?.abort();
     this.catalogRequest = undefined;
     this.catalogBusy.set(false);
+    this.retryingCatalog.set(false);
   }
   async loadCatalog(refresh = false): Promise<void> {
     const provider = this.catalogProvider(),
@@ -223,6 +236,7 @@ export class PresetCreatorComponent {
     this.catalogRequest = request;
     this.catalogError.set("");
     this.catalogBusy.set(true);
+    this.retryingCatalog.set(refresh);
     try {
       const catalog = await provider(harness, request.signal, refresh);
       if (
@@ -233,6 +247,9 @@ export class PresetCreatorComponent {
         !this.open()
       )
         return;
+      // Retry disappears when the preset catalog is available.
+      if (refresh && this.element.querySelector("ex-agent-menu .refresh") === document.activeElement)
+        this.element.querySelector<HTMLElement>("ex-agent-menu .heading")?.focus({ preventScroll: true });
       this.catalogs.update((catalogs) =>
         new Map(catalogs).set(harness, catalog),
       );
@@ -253,6 +270,7 @@ export class PresetCreatorComponent {
       if (this.catalogRequest === request && !this.destroy.destroyed) {
         this.catalogRequest = undefined;
         this.catalogBusy.set(false);
+        this.retryingCatalog.set(false);
       }
     }
   }

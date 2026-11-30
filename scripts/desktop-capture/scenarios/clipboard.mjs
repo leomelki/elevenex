@@ -42,22 +42,20 @@ export default async function* (capture) {
       assert.equal(await readText(), 'fix/idempotent-retries');
       yield { name: `${theme}-branch-copied`, inspect: ['ex-branch-chip'] };
 
-      // Same shared chat copy owner, reached from the bounded original-content reader.
+      // Copy includes the Markdown beyond the first transport page.
       await capture.component('ex-connected-workspace-demo', c => c.fixture.chat.scenario('long-message'));
-      await capture.waitFor(() => [...document.querySelectorAll('ex-chat button')].some(b => b.textContent.includes('Read full message')));
-      const overflowButton = 'ex-chat-scroll > .viewport > .track > .content > button:last-of-type';
-      await capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center' }), overflowButton);
-      await capture.click(overflowButton);
-      await capture.waitFor(() => document.querySelector('[aria-label="Full transcript content"] pre'));
-      const page = await capture.evaluate(() => document.querySelector('[aria-label="Full transcript content"] pre').textContent);
+      await capture.waitFor(() => document.querySelector('ex-turn .answer table')?.textContent.includes('All requests verified inline'));
+      const full = await capture.component('ex-session-chat', c => c.store.exchanges().at(-1).answer);
       await capture.component('ex-session-chat', c => c.store.notice.set(''));
-      await capture.evaluate(() => [...document.querySelectorAll('[aria-label="Full transcript content"] button')].find(b => b.textContent.includes('Copy page')).focus());
+      await capture.evaluate(() => {
+        const copy = document.querySelector('ex-turn button[aria-label="Copy reply (C)"]');
+        copy.scrollIntoView({ block: 'center' });
+        copy.focus();
+      });
       await capture.press('Enter');
       await capture.waitFor(() => window.ng.getComponent(document.querySelector('ex-session-chat')).store.notice() === 'Copied');
-      assert.equal(await readText(), page.replaceAll('\r\n', '\n'));
-      yield { name: `${theme}-page-copied`, inspect: ['[aria-label="Full transcript content"]'] };
-      await capture.press('Escape');
-      await capture.waitFor(() => !document.querySelector('ex-session-chat-content'));
+      assert.equal(await readText(), full.replaceAll('\r\n', '\n'));
+      yield { name: `${theme}-full-reply-copied`, inspect: ['ex-turn-acts'] };
 
       await capture.viewport(1000, 760); await capture.reducedMotion(true);
       await capture.component('ex-connected-workspace-demo', c => c.fixture.chat.scenario('ready'));

@@ -191,6 +191,26 @@ describe('Production machine application', () => {
     expect(remotePresentation({ ...status, phase: 'recovering', stage: 'authentication' }).busy).toEqual({ step: 'Reconnecting', progress: undefined });
   });
 
+  it('says why it is reconnecting instead of only "Reconnecting"', async () => {
+    const { platform, connection } = setup(); await flush();
+    const host = await connection.addHost({ name: 'dev-box', host: 'dev-box' }); await connection.select({ kind: 'remote', hostId: host.id });
+    const status = (await platform.machineState()).environment.connection!;
+    const failure = { stage: 'authentication', code: 'unavailable', message: 'This computer can’t reach the server. Check that it is on.', action: 'retry', transient: true } as const;
+    expect(remotePresentation({ ...status, phase: 'recovering', stage: 'authentication', failure }).busy).toEqual({ step: 'Reconnecting', meta: 'This computer can’t reach the server', progress: undefined });
+  });
+
+  it('turns a macOS Local Network block into one "Allow access" action that opens the setting and retries', async () => {
+    const { platform, launcher, connection } = setup(); await flush();
+    const host = await connection.addHost({ name: 'dev-box', host: '192.168.0.10' }); await connection.select({ kind: 'remote', hostId: host.id });
+    platform.blockLocalNetwork(); await flush();
+    const blocked = launcher.machines().find(machine => machine.id === host.id)!;
+    expect(blocked.error).toMatchObject({ step: 'macOS is blocking local network access for Elevenex Desktop', action: 'Allow access' });
+    const retry = vi.spyOn(platform, 'retryRemote');
+    await launcher.choose(host.id); await flush();
+    expect(platform.localNetworkSettingsOpened).toBe(1); expect(retry).toHaveBeenCalledOnce();
+    expect(launcher.error()).toBe('');
+  });
+
   it('keeps a failed server actionable after another machine is selected, until it retries', async () => {
     const { platform, launcher, connection } = setup(); await flush();
     const host = await connection.addHost({ name: 'dev-box', host: 'dev-box' });

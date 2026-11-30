@@ -49,7 +49,6 @@ import {
   type PermissionChoice,
   type ConversationMention,
   type ToolContentRequest,
-  type ToolContentSource,
 } from "../conversation";
 import {
   ButtonComponent,
@@ -68,6 +67,7 @@ import { SessionPromptEditorComponent } from './session-prompt-editor.component'
 import { SessionAgentComponent } from './session-agent.component';
 import { SessionActivityComponent } from "./session-activity.component";
 import { SessionChatPresets } from "./session-chat-presets";
+import { SessionPresetChangesComponent } from "./session-preset-changes.component";
 import { SessionChatClient } from "../backend/session-chat-client.service";
 import { sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
 import { presentSessionTool } from './session-chat-tools';
@@ -111,6 +111,7 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
     QuestionCardComponent,
     PresetPickerComponent,
     PresetCreatorComponent,
+    SessionPresetChangesComponent,
     ToolContentComponent,
     ButtonComponent,
     IconComponent,
@@ -132,6 +133,8 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SessionChatComponent {
+  // Retain the preset override UI while its placement is under review.
+  protected readonly showPresetChanges = false;
   private readonly document = inject(DOCUMENT);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly foreground = signal(this.document.hasFocus() && !this.document.hidden);
@@ -139,14 +142,6 @@ export class SessionChatComponent {
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private copyRevision = 0;
   openToolContent(request: ToolContentRequest): void {
-    const items = this.store.presentedItems();
-    const item = items.find(item => item.id === request.itemId) ?? items.find(item => item.receipt?.id === request.itemId);
-    const toolId = item?.toolId ?? item?.id;
-    this.contentSource.set(item?.kind === 'tool_use' || item?.kind === 'tool_result' ? {
-      inputId: item.kind === 'tool_use' ? item.id : items.find(value => value.kind === 'tool_use' && (value.toolId ?? value.id) === toolId)?.id,
-      outputId: item.kind === 'tool_result' ? item.id : item.receipt?.id ?? [...items].reverse().find(value => value.kind === 'tool_result' && value.toolId === toolId)?.id,
-    } : undefined);
-    this.contentPart.set(request.part);
     this.contentId.set(request.itemId);
   }
   readonly selection = input<ChatSelection | null>(null);
@@ -222,10 +217,11 @@ export class SessionChatComponent {
     return selection && state?.presetCatalogs && this.active() && !this.store.offline() && !this.archived()
       ? `${selection.scopeId}/${selection.taskId}/${selection.sessionId}/${state.provider}` : null;
   });
+  readonly canRefreshModels = computed(() => !!this.catalogTarget() && !this.store.historical());
   refreshModels(): void {
     const selection = this.selection();
     const provider = this.store.state()?.provider;
-    if (this.catalogTarget() && selection && provider && !this.store.busy() && !this.store.historical())
+    if (this.canRefreshModels() && selection && provider && !this.blocked() && !this.store.loading())
       void this.modelCatalog.load(selection, provider, true);
   }
   readonly media = inject(SessionChatMedia);
@@ -289,8 +285,6 @@ export class SessionChatComponent {
   });
   readonly contentId = signal<string | null>(null);
   readonly editingPrompt = signal<string | null>(null);
-  readonly contentSource = signal<ToolContentSource | undefined>(undefined);
-  readonly contentPart = signal<'input' | 'text'>('text');
   readonly identity = computed(
     () =>
       this.creationKey() ?? this.creation()?.id ?? `${this.selection()?.scopeId}:${this.selection()?.taskId}:${this.selection()?.sessionId}`,
@@ -404,18 +398,6 @@ export class SessionChatComponent {
     }
     this.presetFlow.presetShortcut(event);
   }
-  nameNewPreset(): void {
-    this.presetFlow.startNaming();
-    afterNextRender(() => {
-      this.element.querySelector<HTMLInputElement>(".preset-change input")?.focus();
-    }, { injector: this.injector });
-  }
-  cancelPresetName(): void {
-    this.presetFlow.naming.set(false);
-    afterNextRender(() => {
-      this.element.querySelector<HTMLButtonElement>("[data-name-preset]")?.focus();
-    }, { injector: this.injector });
-  }
   readonly agent = computed<AgentConfig | undefined>(() => {
     const state = this.store.state();
     if (!state) return undefined;
@@ -423,9 +405,11 @@ export class SessionChatComponent {
     const discovered = state.provider === 'antigravity' && !state.providerLocked && catalog?.provider === state.provider
       ? catalog : null;
     const model = state.model ?? discovered?.model ?? '';
+    const pendingReasoning = this.store.pendingReasoning();
+    const adjusted = this.showWelcome() && !!this.presetFlow.drift();
     return {
-      preset: this.presetFlow.selectedPreset()?.preset,
-      presetEdited: this.showWelcome() && !!this.presetFlow.drift(),
+      preset: adjusted && !this.showPresetChanges ? undefined : this.presetFlow.selectedPreset()?.preset,
+      presetEdited: this.showPresetChanges && adjusted,
       harnessLabel: this.providerLabel(),
       harness: state.provider,
       mark:
@@ -434,7 +418,8 @@ export class SessionChatComponent {
       model,
       modelLabel: state.models.find(option => option.id === model)?.label ??
         discovered?.models.find(option => option.id === model)?.label ?? model,
-      thinking: state.reasoning ?? (model === discovered?.model ? discovered?.reasoning ?? undefined : undefined),
+      thinking: pendingReasoning !== undefined ? pendingReasoning ?? undefined :
+        state.reasoning ?? (model === discovered?.model ? discovered?.reasoning ?? undefined : undefined),
       fast: state.fast,
       context: state.context ? state.context.percentage / 100 : undefined,
       tokens: state.context
@@ -450,6 +435,11 @@ export class SessionChatComponent {
     const agent = this.agent();
     return saved && agent ? { ...agent, id: saved.id, preset: saved.preset, default: saved.default } : undefined;
   }, { equal: equalViewData });
+  protected readonly presetPickerValue = computed(() => {
+    const changed = this.presetFlow.drift();
+    if (changed) return this.showPresetChanges ? changed.saved.id : '';
+    return this.presetFlow.selectedPreset()?.id ?? 'custom';
+  });
   readonly fastAvailable = computed(() => {
     const state = this.store.state();
     return (

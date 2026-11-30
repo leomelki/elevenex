@@ -181,7 +181,7 @@ describe("AgentPicker controlled settings and focus", () => {
     expect(option("Opus 5.5").getAttribute("aria-selected")).toBe("true");
     expect(option("Sonnet 5.5").getAttribute("aria-selected")).toBe("false");
     // jsdom has no geometry for CDK's focus check; captures verify real focus.
-    expect(option("Opus 5.5").hasAttribute("cdkFocusInitial")).toBe(true);
+    expect(document.querySelector('.agent-settings [cdkFocusInitial]')?.getAttribute("aria-label")).toBe("Filter models");
     expect(slider().max).toBe("1");
     expect(slider().getAttribute("aria-valuetext")).toBe("High");
     expect(changed).not.toHaveBeenCalled();
@@ -342,8 +342,6 @@ describe("AgentPicker controlled settings and focus", () => {
     expect(document.activeElement).toBe(option("Sonnet 5.5"));
     key(option("Sonnet 5.5"), "Home");
     expect(document.activeElement).toBe(option("Opus 5.5"));
-    key(option("Opus 5.5"), "s");
-    expect(document.activeElement).toBe(option("Sonnet 5.5"));
     expect(changed).not.toHaveBeenCalled();
     option("Sonnet 5.5").click();
     expect(changed).toHaveBeenCalledWith(
@@ -357,6 +355,18 @@ describe("AgentPicker controlled settings and focus", () => {
     await settle(fixture);
     expect(document.querySelector(".agent-settings")).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+  it("keeps the selected model when Enter is pressed in a blank filter", async () => {
+    const { fixture, open } = await setup();
+    fixture.componentRef.setInput("value", { ...agent, model: "sonnet" });
+    const changed = vi.fn();
+    fixture.componentInstance.changed.subscribe(changed);
+    await open();
+    const filter = document.querySelector<HTMLInputElement>(".agent-settings .filter input")!;
+    key(filter, "Enter");
+    expect(changed).not.toHaveBeenCalled();
+    key(filter, "ArrowDown");
+    expect(document.activeElement).toBe(option("Sonnet 5.5"));
   });
   it("closes on Escape pressed on the chip before focus reaches the menu", async () => {
     const { fixture, trigger, open } = await setup();
@@ -424,10 +434,11 @@ describe("AgentPicker controlled settings and focus", () => {
     expect(document.querySelectorAll('.agent-settings [role="option"]')).toHaveLength(8);
     fixture.componentRef.setInput("value", { ...agent, harness: "codex", model: "gpt" });
     await settle(fixture);
-    expect(document.querySelector('.filter input')).toBeNull();
+    expect(document.querySelector('.filter input')).toBe(filter);
+    expect(filter.value).toBe("");
     fixture.componentRef.setInput("value", agent);
     await settle(fixture);
-    expect(document.querySelector('.filter input')).toBeNull();
+    expect(document.querySelector('.filter input')).toBe(filter);
   });
   it("leaves Space available for native model activation in a searchable catalog", async () => {
     const { fixture, open } = await setup();
@@ -570,14 +581,15 @@ describe("AgentPicker controlled settings and focus", () => {
     await settle(fixture);
     expect(document.querySelector(".agent-settings")).toBe(surface);
     // Model rows stay focusable so keyboard position survives the update;
-    // a fresh focus request lands on the stable heading instead.
+    // a fresh focus request lands on the filter.
     expect(option("Sonnet 5.5").disabled).toBe(false);
     expect(option("Sonnet 5.5").getAttribute("aria-disabled")).toBe("true");
     expect(
-      surface?.querySelector("[cdkFocusInitial]")?.matches(".heading"),
+      surface?.querySelector("[cdkFocusInitial]")?.matches(".filter input"),
     ).toBe(true);
     option("Sonnet 5.5").click();
-    expect(slider().disabled).toBe(true);
+    expect(slider().disabled).toBe(false);
+    expect(slider().getAttribute("aria-disabled")).toBe("true");
     expect(button('.agent-settings [aria-label="Fast mode"]').disabled).toBe(
       true,
     );
@@ -588,6 +600,29 @@ describe("AgentPicker controlled settings and focus", () => {
     fixture.componentRef.setInput("disabled", true);
     await settle(fixture);
     expect(document.querySelector(".agent-settings")).toBeNull();
+  });
+  it("blocks duplicate refreshes while leaving the header action focused", async () => {
+    const { fixture, open } = await setup();
+    fixture.componentRef.setInput("modelsRefreshAvailable", true);
+    const requested = vi.fn();
+    fixture.componentInstance.modelsRefreshRequested.subscribe(requested);
+    await open();
+    const refresh = button('.agent-settings header button[aria-label="Refresh models"]');
+    refresh.focus();
+    refresh.click();
+    fixture.componentRef.setInput("modelsLoading", true);
+    await settle(fixture);
+    expect(refresh.getAttribute("aria-busy")).toBe("true");
+    expect(refresh.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(refresh);
+    refresh.click();
+    expect(requested).toHaveBeenCalledTimes(1);
+    fixture.componentRef.setInput("modelsLoading", false);
+    fixture.componentRef.setInput("modelsError", "Catalog unavailable");
+    await settle(fixture);
+    expect(refresh.getAttribute("aria-label")).toBe("Retry model refresh");
+    refresh.click();
+    expect(requested).toHaveBeenCalledTimes(2);
   });
   it.each(["Escape", "backdrop", "trigger", "owner"])(
     "keeps usage closed after dismissing settings via %s until a fresh hover or focus",

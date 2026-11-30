@@ -246,6 +246,15 @@ $description='Elevenex on-demand desktop engine '+$sid.Value+' ${developmentName
 # Windows filenames cannot contain a double quote; each argument is a file
 # or a directory without a trailing separator, including profiles with spaces.
 $arguments='"'+$node+'" "'+$runtime+'" "'+$root+'" "'+$cache+'" ${release.version}'
+$execute=$launcher
+# Smart App Control and App Control block the launcher compiled above: it is
+# unsigned and new. conhost (Windows 10 1809+) runs the signed node.exe with no
+# console window, which is all the launcher does, so the engine starts there too.
+$conhost=Join-Path $env:SystemRoot 'System32\conhost.exe'
+if ([Environment]::OSVersion.Version.Build -ge 17763 -and [IO.File]::Exists($conhost)) {
+  $execute=$conhost
+  $arguments='--headless "'+$node+'" "'+$runtime+'" daemon "'+$root+'" "'+$cache+'" ${release.version}'
+}
 $existing=Get-ScheduledTask -TaskPath '\' -TaskName $name -ErrorAction SilentlyContinue
 if ($existing) {
   try {
@@ -259,8 +268,8 @@ if ($existing -and ($existing.Description -cne $description -or $existing.Princi
 }
 # An active task owns the current daemon, including through a revision handoff.
 # Replace its action only once it is idle.
-if (!$existing -or ($existing.State -ne 'Running' -and ($existing.Actions.Count -ne 1 -or $existing.Actions[0].Execute -ne $launcher -or $existing.Actions[0].Arguments -ne $arguments))) {
-  $action=New-ScheduledTaskAction -Execute $launcher -Argument $arguments -WorkingDirectory $root
+if (!$existing -or ($existing.State -ne 'Running' -and ($existing.Actions.Count -ne 1 -or $existing.Actions[0].Execute -ne $execute -or $existing.Actions[0].Arguments -ne $arguments))) {
+  $action=New-ScheduledTaskAction -Execute $execute -Argument $arguments -WorkingDirectory $root
   $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
   $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
   # Only overwrite the previously verified user-owned task. An unexpected

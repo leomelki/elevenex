@@ -75,6 +75,8 @@ export interface SessionChatRecord {
   /** Structured orchestration from recognized tools, retained when evidence is deferred. */
   readonly agent?: SessionAgentTurnEntry;
   readonly text: string;
+  /** A bounded inline prefix followed by pages of the same display text. */
+  readonly textSource?: SessionChatTextSource;
   readonly timestamp: string;
   readonly toolId: string | null;
   readonly toolName: string | null;
@@ -621,6 +623,11 @@ export interface SessionChatContentRead extends SessionChatTarget {
   readonly itemId: string;
   readonly part: "text" | "input";
   readonly offset: number;
+  readonly textSource?: SessionChatTextSource;
+}
+export interface SessionChatTextSource {
+  readonly revision: string;
+  readonly total: number;
 }
 export interface SessionChatContent {
   readonly itemId: string;
@@ -629,6 +636,7 @@ export interface SessionChatContent {
   readonly text: string;
   readonly nextOffset: number | null;
   readonly total: number;
+  readonly revision?: string;
 }
 
 export interface SessionChatPreset {

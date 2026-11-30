@@ -35,6 +35,7 @@ These standalone OnPush components consume renderer view models and emit typed i
   An open section stays open when an older page extends it. `Chat` sets `Turn.keepWorkOnCompletion` for the turn being read away from the end, so finishing that turn leaves its activity open until the reader closes Worked.
   Focusing a link, code control or other content in the latest reply leaves Worked as it is. If a new reply turns that focused block into commentary, the timeline keeps it visible until focus leaves.
 - `ComposerComponent` owns the draft (`[(draft)]` is optional), mention query, local overlay state and file-drop feedback. It emits `ComposerSubmission` with `send`, `queue` or `steer`. Queue mutations, context additions/removals, recording and all agent settings are controlled by the owner. File attachment outputs contain user-selected browser `File` objects, which the integration must resolve through the permitted platform boundary.
+- Use the `composerActions` slot for compact, feature-owned actions at the trailing end of the toolbar, before the attachment and send controls. Reserve the same space for optional status disclosures across their idle and active states.
 - Set `Composer.steeringEnabled=false` when the active harness queues all follow-ups. Alt Enter then emits a queue intent, and the send button shows the queue shortcut. Set each queued row’s `steerable` to false for the same harness.
 - Composer input content stays aligned to the top of its `AutoHeight` wrapper so text follows the animated edge during multiline growth, shrinkage and interrupted edits. The textarea owns native scrolling once its height cap is reached.
 - `QueuedMessage.renderId` optionally preserves an optimistic queue row through its saved receipt. Keep that key stable while the row remains present; `id` remains the durable identity emitted by queue actions. Replacing the mounted key would retain the outgoing row during its exit and briefly inflate the composer's measured height.
@@ -46,7 +47,7 @@ These standalone OnPush components consume renderer view models and emit typed i
   label independently of its live menu catalog, so later model discovery does
   not resize the composer toolbar. Without it the picker resolves the catalog
   label, then the configured model ID as before.
-- `Composer` and `AgentPicker` accept `modelsRefreshAvailable` and `modelsError`, and emit `modelsRefreshRequested`. The owner supplies catalog loading through `settingsBusy` / `busy`, performs the scoped read, and retains authoritative choices during refresh. The menu owns no transport; refresh stays inside the open surface and preserves its focus.
+- `Composer` and `AgentPicker` accept `modelsRefreshAvailable`, `modelsLoading` and `modelsError`, and emit `modelsRefreshRequested`. The owner performs the scoped read and retains the current choices during refresh. The provider header's icon keeps focus while loading and offers a retry on failure.
 - `QuestionCard` owns unfinished answers and navigation. Listed single choices answer immediately; multiple questions emit one answer map only when complete. Custom answers remain selected as they are edited. Pass `answers` to render a resolved result. `ApprovalCard` remains controlled and emits the exact resolution intent.
 - Use `ApprovalCard.kind="confirmation"` for an engine-advertised empty-form confirmation. Supply the provider's `heading`, `tool` label and `reason`, and set `responding` while the answer is in flight. The focused Allow button uses native activation, and Escape within the card declines. The owner sends an empty answer to the current request and removes the card when that request is no longer pending.
 - `Chat.centerComposer` centers its existing composer region for an empty session, preserving the composer instance, draft and focus when the first turn starts. Keep it false when decisions or history need to be visible.
@@ -77,10 +78,14 @@ These standalone OnPush components consume renderer view models and emit typed i
 - `SideThread` is reusable panel content. When hosted in an overlay, set `trapFocus` to true and own dismissal through `closed`; the CDK restores focus to its originating element. The host owns popover placement. Promote is an intent, never a hidden fork operation.
 - `JobBriefComponent` renders the supplied opening brief of a git-helper session. Inputs are `title`, `time`, and `id`; project the brief as text with inline `code`. It never inserts messages in sessions or starts a helper. The owner supplies what happened, what judgement is needed, and when to stop.
 
-`ToolStep.detailTruncation` defaults to `"end"`. `WorkTimeline` uses `"start"`
-for read tools so long paths retain their filename and trailing folders. The
-full detail remains in the text and hover title; truncation follows the
-available row width.
+`ToolStep` shows a compact action, optional target, and status. A reported
+successful exit stays in the shell evidence. Running, failed and incomplete
+calls have distinct status cues. `ToolStep.detailTruncation` defaults to
+`"end"`. `WorkTimeline` uses `"start"` for file reads and changes so a long
+path gives its filename priority. The full target remains in the text and
+hover title.
+
+Expanded tools put the result or change first, followed by relevant request fields in the same view. Long evidence scrolls inside its well. Shortened textual output can open in the paginated reader.
 
 Supply `WorkStep.deferredTool` for a tool with an addressable body and pass an
 `inspectTool` provider to Chat, Turn or WorkTimeline. ToolStep acquires the
@@ -359,8 +364,7 @@ busy/loading states disable every advertised choice.
 The production [session chat adapter](../session-chat/README.md) owns transport,
 selection, drafts, decisions and feedback. `Chat` accepts a `chatHistory` slot,
 controlled `actions`, `stoppable`, `retryable`, and `copiedCode`. A
-`ChatExchange.isNew` opts only fresh prompts into motion; `overflow` entries emit
-`contentRequested` to the bounded original-content reader. Empty prompts support
+`ChatExchange.isNew` opts only fresh prompts into motion. Empty prompts support
 partial history windows without inventing user text. `Turn` forwards the action
 allowlist and retry capability, including keyboard shortcuts. The work heading
 pairs a prominent verb with a muted, tabular time: `Worked for 2m 14s`,
@@ -475,9 +479,9 @@ defines the chip's meters and hover card. The `/agent-picker` preview supplies
 Claude Code, Codex, Pi, Antigravity, OpenCode (a long, filterable list) and a
 harness without a logo, plus optional context/plan data and busy, locked and
 disabled states.
-Its `harnesses` signal supports catalog refresh scenarios. Once shown, model
-search stays mounted for that harness until the menu closes or the harness
-changes, including after the catalog shrinks or the query is cleared. Space
+Its `harnesses` signal supports catalog refresh scenarios. The composer picker
+always shows model search. The query resets when the harness changes and
+stays in place across catalog refreshes. Space
 activates the focused model; printable text starts search. From an unset thinking
 level, the first arrow/Home interaction or a click on the first step explicitly
 chooses the lowest reported level without changing the setting on open.
@@ -490,8 +494,8 @@ thinking level beside it. The accessible name still includes the harness.
   positioning, focus trapping/restoration and their lifetimes. It preserves
   `open` and `openPicker()` for the composer shortcut. Its menu portal stays
   mounted through exit, immediately becomes inert and releases its backdrop's
-  pointer handling. Reopening interrupts that exit. Focus starts on the chosen
-  model (on the menu heading while busy) and returns to the opener on close.
+  pointer handling. Reopening interrupts that exit. Focus starts in the model
+  filter and returns to the opener on close.
   Opening the menu consumes the current usage hover/focus; restored focus does
   not reopen usage until a fresh hover or focus interaction. The menu is 340px
   with the harness rail and 296px without, and eases its height (`AutoHeight`)
@@ -501,15 +505,18 @@ thinking level beside it. The accessible name still includes the harness.
   the menu open. The rail is a radio group (arrows move and choose) whose thumb
   is the shared `FittedHighlight`; it shows only while the harness is unlocked.
   The model list is a listbox: arrows move focus only, ↵/click chooses, typing
-  jumps by first letter, and lists over eight models get a filter whose first
-  Escape clears it. While `busy`, rail and model rows stay focusable with
-  `aria-disabled` so keyboard position survives the update; the track, fast pill
-  and actions are disabled. `disabled` disables everything. A compaction intent
+  starts the filter when available and jumps by first letter otherwise. The
+  filter's first Escape clears it. In the preset creator, it appears for lists
+  over eight models and the name field receives initial focus with its text
+  selected. While `busy`, rail and model rows stay focusable with
+  `aria-disabled` so keyboard position survives the update. The track and refresh
+  icon also retain focus with `aria-disabled`; the other actions are disabled.
+  `disabled` disables everything. A compaction intent
   focuses the heading before its button can disappear. `modelsLoading` shows
   skeleton rows and “Loading models…” and holds model, thinking and fast choices
   like `busy`, while the rail stays usable so a slow read can be abandoned.
   `lockedHint` names why a locked harness is fixed (default “fixed for this
-  conversation”). With `modelsError`, the refresh action reads Try again.
+  conversation”). With `modelsError`, the refresh icon offers “Retry model refresh.”
   Model rows that arrive after first paint (another harness, a cleared filter)
   ink in. With the rail, the list keeps six rows of height unless the host sets
   `--agent-menu-list-height` (the preset creator uses `auto`, from three rows up
@@ -518,8 +525,10 @@ thinking level beside it. The accessible name still includes the harness.
   behave identically in the composer and in a preset draft.
 - Internal `ThinkingSlider` is a native range over the model's own levels,
   provider IDs kept exact and ordered as reported. Dragging previews; a level is
-  emitted once committed, and a rejected change returns the thumb to the actual
-  level when the update settles. An absent thinking value shows “Default”
+  emitted once committed. The current step remains visible while the owner
+  applies it, and a rejection returns the thumb to the actual level. The fill
+  and thumb follow the pointer during a drag and ease to keyboard steps from
+  their current position. Reduced motion makes these changes immediate. An absent thinking value shows “Default”
   rather than claiming the first level.
 - Internal `AgentMark` renders the bundled Antigravity, Claude Code, Codex,
   OpenCode and Pi logos at `--agent-mark-size`. See `agent-logos.ts` for asset
@@ -595,14 +604,10 @@ path for both uses.
 `WorkStep.presentation` accepts a readonly `ToolPresentation` with a short summary,
 optional meta/notice and bounded fields, code, text, diff, patch or list blocks.
 `ToolStep` and live `NowLine` render these through `ToolContentComponent`; the
-legacy string output API remains supported. Optional `preview` blocks supply the
-concise primary result; `previewNotice` carries an actual omitted line/item count.
-Full `blocks` mount only when the native Details disclosure opens. Original data
-is a second, nested disclosure. The internal `ToolBlock` renderer is shared by
-those two views and keeps all content inert. `ToolContent` is also available for
-approval evidence using `[presentation]` and optional `[original]`. Original text
-is mounted only when its nested native disclosure opens. Closing Details releases
-its full parsed and original content while retaining the short primary result. All tool data stays inert text;
+legacy string output API remains supported. The ordered blocks contain results
+and useful request context in the same view. The terminal renders the command
+and captured text once, alongside parsed supplemental fields when present.
+Approval evidence uses the same renderer. All tool data stays inert text;
 these components never fetch URLs or load returned images. The supplying adapter
 owns parsing and limits. Closed Fold content remains inert, and running-to-result
 updates retain the tool disclosure. The `/connected-workspace` tools preview and
@@ -611,8 +616,7 @@ Patch and replacement evidence uses compact file headers with leading path
 truncation, aligned change-marker gutters and the shared inert JavaScript/TypeScript
 syntax lexer. Unified file headers and hunk ranges stay neutral. Patch markers
 are separate from source text, preserving indentation, literal leading signs,
-blank lines and horizontal scrolling; the complete received payload remains in
-Original data. Gutters stay visible while scrolling long lines sideways.
+blank lines and horizontal scrolling. Gutters stay visible while scrolling long lines sideways.
 `WorkStep.status='unknown'` means no completion receipt was received: it uses a
 neutral clock, stays outside activity summaries and completed-work facts, and does
 not imply failure or success. Activity summaries have their own keyed rows and
@@ -621,15 +625,9 @@ without replacing the summary or its focused control. Tools retain focus and dis
 new commentary and completion; removing a focused tool restores focus to the
 work control. Each new tool starts with its own disclosure state.
 
-Tool previews mount on first inspection, not for every closed tool in history.
-`WorkStep.fullContent` provides optional `inputId` / `outputId` targets when the
-transport shortened evidence. `ToolStep` and `ToolContent` emit a typed
-`ToolContentRequest` through `WorkTimeline` → `Turn` → `Chat.toolContentRequested`.
-The owner opens the bounded reader; it never fetches from these components.
-Full-content actions sit beside the primary result, outside Details. Original
-data is the received payload and can itself be shortened. The connected reader
-switches between the original call and its paired receipt, resetting pagination
-on tab changes. Missing counterparts do not create empty tabs.
+Tool evidence mounts on first inspection. `WorkStep.fullContent.outputId` can
+point to a shortened text receipt. The owner handles the typed
+`Chat.toolContentRequested` intent and opens the scoped, paginated output reader.
 
 Image `MarkdownAsset` values may carry `loading` or `error` for an asynchronous
 owner-supplied resolver. Media shows those states without claiming that a file is

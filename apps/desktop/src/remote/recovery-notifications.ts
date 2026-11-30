@@ -10,7 +10,8 @@ export function notifyRecovery(remote: RemoteManager): () => void {
     if (snapshot.selection.kind !== 'remote') return;
     const hostId = snapshot.selection.hostId;
     if (snapshot.connection?.phase === 'ready') { seen.delete(hostId); notices.get(hostId)?.close(); return; }
-    const identity = (snapshot.challenge ? `${snapshot.challenge.id}:${windowId}` : null) ?? (snapshot.connection?.phase === 'paused' && snapshot.connection.failure?.action === 'authenticate' ? 'authenticate' : null);
+    const action = snapshot.connection?.phase === 'paused' ? snapshot.connection.failure?.action : undefined;
+    const identity = (snapshot.challenge ? `${snapshot.challenge.id}:${windowId}` : null) ?? (action === 'authenticate' || action === 'allow-local-network' ? action : null);
     if (!identity || seen.get(hostId) === identity) return;
     const window = BrowserWindow.getAllWindows().find(window => window.webContents.id === windowId);
     if (!window || window.isDestroyed() || window.isFocused() || !Notification.isSupported()) return;
@@ -18,7 +19,8 @@ export function notifyRecovery(remote: RemoteManager): () => void {
     if (seen.size > 100) { const oldest = seen.keys().next().value!; seen.delete(oldest); notices.get(oldest)?.close(); }
     notices.get(hostId)?.close();
     const name = remote.hosts().find(host => host.id === hostId)?.name ?? 'Machine';
-    const notice = new Notification({ title: `${name} needs you to reconnect`, body: 'Open Elevenex to continue the SSH connection.', icon: applicationIcon });
+    const body = identity === 'allow-local-network' ? 'Allow Elevenex Desktop in Local Network settings to connect.' : 'Open Elevenex to continue the SSH connection.';
+    const notice = new Notification({ title: `${name} needs you to reconnect`, body, icon: applicationIcon });
     const closed = () => { window.removeListener('closed', close); notice.removeAllListeners(); notices.delete(hostId); };
     const close = () => { notice.close(); closed(); };
     notices.set(hostId, { close });

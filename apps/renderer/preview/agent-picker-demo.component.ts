@@ -1,7 +1,9 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
+  inject,
   signal,
 } from "@angular/core";
 import {
@@ -30,6 +32,10 @@ export class AgentPickerDemoComponent {
   readonly locked = signal(true);
   readonly busy = signal(false);
   readonly disabled = signal(false);
+  readonly modelsLoading = signal(false);
+  readonly modelsError = signal("");
+  readonly failNextRefresh = signal(false);
+  private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   readonly notice = signal("");
   readonly harnesses = signal<readonly AgentHarness[]>([
     {
@@ -136,6 +142,21 @@ export class AgentPickerDemoComponent {
         ?.models.find((model) => model.id === this.agent().model)
         ?.supportsFastMode,
   );
+  constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.refreshTimer));
+  }
+  refreshModels(): void {
+    if (this.modelsLoading()) return;
+    this.modelsLoading.set(true);
+    this.modelsError.set("");
+    this.refreshTimer = setTimeout(() => {
+      this.modelsLoading.set(false);
+      if (this.failNextRefresh()) {
+        this.modelsError.set("Model catalog unavailable");
+        this.failNextRefresh.set(false);
+      }
+    }, 1600);
+  }
   usage(enabled: boolean): void {
     this.agent.update((agent) => ({
       ...agent,

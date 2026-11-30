@@ -3,7 +3,7 @@ import { handleForWindow, type TrustedSender } from '../ipc';
 import type { BackendManager } from '../backend/manager';
 import type { RemoteManager } from './manager';
 import { arity } from './validation';
-import { BrowserWindow, dialog } from 'electron';
+import { BrowserWindow, dialog, shell } from 'electron';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -53,5 +53,10 @@ export function registerRemoteIpc(remote: RemoteManager, backend: BackendManager
   register('remote:retry-forward', 1, (window, id) => remote.retryForward(window, id));
   register('remote:remove-forward', 1, (window, id) => remote.removeForward(window, id));
   register('remote:diagnostics', 0, window => remote.diagnostics(window));
+  // A fixed system URL: the renderer cannot choose what is opened.
+  register('remote:open-local-network-settings', 0, async () => {
+    if (process.platform !== 'darwin') throw new Error('Local Network privacy settings exist only on macOS');
+    await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork');
+  });
   return () => { for (const stop of cleanup) stop(); };
 }

@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import type { DirectoryPage, FileRead } from './contracts';
 import { LINKED_FILES_VIEW, type CompactLayout } from './compact-layout';
 
-const SCHEME = 'elevenex-link';
+export const LINKED_FILE_SCHEME = 'elevenex-link';
 type Read = <T>(operation: string, input: object) => Promise<T>;
 
 interface LinkedEntry {
@@ -27,7 +27,7 @@ class LinkedFiles implements vscode.FileSystemProvider, vscode.TreeDataProvider<
   rename(): never { throw vscode.FileSystemError.NoPermissions(); }
   private address(uri: vscode.Uri) {
     const parts = /^\/[^/]+(\/.*)?$/.exec(uri.path);
-    if (uri.scheme !== SCHEME || !/^[a-f0-9-]{36}$/.test(uri.authority) || !parts || uri.query || uri.fragment)
+    if (uri.scheme !== LINKED_FILE_SCHEME || !/^[a-f0-9-]{36}$/.test(uri.authority) || !parts || uri.query || uri.fragment)
       throw vscode.FileSystemError.FileNotFound(uri);
     return { id: uri.authority, path: parts[1] ?? '/' };
   }
@@ -83,12 +83,12 @@ export async function openEditorResource(layout: CompactLayout, uri: vscode.Uri,
 export function registerLinkedFiles(context: vscode.ExtensionContext, layout: CompactLayout, read: Read): void {
   const files = new LinkedFiles(read);
   const view = vscode.window.createTreeView(LINKED_FILES_VIEW, { treeDataProvider: files, showCollapseAll: true });
-  context.subscriptions.push(files, view, vscode.workspace.registerFileSystemProvider(SCHEME, files, { isReadonly: true, isCaseSensitive: true }),
+  context.subscriptions.push(files, view, vscode.workspace.registerFileSystemProvider(LINKED_FILE_SCHEME, files, { isReadonly: true, isCaseSensitive: true }),
     vscode.commands.registerCommand('elevenex.code.open-link', async (id: unknown, name: unknown, type: unknown, line: unknown, column: unknown) => {
       if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || typeof name !== 'string' || !name || name.includes('/') || name === '.' || name === '..' ||
           typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1 || typeof column !== 'number' || !Number.isSafeInteger(column) || column < 1)
         throw new Error('Invalid linked resource.');
-      const uri = vscode.Uri.from({ scheme: SCHEME, authority: id, path: '/' + name });
+      const uri = vscode.Uri.from({ scheme: LINKED_FILE_SCHEME, authority: id, path: '/' + name });
       const stat = await files.stat(uri);
       if (stat.type !== type) throw vscode.FileSystemError.FileNotFound(uri);
       if (type === vscode.FileType.Directory) {

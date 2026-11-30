@@ -157,6 +157,12 @@ function execution(value: unknown): NonNullable<SessionChatItem["execution"]> {
     ...(raw["interrupted"] !== undefined ? { interrupted: bool(raw["interrupted"]) } : {}),
   };
 }
+export function parseChatTextSource(value: unknown) {
+  const raw = chatObject(value), revision = raw['revision'], total = raw['total'];
+  if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) ||
+      typeof total !== 'number' || !Number.isSafeInteger(total) || total < 1) throw invalid();
+  return { revision, total };
+}
 function item(value: unknown): SessionChatRecord {
   const raw = chatObject(value),
     kind = raw["kind"];
@@ -178,6 +184,9 @@ function item(value: unknown): SessionChatRecord {
   const editable = raw['editable'];
   if (editable !== undefined && (editable !== true || kind !== 'user')) throw invalid();
   const id = chatText(raw["id"]);
+  const text = chatText(raw["text"], 64000);
+  const textSource = raw['textSource'] === undefined ? undefined : parseChatTextSource(raw['textSource']);
+  if (textSource && (kind === 'tool_use' || kind === 'tool_result' || textSource.total <= text.length)) throw invalid();
   const sender = raw['sender'] === undefined ? undefined : parseAgentSender(raw['sender']);
   const agent = raw['agent'] === undefined ? undefined : parseAgentEntry(raw['agent'], kind === 'tool_result', kind === 'tool_use' ? id : undefined);
   if ((sender && (kind !== 'user' || editable)) ||
@@ -188,7 +197,8 @@ function item(value: unknown): SessionChatRecord {
     kind,
     ...(editable === true ? { editable } : {}),
     ...(assistantPhase === undefined ? {} : { assistantPhase }),
-    text: chatText(raw["text"], 64000),
+    text,
+    ...(textSource ? { textSource } : {}),
     timestamp: chatText(raw["timestamp"]),
     toolId: nullable(raw["toolId"]),
     toolName: nullable(raw["toolName"]),

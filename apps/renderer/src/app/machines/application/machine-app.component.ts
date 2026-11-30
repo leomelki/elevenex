@@ -194,6 +194,10 @@ export class MachineAppComponent {
     } finally { if (!this.destroy.destroyed && this.challenge()?.id === event.id) this.challengeBusy.set(false); }
   }
   reconnect(): void { this.panelOpen.set(true); if (!this.challenge()) void this.retry(); }
+  async openLocalNetworkSettings(): Promise<void> {
+    try { await this.connection.openLocalNetworkSettings(); }
+    catch { this.launcher.error.set('System Settings could not be opened. Open Privacy & Security › Local Network there and turn on Elevenex Desktop.'); }
+  }
   async retry(): Promise<void> {
     try { await this.connection.retry(); }
     catch { if (!this.destroy.destroyed) this.launcher.error.set('The connection could not be retried. Try opening the machine again.'); }

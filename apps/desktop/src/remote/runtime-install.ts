@@ -72,15 +72,22 @@ exec "$cache/backend/node/bin/node" "$client/runtime.js" bridge "$root" "$cache"
   // Keep SSH argv bounded as the bridge grows. Read exactly one compressed
   // script before giving the same input stream to the archive and wire protocol.
   const payload = await new Promise<Buffer>((resolve, reject) => gzip(script, (error, bytes) => error ? reject(error) : resolve(bytes)));
-  const loader = `set -eu
-umask 077
-for tool in head gzip mktemp; do command -v "$tool" >/dev/null 2>&1 || { printf 'EX11_COMPATIBILITY: Install %s\\n' "$tool" >&2; exit 1; }; done
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT HUP INT TERM
-head -c ${payload.length} > "$stage/source.gz"
-gzip -dc "$stage/source.gz" > "$stage/source.sh"
-sh "$stage/source.sh"
-`;
-  return { command: `sh -c ${shellQuote(loader)}`, payload };
+  // The loader travels at the start of stdin, so the command line stays inert
+  // for every shell that may parse it first: the account's login shell (sh,
+  // csh, fish, ...) and, on Windows hosts, cmd.exe or PowerShell. cmd applies
+  // `<`, `>`, `|` and `&` to the whole line before running anything, so a
+  // redirection would fail with "path not found" instead of the "sh is not
+  // recognized" that selects the PowerShell bootstrap. Nothing here can be
+  // echoed by `ssh -v` as if it were remote output either.
+  // One line, read by the shell's `read`: POSIX makes it stop right after the
+  // newline on a pipe, whereas `head -c` may over-read (BusyBox does) and
+  // swallow the compressed script that follows.
+  const loader = [
+    'set -u', 'umask 077',
+    `for tool in head gzip mktemp; do command -v "$tool" >/dev/null 2>&1 || { printf 'EX11_COMPATIBILITY: Install %s\\n' "$tool" >&2; exit 1; }; done`,
+    'stage=$(mktemp -d)', `trap 'rm -rf "$stage"' EXIT HUP INT TERM`,
+    `head -c ${payload.length} > "$stage/source.gz"`, 'gzip -dc "$stage/source.gz" > "$stage/source.sh"', 'sh "$stage/source.sh"',
+  ].join('; ');
+  return { command: `sh -c ${shellQuote('set -e; IFS= read -r loader; eval "$loader"')}`, payload: Buffer.concat([Buffer.from(`${loader}\n`), payload]) };
 }
 

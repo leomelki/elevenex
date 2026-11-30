@@ -33,7 +33,7 @@
     <h2
       class="heading"
       tabindex="-1"
-      [attr.cdkFocusInitial]="initialModel() === undefined ? '' : null"
+      [attr.cdkFocusInitial]="!filterable() && initialModel() === undefined ? '' : null"
     >
       @if (!showRail()) {
         <ex-agent-mark [mark]="value().mark" [harness]="value().harness" />
@@ -50,8 +50,6 @@
     <span class="status" role="status">
       @if (busy()) {
         <span class="updating">Updating…</span>
-      } @else if (modelsLoading()) {
-        <span class="updating">Loading models…</span>
       } @else if (plan(); as plan) {
         <span
           class="plan"
@@ -61,12 +59,31 @@
           >{{ plan.text }}</span
         >
       }
+      @if (modelsLoading()) {
+        <span [class.visually-hidden]="!!plan() || busy()">Loading models…</span>
+      }
     </span>
+    @if (modelsRefreshAvailable()) {
+      <button
+        type="button"
+        class="refresh"
+        [attr.aria-label]="refreshLabel()"
+        [exTooltip]="refreshLabel()"
+        [disabled]="disabled()"
+        [attr.aria-disabled]="choicesBusy() || null"
+        [attr.aria-busy]="modelsLoading() || null"
+        [class.failed]="!!modelsError()"
+        (click)="refreshModels()"
+      >
+        <ex-icon name="refresh" [size]="14" />
+      </button>
+    }
   </header>
   @if (filterable()) {
     <label class="filter">
       <ex-icon name="search" [size]="13" />
       <input
+        cdkFocusInitial
         type="text"
         placeholder="Filter models"
         aria-label="Filter models"
@@ -129,18 +146,14 @@
   @if (modelsError() && models().length) {
     <p class="empty" role="status">{{ modelsError() }}</p>
   }
-  @if (modelsRefreshAvailable()) {
-    <button exButton variant="ghost" size="sm" class="refresh"
-      [disabled]="disabled() || busy()"
-      (click)="modelsRefreshRequested.emit()">{{ modelsError() ? "Try again" : "Refresh models" }}</button>
-  }
   @if (levels().length > 1 || fastAvailable()) {
     <div class="tune">
       @if (levels().length > 1) {
         <ex-thinking-slider
           [levels]="levels()"
           [value]="value().thinking"
-          [disabled]="disabled() || choicesBusy()"
+          [disabled]="disabled()"
+          [busy]="choicesBusy()"
           (changed)="thinkingChange($event)"
         >
           @if (fastAvailable()) {
@@ -210,6 +223,11 @@
     exTooltip="Quicker replies"
     (click)="fastToggle()"
   >
-    <ex-icon name="bolt" [size]="12" />Fast
+    @if (value().fast) {
+      <ex-icon name="bolt" [size]="12" [animate.enter]="live() ? 'fast-on' : ''" />
+    } @else {
+      <ex-icon name="bolt" [size]="12" />
+    }
+    Fast
   </button>
 </ng-template>

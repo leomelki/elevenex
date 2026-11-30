@@ -17,6 +17,8 @@ import { TooltipDirective } from "../tooltip/tooltip.directive";
     [exTooltip]="label()"
     [tooltipSide]="tooltipSide()"
     [attr.aria-pressed]="active()"
+    [attr.aria-expanded]="expanded()"
+    [attr.aria-controls]="controls()"
     [disabled]="disabled()"
     [class.small]="size() === 'sm'"
     (click)="pressed.emit()"
@@ -49,7 +51,8 @@ import { TooltipDirective } from "../tooltip/tooltip.directive";
       background: var(--surface-sunken);
       color: var(--ink);
     }
-    button[aria-pressed="true"] {
+    button[aria-pressed="true"],
+    button[aria-expanded="true"] {
       background: var(--icon-button-active-background, var(--accent-soft));
       color: var(--icon-button-active-color, var(--accent));
     }
@@ -76,6 +79,8 @@ export class IconButtonComponent {
   readonly label = input.required<string>();
   readonly tooltipSide = input<"top" | "bottom" | "end">("top");
   readonly active = input<boolean>();
+  readonly expanded = input<boolean>();
+  readonly controls = input<string>();
   readonly disabled = input(false);
   readonly size = input<"md" | "sm">("md");
   readonly pressed = output<void>();

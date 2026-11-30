@@ -114,11 +114,18 @@ header {
   font-weight: var(--text-body-weight);
 }
 .status {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   color: var(--ink-muted);
   font-size: var(--text-caption-size);
   line-height: var(--text-caption-line);
   font-variant-numeric: tabular-nums;
+}
+.plan {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .plan[data-tone="attention"] {
   color: var(--attention);
@@ -265,7 +272,45 @@ header {
   color: var(--danger);
 }
 .refresh {
-  align-self: flex-start;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  margin-inline-end: calc(-1 * var(--space-1));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.refresh:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.refresh:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.refresh.failed {
+  color: var(--danger);
+}
+.refresh:is(:disabled, [aria-disabled="true"]) {
+  cursor: default;
+  opacity: 0.55;
+}
+.refresh[aria-busy="true"] {
+  cursor: progress;
+  color: var(--accent);
+  opacity: 1;
+}
+.refresh[aria-busy="true"] ex-icon {
+  animation: refresh-turn 720ms linear 150ms infinite;
+}
+@keyframes refresh-turn {
+  to { transform: rotate(1turn); }
 }
 .empty {
   margin: 0;
@@ -325,6 +370,12 @@ header {
   background: var(--accent-soft);
   color: var(--accent);
   box-shadow: none;
+}
+.fast-on {
+  animation: fast-on var(--dur-base) var(--ease-spring);
+}
+@keyframes fast-on {
+  from { transform: scale(0.8); }
 }
 .fast:active:not(:disabled) {
   transform: scale(0.96);
@@ -402,7 +453,10 @@ footer button {
   ex-agent-mark,
   .model,
   .check,
+  .refresh,
+  .refresh[aria-busy="true"] ex-icon,
   .fast,
+  .fast-on,
   .model-enter,
   .updating {
     transition: none;

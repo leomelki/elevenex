@@ -70,7 +70,6 @@ export class ChatComponent {
   readonly stoppable = input(true);
   readonly retryable = input(true);
   readonly copiedCode = input<string | null>(null);
-  readonly contentRequested = output<string>();
   readonly toolContentRequested = output<ToolContentRequest>();
   readonly agentRequested = output<AgentWorkIntent>();
   readonly agentNavigationDisabled = input(false);

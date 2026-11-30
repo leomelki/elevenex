@@ -43,6 +43,19 @@ it('shows the Antigravity logo in the preset identity and harness rail', async (
   expect(document.querySelector(`.preset-creator [role="radio"][aria-label="Antigravity"] ${logo}`)).not.toBeNull();
 });
 
+it('selects the preset name on its first focus, preserving the caret on later visits', async () => {
+  const { settle } = setup();
+  await settle();
+  const name = document.querySelector<HTMLInputElement>('.preset-creator [aria-label="Preset name"]')!;
+  expect(name.hasAttribute('cdkFocusInitial')).toBe(true);
+  name.focus();
+  expect([name.selectionStart, name.selectionEnd]).toEqual([0, name.value.length]);
+  name.setSelectionRange(2, 2);
+  name.blur();
+  name.focus();
+  expect([name.selectionStart, name.selectionEnd]).toEqual([2, 2]);
+});
+
 it('keeps a draft per harness, restores edits, and never submits on harness selection', async () => {
   const { fixture, form, requests, provider, settle } = setup(); await settle();
   const submitted = vi.fn(); form.submitted.subscribe(submitted);
@@ -85,7 +98,7 @@ it('retains the name after a failed catalog read and permits explicit retry', as
   expect(form.catalogError()).toBe('Models unavailable'); expect(form.name()).toBe('Review');
   expect(document.querySelector('.preset-creator .models')?.textContent).toContain('Models unavailable');
   expect(document.querySelector<HTMLButtonElement>('.preset-creator button[type="submit"]')!.disabled).toBe(true);
-  const retry = [...document.querySelectorAll<HTMLButtonElement>('.preset-creator button')].find(button => button.textContent?.includes('Try again'))!;
+  const retry = document.querySelector<HTMLButtonElement>('.preset-creator button[aria-label="Retry model refresh"]')!;
   retry.click(); requests[1]!.resolve(claude); await settle();
   expect(requests).toHaveLength(2);
   expect(form.catalogError()).toBe(''); expect(form.draft().model).toBe('sonnet');

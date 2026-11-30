@@ -58,7 +58,7 @@ See [cross-harness delegation](../../../../backend/src/mcp/README.md#cross-harne
 | `WorkspacePicker` | `value`, `items` | `valueChange(name or 'auto')`, `newWorkspace()`, `manageWorkspaces()` |
 | `NewTask` | `project`, optional `projectMenu`, `active`, `repos`, initial `repo`, pure `branchesFor(repoId)`, `branches`, `bases`, `base`, `branchPrefix`, initial `title`, initial `step`, initial `branchQuery`, `baseQuery`, `hi`, `workspace`, `workspaces`, `links`, `autoFocus` | `create(CreatedTask)`, `plan(PlannedTask)`, `cancelled()`, `linkRequested()`, `projectRequested()`, `addRepository()`, `workspaceRequested('new' or 'manage')` |
 | `SessionRow` | `session`, `selected`, `muted` (boundary title only), `depth`, optional `context` for a two-line attention shortcut, `allowArchive` (default false), `archived`, `allowRestore` | `activated(sessionId)`, `archiveRequested(TaskSession)`, `deleteRequested(TaskSession)`, `restoreRequested(TaskSession)` |
-| `ArchivedSessions` | `archive: TaskSessionArchive`, `selected`, `disabled` | `requested(latest or earlier)`, `selectSession(sessionId)`, `restoreRequested(TaskSession)` |
+| `ArchivedSessions` | `archive: TaskSessionArchive`, controlled `open`, `selected`, `disabled` | `requested(latest or earlier)`, `selectSession(sessionId)`, `restoreRequested(TaskSession)` |
 | `TaskGroup` | `task`, `selected`, optional `reveal: {sessionId}` request, `filter`, `showProject`, `showLink`, `allowAdd`, `allowAddSubtask`, `allowArchive`, `archiveDisabled`, `cap` (5; 0 uncapped), `capStep` (5), `sessionDisclosure` (model) | `archiveRequested(TaskSession)`, `deleteRequested(TaskSession)`, `restoreRequested(TaskSession)`, `archivedSessionsRequested(latest or earlier)`, `selectSession(sessionId)`, `addSession(taskId)`, `addSubtaskSession(subtaskId)` |
 | `TaskList` | `tasks`, `selected`, `filter`, `showProjects`, `sessionCap` (5), `allowArchive` (false), `sessionDisclosures` (model) | `archiveRequested({taskId, session})`, `deleteRequested({taskId, session})`, `restoreRequested({taskId, session})`, `archivedSessionsRequested({taskId, page})`, `selectSession({taskId, sessionId})`, `addSession(taskId)`, `addSubtaskSession({taskId, subtaskId})`, `closedRequested()` |
 | `PanelTabs` | `tabs`, `active`, `labelled`, `label` | `selectTab(id)` |
@@ -154,6 +154,10 @@ the supplied project and set its active ID. Existing tiles glide down; later
 additions spring in after a short delay with one ring in the project hue. Initial
 history stays still, and the first project retains its separate jumpHome owner.
 The rail owns and cleans up insertion animations and handles reduced motion.
+Each rail tile shows a compact tooltip to its side after a short hover or
+immediately on keyboard focus. Moving between nearby tiles after a tooltip has
+opened reveals their labels immediately. Project tiles show the full project
+name and expose activity through their accessible name.
 Workbench forwards the same element through `projectAdded`. `/projects` demonstrates
 first-project flight, later creation, controlled selection and cancellation.
 
@@ -325,12 +329,13 @@ user cap (5, 10, 20 or all loaded sessions), shared across project views/windows
 The Tasks preview includes A busy task; `/connected-workspace` exercises the full
 backend-backed owner using an isolated fixture.
 
-Supply `TaskOutline.archive` to add the collapsible Archived section. Its
-`TaskSessionArchive` contains a separate bounded `sessions` window plus `loaded`,
+Supply `TaskOutline.archive` to add the Archived sessions icon to the sidebar
+task header. It opens the task if folded and reveals the archive beneath its
+working sessions. `TaskSessionArchive` contains a bounded `sessions` window plus `loaded`,
 `loading`, `error`, `more` and `earlier` flags. Archived sessions never enter the
 normal session array, activity counts, attention shortcuts or status filters.
-The section loads on first open through `archivedSessionsRequested`; the owner
-supplies replacement pages and handles restore/selection intents. A selected
+The header control requests the first page through `archivedSessionsRequested`.
+The owner supplies replacement pages and handles restore and selection intents. A selected
 archived conversation reveals its disclosure when the selection changes; manual
 collapse remains available and survives history refreshes. Closed folds remain inert, and
 removed history rows retain their exit before disposal. `archiveDisabled`

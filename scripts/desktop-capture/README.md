@@ -757,6 +757,10 @@ pointer selection from unset thinking, tooltip cleanup on scroll detachment,
 harness/menu resets and narrow reduced motion in both themes. Run against the
 component preview URL.
 
+`scenarios/model-picker-controls.mjs` checks the header refresh action, empty
+filter, focus during loading and retry, and interrupted thinking-thumb motion.
+It covers both themes and narrow reduced-motion layouts against the component
+preview URL.
 
 `scenarios/message-bottom-scroll.mjs` starts at the bottom of a full history
 window. Natural frames begin before submission and check the first painted row,

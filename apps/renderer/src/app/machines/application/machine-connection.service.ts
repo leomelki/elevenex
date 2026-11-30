@@ -41,6 +41,8 @@ export class MachineConnectionService {
     await this.refresh();
   }
   async disconnect(): Promise<void> { await this.bridge.disconnectRemote(); await this.refresh(); }
+  /** macOS: the Local Network privacy pane; the paused connection resumes once access is allowed. */
+  openLocalNetworkSettings(): Promise<void> { return this.bridge.openLocalNetworkSettings(); }
   async forceUpdate(hostId: string, instance: string): Promise<void> {
     await this.bridge.forceRemoteUpdate(hostId, instance);
     await this.refresh();

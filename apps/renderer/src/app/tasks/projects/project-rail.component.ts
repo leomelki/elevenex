@@ -12,13 +12,13 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
-import { FlipDirective, IconComponent, StatusGlyphComponent, TickerComponent } from '../../ui';
+import { FlipDirective, IconComponent, StatusGlyphComponent, TickerComponent, TooltipDirective } from '../../ui';
 import type { Project, ProjectActivity } from '../task.models';
 import { ProjectMarkComponent } from './project-mark.component';
 
 @Component({
   selector: 'ex-project-rail',
-  imports: [ProjectMarkComponent, FlipDirective, IconComponent, StatusGlyphComponent, TickerComponent],
+  imports: [ProjectMarkComponent, FlipDirective, IconComponent, StatusGlyphComponent, TickerComponent, TooltipDirective],
   templateUrl: './project-rail.component.html',
   styleUrl: './project-rail.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,6 +29,8 @@ export class ProjectRailComponent {
   readonly activeId = input('all');
   readonly selectProject = output<string>();
   readonly addProject = output<HTMLElement>();
+  // The tile sits 10 px inside the rail. Leave the regular 8 px gap beyond it.
+  protected readonly tooltipGap = 18;
   protected readonly projectIds = computed(() => this.projects().map(project => project.id), {
     equal: (before, after) => before.length === after.length && before.every((id, index) => id === after[index]),
   });

@@ -208,6 +208,8 @@ export class DesktopChatController {
     @Query('itemId') item: string,
     @Query('part') part: string,
     @Query('offset') offset: string,
+    @Query('revision') revision?: string,
+    @Query('total') total?: string,
   ) {
     return this.chat.content(
       resourceId(task),
@@ -215,6 +217,8 @@ export class DesktopChatController {
       item,
       part,
       Number(offset),
+      revision,
+      total === undefined ? undefined : Number(total),
     );
   }
 }

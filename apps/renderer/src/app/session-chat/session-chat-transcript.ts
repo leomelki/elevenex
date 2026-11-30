@@ -15,8 +15,8 @@ import {
   presentSessionToolEvidence,
   sessionToolDetailsSource,
   sessionToolKind,
-  sessionToolVerb,
 } from "./session-chat-tools";
+import { sessionToolHeading, sessionToolResultHeading } from "./session-tool-heading";
 
 export interface PendingChatPrompt {
   readonly id: string;
@@ -334,12 +334,8 @@ function projectExchanges(
                 id: item.id,
                 kind: sessionToolKind(item),
                 agentEntry: item.agent ?? result?.agent,
-                detail: item.toolDetails?.summary ?? evidence?.presentation.summary ?? item.toolName ?? 'Tool',
-                verb: sessionToolVerb(item, status === 'running', status === 'failed' || status === 'unknown' ? status : undefined),
-                meta:
-                  status === "unknown"
-                    ? "Completion unknown"
-                    : result?.toolDetails?.meta ?? receipt?.toolDetails?.meta ?? item.toolDetails?.meta ?? evidence?.presentation.meta,
+                ...sessionToolHeading(item, item.toolDetails?.summary ?? evidence?.presentation.summary),
+                meta: result?.toolDetails?.meta ?? receipt?.toolDetails?.meta ?? item.toolDetails?.meta ?? evidence?.presentation.meta,
                 deferredTool,
                 ...evidence,
                 images: result && isViewedImageResult(result, viewCalls) ? viewedImages(result) : undefined,
@@ -358,19 +354,18 @@ function projectExchanges(
             if (pairedResult) return media?.length ? [{ id, kind: 'media', media }] : [];
             const invocation = item.invocation;
             const deferredTool = sessionToolDetailsSource(item, undefined, turnId);
+            const evidence = deferredTool ? undefined : presentSessionToolEvidence(item);
             return [{
               id,
               kind: invocation ? sessionToolKind(invocation) : "tool",
               agentEntry: item.agent,
-              detail: invocation?.toolDetails.summary ?? item.toolName ?? "Tool result",
+              ...sessionToolResultHeading(item),
               media,
               images: viewedResult ? viewedImages(item) : undefined,
               status: item.error ? "failed" : "done",
-              ...(deferredTool ? {
-                verb: invocation ? 'Result' : undefined,
-                deferredTool,
-                meta: item.toolDetails?.meta,
-              } : presentSessionToolEvidence(item)),
+              deferredTool,
+              meta: item.toolDetails?.meta ?? evidence?.presentation.meta,
+              ...evidence,
             }];
           }
           return [
@@ -424,15 +419,6 @@ function projectExchanges(
     const answer = records.slice(finalStart, finalEnd)
       .filter(item => item.kind === 'assistant' && !isEmptyAssistant(item)).map(messageText).join("\n\n");
     const exchange: ChatExchange = {
-      overflow: (completed && activity?.closing ? completed.reply : records)
-        // Tool evidence belongs in the work timeline, not below the answer.
-        .filter(
-          (item) => item.truncated && item.kind !== "tool_use" && item.kind !== "tool_result",
-        )
-        .map((item) => ({
-          id: item.id,
-          label: "message",
-        })),
       id: group.id,
       prompt: group.prompt,
       promptEditable: group.promptItem?.editable,

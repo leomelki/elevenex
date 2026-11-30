@@ -1491,12 +1491,49 @@ describe('selected session chat', () => {
     ).rejects.toThrow('current operation');
     expect(updateProvider).not.toHaveBeenCalled();
   });
-  it('shortens huge outputs explicitly and rejects expired history cursors', async () => {
-    history = [item('large', 'x'.repeat(100000))];
+  it('reassembles oversized saved Markdown and user text through bounded pages', async () => {
+    const prompt = 'p'.repeat(64_000) + ' End of prompt.';
+    const context = '\n\n<elevenex_session_mention>\nSession: Private\nSession ID: 5\n\nSnapshot\n</elevenex_session_mention>';
+    const reply = 'x'.repeat(15_999) + '😀' + 'y'.repeat(540_000) + '\n\n| Check | Done |\n| --- | --- |\n| Tail | Complete |\n';
+    history = [{ ...item('prompt', prompt + context), kind: 'user' }, item('large', reply)];
     const response = (await read())!;
-    expect(response.items[0].truncated).toBe(true);
-    expect(response.items[0].text.length).toBeLessThan(16100);
+    for (const [index, expected] of [prompt, reply].entries()) {
+      const row = response.items[index];
+      expect(row.textSource?.total).toBe(expected.length);
+      expect(row.text.length).toBeLessThan(expected.length);
+      expect(row.text).not.toContain('[display shortened]');
+      const { revision, total } = row.textSource!;
+      const chunks = [row.text];
+      let offset: number | null = row.text.length;
+      while (offset !== null) {
+        const page = await chat.content(1, 2, row.id, 'text', offset, revision, total);
+        expect(page).toMatchObject({ revision, total });
+        expect(page.text.length).toBeLessThanOrEqual(16000);
+        chunks.push(page.text);
+        offset = page.nextOffset;
+      }
+      expect(chunks.join('')).toBe(expected);
+    }
     await expect(read(undefined, 'missing')).rejects.toThrow('cursor expired');
+  });
+  it('advertises live appends past the transport prefix and rejects a rewritten revision', async () => {
+    const prefix = 'x'.repeat(16_000);
+    live = [item('answer', prefix + 'First body')];
+    runtime.getRuntimeState.mockImplementation(async () => ({ runPhase: 'running', liveItems: live }));
+    const initial = (await read())!;
+    const row = initial.items[0];
+    const first = row.textSource!;
+    live = [item('answer', prefix + 'First body appended')];
+    runtime.emit('event', { type: 'transcript_item', payload: { sessionId: 2 } });
+    const patch = (await read(initial.cursor))!;
+    expect(patch.events).toContainEqual({ type: 'item', item: expect.objectContaining({
+      id: 'answer', text: row.text, textSource: expect.objectContaining({ total: live[0].content!.length }),
+    }) });
+    await expect(chat.content(1, 2, 'answer', 'text', row.text.length, first.revision, first.total))
+      .resolves.toMatchObject({ text: 'First body', revision: first.revision });
+    live = [item('answer', prefix + 'Replacement body of greater length')];
+    await expect(chat.content(1, 2, 'answer', 'text', row.text.length, first.revision, first.total))
+      .rejects.toThrow('message has changed');
   });
   it('pages original content without splitting surrogate pairs or starting archived runtimes', async () => {
     status = 'archived';

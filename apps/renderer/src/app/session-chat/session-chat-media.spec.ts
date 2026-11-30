@@ -71,7 +71,6 @@ describe("selected chat images", () => {
     const [exchange] = chatExchanges(items(1), null, new Set());
     expect(exchange?.answer).toBe("");
     expect(exchange?.steps[0]?.media).toEqual([{ path: "image-0", caption: "Robot" }]);
-    expect(exchange?.overflow).toEqual([]);
   });
   it("bounds concurrent reads and continues queued images across streaming updates", async () => {
     const { media, client, pending } = setup();

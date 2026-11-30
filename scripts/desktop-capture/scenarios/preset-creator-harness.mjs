@@ -28,6 +28,7 @@ export default async function* (capture) {
     await capture.evaluate(() => document.querySelector('ex-session-chat .preset-heading > button').scrollIntoView({ block: 'center' }));
     await capture.settle();
     await capture.click('ex-session-chat .preset-heading > button'); await capture.waitFor(() => !!document.querySelector('.preset-creator'));
+    await capture.waitFor(() => document.activeElement?.matches('.preset-creator [aria-label="Preset name"]'));
     await capture.fill('.preset-creator .identity input', 'Cross-harness review');
     await settle();
     yield { name: theme + '-harness-rail', inspect: ['.preset-creator', '.preset-creator .rail', '.preset-creator .identity'] };
@@ -40,10 +41,10 @@ export default async function* (capture) {
     await chooseHarness('Codex'); await capture.waitFor(() => !document.querySelector('.preset-creator .models ex-skeleton'));
     assert.equal(await capture.evaluate(() => document.querySelector('.preset-creator .identity input').value), 'Cross-harness review');
     await behavior(0, true); await chooseHarness('Claude Code');
-    await capture.waitFor(() => [...document.querySelectorAll('.preset-creator .main > button')].some(b => b.textContent.includes('Try again')));
+    await capture.waitFor(() => document.querySelector('.preset-creator button[aria-label="Retry model refresh"]'));
     await settle(); yield { name: theme + '-retry', inspect: ['.preset-creator', '.preset-creator .models'] };
     await behavior(0);
-    await capture.evaluate(() => [...document.querySelectorAll('.preset-creator .main > button')].find(b => b.textContent.includes('Try again')).focus());
+    await capture.evaluate(() => document.querySelector('.preset-creator button[aria-label="Retry model refresh"]').focus());
     await capture.press('Enter');
     await capture.waitFor(() => document.querySelector('.preset-creator .models [aria-selected="true"]')?.textContent.includes('Sonnet'));
     assert.equal(await capture.evaluate(() => [...document.querySelectorAll('.preset-creator .models [role="option"]')].some(option => option.textContent.includes('Provider default'))), false);

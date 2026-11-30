@@ -1,9 +1,6 @@
-<button class="toggle" type="button" [disabled]="disabled()" [attr.aria-expanded]="open()" (click)="toggle()">
-  <ex-icon class="chevron" name="chevron-down" [size]="12" [class.closed]="!open()" />
-  <ex-icon name="archive" [size]="12" />Archived
-</button>
 <ex-fold [open]="open()">
-  <div class="sessions" [attr.aria-busy]="archive().loading">
+  <div role="group" aria-label="Archived sessions" [attr.aria-busy]="archive().loading">
+    <p class="caption" aria-hidden="true">Archived</p>
     @for (entry of presence.rows(); track entry.key) {
       <ex-fold [open]="entry.present && !entry.entering" (transitionend)="presence.settled(entry.key, $event)">
         <ex-session-row [session]="entry.value" [archived]="true" [allowRestore]="!disabled() && !archive().loading"

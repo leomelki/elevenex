@@ -279,12 +279,25 @@ Alt-click the title action) always splits. One reusable preview tab follows the
 page you are reading: relative links retarget its title, **Refresh Preview** and
 **Show Source**.
 
+Use the preview's zoom controls to step in or out, choose a percentage from
+25% to 400%, or reset to 100%. With focus in the preview, use Ctrl/Cmd with
+`+`, `-` or `0`, or hold Ctrl/Cmd while scrolling over the page. Trackpad
+pinch gestures that Chromium delivers as zoom input also work. The page
+reflows at the new zoom level, which stays with the preview tab when you
+follow a link, refresh or switch tabs.
+
 The preview reloads shortly after a save of an HTML, CSS or SVG file in the
 task, or when the page's directory, an ancestor or a subdirectory changes on
 disk, including agent edits. A hidden preview reloads when shown. Each version
 loads out of sight and replaces the previous one at the same scroll position,
 so edits neither flash nor jump. Relative links, workspace CSS, images, fonts
 and media use the same checkout on local and SSH machines.
+
+HTML opened from an external file link also has a **Preview** action. A file
+link grants access to that document alone. To preview a site with relative
+stylesheets, images or other pages, open its folder in **Linked folders** and
+open the HTML from there. Use **Refresh Preview** to pick up disk edits to
+linked files.
 
 This is a static preview. The page's scripts don't run and it loads nothing from
 the network. A dismissible notice says when scripts or remote resources were
@@ -357,7 +370,9 @@ provider. Preview origins have no direct task API access or external network acc
 HTML uses an app-owned webview wrapper around a separate, sandboxed document
 origin. Its short-lived preview URL is scoped to the visible owning workbench,
 backend scope and checkout generation. The protocol serves only allowlisted
-static file types via the existing confined read operation. Its CSP admits one
+static file types via the existing confined workspace or linked-file read.
+Linked pages and assets stay within the same read-only grant, and the preview
+lease expires when the grant is cleared or evicted. Its CSP admits one
 script: a fixed bridge served from a dot-prefixed path no checkout file can
 occupy (`html-preview-bridge.ts`). The page's own scripts, inline handlers and
 `javascript:` URLs stay blocked, as do forms, popups, top navigation, nested

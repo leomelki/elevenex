@@ -324,7 +324,8 @@ test('waiting writing survives relaunch in a private sidecar without changing le
   const initial = manager.waitingRead(1, { kind: 'local' });
   const input = { chat: [{ id: 'local-writing', taskId: 1, sessionId: 2, action: { type: 'send', text: 'A saved waiting message', queue: false }, label: 'A saved waiting message', turnId: null, status: 'waiting' }], tasks: [] };
   await manager.waitingSave(1, { kind: 'local' }, initial.identity, input);
-  assert.equal((await stat(`${path}.waiting-writing.json`)).mode & 0o777, 0o600);
+  // Windows reports 0o666 for every file; its privacy comes from the profile's ACL.
+  if (process.platform !== 'win32') assert.equal((await stat(`${path}.waiting-writing.json`)).mode & 0o777, 0o600);
   const legacy = JSON.parse(await readFile(path, 'utf8')); assert.equal(legacy.windows[0].waiting, undefined);
   assert.equal((await new RemoteSettingsStore(path).load()).windows.length, 1);
   await assert.rejects(manager.waitingSave(1, { kind: 'local' }, 'old-configuration', input));
@@ -574,4 +575,38 @@ test('a passphrase prompt shown in the app is neither a slow sign-in notice nor 
   await until(() => connection.snapshot().phase === 'paused' || connection.snapshot().phase === 'recovering');
   assert.equal(events.some(status => status.slowSignIn), false);
   assert.doesNotMatch(connection.snapshot().failure.message, /didn’t finish/);
+});
+
+test('a saved host starts with the shell it accepted last time and records a change', async t => {
+  const { RemoteShellStore } = require('../dist/remote/remote-shell-store');
+  const root = await mkdtemp(join(tmpdir(), 'ex-shells-')); t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, 'remote-settings.json.remote-shells.json');
+  const host = { id: 'win', name: 'win', host: 'win-box', user: 'me' };
+  const store = new RemoteShellStore(path); await store.load();
+  assert.equal(store.get(host), undefined);
+  await store.set(host, 'windows');
+  const reloaded = new RemoteShellStore(path); await reloaded.load();
+  assert.equal(reloaded.get(host), 'windows');
+  assert.equal(reloaded.get({ ...host, host: 'other-box' }), undefined, 'editing the destination forgets the hint');
+  await writeFile(path, '{broken'); const damaged = new RemoteShellStore(path); await damaged.load();
+  assert.equal(damaged.get(host), undefined, 'a damaged file only costs the detection');
+
+  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  const first = []; const detected = [];
+  const connection = new RemoteConnection({ root: '', helper: '', host, release: async () => release, changed: () => undefined, healthInterval: 60000,
+    remoteShell: 'windows', shellDetected: shell => detected.push(shell),
+    connect: async options => {
+      first.push(options.remoteShell);
+      options.progress('runtime');
+      // The host was reinstalled with Linux: the bootstrap fell back and reports posix.
+      return { instance: 'daemon', remoteShell: 'posix', exited: new Promise(() => undefined), health: async () => ({ ready: true, instance: 'daemon' }),
+        forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }), close: async () => undefined };
+    },
+  });
+  t.after(() => connection.dispose());
+  connection.acquire(1, false);
+  await until(() => connection.snapshot().phase === 'ready');
+  assert.deepEqual(first, ['windows']); assert.deepEqual(detected, ['posix']);
 });

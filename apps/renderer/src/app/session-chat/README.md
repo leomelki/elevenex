@@ -187,20 +187,19 @@ Older engines omit the capability and retain their original send contract.
   when the native item arrives. A rejected handoff restores its queue row when
   the engine still holds it. The temporary prompt never becomes a history
   cursor or a saved transcript record.
-- `session-chat-tools` selects semantic verbs and bounded presentation blocks for all
-  normalized tool kinds. Commands separate purpose, working directory, stdout/stderr
+- `session-tool-heading` gives live and saved tool calls the same action name
+  as their status changes. A standalone receipt uses Result with the retained
+  invocation target or the available action name. `session-chat-tools` selects
+  bounded presentation blocks for all normalized tool kinds. Commands separate purpose, working directory, stdout/stderr
   and reported exit/interruption facts; file tools preserve code whitespace and
   show replacement diffs or colored patches. Search, web, plan, agent, question,
   workspace, symbol and skill tools expose their domain fields. Generic/MCP results
   unwrap text and structured data, avoid duplicate receipts and describe attachments
   without embedding untrusted media. Pending approvals use the same field renderer.
-  `session-tool-focus` selects at most two short primary blocks per tool, keeping
-  the useful result and avoiding repeated paths, parameters, IDs or routine success
-  receipts. Commands use a short output tail; edits show the focused diff; plans
-  favor unfinished work; web/MCP results favor titles and meaningful state.
-  Full parsed evidence lives under Details; original data is nested beneath it.
-  Shortened tool inputs/results do not add full-content buttons below the answer;
-  tool evidence stays in the work timeline. Plans stay there instead of becoming prose.
+  `session-tool-evidence-layout` places bounded results, diffs and plans before
+  their request context in the expanded call. The terminal shows captured text
+  alongside useful structured fields. Shortened output access stays in the work
+  timeline alongside its tool.
 - Codex history restores native command, patch, MCP and web-search receipts with
   the live stream's tool IDs and orders native prose and calls by their recorded
   start within the turn. Code-mode `exec` envelopes are omitted when native
@@ -368,11 +367,19 @@ Omission retains legacy 80-item pages; older engines may
 ignore the new option and continue returning those pages. Main validates the
 option and the corresponding reply bound. Active-session fallback hydration shares
 the backend's in-flight source/runtime reads; cancelled responses skip projection.
+If the latest snapshot starts inside a turn, the renderer reads backward in
+bounded pages to its prompt and publishes the assembled turn together. Its
+messages and collapsed activity counts are available on first paint. Evidence
+inside individual tools remains on demand. The stream acknowledges the original
+snapshot only after hydration, so later events apply to the assembled transcript.
+Navigation cancels the current read, and a history rewrite discards the collected
+pages. The opening read uses the saved timeline bounds of 4 MiB and 32,768 records.
+If the start cannot be loaded, the chat shows the available tail and offers Refresh.
 Cached settled conversations render immediately while the renderer requests the
 latest saved page, including provider writes that happened without a live event.
 A connection interruption in the selected conversation resumes from its last
 applied cursor. When the last snapshot has a running, waiting or dispatching
-turn, an online reopen paints from a fresh bounded page, so tool activity that
+turn, an online reopen paints from a fresh snapshot, so tool activity that
 changed during navigation appears on the first transcript paint. Offline
 reopening can still use the cached snapshot. The backend provider's source-history
 API remains a full-history read, so a cold provider parse can still dominate
@@ -473,9 +480,11 @@ bounded `leadingPrompt` when the first item belongs to an earlier user message.
 That prompt supplies the turn identity and reminder without moving the page cursor
 or claiming that the intervening evidence has loaded. It survives item eviction
 and cached reopening, and disappears when its actual user row enters the window.
-Older engines can omit it. The visible live window retains
-at most 320 items. Scrolling near either edge automatically loads an adjacent page and evicts
-content at the opposite edge above 320 items. Stable row anchors preserve the
+Older engines can omit it. The latest window budgets 320 items and extends to
+the prompt when that cut lands inside a fully loaded turn, up to 32,768 records.
+Earlier-history reading windows retain their 320-item budget. Scrolling near either
+edge automatically loads an adjacent page and evicts content at the opposite edge.
+Stable row anchors preserve the
 reading position, and loaded history never opts into arrival motion. The optional
 `following`/`next` contract continues forward without gaps while live state keeps
 refreshing. Live state changes update the composer and the identified active
@@ -523,6 +532,12 @@ The draft stays editable and retained while the owner rejects old provider reads
 reconciles the new selection and loads that harness's model/permission options.
 Interrupted changes are never replayed. Started conversations keep their harness;
 create a new session to choose another.
+
+A committed thinking choice appears immediately for the selected model. The
+store serializes setting writes and keeps the requested effort through command
+acknowledgement, including when a pre-command read reports the old setting.
+After success, the next bounded read resumes at the existing cursor. A rejected
+write restores the authoritative effort and surfaces the command error.
 
 Cold sessions are observed without invoking provider attachment/prewarming hooks.
 A non-initializing runtime-state read prevents OpenCode from creating a native
@@ -713,10 +728,11 @@ Removing the default selects the first eligible preset in the remaining order.
 Undo restores the original position and defaults if the catalog revision is
 still current.
 
-When a user adjusts the starting preset through the composer, the grid retains
-the association with the saved preset and the callout shows the changed fields.
-Revert applies the saved mix to the current chat. Update preset writes the
-current mix to the saved preset, and Save as new gives the mix its own name.
+When a user adjusts a saved starting preset through the composer, the chat
+uses the adjusted settings and the grid clears its selection. Choosing the
+saved preset again reapplies its settings. The chat-only override popover
+is retained behind `SessionChatComponent.showPresetChanges`, disabled while
+its placement is under review.
 The existing edit dialog can also take the current mix as a draft. If the
 chat still uses the preset being edited, saving a changed mix reapplies it.
 Chat-specific adjustments are preserved.
@@ -946,20 +962,21 @@ automatic delivery joins that queue instead of restarting the agent.
 
 ## Tool timeline and original content
 
+Message bodies render inline. The selected chat automatically fills in long
+message text through bounded, cancellable content reads for its mounted window.
+Rendered text updates the existing rows, while history, replay and work
+disclosures retain their own cursors and identities.
+
 Each activity section has its own recent-work budget. Running and unknown calls
 stay visible, and a late result updates its original call and section. Paired
 text-only results do not break adjacent reply blocks or interrupt newer
 thinking. `session-tool-timeline.mjs` exercises these transitions, repeated and
-interrupted disclosures, full-output paging and paired call/input selection with
+interrupted disclosures, and full-output paging with
 provider-shaped fixtures in the connected preview.
 
-Shortened tool evidence carries explicit call/result IDs in `WorkStep.fullContent`.
-The connected owner resolves the available pair for the original-content reader.
-Input reads target the call; output reads target its receipt. Tab changes start
-at offset zero, cancel previous reads and reject stale responses. A message or
-an orphan result never displays an input tab for a missing call. The reader
-retains existing machine scope checks, bounded pages, inert text and cancellation
-on close/navigation.
+Shortened textual tool output can carry a receipt ID in `WorkStep.fullContent`.
+The reader pages that output with existing machine scope checks, inert text and
+cancellation on close/navigation.
 
 ## Visual element mentions
 

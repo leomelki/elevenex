@@ -12,16 +12,14 @@ export type ToolImageProvider = (images: readonly ToolImage[], signal: AbortSign
 
 /** Original transcript addresses; the connected owner performs bounded reads. */
 export interface ToolContentSource {
-  readonly inputId?: string;
   readonly outputId?: string;
 }
 export interface ToolContentRequest {
   readonly itemId: string;
-  readonly part: 'input' | 'text';
+  readonly part: 'text';
 }
 export interface ToolEvidence {
   readonly presentation: ToolPresentation;
-  readonly output: string;
   readonly fullContent?: ToolContentSource;
 }
 export type ToolDetailsState =
@@ -50,9 +48,7 @@ export interface ToolPresentation {
   readonly blocks: readonly ToolBlock[];
   /** Captured shell output; parsed lazily when the tool disclosure is mounted. */
   readonly shell?: ShellToolPresentation;
-  /** Curated primary evidence; complete parsed blocks remain under Details. */
-  readonly preview?: readonly ToolBlock[];
-  readonly previewNotice?: string;
+  readonly outputShortened?: boolean;
   readonly notice?: string;
 }
 export interface ToolField {

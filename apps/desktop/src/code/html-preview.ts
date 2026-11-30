@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { posix } from 'node:path';
 import type { BackendClient } from '../backend-client/client';
 import { requestBackendJson } from '../backend-client/transport';
+import type { LinkedPreview } from './links';
 import { fileReadReply } from './validation';
 import { declaredCharset, PREVIEW_BRIDGE, PREVIEW_BRIDGE_PATH, withPreviewBridge } from './html-preview-bridge';
 
@@ -28,6 +29,7 @@ interface PreviewLease {
   readonly url: URL;
   readonly scope: PreviewScope;
   readonly controller: AbortController;
+  readonly link?: LinkedPreview;
   initial?: { path: string; bytes: Buffer<ArrayBuffer> };
 }
 
@@ -44,17 +46,19 @@ export function externalLinkUrl(value: unknown): string | undefined {
   return url.href;
 }
 
-function previewFile(path: unknown): { path: string; mime: string } | undefined {
+function previewFile(path: unknown, link?: LinkedPreview): { path: string; backendPath: string; mime: string } | undefined {
   if (typeof path !== 'string' || path.length > 4096 || !path.startsWith('/') ||
       path.includes('\\') || Array.from(path).some(character => character.charCodeAt(0) < 32)) return;
-  // Neither private dotfiles nor the editor's transient saves are web assets.
-  if (path.slice(1).split('/').some(part => !part || part.startsWith('.'))) return;
+  const backendPath = link ? link.relativePath(path) : path;
+  // An explicit linked root is already granted. Private descendants and
+  // transient editor saves are never served as web assets.
+  if (!backendPath || backendPath !== '/' && backendPath.slice(1).split('/').some(part => !part || part.startsWith('.'))) return;
   const mime = mimeTypes.get(posix.extname(path).toLowerCase());
-  return mime ? { path, mime } : undefined;
+  return mime ? { path, backendPath, mime } : undefined;
 }
 
-function resource(url: URL): ReturnType<typeof previewFile> {
-  try { return previewFile(decodeURIComponent(url.pathname)); }
+function resource(url: URL, link?: LinkedPreview): ReturnType<typeof previewFile> {
+  try { return previewFile(decodeURIComponent(url.pathname), link); }
   catch { return undefined; }
 }
 
@@ -66,11 +70,13 @@ export class HtmlPreview {
   constructor(private readonly client: BackendClient, private readonly authority: string, private readonly shellOrigin: string) {}
 
   owns(url: URL): boolean { return isHtmlPreviewOrigin(url) && url.origin === this.lease?.url.origin; }
-  current(url: URL): boolean { return this.owns(url) && this.lease?.scope.current() === true; }
-  allowsDocument(url: URL): boolean { return this.current(url) && resource(url)?.mime === HTML; }
+  current(url: URL): boolean {
+    return this.owns(url) && this.lease?.scope.current() === true && (this.lease.link?.current() ?? true);
+  }
+  allowsDocument(url: URL): boolean { return this.current(url) && resource(url, this.lease?.link)?.mime === HTML; }
 
-  async open(path: unknown, scope: PreviewScope, request: Request, headers: HeadersInit): Promise<Response> {
-    const file = previewFile(path);
+  async open(path: unknown, scope: PreviewScope, request: Request, headers: HeadersInit, link?: LinkedPreview): Promise<Response> {
+    const file = previewFile(path, link);
     if (file?.mime !== HTML) return Response.json({ error: 'invalid-preview-file' }, { status: 400, headers });
     this.pending?.abort();
     const controller = new AbortController();
@@ -78,11 +84,11 @@ export class HtmlPreview {
     const signal = AbortSignal.any([controller.signal, request.signal]);
     const url = new URL(file.path.split('/').map(encodeURIComponent).join('/'), `https://elevenex-preview-${randomBytes(16).toString('hex')}.invalid`);
     try {
-      const result = await this.read(scope, url.origin, file.path, signal);
-      if (signal.aborted || !scope.current()) return Response.json({ error: 'workspace-changed' }, { status: 409, headers });
+      const result = await this.read(scope, url.origin, file.backendPath, signal, link);
+      if (signal.aborted || !scope.current() || link?.current() === false) return Response.json({ error: 'workspace-changed' }, { status: 409, headers });
       if (!result.ok) return Response.json({ error: 'preview-file-unavailable' }, { status: result.error.status ?? 503, headers });
       this.lease?.controller.abort();
-      this.lease = { url, scope, controller, initial: { path: file.path, bytes: result.value } };
+      this.lease = { url, scope, controller, link, initial: { path: file.path, bytes: result.value } };
       return Response.json({ url: url.href }, { headers });
     } finally {
       if (this.pending === controller) this.pending = undefined;
@@ -109,14 +115,14 @@ export class HtmlPreview {
       'Content-Type': 'text/javascript; charset=utf-8', 'Content-Security-Policy': "default-src 'none'",
       'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     } });
-    const file = resource(url);
+    const file = resource(url, lease.link);
     if (!file) return new Response(null, { status: 404 });
     let bytes: Buffer<ArrayBuffer>;
     if (lease.initial?.path === file.path) {
       bytes = lease.initial.bytes;
       lease.initial = undefined;
     } else {
-      const result = await this.read(lease.scope, url.origin, file.path, lease.controller.signal);
+      const result = await this.read(lease.scope, url.origin, file.backendPath, lease.controller.signal, lease.link);
       if (!this.current(url) || request.signal.aborted) return new Response(null, { status: 403 });
       if (!result.ok) return new Response(null, { status: result.error.status ?? 503 });
       bytes = result.value;
@@ -143,7 +149,8 @@ export class HtmlPreview {
     } });
   }
 
-  private read(scope: PreviewScope, origin: string, path: string, ownerSignal: AbortSignal) {
+  private read(scope: PreviewScope, origin: string, path: string, ownerSignal: AbortSignal, link?: LinkedPreview) {
+    if (link) return link.read(path, ownerSignal);
     return this.client.execute(scope.windowId, scope.scopeId, `html-preview:${origin}:${path}`, false, async (endpoint, signal) => {
       const result = await requestBackendJson(endpoint, {
         path: `/api/code-workspaces/${scope.taskId}/read`, method: 'POST',

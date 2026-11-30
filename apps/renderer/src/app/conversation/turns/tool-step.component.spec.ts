@@ -73,7 +73,7 @@ describe("tool evidence", () => {
     expect(document.activeElement).toBe(button);
     expect(retry).toHaveBeenCalledOnce();
     inspection.set({ status: 'ready', evidence: {
-      output: '', presentation: { summary: 'pnpm test', blocks: [{ kind: 'code', text: '12 tests passed.' }] },
+      presentation: { summary: 'pnpm test', blocks: [{ kind: 'code', text: '12 tests passed.' }] },
     } });
     fixture.detectChanges();
     expect(host.querySelector('.tool-preview')?.textContent).toContain('12 tests passed.');
@@ -101,7 +101,7 @@ describe("tool evidence", () => {
 
     const output = '\u001b[32m12 tests passed\u001b[0m';
     inspection.set({ status: 'ready', evidence: {
-      output, presentation: {
+      presentation: {
         summary: 'pnpm test', blocks: [],
         shell: { command: 'pnpm test', output, directory: '', description: '',
           interrupted: false, failed: false, commandShortened: false, outputShortened: false },
@@ -161,7 +161,7 @@ describe("tool evidence", () => {
     vi.advanceTimersByTime(1);
     fixture.detectChanges();
     expect(head.classList).toContain('pending');
-    inspection.set({ status: 'ready', evidence: { output: 'ok', presentation: { summary: 'pnpm test', blocks: [] } } });
+    inspection.set({ status: 'ready', evidence: { presentation: { summary: 'pnpm test', blocks: [] } } });
     fixture.detectChanges();
     expect(head.classList).not.toContain('pending');
     expect(prefetch).toHaveBeenCalledTimes(2);
@@ -277,78 +277,32 @@ describe("tool evidence", () => {
     expect(
       host.querySelector('.tool-rows [aria-label="Queued"]'),
     ).not.toBeNull();
-    expect(host.querySelector(".raw-details pre")).toBeNull();
-    const details = host.querySelector<HTMLDetailsElement>("details")!;
-    details.open = true;
-    details.dispatchEvent(new Event("toggle"));
-    fixture.detectChanges();
-    const original = details.querySelector<HTMLDetailsElement>(".raw-details")!;
-    original.open = true;
-    original.dispatchEvent(new Event("toggle"));
-    fixture.detectChanges();
-    expect(original.querySelector("pre")?.textContent).toBe("Original input");
+    expect(host.querySelector("summary")).toBeNull();
     button.click();
     fixture.detectChanges();
     expect(host.querySelector("ex-fold")?.hasAttribute("inert")).toBe(true);
     fixture.destroy();
   });
 
-  it("shows only the chosen outcome until details are requested, with original data one level deeper", () => {
+  it("shows the bounded result and useful request context together without a raw-data disclosure", () => {
     const fixture = TestBed.createComponent(ToolStepComponent);
-    fixture.componentRef.setInput("detail", "pnpm test");
+    fixture.componentRef.setInput("detail", "retry");
     fixture.componentRef.setInput("presentation", {
-      summary: "pnpm test",
-      preview: [{ kind: "code", text: "12 tests passed." }],
-      previewNotice: "8 more lines",
-      blocks: [
-        {
-          kind: "fields",
-          fields: [
-            { label: "Working directory", value: "/workspace/payments" },
-          ],
-        },
-        { kind: "code", title: "Command", text: "pnpm test" },
-        {
-          kind: "code",
-          title: "Output",
-          text: "12 tests passed.\nAdditional diagnostic output",
-        },
+      summary: "retry", blocks: [
+        { kind: "code", title: "Matches", text: "First match\nLast match" },
+        { kind: "fields", fields: [{ label: "Search in", value: "/workspace/payments" }] },
       ],
     });
-    fixture.componentRef.setInput("output", '{"command":"pnpm test"}');
+    fixture.componentRef.setInput("output", '{"path":"/workspace/payments"}');
     fixture.detectChanges();
     const host: HTMLElement = fixture.nativeElement;
     host.querySelector<HTMLButtonElement>(".head")!.click();
     fixture.detectChanges();
-    expect(host.querySelector(".tool-preview")?.textContent?.trim()).toBe(
-      "12 tests passed.",
-    );
-    expect(host.textContent).not.toContain("/workspace/payments");
-    expect(host.querySelector(".tool-details")).toBeNull();
-    const more = host.querySelector<HTMLDetailsElement>(".more-details")!;
-    expect(more.querySelector("summary")?.textContent).toContain(
-      "8 more lines",
-    );
-    more.open = true;
-    more.dispatchEvent(new Event("toggle"));
-    fixture.detectChanges();
-    expect(host.querySelector(".tool-details")?.textContent).toContain(
-      "/workspace/payments",
-    );
-    expect(host.querySelector(".raw-details pre")).toBeNull();
-    const raw = host.querySelector<HTMLDetailsElement>(".raw-details")!;
-    raw.open = true;
-    raw.dispatchEvent(new Event("toggle"));
-    fixture.detectChanges();
-    expect(raw.querySelector("pre")?.textContent).toContain('"command"');
-    more.open = false;
-    more.dispatchEvent(new Event("toggle"));
-    fixture.detectChanges();
-    expect(host.querySelector(".tool-details")).toBeNull();
-    expect(host.querySelector(".tool-preview")?.textContent).toContain(
-      "12 tests passed.",
-    );
-    fixture.destroy();
+    const evidence = host.querySelector(".evidence-well")?.textContent;
+    expect(evidence).toContain("Last match");
+    expect(evidence).toContain("/workspace/payments");
+    expect(host.querySelector("summary")).toBeNull();
+    expect(host.textContent).not.toContain('{"path"');
   });
 
   it("updates a running tool in place without resetting its disclosure", () => {

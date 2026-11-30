@@ -101,6 +101,9 @@ export class MachineStartupFixture {
   };
   retryBackend = async () => { this.setLocal({ phase: 'starting', version: 'a'.repeat(40) }); return this.state.localBackend; };
   retryRemote = async () => this.selectEnvironment(this.state.environment.selection);
+  /** Preview only: counts requests for the macOS Local Network settings pane. */
+  localNetworkSettingsOpened = 0;
+  openLocalNetworkSettings = async () => { this.localNetworkSettingsOpened++; };
   forceRemoteUpdate = async (hostId: string, instance: string) => {
     const connection = this.state.environment.connection;
     if (connection?.hostId !== hostId || connection.updateWaiting?.instance !== instance) throw new Error('Stale remote update');
@@ -161,6 +164,11 @@ export class MachineStartupFixture {
     const environment = this.state.environment;
     if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'paused', failure: { stage: 'authentication', code: safety ? 'host-trust' : 'authentication', message: safety ? 'The host key changed. Check it before connecting.' : 'Sign-in was refused. Check your SSH key and try again.', action: safety ? 'verify-host' : 'authenticate', transient: false } } } });
     else this.setLocal({ phase: 'failed', version: null, message: 'The engine download was interrupted. Open this machine to try again.' });
+  }
+  /** A macOS connect blocked by Local Network privacy; production resumes once access is allowed. */
+  blockLocalNetwork(): void {
+    const environment = this.state.environment;
+    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'paused', retryAt: null, failure: { stage: 'authentication', code: 'configuration', message: 'macOS is blocking local network access for Elevenex Desktop. SSH can’t reach this server, so no sign-in was requested. Turn on Elevenex Desktop in System Settings › Privacy & Security › Local Network; the connection resumes on its own.', action: 'allow-local-network', transient: false } } } });
   }
   /** A Windows connect that found nobody signed in to the desktop. */
   needsWindowsSignIn(): void {

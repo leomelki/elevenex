@@ -40,7 +40,6 @@
   (openPage)="openFile($event)"
   (fileReview)="review($event.id, $event.path)"
   (review)="review($event)"
-  (contentRequested)="openToolContent({ itemId: $event, part: 'text' })"
   (toolContentRequested)="openToolContent($event)"
 >
   <div chatHeader class="agent-chat-header">
@@ -65,6 +64,12 @@
     @if (agentNavigationError()) { <p class="feedback error" role="alert">{{ agentNavigationError() }}</p> }
   </div>
   <div chatContent>
+    @if (store.turnHistoryError(); as error) {
+      <div class="feedback error">
+        <span role="alert">{{ error }}</span>
+        <button exButton variant="ghost" size="sm" [disabled]="store.loading() || store.offline()" (click)="latest()">Refresh</button>
+      </div>
+    }
     @if (store.state()?.permission; as request) {
       <ex-approval-card
         #request
@@ -82,7 +87,7 @@
         "
       >
         @if (permissionEvidence(); as evidence) {
-          <ex-tool-content [presentation]="evidence" [original]="request.input" />
+          <ex-tool-content [presentation]="evidence" />
         }
       </ex-approval-card>
     }
@@ -201,9 +206,7 @@
       </div>
     }
     @if (showWelcome()) {
-      <section class="start"
-        [class.preset-editing]="presetEditing()"
-        [class.with-preset-change]="!presetEditing() && (!!presetFlow.drift() || presetFlow.changeNoticeOpen())">
+      <section class="start" [class.preset-editing]="presetEditing()">
         <div class="start-content">
         <h1>What should we work on?</h1>
         @if (store.starting()) {
@@ -247,11 +250,11 @@
               }
             }
           </div>
-          <div class="preset-grid-section"><ex-preset-picker
+          <ex-preset-picker
             [adaptive]="presetFlow.canEdit()"
             [presets]="presetFlow.canEdit() ? presetFlow.presets() : presetFlow.visiblePresets()"
-            [value]="presetFlow.drift()?.saved?.id || presetFlow.selectedPreset()?.id || 'custom'"
-            [editedPreset]="editedPreset()"
+            [value]="presetPickerValue()"
+            [editedPreset]="showPresetChanges ? editedPreset() : undefined"
             [editing]="presetEditing()"
             [disabled]="blocked() || store.loading()"
             (selected)="presetFlow.selectPreset($event)"
@@ -259,45 +262,6 @@
             (removed)="presetFlow.removePreset($event)"
             (moved)="presetFlow.movePreset($event.id, $event.target, $event.restoreFocus)"
           />
-          <ex-fold [open]="(!!presetFlow.drift() || presetFlow.changeNoticeOpen()) && !presetEditing()">
-            @if (presetFlow.drift(); as drift) {
-              <section class="preset-change" aria-label="Changes to saved preset">
-                <strong>“{{ drift.saved.preset }}” is changed for this chat</strong>
-                @if (presetFlow.naming()) {
-                  <form class="preset-change-actions" (submit)="presetFlow.saveChatAsNew($event)"
-                    (keydown.escape)="cancelPresetName(); $event.stopPropagation()">
-                    <input #presetName aria-label="New preset name" placeholder="Preset name" maxlength="48" required
-                      [value]="presetFlow.newName()" [disabled]="blocked()"
-                      (input)="presetFlow.newName.set(presetName.value)" />
-                    <button exButton variant="ghost" size="sm" type="button"
-                      (click)="cancelPresetName()">Cancel</button>
-                    <button exButton variant="primary" size="sm" type="submit"
-                      [disabled]="blocked() || presetFlow.invalidNewName()">Save preset</button>
-                  </form>
-                } @else {
-                  <p>New chats still use the saved preset.</p>
-                  <ul class="preset-diffs">
-                    @for (field of drift.fields; track field.label) {
-                      <li>{{ field.label }} <del>{{ field.from }}</del> → <span>{{ field.to }}</span></li>
-                    }
-                  </ul>
-                  <div class="preset-change-actions">
-                    <button exButton variant="ghost" size="sm" [disabled]="blocked()"
-                      (click)="presetFlow.selectPreset(drift.saved.id!)">Revert</button>
-                    <button exButton variant="ghost" size="sm" data-name-preset
-                      [disabled]="blocked() || presetFlow.presets().length >= 24"
-                      (click)="nameNewPreset()">Save as new…</button>
-                    <button exButton variant="primary" size="sm" [disabled]="blocked()"
-                      (click)="presetFlow.updateFromChat()">Update preset</button>
-                  </div>
-                }
-              </section>
-            } @else if (presetFlow.changeNotice()) {
-              <div class="preset-change preset-result" role="status">
-                <ex-icon name="check" [size]="14" />{{ presetFlow.changeNotice() }}
-              </div>
-            }
-          </ex-fold></div>
           @if (!presetFlow.presets().length && !presetEditing()) {
             <p>Choose your agent below, or save your own starting point.</p>
           }
@@ -462,8 +426,9 @@
         store.offline() || store.waitingPending() || !!store.uncertain() || !store.state() ||
         (store.state()?.provider === 'antigravity' && store.state()?.canInterrupt === true)
       "
-      [settingsBusy]="!!store.busy() || store.sending() || store.loading() || modelCatalog.loading()"
-      [modelsRefreshAvailable]="!!store.state()?.presetCatalogs"
+      [settingsBusy]="!!store.busy() || store.sending() || store.loading()"
+      [modelsLoading]="modelCatalog.loading()"
+      [modelsRefreshAvailable]="canRefreshModels()"
       [modelsError]="modelCatalog.error()"
       (modelsRefreshRequested)="refreshModels()"
       [showFork]="false"
@@ -519,6 +484,21 @@
       (queueSteer)="queueAction('steer-queued', $event)"
       (queueRemove)="queueAction('cancel-queued', $event)"
     >
+      <ng-container composerActions>
+        @if (showPresetChanges && showWelcome() && presetFlow.canEdit()) {
+          @for (key of [identity()]; track key) {
+            <ex-session-preset-changes
+              [changes]="presetEditing() ? null : presetFlow.drift()"
+              [names]="presetFlow.presetNames()"
+              [blocked]="blocked() || store.loading() || store.offline()"
+              [busy]="!!store.busy()"
+              (reverted)="presetFlow.selectPreset($event)"
+              (updated)="presetFlow.updateFromChat()"
+              (savedAsNew)="presetFlow.saveChatAsNew($event)"
+            />
+          }
+        }
+      </ng-container>
       <ng-container composerSettings>
         @if (store.state()?.work; as work) {
           <!-- Keyed by conversation so seen issues and an open panel never carry across sessions. -->
@@ -563,9 +543,7 @@
     (reconnectRequested)="reconnectRequested.emit()"
     [selection]="selected"
     [itemId]="contentId()!"
-    [source]="contentSource()"
     (closed)="contentId.set(null)"
-    [part]="contentPart()"
     (copyRequested)="copy($event)"
   />
 }
@@ -581,7 +559,7 @@
   <ex-preset-creator
     [initial]="draft.initial"
     [editing]="!!draft.editing"
-    [chatSettings]="draft.editing && draft.editing.id === presetFlow.drift()?.saved?.id ? agent() : undefined"
+    [chatSettings]="showPresetChanges && draft.editing && draft.editing.id === presetFlow.drift()?.saved?.id ? agent() : undefined"
     [harnesses]="draft.harnesses"
     [harnessLocked]="!draft.catalogProvider"
     [catalogProvider]="draft.catalogProvider"
@@ -627,6 +605,12 @@
     </div>
   }
 </ex-presence>
+
+@if (showPresetChanges && presetFlow.changeNotice(); as notice) {
+  <div class="preset-toast preset-result">
+    <ex-toast [title]="notice" [duration]="2400" (dismissed)="presetFlow.changeNotice.set('')" />
+  </div>
+}
 
 @if (selection(); as selected) {
   @if (agentId(); as id) {

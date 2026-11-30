@@ -559,12 +559,15 @@ export class SessionChatFixture {
         ).join("\n"),
         truncated: true,
       };
-    if (mode === "long-message")
+    if (mode === 'long-message') {
+      const text = '### Concurrent request verification\n\n' +
+        Array.from({ length: 1600 }, (_, i) => "Verified concurrent request " + i + ": passed").join("\n") +
+        '\n\n| Check | Result |\n| --- | --- |\n| Last request | All requests verified inline |\n';
       session.items[7] = {
         ...session.items[7]!,
-        text: Array.from({ length: 1600 }, (_, i) => "Verified concurrent request " + i + ": passed").join("\n"),
-        truncated: true,
+        text, truncated: true, textSource: { total: text.length, revision: 'a'.repeat(64) },
       };
+    }
     if (mode === 'unknown') this.loseNextSend('unconfirmed');
     session.state = {
       ...session.state,
@@ -820,6 +823,7 @@ export class SessionChatFixture {
         ? session.items.findIndex((item) => item.id === input.before)
         : session.items.length;
     const items = session.items.slice(start >= 0 ? start : Math.max(0, end - limit), end).map((item) =>
+      item.textSource ? { ...item, text: item.text.slice(0, 16000) } :
       item.truncated
         ? {
             ...item,
@@ -877,6 +881,9 @@ export class SessionChatFixture {
     const item = this.session(input.sessionId).items.find(
       (item) => item.id === input.itemId,
     );
+    if (input.textSource && (input.textSource.revision !== item?.textSource?.revision ||
+        input.textSource.total !== item?.textSource?.total))
+      return { ok: false, error: { code: 'http', status: 409, message: 'Message changed.' } };
     const text = (input.part === "input" ? item?.input : item?.text) ?? "";
     const end = Math.min(text.length, input.offset + 16000);
     return {
@@ -888,6 +895,7 @@ export class SessionChatFixture {
         text: text.slice(input.offset, end),
         nextOffset: end < text.length ? end : null,
         total: text.length,
+        ...(input.textSource ? { revision: input.textSource.revision } : {}),
       },
     };
   }

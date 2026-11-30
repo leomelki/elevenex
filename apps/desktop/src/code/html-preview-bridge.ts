@@ -1,4 +1,5 @@
 import { PREVIEW_BRIDGE_CHANNEL, PREVIEW_HOST_CHANNEL } from './webview';
+import { listenForPreviewZoom, previewZoomShortcut } from './html-preview-zoom';
 
 /** Served at a dot-prefixed path that the preview never reads from a checkout,
  * so a task file cannot replace it. The page CSP admits only this exact URL. */
@@ -13,7 +14,8 @@ export const PREVIEW_BRIDGE_PATH = '/.elevenex/preview-bridge.js';
  * It is serialized with `toString()`, so it must stay self-contained. Page
  * markup can shadow `document` and form properties by name, so the bridge uses
  * window members and prototype methods captured before the page is parsed. */
-function previewBridge(bridgeChannel: string, hostChannel: string): void {
+function previewBridge(bridgeChannel: string, hostChannel: string,
+  listenForZoom: typeof listenForPreviewZoom, zoomShortcut: typeof previewZoomShortcut): void {
   const marker = Symbol.for('elevenex.htmlPreviewBridge');
   const global = window as unknown as Record<symbol, boolean>;
   const host = window.parent;
@@ -24,6 +26,7 @@ function previewBridge(bridgeChannel: string, hostChannel: string): void {
   const closest = Element.prototype.closest;
   const path = location.pathname;
   const send = (message: Record<string, unknown>) => host.postMessage({ ...message, channel: bridgeChannel }, target);
+  listenForZoom(window, zoomShortcut, action => send({ type: 'zoom', path, action }));
   const on = <K extends keyof WindowEventMap>(type: K, handler: (event: WindowEventMap[K]) => void) =>
     listen.call(window, type, handler as EventListener, { capture: true, passive: type === 'scroll' });
   const position = () => ({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) });
@@ -90,19 +93,23 @@ function previewBridge(bridgeChannel: string, hostChannel: string): void {
   on('load', () => send({ type: 'loaded', path, ...position() }));
 }
 
-export const PREVIEW_BRIDGE = `(${previewBridge.toString()})(${JSON.stringify(PREVIEW_BRIDGE_CHANNEL)}, ${JSON.stringify(PREVIEW_HOST_CHANNEL)});\n`;
+export const PREVIEW_BRIDGE = `(${previewBridge.toString()})(${JSON.stringify(PREVIEW_BRIDGE_CHANNEL)}, ${JSON.stringify(PREVIEW_HOST_CHANNEL)}, ${listenForPreviewZoom.toString()}, ${previewZoomShortcut.toString()});\n`;
 
 const UTF16 = (bytes: Uint8Array) => bytes[0] === 0xfe && bytes[1] === 0xff || bytes[0] === 0xff && bytes[1] === 0xfe;
 
 /** Places the bridge first so it observes every violation and click. It goes
  * after any doctype so the page keeps its rendering mode. */
 export function withPreviewBridge(bytes: Buffer<ArrayBuffer>, origin: string): Buffer<ArrayBuffer> {
-  // An ASCII tag would corrupt UTF-16 text. Such pages render without the bridge.
-  if (UTF16(bytes)) return bytes;
-  const head = bytes.subarray(0, 4096).toString('latin1');
+  const utf16 = UTF16(bytes);
+  const utf16be = utf16 && bytes[0] === 0xfe;
+  const end = Math.min(bytes.length, 4096);
+  const headBytes = bytes.subarray(0, utf16 && end % 2 ? end - 1 : end);
+  const head = (utf16be ? Buffer.from(headBytes).swap16() : headBytes).toString(utf16 ? 'utf16le' : 'latin1');
   const doctype = /^(?:\xEF\xBB\xBF)?\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(head);
-  const at = doctype ? doctype[0].length : head.startsWith('\xEF\xBB\xBF') ? 3 : 0;
-  const tag = Buffer.from(`<script src="${origin}${PREVIEW_BRIDGE_PATH}"></script>`);
+  const bom = utf16 ? 1 : head.startsWith('\xEF\xBB\xBF') ? 3 : 0;
+  const at = (doctype?.[0].length ?? bom) * (utf16 ? 2 : 1);
+  const tag = Buffer.from(`<script src="${origin}${PREVIEW_BRIDGE_PATH}"></script>`, utf16 ? 'utf16le' : 'ascii');
+  if (utf16be) tag.swap16();
   return Buffer.concat([bytes.subarray(0, at), tag, bytes.subarray(at)]);
 }
 

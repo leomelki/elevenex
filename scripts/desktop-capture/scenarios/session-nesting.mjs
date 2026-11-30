@@ -102,7 +102,7 @@ export default async function* (capture) {
   await finish();
   assert.equal(await capture.evaluate(()=>!!document.querySelector('ex-session-branch [data-session-id="444"]')),false);
   assert.notEqual(await owner(component=>component.store.selectedSessionId()),'444');
-  const archived = '[data-task-id="11"] ex-archived-sessions .toggle';
+  const archived = '[data-task-id="11"] header button[aria-label="Archived sessions"]';
   await capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center' }), archived);
   await capture.settle();
   await capture.click(archived);
