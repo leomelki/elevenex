@@ -1,4 +1,4 @@
-import { afterRenderEffect, DestroyRef, Directive, ElementRef, inject, input, OnChanges } from '@angular/core';
+import { afterRenderEffect, DestroyRef, Directive, ElementRef, inject, input, OnChanges, type SimpleChanges } from '@angular/core';
 
 interface Position { readonly x: number; readonly y: number }
 
@@ -21,21 +21,28 @@ export class FlipDirective implements OnChanges {
     afterRenderEffect({
       earlyRead: () => {
         this.exFlip();
+        const reorderOnly = this.exFlipReorderOnly();
+        if (!this.before.size || this.media.matches) return { keys: new Set<string>(), rows: [] };
+        const elements = this.elements();
+        const keys = new Set(elements.map(element => element.dataset['flip']!));
+        if (reorderOnly) {
+          const previous = [...this.before.keys()].filter(key => keys.has(key));
+          const current = [...keys].filter(key => this.before.has(key));
+          if (previous.every((key, index) => key === current[index])) return { keys, rows: [] };
+        }
         const root = this.root.getBoundingClientRect();
-        return this.elements().map(element => {
+        const rows = elements.map(element => {
           const key = element.dataset['flip']!;
           const rect = element.getBoundingClientRect();
           const matrix = this.animations.has(key) ? new DOMMatrixReadOnly(getComputedStyle(element).transform) : null;
           return { element, key, box: { x: rect.left - root.left - (matrix?.m41 ?? 0), y: rect.top - root.top - (matrix?.m42 ?? 0) } };
         });
+        return { keys, rows };
       },
       write: values => {
-        const rows = values();
-        const keys = new Set(rows.map(row => row.key));
+        const { keys, rows } = values();
         for (const [key, animation] of this.animations) if (!keys.has(key)) animation.cancel();
-        const oldOrder = [...this.before.keys()].filter(key => keys.has(key));
-        const newOrder = rows.map(row => row.key).filter(key => this.before.has(key));
-        if (this.exFlipReorderOnly() && oldOrder.every((key, i) => key === newOrder[i])) return;
+        if (!rows.length) return;
         const style = getComputedStyle(this.root);
         for (const { element, key, box } of rows) {
           const before = this.before.get(key);
@@ -60,7 +67,11 @@ export class FlipDirective implements OnChanges {
     });
   }
 
-  ngOnChanges(): void {
+  ngOnChanges(changes: SimpleChanges): void {
+    if (changes['exFlip']?.firstChange || this.media.matches) {
+      this.before.clear();
+      return;
+    }
     // Input hooks precede keyed child updates. Capture painted coordinates so
     // interrupting/reversing a move starts exactly where the previous one is.
     const root = this.root.getBoundingClientRect();

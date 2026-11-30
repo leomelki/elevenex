@@ -45,7 +45,7 @@ export default async function* (capture) {
         samples.push(sample()); c.composer().send();
         // Cover entry, composer shrink and early streaming. Completion has its
         // own regression; this fixture finishes its reply after about 1.5s.
-        for (let i = 0; i < 50; i++) {
+        while (performance.now() - samples[0].time < 850) {
           const time = await new Promise(requestAnimationFrame);
           samples.push(sample(time));
         }

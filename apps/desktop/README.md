@@ -558,7 +558,8 @@ configuration. The same store accepts a per-task draft during session creation
 and moves it to the confirmed session atomically. It needs no backend
 connection. Restoring text never submits it.
 
-Main batches edits for atomic writes and drains the last batch on quit. The
+The first draft read or edit loads the sidecar. Concurrent accesses share that
+load. Main batches edits for atomic writes and drains the last batch on quit. The
 sidecar holds up to 512 drafts and 16 MiB across windows, with up to 256,000
 UTF-16 code units per draft. An unavailable or full store surfaces retry
 feedback in the composer. Attachments, mention chips and transcript windows

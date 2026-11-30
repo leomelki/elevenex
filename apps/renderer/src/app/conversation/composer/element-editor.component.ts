@@ -6,7 +6,7 @@ import { elementMarker, elementMarkersIn, type BrowserElementReference } from '@
 import type { ConversationAttachment } from '../conversation.models';
 import { ElementChipComponent } from '../element/element-chip.component';
 import { displayElementMentions, elementMentionNames, encodeElementMentions } from '../element/element-mention-text';
-import { editorSelection, editorText, selectEditor, type EditorSelection } from './element-editor-dom';
+import { editorSelection, editorText, selectEditor, type EditorPosition, type EditorSelection } from './element-editor-dom';
 
 interface EditorState extends EditorSelection { readonly text: string }
 
@@ -26,8 +26,7 @@ export class ElementEditorComponent implements OnChanges, AfterViewInit {
   readonly placeholder = input('');
   readonly controls = input<string | null>(null);
   readonly activeOption = input<string | null>(null);
-  readonly initialSelection = input<EditorSelection>();
-  readonly autofocus = input(false);
+  readonly initialPosition = input<EditorPosition>();
   readonly changed = output<EditorState>();
   readonly keyed = output<KeyboardEvent>();
   readonly removed = output<string>();
@@ -51,11 +50,14 @@ export class ElementEditorComponent implements OnChanges, AfterViewInit {
     inject(DestroyRef).onDestroy(() => this.chips.clear());
   }
   ngAfterViewInit(): void {
-    const selection = this.initialSelection() ?? { start: this.value().length, end: this.value().length };
-    this.current = { text: this.value(), ...selection };
+    const position = this.initialPosition();
+    const text = this.value();
+    this.current = { text, start: position?.start ?? text.length, end: position?.end ?? text.length };
     this.knownFiles = new Set(this.files().map(file => file.id));
     this.render();
-    if (this.autofocus()) this.focus();
+    if (position?.focused) this.focus();
+    // The reader can be several pages away from the caret when an attachment arrives.
+    if (position) this.surface()!.nativeElement.scrollTop = position.scrollTop;
   }
   ngOnChanges(): void {
     if (!this.surface()) return;

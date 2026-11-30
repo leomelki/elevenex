@@ -275,6 +275,30 @@ describe("ChatScroll return to bottom", () => {
     expect(requests).toHaveBeenCalledExactlyOnceWith({ direction: 'before', source: 'reader' });
   });
 
+  it('lets a reader page up when a short window barely overflows', async () => {
+    const { fixture, viewport, dimensions, moveTo } = await setup();
+    dimensions.height = dimensions.viewport + 20;
+    fixture.componentRef.setInput('historyBefore', true);
+    moveTo(0);
+    const requests = vi.fn();
+    fixture.componentInstance.historyRequested.subscribe(requests);
+    await new Promise(requestAnimationFrame);
+    expect(requests).not.toHaveBeenCalled();
+    viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -80 }));
+    await new Promise(requestAnimationFrame);
+    expect(requests).toHaveBeenCalledExactlyOnceWith({ direction: 'before', source: 'reader' });
+  });
+
+  it('navigates to a retained reply when its user message is outside the window', async () => {
+    const { fixture, scrollTo } = await setup();
+    reduced = true;
+    const reply = document.createElement('div');
+    reply.setAttribute('data-chat-anchor', 'partial:reply');
+    fixture.componentInstance.content().nativeElement.append(reply);
+    fixture.componentInstance.scrollToMessage('partial');
+    expect(scrollTo).toHaveBeenCalledOnce();
+  });
+
   it('only pages in the scroll direction and cancels an older read on reversal', async () => {
     const { fixture, viewport, dimensions, moveTo } = await setup();
     const chat = fixture.componentInstance;

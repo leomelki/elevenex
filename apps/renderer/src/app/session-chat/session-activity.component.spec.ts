@@ -33,6 +33,22 @@ function mount(work: SessionChatWork) {
 }
 
 describe("session activity", () => {
+  it('expires successive unseen issues while closed and stops ticking after the last one', () => {
+    vi.useFakeTimers();
+    try {
+      const { fixture, trigger } = mount({ running: [], recent: [
+        { ...failure, id: 'first', at: ago(30 * 60_000 - 1000) },
+        { ...failure, id: 'second', at: ago(30 * 60_000 - 3000) },
+      ] });
+      expect(trigger()?.textContent).toContain('2 issues');
+      vi.advanceTimersByTime(1000); fixture.detectChanges();
+      expect(trigger()?.textContent).toContain('1 issue');
+      vi.advanceTimersByTime(2000); fixture.detectChanges();
+      expect(trigger()?.dataset['mode']).toBe('quiet');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("stays absent with nothing to show and stays quiet for routine history", () => {
     const { fixture, trigger } = mount({ running: [], recent: [] });
     expect(trigger()).toBeNull();

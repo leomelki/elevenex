@@ -6,8 +6,9 @@ actions, without a terminal options menu or settings sheet. Directory and branch
 context belongs in the shell, where it reflects the user's current directory
 rather than startup metadata.
 The workspace projects it through `WorkspacePanels[workspaceTerminal]`; task identity
-is independent of the selected conversation. Terminal data and surfaces activate lazily on first
-use. Opening Terminal checks the current task's backend list and starts one shell
+is independent of the selected conversation. The workspace loads and mounts the
+terminal component when its panel first becomes visible. The same component owns
+the cached surfaces across subsequent tab switches. Opening Terminal checks the current task's backend list and starts one shell
 if it is empty. Existing tabs (including exited shells) are retained. Each opening
 attempts startup once; polling and reconnect never retry it. Hiding or switching
 tasks cancels a pending opening before startup. New shell, script launch, interrupt,
@@ -41,7 +42,9 @@ up to eight xterm surfaces, each with 2,000 scrollback rows, selection, reading
 position and a bounded input queue. Eviction disposes a surface, never its PTY.
 Selecting a terminal tab focuses its attached xterm input, including cached surfaces.
 Metadata and output updates preserve the current focus.
-Observers belong to the visible attachment. Hidden panels are inert and detach their output subscription; reconnect and show reattach by task/terminal/generation/offset.
+Observers belong to the visible attachment. Hidden panels are inert, detach their output subscription,
+and pause metadata polling on older engines. Opening the panel shares its fresh list read
+with the metadata watcher. Reconnect and show reattach by task/terminal/generation/offset.
 Reattachment waits for a pending xterm write and its cursor update before reading
 another page, so rapid hide/show cannot duplicate output.
 Session changes within a task keep the same surface and process. Switching

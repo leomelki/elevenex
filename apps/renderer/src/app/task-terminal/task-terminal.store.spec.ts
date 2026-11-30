@@ -77,6 +77,27 @@ it('sends the explicit plain-shell choice without changing ordinary launch defau
   expect(bridge.taskTerminalCreate).toHaveBeenLastCalledWith('scope', { taskId: 1, shellIntegration: false });
 });
 
+it('stops legacy list polling when hidden, including a read that settles after hiding', async () => {
+  vi.useFakeTimers();
+  try {
+    const { store, bridge } = setup();
+    const target = { scopeId: 'scope', taskId: 1 };
+    const held = deferred<BackendResult<TaskTerminalList>>();
+    bridge.taskTerminalList.mockReturnValueOnce(held.promise);
+    store.select(target);
+    store.select(target, false);
+    held.resolve(page(1));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bridge.taskTerminalList).toHaveBeenCalledTimes(1);
+    store.select(target, true);
+    await vi.advanceTimersByTimeAsync(1800);
+    expect(bridge.taskTerminalList).toHaveBeenCalledTimes(3);
+    store.select(target, false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bridge.taskTerminalList).toHaveBeenCalledTimes(3);
+  } finally { vi.useRealTimers(); }
+});
+
 describe("Immediate terminal close", () => {
   it("clears the last tab immediately without entering a loading or busy state", async () => {
     const { store, bridge } = await setupTerminals();

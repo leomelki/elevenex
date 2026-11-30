@@ -46,30 +46,34 @@ export class AutoHeightDirective {
         const style = getComputedStyle(this.element);
         const chrome = [style.paddingTop, style.paddingBottom, style.borderTopWidth, style.borderBottomWidth]
           .reduce((total, value) => total + (parseFloat(value) || 0), 0);
-        const observedHeight = observed?.borderBoxSize[0]?.blockSize;
+        let contentHeight = observed?.borderBoxSize[0]?.blockSize;
         if (widthChanged) {
           // Panel/window resizing already owns this reflow. Starting a height
           // animation for every wrapped reply multiplies layout work per frame.
           // ResizeObserver supplies the untransformed size without a layout read.
-          previous = observedHeight === undefined ? undefined : observedHeight + chrome;
+          previous = contentHeight === undefined ? undefined : contentHeight + chrome;
           animation?.cancel();
           animation = undefined;
           return;
         }
-        const painted = this.element.getBoundingClientRect().height;
-        const scale = (this.element.offsetHeight ? painted / this.element.offsetHeight : 1) || 1;
+        let from = previous;
+        if (animation || contentHeight === undefined) {
+          // A normal observer delivery already has both endpoints. Only an
+          // interrupted animation or a missing border box needs live geometry.
+          const painted = this.element.getBoundingClientRect().height;
+          const layout = this.element.offsetHeight;
+          const scale = (layout ? painted / layout : 1) || 1;
+          if (animation) from = painted / scale;
+          contentHeight ??= content.getBoundingClientRect().height / scale;
+        }
         // Height belongs to the outer border box. Measuring only the inner
         // content clips padded cards and makes them jump when motion finishes.
-        const next =
-          (observedHeight ?? content.getBoundingClientRect().height / scale) + chrome;
-        const from = animation
-          ? painted / scale
-          : previous ?? next;
+        const next = contentHeight + chrome;
         previous = next;
         animation?.cancel();
         animation = undefined;
         if (
-          Math.abs(from - next) < 8 ||
+          from === undefined || Math.abs(from - next) < 8 ||
           matchMedia("(prefers-reduced-motion: reduce)").matches ||
           !this.element.animate
         )

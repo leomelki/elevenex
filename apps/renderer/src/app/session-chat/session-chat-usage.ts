@@ -1,6 +1,18 @@
 import type { SessionChatModelQuota, SessionChatPlanUsage } from "@elevenex/shared";
 import type { AgentPlanLimit, AgentPlanUsage } from "../conversation";
 
+/** A future reset label changes when its local calendar day starts and when
+ * the reset becomes due. All intervening labels are absolute dates or times. */
+export function nextUsageChange(usage: SessionChatPlanUsage | null | undefined, quota: SessionChatModelQuota | null | undefined, now: number): number | undefined {
+  let firstReset = Infinity;
+  for (const { resetsAt } of [...(usage?.windows ?? []), ...(quota?.models ?? [])]) {
+    if (resetsAt !== null && resetsAt * 1000 > now) firstReset = Math.min(firstReset, resetsAt * 1000);
+  }
+  if (!Number.isFinite(firstReset)) return undefined;
+  const midnight = new Date(firstReset).setHours(0, 0, 0, 0);
+  return midnight > now ? midnight : firstReset;
+}
+
 /** Reset timestamps are provider facts. Passing a reset never implies replenished quota. */
 export function sessionPlanUsage(
   usage: SessionChatPlanUsage | null | undefined,

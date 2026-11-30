@@ -159,13 +159,17 @@ describe('Task terminal panel lifecycle', () => {
     let resolve!: (value: BackendResult<TaskTerminalList>) => void;
     bridge.taskTerminalList.mockImplementation(() => new Promise(done => { resolve = done; }));
     fixture.componentRef.setInput('visible', true); await settle(fixture);
+    expect(bridge.taskTerminalList).toHaveBeenCalledTimes(1);
     fixture.componentRef.setInput('visible', false); await settle(fixture);
     resolve(page(1)); await settle(fixture);
     expect(bridge.taskTerminalCreate).not.toHaveBeenCalled();
     bridge.taskTerminalList.mockImplementation(async (_scope, taskId) => page(taskId));
     rows.set(2, [terminal(2)]);
     fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 2 });
+    await settle(fixture);
+    expect(bridge.taskTerminalList).toHaveBeenCalledTimes(1);
     fixture.componentRef.setInput('visible', true); await settle(fixture);
+    expect(bridge.taskTerminalList).toHaveBeenCalledTimes(2);
     expect(bridge.taskTerminalCreate).not.toHaveBeenCalled();
   });
 

@@ -102,7 +102,7 @@ export default async function* (capture) {
 
     // Exercise the textarea's own scrolling separately from wrapper motion.
     await capture.motion.play();
-    await capture.fill(textarea, Array.from({ length: 18 }, (_, i) => `Line ${i + 1}`).join('\n'));
+    await capture.fill(textarea, Array.from({ length: 80 }, (_, i) => `Line ${i + 1} of the draft`).join('\n'));
     await capture.motion.finish(); await capture.settle();
     await capture.press('Enter', 8);
     await capture.settle();
@@ -110,7 +110,21 @@ export default async function* (capture) {
     assert.equal(capped.height, 240);
     assert.ok(capped.scroll > 0, 'Long drafts keep native caret scrolling');
     assert.equal(capped.focused, true);
-    yield { name: `${theme}-scrolling`, inspect, metadata: capped };
+    const pointer = await capture.evaluate(selector => {
+      const box = document.querySelector(selector).getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    }, textarea);
+    await capture.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', ...pointer, deltaX: 0, deltaY: -360 });
+    await capture.waitFor((selector, end) => document.querySelector(selector).scrollTop < end - 200, textarea, capped.scroll);
+    await capture.settle();
+    const earlier = await measure(capture);
+    assert.equal(earlier.value, capped.value);
+    assert.equal(earlier.selection, capped.selection, 'Reading earlier draft lines keeps the caret in place');
+    assert.ok(earlier.focused && !earlier.moving);
+    assert.equal(earlier.boxScroll, 0);
+    yield { name: `${theme}-scrolling`, inspect, metadata: earlier };
+    await capture.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', ...pointer, deltaX: 0, deltaY: 240 });
+    await capture.waitFor((selector, start) => document.querySelector(selector).scrollTop > start + 100, textarea, earlier.scroll);
 
     await capture.reducedMotion(true);
     await capture.viewport(980, 680);

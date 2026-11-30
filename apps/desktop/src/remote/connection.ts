@@ -104,6 +104,10 @@ export class RemoteConnection {
   backendUrl(): string | undefined { return this.status.phase === 'ready' && this.backendForward ? `http://127.0.0.1:${this.backendForward.port}` : undefined; }
   /** Main-only capability. Never include this header in an IPC snapshot. */
   backendHeaders(): Readonly<Record<string, string>> { return this.backendForward?.authorization ? { Authorization: this.backendForward.authorization } : {}; }
+  backendAccess() {
+    const url = this.backendUrl();
+    return url ? { url, headers: this.backendHeaders(), generation: this.status.generation, instanceId: this.status.instanceId } : null;
+  }
   challengeFor(windowId: number): RemoteChallenge | null { return this.challenge?.owner === windowId ? { ...this.challenge.value } : null; }
 
   acquire(windowId: number, interactive: boolean): void {
@@ -305,20 +309,24 @@ export class RemoteConnection {
           generation: this.status.generation + 1, instanceId: ready.instance, failure: null, progress: null, retryAt: null, retryStoppedAt: undefined, unreachableSince: undefined, updateWaiting: undefined,
           windowsSession: transport.windowsSession });
         const connectedAt = Date.now();
-        const transportLost = transport.exited.then(() => { throw failure('transport', 'unavailable', 'The SSH transport closed. Reconnecting to the existing remote work.', 'retry', true); });
-        void transportLost.catch(() => undefined);
+        // The exit promise can stay pending for days. Register once per SSH
+        // transport so completed health checks leave no reactions on it.
+        const closed = new AbortController();
+        void transport.exited.then(
+          () => closed.abort(failure('transport', 'unavailable', 'The SSH transport closed. Reconnecting to the existing remote work.', 'retry', true)),
+          (error: unknown) => closed.abort(error),
+        );
+        const connected = AbortSignal.any([signal, closed.signal]);
         let delayedSince: number | undefined;
         while (!signal.aborted) {
           this.wakeup = new AbortController();
-          await Promise.race([
-            delay(this.options.healthInterval ?? 5000, undefined, { signal: AbortSignal.any([signal, this.wakeup.signal]) }).catch(() => undefined),
-            transportLost,
-          ]);
-          signal.throwIfAborted();
+          await delay(this.options.healthInterval ?? 5000, undefined, { signal: AbortSignal.any([connected, this.wakeup.signal]) }).catch(() => undefined);
+          connected.throwIfAborted();
           const checkedAt = Date.now();
           let current: { ready: boolean; instance: string };
-          try { current = await this.check(transport, url, release.version, signal); }
+          try { current = await this.check(transport, url, release.version, connected); }
           catch (error) {
+            connected.throwIfAborted();
             // Health replies share the SSH stream with bulk frames. On a slow
             // link they can queue behind a transcript or media transfer for
             // longer than the check timeout. Closing that live transport would
@@ -326,7 +334,7 @@ export class RemoteConnection {
             // only a silent transport, or a delay past the grace window, is lost.
             const delivering = (transport.receivedAt?.() ?? 0) > checkedAt;
             delayedSince ??= checkedAt;
-            if (signal.aborted || !delivering || !asFailure(error, 'application').transient || Date.now() - delayedSince > (this.options.delayedHealthWindow ?? 60_000)) throw error;
+            if (!delivering || !asFailure(error, 'application').transient || Date.now() - delayedSince > (this.options.delayedHealthWindow ?? 60_000)) throw error;
             if (delayedSince === checkedAt) this.log('application', 'delayed', 'The remote health reply was delayed behind other transfers. Keeping the active SSH transport.');
             continue;
           }

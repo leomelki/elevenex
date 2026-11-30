@@ -157,9 +157,13 @@ in both themes. Run it against `pnpm desktop:preview` with
 
 `scenarios/composer-input-motion.mjs` checks trusted multiline edits through the
 connected workspace preview. It asserts text/box alignment before, during and
-after growth, shrinkage and interrupted newlines, plus native scrolling at the
+after growth, shrinkage and interrupted newlines, plus wheel reversals at the
 height cap and narrow reduced-motion layouts in both themes. Run it with
 `--url http://127.0.0.1:4310`.
+
+`scenarios/settings-wheel.mjs` checks that the first wheel input takes over a
+smooth section jump, section selection follows manual scrolling, and narrow
+keyboard navigation and reopening work in the project settings preview.
 
 `scenarios/prompt-edit.mjs` checks the saved-message edit action through the
 connected workspace preview. It covers keyboard focus, cancellation, a stale

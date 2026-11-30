@@ -122,14 +122,20 @@ test('permanent SSH negotiation, account and configuration failures pause recove
 });
 
 test('windows coalesce startup and disconnect/pause only their own leases; context survives outages', async t => {
-  const { manager, remote, starts, stops, setHealth } = await setup(t);
+  let watches = 0, releases = 0;
+  const { manager, remote, starts, stops, setHealth } = await setup(t, {
+    monitorNetwork: () => { watches++; return () => { releases++; }; },
+  });
+  assert.equal(watches, 0, 'Local windows and saved hosts need no interface polling');
   await Promise.all([manager.select(1, remote), manager.select(2, remote)]);
   await ready(manager); await ready(manager, 2); assert.equal(starts(), 1);
+  assert.equal(watches, 1);
   const context = { projectId: 1, taskId: 2, sessionId: 3, draft: 'unsent\nmessage', cursor: 'event-25' };
   await manager.saveContext(1, context, remote);
   await manager.disconnect(1, true);
   assert.equal(manager.snapshot(1).connection.phase, 'paused');
   assert.equal(manager.snapshot(2).connection.phase, 'ready'); assert.equal(stops(), 0);
+  assert.equal(releases, 0);
   setHealth(false); manager.networkChanged();
   await until(() => starts(), value => value > 1);
   setHealth(true); await ready(manager, 2);
@@ -141,6 +147,9 @@ test('windows coalesce startup and disconnect/pause only their own leases; conte
   assert.deepEqual(manager.snapshot(1).context, context);
   const before = starts(); await manager.disconnect(1); await manager.disconnect(2); manager.networkChanged(); await delay(50);
   assert.equal(starts(), before); assert.equal(manager.snapshot(1).connection.phase, 'disconnected');
+  assert.equal(releases, 1, 'The last released SSH lease stops the monitor');
+  await manager.retry(1); await ready(manager); assert.equal(watches, 2);
+  await manager.dispose(); assert.equal(releases, 2);
 });
 
 test('workspace selection and panels survive relaunch per window and backend; old contexts remain valid', async t => {

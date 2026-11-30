@@ -1,6 +1,10 @@
 import { elementMarker } from '@elevenex/shared';
 
 export interface EditorSelection { readonly start: number; readonly end: number }
+export interface EditorPosition extends EditorSelection {
+  readonly focused: boolean;
+  readonly scrollTop: number;
+}
 
 /** Only editor-created element markers have semantic meaning; pasted HTML never enters here. */
 export function editorText(root: Node): string {

@@ -56,6 +56,8 @@ export class TaskTerminalStore {
   private readRevision = 0;
   private readonly closing = new Set<string>();
   private lastReadError: string | null = null;
+  private watchingMetadata = false;
+  private metadataRead?: Promise<boolean>;
   private timer?: ReturnType<typeof setTimeout>;
   private disposed = false;
   constructor() {
@@ -71,13 +73,16 @@ export class TaskTerminalStore {
     this.select(null);
     this.cache.clear();
   }
-  select(selection: TerminalSelection | null): void {
+  select(selection: TerminalSelection | null, visible = true): void {
     const previous = this.selection();
+    const watch = visible && selection !== null;
     if (
       previous?.scopeId === selection?.scopeId &&
       previous?.taskId === selection?.taskId
-    )
+    ) {
+      if (watch !== this.watchingMetadata) this.watchMetadata(watch);
       return;
+    }
     if (previous && this.snapshot()) {
       this.cache.delete(previous.taskId);
       this.cache.set(previous.taskId, {
@@ -89,16 +94,16 @@ export class TaskTerminalStore {
     while (this.cache.size > 4)
       this.cache.delete(this.cache.keys().next().value!);
     this.revision++;
-    clearTimeout(this.timer);
     this.selection.set(selection);
     this.busy.set(false);
+    this.loading.set(false);
     this.error.set("");
     this.lastReadError = null;
     const cached = selection ? this.cache.get(selection.taskId) : undefined;
     this.snapshot.set(cached?.snapshot ?? null);
     this.active.set(cached?.active ?? null);
     this.seen.set(cached?.seen ?? new Map());
-    if (selection) void this.refreshLoop(this.revision);
+    this.watchMetadata(watch);
   }
   private currentSelection(
     target: TerminalSelection,
@@ -155,10 +160,25 @@ export class TaskTerminalStore {
     }
     return false;
   }
-  private async refreshLoop(revision: number): Promise<void> {
-    await this.refresh();
-    if (!this.disposed && revision === this.revision && this.snapshot()?.streamVersion !== 1)
-      this.timer = setTimeout(() => void this.refreshLoop(revision), 1800);
+  /** Opening and the metadata watcher need the same fresh list before a shell
+   * can be created. Mutation reconciliation still issues its own fresh read. */
+  readForOpening(): Promise<boolean> {
+    return this.metadataRead ?? this.refresh();
+  }
+  private watchMetadata(watch: boolean): void {
+    this.watchingMetadata = watch;
+    clearTimeout(this.timer);
+    this.metadataRead = undefined;
+    if (watch) void this.refreshLoop();
+  }
+  private async refreshLoop(): Promise<void> {
+    const read = this.refresh();
+    this.metadataRead = read;
+    await read;
+    if (this.disposed || this.metadataRead !== read) return;
+    this.metadataRead = undefined;
+    if (this.snapshot()?.streamVersion !== 1)
+      this.timer = setTimeout(() => void this.refreshLoop(), 1800);
   }
   acceptStreamMetadata(target: TerminalSelection, value: TaskTerminalList): void {
     if (!this.currentSelection(target, this.revision) || value.taskId !== target.taskId) return;

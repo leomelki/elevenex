@@ -15,17 +15,21 @@ export function createBackendClient(
 }
 
 function resolveTarget(backend: BackendManager, remote: RemoteManager, windowId: number): BackendTarget | null {
-  const { selection, connection } = remote.snapshot(windowId);
-  const status = remote.backendStatus(windowId, backend.snapshot());
-  if (status.phase !== 'ready') return null;
-  const codeAccess = backend.codeAccess?.();
-  if (selection.kind === 'local') return {
-    environment: selection, configurationIdentity: remote.backendCacheIdentity?.(windowId), identity: JSON.stringify(['local', status.version, status.url]),
-    url: status.url, version: status.version, headers: codeAccess ? { 'X-Elevenex-Code-Access': codeAccess } : {},
-  };
+  // Every scoped operation rechecks its destination. Window context, drafts,
+  // and forwarding rows belong to the UI snapshot and can be large.
+  const selection = remote.backendSelection(windowId);
+  if (selection.kind === 'local') {
+    const status = backend.snapshot();
+    if (status.phase !== 'ready') return null;
+    const codeAccess = backend.codeAccess();
+    return {
+      environment: selection, configurationIdentity: remote.backendCacheIdentity(windowId), identity: JSON.stringify(['local', status.version, status.url]),
+      url: status.url, version: status.version, headers: codeAccess ? { 'X-Elevenex-Code-Access': codeAccess } : {},
+    };
+  }
   const access = remote.backendAccess(windowId);
-  if (!access || connection?.phase !== 'ready') return null;
-  return { ...access, version: status.version, environment: selection, configurationIdentity: remote.backendCacheIdentity?.(windowId),
-    identity: JSON.stringify(['remote', selection.hostId, connection.generation, connection.instanceId, status.version, access.url]),
+  if (!access) return null;
+  return { url: access.url, headers: access.headers, version: access.version, environment: selection, configurationIdentity: remote.backendCacheIdentity(windowId),
+    identity: JSON.stringify(['remote', selection.hostId, access.generation, access.instanceId, access.version, access.url]),
   };
 }

@@ -355,12 +355,13 @@ test('application resolves the selected remote capability and rotates scopes on 
   let selection = { kind: 'remote', hostId: 'host' };
   const backend = {
     snapshot: () => ({ phase: 'ready', version, url }),
+    codeAccess: () => undefined,
     subscribe: listener => { localListener = listener; return () => { localListener = null; }; },
   };
   const remote = {
-    snapshot: () => ({ selection, connection: { phase: 'ready', generation, instanceId: 'daemon' } }),
-    backendStatus: (_window, status) => status,
-    backendAccess: () => ({ url, headers: { 'x-private-capability': 'secret' } }),
+    backendSelection: () => selection,
+    backendCacheIdentity: () => 'configuration',
+    backendAccess: () => ({ url, version, generation, instanceId: 'daemon', headers: { 'x-private-capability': 'secret' } }),
     subscribe: listener => { remoteListener = listener; return () => { remoteListener = null; }; },
   };
   const { client, dispose } = createBackendClient(backend, remote, () => {});

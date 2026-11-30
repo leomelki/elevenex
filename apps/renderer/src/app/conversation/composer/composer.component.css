@@ -56,7 +56,8 @@ textarea {
   padding: 0 var(--space-1);
   border: 0;
   outline: 0;
-  background: transparent;
+  /* Match the composer so Chromium can scroll long drafts without repainting the panel. */
+  background: var(--surface-raised);
   color: var(--ink);
   font: var(--text-body-size)/var(--text-body-line) var(--font-sans);
 }

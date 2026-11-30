@@ -39,7 +39,7 @@
     <aside [attr.inert]="!wide() ? '' : null" [attr.aria-hidden]="!wide() ? 'true' : null">
       <ex-change-list [items]="files()" [active]="current()?.id" (selected)="goTo($event)" />
     </aside>
-    <div #scroller class="scroller" (scroll)="scrolled()">
+    <div #scroller class="scroller">
       @if (files().length > 12) {
         <div class="pages">
           <button exButton variant="ghost" size="sm" [disabled]="pageStart() === 0" (click)="setPage(-1)">Previous files</button>

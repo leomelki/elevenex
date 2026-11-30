@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionChatModelQuota, SessionChatPlanUsage } from "@elevenex/shared";
-import { sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
+import { nextUsageChange, sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
 
 describe("session subscription display", () => {
   const now = Date.now();
@@ -47,6 +47,20 @@ describe("session subscription display", () => {
     expect(plan?.exhausted).toBe(true);
     expect(plan?.windows?.[0]?.left).toBe(0);
     expect(plan?.windows?.[0]?.reset).toContain("awaiting usage update");
+  });
+  it("wakes for the earliest reset's local midnight and then its deadline across both quota sources", () => {
+    const now = new Date(2026, 9, 15, 15).getTime();
+    const midnight = new Date(2026, 9, 16).getTime();
+    const reset = new Date(2026, 9, 16, 11).getTime();
+    const later = reset + 3_600_000;
+    const plan = { ...usage, windows: [{ ...usage.windows[0]!, resetsAt: later / 1000 }] };
+    const quota = { provider: 'antigravity', tier: null, updatedAt: '', models: [
+      { id: 'm', label: 'Model', remainingPercentage: null, exhausted: true, resetsAt: reset / 1000 },
+    ] };
+    expect(nextUsageChange(plan, quota, now)).toBe(midnight);
+    expect(nextUsageChange(plan, quota, midnight)).toBe(reset);
+    expect(nextUsageChange(plan, quota, reset)).toBe(later);
+    expect(nextUsageChange(plan, quota, later)).toBeUndefined();
   });
 });
 

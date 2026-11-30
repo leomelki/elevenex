@@ -29,6 +29,27 @@ function mount(attachments: readonly ConversationAttachment[] = [file, other]) {
 }
 
 describe('element pins in the composer', () => {
+  it.each([true, false])('keeps the draft reading position when the first attachment arrives (focused: %s)', focused => {
+    const fixture = TestBed.createComponent(ComposerComponent);
+    const draft = Array.from({ length: 200 }, (_, index) => `Draft line ${index}`).join('\n');
+    fixture.componentRef.setInput('draft', draft);
+    fixture.detectChanges();
+    const textarea: HTMLTextAreaElement = fixture.nativeElement.querySelector('textarea');
+    textarea.focus();
+    textarea.setSelectionRange(draft.length - 4, draft.length);
+    if (!focused) textarea.blur();
+    textarea.scrollTop = 1452;
+
+    fixture.componentRef.setInput('attachments', [file]);
+    fixture.detectChanges();
+    const editor = fixture.componentInstance.elementEditor()!;
+    const surface = editor.surface()!.nativeElement;
+    expect(editorText(surface)).toBe(draft);
+    expect(surface.scrollTop).toBe(1452);
+    expect(document.activeElement === surface).toBe(focused);
+    expect(editor.selection()).toEqual({ start: draft.length - 4, end: draft.length });
+  });
+
   it('drops a pin at the caret, spaced from the words around it', () => {
     const { fixture, composer, editor } = mount([file]);
     composer.draft.set('Alignwith the heading'); fixture.detectChanges();

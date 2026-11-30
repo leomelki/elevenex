@@ -2,10 +2,8 @@ import assert from 'node:assert/strict';
 
 // Uses real review components; all supplied data stays in the isolated preview.
 export default async function* (capture) {
-  await capture.waitFor(() => document.readyState === 'complete');
   await capture.viewport(1240, 1000);
-  await capture.waitFor(() => document.querySelector('a[href="/machines"]'));
-  await capture.click('a[href="/machines"]');
+  await capture.evaluate(() => { location.href = '/machines'; });
   await capture.waitFor(() => document.querySelector('ex-diff-review .line'));
   const owner = (fn, data) => capture.component('ex-machines-views-demo', fn, data);
   const initial = await owner(component => ({ files: component.files(), contents: component.contents() }));
@@ -93,6 +91,15 @@ export default async function* (capture) {
     await capture.click('ex-diff-review .modes button:last-child'); await finish();
     assert.ok(Math.abs(await lineY() - beforeMode) < 1, 'Full files keeps the line being read in place');
     assert.equal(await capture.evaluate(() => !!document.querySelector('[data-file-id="retry"] [data-line-id="full-0"]')), true);
+    await owner(component => {
+      const full = component.contents().find(content => content.fileId === 'retry' && content.mode === 'full');
+      const [first, ...rest] = full.hunks;
+      const earlier = { id: 'earlier-context', kind: 'context', text: '// Earlier context '.repeat(24) };
+      const updated = { ...full, hunks: [{ ...first, lines: [earlier, ...first.lines] }, ...rest] };
+      component.contents.update(contents => contents.map(content => content === full ? updated : content));
+    });
+    await finish();
+    assert.ok(Math.abs(await lineY() - beforeMode) < 1, 'New wrapped context above a deep reading position keeps the same line in place');
     yield { name: `${theme}-full-files`, inspect: ['ex-diff-review .modes', '[data-file-id="retry"] header'] };
     await capture.click('ex-diff-review .modes button:first-child'); await finish();
     assert.ok(Math.abs(await lineY() - beforeMode) < 1, 'Returning to Changes preserves the same reading position');

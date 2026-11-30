@@ -167,17 +167,21 @@ export class SessionActivityComponent {
   });
 
   constructor() {
-    // Seconds matter only while something runs; otherwise relative times are minute-grained.
+    const tickPeriod = computed(() => this.live().length ? 1000 : this.open() && this.recent().length ? 30_000 : 0);
     effect((cleanup) => {
-      const period = this.live().length
-        ? 1000
-        : this.recent().length
-          ? 30_000
-          : 0;
-      if (!period) return;
-      this.now.set(Date.now());
-      const timer = setInterval(() => this.now.set(Date.now()), period);
-      cleanup(() => clearInterval(timer));
+      const period = tickPeriod();
+      if (period) {
+        this.now.set(Date.now());
+        const timer = setInterval(() => this.now.set(Date.now()), period);
+        cleanup(() => clearInterval(timer));
+      } else {
+        // A closed, idle trigger only changes when an unseen warning expires.
+        // Each expiry recalculates the count and schedules the next one.
+        const next = Math.min(...this.issues().map(issue => issue.at! + ISSUE_WINDOW_MS));
+        if (!Number.isFinite(next)) return;
+        const timer = setTimeout(() => this.now.set(Date.now()), Math.max(0, Math.min(2_147_483_647, next - Date.now())));
+        cleanup(() => clearTimeout(timer));
+      }
     });
     effect(() => {
       // A finished or failed stop releases its row's pending label.
