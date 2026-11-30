@@ -45,7 +45,10 @@ export default async function* (capture) {
         const row = { id: '', kind: 'assistant', text: '', timestamp: '2026-11-17T10:00:00Z', toolId: null, toolName: null, toolKind: null, input: '', error: false, truncated: false };
         owner.fixture.chat.seed(101, { state: result.value.state, items: [
           { ...row, id: 'distant-prompt', kind: 'user', text: 'Keep the original request available throughout this very long turn.' },
-          ...Array.from({ length: 1000 }, (_, i) => ({ ...row, id: `evidence-${i}`, kind: i % 4 ? 'system' : 'assistant', text: `Checked source ${i}. The request must remain anchored while more history arrives.` })),
+          // Cross the whole-turn opening byte limit so this exercises paging
+          // inside a partial turn even on engines that hydrate ordinary turns.
+          ...Array.from({ length: 1000 }, (_, i) => ({ ...row, id: `evidence-${i}`, kind: i % 4 ? 'system' : 'assistant',
+            input: 'x'.repeat(4400), text: `Checked source ${i}. The request must remain anchored while more history arrives.` })),
           { ...row, id: 'long-answer', text: Array.from({ length: 25 }, (_, i) => `Paragraph ${i + 1}: the final answer stays exactly where you are reading while earlier records load. This is deliberately tall enough to scroll independently of the history boundary.`).join('\n\n') },
         ] });
       });

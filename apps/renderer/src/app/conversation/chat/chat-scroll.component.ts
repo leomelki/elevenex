@@ -258,6 +258,8 @@ export class ChatScrollComponent {
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private messages: HTMLElement[] = [];
+  private anchors?: NodeListOf<Element>;
+  private readonly rows = new WeakMap<Element, NodeListOf<Element>>();
   private scrollbarWidth = -1;
   private frame: number | null = null;
   private lastActive = "";
@@ -308,8 +310,6 @@ export class ChatScrollComponent {
         this.scheduleMeasure();
       }
       this.revealArrivals();
-      this.rememberPosition();
-      if (this.contentReady) this.rememberReadingAnchor();
     });
     this.destroy.onDestroy(() => {
       this.endPeek();
@@ -334,6 +334,13 @@ export class ChatScrollComponent {
       resize.observe(content);
       resize.observe(viewport);
       const mutations = new MutationObserver((records) => {
+        // Timeline changes only invalidate their owning turn. Keep the ordered
+        // exchange index through streamed text and disclosure renders.
+        for (const record of records) {
+          const turn = record.target instanceof Element && record.target.closest('[data-chat-anchor]');
+          if (turn) this.rows.delete(turn);
+          else this.anchors = undefined;
+        }
         if (
           records.some(
             (record) =>
@@ -355,7 +362,15 @@ export class ChatScrollComponent {
         this.scheduleMeasure();
       });
       mutations.observe(content, { childList: true, subtree: true });
+      // These high-frequency events update signals only at actual UI boundaries.
+      // A template listener would also mark the view dirty on every event.
+      const onScroll = () => this.onScroll();
+      const onWheel = (event: WheelEvent) => this.onViewportWheel(event);
+      viewport.addEventListener('scroll', onScroll, { passive: true });
+      viewport.addEventListener('wheel', onWheel, { passive: true });
       this.destroy.onDestroy(() => {
+        viewport.removeEventListener('scroll', onScroll);
+        viewport.removeEventListener('wheel', onWheel);
         resize.disconnect();
         mutations.disconnect();
         if (this.frame !== null) cancelAnimationFrame(this.frame);
@@ -377,8 +392,9 @@ export class ChatScrollComponent {
           viewport.clientHeight !== this.lastViewportHeight)));
     if (!this.sendScroll && !layoutPending) this.updatePosition();
     this.cancelDistantHistory();
-    this.rememberPosition();
-    this.rememberReadingAnchor();
+    // A held page can resolve before the next animation frame. Keep the latest
+    // reader position for that handoff, even during a fast scroll.
+    if (this.historyLoading()) this.rememberReadingAnchor();
     this.scheduleMeasure();
   }
   private updatePosition(): void {
@@ -430,6 +446,8 @@ export class ChatScrollComponent {
     this.historyScroll?.finish();
     const target = this.messages.find(
       (message) => message.dataset["userMessage"] === id,
+    ) ?? this.content().nativeElement.querySelector<HTMLElement>(
+      `[data-chat-anchor="${CSS.escape(id + ':prompt')}"], [data-chat-anchor="${CSS.escape(id + ':reply')}"]`,
     );
     if (!target) return;
     this.revealAnchor(target);
@@ -495,7 +513,7 @@ export class ChatScrollComponent {
     if (view.height <= 0) return;
     this.paintedScroll = { top: viewport.scrollTop, height: viewport.scrollHeight };
     const { top, bottom } = view;
-    const children = this.content().nativeElement.querySelectorAll("[data-chat-anchor]");
+    const children = this.anchors ??= this.content().nativeElement.querySelectorAll("[data-chat-anchor]");
     // The DOM is bounded by the connected owner's transcript window. Keep the
     // first visible stable row, including a reply whose prompt is off screen.
     let low = 0, high = children.length;
@@ -513,7 +531,19 @@ export class ChatScrollComponent {
       const bounds = turn.getBoundingClientRect();
       if (bounds.top >= bottom) break;
       const anchorId = turn.getAttribute('data-chat-anchor');
-      for (const row of turn.querySelectorAll('[data-chat-row]')) {
+      let rows = this.rows.get(turn);
+      if (!rows) {
+        rows = turn.querySelectorAll('[data-chat-row]');
+        this.rows.set(turn, rows);
+      }
+      let first = 0, end = rows.length;
+      while (first < end) {
+        const mid = Math.floor((first + end) / 2);
+        if (rows[mid]!.getBoundingClientRect().bottom <= top) first = mid + 1;
+        else end = mid;
+      }
+      for (let i = first; i < rows.length; i++) {
+        const row = rows[i]!;
         const rect = row.getBoundingClientRect();
         if (rect.top >= bottom || anchors.length >= 6) break;
         if (rect.height > 0 && rect.bottom > top)
@@ -626,6 +656,7 @@ export class ChatScrollComponent {
       this.activeExchange.emit(id);
     }
     this.rememberPosition();
+    this.rememberReadingAnchor();
     this.measureReminder(bounds);
     if (!this.historyError() && !this.sendScroll && !revealing && this.historyBudget > 0 && viewport.clientHeight > 0) {
       // Prefetch before an edge is reached. One owner request remains in flight;
@@ -633,7 +664,7 @@ export class ChatScrollComponent {
       const margin = historyMargin(viewport.clientHeight);
       const underfilled = height <= viewport.clientHeight;
       if (this.historyIntent.direction === "before" && this.historyBefore() && top < margin &&
-          (!this.atEnd() || underfilled))
+          (this.historyIntent.source === 'reader' || !this.atEnd() || underfilled))
         this.requestHistory(this.historyIntent);
       else if (this.historyIntent.direction === "following" && this.historyAfter() &&
           height - top - viewport.clientHeight < margin)
