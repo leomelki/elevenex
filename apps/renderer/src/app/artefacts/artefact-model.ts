@@ -106,7 +106,7 @@ export function formatArtefactFullTime(iso: string): string {
   return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
-const htmlOrigin = /^https:\/\/[0-9a-f]{32}\.artefact\.elevenex\.invalid$/;
+const htmlOrigin = /^https:\/\/elevenex-artefact-[0-9a-f]{32}\.invalid$/;
 /** Only a unique-origin artefact lease may be framed; the trusted shell script lives there. */
 export function safeArtefactFrameUrl(value: string): string | null {
   try {
@@ -125,7 +125,7 @@ export function safeArtefactImageUrl(value: string): string | null {
   return imageData.test(value) && value.slice(value.indexOf(',') + 1).length % 4 === 0 ? value : null;
 }
 
-/** Messages from the trusted script inside an artefact frame. */
+/** Bounded UI messages from the untrusted artefact frame. */
 export type ArtefactFrameMessage =
   | { readonly type: 'ready'; readonly page?: string }
   | { readonly type: 'selection'; readonly part: string | null; readonly quote: string; readonly page?: string };

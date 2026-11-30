@@ -40,17 +40,17 @@ describe('Artefact model', () => {
   });
 
   it('frames only a strict unique-origin artefact lease', () => {
-    const lease = `https://${'a1'.repeat(16)}.artefact.elevenex.invalid/`;
+    const lease = `https://elevenex-artefact-${'a1'.repeat(16)}.invalid/`;
     expect(safeArtefactFrameUrl(lease)).toBe(lease);
     expect(safeArtefactFrameUrl(`${lease}nested/index.html`)).toBe(`${lease}nested/index.html`);
     for (const url of [
       `${lease}index.svg`,
       `${lease}?x=1`,
       `${lease}#top`,
-      `https://user@${'a1'.repeat(16)}.artefact.elevenex.invalid/`,
-      `https://${'a1'.repeat(16)}.artefact.elevenex.invalid:8443/`,
-      `http://${'a1'.repeat(16)}.artefact.elevenex.invalid/`,
-      `https://${'A1'.repeat(16)}x.artefact.elevenex.invalid/`,
+      `https://user@elevenex-artefact-${'a1'.repeat(16)}.invalid/`,
+      `https://elevenex-artefact-${'a1'.repeat(16)}.invalid:8443/`,
+      `http://elevenex-artefact-${'a1'.repeat(16)}.invalid/`,
+      `https://elevenex-artefact-${'A1'.repeat(16)}x.invalid/`,
       'https://example.com/',
       'javascript:alert(1)',
     ]) expect(safeArtefactFrameUrl(url)).toBeNull();

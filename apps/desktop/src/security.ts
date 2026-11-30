@@ -27,6 +27,7 @@ export function contentSecurityPolicy(devUrl?: string): string {
   const connect = devUrl ? `'self' ${new URL(devUrl).origin} ${new URL(devUrl).origin.replace('http:', 'ws:')}` : "'self'";
   // Angular injects production component styles with ngCspNonce. Vite HMR adds
   // style elements in development, so only the dev policy permits inline CSS.
+  // Artefact origins use separate registrable domains. The frame router only admits live leases.
   return [
     "default-src 'none'",
     "script-src 'self'",
@@ -37,7 +38,7 @@ export function contentSecurityPolicy(devUrl?: string): string {
     `connect-src ${connect}`,
     "base-uri 'self'",
     "object-src 'none'",
-    "frame-src https://*.code.elevenex.invalid https://*.artefact.elevenex.invalid",
+    "frame-src https://*.code.elevenex.invalid https://*.invalid",
     "frame-ancestors 'none'",
     "form-action 'none'",
   ].join('; ');

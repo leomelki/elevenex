@@ -41,7 +41,8 @@ export class CodeFrameRouter {
       const frame = event.frame;
       const destination = new URL(event.url);
       const previous = URL.parse(frame?.url ?? '');
-      if (previous && isArtefactFrameOrigin(previous) && !isArtefactFrameOrigin(destination)) {
+      if (this.artefacts?.allowsEmbeddedFrame(event, destination, contents.id)) return;
+      if (this.artefacts?.containsFrame(frame ?? undefined) && !isArtefactFrameOrigin(destination)) {
         event.preventDefault();
         return;
       }
@@ -85,7 +86,8 @@ export class CodeFrameRouter {
     const source = URL.parse(initiator ?? details.frame?.url ?? '');
     if (isArtefactFrameOrigin(url)) return this.artefacts?.allowsRequest(details, url, this.devUrl) === true;
     const frameUrl = URL.parse(details.frame?.url ?? '');
-    if ((source && isArtefactFrameOrigin(source)) || (frameUrl && isArtefactFrameOrigin(frameUrl))) return false;
+    if ((source && isArtefactFrameOrigin(source)) || (frameUrl && isArtefactFrameOrigin(frameUrl)) ||
+        this.artefacts?.containsFrame(details.frame ?? undefined)) return false;
     if (isHtmlPreviewOrigin(url)) {
       const host = this.findHtmlPreview(url);
       if (!host || host.windowId !== details.webContentsId || details.method !== 'GET' ||

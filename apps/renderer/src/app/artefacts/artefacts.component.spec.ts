@@ -5,7 +5,7 @@ import { ArtefactsComponent } from './artefacts.component';
 import { ArtefactFrameComponent } from './artefact-frame.component';
 import { ArtefactChartComponent } from './artefact-chart.component';
 
-const lease = `https://${'0f'.repeat(16)}.artefact.elevenex.invalid/`;
+const lease = `https://elevenex-artefact-${'0f'.repeat(16)}.invalid/`;
 
 function artefact(id: string, overrides: Partial<TaskArtefact> = {}): TaskArtefact {
   return {
@@ -198,7 +198,7 @@ describe('Artefacts panel', () => {
     fixture.componentRef.setInput('document', { artefact: page, payload: { kind: 'html', url: lease } });
     fixture.detectChanges();
     const frame = element(fixture).querySelector('iframe')!;
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin');
     expect(frame.title).toBe('Title page');
   });
 
@@ -233,25 +233,25 @@ describe('Artefact frame messaging', () => {
     return { fixture, target, post };
   }
 
-  it('answers only its own frame with the opaque origin', () => {
+  it('answers only its own frame at the lease origin', () => {
     const { fixture, target, post } = frame();
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:ready' }, origin: 'null', source: window }));
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:ready' }, origin: new URL(lease).origin, source: window }));
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:ready' }, origin: 'https://evil.example', source: target }));
     expect(post).not.toHaveBeenCalled();
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:ready' }, origin: 'null', source: target }));
-    expect(post).toHaveBeenCalledWith({ type: 'elevenex-artefact:display', zoom: 1, part: 'summary', theme: expect.stringMatching(/light|dark/) }, '*');
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:ready' }, origin: new URL(lease).origin, source: target }));
+    expect(post).toHaveBeenCalledWith({ type: 'elevenex-artefact:display', zoom: 1, part: 'summary', theme: expect.stringMatching(/light|dark/) }, new URL(lease).origin);
     fixture.componentRef.setInput('zoom', 1.5);
     fixture.detectChanges();
-    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ zoom: 1.5 }), '*');
+    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ zoom: 1.5 }), new URL(lease).origin);
   });
 
   it('reports selections and stops listening when destroyed', () => {
     const { fixture, target } = frame();
     const selection = vi.fn();
     fixture.componentInstance.selectionChange.subscribe(selection);
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:selection', part: 'kpis', quote: 'Revenue' }, origin: 'null', source: target }));
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:selection', part: 'kpis', quote: 'Revenue' }, origin: new URL(lease).origin, source: target }));
     expect(selection).toHaveBeenLastCalledWith({ part: 'kpis', quote: 'Revenue' });
-    window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:selection', part: null, quote: '' }, origin: 'null', source: target }));
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:selection', part: null, quote: '' }, origin: new URL(lease).origin, source: target }));
     expect(selection).toHaveBeenLastCalledWith(null);
     const remove = vi.spyOn(window, 'removeEventListener');
     fixture.destroy();
@@ -273,7 +273,7 @@ describe('Artefact frame messaging', () => {
       vi.advanceTimersByTime(1);
       fixture.detectChanges();
       expect(status).toHaveBeenLastCalledWith('failed');
-      window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:ready' }, origin: 'null', source: target }));
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'elevenex-artefact:ready' }, origin: new URL(lease).origin, source: target }));
       fixture.detectChanges();
       expect(status).toHaveBeenLastCalledWith('ready');
       expect(iframe.classList.contains('ready')).toBe(true);

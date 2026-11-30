@@ -142,6 +142,8 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
     },
   });
   const contents = window.webContents;
+  // Author scripts in artefact frames share this WebContents. They must not have a direct UDP path.
+  contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   observeTitleBarPress(window, () => {
     if (!contents.isDestroyed() && isAppUrl(contents.getURL(), devUrl)) {
       sendToWindow(contents.id, 'window:title-bar-pressed', undefined);

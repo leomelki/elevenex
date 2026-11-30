@@ -28,6 +28,12 @@ test('artefact frames have one revocable URL for the owning shell window', async
     const load = { url, webContentsId: 1, method: 'GET', resourceType: 'subFrame', initiatorOrigin: 'app://elevenex' };
     assert.equal(router.allowsRequest(load), true);
     assert.equal(allows(url, shell), true);
+    const inlineParent = { url, parent: shell };
+    assert.equal(allows('about:srcdoc', inlineParent, 'about:blank'), true);
+    assert.equal(allows('about:srcdoc', shell, 'about:blank'), false);
+    assert.equal(allows('https://example.invalid/', inlineParent, 'about:srcdoc'), false);
+    const inline = { url: 'about:srcdoc', parent: inlineParent };
+    assert.equal(router.allowsRequest({ ...load, url: 'http://127.0.0.1/', frame: inline, initiatorOrigin: 'null', resourceType: 'script' }), false);
     assert.equal(allows(url, { url: 'https://editor.code.elevenex.invalid/', parent: shell }), false);
     assert.equal(allows('http://127.0.0.1/', shell, url), false);
     for (const change of [{ webContentsId: 2 }, { method: 'POST' }, { initiatorOrigin: 'null' }, { resourceType: 'mainFrame' }, { url: url + 'asset' }]) {
@@ -36,11 +42,13 @@ test('artefact frames have one revocable URL for the owning shell window', async
     assert.equal(router.allowsRequest({ ...load, url: 'http://127.0.0.1/', initiatorOrigin: 'null', frame: { url }, resourceType: 'image' }), false);
     const response = await request(new globalThis.Request(url));
     const csp = response.headers.get('content-security-policy');
-    assert.match(csp, /default-src 'none'/);
-    assert.match(csp, /sandbox allow-scripts$/);
-    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|allow-same-origin/);
-    assert.doesNotMatch(await response.text(), /<script>alert/);
+    assert.match(csp, /connect-src 'self'/);
+    assert.match(csp, /sandbox allow-scripts allow-same-origin$/);
+    assert.doesNotMatch(csp, /unsafe-eval|allow-top-navigation|allow-popups/);
+    assert.match(await response.text(), /<script>alert/);
     current = false;
+    assert.equal(allows('about:srcdoc', inlineParent, 'about:blank'), false);
+    assert.equal(router.allowsRequest({ ...load, url: 'http://127.0.0.1/', frame: inline, initiatorOrigin: 'null', resourceType: 'script' }), false);
     assert.equal(router.allowsRequest(load), false);
     assert.equal((await request(new globalThis.Request(url))).status, 403);
     frames.close(1);

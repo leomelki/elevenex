@@ -47,7 +47,7 @@ export const publishArtefactTool = defineTool({
   mutates: true,
   annotations: { idempotentHint: true },
   description:
-    'Publish a durable document or visualization to the current task’s Artefacts tab. Pass inline content, a file, an HTML bundle, or chart data. For an HTML bundle, set path to the entry and files to the other linked HTML, CSS and image files. Use the same ID and current expectedRevision to publish v2, v3 and later versions; add a versionLabel to tell them apart. Include the returned chatLink in your reply.',
+    'Publish a durable document or visualization to the current task’s Artefacts tab. Pass inline content, a file, an HTML bundle, or chart data. The desktop serves HTML on an isolated preview origin with JavaScript and bundled assets. External network requests are blocked. Call artefact_format_guide for preview details. For an HTML bundle, set path to the entry and files to the other resources. Use the same ID and current expectedRevision to publish v2, v3 and later versions; add a versionLabel to tell them apart. Include the returned chatLink in your reply.',
   inputShape: {
     ...scope,
     id: artefactId,
@@ -60,7 +60,7 @@ export const publishArtefactTool = defineTool({
       .describe('File to open first, relative to bundleRoot for an HTML bundle or to the checkout otherwise.'),
     bundleRoot: z.string().refine(isTaskArtefactFilePath).optional().describe('Optional directory relative to the checkout for all the bundle files.'),
     files: z.array(z.string().refine(isTaskArtefactFilePath)).max(TASK_ARTEFACT_BUNDLE_FILES - 1).optional()
-      .describe('Other bundle-relative paths copied with the HTML entry. Include every linked page, stylesheet and image. Links use relative URLs. Limit 3 MiB total.'),
+      .describe('Other bundle-relative paths copied with the HTML entry. Include every locally referenced resource. Links use relative URLs. Limit 3 MiB total.'),
     versionLabel: userLabel(80).optional().describe('Short label for this version, for example Revised forecast.'),
     content: z.string().max(2_800_000).optional()
       .describe('Inline UTF-8 HTML, Markdown or text, or base64 PNG/JPEG/WebP/GIF for image. Use either content, path or chart.'),
@@ -85,6 +85,22 @@ export const publishArtefactTool = defineTool({
       nextStep: 'Include chatLink in your reply so the user can open the artefact. Add #part-id to the link destination to open a specific part.',
     };
   },
+});
+
+export const artefactFormatGuideTool = defineTool({
+  ...read,
+  name: 'artefact_format_guide',
+  title: 'Artefact format guide',
+  description: 'Read format and HTML preview capabilities for published task artefacts.',
+  inputShape: {},
+  handler: async () => ({
+    data: {
+      html: 'HTML, CSS, inline SVG and JavaScript, including modules and same-origin fetch. A bundle can include HTML, CSS, JavaScript, JSON, images, fonts, audio and video.',
+      frames: 'Embedded HTML can use srcdoc or bundled HTML pages addressed by relative URL.',
+      previewPolicy: 'The preview serves saved bundle files only. External network loads, workers, popups and native permissions are disabled.',
+      otherFormats: 'Markdown, plain text, PNG, JPEG, WebP, GIF, and native bar or line charts.',
+    },
+  }),
 });
 
 export const listArtefactsTool = defineTool({
@@ -162,4 +178,6 @@ export const listArtefactVersionsTool = defineTool({
   },
 });
 
-export const ARTEFACT_TOOLS = [publishArtefactTool, listArtefactsTool, readArtefactTool, listArtefactVersionsTool];
+export const ARTEFACT_TOOLS = [
+  publishArtefactTool, artefactFormatGuideTool, listArtefactsTool, readArtefactTool, listArtefactVersionsTool,
+];

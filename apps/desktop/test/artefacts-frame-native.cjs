@@ -30,14 +30,24 @@ async function test() {
       <!doctype html><html><head>
       <link rel="stylesheet" href="style.css">
       <script>window.agentScriptRan = true;</script>
-      <meta http-equiv="refresh" content="0; url=http://127.0.0.1:54321/">
+      <script type="module" src="interactive.mjs"></script>
+
       </head><body>
       <details><summary>Details</summary><h2 id="part" style="background-color: rgb(30, 40, 50)" onclick="window.agentScriptRan = true">Quarterly results</h2></details>
-      <iframe src="app://elevenex/"></iframe><a id="outside" href="http://127.0.0.1:54321/">Outside</a>
+      <iframe id="outside-frame" src="http://127.0.0.1:54321/"></iframe>
+      <iframe id="inline" title="Inline proof"></iframe>
+      <iframe id="bundled" title="Bundled page" src="nested/detail.html"></iframe>
+      <script>
+        document.getElementById('inline').srcdoc =
+          '<h2>Inline result</h2><script>window.inlineScriptRan = true;</' + 'script>';
+      </script>
+      <a id="outside" href="http://127.0.0.1:54321/">Outside</a>
       <a id="details-page" href="nested/detail.html#details">Open details</a>
       </body></html>`, 'app://elevenex', () => true, {
       entryPage: 'index.html',
       files: [
+        { path: 'interactive.mjs', base64: Buffer.from("document.body.dataset.result = await (await fetch('./data.json')).text();").toString('base64') },
+        { path: 'data.json', base64: Buffer.from('"module and fetch"').toString('base64') },
         { path: 'style.css', base64: Buffer.from('#part { color: rgb(10, 20, 30); }').toString('base64') },
         { path: 'nested/detail.html', base64: Buffer.from('<h1 id="details">Details page</h1><img id="plot" src="../plot.svg"><a id="back" href="../index.html">Back</a>').toString('base64') },
         { path: 'plot.svg', base64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="40" height="30" fill="blue"/></svg>').toString('base64') },
@@ -48,7 +58,7 @@ async function test() {
       window.messages = [];
       window.addEventListener('message', event => window.messages.push({ origin: event.origin, type: event.data.type, part: event.data.part, quote: event.data.quote, page: event.data.page }));
       const preview = document.createElement('iframe');
-      preview.setAttribute('sandbox', 'allow-scripts');
+      preview.setAttribute('sandbox', 'allow-scripts allow-same-origin');
       preview.src = ${JSON.stringify(url)};
       document.body.append(preview);
     `);
@@ -60,9 +70,16 @@ async function test() {
       }
       throw new Error('Timed out waiting for the isolated artefact.');
     };
-    await until(() => contents.executeJavaScript(`window.messages.some(item => item.type === 'elevenex-artefact:ready' && item.origin === 'null')`));
+    await until(() => contents.executeJavaScript(`window.messages.some(item => item.type === 'elevenex-artefact:ready' && item.origin === ${JSON.stringify(new URL(url).origin)})`));
     const frame = contents.mainFrame.frames[0];
     assert.equal(frame.url, url);
+    await until(() => frame.executeJavaScript(`document.body.dataset.result === '"module and fetch"'`));
+    await until(() => frame.executeJavaScript(`document.getElementById('inline').contentWindow.inlineScriptRan === true`));
+    await until(() => frame.executeJavaScript(`document.getElementById('bundled').contentDocument?.getElementById('details') !== null &&
+      document.getElementById('bundled').contentDocument?.getElementById('details') !== undefined`));
+    assert.equal(await frame.executeJavaScript(`(() => {
+      try { return !!parent.document; } catch { return false; }
+    })()`), false);
     await until(() => frame.executeJavaScript(`getComputedStyle(document.getElementById('part')).color === 'rgb(10, 20, 30)'`));
     await contents.executeJavaScript(`document.querySelector('iframe').contentWindow.postMessage({ type: 'elevenex-artefact:display', theme: 'dark', part: 'part', zoom: 1.25 }, '*')`);
     await until(() => frame.executeJavaScript(`document.body.style.zoom === '1.25' && document.querySelector('details').open`));
@@ -76,8 +93,9 @@ async function test() {
       selection.addRange(range);
       const style = getComputedStyle(heading);
       return { color: style.color, background: style.backgroundColor, root: document.documentElement.dataset.theme,
-        authority: typeof window.elevenex, ran: !!window.agentScriptRan, embedded: !!document.querySelector('iframe') };
-    })()`), { color: 'rgb(10, 20, 30)', background: 'rgb(30, 40, 50)', root: 'dark', authority: 'undefined', ran: false, embedded: false });
+        authority: typeof window.elevenex, ran: !!window.agentScriptRan };
+    })()`), { color: 'rgb(10, 20, 30)', background: 'rgb(30, 40, 50)', root: 'dark', authority: 'undefined', ran: true });
+    assert.equal(await frame.executeJavaScript(`document.getElementById('outside-frame').contentDocument`), null);
     await until(() => contents.executeJavaScript(`window.messages.some(item => item.type === 'elevenex-artefact:selection' && item.part === 'part' && item.quote === 'Quarterly results')`));
     assert.equal(frame.url, url);
     await frame.executeJavaScript(`document.getElementById('details-page').click()`);
@@ -95,7 +113,7 @@ async function test() {
 }
 
 app.whenReady().then(test).then(async () => {
-  console.log('Verified native artefact bundle navigation, local CSS and images, isolation, theme, zoom and selection');
+  console.log('Verified native artefact scripts, modules, fetch, nested frames, shell isolation and display controls');
   await rm(profile, { recursive: true, force: true }).catch(() => undefined);
   app.exit(0);
 }, async error => {

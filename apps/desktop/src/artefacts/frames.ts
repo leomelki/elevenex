@@ -1,11 +1,11 @@
 import { randomBytes } from 'node:crypto';
-import type { OnBeforeRequestListenerDetails, WebContentsWillFrameNavigateEventParams } from 'electron';
+import type { OnBeforeRequestListenerDetails, WebContentsWillFrameNavigateEventParams, WebFrameMain } from 'electron';
 import { taskArtefactFileType, type TaskArtefactBundle } from '@elevenex/shared';
 import { isAppUrl } from '../security';
 import { artefactFrameDocument } from './frame-document';
 
 export function isArtefactFrameOrigin(url: URL): boolean {
-  return url.protocol === 'https:' && /^([a-f0-9]{32})\.artefact\.elevenex\.invalid$/.test(url.hostname) &&
+  return url.protocol === 'https:' && /^elevenex-artefact-[a-f0-9]{32}\.invalid$/.test(url.hostname) &&
     !url.port && !url.username && !url.password;
 }
 
@@ -36,7 +36,7 @@ export class ArtefactFrames {
       else assets.set(path, { type, bytes });
     }
     const entry = page ?? bundle?.entryPage ?? '';
-    const url = new URL(`https://${randomBytes(16).toString('hex')}.artefact.elevenex.invalid/${entry}`);
+    const url = new URL(`https://elevenex-artefact-${randomBytes(16).toString('hex')}.invalid/${entry}`);
     const frame = { windowId, url, pages, assets, shellOrigin, current };
     this.windows.set(windowId, frame);
     this.origins.set(url.origin, frame);
@@ -56,13 +56,13 @@ export class ArtefactFrames {
     const markup = frame.pages.get(url.pathname);
     if (markup !== undefined) {
       return artefactFrameDocument(markup, frame.shellOrigin, url.pathname === '/' ? undefined : {
-        url, entry: frame.url.pathname, pages: [...frame.pages.keys()],
+        url, entry: frame.url.pathname,
       });
     }
     const asset = frame.assets.get(url.pathname);
     return asset ? new Response(asset.bytes, { headers: {
       'Content-Type': asset.type, 'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'",
     } }) : new Response(null, { status: 403 });
   }
 
@@ -70,27 +70,51 @@ export class ArtefactFrames {
     const frame = this.frame(destination);
     if (!frame || frame.windowId !== details.webContentsId || details.method !== 'GET') return false;
     const source = details.initiatorOrigin ?? details.referrer;
-    const parent = details.frame?.parent;
-    const from = URL.parse(details.frame?.url ?? '');
-    const owned = from?.origin === destination.origin && frame.pages.has(from.pathname);
-    if (details.resourceType === 'subFrame') return frame.pages.has(destination.pathname) &&
-      (isAppUrl(source, devUrl) || owned ||
-        (!source && parent === details.webContents?.mainFrame && isAppUrl(parent?.url ?? '', devUrl)));
-    const asset = frame.assets.get(destination.pathname);
-    return !!owned && !!asset &&
-      (details.resourceType === 'stylesheet' && asset.type === 'text/css' ||
-        details.resourceType === 'image' && asset.type.startsWith('image/'));
+    const owned = source === destination.origin || this.owningFrame(details.frame ?? undefined) === frame;
+    if (details.resourceType === 'subFrame') {
+      const parent = details.frame?.parent;
+      return frame.pages.has(destination.pathname) &&
+        (owned || isAppUrl(source, devUrl) ||
+          (!source && parent === details.webContents?.mainFrame && isAppUrl(parent?.url ?? '', devUrl)));
+    }
+    return owned && (frame.assets.has(destination.pathname) || frame.pages.has(destination.pathname)) &&
+      details.resourceType !== 'mainFrame';
   }
 
   allowsNavigation(event: WebContentsWillFrameNavigateEventParams, destination: URL, windowId: number, devUrl?: string): boolean {
     const frame = this.frame(destination);
     const parent = event.frame?.parent;
-    return !!frame && frame.windowId === windowId && !event.isMainFrame &&
-      frame.pages.has(destination.pathname) && !!parent && !parent.parent && isAppUrl(parent.url, devUrl);
+    return !!frame && frame.windowId === windowId && !event.isMainFrame && frame.pages.has(destination.pathname) &&
+      !!parent && (!parent.parent && isAppUrl(parent.url, devUrl) || this.owningFrame(parent) === frame);
+  }
+
+  allowsEmbeddedFrame(event: WebContentsWillFrameNavigateEventParams, destination: URL, windowId: number): boolean {
+    const frame = this.owningFrame(event.frame?.parent ?? undefined);
+    if (!frame || frame.windowId !== windowId) return false;
+    return destination.href === 'about:srcdoc' || destination.href === 'about:blank' ||
+      destination.protocol === 'data:' || (destination.protocol === 'blob:' && destination.origin === frame.url.origin);
+  }
+
+  /** Browser-created srcdoc, data and blob frames can lack a useful initiator. */
+  containsFrame(frame: WebFrameMain | undefined): boolean {
+    return this.artefactAncestor(frame) !== undefined;
+  }
+
+  private owningFrame(frame: WebFrameMain | undefined): ArtefactFrame | undefined {
+    const ancestor = this.artefactAncestor(frame);
+    return ancestor ? this.frame(ancestor) : undefined;
+  }
+
+  private artefactAncestor(frame: WebFrameMain | undefined): URL | undefined {
+    for (let current = frame; current; current = current.parent ?? undefined) {
+      const url = URL.parse(current.url);
+      if (url && isArtefactFrameOrigin(url)) return url;
+    }
+    return undefined;
   }
 
   private frame(url: URL): ArtefactFrame | undefined {
     const frame = this.origins.get(url.origin);
-    return frame && !url.search && isArtefactFrameOrigin(url) && frame.current() ? frame : undefined;
+    return frame && isArtefactFrameOrigin(url) && frame.current() ? frame : undefined;
   }
 }

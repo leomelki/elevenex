@@ -1,44 +1,12 @@
-import { randomBytes } from 'node:crypto';
-
 interface BundleNavigation {
   readonly origin: string;
   readonly page: string;
   readonly entry: string;
-  readonly pages: readonly string[];
 }
 
-/** Runs in an opaque-origin frame. Only this runtime can execute there. */
+/** The page is untrusted. Its messages can update preview UI only. */
 function presentArtefact(shellOrigin: string, bundle?: BundleNavigation): void {
-  const nonce = (document.currentScript as HTMLScriptElement).nonce;
-  const source = document.getElementById('artefact-source')!;
-  const markup: string = JSON.parse(source.textContent ?? '""');
-  source.remove();
-  const parsed = new DOMParser().parseFromString(markup, 'text/html');
-  parsed.querySelectorAll('base, meta, script, iframe, frame, frameset, object, embed, portal, fencedframe').forEach(element => element.remove());
-  for (const link of parsed.querySelectorAll('link')) {
-    if (!bundle || link.getAttribute('rel')?.toLowerCase() !== 'stylesheet') link.remove();
-  }
-  parsed.querySelectorAll('[autofocus]').forEach(element => element.removeAttribute('autofocus'));
-  const styleProperties = Array.from(parsed.querySelectorAll<HTMLElement | SVGElement>('[style]'))
-    .map(element => [element, element.getAttribute('style') ?? ''] as const);
-  for (const [element] of styleProperties) element.removeAttribute('style');
-  for (const style of parsed.querySelectorAll('style')) style.setAttribute('nonce', nonce);
-  // Use the document scaffolding we own and preserve the entry's presentation attributes.
-  for (const [target, original] of [[document.documentElement, parsed.documentElement], [document.body, parsed.body]] as const) {
-    for (const name of ['id', 'class', 'lang', 'dir']) {
-      const value = original.getAttribute(name);
-      if (value !== null) target.setAttribute(name, value);
-    }
-    const inline = styleProperties.find(([element]) => element === original)?.[1];
-    if (inline) target.style.cssText = inline;
-  }
-  document.title = parsed.title;
-  for (const style of parsed.head.querySelectorAll('style, link')) document.head.append(style);
-  const body = document.createDocumentFragment();
-  while (parsed.body.firstChild) body.append(parsed.body.firstChild);
-  document.body.replaceChildren(body);
-  for (const [element, css] of styleProperties) if (element.isConnected && element.style) element.style.cssText = css;
-
+  if (parent !== top) return;
   function partId(value: unknown): value is string {
     return typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}$/.exec(value)?.[0] === value;
   }
@@ -71,20 +39,12 @@ function presentArtefact(shellOrigin: string, bundle?: BundleNavigation): void {
     }
   });
   document.addEventListener('click', event => {
-    const target = event.target instanceof Element ? event.target.closest('a, area') : null;
-    if (!target) return;
-    event.preventDefault();
-    const href = target.getAttribute('href');
-    if (href?.startsWith('#') && partId(href.slice(1))) { reveal(href.slice(1)); return; }
-    const url = bundle && href ? URL.parse(href, location.href) : null;
-    if (!url || url.origin !== bundle?.origin || url.username || url.password || url.search || !bundle.pages.includes(url.pathname)) return;
-    if (url.pathname === bundle.page) {
-      if (partId(url.hash.slice(1))) reveal(url.hash.slice(1));
-      else scrollTo(0, 0);
-      return;
-    }
-    location.assign(url.href);
-  }, { capture: true });
+    const link = event.target instanceof Element ? event.target.closest('a[href], area[href]') : null;
+    if (!link) return;
+    const url = URL.parse(link.getAttribute('href') ?? '', document.baseURI);
+    // Keep blocked external links from replacing the preview with a browser error page.
+    if (url && ['http:', 'https:'].includes(url.protocol) && url.origin !== location.origin) event.preventDefault();
+  });
   let selectionQueued = false;
   let previousQuote = '', previousPart: string | null = null;
   document.addEventListener('selectionchange', () => {
@@ -106,27 +66,28 @@ function presentArtefact(shellOrigin: string, bundle?: BundleNavigation): void {
       parent.postMessage({ type: 'elevenex-artefact:selection', part, quote, page: bundle?.page.slice(1) }, shellOrigin);
     });
   });
-  if (partId(location.hash.slice(1))) reveal(location.hash.slice(1));
-  parent.postMessage({ type: 'elevenex-artefact:ready', page: bundle?.page.slice(1) }, shellOrigin);
+  document.addEventListener('DOMContentLoaded', () => {
+    if (partId(location.hash.slice(1))) reveal(location.hash.slice(1));
+    parent.postMessage({ type: 'elevenex-artefact:ready', page: bundle?.page.slice(1) }, shellOrigin);
+  }, { once: true });
 }
 
 export function artefactFrameDocument(content: string, shellOrigin: string, bundle?: {
-  readonly url: URL; readonly entry: string; readonly pages: readonly string[];
+  readonly url: URL; readonly entry: string;
 }): Response {
-  const nonce = randomBytes(18).toString('base64');
-  // Encode as inert data. The input cannot close the data block or acquire the script nonce.
-  const data = JSON.stringify(content).replaceAll('<', '\\u003c');
-  const body = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style nonce="${nonce}">
-    :root { color-scheme: light dark; }
-    body { margin: 1rem; font: 100% system-ui, sans-serif; overflow-wrap: anywhere; }
-    img, video { max-width: 100%; }
-    pre { overflow: auto; }
-    </style></head><body><script type="application/json" id="artefact-source">${data}</script><script nonce="${nonce}">(${presentArtefact.toString()})(${JSON.stringify(shellOrigin)},${JSON.stringify(bundle && { origin: bundle.url.origin, page: bundle.url.pathname, entry: bundle.entry, pages: bundle.pages }) ?? 'undefined'});</script></body></html>`;
-  const assetOrigin = bundle ? ' ' + bundle.url.origin : '';
+  const bridge = `<script>(${presentArtefact.toString()})(${JSON.stringify(shellOrigin)},${JSON.stringify(bundle && { origin: bundle.url.origin, page: bundle.url.pathname, entry: bundle.entry }) ?? 'undefined'});</script>`;
+  // Keep the page's doctype and insert metadata before its author scripts.
+  const doctypeEnd = /^(?:\uFEFF)?\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(content)?.[0].length ??
+    (content.startsWith('\uFEFF') ? 1 : 0);
+  const body = content.slice(0, doctypeEnd) + bridge + content.slice(doctypeEnd);
+  // This policy is served only on the isolated, revocable artefact origin.
+  // The app shell has its own policy. The request router confines egress to saved files.
   const csp = [
-    "default-src 'none'", `script-src 'nonce-${nonce}'`, `style-src 'nonce-${nonce}'${assetOrigin}`,
-    `img-src data:${assetOrigin}`, 'media-src data:', 'font-src data:',
-    "base-uri 'none'", "form-action 'none'", `frame-ancestors ${shellOrigin}`, 'sandbox allow-scripts',
+    "default-src 'self' data: blob:", "script-src 'self' 'unsafe-inline' data: blob:",
+    "style-src 'self' 'unsafe-inline' data: blob:", "connect-src 'self'",
+    "frame-src 'self' about: data: blob:", "worker-src 'none'", "object-src 'none'",
+    "base-uri 'self'", "form-action 'none'", `frame-ancestors ${shellOrigin} ${bundle ? bundle.url.origin : "'self'"}`,
+    'sandbox allow-scripts allow-same-origin',
   ].join('; ');
   return new Response(body, { headers: {
     'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': csp,

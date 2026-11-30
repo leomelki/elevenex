@@ -54,17 +54,13 @@ these components only show supplied data and emit intent.
 
 ## Formats
 
-- **html**: `ArtefactFrame`, `sandbox="allow-scripts"` (opaque origin), only for
-  `https://<32 hex>.artefact.elevenex.invalid/`. The trusted script inside the
-  lease is the only correspondent: incoming messages must have
-  `source === iframe.contentWindow` and `origin === 'null'`; the frame sends
-  `{ type: 'elevenex-artefact:display', zoom, part, theme }` to its own window
-  (`*` is required for an opaque origin) after `elevenex-artefact:ready`, and
-  again when zoom, part or theme change. `elevenex-artefact:selection`
-  `{ part, quote }` updates the reference. Only `ready` reveals the page, since
-  `load` alone may be a Chromium error page: without `ready` within 2.5s of
-  `load` (or 15s overall) the view shows “… didn't open” with *Try again*
-  (`retry`). A late `ready` still recovers the page.
+- **html**: `ArtefactFrame` hosts a sandboxed browser document at a private,
+  unique HTTPS origin. Author scripts and bundled frames run at that origin.
+  The viewer accepts bounded preview messages only from this frame window
+  and its lease origin. It sends theme, zoom and part updates to that exact
+  origin. Without a `ready` message within 2.5s of `load` (or 15s overall),
+  the view shows “… didn't open” with *Try again*. A late `ready` still
+  recovers the page.
 - **markdown**: the shared `Markdown` renderer per section from
   `markdownArtefactSections`, so part ids match the backend. No resolver or link
   handlers are bound: file, web and media links stay inert. A revealed part

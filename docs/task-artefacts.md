@@ -68,6 +68,16 @@ Use `"bar"` for a comparison. Supply one value per label in each series, up to
   `format: "text"` for logs and plain text. Text entries are limited to 512 KiB
   and raster images to 2 MiB. Imports copy regular files from the current task.
 
+### HTML preview
+
+The desktop serves the HTML at a private HTTPS origin. Inline scripts,
+modules, styles, native controls and frames use the browser's normal HTML
+loading behavior. An iframe can embed `srcdoc` or another HTML page in
+the bundle. Use relative URLs for resources, including script imports and
+`fetch()` requests. The preview serves the saved bundle and blocks external
+network loads, workers, popups and native permissions. Agents can call
+`artefact_format_guide` for supported formats.
+
 ### Linked HTML pages
 
 Choose one entry page and list the other files the page needs. This publishes
@@ -88,7 +98,8 @@ Inside `index.html`, use `href="details/metrics.html"`,
 `href="shared/styles.css"` on a stylesheet and `src="images/chart.png"`
 on an image. Inside a nested page, use relative links such as
 `../index.html` to return to the entry. Each snapshot can hold up to 64
-HTML, CSS, PNG, JPEG, GIF, WebP or SVG files and 3 MiB total. Use URL-safe file
+files and 3 MiB total. Bundle types include HTML, CSS, JS, MJS, JSON, images,
+fonts, audio and video. Use URL-safe file
 names with forward slashes. References from a linked page preserve that page
 inside its saved version.
 
@@ -108,10 +119,10 @@ The engine advertises `taskArtefacts` and sends bounded task invalidations
 through the existing workspace revision wait. The catalogue pages metadata and
 loads content only for the selected document.
 
-HTML displays in a window-owned, opaque-origin sandbox under a private URL.
-Only the desktop's presentation script executes. Its fixed messages carry
-theme, zoom, part navigation and selected text. The frame uses a restrictive
-content policy and the desktop's scoped subframe request router. The router
-serves only the exact HTML, stylesheet and image paths saved in the lease.
+HTML runs in an isolated, window-owned sandbox on a fresh HTTPS origin
+for each preview lease. Page scripts and frames have access to their own
+bundle. The router checks the owning window and live lease for every
+request. The Electron shell keeps its separate CSP and preload boundary.
+The viewer accepts only bounded UI messages for readiness and selection.
 Markdown, text, raster images and charts render through their
 native desktop components.

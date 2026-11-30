@@ -24,10 +24,8 @@ export const ARTEFACT_FRAME_READY_GRACE_MS = 2500;
 export const ARTEFACT_FRAME_OPEN_TIMEOUT_MS = 15000;
 
 /**
- * Hosts one HTML artefact lease in an opaque-origin sandbox (scripts only, never
- * same-origin). The trusted shell script inside it is the only party it talks to:
- * messages must come from this frame's window with the opaque origin `null`, and
- * display updates go only to this frame (`*` is required for an opaque origin).
+ * Hosts one sandboxed HTML artefact on an isolated origin. Messages from the
+ * page are untrusted and can update only preview state.
  * Only that script's `ready` reveals the page: `load` alone may be a Chromium
  * error page, so a page that loads without answering is reported as failed.
  */
@@ -38,7 +36,7 @@ export const ARTEFACT_FRAME_OPEN_TIMEOUT_MS = 15000;
         #frame
         [src]="src"
         [title]="title()"
-        sandbox="allow-scripts"
+        sandbox="allow-scripts allow-same-origin"
         referrerpolicy="no-referrer"
         [class.ready]="status() === 'ready'"
         (load)="loaded()"
@@ -91,7 +89,8 @@ export class ArtefactFrameComponent {
   constructor() {
     const receive = (event: MessageEvent) => {
       const target = this.frame()?.nativeElement.contentWindow;
-      if (!target || event.source !== target || event.origin !== 'null') return;
+      const url = this.safeUrl();
+      if (!url || !target || event.source !== target || event.origin !== new URL(url).origin) return;
       const message = readArtefactFrameMessage(event.data);
       if (message?.type === 'ready') {
         // A slow script that answers after the grace period still recovers the page.
@@ -145,11 +144,13 @@ export class ArtefactFrameComponent {
     const part = this.part();
     const partChanged = initial || part !== this.lastPart;
     this.lastPart = part;
+    const url = this.safeUrl();
+    if (!url) return;
     this.frame()?.nativeElement.contentWindow?.postMessage({
       type: 'elevenex-artefact:display',
       zoom: this.zoom(),
       ...(partChanged ? { part } : {}),
       theme: this.theme(),
-    }, '*');
+    }, new URL(url).origin);
   }
 }
