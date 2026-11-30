@@ -276,8 +276,10 @@ Otherwise warnings/failures from the last 30 minutes flag “N issues” until t
 is opened; older history leaves a quiet clock button. The CDK dialog traps and
 restores focus, closes on Escape or
 outside click, and stays open with an empty state if the work finishes underneath it.
-Elapsed times tick locally (1s only while work runs); no extra reads are added:
-the data rides the selected chat feed.
+Elapsed times tick locally each second while work runs. An open history panel
+refreshes relative times every 30 seconds. Once closed, an idle panel wakes
+only when its next unseen issue expires. Activity data comes from the selected
+chat feed.
 
 The panel lists **Needs you** (work waiting on a decision), **Running** and
 **Recent**. Every row has the same shape so the list scans quickly: a status glyph,

@@ -78,6 +78,7 @@ const remoteArchives = new RemoteArchiveCache(runtimeRoot, remoteDevelopment?.ar
 const sshEnvironment = new SshEnvironment();
 const remote = new RemoteManager({
   root: runtimeRoot,
+  monitorNetwork: changed => monitorNetwork(() => net.isOnline(), changed),
   environment: signal => sshEnvironment.read(signal),
   prepareArchive: (release, signal, progress) => remoteArchives.prepare(release, signal, progress),
   settingsPath: join(userData, remoteDevelopment?.settingsFilename ?? 'remote-settings.json'),
@@ -288,10 +289,9 @@ void app.whenReady().then(async () => {
   const unsubscribeRemote = remote.subscribe((windowId, snapshot) => sendToWindow(windowId, 'environment:changed', snapshot));
   const resumed = () => remote.networkChanged();
   const stopRecoveryNotifications = notifyRecovery(remote);
-  const stopNetwork = monitorNetwork(() => net.isOnline(), resumed);
   powerMonitor.on('resume', resumed);
   powerMonitor.on('unlock-screen', resumed);
-  app.once('will-quit', () => { stopRecoveryNotifications(); stopNetwork(); unregisterRemote(); unsubscribeRemote(); sshEnvironment.dispose(); powerMonitor.removeListener('resume', resumed); powerMonitor.removeListener('unlock-screen', resumed); });
+  app.once('will-quit', () => { stopRecoveryNotifications(); unregisterRemote(); unsubscribeRemote(); sshEnvironment.dispose(); powerMonitor.removeListener('resume', resumed); powerMonitor.removeListener('unlock-screen', resumed); });
   handle('git:status', trusted, (path) => {
     if (typeof path !== 'string' || !path.trim() || path.length > 4096 || path.includes('\0')) {
       throw new Error('A nonempty workspace path is required');

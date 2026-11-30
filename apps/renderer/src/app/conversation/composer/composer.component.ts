@@ -46,7 +46,7 @@ import { PermissionPickerComponent } from "./permission-picker.component";
 import { AttachmentsComponent } from "../chat/attachments.component";
 import { ElementChipComponent } from "../element/element-chip.component";
 import { ElementEditorComponent } from "./element-editor.component";
-import type { EditorSelection } from "./element-editor-dom";
+import type { EditorPosition, EditorSelection } from "./element-editor-dom";
 import { elementPlace } from "../element/element-geometry";
 import { displayElementMentions, elementMentionNames } from "../element/element-mention-text";
 import { ToolsMenuComponent } from "./tools-menu.component";
@@ -185,8 +185,7 @@ export class ComposerComponent implements OnChanges {
   readonly displayDraft = computed(() => displayElementMentions(this.draft(), this.elementNames()));
   readonly richMode = signal(false);
   readonly elementEditor = viewChild(ElementEditorComponent);
-  initialEditorSelection: EditorSelection | undefined;
-  editorAutofocus = false;
+  protected initialEditorPosition?: EditorPosition;
   readonly unreferencedElements = computed(() => this.elementFiles().filter(file => !this.referencedMarkers().has(file.marker!)));
   focusEditor(): void {
     if (this.elementEditor()) this.elementEditor()!.focus();
@@ -321,8 +320,15 @@ export class ComposerComponent implements OnChanges {
   readonly mentions = viewChild(MentionMenuComponent);
   ngOnChanges(): void {
     if (this.elementFiles().length && !this.richMode()) {
-      this.initialEditorSelection = this.selection();
-      this.editorAutofocus = document.activeElement === this.textarea()?.nativeElement;
+      const textarea = this.textarea()?.nativeElement;
+      if (textarea) {
+        this.initialEditorPosition = {
+          start: textarea.selectionStart,
+          end: textarea.selectionEnd,
+          focused: textarea.ownerDocument.activeElement === textarea,
+          scrollTop: textarea.scrollTop,
+        };
+      }
       this.richMode.set(true);
     }
     if (this.disabled() || this.sending() || !this.mentionsEnabled()) this.mentionQuery.set(null);

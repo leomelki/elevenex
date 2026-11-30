@@ -38,6 +38,24 @@ interface ReadingAnchor {
  * The capsule's charge transition in CSS lasts exactly as long. */
 const PEEK_DELAY = 320;
 const historyMargin = (height: number) => Math.min(480, height * 0.75);
+
+/** Find the first ordered edge below a reading line. Most frames retain the
+ * same neighbors. Check their live bounds, then binary-search only on a jump. */
+function firstBelow(elements: ArrayLike<Element>, edge: 'top' | 'bottom', line: number, previous: number): number {
+  const below = (index: number) => elements[index]!.getBoundingClientRect()[edge] > line;
+  const hint = Math.min(previous, elements.length);
+  let low = 0, high = elements.length;
+  if (hint > 0 && below(hint - 1)) high = hint - 1;
+  else if (hint < high && !below(hint)) low = hint + 1;
+  else return hint;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (below(mid)) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
 @Component({
   selector: "ex-chat-scroll",
   imports: [ButtonComponent, IconComponent, TooltipDirective],
@@ -258,6 +276,8 @@ export class ChatScrollComponent {
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private messages: HTMLElement[] = [];
+  private nextPromptIndex = 0;
+  private firstVisibleAnchor = 0;
   private anchors?: NodeListOf<Element>;
   private readonly rows = new WeakMap<Element, NodeListOf<Element>>();
   private scrollbarWidth = -1;
@@ -284,19 +304,21 @@ export class ChatScrollComponent {
     afterEveryRender(() => {
       if (this.contentReady && this.paintedRevision !== this.historyRevision()) {
         const viewport = this.viewport().nativeElement;
-        const retained = this.findReadingAnchor();
         if (this.followingEnd && !this.historyAfter()) {
           // A short tail can prefetch older history while still pinned. Its
           // first partial turn may be replaced when its prompt arrives, so no
           // retained DOM anchor can keep the latest reply in place.
           this.historyScroll?.finish();
           viewport.scrollTop = viewport.scrollHeight;
-        } else if (retained && this.historyScroll) {
+        } else if (this.historyScroll) {
           // Account for native scroll anchoring instead of adding a height delta
           // twice. This also handles removing content at the opposite edge.
-          const top = this.historyScroll.top + retained.element.getBoundingClientRect().top - retained.top;
-          this.historyScroll.restore(this.paintedScroll, top);
-        } else this.historyScroll?.finish();
+          const retained = this.findReadingAnchor();
+          if (retained) {
+            const top = this.historyScroll.top + retained.element.getBoundingClientRect().top - retained.top;
+            this.historyScroll.restore(this.paintedScroll, top);
+          } else this.historyScroll.finish();
+        }
         this.paintedRevision = this.historyRevision();
         this.lastScrollHeight = this.historyScroll?.height ?? viewport.scrollHeight;
         this.updatePosition();
@@ -507,26 +529,20 @@ export class ChatScrollComponent {
     this.historyIntent = { direction: this.lastHistoryDirection, source: "reader" };
     this.requestHistory(this.historyIntent);
   }
-  private rememberReadingAnchor(): void {
+  private rememberReadingAnchor(view = this.viewport().nativeElement.getBoundingClientRect()): void {
     const viewport = this.viewport().nativeElement;
-    const view = viewport.getBoundingClientRect();
     if (view.height <= 0) return;
     this.paintedScroll = { top: viewport.scrollTop, height: viewport.scrollHeight };
     const { top, bottom } = view;
     const children = this.anchors ??= this.content().nativeElement.querySelectorAll("[data-chat-anchor]");
     // The DOM is bounded by the connected owner's transcript window. Keep the
     // first visible stable row, including a reply whose prompt is off screen.
-    let low = 0, high = children.length;
-    while (low < high) {
-      const middle = Math.floor((low + high) / 2);
-      if (children[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1;
-      else high = middle;
-    }
+    this.firstVisibleAnchor = firstBelow(children, 'bottom', top, this.firstVisibleAnchor);
     // A turn may grow above the answer as older work arrives. Anchor the actual
     // visible rows. A reset can fold or evict the first one while its neighbors
     // are still in view.
     const anchors: ReadingAnchor[] = [];
-    for (let index = low; index < children.length && anchors.length < 6; index++) {
+    for (let index = this.firstVisibleAnchor; index < children.length && anchors.length < 6; index++) {
       const turn = children[index]!;
       const bounds = turn.getBoundingClientRect();
       if (bounds.top >= bottom) break;
@@ -536,12 +552,7 @@ export class ChatScrollComponent {
         rows = turn.querySelectorAll('[data-chat-row]');
         this.rows.set(turn, rows);
       }
-      let first = 0, end = rows.length;
-      while (first < end) {
-        const mid = Math.floor((first + end) / 2);
-        if (rows[mid]!.getBoundingClientRect().bottom <= top) first = mid + 1;
-        else end = mid;
-      }
+      const first = firstBelow(rows, 'bottom', top, 0);
       for (let i = first; i < rows.length; i++) {
         const row = rows[i]!;
         const rect = row.getBoundingClientRect();
@@ -649,15 +660,9 @@ export class ChatScrollComponent {
       this.host.style.setProperty("--scrollbar-width", `${scrollbar}px`);
     }
     const bounds = viewport.getBoundingClientRect();
-    const candidate = this.promptAt(bounds.top + 16);
-    const id = candidate?.dataset["userMessage"] ?? "";
-    if (id !== this.lastActive) {
-      this.lastActive = id;
-      this.activeExchange.emit(id);
-    }
+    this.measurePrompts(bounds);
     this.rememberPosition();
-    this.rememberReadingAnchor();
-    this.measureReminder(bounds);
+    this.rememberReadingAnchor(bounds);
     if (!this.historyError() && !this.sendScroll && !revealing && this.historyBudget > 0 && viewport.clientHeight > 0) {
       // Prefetch before an edge is reached. One owner request remains in flight;
       // successful short pages can keep filling a tall viewport automatically.
@@ -689,37 +694,29 @@ export class ChatScrollComponent {
     else this.disclosure = undefined;
     return true;
   }
-  private measureReminder(viewport: DOMRect): void {
-    // Match the legacy chat's reading probe: keep the previous prompt's context
-    // until the next prompt reaches the upper reading area, not the bottom edge.
-    const probe = viewport.top + Math.min(160, Math.max(48, viewport.height * 0.28));
-    const candidate = this.promptAt(probe);
+  private measurePrompts(viewport: DOMRect): void {
+    this.nextPromptIndex = firstBelow(this.messages, 'top', viewport.top + 16, this.nextPromptIndex);
+    const candidate = this.messages[this.nextPromptIndex - 1];
     const id = candidate?.dataset["userMessage"] ?? "";
+    if (id !== this.lastActive) {
+      this.lastActive = id;
+      this.activeExchange.emit(id);
+    }
+    // Both probes use the same ordered prompts. If a later prompt starts
+    // inside the upper reading area, it is still visible and needs no reminder.
+    const probe = viewport.top + Math.min(160, Math.max(48, viewport.height * 0.28));
     const retained = this.pin()?.id === id;
     // A small buffer prevents a barely clipped prompt from immediately being
     // repeated. Relax it by 24px on return to avoid flickering at the boundary.
     const distance = Math.min(96, Math.max(48, viewport.height * 0.12));
-    const useful = this.reminder() && candidate &&
-      viewport.height >= 240 &&
+    const next = this.messages[this.nextPromptIndex];
+    const useful = this.reminder() && candidate && viewport.height >= 240 &&
+      (!next || next.getBoundingClientRect().top > probe) &&
       viewport.top - candidate.getBoundingClientRect().bottom >= distance - (retained ? 24 : 0);
     const text = useful
       ? (candidate.querySelector(".content")?.textContent ?? candidate.textContent)?.trim() ?? ""
       : "";
     this.setReminder(text ? { id, text } : null);
-  }
-  private promptAt(y: number): HTMLElement | undefined {
-    let low = 0, high = this.messages.length - 1;
-    let candidate: HTMLElement | undefined;
-    // Binary search the cached ordered prompts; scrolling stays O(log n).
-    while (low <= high) {
-      const middle = Math.floor((low + high) / 2);
-      const message = this.messages[middle];
-      if (message && message.getBoundingClientRect().top <= y) {
-        candidate = message;
-        low = middle + 1;
-      } else high = middle - 1;
-    }
-    return candidate;
   }
   private setReminder(reminder: Reminder | null): void {
     if (!reminder && this.reminderElement()?.nativeElement.contains(document.activeElement))

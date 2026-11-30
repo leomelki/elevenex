@@ -253,4 +253,41 @@ describe('settings surfaces', () => {
     scroll.scrollTop = 500; scroll.dispatchEvent(new Event('scroll')); fixture.detectChanges();
     expect(second.getAttribute('aria-current')).toBe('true');
   });
+
+  it('takes over a section jump once and preserves native wheel input for nested fields and zoom', async () => {
+    const fixture = TestBed.createComponent(SectionsHost);
+    fixture.detectChanges(); await fixture.whenStable();
+    const scroll = document.querySelector<HTMLElement>('.sheet .scroll')!;
+    const section = scroll.querySelector<HTMLElement>('[data-sheet-sec="two"]')!;
+    const second = document.querySelectorAll<HTMLButtonElement>('.nav-item')[1]!;
+    const field = section.appendChild(document.createElement('textarea'));
+    const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+    vi.stubGlobal('matchMedia', () => ({ ...motionPreference, matches: false }));
+    Object.defineProperty(section, 'offsetTop', { value: 400 });
+    Object.defineProperties(scroll, {
+      clientHeight: { value: 200 }, scrollHeight: { value: 700 },
+      scrollTo: { value: (options: ScrollToOptions) => {
+        if (options.behavior === 'instant') scroll.scrollTop = options.top!;
+      } },
+    });
+    const jump = async () => {
+      scroll.scrollTop = 150;
+      second.click(); fixture.detectChanges(); await fixture.whenStable();
+    };
+    const wheel = (target: HTMLElement, options: WheelEventInit = {}) => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -2, deltaMode: WheelEvent.DOM_DELTA_LINE, ...options });
+      target.dispatchEvent(event);
+      return event;
+    };
+    await jump();
+    expect(wheel(scroll).defaultPrevented).toBe(true);
+    expect(scroll.scrollTop).toBe(118);
+    expect(wheel(scroll).defaultPrevented).toBe(false);
+    await jump();
+    expect(wheel(field).defaultPrevented).toBe(false);
+    expect(scroll.scrollTop).toBe(150);
+    await jump();
+    expect(wheel(scroll, { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(scroll.scrollTop).toBe(150);
+  });
 });

@@ -1,8 +1,26 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, contentChildren, inject, input, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, contentChildren, inject, input, output, signal, viewChild, viewChildren } from '@angular/core';
 import { IconComponent } from '../icon/icon.component';
 import { ModalLayerComponent } from './modal-layer.component';
 import { SheetSectionDirective, type SheetSection } from './sheet-section.directive';
+
+/** Chromium can discard the wheel delta that interrupts a CSSOM smooth scroll.
+ * Take over just that vertical step when the sheet itself would scroll. */
+function interruptedWheelTop(scroll: HTMLElement, event: WheelEvent): number | undefined {
+  if (!event.cancelable || event.defaultPrevented || event.deltaX || !event.deltaY) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  for (const node of event.composedPath()) {
+    if (node === scroll) break;
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.isContentEditable || node.matches('input, textarea, select')) return;
+    if (node.scrollHeight > node.clientHeight && ['auto', 'scroll'].includes(getComputedStyle(node).overflowY)) return;
+  }
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? scroll.clientHeight
+    : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+  const current = scroll.scrollTop;
+  const top = Math.max(0, Math.min(scroll.scrollHeight - scroll.clientHeight, current + event.deltaY * unit));
+  return top === current ? undefined : top;
+}
 
 @Component({
   selector: 'ex-sheet',
@@ -28,22 +46,48 @@ export class SheetComponent {
   protected readonly listThumb = signal<{ top: number; width: number; height: number } | undefined>(undefined);
   protected readonly tabThumb = signal<{ left: number; width: number } | undefined>(undefined);
   private readonly scroll = viewChild<ElementRef<HTMLElement>>('scroll');
+  private readonly sectionPanels = viewChildren<ElementRef<HTMLElement>>('sectionPanel');
   private readonly tabs = viewChild<ElementRef<HTMLElement>>('tabs');
   private readonly list = viewChild<ElementRef<HTMLElement>>('list');
   private observer?: ResizeObserver;
   private observedScroll?: HTMLElement;
   private pageAnimation?: Animation;
   private locked = false;
+  private readonly scrollingToSection = signal(false);
   private initialKey = '';
   private resizeFrame?: number;
   private lastPage?: string;
 
   constructor() {
+    afterRenderEffect(onCleanup => {
+      const scroll = this.scroll()?.nativeElement;
+      if (!scroll || !this.open() || !this.items().length) return;
+      const listeners = new AbortController();
+      const options = { passive: true, signal: listeners.signal };
+      const navigating = this.scrollingToSection();
+      const unlock = (event: Event) => {
+        this.locked = false;
+        if (this.scrollingToSection()) {
+          this.scrollingToSection.set(false);
+          const top = navigating && event instanceof WheelEvent ? interruptedWheelTop(scroll, event) : undefined;
+          if (top !== undefined) event.preventDefault();
+          scroll.scrollTo({ top: top ?? scroll.scrollTop, behavior: 'instant' });
+          this.trackSection(scroll);
+        }
+      };
+      // Ordinary wheel and touch input stay on the browser's native scrolling path.
+      scroll.addEventListener('wheel', unlock, { ...options, passive: !navigating });
+      for (const event of ['touchstart', 'mousedown', 'keydown']) scroll.addEventListener(event, unlock, options);
+      scroll.addEventListener('scroll', () => this.trackSection(scroll), options);
+      scroll.addEventListener('scrollend', () => this.scrollingToSection.set(false), options);
+      onCleanup(() => listeners.abort());
+    });
     afterRenderEffect(() => {
       const scroll = this.scroll()?.nativeElement;
       const sections = this.items();
       if (!this.open() || !scroll) {
         this.initialKey = '';
+        this.scrollingToSection.set(false);
         this.observer?.disconnect();
         this.observedScroll = undefined;
         this.pageAnimation?.cancel();
@@ -92,29 +136,34 @@ export class SheetComponent {
 
   protected go(id: string, instant = false): void {
     const scroll = this.scroll()?.nativeElement;
-    const element = this.sectionElement(id);
+    const element = this.sectionPanels().find(panel => panel.nativeElement.dataset['sheetSec'] === id)?.nativeElement;
     if (!scroll || !element) return;
     this.active.set(id);
     this.sectionChanged.emit(id);
     this.locked = true;
-    const top = Math.max(0, element.offsetTop - this.tabsHeight() - 8);
-    if (instant || this.reduced() || typeof scroll.scrollTo !== 'function') scroll.scrollTop = top;
-    else scroll.scrollTo({ top, behavior: 'smooth' });
+    const top = Math.max(0, Math.min(element.offsetTop - this.tabsHeight() - 8, scroll.scrollHeight - scroll.clientHeight));
+    const smooth = !instant && !this.reduced() && typeof scroll.scrollTo === 'function' && Math.abs(scroll.scrollTop - top) > 1;
+    this.scrollingToSection.set(smooth);
+    if (smooth) scroll.scrollTo({ top, behavior: 'smooth' });
+    else scroll.scrollTop = top;
   }
 
-  protected unlock(): void { this.locked = false; }
-
-  protected spy(): void {
-    const scroll = this.scroll()?.nativeElement;
-    const items = this.items();
-    if (!scroll || this.locked || !items.length) return;
-    let active = items[0]!.id;
-    for (const item of items) {
-      const element = this.sectionElement(item.id);
-      if (element && element.offsetTop - this.tabsHeight() - 40 <= scroll.scrollTop) active = item.id;
+  private trackSection(scroll: HTMLElement): void {
+    const panels = this.sectionPanels();
+    if (this.locked || !panels.length) return;
+    const top = scroll.scrollTop;
+    let panel = panels[0]!;
+    if (top > 0 && top + scroll.clientHeight >= scroll.scrollHeight - 4) {
+      panel = panels[panels.length - 1]!;
+    } else {
+      const readingTop = top + this.tabsHeight() + 40;
+      for (const next of panels) {
+        if (next.nativeElement.offsetTop > readingTop) break;
+        panel = next;
+      }
     }
-    if (scroll.scrollTop > 0 && scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 4) active = items.at(-1)!.id;
-    if (active !== this.active()) {
+    const active = panel.nativeElement.dataset['sheetSec'];
+    if (active !== undefined && active !== this.active()) {
       this.active.set(active);
       this.sectionChanged.emit(active);
     }
@@ -133,9 +182,6 @@ export class SheetComponent {
     this.tabs()?.nativeElement.querySelectorAll<HTMLButtonElement>('button')[next]?.focus();
   }
 
-  private sectionElement(id: string): HTMLElement | undefined {
-    return Array.from(this.scroll()?.nativeElement.querySelectorAll<HTMLElement>('[data-sheet-sec]') ?? []).find(element => element.dataset['sheetSec'] === id);
-  }
   private tabsHeight(): number { return this.tabs()?.nativeElement.offsetHeight ?? 0; }
   private reduced(): boolean { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; }
   private measure(): void {

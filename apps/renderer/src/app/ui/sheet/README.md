@@ -75,6 +75,8 @@ Alternatively project `ng-template[exSheetSection]` blocks:
 
 All section contents share one scroll. Opening on a section is immediate;
 navigation scrolls smoothly and stays selected until manual scrolling resumes.
+The first vertical wheel step over the sheet interrupts a section jump. Nested
+editors keep their native scrolling.
 Scroll tracking selects the final section at the bottom, including a short final
 section. Below 680px of panel width, sticky horizontal section buttons replace
 the sidebar; arrows/Home/End move focus and navigate. Resizing fits the thumb

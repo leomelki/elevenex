@@ -30,6 +30,21 @@ describe('Connected workspace composition', () => {
   });
   afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+  it('mounts Terminal on first opening and retains its owner across panel switches', async () => {
+    const { fixture, component, root } = setup();
+    await settle(fixture);
+    const terminal = () => root.querySelector('#workspace-panel-terminal ex-task-terminal');
+    expect(terminal()).toBeNull();
+    component.store.selectPanel('terminal'); component.panelOpen.set(true);
+    await settle(fixture);
+    const mounted = terminal();
+    expect(mounted).not.toBeNull();
+    component.store.selectPanel('changes');
+    await settle(fixture);
+    expect(terminal()).toBe(mounted);
+    expect(mounted?.closest('[role="tabpanel"]')?.hasAttribute('inert')).toBe(true);
+  });
+
   it('retains the selected Changes review through an inert closing slide, then disposes it', async () => {
     const {fixture,component,root}=setup(); await settle(fixture);
     component.store.selectSession({taskId:'11',sessionId:'101'}); await settle(fixture);

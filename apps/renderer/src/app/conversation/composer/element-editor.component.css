@@ -5,6 +5,7 @@
   overflow-y: auto;
   padding: var(--space-1);
   outline: 0;
+  background: var(--surface-raised);
   color: var(--ink);
   font: var(--text-body-size)/var(--text-body-line) var(--font-sans);
   white-space: pre-wrap;

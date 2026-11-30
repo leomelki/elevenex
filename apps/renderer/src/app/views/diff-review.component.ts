@@ -59,7 +59,6 @@ export class DiffReviewComponent {
   protected readonly fileElements = viewChildren<ElementRef<HTMLElement>>('fileCard');
   private readonly requested = new Map<string, string>();
   private observer?: IntersectionObserver;
-  private layoutObserver?: ResizeObserver;
   private observed: readonly HTMLElement[] = [];
   private targetId?: string;
   private scrollFrame?: number;
@@ -70,7 +69,23 @@ export class DiffReviewComponent {
   private previousWrap?: boolean;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => { this.observer?.disconnect(); this.layoutObserver?.disconnect(); if (this.scrollFrame !== undefined) cancelAnimationFrame(this.scrollFrame); });
+    inject(DestroyRef).onDestroy(() => this.observer?.disconnect());
+    afterRenderEffect(onCleanup => {
+      const root = this.scroller()?.nativeElement;
+      if (!root) return;
+      const schedule = () => this.scrolled();
+      root.addEventListener('scroll', schedule, { passive: true });
+      const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(schedule);
+      observer?.observe(root);
+      const stream = root.querySelector('.stream');
+      if (stream) observer?.observe(stream);
+      onCleanup(() => {
+        root.removeEventListener('scroll', schedule);
+        observer?.disconnect();
+        if (this.scrollFrame !== undefined) cancelAnimationFrame(this.scrollFrame);
+        this.scrollFrame = undefined;
+      });
+    });
     afterRenderEffect(() => {
       const root = this.scroller()?.nativeElement;
       const elements = this.fileElements().map(reference => reference.nativeElement);
@@ -81,12 +96,6 @@ export class DiffReviewComponent {
       const ids = new Set(this.files().map(file => file.id));
       for (const id of this.requested.keys()) if (!ids.has(id)) this.requested.delete(id);
       if (!root) return;
-      if (!this.layoutObserver && typeof ResizeObserver !== 'undefined') {
-        this.layoutObserver = new ResizeObserver(() => this.scrolled());
-        this.layoutObserver.observe(root);
-        const stream = root.querySelector('.stream');
-        if (stream) this.layoutObserver.observe(stream);
-      }
       if (elements.length !== this.observed.length || elements.some((element, index) => element !== this.observed[index])) {
         this.observer?.disconnect();
         this.observed = elements;
@@ -101,9 +110,9 @@ export class DiffReviewComponent {
         elements.forEach(element => this.observer?.observe(element));
       }
       // Refresh visible requests on a revision or mode change without recreating the observer.
+      const bounds = root.getBoundingClientRect();
       for (const element of elements) {
         const rectangle = element.getBoundingClientRect();
-        const bounds = root.getBoundingClientRect();
         if (rectangle.top < bounds.bottom + bounds.height && rectangle.bottom > bounds.top - bounds.height) {
           const file = visible.find(item => item.id === element.dataset['fileId']);
           if (file) this.requestVisible(file, mode);
@@ -170,16 +179,26 @@ export class DiffReviewComponent {
       this.alignedScrollTop = options.preserveSelection ? root.scrollTop : undefined;
     }
   }
-  private captureAnchor(): void {
+  private captureAnchor(): string | undefined {
     const root = this.scroller()?.nativeElement;
     if (!root) return;
     const top = root.getBoundingClientRect().top;
-    const readingTop = this.readingTop(root);
+    const readingTop = this.readingTop(top);
     const file = this.fileElements().find(reference => reference.nativeElement.getBoundingClientRect().bottom > readingTop)?.nativeElement;
     const fileId = file?.dataset['fileId'];
     if (!file || !fileId) return;
-    const line = Array.from(file.querySelectorAll<HTMLElement>('[data-line-id]')).find(element => element.getBoundingClientRect().bottom > readingTop);
-    this.anchor = { fileId, lineId: line?.dataset['lineId'], offset: (line ?? file).getBoundingClientRect().top - top };
+    // Rows stay in document order even with wrapping and inline comments. The
+    // live collection includes newly paged rows without rebuilding a snapshot.
+    const lines = file.getElementsByClassName('line');
+    let low = 0, high = lines.length;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (lines[mid]!.getBoundingClientRect().bottom <= readingTop) low = mid + 1;
+      else high = mid;
+    }
+    const line = lines.item(low);
+    this.anchor = { fileId, lineId: line?.getAttribute('data-line-id') ?? undefined, offset: (line ?? file).getBoundingClientRect().top - top };
+    return fileId;
   }
   private restoreAnchor(): void {
     const anchor = this.anchor;
@@ -187,43 +206,38 @@ export class DiffReviewComponent {
     if (!root || !anchor) return;
     const file = this.fileElements().find(reference => reference.nativeElement.dataset['fileId'] === anchor.fileId)?.nativeElement;
     if (!file) return;
-    const line = anchor.lineId ? Array.from(file.querySelectorAll<HTMLElement>('[data-line-id]')).find(element => element.dataset['lineId'] === anchor.lineId) : undefined;
+    const line = anchor.lineId ? file.querySelector<HTMLElement>(`[data-line-id="${CSS.escape(anchor.lineId)}"]`) : undefined;
     if (anchor.lineId && !line) return;
     const element = line ?? file;
     root.scrollTop += element.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.offset;
     if (this.alignedScrollTop !== undefined) this.alignedScrollTop = root.scrollTop;
   }
-  protected scrolled(): void {
+  private scrolled(): void {
     if (this.scrollFrame !== undefined) return;
     this.scrollFrame = requestAnimationFrame(() => {
       this.scrollFrame = undefined;
       const root = this.scroller()?.nativeElement;
       if (!root) return;
       this.updateStickyHeader(root);
-      if (this.alignedScrollTop !== undefined && Math.abs(root.scrollTop - this.alignedScrollTop) < 1) {
-        this.captureAnchor();
-        return;
-      }
+      const id = this.captureAnchor();
+      if (this.alignedScrollTop !== undefined && Math.abs(root.scrollTop - this.alignedScrollTop) < 1) return;
       this.alignedScrollTop = undefined;
-      const top = this.readingTop(root);
-      const element = this.fileElements().find(reference => reference.nativeElement.getBoundingClientRect().bottom > top)?.nativeElement;
-      const id = element?.dataset['fileId'];
       if (id && id !== this.current()?.id) { this.localSelected.set(id); this.fileSelected.emit(id); }
-      this.captureAnchor();
     });
   }
   private nextChange(backwards: boolean): void {
     const root = this.scroller()?.nativeElement;
     if (!root) return;
-    const top = this.readingTop(root);
+    const viewportTop = root.getBoundingClientRect().top;
+    const top = this.readingTop(viewportTop);
     const lines = Array.from(root.querySelectorAll<HTMLElement>('[data-kind="add"], [data-kind="del"]'));
     const line = backwards ? lines.reverse().find(element => element.getBoundingClientRect().top < top - 2) : lines.find(element => element.getBoundingClientRect().top > top + 2);
-    if (line) this.align(line, { inset: top - root.getBoundingClientRect().top });
+    if (line) this.align(line, { inset: top - viewportTop });
   }
 
-  private readingTop(root: HTMLElement): number {
+  private readingTop(viewportTop: number): number {
     const header = this.fileElements()[0]?.nativeElement.querySelector('header');
-    return root.getBoundingClientRect().top + (header?.getBoundingClientRect().height ?? 0);
+    return viewportTop + (header?.getBoundingClientRect().height ?? 0);
   }
 
   private updateStickyHeader(root: HTMLElement): void {

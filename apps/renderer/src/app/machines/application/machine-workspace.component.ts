@@ -64,6 +64,7 @@ export class MachineWorkspaceComponent {
   });
   readonly panelOpen = this.store.panelOpen;
   readonly panel = this.store.panel;
+  protected readonly terminalVisible = computed(() => this.active() && this.panelOpen() && this.panel() === 'terminal');
   readonly wideReview = this.store.wideReview;
   protected readonly taskApps = viewChild(TaskAppsComponent);
   protected onAppsIdle(): void {

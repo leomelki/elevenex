@@ -17,7 +17,7 @@
     </nav>
     <div class="body">
       <div class="top"><span class="grow"></span><button type="button" class="close" aria-label="Close (Esc)" (click)="closeRequested.emit()"><ex-icon name="x" [size]="16" /></button></div>
-      <div #scroll class="scroll" tabindex="-1" (scroll)="spy()" (wheel)="unlock()" (touchstart)="unlock()" (mousedown)="unlock()" (keydown)="unlock()">
+      <div #scroll class="scroll" tabindex="-1">
         <ng-content select="[sheetHero]" />
         @if (items().length) {
           <nav #tabs class="tabs" aria-label="Sections">
@@ -27,7 +27,7 @@
             }
           </nav>
           @for (item of items(); track item.id) {
-            <section class="section" [attr.data-sheet-sec]="item.id" [attr.aria-label]="item.label">
+            <section #sectionPanel class="section" [attr.data-sheet-sec]="item.id" [attr.aria-label]="item.label">
               <h2>{{ item.label }}</h2><ng-container [ngTemplateOutlet]="item.content" />
             </section>
           }

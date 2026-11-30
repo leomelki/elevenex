@@ -175,7 +175,7 @@ export class TaskTerminalComponent {
           this.tabTask = key;
           this.animateTabs.set(false);
         }
-        this.store.select(selected);
+        this.store.select(selected, this.visible());
       }
     });
     afterRenderEffect((onCleanup) => {
@@ -580,7 +580,7 @@ export class TaskTerminalComponent {
     requestAnimationFrame(() => this.attached?.surface.focus());
   }
   private async open(signal: AbortSignal): Promise<void> {
-    const refreshed = await this.store.refresh();
+    const refreshed = await this.store.readForOpening();
     if (
       signal.aborted || !refreshed || this.store.busy() || this.store.error() ||
       this.store.snapshot()?.terminals.length !== 0

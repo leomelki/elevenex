@@ -12,6 +12,8 @@ import { RemoteSettingsStore, emptyContext, emptyWindow, environmentKey, type Re
 import type { RemoteTransport } from './bootstrap';
 import * as validate from './validation';
 
+const localConfigurationIdentity = createHash('sha256').update(JSON.stringify(['local'])).digest('hex');
+
 interface WindowForward {
   status: RemoteForward;
   generation: number;
@@ -28,7 +30,10 @@ interface WindowState {
   /** Exact targets for app-owned task processes; generic saved definitions stay compatible. */
   readonly forwardTargets: Map<string, string>;
 }
-export interface RemoteManagerOptions extends Omit<ConnectionOptions, 'host' | 'changed'> { readonly settingsPath: string }
+export interface RemoteManagerOptions extends Omit<ConnectionOptions, 'host' | 'changed'> {
+  readonly settingsPath: string;
+  readonly monitorNetwork?: (changed: () => void) => () => void;
+}
 
 /** Application-scoped registry; connection and forwarding leases belong to windows. */
 export class RemoteManager {
@@ -48,6 +53,7 @@ export class RemoteManager {
   private error: Error | undefined;
   private disposed = false;
   private shutdown: Promise<void> | undefined;
+  private stopNetworkMonitor?: () => void;
   private readonly changingMachines = new Set<string>();
   constructor(private readonly options: RemoteManagerOptions) {
     this.store = new RemoteSettingsStore(options.settingsPath);
@@ -59,7 +65,7 @@ export class RemoteManager {
 
   async load(): Promise<void> {
     try {
-      const [settings] = await Promise.all([this.store.load(), this.chatDrafts.load(), this.remoteShells.load()]);
+      const [settings] = await Promise.all([this.store.load(), this.remoteShells.load()]);
       await this.terminalForwards.load(settings.hosts.map(host => host.id), settings.windows.flatMap(window =>
         Object.entries(window.forwards).flatMap(([hostId, forwards]) => forwards.filter(forward => forward.localPort === 0)
           .map(forward => ({ id: forward.id, hostId, remotePort: forward.remotePort })))));
@@ -139,13 +145,13 @@ export class RemoteManager {
     return { phase: 'failed', version: this.remoteVersion ?? null, message: status?.failure?.message ?? 'Remote environment is not ready. Connect or retry before using its backend.' };
   }
   private remoteVersion: string | undefined;
+  backendSelection(windowId: number): EnvironmentSelection { return { ...this.window(windowId).saved.selection }; }
   /** Main-process domain adapters only; this capability is never registered as IPC. */
-  backendAccess(windowId: number): { readonly url: string; readonly headers: Readonly<Record<string, string>> } | null {
+  backendAccess(windowId: number) {
     const window = this.window(windowId);
-    if (window.intent !== 'connected' || window.saved.selection.kind !== 'remote') return null;
-    const connection = this.connections.get(window.saved.selection.hostId);
-    const url = connection?.backendUrl();
-    return url && connection ? { url, headers: connection.backendHeaders() } : null;
+    if (window.intent !== 'connected' || window.saved.selection.kind !== 'remote' || !this.remoteVersion) return null;
+    const access = this.connections.get(window.saved.selection.hostId)?.backendAccess();
+    return access ? { ...access, version: this.remoteVersion } : null;
   }
 
   async saveHost(input: RemoteHostInput, hostId: string | null): Promise<RemoteHost> {
@@ -309,13 +315,13 @@ export class RemoteManager {
   backendCacheIdentity(windowId: number): string {
     const selection = this.window(windowId).saved.selection;
     const host = selection.kind === 'remote' ? this.settings.hosts.find(host => host.id === selection.hostId) : null;
-    return createHash('sha256').update(JSON.stringify(host ? [host.id, host.host, host.user, host.port, host.configFile] : ['local'])).digest('hex');
+    return host ? createHash('sha256').update(JSON.stringify([host.id, host.host, host.user, host.port, host.configFile])).digest('hex') : localConfigurationIdentity;
   }
   /** Stable destination identity excludes machine presentation for durable scoped state. */
   configurationIdentity(selection: EnvironmentSelection): string {
     const host = selection.kind === 'remote' ? this.settings.hosts.find(host => host.id === selection.hostId) : null;
     if (selection.kind === 'remote' && !host) throw new Error('Unknown machine');
-    return createHash('sha256').update(JSON.stringify(host ? [host.id, host.host, host.user, host.port, host.identityFile, host.configFile] : ['local'])).digest('hex');
+    return host ? createHash('sha256').update(JSON.stringify([host.id, host.host, host.user, host.port, host.identityFile, host.configFile])).digest('hex') : localConfigurationIdentity;
   }
   waitingRead(windowId: number, expected: EnvironmentSelection): WaitingWritingSnapshot {
     this.assertWritable(); if (this.waitingError) throw new Error('Waiting writing needs repair.'); const window = this.window(windowId), selection = validate.selection(expected);
@@ -340,9 +346,12 @@ export class RemoteManager {
     catch { if (window.saved.waiting[key] === saved) { if (previous) window.saved.waiting[key] = previous; else delete window.saved.waiting[key]; } throw new Error('Waiting writing could not be saved.'); }
     if (this.windows.get(windowId) !== window || key !== environmentKey(window.saved.selection) || identity !== this.configurationIdentity(selection)) throw new Error('The selected machine changed.');
   }
-  chatDraftRead(windowId: number, expected: EnvironmentSelection, target: unknown): SessionChatDraftSnapshot {
+  async chatDraftRead(windowId: number, expected: EnvironmentSelection, target: unknown): Promise<SessionChatDraftSnapshot> {
     const scope = this.chatDraftScope(windowId, expected);
-    return { identity: scope.identity, draft: this.chatDrafts.read(scope, draftTarget(target)) };
+    const draft = await this.chatDrafts.read(scope, draftTarget(target));
+    const current = this.chatDraftScope(windowId, expected);
+    if (current.slot !== scope.slot || current.identity !== scope.identity) throw new Error('The selected machine changed.');
+    return { identity: scope.identity, draft };
   }
   async chatDraftSave(windowId: number, expected: EnvironmentSelection, identity: string, edit: unknown): Promise<void> {
     const scope = this.chatDraftScope(windowId, expected);
@@ -520,6 +529,8 @@ export class RemoteManager {
   dispose(): Promise<void> {
     this.shutdown ??= (async () => {
       this.disposed = true;
+      this.stopNetworkMonitor?.();
+      this.stopNetworkMonitor = undefined;
       await Promise.all([
         ...[...this.connections.values()].map(connection => connection.dispose()),
         ...this.retiringConnections,
@@ -572,6 +583,7 @@ export class RemoteManager {
   }
   private changed(scope?: { readonly hostId: string } | { readonly windowId: number }): void {
     if (this.disposed) return;
+    this.updateNetworkMonitor();
     for (const listener of this.directoryListeners) { try { listener(); } catch { /* A closing directory cannot affect connection owners. */ } }
     for (const [id, window] of this.windows) {
       if (scope && ('windowId' in scope ? id !== scope.windowId
@@ -580,6 +592,17 @@ export class RemoteManager {
       const snapshot = this.snapshot(id);
       for (const listener of this.listeners) { try { listener(id, snapshot); } catch { /* A closing window must not affect other owners. */ } }
     }
+  }
+  private updateNetworkMonitor(): void {
+    if (!this.options.monitorNetwork) return;
+    for (const connection of this.connections.values()) {
+      if (connection.active) {
+        this.stopNetworkMonitor ??= this.options.monitorNetwork(() => this.networkChanged());
+        return;
+      }
+    }
+    this.stopNetworkMonitor?.();
+    this.stopNetworkMonitor = undefined;
   }
   private reconcileForwards(windowId: number, window: WindowState): void {
     if (window.saved.selection.kind !== 'remote' || window.intent !== 'connected') return;

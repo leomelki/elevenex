@@ -69,7 +69,7 @@ import { SessionActivityComponent } from "./session-activity.component";
 import { SessionChatPresets } from "./session-chat-presets";
 import { SessionPresetChangesComponent } from "./session-preset-changes.component";
 import { SessionChatClient } from "../backend/session-chat-client.service";
-import { sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
+import { nextUsageChange, sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
 import { presentSessionTool } from './session-chat-tools';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionAgentTurnProjection } from './session-agent-turns';
@@ -280,6 +280,9 @@ export class SessionChatComponent {
   );
   private copyTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly usageTime = signal(Date.now());
+  private readonly planUsage = computed(() => this.store.state()?.planUsage, { equal: equalViewData });
+  private readonly modelQuota = computed(() => this.store.state()?.modelQuota, { equal: equalViewData });
+  private readonly plan = computed(() => sessionPlanUsage(this.planUsage(), this.usageTime()));
   readonly blocked = computed(
     () =>
       (this.store.offline() && !this.store.outbox) ||
@@ -295,7 +298,7 @@ export class SessionChatComponent {
     : this.store.uncertain() ? 'Check the previous action’s outcome before another action.'
     : this.store.busy() || this.store.sending() ? 'An action is in progress.' : '');
   private readonly modelLimits = computed(
-    () => sessionModelLimits(this.store.state()?.modelQuota, this.usageTime()),
+    () => sessionModelLimits(this.modelQuota(), this.usageTime()),
     { equal: equalViewData },
   );
   readonly models = computed<readonly AgentModel[]>(() => {
@@ -415,7 +418,7 @@ export class SessionChatComponent {
         ? `${this.tokenNumber.format(state.context.tokens).toLowerCase()} of ${this.tokenNumber.format(state.context.limit).toLowerCase()}`
         : undefined,
       plan:
-        sessionPlanUsage(state.planUsage, this.usageTime()) ??
+        this.plan() ??
         sessionModelPlan(state.modelQuota, this.modelLimits().find((limit) => limit.id === model), this.providerLabel()),
     };
   }, { equal: equalViewData });
@@ -693,11 +696,18 @@ export class SessionChatComponent {
         untracked(() => { void this.store.markSeen(); });
     });
     effect((cleanup) => {
-      const state = this.store.state();
-      if (!state?.planUsage && !state?.modelQuota?.models.length) return;
-      this.usageTime.set(Date.now());
-      const timer = setInterval(() => this.usageTime.set(Date.now()), 30_000);
-      cleanup(() => clearInterval(timer));
+      const usage = this.planUsage(), quota = this.modelQuota();
+      if (!usage && !quota) return;
+      this.foreground(); // Recheck local dates when the machine wakes or the window regains focus.
+      let timer: ReturnType<typeof setTimeout>;
+      const update = () => {
+        const now = Date.now();
+        this.usageTime.set(now);
+        const next = nextUsageChange(usage, quota, now);
+        if (next !== undefined) timer = setTimeout(update, Math.min(next - now, 2_147_483_647));
+      };
+      update();
+      cleanup(() => clearTimeout(timer));
     });
     inject(DestroyRef).onDestroy(() => {
       this.copyRevision++;

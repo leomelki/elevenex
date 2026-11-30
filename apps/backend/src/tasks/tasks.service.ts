@@ -42,6 +42,10 @@ import type { TaskAppRun } from '@elevenex/shared';
 import { TaskAppHost, type AppLaunch, type AppRunObserver } from '../task-apps/task-app-host.js';
 import { AppSetupError } from '../task-apps/app-setup-error.js';
 import { TaskSetup } from './task.types.js';
+import {
+  prepareTaskMissingConversation,
+  taskRecoveryCandidates,
+} from './task-recovery.js';
 import { WorktreeContextService } from '../worktree-context/worktree-context.service.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import {
@@ -116,6 +120,7 @@ export class TasksService
   >();
   private readonly operations = new Map<number, Promise<void>>();
   private readonly queuedPreparations = new Set<number>();
+  private readonly recoveryLifetime = new AbortController();
   private readonly finishRequests = new Map<
     number,
     NonNullable<Task['taskFinishRequest']>
@@ -154,6 +159,7 @@ export class TasksService
   }
 
   onModuleDestroy(): void {
+    this.recoveryLifetime.abort();
     this.hooks.off('status-changed', this.finishOnIdle);
     this.finishRequests.clear();
     this.idleFinishRequests.clear();
@@ -246,17 +252,14 @@ export class TasksService
 
   onApplicationBootstrap(): void {
     // Resume accepted work without delaying backend startup or duplicating filesystem work.
-    void this.recover().catch((error) =>
+    void this.recover(this.recoveryLifetime.signal).catch((error) =>
       this.logger.error('Task recovery failed', error),
     );
   }
 
-  private async recover() {
-    const tasks = await this.db
-      .select()
-      .from(schema.workspaces)
-      .where(isNull(schema.workspaces.archivedAt));
-    for (const task of tasks) {
+  private async recover(signal?: AbortSignal) {
+    for await (const task of taskRecoveryCandidates(this.db, signal)) {
+      if (signal?.aborted) return;
       if (task.taskState === 'failed' && task.taskError) {
         const detail = workspaceTaskError(task.taskError);
         if (
@@ -276,8 +279,7 @@ export class TasksService
           this.scheduleDeferredFinish(task.id, task.taskFinishRequest);
         }
       }
-      if (task.taskState === 'preparing' && task.taskConfig)
-        this.schedule(task.id);
+      if (task.taskState === 'preparing') this.schedule(task.id);
       else if (task.taskState === 'finishing')
         void this.finish(task.id, true).catch((error) =>
           this.logger.error(`Could not finish task ${task.id}`, error),
@@ -307,23 +309,10 @@ export class TasksService
           );
       else if (
         task.taskState === 'ready' &&
-        task.taskConfig &&
-        task.taskRequestId
+        prepareTaskMissingConversation(this.db, task.id)
       ) {
-        const session = await this.db
-          .select({ id: schema.sessions.id })
-          .from(schema.sessions)
-          .where(
-            and(
-              eq(schema.sessions.workspaceId, task.id),
-              eq(schema.sessions.surface, 'session'),
-            ),
-          )
-          .limit(1);
-        if (!session.length) {
-          await this.update(task.id, { taskState: 'preparing' });
-          this.schedule(task.id);
-        }
+        this.navigationEvents?.invalidate();
+        this.schedule(task.id);
       }
     }
   }

@@ -79,6 +79,7 @@ export class ChatDraftStore {
   private readonly records = new Map<string, { readonly draft: SessionChatDraftText; readonly body: string; readonly bytes: number }>();
   private bytes = header.length + footer.length;
   private unavailable = false;
+  private loaded?: Promise<void>;
   private readonly writer: AtomicJsonFile;
   private pending?: { readonly promise: Promise<void>; resolve(): void; reject(error: unknown): void };
   private active = Promise.resolve();
@@ -88,7 +89,7 @@ export class ChatDraftStore {
     this.writer = new AtomicJsonFile(path, maxBytes, true);
   }
 
-  async load(): Promise<void> {
+  private async load(): Promise<void> {
     try {
       if ((await stat(this.path)).size > maxBytes) throw new Error('Chat drafts exceed their storage limit.');
       const { version, drafts } = object(JSON.parse(await readFile(this.path, 'utf8')), ['version', 'drafts']);
@@ -112,12 +113,14 @@ export class ChatDraftStore {
     }
   }
 
-  read(scope: DraftScope, target: SessionChatDraftTarget): SessionChatDraftText {
+  async read(scope: DraftScope, target: SessionChatDraftTarget): Promise<SessionChatDraftText> {
+    await (this.loaded ??= this.load());
     this.assertAvailable();
     return this.records.get(key(scope, target))?.draft ?? empty;
   }
 
-  save(scope: DraftScope, { target, draft, fromCreation }: SessionChatDraftEdit): Promise<void> {
+  async save(scope: DraftScope, { target, draft, fromCreation }: SessionChatDraftEdit): Promise<void> {
+    await (this.loaded ??= this.load());
     this.assertAvailable();
     const id = key(scope, target);
     const source = fromCreation ? key(scope, { taskId: target.taskId, sessionId: null }) : undefined;
@@ -135,13 +138,16 @@ export class ChatDraftStore {
       let resolve!: () => void, reject!: (error: unknown) => void;
       const promise = new Promise<void>((done, failed) => { resolve = done; reject = failed; });
       this.pending = { promise, resolve, reject };
-      this.timer = setTimeout(() => { void this.flush(); }, 250);
+      this.timer = setTimeout(() => { void this.flush().catch(() => undefined); }, 250);
     }
     return this.pending.promise;
   }
 
   /** Shutdown drains text already handed to main, including a just-typed edit. */
-  flush(): Promise<void> {
+  async flush(): Promise<void> {
+    // A first edit can be waiting for the sidecar when its window closes.
+    // Its continuation is registered before this drain, even on a cold load.
+    await this.loaded;
     clearTimeout(this.timer);
     const pending = this.pending;
     if (pending) {

@@ -45,8 +45,10 @@ describe("AutoHeight box sizing", () => {
     const cancelled = vi.fn(), animate = vi.fn(() => ({ cancel: cancelled, onfinish: null }));
     Object.defineProperty(section, 'animate', { value: animate });
     fixture.detectChanges(); await fixture.whenStable();
+    const initialReads = geometry.mock.calls.length;
     resized(600, 160);
     expect(animate).toHaveBeenCalledOnce();
+    expect(geometry.mock.calls.length, 'Content growth uses the delivered border box').toBe(initialReads);
     paintedHeight = 150;
     const reads = geometry.mock.calls.length;
     // A panel changes width continuously, including fractional CSS pixels.

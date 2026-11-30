@@ -108,6 +108,34 @@ test('delayed health keeps a transport that still delivers bytes, but a silent o
   assert.equal(prolonged.connection.snapshot().failure.stage, 'application');
 });
 
+test('transport exit cancels a pending health check and enters transport recovery', async t => {
+  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const exit = deferred(), checking = deferred();
+  let checks = 0;
+  const connection = new RemoteConnection({
+    root: '', helper: '', host: { id: 'dev', name: 'Dev', host: 'dev' }, release: async () => release,
+    changed: () => undefined, healthInterval: 5, backoff: 60_000,
+    connect: async () => ({
+      instance: 'runtime', exited: exit.promise,
+      forward: async () => ({ port: server.address().port, close: async () => undefined }),
+      close: async () => exit.resolve(),
+      health: async signal => {
+        if (++checks === 1) return { ready: true, instance: 'runtime' };
+        checking.resolve(signal);
+        return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      },
+    }),
+  });
+  t.after(async () => { await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  connection.acquire(1, true);
+  const probe = await checking.promise;
+  exit.resolve();
+  await until(() => connection.snapshot().retryAt !== null);
+  assert.equal(probe.aborted, true);
+  assert.equal(connection.snapshot().failure.stage, 'transport');
+});
+
 test('Retry now during background authentication promotes exactly one interactive attempt', async t => {
   const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -431,7 +459,7 @@ test('chat drafts survive immediate shutdown, move on creation, and isolate wind
   const pending = { text: '', pending: { id: '12345678-1234-4234-8234-123456789abc', text: '' } };
   const retainedTarget = { taskId: 11, sessionId: 25 };
   const retained = { text: '', retained: [{ id: null, text: 'An older interrupted draft' }, { ...pending.pending, rejected: true }] };
-  const identity = first.chatDraftRead(1, environment, target).identity;
+  const { identity } = first.waitingRead(1, environment);
   const draft = { text: '  Write in café\n\t👩🏽‍💻  ' };
   const save = (windowId, target, draft, options) => first.chatDraftSave(windowId, environment, identity, { target, draft, ...options });
   const writes = [
@@ -447,15 +475,15 @@ test('chat drafts survive immediate shutdown, move on creation, and isolate wind
   await Promise.all([...writes, first.dispose()]);
   await second.load();
   second.attach(3, null); second.attach(4, null);
-  const read = (windowId, target) => second.chatDraftRead(windowId, environment, target).draft;
-  assert.deepEqual(read(3, target), { text: '' });
-  assert.deepEqual(read(3, creation), { text: '' });
-  assert.deepEqual(read(3, { ...target, sessionId: 23 }), draft);
-  assert.deepEqual(read(3, other), { text: 'Another task' });
-  assert.deepEqual(read(3, pendingTarget), pending, 'A files-only submission keeps its receipt identity across relaunch');
-  assert.deepEqual(read(3, retainedTarget), retained);
-  assert.deepEqual(read(4, target), { text: 'The other window', checkDelivery: true });
-  assert.deepEqual(read(4, other), { text: '' });
+  const read = async (windowId, target) => (await second.chatDraftRead(windowId, environment, target)).draft;
+  assert.deepEqual(await read(3, target), { text: '' });
+  assert.deepEqual(await read(3, creation), { text: '' });
+  assert.deepEqual(await read(3, { ...target, sessionId: 23 }), draft);
+  assert.deepEqual(await read(3, other), { text: 'Another task' });
+  assert.deepEqual(await read(3, pendingTarget), pending, 'A files-only submission keeps its receipt identity across relaunch');
+  assert.deepEqual(await read(3, retainedTarget), retained);
+  assert.deepEqual(await read(4, target), { text: 'The other window', checkDelivery: true });
+  assert.deepEqual(await read(4, other), { text: '' });
 });
 
 test('chat draft access checks machine configuration, target and text at runtime', async t => {
@@ -467,10 +495,10 @@ test('chat draft access checks machine configuration, target and text at runtime
   const host = await first.saveHost({ name: 'Dev', host: 'before' }, null);
   const environment = { kind: 'remote', hostId: host.id }, target = { taskId: 1, sessionId: 2 };
   first.attach(1, environment);
-  const { identity } = first.chatDraftRead(1, environment, target);
+  const { identity } = await first.chatDraftRead(1, environment, target);
   const edit = { target, draft: { text: 'Private to this destination' } };
-  assert.throws(() => first.chatDraftRead(1, { kind: 'local' }, target), /machine changed/);
-  assert.throws(() => first.chatDraftRead(1, environment, { ...target, taskId: 0 }), /draft target/);
+  await assert.rejects(first.chatDraftRead(1, { kind: 'local' }, target), /machine changed/);
+  await assert.rejects(first.chatDraftRead(1, environment, { ...target, taskId: 0 }), /draft target/);
   await assert.rejects(first.chatDraftSave(1, environment, identity, { ...edit, draft: { text: 'a'.repeat(256001) } }), /size limit/);
   await assert.rejects(first.chatDraftSave(1, environment, identity, { ...edit, action: { type: 'send' } }), /Invalid/);
   await first.chatDraftSave(1, environment, identity, edit);
@@ -481,8 +509,10 @@ test('chat draft access checks machine configuration, target and text at runtime
   await settings.save(saved);
   await second.load();
   second.attach(2, environment);
-  assert.deepEqual(second.chatDraftRead(2, environment, target).draft, { text: '' });
+  assert.deepEqual((await second.chatDraftRead(2, environment, target)).draft, { text: '' });
   await assert.rejects(second.chatDraftSave(2, environment, identity, edit), /machine changed/);
+  const reading = second.chatDraftRead(2, environment, target);
+  await Promise.all([assert.rejects(reading, /Window is no longer available/), second.detach(2)]);
 });
 
 test('a damaged chat draft file cannot erase saved data or block the existing journal', async t => {
@@ -491,12 +521,14 @@ test('a damaged chat draft file cannot erase saved data or block the existing jo
   const manager = new RemoteManager({ root, helper: '', settingsPath, release: async () => release });
   t.after(async () => { await manager.dispose(); await rm(root, { recursive: true, force: true }); });
   const damaged = '{"version":2}';
-  await writeFile(path, damaged);
   await manager.load();
   manager.attach(1, null);
+  // Home has not read conversations. The first draft operation must discover
+  // and preserve even a sidecar that appeared after application startup.
+  await writeFile(path, damaged);
   const environment = { kind: 'local' }, target = { taskId: 1, sessionId: 2 };
   const { identity } = manager.waitingRead(1, environment);
-  assert.throws(() => manager.chatDraftRead(1, environment, target), /could not be read/);
+  await assert.rejects(manager.chatDraftRead(1, environment, target), /could not be read/);
   await assert.rejects(manager.chatDraftSave(1, environment, identity, { target, draft: { text: 'Replacement' } }), /could not be read/);
   await manager.dispose();
   assert.equal(await readFile(path, 'utf8'), damaged);
