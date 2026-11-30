@@ -185,7 +185,7 @@ function getPathEnvKey(env: NodeJS.ProcessEnv): string {
   if (env.PATH !== undefined) return 'PATH';
   if (env.Path !== undefined) return 'Path';
   if (env.path !== undefined) return 'path';
-  return 'PATH';
+  return Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
 }
 
 function getPathEnvValue(env: NodeJS.ProcessEnv): string {
@@ -199,8 +199,8 @@ function withNormalizedPathEnv(
 ): NodeJS.ProcessEnv {
   const normalized = { ...env, [pathKey]: combinedPath };
   if (IS_WINDOWS) {
-    for (const key of ['PATH', 'Path', 'path']) {
-      if (key !== pathKey) delete normalized[key];
+    for (const key of Object.keys(normalized)) {
+      if (key !== pathKey && key.toLowerCase() === 'path') delete normalized[key];
     }
   }
   return normalized;

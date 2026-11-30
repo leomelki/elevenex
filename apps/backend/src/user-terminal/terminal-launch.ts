@@ -6,6 +6,36 @@ export interface TerminalLaunchOptions {
   readonly protocol?: 1;
   readonly profile?: { executable: string; args: string[]; env: Record<string, string | null>; login: boolean };
 }
+
+export function applyTerminalProfileEnvironment(
+  env: NodeJS.ProcessEnv,
+  overrides: Readonly<Record<string, string | null>> = {},
+  windows = process.platform === 'win32',
+): void {
+  const normalize = (key: string) => (windows ? key.toUpperCase() : key);
+  const values = new Map(
+    Object.entries(overrides).map(([key, value]) => [
+      normalize(key),
+      { key, value },
+    ]),
+  );
+  // Engine capabilities belong only to the backend, including Windows case aliases.
+  for (const key of ['ELEVENEX_CODE_ACCESS', 'ELEVENEX_DESKTOP_SOCKET'])
+    values.set(key, { key, value: null });
+  for (const key of Object.keys(env)) {
+    if (values.has(normalize(key))) delete env[key];
+  }
+  for (const { key, value } of values.values()) {
+    if (value !== null)
+      Object.defineProperty(env, key, {
+        value,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+  }
+}
+
 function object(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new BadRequestException('Invalid terminal profile');
   return raw as Record<string, unknown>;

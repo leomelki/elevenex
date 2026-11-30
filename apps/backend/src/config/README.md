@@ -58,7 +58,7 @@ environment warm-up; already running agents retain their process and environment
 
 Warm global/worktree reads normally return the last successful environment immediately,
 including while a background refresh is queued or running. New desktop terminal
-shells that rely on captured login exports request and await a worktree refresh
+shells and project scripts that rely on captured login exports await a worktree refresh
 even within the usual cache interval. Concurrent launches in the same worktree
 share the capture. A warm launch can use its cached environment if the refresh
 fails, cannot enter the queue, or exceeds the caller deadline. Failed refreshes
@@ -66,6 +66,13 @@ retain that environment. Failed cold captures are throttled to avoid repeated
 shell launches. Cold callers have a deadline across global and worktree setup;
 cancelling a caller stops its later work without killing a capture shared by
 other callers. Captures already started may finish and warm the cache.
+
+On Windows, new desktop terminal launches supplement the inherited `Path`
+with current machine and account registry entries. The async query is shared
+while in flight and has a three-second timeout. Inherited entries retain their
+order because they can include launcher-specific configuration. An explicit
+profile `Path` override or removal skips the query. Shell startup files are
+handled by the selected interpreter in the terminal.
 
 Waiting captures are bounded separately from active processes. Required cold
 reads run ahead of background refreshes; global setup has reserved admission.

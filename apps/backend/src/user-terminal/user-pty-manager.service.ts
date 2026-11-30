@@ -31,7 +31,12 @@ import { shouldUseTmux } from '../config/backend-runtime-mode.js';
 import { terminatePtyAndWait } from '../terminal/pty-termination.js';
 import { TerminalPortDiscovery } from './ports/terminal-port-discovery.js';
 import { TerminalScreenHost } from './screen/terminal-screen-host.js';
-import type { TerminalLaunchOptions } from './terminal-launch.js';
+import {
+  applyTerminalProfileEnvironment,
+  type TerminalLaunchOptions,
+} from './terminal-launch.js';
+import { WindowsTerminalPath } from './windows-terminal-path.js';
+import { assertSubprocessEnvironment } from '../config/subprocess-environment.js';
 
 const TMUX_SESSION_PREFIX = 'elevenex-uterm';
 
@@ -61,6 +66,7 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
   // Metadata remains until explicit close. No attachment can create/restart a desktop shell.
   private readonly desktopStreams = new Map<number, DesktopTerminalStream>();
   private readonly desktopCleanup = new Map<number, () => Promise<void>>();
+  private readonly windowsTerminalPath = new WindowsTerminalPath();
   private readonly portDiscovery = new TerminalPortDiscovery(
     undefined,
     (error) =>
@@ -109,19 +115,21 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
     this.desktopStreams.set(id, stream);
     const promise = Promise.resolve()
       .then(async () => {
-        // A new shell should see login-profile edits made since the backend
-        // cached this worktree. Explicit login shells read their own profiles.
+        // Scripts and ordinary shells rely on captured login exports.
+        // An explicitly configured login shell reads its own profile.
         const inherited = stripInheritedTmuxEnv(
           await buildAugmentedEnvAsync(process.env, cwd, {
-            refreshWorktree: !script && !launch.profile?.login,
+            refreshWorktree: Boolean(script) || !launch.profile?.login,
           }),
         );
-        // Desktop/backend capabilities must never become shell environment data.
-        delete inherited.ELEVENEX_CODE_ACCESS; delete inherited.ELEVENEX_DESKTOP_SOCKET;
-        for (const [key, value] of Object.entries(launch.profile?.env ?? {})) {
-          if (value === null) delete inherited[key];
-          else Object.defineProperty(inherited, key, { value, enumerable: true, configurable: true, writable: true });
-        }
+        const overrides = launch.profile?.env;
+        if (
+          process.platform === 'win32' &&
+          !Object.keys(overrides ?? {}).some((key) => key.toLowerCase() === 'path')
+        )
+          await this.windowsTerminalPath.supplement(inherited);
+        applyTerminalProfileEnvironment(inherited, overrides);
+        assertSubprocessEnvironment(inherited);
         const baseEnv = {
           ...inherited,
           ELEVENEX_USER_CWD: cwd,

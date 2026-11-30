@@ -108,6 +108,9 @@ describe('findBinary PATH precedence', () => {
       ...originalPlatform,
       value: 'linux',
     });
+    // Keep a Windows drive letter out of the simulated colon-delimited PATH.
+    jest.spyOn(jest.requireActual<typeof os>('os'), 'homedir')
+      .mockReturnValue('/home/fixture');
     loadSystemPaths();
     executables = new Set();
     // Model installations without touching the host's /usr/local/bin or CLIs.

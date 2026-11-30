@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -69,6 +69,34 @@ describePosix('real login-shell environment', () => {
       expect(project.ELEVENEX_CAPTURE_VALUE).toBe('project');
       expect(project.ELEVENEX_REMOVED).toBeUndefined();
       expect(process.env.ELEVENEX_CAPTURE_VALUE).toBe('global');
+
+      // Simulate an installer updating the login profile while the engine
+      // already has a warm environment for this worktree.
+      const newBin = join(home, 'new tools');
+      await mkdir(newBin);
+      await writeFile(
+        join(newBin, 'elevenex-installed-cli'),
+        '#!/bin/sh\nprintf installed\n',
+        {
+          mode: 0o755,
+        },
+      );
+      await appendFile(
+        join(home, '.bash_profile'),
+        '\nexport PATH="$HOME/new tools:$PATH"\n',
+      );
+      const terminal = await buildAugmentedEnvAsync(process.env, workspace, {
+        refreshWorktree: true,
+      });
+      expect(
+        (
+          await promisify(execFile)('elevenex-installed-cli', [], {
+            cwd: workspace,
+            env: terminal,
+            timeout: 5000,
+          })
+        ).stdout,
+      ).toBe('installed');
     } finally {
       homeLookup.mockRestore();
       for (const key of Object.keys(process.env)) {
