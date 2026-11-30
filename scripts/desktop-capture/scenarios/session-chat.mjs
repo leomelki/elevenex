@@ -51,18 +51,12 @@ export default async function* (capture) {
     assert.equal(await capture.evaluate(() => document.querySelector('ex-chat')?.textContent.includes('Read full tool')), false);
     yield { name: `${theme}-shortened-tool-reply`, inspect: ['ex-chat-scroll', 'ex-turn .answer'] };
     await mode('long-message');
-    await capture.waitFor(() => [...document.querySelectorAll('ex-chat button')].some(button => button.textContent.includes('Read full message')));
-    await capture.evaluate(() => [...document.querySelectorAll('ex-chat button')].find(button => button.textContent.includes('Read full message'))?.scrollIntoView({ block: 'center' }));
-    await capture.click('ex-chat-scroll .content > button');
-    await capture.waitFor(() => document.querySelector('[aria-label="Full transcript content"] pre')?.textContent.includes('Verified concurrent request'));
-    yield { name: theme + '-full-message', inspect: ['[aria-label="Full transcript content"]'] };
-    await capture.click('[aria-label="Full transcript content"] footer button:last-child');
-    await capture.waitFor(() => document.querySelector('[aria-label="Full transcript content"] footer span')?.textContent.includes('16001'));
-    // Paging disables Next while loading, which can release its keyboard focus.
-    await capture.evaluate(() => document.querySelector('[aria-label="Close content"]').focus());
-    await capture.press('Escape');
-    await capture.waitFor(() => !document.querySelector('ex-session-chat-content'));
-    assert.equal(await capture.evaluate(() => document.activeElement?.textContent.includes('Read full message')), true);
+    await capture.viewport(1000, 760); await capture.reducedMotion(true);
+    await capture.waitFor(() => document.querySelector('ex-turn .answer table')?.textContent.includes('All requests verified inline'));
+    await capture.evaluate(() => document.querySelector('ex-turn .answer table')?.scrollIntoView({ block: 'center' }));
+    await finish();
+    assert.equal(await capture.evaluate(() => /Read full message|display shortened/i.test(document.querySelector('ex-chat').textContent)), false);
+    yield { name: theme + '-full-message-inline', inspect: ['ex-chat-scroll', 'ex-turn .answer table'] };
     await capture.viewport(1000, 760); await capture.reducedMotion(true); await mode('long');
     await capture.waitFor(() => document.querySelector('ex-turn .answer')?.textContent.includes('Concurrent requests'));
     assert.equal(await capture.evaluate(() => document.querySelector('ex-chat')?.textContent.includes('Read full tool')), false);

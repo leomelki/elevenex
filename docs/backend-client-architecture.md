@@ -44,7 +44,16 @@ caches up to 1,024 saved offsets per feed without retaining their payloads.
 The evidence cache favors the requested paging edge, including the
 newest rows on the initial open. It retains up to 256 records and 1 MiB of
 UTF-8 string data per feed. History revision changes invalidate the engine cache.
-The original-content reader still pages the full transcript when requested.
+Long message records include a bounded inline prefix and a revision and length
+for their complete display text. The existing scoped content read accepts that
+reference and returns up to 16,000 UTF-16 code units per page. The engine
+checks the exact text at the advertised length, so appends can continue while
+the renderer reads a prior version and rewrites cannot mix content pages.
+Clients keep the history and stream cursors independently of message text.
+The original unversioned content read remains available for tool evidence and
+older clients. When connected to an older engine, the renderer also uses that
+read to fill in marked message previews and checks the active reply for growth
+after its preview stops changing.
 See the
 [session adapter](../apps/renderer/src/app/session-chat/README.md) for policy and
 cache ownership. The backend feed reuses emitted cursor offsets and prompt spans

@@ -39,6 +39,8 @@ import { DesktopSessionDelegates } from './desktop-session-delegates.js';
 import {
   type ChatChangesCache,
   type ChatMediaCache,
+  chatMessageText,
+  chatTextRevision,
   chatState,
   display,
   record,
@@ -1033,22 +1035,29 @@ export class DesktopChatService implements OnModuleDestroy {
     );
   }
 
-  private async transcriptItem(taskId: number, sessionId: number, itemId: string) {
+  private async transcriptItem(taskId: number, sessionId: number, itemId: string, message = false) {
     const session = await this.target(taskId, sessionId),
       provider = this.registry.getProvider(session.activeAgentProvider);
-    const [history, runtime] = await Promise.all([
-      provider.getHistory(sessionId),
-      session.status === 'archived' || session.workspaceArchivedAt
-        ? Promise.resolve({})
-        : provider.getRuntimeState(sessionId).then(record),
-    ]);
-    const live = runtimeChatItems(runtime);
-    const feed = this.feeds.get(sessionId);
-    const item =
-      live.findLast((item) => item.id === itemId) ??
-      history.findLast((item) => item.id === itemId) ??
-      (feed?.provider === provider && session.status !== 'archived' && !session.workspaceArchivedAt
-        ? feed.handoff.item(itemId) : undefined);
+    const archived = session.status === 'archived' || !!session.workspaceArchivedAt;
+    const existing = this.feeds.get(sessionId);
+    const feed = existing?.provider === provider ? existing : undefined;
+    const runtime = archived ? {} : message && feed
+      ? await this.runtime(feed, sessionId, false)
+      : await provider.getRuntimeState(sessionId).then(record);
+    let item = runtimeChatItems(runtime).findLast(item => item.id === itemId);
+    if (!item) {
+      const history = message && feed
+        ? await this.history(feed, sessionId)
+        : await provider.getHistory(sessionId);
+      if (message && feed) {
+        const index = this.historyWindowIndex(feed);
+        index.align(history);
+        item = history[index.position(history, itemId, 'following')];
+      } else {
+        item = history.findLast(item => item.id === itemId);
+      }
+      item ??= archived ? undefined : feed?.handoff.item(itemId);
+    }
     if (!item)
       throw new BadRequestException(
         'This transcript item is no longer available.',
@@ -1071,24 +1080,38 @@ export class DesktopChatService implements OnModuleDestroy {
     itemId: string,
     part: string,
     offset: number,
+    revision?: string,
+    total?: number,
   ) {
     if (
       !itemId ||
       itemId.length > 1000 ||
       (part !== 'text' && part !== 'input') ||
       !Number.isSafeInteger(offset) ||
-      offset < 0
+      offset < 0 ||
+      ((revision !== undefined || total !== undefined) &&
+        (part !== 'text' || typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) ||
+          total === undefined || !Number.isSafeInteger(total) || total <= offset))
     )
       throw new BadRequestException('Invalid content window.');
-    const { item } = await this.transcriptItem(taskId, sessionId, itemId);
-    const original = display(
+    const { item } = await this.transcriptItem(taskId, sessionId, itemId, revision !== undefined);
+    const original = revision === undefined ? display(
       part === 'input'
         ? item.toolInput
         : (item.content ?? item.providerToolResult ?? item.agentMessage?.body),
       Number.MAX_SAFE_INTEGER,
-    );
+    ) : '';
     const sender = item.kind === 'user' && part === 'text' ? splitSessionAgentPrompt(original) : undefined;
-    const full = sender?.sender ? chatMentionText(sender.text) : original;
+    let full = sender?.sender ? chatMentionText(sender.text) : original;
+    if (revision !== undefined) {
+      if (item.kind === 'tool_use' || item.kind === 'tool_result')
+        throw new BadRequestException('Invalid message reference.');
+      // Appends do not invalidate reads of the advertised prefix. Rewrites
+      // must never splice text from two different message versions together.
+      full = chatMessageText(item).slice(0, total);
+      if (full.length !== total || chatTextRevision(full) !== revision)
+        throw new ConflictException('This message has changed.');
+    }
     if (offset > full.length)
       throw new BadRequestException(
         'This content window has changed. Reopen it.',
@@ -1102,6 +1125,7 @@ export class DesktopChatService implements OnModuleDestroy {
       text: full.slice(offset, end),
       nextOffset: end < full.length ? end : null,
       total: full.length,
+      ...(revision === undefined ? {} : { revision }),
     };
   }
 }

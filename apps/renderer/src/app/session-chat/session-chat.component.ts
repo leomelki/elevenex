@@ -141,8 +141,7 @@ export class SessionChatComponent {
   private readonly visibilityRevision = signal(0);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private copyRevision = 0;
-  openToolContent(request: ToolContentRequest, toolOutput: boolean): void {
-    this.contentIsToolOutput.set(toolOutput);
+  openToolContent(request: ToolContentRequest): void {
     this.contentId.set(request.itemId);
   }
   readonly selection = input<ChatSelection | null>(null);
@@ -273,7 +272,6 @@ export class SessionChatComponent {
   });
   readonly contentId = signal<string | null>(null);
   readonly editingPrompt = signal<string | null>(null);
-  readonly contentIsToolOutput = signal(false);
   readonly identity = computed(
     () =>
       this.creationKey() ?? this.creation()?.id ?? `${this.selection()?.scopeId}:${this.selection()?.taskId}:${this.selection()?.sessionId}`,

@@ -37,7 +37,7 @@
         </ng-template>
         @if (exchange.sender?.purpose === 'assignment') {
           <ex-agent-assignment [attr.data-chat-anchor]="exchange.id + ':prompt'" [sender]="exchange.sender!"
-            [text]="exchange.prompt" [time]="exchange.time || ''"
+            [time]="exchange.time || ''"
             [controlsDisabled]="agentNavigationDisabled()" (requested)="agentRequested.emit($event)">
             <ng-container [ngTemplateOutlet]="promptBody" />
           </ex-agent-assignment>
@@ -110,16 +110,6 @@
         (stop)="stop.emit(exchange.id)"
         (retry)="retry.emit(exchange.id)"
       />
-      @for (content of exchange.overflow || []; track content.id) {
-        <button
-          exButton
-          variant="ghost"
-          size="sm"
-          (click)="contentRequested.emit(content.id)"
-        >
-          Read full {{ content.label }}
-        </button>
-      }
     }
     <ng-content select="[chatContent]" /></ex-chat-scroll
   ><ex-turn-nav

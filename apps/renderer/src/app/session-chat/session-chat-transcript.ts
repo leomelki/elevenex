@@ -419,15 +419,6 @@ function projectExchanges(
     const answer = records.slice(finalStart, finalEnd)
       .filter(item => item.kind === 'assistant' && !isEmptyAssistant(item)).map(messageText).join("\n\n");
     const exchange: ChatExchange = {
-      overflow: (completed && activity?.closing ? completed.reply : records)
-        // Tool evidence belongs in the work timeline, not below the answer.
-        .filter(
-          (item) => item.truncated && item.kind !== "tool_use" && item.kind !== "tool_result",
-        )
-        .map((item) => ({
-          id: item.id,
-          label: "message",
-        })),
       id: group.id,
       prompt: group.prompt,
       promptEditable: group.promptItem?.editable,

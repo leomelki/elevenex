@@ -22,7 +22,7 @@ import {
 } from "../ui";
 import type { ChatSelection } from "./session-chat.store";
 
-/** A bounded text reader for long messages and tool output. */
+/** A bounded text reader for tool output. */
 @Component({
   selector: "ex-session-chat-content",
   imports: [
@@ -38,7 +38,6 @@ import type { ChatSelection } from "./session-chat.store";
 export class SessionChatContentComponent {
   readonly selection = input.required<ChatSelection>();
   readonly itemId = input.required<string>();
-  readonly toolOutput = input(false);
   readonly unreachable = input<string>();
   readonly reconnectRequested = output<void>();
   readonly closed = output<void>();

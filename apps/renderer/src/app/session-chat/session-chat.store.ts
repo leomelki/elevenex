@@ -26,6 +26,7 @@ import { SessionChatLoadingPolicy, SESSION_CHAT_SLOW_OPEN_MS } from './session-c
 import { completedTurnRecords, SessionChatTurnWork, SessionChatWorkCache } from './session-chat-turn-work';
 import { SessionChatToolCache, SessionChatToolDetails } from './session-chat-tool-details';
 import { SessionChatClient } from "../backend/session-chat-client.service";
+import { SessionChatMessageBodies } from './session-chat-message-bodies';
 import type { ChatExchange, ChatHistoryRequest, ComposerSubmission, MessageSendOrigin, ConversationMention, QueuedMessage, WaitingMessage } from "../conversation";
 import { SessionChatDrafts, SessionDraft, type StartingSession } from "./session-chat-drafts";
 import {
@@ -55,6 +56,8 @@ export interface ChatSelection extends SessionChatTarget {
 @Injectable()
 export class SessionChatStore {
   private readonly client = inject(SessionChatClient);
+  private readonly bodies = new SessionChatMessageBodies(this.client);
+  private readonly hydratedItems = new WeakMap<SessionChatItem, SessionChatItem>();
   private readonly injector = inject(Injector);
   readonly tools = new SessionChatToolDetails(this.client, inject(SessionChatToolCache), () => { void this.refresh(); });
   readonly work = new SessionChatTurnWork(this.client, inject(SessionChatWorkCache), {
@@ -267,12 +270,29 @@ export class SessionChatStore {
     }
     // A distant history window may no longer contain the send boundary.
     const showPending = pending && (!this.historical() || pendingPromptStart(items, pending) > 0);
+    const work = new Map(this.work.open());
+    for (const [id, entry] of work) {
+      if (!entry.items) continue;
+      const hydrated = this.bodies.items(entry.items);
+      if (hydrated !== entry.items) work.set(id, { ...entry, items: hydrated });
+    }
+    const hydrated = items.map(item => {
+      const record = this.bodies.text(item);
+      if (!item.completedTurn) return record;
+      const reply = this.bodies.reply(item, item.completedTurn.reply);
+      if (reply === item.completedTurn.reply) return record;
+      const cached = this.hydratedItems.get(record);
+      if (cached?.completedTurn?.reply === reply) return cached;
+      const projected = { ...record, completedTurn: { ...item.completedTurn, reply } };
+      this.hydratedItems.set(record, projected);
+      return projected;
+    });
     const exchanges = this.transcript.project(
-      items,
+      hydrated,
       state,
       fresh,
       showPending ? pending : undefined,
-      this.work.open(),
+      work,
       !this.historical(),
     );
     if (!pending && !this.turnArrivals().size && !localDeliveryIds.size) return exchanges;
@@ -365,6 +385,13 @@ export class SessionChatStore {
         this.work.sync(items, available);
       });
     });
+    effect(() => {
+      const items = this.presentedItems();
+      const available = !!this.selectedTarget() && !!this.selectedScope() &&
+        this.active() && !this.offline() && !this.streamError() && !document.hidden;
+      const live = !this.historical() && this.running();
+      untracked(() => this.bodies.sync(items, available, live));
+    });
     let wasPaused: boolean | undefined;
     effect(() => {
       const paused = this.offline() || !this.active();
@@ -376,11 +403,13 @@ export class SessionChatStore {
       if (document.hidden) {
         this.stopRead();
         this.work.pause();
+        this.bodies.pause();
         this.tools.setAvailable(false);
       } else if (this.selection) {
         const available = this.active() && !this.offline();
         this.tools.setAvailable(available);
         this.work.sync(this.visibleItems(), available);
+        this.bodies.sync(this.presentedItems(), available && !this.streamError(), !this.historical() && this.running());
         void this.load(false);
       }
     };
@@ -393,6 +422,7 @@ export class SessionChatStore {
       this.epoch++;
       this.stopRead();
       this.work.select(null);
+      this.bodies.select(null);
       this.tools.select(null);
       this.transcript.clear();
       document.removeEventListener("visibilitychange", visible);
@@ -406,6 +436,7 @@ export class SessionChatStore {
     this.requestedReasoning.set(undefined);
     this.selection = null; this.startingId = starting.id; this.starting.set(true); this.hadStartupDraft.set(false);
     this.work.select(null);
+    this.bodies.select(null);
     this.tools.select(null);
     this.transcript.clear();
     this.selectedTarget.set(''); this.selectedScope.set(starting.scopeId);
@@ -453,6 +484,7 @@ export class SessionChatStore {
     this.activeEntry.set(this.entry);
     const recovery = sameSession && previousEntry === this.entry;
     this.work.select(selection, recovery);
+    this.bodies.select(selection, recovery);
     this.tools.select(selection);
     if (!recovery) this.transcript.clear();
     this.readOnly.set(readOnly);

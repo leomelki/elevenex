@@ -528,7 +528,6 @@ describe("session chat ownership", () => {
     expect(store.exchanges()).toMatchObject([
       {
         id: 'saved', status: 'done', answer: 'Final answer', answerId: 'reply', steps: [], duration: 98,
-        overflow: [{ id: 'reply', label: 'message' }],
         deferredWork: { counts: { read: 14, run: 3 }, failures: 1, busy: false, ready: false },
       },
       { status: 'live', answer: 'A new run has started' },

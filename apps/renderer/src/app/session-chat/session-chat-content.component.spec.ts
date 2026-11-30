@@ -26,7 +26,6 @@ it('returns to a loaded output page while offline and resets scroll on a new pag
   const fixture = TestBed.createComponent(SessionChatContentComponent);
   fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1, sessionId: 2 });
   fixture.componentRef.setInput('itemId', 'result');
-  fixture.componentRef.setInput('toolOutput', true);
   fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
   document.querySelector<HTMLElement>('pre[aria-label="Tool output"]')!.scrollTop = 120;
   fixture.componentInstance.next(); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();

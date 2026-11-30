@@ -8,6 +8,7 @@ import type {
   SessionChatRead,
   SessionChatState,
   SessionChatCommandReply,
+  SessionChatContent,
   SessionChatContentRead,
 } from "@elevenex/shared";
 import {
@@ -113,7 +114,7 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
       if (initialRead) { const pending = initialRead; initialRead = undefined; return pending; }
       return { ok: true as const, value: page };
     }),
-    sessionChatContent: vi.fn(async (_scope: string, input: SessionChatContentRead) => ({ ok: true as const,
+    sessionChatContent: vi.fn<(scope: string, input: SessionChatContentRead) => Promise<BackendResult<SessionChatContent>>>(async (_scope, input) => ({ ok: true,
       value: { itemId: input.itemId, part: input.part, offset: input.offset, text: `Complete ${input.part} for ${input.itemId}`, total: 100, nextOffset: null } })),
     sessionChatCommand: vi.fn(
       () =>
@@ -638,14 +639,44 @@ describe("connected chat reply rendering", () => {
     },
   );
 
-  it("retains full-message access for shortened assistant replies", async () => {
-    const { fixture, root } = setup([
-      item("prompt", "user", "Explain the changes"),
-      { ...item("answer", "assistant", "A shortened reply"), truncated: true },
-    ]);
+  it("renders and copies oversized saved messages inline, including reloaded Markdown", async () => {
+    const prompt = "Explain the changes. ".repeat(3300) + "End of saved prompt.";
+    const answer = "Verification output ".repeat(920) + "\n\n| Check | Result |\n| --- | --- |\n| Final check | Verified inline |\n";
+    const savedPrompt = { ...item("prompt", "user", prompt.slice(0, 64000)), truncated: true,
+      textSource: { total: prompt.length, revision: "a".repeat(64) } };
+    const savedReply = { ...item("answer", "assistant", answer.slice(0, 16000)), truncated: true,
+      textSource: { total: answer.length, revision: "b".repeat(64) } };
+    const assignment = { ...item("assignment", "user", "Investigate the parallel receipts.\n".repeat(10) + "End of assignment."),
+      sender: { session: { sessionId: 7 }, purpose: "assignment" as const } };
+    const { fixture, root, bridge, publish } = setup([savedPrompt, savedReply, assignment]);
+    let currentAnswer = answer;
+    bridge.sessionChatContent.mockImplementation(async (_scope, input) => {
+      const body = input.itemId === "prompt" ? prompt : currentAnswer;
+      const end = Math.min(input.offset + 500, body.length);
+      return { ok: true, value: {
+        itemId: input.itemId, part: input.part, offset: input.offset, text: body.slice(input.offset, end),
+        total: body.length, nextOffset: end < body.length ? end : null, revision: input.textSource?.revision,
+      } };
+    });
     await settle(fixture);
-    expect(root.querySelector("ex-turn .answer")?.textContent).toContain("A shortened reply");
-    expect(root.querySelector("ex-chat-scroll .content > button[exButton]")?.textContent).toContain("Read full message");
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(root.querySelector("[data-user-message] ex-element-prose")?.textContent?.includes("End of saved prompt.")).toBe(true);
+    });
+    const turn = root.querySelector("ex-turn");
+    expect(turn?.querySelector(".answer table")?.textContent).toContain("Verified inline");
+    expect(root.querySelector("ex-agent-assignment .brief")?.textContent).toContain("End of assignment.");
+    expect(root.textContent).not.toMatch(/Read full message|display shortened|Show the whole brief/i);
+    root.querySelector<HTMLButtonElement>('button[aria-label="Copy reply (C)"]')?.click();
+    expect(bridge.writeClipboardText).toHaveBeenLastCalledWith(answer);
+    currentAnswer = answer.replace("Verified inline", "Reconciled after reload");
+    const updated = { ...savedReply, textSource: { total: currentAnswer.length, revision: "c".repeat(64) } };
+    publish({ taskId: 1, sessionId: 2, state, cursor: "reset", reset: true, before: null, items: [savedPrompt, updated, assignment], events: [] });
+    await fixture.componentInstance.store.refresh();
+    await settle(fixture);
+    expect(root.querySelector("ex-turn")).toBe(turn);
+    expect(turn?.querySelector(".answer table")?.textContent).toContain("Reconciled after reload");
+    expect(turn?.textContent).not.toContain("Verified inline");
   });
 
   it.each(["claude", "codex", "opencode", "pi", "custom-agent"])(

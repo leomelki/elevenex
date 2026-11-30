@@ -40,8 +40,7 @@
   (openPage)="openFile($event)"
   (fileReview)="review($event.id, $event.path)"
   (review)="review($event)"
-  (contentRequested)="openToolContent({ itemId: $event, part: 'text' }, false)"
-  (toolContentRequested)="openToolContent($event, true)"
+  (toolContentRequested)="openToolContent($event)"
 >
   <div chatHeader class="agent-chat-header">
     @if (delegated()?.parent; as parent) {
@@ -544,7 +543,6 @@
     (reconnectRequested)="reconnectRequested.emit()"
     [selection]="selected"
     [itemId]="contentId()!"
-    [toolOutput]="contentIsToolOutput()"
     (closed)="contentId.set(null)"
     (copyRequested)="copy($event)"
   />

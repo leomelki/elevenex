@@ -178,11 +178,9 @@ describe('incremental transcript projection', () => {
     expect(expanded).toMatchObject({
       answer: 'Final answer', answerId: 'final', answerBeforeStepId: 'test',
       steps: [{ id: 'commentary' }, { id: 'test', status: 'done', fullContent: { outputId: 'receipt' } }],
-      overflow: [{ id: 'commentary' }, { id: 'final' }],
     });
     const [closing] = projection.project([prompt], state, fresh, undefined, new Map([[prompt.id, { ...work, closing: true }]]));
     expect(closing?.steps).toBe(expanded?.steps);
-    expect(closing?.overflow).toEqual([{ id: 'final', label: 'message' }]);
   });
 
   it('keeps the same evidence pair accessible at either paging edge and suppresses a redundant on-page result', () => {

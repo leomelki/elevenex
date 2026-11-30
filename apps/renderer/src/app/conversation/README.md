@@ -363,8 +363,7 @@ busy/loading states disable every advertised choice.
 The production [session chat adapter](../session-chat/README.md) owns transport,
 selection, drafts, decisions and feedback. `Chat` accepts a `chatHistory` slot,
 controlled `actions`, `stoppable`, `retryable`, and `copiedCode`. A
-`ChatExchange.isNew` opts only fresh prompts into motion; `overflow` entries emit
-`contentRequested` to the bounded original-content reader. Empty prompts support
+`ChatExchange.isNew` opts only fresh prompts into motion. Empty prompts support
 partial history windows without inventing user text. `Turn` forwards the action
 allowlist and retry capability, including keyboard shortcuts. The work heading
 pairs a prominent verb with a muted, tabular time: `Worked for 2m 14s`,

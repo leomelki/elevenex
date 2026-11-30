@@ -842,6 +842,22 @@ test('chat accepts bounded queued handoffs from engines using the capability', (
     assert.throws(() => parseChatState({ ...chatState, dispatchingPrompts }));
 });
 
+test('chat preserves a bounded message prefix with a validated content reference', () => {
+  const { parseChatPage } = require('../dist/backend-client/session-chat-validation');
+  const row = { id: 'reply', kind: 'assistant', text: 'Beginning', timestamp: '',
+    toolId: null, toolKind: null, toolName: null, input: '', error: false, truncated: true };
+  const source = { revision: 'a'.repeat(64), total: 650000 };
+  const parse = item => parseChatPage({
+    taskId: 1, sessionId: 2, cursor: 'next', reset: true, items: [item],
+    before: null, events: [], state: chatState,
+  }, 1, 2).items[0];
+  assert.equal(parse(row).textSource, undefined);
+  assert.deepEqual(parse({ ...row, textSource: { ...source, extra: true } }).textSource, source);
+  for (const textSource of [{ ...source, revision: 'unknown' }, { ...source, total: row.text.length }, { ...source, total: 1e30 }])
+    assert.throws(() => parse({ ...row, textSource }));
+  assert.throws(() => parse({ ...row, kind: 'tool_result', textSource: source }));
+});
+
 test('chat preserves bounded confirmation details and passes only the scoped elicitation answer', () => {
   const { parseChatAction, parseChatState } = require('../dist/backend-client/session-chat-validation');
   const question = { id: 'elicitation', message: 'Allow Computer Use to use "Google Chrome"?', questions: [], url: null };

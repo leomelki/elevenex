@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { chatMedia } from './desktop-chat-media.js';
 import type { SessionChatRecord, SessionChatState } from '@elevenex/shared';
 import { chatMentionText, projectChatMentions } from './desktop-chat-mentions.js';
@@ -25,7 +26,7 @@ const nullable = (value: unknown) =>
   typeof value === 'string' ? display(value, 1000) : null;
 const count = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0;
-type ChatDisplayContent = Pick<SessionChatRecord, 'text' | 'truncated' | 'mentions' | 'media' | 'sender'>;
+type ChatDisplayContent = Pick<SessionChatRecord, 'text' | 'textSource' | 'truncated' | 'mentions' | 'media' | 'sender'>;
 export type ChatMediaCache = WeakMap<AgentTranscriptItem, ChatDisplayContent>;
 export type ChatChangesCache = WeakMap<AgentTranscriptItem, { readonly result: AgentTranscriptItem; readonly fingerprint: string; readonly changes: ReturnType<typeof changeSummary> }>;
 
@@ -40,17 +41,37 @@ export function chatItemChanges(item: AgentTranscriptItem, call?: AgentTranscrip
   return changes;
 }
 
+function messagePrompt(item: AgentTranscriptItem) {
+  const original = item.content ?? item.providerToolResult ?? item.agentMessage?.body;
+  const prompt = item.kind === 'user' && typeof original === 'string' ? splitSessionAgentPrompt(original) : undefined;
+  return { prompt, context: prompt ? projectChatMentions(prompt.text) : null };
+}
+
+export function chatMessageText(item: AgentTranscriptItem): string {
+  return messagePrompt(item).context?.text ??
+    display(item.content ?? item.providerToolResult ?? item.agentMessage?.body, Number.MAX_SAFE_INTEGER);
+}
+
+export function chatTextRevision(text: string): string {
+  return createHash('sha256').update(text, 'utf16le').digest('hex');
+}
+
 export function chatDisplayContent(item: AgentTranscriptItem, cache?: ChatMediaCache): ChatDisplayContent {
   const cached = cache?.get(item);
   if (cached) return cached;
-  const original = item.content ?? item.providerToolResult ?? item.agentMessage?.body;
-  const prompt = item.kind === 'user' && typeof original === 'string' ? splitSessionAgentPrompt(original) : undefined;
-  const context = prompt ? projectChatMentions(prompt.text) : null;
+  const { prompt, context } = messagePrompt(item);
   const content = chatMedia(context ? { ...item, content: context.text } : item);
-  const text = display(content.text, item.kind === 'user' ? 64000 : 16000);
+  const limit = item.kind === 'user' ? 64000 : 16000;
+  const evidence = item.kind === 'tool_use' || item.kind === 'tool_result';
+  const textSource = !evidence && content.text.length > limit
+    ? { revision: chatTextRevision(content.text), total: content.text.length } : undefined;
+  // Keep the wire payload within the existing page and frame budgets.
+  const end = /[\uD800-\uDBFF]/.test(content.text[limit - 1] ?? '') ? limit - 1 : limit;
+  const text = textSource ? content.text.slice(0, end) : evidence ? display(content.text, limit) : content.text;
   const projected = {
     text,
-    truncated: content.shortened || text.endsWith('… [display shortened]'),
+    ...(textSource ? { textSource } : {}),
+    truncated: !!textSource || content.shortened || (evidence && text !== content.text),
     ...(context?.mentions.length ? { mentions: context.mentions } : {}),
     ...(prompt?.sender ? { sender: prompt.sender } : {}),
     ...(content.media.length ? { media: content.media.map(media => ({ id: media.id, path: media.path, caption: media.caption, inline: media.inline, ...(media.kind ? { kind: media.kind } : {}) })) } : {}),
@@ -62,8 +83,7 @@ export function chatDisplayContent(item: AgentTranscriptItem, cache?: ChatMediaC
 export function chatItem(item: AgentTranscriptItem, call?: AgentTranscriptItem, cache?: ChatChangesCache, mediaCache?: ChatMediaCache): SessionChatRecord {
   const execution = commandExecution(item, call);
   const input = display(item.toolInput);
-  // Keep only bounded display data. Original text and media sources can be
-  // reconstructed from the transcript when their dedicated readers need them.
+  // Project bounded display data and addresses for separately read content.
   const projected = chatDisplayContent(item, mediaCache);
   const changes = chatItemChanges(item, call, cache);
   const agent = chatAgentEntry(item, call);

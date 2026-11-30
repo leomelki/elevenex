@@ -962,6 +962,11 @@ automatic delivery joins that queue instead of restarting the agent.
 
 ## Tool timeline and original content
 
+Message bodies render inline. The selected chat automatically fills in long
+message text through bounded, cancellable content reads for its mounted window.
+Rendered text updates the existing rows, while history, replay and work
+disclosures retain their own cursors and identities.
+
 Each activity section has its own recent-work budget. Running and unknown calls
 stay visible, and a late result updates its original call and section. Paired
 text-only results do not break adjacent reply blocks or interrupt newer
