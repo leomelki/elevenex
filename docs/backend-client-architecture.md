@@ -28,7 +28,14 @@ existing page formats and limits.
 Completed turns reconcile repeated row identities before computing the visible
 reply, counts and activity offsets. Both history formats use the same saved
 change reconciliation as Review and can carry full line totals with their
-three-file preview.
+three-file turn preview. Compact prompts and replies carry display text, media
+references and message metadata. The enclosing summary carries change paths,
+statuses and counts. Review loads file contents and diff lines separately.
+
+The backend counts the UTF-8 bytes of each serialized history record, including
+its summary and references, against the page budget. Candidate collection also
+stops at 40 completed-turn summaries per page. The renderer separately bounds
+its retained window, counting the reply blocks inside a summary.
 
 Both history modes and turn activity reads can opt into `deferToolDetails`.
 Tool records then carry headings and versioned evidence addresses while their

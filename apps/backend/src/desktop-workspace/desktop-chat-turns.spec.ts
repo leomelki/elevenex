@@ -92,14 +92,20 @@ describe('completed turn history', () => {
       ...activity('turn', 120),
       { ...row('call', 'tool_use', ''), toolKind: 'bash', toolUseId: 'command', toolInput: { command: 'pnpm test' } },
       row('answer-a', 'assistant', 'The retry path is covered.'),
-      row('answer-b', 'assistant', 'The final test is the exception.'),
+      { ...row('answer-b', 'assistant', 'The final test is the exception.'),
+        toolInput: { content: 'unused file body on message '.repeat(2000) } },
       { ...row('receipt', 'tool_result', evidence), toolUseId: 'command', providerToolResult: { exitCode: 1 } },
       {
         ...row('changes', 'system', ''),
         timestamp: '2026-11-19T10:02:14.000Z',
         turnChanges: {
           files: 1, additions: 12, deletions: 4, filesChanged: [{
-            path: 'src/retry.ts', status: 'modified', additions: 12, deletions: 4, hunks: [],
+            path: 'src/retry.ts', status: 'modified', additions: 12, deletions: 4,
+            hunks: [{
+              id: 'retry-diff', toolName: 'capture', label: 'Changes',
+              oldString: 'before', newString: 'file body from captured patch',
+              additions: 12, deletions: 4, patch: '@@ -1 +1 @@\n-before\n+file body from captured patch',
+            }],
           }],
         },
       },
@@ -109,6 +115,8 @@ describe('completed turn history', () => {
     expect(latest.items.map(item => item.id)).toEqual(['prompt']);
     expect(JSON.stringify(latest)).not.toContain('private tool input');
     expect(JSON.stringify(latest)).not.toContain('Earlier progress update');
+    expect(JSON.stringify(latest)).not.toContain('unused file body on message');
+    expect(JSON.stringify(latest)).not.toContain('file body from captured patch');
     const summary = latest.items[0].completedTurn!;
     expect(summary).toMatchObject({
       endId: 'changes', beforeReply: 122, total: 123, counts: { read: 120, run: 1 },

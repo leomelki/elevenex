@@ -18,7 +18,7 @@ import {
 } from '@elevenex/shared';
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
 import { changeSummary, summarizeTurnChanges } from './desktop-chat-changes.js';
-import { chatItem, type ChatChangesCache, type ChatMediaCache } from './desktop-chat-projection.js';
+import { chatDisplayContent, chatItem, type ChatChangesCache, type ChatMediaCache } from './desktop-chat-projection.js';
 import { chatItemFailed, commandExecution } from './desktop-chat-tool-outcome.js';
 import type { ChatToolDetails, ProjectChatTool } from './desktop-chat-tool-details.js';
 import { ChatToolLinks } from './desktop-chat-tool-links.js';
@@ -43,6 +43,23 @@ export class ChatCompletedTurns {
 
   private project(item: AgentTranscriptItem, call?: AgentTranscriptItem) {
     return chatItem(item, call, this.changesCache, this.mediaCache);
+  }
+
+  /** Compact turns carry prose and media references. Tool arguments and
+   * outcome metadata belong to activity and the enclosing turn, respectively. */
+  private message(item: AgentTranscriptItem): SessionChatRecord {
+    return {
+      ...chatDisplayContent(item, this.mediaCache),
+      id: item.id,
+      kind: item.kind,
+      timestamp: item.timestamp,
+      ...(item.kind === 'assistant' && item.assistantPhase ? { assistantPhase: item.assistantPhase } : {}),
+      error: chatItemFailed(item),
+      toolId: null,
+      toolName: null,
+      toolKind: null,
+      input: '',
+    };
   }
 
   /** Hash the data that can affect a work page, without assembling its display payload.
@@ -84,7 +101,7 @@ export class ChatCompletedTurns {
     while (end > 1) {
       const item = items[end - 1];
       if (item.kind === 'assistant') {
-        const projected = this.project(item);
+        const projected = this.message(item);
         if (projected.textSource || projected.text.trim() || (!projected.error && projected.media?.some(media => media.inline))) {
           if (item.assistantPhase !== 'commentary') break;
           progress ||= end;
@@ -110,7 +127,7 @@ export class ChatCompletedTurns {
         if (!result.error && result.media?.some(media => media.inline && media.kind !== 'file')) break;
       }
     }
-    const records = items.slice(start, end).filter(item => item.kind === 'assistant').map(item => this.project(item));
+    const records = items.slice(start, end).filter(item => item.kind === 'assistant').map(item => this.message(item));
     if (Buffer.byteLength(JSON.stringify(records)) > REPLY_BYTES) return null;
     return { start, end, records };
   }
@@ -174,7 +191,7 @@ export class ChatCompletedTurns {
     const outcome = summarizeTurnChanges(rows, SESSION_CHAT_TURN_FILES_LIMIT);
     const started = Date.parse(rows[0].timestamp);
     return {
-      ...this.project(rows[0]),
+      ...this.message(rows[0]),
       completedTurn: {
         revision: this.revision(rows),
         endId: items.at(-1)!.id,
