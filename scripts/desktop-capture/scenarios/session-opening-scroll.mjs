@@ -57,7 +57,6 @@ export default async function* (capture) {
       await capture.component('ex-session-chat', component => {
         if (component.store.items().length < 160) return component.store.older();
       });
-      await capture.waitFor(() => !document.querySelector('.viewport.reconciling-history'));
       const anchor = await capture.evaluate(() => {
         const viewport = document.querySelector('ex-chat-scroll .viewport');
         viewport.scrollTop = 100;

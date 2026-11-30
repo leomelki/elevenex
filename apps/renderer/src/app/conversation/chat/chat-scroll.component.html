@@ -8,9 +8,7 @@
   (pointerup)="clearPointerScroll()"
   (keydown)="onViewportKey($event)"
 >
-  <div #track class="track">
-    <div #content class="content"><ng-content /></div>
-  </div>
+  <div #content class="content"><ng-content /></div>
 </div>
 @if (historyError()) {
   <div class="history-status" role="status">
@@ -24,8 +22,6 @@
     class="reminder"
     [class.arming]="arming()"
     [class.peek]="peek()"
-    [animate.enter]="reminderMotion() ? 'reminder-enter' : ''"
-    animate.leave="reminder-leave"
     aria-label="Your message for the reply in view"
   >
     <div class="scrim" aria-hidden="true"></div>
@@ -41,15 +37,7 @@
       (click)="scrollToMessage(pin.id)"
     >
       <span class="glyph" aria-hidden="true"><ex-icon name="arrow-up" [size]="12" /></span>
-      <span class="quote-stack">
-        @for (quote of pinQuotes(); track quote.id) {
-          <span
-            class="quote"
-            [animate.enter]="quoteMotion() ? 'quote-enter' : ''"
-            [animate.leave]="quoteMotion() ? 'quote-leave' : ''"
-          >{{ quote.text }}</span>
-        }
-      </span>
+      <span class="quote-stack"><span class="quote">{{ pin.text }}</span></span>
     </button>
   </aside>
 }

@@ -215,7 +215,7 @@ describe("ChatScroll return to bottom", () => {
 
   it('does not chain collapsed pages and evict the reply from an overflowing viewport', async () => {
     const { fixture, viewport, moveTo } = await setup();
-    moveTo(200);
+    moveTo(40);
     const requests = vi.fn(() => fixture.componentRef.setInput('historyLoading', true));
     fixture.componentInstance.historyRequested.subscribe(requests);
     fixture.componentRef.setInput('historyBefore', true);
@@ -223,18 +223,36 @@ describe("ChatScroll return to bottom", () => {
     viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
     for (const callback of resizeCallbacks) callback();
     await new Promise(requestAnimationFrame); fixture.detectChanges();
-    expect(requests).toHaveBeenCalledTimes(1);
+    expect(requests).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(1));
     // A page of hidden work changes the window but adds no visible height.
     fixture.componentRef.setInput('historyLoading', false);
     fixture.componentRef.setInput('historyRevision', 1);
     fixture.detectChanges();
     for (const callback of resizeCallbacks) callback();
     await new Promise(requestAnimationFrame); fixture.detectChanges();
-    expect(viewport.scrollTop).toBe(200);
+    expect(viewport.scrollTop).toBe(40);
     expect(requests).toHaveBeenCalledTimes(1);
     viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -100 }));
-    await new Promise(requestAnimationFrame); fixture.detectChanges();
-    expect(requests).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(2));
+  });
+
+  it('leaves the bounded window intact while scrolling within the loaded history', async () => {
+    const { fixture, viewport, moveTo } = await setup();
+    fixture.componentRef.setInput('initialHistoryPrefetch', false);
+    fixture.componentRef.setInput('historyBefore', true);
+    fixture.detectChanges();
+    const requests = vi.fn();
+    fixture.componentInstance.historyRequested.subscribe(requests);
+
+    viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    moveTo(180);
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(requests).not.toHaveBeenCalled();
+
+    viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    moveTo(60);
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledExactlyOnceWith({ direction: 'before', source: 'reader' }));
   });
 
   it('stops automatic filling when a short collapsed page adds no visible height', async () => {
@@ -271,8 +289,7 @@ describe("ChatScroll return to bottom", () => {
     await new Promise(requestAnimationFrame); fixture.detectChanges();
     expect(requests).not.toHaveBeenCalled();
     viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -60 }));
-    await new Promise(requestAnimationFrame); fixture.detectChanges();
-    expect(requests).toHaveBeenCalledExactlyOnceWith({ direction: 'before', source: 'reader' });
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledExactlyOnceWith({ direction: 'before', source: 'reader' }));
   });
 
   it('lets a reader page up when a short window barely overflows', async () => {
@@ -285,8 +302,7 @@ describe("ChatScroll return to bottom", () => {
     await new Promise(requestAnimationFrame);
     expect(requests).not.toHaveBeenCalled();
     viewport.dispatchEvent(new WheelEvent('wheel', { deltaY: -80 }));
-    await new Promise(requestAnimationFrame);
-    expect(requests).toHaveBeenCalledExactlyOnceWith({ direction: 'before', source: 'reader' });
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledExactlyOnceWith({ direction: 'before', source: 'reader' }));
   });
 
   it('navigates to a retained reply when its user message is outside the window', async () => {
@@ -307,19 +323,19 @@ describe("ChatScroll return to bottom", () => {
     const cancelled = vi.fn(() => fixture.componentRef.setInput('historyLoading', false));
     chat.historyRequested.subscribe(requests);
     chat.historyCancelled.subscribe(cancelled);
-    dimensions.height = 850;
+    dimensions.height = 500;
     fixture.componentRef.setInput('initialHistoryPrefetch', false);
     fixture.componentRef.setInput('historyBefore', true);
     fixture.componentRef.setInput('historyAfter', true);
-    moveTo(225); // Both edges are equally close.
-    const wheel = async (deltaY: number) => {
+    moveTo(50); // Both edges are equally close.
+    const wheel = async (deltaY: number, count: number) => {
       viewport.dispatchEvent(new WheelEvent('wheel', { deltaY }));
-      await new Promise(requestAnimationFrame);
+      await vi.waitFor(() => expect(requests).toHaveBeenCalledTimes(count));
       fixture.detectChanges();
     };
-    await wheel(-100);
+    await wheel(-100, 1);
     expect(requests.mock.calls.map(args => args[0])).toEqual([{ direction: 'before', source: 'reader' }]);
-    await wheel(100);
+    await wheel(100, 2);
     expect(cancelled).toHaveBeenCalledOnce();
     expect(requests.mock.calls.map(args => args[0])).toEqual([
       { direction: 'before', source: 'reader' }, { direction: 'following', source: 'reader' },
@@ -330,7 +346,7 @@ describe("ChatScroll return to bottom", () => {
     const { fixture, viewport, moveTo } = await setup();
     fixture.componentRef.setInput('initialHistoryPrefetch', false);
     fixture.componentRef.setInput('historyBefore', true);
-    moveTo(200);
+    moveTo(40);
     const requests = vi.fn();
     fixture.componentInstance.historyRequested.subscribe(requests);
     const evidence = document.createElement('pre');
@@ -346,8 +362,8 @@ describe("ChatScroll return to bottom", () => {
     expect(requests).not.toHaveBeenCalled();
     evidence.scrollTop = 0;
     await wheelUp();
-    expect(requests).toHaveBeenCalledExactlyOnceWith({ direction: 'before', source: 'reader' });
-    expect(viewport.scrollTop).toBe(200);
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledExactlyOnceWith({ direction: 'before', source: 'reader' }));
+    expect(viewport.scrollTop).toBe(40);
   });
 
   for (const reading of [false, true]) it(`prefetches older history without ${reading ? 'overriding a reader who scrolls during the request' : 'dropping end following when the partial turn is replaced'}`, async () => {

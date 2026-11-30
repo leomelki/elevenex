@@ -8,13 +8,10 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('ex-session-chat ex-agent-picker > button'));
   const chat = (fn, value) => capture.component('ex-session-chat', fn, value);
   const move = async (edge) => {
-    // Absolute scrollTop coordinates use the settled range. The dedicated
-    // scrollbar scenario covers relative wheel input during reconciliation.
-    await capture.waitFor(() => !document.querySelector('ex-session-chat .viewport.reconciling-history'));
     // Native scroll container plus trusted wheel input supplies direction/intent.
     await capture.evaluate(edge => {
       const viewport = document.querySelector('ex-session-chat ex-chat-scroll .viewport');
-      viewport.scrollTop = edge === 'top' ? 300 : viewport.scrollHeight - viewport.clientHeight - 300;
+      viewport.scrollTop = edge === 'top' ? 170 : viewport.scrollHeight - viewport.clientHeight - 170;
     }, edge);
     await capture.settle();
     const box = await capture.evaluate(() => {
@@ -75,7 +72,7 @@ export default async function* (capture) {
     await capture.theme(theme); await capture.viewport(1100, 800);
     await capture.evaluate(() => document.querySelector('ex-composer textarea').focus());
     await chat(c => c.agentId.set('scroll-inspector'));
-    await capture.waitFor(() => document.querySelector('.agent-dialog .entries')?.textContent.includes('The transaction boundary is safe.'));
+    await capture.waitFor(() => document.querySelector('.agent-dialog .pinned-result')?.textContent.includes('The transaction boundary is safe.'));
     await capture.waitFor(() => document.querySelector('.agent-dialog .entries')?.textContent.includes('Inspect the payment retry handler.'));
     assert.equal(await capture.evaluate(() => !!document.querySelector('.agent-dialog .page-link, .agent-dialog footer button')), false);
     await capture.settle();
@@ -83,7 +80,7 @@ export default async function* (capture) {
     await capture.component('ex-connected-workspace-demo', c => { c.fixture.chat.agentReply = 'error'; });
     await capture.click('.agent-dialog .head-actions ex-icon-button:first-child button');
     await capture.waitFor(() => document.querySelector('.agent-dialog [role=alert]'));
-    assert.ok(await capture.evaluate(() => document.querySelector('.agent-dialog .entries')?.textContent.includes('The transaction boundary is safe.')));
+    assert.ok(await capture.evaluate(() => document.querySelector('.agent-dialog .pinned-result')?.textContent.includes('The transaction boundary is safe.')));
     yield { name: `${theme}-agent-history-error`, inspect: ['.agent-dialog'] };
     await capture.component('ex-connected-workspace-demo', c => { c.fixture.chat.agentReply = 'ready'; });
     await capture.viewport(800, 700); await capture.reducedMotion(true);

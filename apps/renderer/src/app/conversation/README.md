@@ -147,7 +147,8 @@ at 40% of the chat height. CDK virtual scrolling keeps only a small buffered set
 of markers mounted, even with thousands of supplied turns. Faded edges indicate
 more history; hovering or focusing reveals a position count and scrollbar, and
 marker tooltips include the prompt, ordinal and status. It follows the current
-message when idle, but holds its position during pointer/keyboard browsing.
+message after transcript scrolling settles and holds its position during
+pointer or keyboard browsing.
 Changing the history window releases that hold. Arrow keys, Page Up/Down and
 Home/End browse without moving the chat; Enter/Space selects. There is one Tab
 stop, with focus retained on the viewport while virtual rows change. Resize and
@@ -182,7 +183,7 @@ that request keeps ownership of their reading position.
 The contextual reminder is a centered glass capsule sized to its prompt, echoing
 the title island: an ↑ in an accent well and the prompt on one ellipsized line.
 The whole capsule is one control that scrolls back to the message and rings it.
-Between exchanges its width eases to the new prompt's.
+Prompt changes update the same quote in place after scrolling settles.
 
 Peek: resting a mouse on a clipped prompt charges the capsule for the 320ms wait
 (it swells to 102.5%, its border warms toward the accent and the ↑ well fills),
@@ -206,14 +207,9 @@ The source prompt must be fully above a 12%-of-height reading buffer (clamped to
 prevents a barely clipped prompt from immediately being repeated. Viewports
 below 240px suppress it. Background history reads and failures retain the available reminder; their status
 sits at the lower left, clear of the reminder and return control. Removing a focused
-reminder hands focus to the transcript. During a fast wheel scroll, the capsule
-holds its current prompt and catches up when scrolling settles.
-
-Motion: on first paint the reminder is simply there. Later it un-blurs and
-springs in from 88% scale (`dur-glide`, `ease-spring`) and leaves on `ease-in`
-at `dur-fast`. Angular tracks the aside's own animation, so it always carries the
-longest one. Jumping straight into another exchange keeps the reminder and blurs
-the new prompt in over the old one. Under reduced motion no motion classes are applied and changes are immediate.
+reminder hands focus to the transcript. When the reading probe crosses the
+reminder threshold, the capsule appears or clears in one paint. Peek motion
+responds to pointer dwell or keyboard focus and honors reduced motion.
 
 Connected owners supply `historyBefore`, `historyAfter`, `historyLoading`,
 `historyError` and `historyRevision` through `Chat`/`ChatScroll`. Edge proximity
@@ -227,13 +223,9 @@ its offset after either operation. Within a long turn, `data-chat-row` identifie
 individual timeline rows so prepending work preserves the answer's offset as well.
 The scroll owner records several visible rows so a neighboring row can preserve
 the reader's position if the first folds or leaves the window.
-For a large range change, the viewport carries its previous scroll extent into
-the first paint and reconciles the native scrollbar in small steps. The range
-and scroll origin change together so the anchored text stays still. Wheel input
-within the overlapping scroll ranges can continue while the range settles.
-Input that reaches beyond a temporary edge uses the final range immediately.
-With reduced motion the viewport applies the final extent and anchored position
-in one paint.
+The viewport applies the new native scroll extent and the anchored position in
+the same paint. A reader-initiated page starts when the gesture settles within
+64px of the requested edge.
 The transcript remains bounded.
 If the reader reverses direction, moves well away from the requested edge, or
 opens visible work during a pending read, `historyCancelled` lets the owner

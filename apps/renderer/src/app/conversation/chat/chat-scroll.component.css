@@ -27,12 +27,6 @@
   background: linear-gradient(transparent, var(--surface));
   pointer-events: none;
 }
-.viewport.reconciling-history {
-  overflow-anchor: none;
-}
-.reconciling-history .track {
-  overflow: clip;
-}
 .history-status {
   position: absolute;
   z-index: 7;
@@ -208,64 +202,6 @@ button:focus-visible {
   line-clamp: 3;
 }
 
-/* Motion. First paint carries no enter class. Angular tracks the aside's own
-   animation, so the aside fades for as long as the capsule moves: it un-blurs
-   and springs in from 88%, and leaves at about half that on ease-in. */
-.reminder-leave,
-.reminder-leave > * {
-  pointer-events: none;
-}
-.reminder-enter {
-  animation: reminder-in var(--dur-glide) var(--ease-out);
-}
-.reminder-leave {
-  animation: reminder-out var(--dur-fast) var(--ease-in) forwards;
-}
-@keyframes reminder-in { from { opacity: 0; } }
-@keyframes reminder-out { to { opacity: 0; } }
-.reminder-enter > .surface {
-  animation: island-in var(--dur-glide) var(--ease-spring);
-}
-.reminder-leave > .surface {
-  animation: island-out var(--dur-fast) var(--ease-in) forwards;
-}
-@keyframes island-in {
-  0% {
-    filter: blur(6px);
-    transform: translateY(calc(-1 * var(--space-2))) scale(0.88);
-  }
-  45% { filter: blur(0); }
-}
-@keyframes island-out {
-  to {
-    filter: blur(4px);
-    transform: translateY(calc(-1 * var(--space-1))) scale(0.94);
-  }
-}
-/* A different exchange un-blurs its text in place of the old one. The old
-   line leaves out of flow so the capsule can ease to the new width. */
-.quote-enter {
-  animation: quote-in var(--dur-base) var(--ease-out) 40ms backwards;
-}
-.quote-leave {
-  position: absolute;
-  inset: 3px var(--space-1) auto;
-  animation: quote-out var(--dur-fast) var(--ease-in) forwards;
-}
-@keyframes quote-in {
-  from {
-    opacity: 0;
-    filter: blur(3px);
-    transform: translateY(3px);
-  }
-}
-@keyframes quote-out {
-  to {
-    opacity: 0;
-    filter: blur(3px);
-    transform: translateY(-3px);
-  }
-}
 .return {
   position: absolute;
   z-index: 6;
@@ -311,14 +247,6 @@ button:focus-visible {
   box-shadow: var(--focus-ring), var(--shadow-pop);
 }
 @media (prefers-reduced-motion: reduce) {
-  .reminder-enter,
-  .reminder-enter > *,
-  .reminder-leave,
-  .reminder-leave > *,
-  .quote-enter,
-  .quote-leave {
-    animation: none;
-  }
   .surface,
   .glyph {
     transition: none;

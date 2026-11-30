@@ -40,7 +40,11 @@ export default async function* (capture) {
         id, kind, text, timestamp: '2026-11-19T10:00:00Z',
         toolId: null, toolName: null, toolKind: null, input: '', error: false, truncated: false, ...extra,
       });
-      const items = [row('request', 'user', 'Review the transcript of this long-running task.')];
+      const items = [
+        row('earlier-request', 'user', 'Check the initial configuration.'),
+        row('earlier-answer', 'assistant', 'The initial configuration is ready.'),
+        row('request', 'user', 'Review the transcript of this long-running task.'),
+      ];
       for (let n = 0; n < 180; n++) {
         items.push(row('call-' + n, 'tool_use', '', {
           toolId: 'check-' + n, toolName: 'Command', toolKind: 'bash', input: JSON.stringify({ command: 'pnpm test' }),
@@ -53,6 +57,7 @@ export default async function* (capture) {
     await capture.component('ex-machine-workspace', owner => owner.store.selectSession({ taskId: '11', sessionId: '101' }));
     await capture.waitFor(() => document.querySelector('[data-chat-row="reply-179"]'));
     assert.equal(await chat(owner => owner.store.progressiveLoading()), false);
+    assert.ok(await chat(owner => owner.store.before()), 'The fixture needs an older page to hold and cancel');
     const counts = await capture.evaluate(selector => document.querySelector(selector).textContent, worked);
     const head = await chat(owner => owner.store.items()[0].id);
 
@@ -67,7 +72,7 @@ export default async function* (capture) {
     await demo(owner => owner.fixture.chat.holdReads(true));
     await wheel(80);
     assert.equal(await chat(owner => owner.store.historyLoading()), false, 'Scrolling down started an older-page read');
-    await wheel(-100);
+    await wheel(-180);
     await capture.waitFor(() => window.ng.getComponent(document.querySelector('ex-session-chat')).store.historyLoading());
     await wheel(65);
     await capture.waitFor(() => !window.ng.getComponent(document.querySelector('ex-session-chat')).store.historyLoading());

@@ -96,7 +96,6 @@ button {
   flex: none;
   border-radius: var(--radius-full);
   background: var(--line-strong);
-  transition: transform var(--dur-glide) var(--ease-glide);
   transform-origin: right;
 }
 button:hover .bar,
@@ -117,7 +116,6 @@ button[data-state="live"] .bar {
   background: var(--running);
 }
 @media (prefers-reduced-motion: reduce) {
-  .bar,
   .position {
     transition: none;
   }

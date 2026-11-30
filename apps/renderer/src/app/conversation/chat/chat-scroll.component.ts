@@ -1,6 +1,6 @@
 import {
   afterNextRender,
-  afterEveryRender,
+  afterRenderEffect,
   contentChildren,
   ChangeDetectionStrategy,
   Component,
@@ -21,7 +21,6 @@ import {
   TooltipDirective,
 } from "../../ui";
 import { MessageComponent } from "./message.component";
-import { ChatHistoryScroll } from "./chat-history-scroll";
 import { ChatSendScroll } from "./chat-send-scroll";
 import type { ChatHistoryRequest } from "../conversation.models";
 interface Reminder {
@@ -37,7 +36,8 @@ interface ReadingAnchor {
 /** Resting on the reminder this long reads as intent; passing over it doesn't.
  * The capsule's charge transition in CSS lasts exactly as long. */
 const PEEK_DELAY = 320;
-const FAST_SCROLL_SETTLE_MS = 100;
+const SCROLL_SETTLE_MS = 100;
+const READER_HISTORY_MARGIN = 64;
 const historyMargin = (height: number) => Math.min(480, height * 0.75);
 
 /** Find the first ordered edge below a reading line. Most frames retain the
@@ -85,8 +85,6 @@ export class ChatScrollComponent {
   private followingEnd = true;
   private lastFollowingTop = 0;
   private previousFollowTop: number | undefined;
-  private paintedScroll = { top: 0, height: 0 };
-  private historyScroll?: ChatHistoryScroll;
   private paintedRevision = 0;
   private historyPending = false;
   private lastHistoryDirection: "before" | "following" = "before";
@@ -116,10 +114,6 @@ export class ChatScrollComponent {
       }
       target = target.parentElement;
     }
-    if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL &&
-        Math.abs(event.deltaY) >= Math.max(120, viewport.clientHeight / 3))
-      this.deferReminder();
-    this.historyScroll?.prepareWheel(event);
     this.beginHistoryScroll(event.deltaY < 0 ? "before" : "following");
   }
   onViewportPointerDown(event: PointerEvent): void {
@@ -129,8 +123,7 @@ export class ChatScrollComponent {
     // get their direction from the first actual movement of the viewport.
     this.nativeScrollOrigin = undefined;
     if (event.pointerType === "mouse" && event.clientX < gutter) return;
-    this.historyScroll?.finish();
-    this.nativeScrollOrigin = this.historyScroll?.top ?? viewport.scrollTop;
+    this.nativeScrollOrigin = viewport.scrollTop;
     this.disclosure = undefined;
     this.interruptSendReveal();
   }
@@ -138,6 +131,7 @@ export class ChatScrollComponent {
     this.nativeScrollOrigin = undefined;
   }
   private beginHistoryScroll(direction: "before" | "following"): void {
+    this.deferScrollUpdates();
     this.nativeScrollOrigin = undefined;
     this.disclosure = undefined;
     this.historyIntent = { direction, source: "reader" };
@@ -189,7 +183,6 @@ export class ChatScrollComponent {
     if (fresh.length && (this.followingEnd || fresh.some(message => message.revealOnArrival()))) {
       this.disclosure = undefined;
       this.interruptSendReveal();
-      this.historyScroll?.finish();
       const viewport = this.viewport().nativeElement;
       const anchor = this.paintedTail;
       // A bounded history refresh can remove rows above us in the same render.
@@ -238,7 +231,6 @@ export class ChatScrollComponent {
   onViewportKey(event: KeyboardEvent): void {
     if (event.target === event.currentTarget &&
       ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) {
-      this.historyScroll?.finish();
       this.beginHistoryScroll(["ArrowUp", "PageUp", "Home"].includes(event.key) || (event.key === " " && event.shiftKey)
         ? "before" : "following");
     }
@@ -254,19 +246,6 @@ export class ChatScrollComponent {
   readonly arming = signal(false);
   private peekTimer: ReturnType<typeof setTimeout> | null = null;
   private surfaceMorph: Animation | null = null;
-  /** Keyed by prompt so a different exchange swaps its text instead of editing it. */
-  readonly pinQuotes = computed(() => {
-    const pin = this.pin();
-    return pin ? [pin] : [];
-  });
-  /** First paint is simply there; later appearances slide in. */
-  private readonly motionReady = signal(false);
-  /** Read when the reminder changes. Under reduced motion no motion class is
-   * applied at all, since an enter class without an animation never clears. */
-  private readonly motionAllowed = signal(true);
-  readonly reminderMotion = computed(() => this.motionReady() && this.motionAllowed());
-  /** Only a change between two exchanges blurs text; a fresh reminder slides as one. */
-  readonly quoteMotion = signal(false);
   readonly unread = signal(false);
   readonly returnLabel = computed(() =>
     this.unread() ? "New messages. Scroll to bottom" : "Scroll to bottom",
@@ -274,7 +253,6 @@ export class ChatScrollComponent {
   readonly viewport =
     viewChild.required<ElementRef<HTMLDivElement>>("viewport");
   readonly content = viewChild.required<ElementRef<HTMLDivElement>>("content");
-  private readonly track = viewChild.required<ElementRef<HTMLDivElement>>("track");
   private readonly reminderElement = viewChild<ElementRef<HTMLElement>>("reminderElement");
   private readonly destroy = inject(DestroyRef);
   private readonly injector = inject(Injector);
@@ -286,8 +264,9 @@ export class ChatScrollComponent {
   private readonly rows = new WeakMap<Element, NodeListOf<Element>>();
   private scrollbarWidth = -1;
   private frame: number | null = null;
-  private reminderTimer?: ReturnType<typeof setTimeout>;
+  private scrollSettleTimer?: ReturnType<typeof setTimeout>;
   private lastActive = "";
+  private publishedActive = "";
   private lastScrollHeight = 0;
   private lastViewportHeight = 0;
   private highlight: Animation | null = null;
@@ -306,52 +285,52 @@ export class ChatScrollComponent {
       this.historyError();
       if (this.contentReady) this.scheduleMeasure();
     });
-    afterEveryRender(() => {
-      if (this.contentReady && this.paintedRevision !== this.historyRevision()) {
+    afterRenderEffect(() => {
+      const revision = this.historyRevision();
+      if (this.contentReady && this.paintedRevision !== revision) {
         const viewport = this.viewport().nativeElement;
         if (this.followingEnd && !this.historyAfter()) {
           // A short tail can prefetch older history while still pinned. Its
           // first partial turn may be replaced when its prompt arrives, so no
           // retained DOM anchor can keep the latest reply in place.
-          this.historyScroll?.finish();
           viewport.scrollTop = viewport.scrollHeight;
-        } else if (this.historyScroll) {
+        } else {
           // Account for native scroll anchoring instead of adding a height delta
           // twice. This also handles removing content at the opposite edge.
           const retained = this.findReadingAnchor();
           if (retained) {
-            const top = this.historyScroll.top + retained.element.getBoundingClientRect().top - retained.top;
-            this.historyScroll.restore(this.paintedScroll, top);
-          } else this.historyScroll.finish();
+            const delta = retained.element.getBoundingClientRect().top - retained.top;
+            if (Math.abs(delta) >= 0.5) viewport.scrollTop += delta;
+          }
         }
-        this.paintedRevision = this.historyRevision();
-        this.lastScrollHeight = this.historyScroll?.height ?? viewport.scrollHeight;
+        this.paintedRevision = revision;
+        this.lastScrollHeight = viewport.scrollHeight;
         this.updatePosition();
+        this.scheduleMeasure();
       }
       if (!this.historyLoading() && this.historyPending) {
         this.historyPending = false;
         // Hidden work is not progress towards filling the viewport. Repeated
         // reads here can walk an entire long turn without the reader moving.
-        if ((this.historyScroll?.height ?? this.viewport().nativeElement.scrollHeight) <= this.requestedHeight)
+        if (this.viewport().nativeElement.scrollHeight <= this.requestedHeight)
           this.historyBudget = 0;
         this.scheduleMeasure();
       }
-      this.revealArrivals();
     });
+    afterRenderEffect(() => this.revealArrivals());
     this.destroy.onDestroy(() => {
-      clearTimeout(this.reminderTimer);
+      clearTimeout(this.scrollSettleTimer);
       this.endPeek();
       this.surfaceMorph?.cancel();
       this.highlight?.cancel();
-      this.historyScroll?.cancel();
       this.sendScroll?.cancel();
       for (const message of this.arrivingMessages) message.finishArrival();
     });
     afterNextRender(() => {
       this.contentReady = true;
+      this.paintedRevision = this.historyRevision();
       const viewport = this.viewport().nativeElement;
       const content = this.content().nativeElement;
-      this.historyScroll = new ChatHistoryScroll(viewport, this.track().nativeElement, content, this.motion);
       this.refreshMessages();
       this.atEnd.set(this.startAtEnd());
       this.followingEnd = this.startAtEnd();
@@ -404,20 +383,19 @@ export class ChatScrollComponent {
         if (this.frame !== null) cancelAnimationFrame(this.frame);
       });
       this.measure();
-      afterNextRender(() => this.motionReady.set(true), { injector: this.injector });
     });
   }
   onScroll(): void {
     const viewport = this.viewport().nativeElement;
-    const top = this.historyScroll?.top ?? viewport.scrollTop;
-    if (this.reminderTimer !== undefined) this.deferReminder();
+    const top = viewport.scrollTop;
+    if (this.scrollSettleTimer !== undefined) this.deferScrollUpdates();
     if (this.nativeScrollOrigin !== undefined && top !== this.nativeScrollOrigin)
       this.beginHistoryScroll(top < this.nativeScrollOrigin ? "before" : "following");
     // Layout can move the end after the last bottom write or restore its
     // starting offset. Keep following at either position while reconciling.
     const layoutPending = this.followingEnd && !this.historyAfter() && !this.disclosure &&
       (top === this.previousFollowTop || (top === this.lastFollowingTop &&
-        ((this.historyScroll?.height ?? viewport.scrollHeight) !== this.lastScrollHeight ||
+        (viewport.scrollHeight !== this.lastScrollHeight ||
           viewport.clientHeight !== this.lastViewportHeight)));
     if (!this.sendScroll && !layoutPending) this.updatePosition();
     this.cancelDistantHistory();
@@ -428,8 +406,8 @@ export class ChatScrollComponent {
   }
   private updatePosition(): void {
     const viewport = this.viewport().nativeElement;
-    const height = this.historyScroll?.height ?? viewport.scrollHeight;
-    const top = this.historyScroll?.top ?? viewport.scrollTop;
+    const height = viewport.scrollHeight;
+    const top = viewport.scrollTop;
     const gap = height - top - viewport.clientHeight;
     this.followingEnd = !this.historyAfter() && gap <= 1;
     if (this.followingEnd) this.lastFollowingTop = top;
@@ -458,7 +436,7 @@ export class ChatScrollComponent {
     this.setPeek(false);
   }
   private promptClipped(): boolean {
-    const quote = this.reminderElement()?.nativeElement.querySelector<HTMLElement>(".quote:not(.quote-leave)");
+    const quote = this.reminderElement()?.nativeElement.querySelector<HTMLElement>(".quote");
     return !!quote && quote.scrollHeight > quote.clientHeight + 1;
   }
   private setPeek(open: boolean): void {
@@ -472,7 +450,6 @@ export class ChatScrollComponent {
   scrollToMessage(id: string): void {
     this.disclosure = undefined;
     this.interruptSendReveal();
-    this.historyScroll?.finish();
     const target = this.messages.find(
       (message) => message.dataset["userMessage"] === id,
     ) ?? this.content().nativeElement.querySelector<HTMLElement>(
@@ -485,7 +462,6 @@ export class ChatScrollComponent {
   revealAgentAnchor(target: HTMLElement): void {
     this.disclosure = undefined;
     this.interruptSendReveal();
-    this.historyScroll?.finish();
     if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1;
     target.focus({ preventScroll: true });
     this.revealAnchor(target);
@@ -499,6 +475,7 @@ export class ChatScrollComponent {
       viewport.scrollTop - 24);
     if (top < viewport.scrollHeight - viewport.clientHeight - 1)
       this.followingEnd = false;
+    if (!this.reducedMotion()) this.deferScrollUpdates();
     viewport.scrollTo({
       top,
       behavior: this.reducedMotion() ? "instant" : "smooth",
@@ -514,14 +491,16 @@ export class ChatScrollComponent {
   scrollToEnd(behavior: ScrollBehavior = "smooth"): void {
     this.disclosure = undefined;
     this.interruptSendReveal();
-    this.historyScroll?.finish();
     const viewport = this.viewport().nativeElement;
     // Keep the return control present until native smooth scrolling arrives.
     // Claiming the end early would hide/reveal it on intermediate scroll events.
     if (behavior === "instant" || this.reducedMotion()) {
       viewport.scrollTop = viewport.scrollHeight;
       this.updatePosition();
-    } else viewport.scrollTo({ top: viewport.scrollHeight, behavior });
+    } else {
+      this.deferScrollUpdates();
+      viewport.scrollTo({ top: viewport.scrollHeight, behavior });
+    }
   }
   returnToEnd(): void {
     // The control becomes inert at the end. Move focus to the transcript first
@@ -537,9 +516,7 @@ export class ChatScrollComponent {
     this.requestHistory(this.historyIntent);
   }
   private rememberReadingAnchor(view = this.viewport().nativeElement.getBoundingClientRect()): void {
-    const viewport = this.viewport().nativeElement;
     if (view.height <= 0) return;
-    this.paintedScroll = { top: viewport.scrollTop, height: viewport.scrollHeight };
     const { top, bottom } = view;
     const children = this.anchors ??= this.content().nativeElement.querySelectorAll("[data-chat-anchor]");
     // The DOM is bounded by the connected owner's transcript window. Keep the
@@ -600,7 +577,7 @@ export class ChatScrollComponent {
     // that case can evict the answer still in view. Overflowing conversations
     // prefetch once per gesture; only an underfilled viewport chains pages.
     const viewport = this.viewport().nativeElement;
-    this.requestedHeight = this.historyScroll?.height ?? viewport.scrollHeight;
+    this.requestedHeight = viewport.scrollHeight;
     this.historyBudget = this.requestedHeight > viewport.clientHeight ? 0 : this.historyBudget - 1;
     // Loading above a pinned tail must not relinquish end following. An actual
     // reader scroll updates atEnd normally while the request is pending.
@@ -611,9 +588,8 @@ export class ChatScrollComponent {
     this.historyRequested.emit(intent);
   }
   private cancelDistantHistory(): void {
-    if (!this.historyPending || !this.historyLoading() || !this.historyScroll) return;
-    const height = this.viewport().nativeElement.clientHeight;
-    const { top, height: contentHeight } = this.historyScroll;
+    if (!this.historyPending || !this.historyLoading()) return;
+    const { clientHeight: height, scrollTop: top, scrollHeight: contentHeight } = this.viewport().nativeElement;
     const distance = this.lastHistoryDirection === "before" ? top : contentHeight - top - height;
     // A quick reversal during a held read can put the reader inside the part
     // of the window that the pending page would evict. Allow nearby scrolling.
@@ -644,15 +620,14 @@ export class ChatScrollComponent {
   private measure(): void {
     const viewport = this.viewport().nativeElement;
     const revealing = this.maintainDisclosurePosition(viewport);
-    const height = this.historyScroll?.height ?? viewport.scrollHeight;
-    const top = this.historyScroll?.top ?? viewport.scrollTop;
+    const height = viewport.scrollHeight;
+    const top = viewport.scrollTop;
     const contentChanged = height !== this.lastScrollHeight;
     const resized = viewport.clientHeight !== this.lastViewportHeight;
     const restored = top === this.previousFollowTop;
     this.previousFollowTop = undefined;
     if (this.sendScroll) this.sendScroll.reconcile();
     else if (!revealing && (resized || contentChanged || restored) && this.followingEnd) {
-      this.historyScroll?.finish();
       const from = viewport.scrollTop;
       viewport.scrollTop = viewport.scrollHeight;
       if (viewport.scrollTop !== from) this.previousFollowTop = from;
@@ -670,10 +645,12 @@ export class ChatScrollComponent {
     this.measurePrompts(bounds);
     this.rememberPosition();
     this.rememberReadingAnchor(bounds);
-    if (!this.historyError() && !this.sendScroll && !revealing && this.historyBudget > 0 && viewport.clientHeight > 0) {
-      // Prefetch before an edge is reached. One owner request remains in flight;
-      // successful short pages can keep filling a tall viewport automatically.
-      const margin = historyMargin(viewport.clientHeight);
+    const canPage = this.historyIntent.source === 'prefetch' || this.scrollSettleTimer === undefined;
+    if (canPage && !this.historyError() && !this.sendScroll && !revealing && this.historyBudget > 0 && viewport.clientHeight > 0) {
+      // Move the bounded window only at its edge. Paging from deeper in the
+      // transcript may evict material the reader is about to scroll into.
+      const margin = this.historyIntent.source === 'reader'
+        ? READER_HISTORY_MARGIN : historyMargin(viewport.clientHeight);
       const underfilled = height <= viewport.clientHeight;
       if (this.historyIntent.direction === "before" && this.historyBefore() && top < margin &&
           (this.historyIntent.source === 'reader' || !this.atEnd() || underfilled))
@@ -705,14 +682,15 @@ export class ChatScrollComponent {
     this.nextPromptIndex = firstBelow(this.messages, 'top', viewport.top + 16, this.nextPromptIndex);
     const candidate = this.messages[this.nextPromptIndex - 1];
     const id = candidate?.dataset["userMessage"] ?? "";
-    if (id !== this.lastActive) {
-      this.lastActive = id;
+    this.lastActive = id;
+    // Keep reading state current for live completion. The visible controls can
+    // wait until the gesture ends instead of recycling markers under the reader.
+    if (this.scrollSettleTimer !== undefined) return;
+    if (id !== this.publishedActive) {
+      this.publishedActive = id;
       this.activeExchange.emit(id);
     }
     if (!this.reminder()) { this.setReminder(null); return; }
-    // Swapping the capsule mid-fling changes text, dimensions and backdrop
-    // composition at the same time Chromium is rasterizing new transcript tiles.
-    if (this.reminderTimer !== undefined) return;
     // Both probes use the same ordered prompts. If a later prompt starts
     // inside the upper reading area, it is still visible and needs no reminder.
     const probe = viewport.top + Math.min(160, Math.max(48, viewport.height * 0.28));
@@ -729,28 +707,26 @@ export class ChatScrollComponent {
       : "";
     this.setReminder(text ? { id, text } : null);
   }
-  private deferReminder(): void {
-    clearTimeout(this.reminderTimer);
-    this.reminderTimer = setTimeout(() => {
-      this.reminderTimer = undefined;
+  isReadingExchange(id: string): boolean {
+    return this.lastActive === id && !this.atEnd();
+  }
+  private deferScrollUpdates(): void {
+    clearTimeout(this.scrollSettleTimer);
+    this.scrollSettleTimer = setTimeout(() => {
+      this.scrollSettleTimer = undefined;
       this.scheduleMeasure();
-    }, FAST_SCROLL_SETTLE_MS);
+    }, SCROLL_SETTLE_MS);
   }
   private setReminder(reminder: Reminder | null): void {
     if (!reminder && this.reminderElement()?.nativeElement.contains(document.activeElement))
       this.viewport().nativeElement.focus({ preventScroll: true });
     const current = this.pin();
     if (current?.id === reminder?.id && current?.text === reminder?.text) return;
-    const motion = !this.reducedMotion();
-    const swap = !!current && !!reminder && current.id !== reminder.id;
-    this.motionAllowed.set(motion);
-    this.quoteMotion.set(motion && swap);
     if (!reminder) this.endPeek();
-    if (motion && swap) this.morphSurface("--dur-slow", "--ease-out");
+    this.surfaceMorph?.cancel();
     this.pin.set(reminder);
   }
-  /** The capsule sizes to its prompt. Ease its box from the painted size to the
-   * next one: between two prompts' widths, or between one and three lines. */
+  /** Ease the capsule between its resting and expanded line clamps. */
   private morphSurface(duration: string, easing: string): void {
     const surface = this.reminderElement()?.nativeElement.querySelector<HTMLElement>(".surface");
     if (!surface || typeof surface.animate !== "function") return;

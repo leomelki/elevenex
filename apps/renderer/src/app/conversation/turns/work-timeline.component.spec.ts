@@ -63,6 +63,8 @@ async function settle(fixture: ComponentFixture<ChatComponent>): Promise<void> {
 }
 afterEach(() => {
   TestBed.resetTestingModule();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.querySelectorAll("ex-chat").forEach((e) => e.remove());
 });
 
@@ -441,11 +443,30 @@ describe("message-delimited work sections", () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("keeps activity visible when the turn being read finishes", async () => {
+  it("keeps activity visible when a turn finishes during a scroll gesture", async () => {
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {}
+      disconnect(): void {}
+    });
+    const getBounds = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("viewport")) return new DOMRect(0, 100, 600, 400);
+      if (this.hasAttribute("data-user-message"))
+        return new DOMRect(0, 160 - (this.closest(".viewport")?.scrollTop ?? 0), 600, 40);
+      return getBounds.call(this);
+    });
     const steps = [say("reading"), tool("command")];
     const { host, fixture, update } = setup(exchange(steps));
-    fixture.componentInstance.active.set("turn");
-    fixture.componentInstance.scroll()?.atEnd.set(false);
+    const viewport = host.querySelector<HTMLElement>(".viewport")!;
+    Object.defineProperties(viewport, {
+      clientHeight: { value: 400 },
+      scrollHeight: { value: 1200 },
+    });
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -120 }));
+    viewport.scrollTop = 320;
+    viewport.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+    expect(fixture.componentInstance.active()).toBe("");
     update(exchange(steps, { status: "done", answer: "Done." }));
     await settle(fixture);
     expect(host.querySelector(".work")?.getAttribute("aria-expanded")).toBe("true");
