@@ -95,9 +95,10 @@ const FINAL_RUNTIME_PACKAGE_PLANS = {
     optionalFiles: ['ffmpeg.LICENSE', 'ffmpeg.README'],
   },
   'better-sqlite3': {
-    files: ['package.json', 'LICENSE'],
+    // Keep the runtime binding at the path used by bindings, without build
+    // objects, static libraries, or the test extension.
+    files: ['package.json', 'LICENSE', 'build/Release/better_sqlite3.node'],
     directories: ['lib'],
-    optionalDirectories: ['build/Release'],
   },
   'node-pty': {
     files: ['package.json', 'LICENSE'],

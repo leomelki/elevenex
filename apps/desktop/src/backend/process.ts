@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { fork, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { boundedBody } from './download';
@@ -57,6 +58,7 @@ function environment(installation: InstalledBackend, root: string, port: number,
 }
 
 async function waitReady(url: string, version: string, signal: AbortSignal): Promise<void> {
+  const fastPollingUntil = performance.now() + 2000;
   while (true) {
     signal.throwIfAborted();
     try {
@@ -66,7 +68,9 @@ async function waitReady(url: string, version: string, signal: AbortSignal): Pro
         if (info && typeof info === 'object' && 'backendSha' in info && info.backendSha === version) return;
       } else await response.body?.cancel();
     } catch { signal.throwIfAborted(); }
-    await delay(200, undefined, { signal });
+    // Most starts finish quickly. Back off to the normal cadence on slow
+    // machines while keeping the same version check and overall timeout.
+    await delay(performance.now() < fastPollingUntil ? 50 : 200, undefined, { signal });
   }
 }
 

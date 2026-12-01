@@ -4,6 +4,7 @@ const { mkdtemp, readdir, readFile, writeFile, rm } = require('node:fs/promises'
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { execFile } = require('node:child_process');
+const { ReadableStream } = require('node:stream/web');
 const { promisify } = require('node:util');
 const { backendRelease } = require('../dist/backend/release');
 const { downloadBackend, releaseResponse } = require('../dist/backend/download');
@@ -101,6 +102,42 @@ test('downloads reject malformed checksums, wrong filenames, partial and oversiz
       return new Response(archive(), { headers: { 'content-length': length } });
     }), /size|Incomplete/);
   }
+});
+
+test('download starts the archive request during checksum lookup and cancels it on an invalid checksum', { timeout: 5000 }, async t => {
+  const root = await temporary(t);
+  const destination = join(root, 'backend.tar.gz');
+  const checksum = Promise.withResolvers();
+  const cancelled = Promise.withResolvers();
+  let archiveSignal;
+  const download = downloadBackend(release, destination, AbortSignal.timeout(3000), () => {}, async (url, init) => {
+    if (String(url).endsWith('.sha256')) return checksum.promise;
+    archiveSignal = init.signal;
+    return new Response(new ReadableStream({ cancel: () => cancelled.resolve() }));
+  });
+  const rejected = assert.rejects(download, /Invalid backend archive checksum file/);
+  try {
+    assert.equal(archiveSignal?.aborted, false);
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    checksum.resolve(new Response('invalid'));
+    await rejected;
+  }
+  await cancelled.promise;
+  assert.deepEqual(await readdir(root), []);
+});
+
+test('archive extraction preserves file contents across decompression chunks and tar padding', async t => {
+  const root = await temporary(t);
+  const path = join(root, 'large.tar.gz');
+  const body = Buffer.from('large file with different offsets\n'.repeat(12_001));
+  await writeFile(path, archive([
+    { name: 'backend/large', body },
+    { name: 'backend/after', body: 'after large file' },
+  ]));
+  await extractBackend(path, root, signal());
+  assert.deepEqual(await readFile(join(root, 'backend/large')), body);
+  assert.equal(await readFile(join(root, 'backend/after'), 'utf8'), 'after large file');
 });
 
 test('safe extraction rejects traversal, links, devices, duplicate files and truncated archives', async t => {

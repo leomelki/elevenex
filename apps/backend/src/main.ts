@@ -290,6 +290,8 @@ async function bootstrap() {
   // Publish a harness-reachable MCP endpoint before module initialization can
   // bootstrap missions. Socket-only desktop transport has no public TCP API.
   await app.get(McpAgentEndpointService).prepare();
+  // Capture against the fully configured environment while Nest initializes.
+  shellEnvService.startWarmup();
   await app.init();
 
   const edgeProxyServer = createEdgeProxyServer({

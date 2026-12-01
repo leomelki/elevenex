@@ -5,6 +5,8 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 
 const BLOCK = 512;
+const FILE_CHUNK = 64 * 1024;
+const GUNZIP_CHUNK = 128 * 1024;
 const MAX_EXPANDED_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_ENTRIES = 100_000;
 
@@ -17,6 +19,14 @@ class TarReader {
   constructor(private readonly source: AsyncIterator<Buffer>, private readonly signal: AbortSignal) {}
 
   async read(length: number): Promise<Buffer> {
+    this.signal.throwIfAborted();
+    const end = this.offset + length;
+    if (end <= this.chunk.length) {
+      const bytes = this.chunk.subarray(this.offset, end);
+      this.offset = end;
+      return bytes;
+    }
+
     const result = Buffer.alloc(length);
     let written = 0;
     while (written < length) {
@@ -103,7 +113,7 @@ export async function extractBackend(archive: string, destination: string, signa
 
 /** Shared confined archive reader. Callers select a fixed trusted archive root. */
 export async function extractArchive(archive: string, destination: string, signal: AbortSignal, rootName: string, omit: (name: string) => boolean = () => false): Promise<void> {
-  await pipeline(createReadStream(archive), createGunzip(), async (source: AsyncIterable<Buffer>) => {
+  await pipeline(createReadStream(archive), createGunzip({ chunkSize: GUNZIP_CHUNK }), async (source: AsyncIterable<Buffer>) => {
     const reader = new TarReader(source[Symbol.asyncIterator](), signal);
     let attributes: Record<string, string> = {};
     let longName: string | undefined;
@@ -151,7 +161,7 @@ export async function extractArchive(archive: string, destination: string, signa
       const name = archivePath(rawName, rootName);
       if (omit(name)) {
         for (let remaining = size; remaining > 0;) {
-          const count = Math.min(64 * 1024, remaining);
+          const count = Math.min(FILE_CHUNK, remaining);
           await reader.read(count); remaining -= count;
         }
         await reader.read((BLOCK - size % BLOCK) % BLOCK);
@@ -167,7 +177,7 @@ export async function extractArchive(archive: string, destination: string, signa
         const file = await open(path, 'wx', mode);
         try {
           for (let remaining = size; remaining > 0;) {
-            const bytes = await reader.read(Math.min(64 * 1024, remaining));
+            const bytes = await reader.read(Math.min(FILE_CHUNK, remaining));
             let offset = 0;
             while (offset < bytes.length) offset += (await file.write(bytes, offset, bytes.length - offset)).bytesWritten;
             remaining -= bytes.length;

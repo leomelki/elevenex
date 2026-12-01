@@ -1,8 +1,10 @@
 # Subprocess environments
 
 `system-paths.ts` owns bounded global and per-worktree login-shell captures,
-binary discovery and environment assembly. `ShellEnvService` warms the global
-capture at startup; HTTP activity schedules throttled refreshes.
+binary discovery and environment assembly. `ShellEnvService` starts the global
+capture once the MCP endpoint is configured, in parallel with module
+initialization. Backend readiness still gives that capture the configured
+bootstrap wait. HTTP activity schedules throttled refreshes.
 
 `shell-refresh-queue.ts` owns admission, priorities, coalescing, queue deadlines
 and cancellation. `account-shell.ts` isolates NSS/LDAP account discovery in one
@@ -11,10 +13,9 @@ short validation cache. The application service closes the queue, captures and
 account worker on shutdown.
 
 Codex app-server startup awaits `buildAugmentedEnvAsync()` before resolving the
-CLI and spawning it. Model discovery begins during module initialization, before
-`ShellEnvService`'s application-bootstrap hook; it must join the bounded,
-coalesced shell capture rather than start with an incomplete environment. Warm
-app-server requests reuse the initialized process without another capture.
+CLI and spawning it. Model discovery begins during module initialization and
+joins the bounded, coalesced shell capture. Warm app-server requests reuse
+the initialized process without another capture.
 
 Global refreshes replace the previous shell-owned projection instead of merging
 indefinitely into `process.env`. Launch-time settings and later application

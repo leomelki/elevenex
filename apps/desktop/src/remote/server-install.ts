@@ -1,7 +1,7 @@
 import { writeFile, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { downloadBackend, type DownloadProgress } from '../backend/download';
+import { downloadBackend, ReleaseHttpError, type DownloadProgress } from '../backend/download';
 import { extractBackend } from '../backend/archive';
 import { backendRelease, type BackendRelease } from '../backend/release';
 
@@ -16,17 +16,30 @@ export async function installFromServer(
     const stage = await mkdtemp(join(destination, '.download-'));
     try {
       // One slow host cannot indefinitely postpone the client transfer fallback.
-      const attemptSignal = AbortSignal.any([signal, AbortSignal.timeout(45_000)]);
+      const deadline = AbortSignal.timeout(45_000);
+      const attemptSignal = AbortSignal.any([signal, deadline]);
       const archive = join(stage, 'archive.tar.gz');
-      const digest = await download(release, archive, attemptSignal, progress);
-      await extractBackend(archive, stage, attemptSignal);
-      attemptSignal.throwIfAborted();
-      await rename(join(stage, 'backend'), join(destination, 'backend'));
-      await writeFile(join(destination, 'installation.sha256'), digest, { mode: 0o600 });
-      return;
-    } catch {
-      signal.throwIfAborted();
-      if (attempt === 2) throw new Error('Server download failed after three attempts');
+      let received = 0;
+      const digest = await download(release, archive, attemptSignal, value => {
+        received = value.receivedBytes;
+        progress(value);
+      }).catch((error: unknown) => {
+        signal.throwIfAborted();
+        // A host that received no bytes within one attempt, or was denied
+        // access to the release, can immediately try the desktop transfer.
+        if ((deadline.aborted && received === 0)
+          || (error instanceof ReleaseHttpError && [401, 403, 404, 407, 410].includes(error.status))) throw error;
+        if (attempt === 2) throw new Error('Server download failed after three attempts', { cause: error });
+      });
+      if (digest !== undefined) {
+        // A verified archive with invalid contents will fail the same way on
+        // every retry. Let the caller fall back after cleanup.
+        await extractBackend(archive, stage, attemptSignal);
+        attemptSignal.throwIfAborted();
+        await rename(join(stage, 'backend'), join(destination, 'backend'));
+        await writeFile(join(destination, 'installation.sha256'), digest, { mode: 0o600 });
+        return;
+      }
     } finally {
       await rm(stage, { recursive: true, force: true, maxRetries: 3 });
     }

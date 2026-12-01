@@ -40,9 +40,35 @@ test('server checksum and unsafe archive failures never publish an installation'
     const remote = releaseFetch(release, unsafe ? tar([{ name: 'backend/../escape', body: 'unsafe' }]) : archive(), unsafe ? {} : { checksum: '0'.repeat(64) });
     await assert.rejects(installFromServer(root, release, AbortSignal.timeout(10000), () => {}, async (...args) => {
       attempts++; return downloadBackend(...args, remote.request);
-    }), /three attempts/);
-    assert.equal(attempts, 3); assert.deepEqual(await readdir(root), []);
+    }), unsafe ? /Unsafe backend archive path/ : /three attempts/);
+    assert.equal(attempts, unsafe ? 1 : 3); assert.deepEqual(await readdir(root), []);
   }
+});
+
+test('server falls back without retrying when the release host denies access', async t => {
+  const root = await temporary(t);
+  let attempts = 0;
+  const remote = releaseFetch(release, archive(), { status: 403 });
+  await assert.rejects(installFromServer(root, release, AbortSignal.timeout(10000), () => {}, async (...args) => {
+    attempts++;
+    return downloadBackend(...args, remote.request);
+  }), /HTTP 403/);
+  assert.equal(attempts, 1);
+  assert.deepEqual(await readdir(root), []);
+});
+
+test('server falls back after the first timed-out attempt with no data', async t => {
+  const root = await temporary(t);
+  const timeout = new globalThis.DOMException('Download deadline', 'TimeoutError');
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(timeout));
+  let attempts = 0;
+  await assert.rejects(installFromServer(root, release, new AbortController().signal, () => {}, async (_release, _destination, signal) => {
+    attempts++;
+    signal.throwIfAborted();
+    assert.fail('Expected the attempt to time out');
+  }), { name: 'TimeoutError' });
+  assert.equal(attempts, 1);
+  assert.deepEqual(await readdir(root), []);
 });
 
 test('cancellation during server retry backoff cleans up and stops subsequent attempts', async t => {
@@ -66,7 +92,7 @@ for (const mode of ['server', 'fallback', 'development']) test(`native bootstrap
   const digest = createHash('sha256').update(bytes).digest('hex');
   const preload = join(home, 'fetch.cjs');
   const calls = join(home, 'calls');
-  await writeFile(preload, `globalThis.fetch=async url=>{require('fs').appendFileSync(${JSON.stringify(calls)},'1');if(${fails})throw Error('offline');return String(url).endsWith('.sha256')?new Response('${digest}  ${release.archiveName}'):new Response(Buffer.from('${bytes.toString('base64')}','base64'));};`);
+  await writeFile(preload, `globalThis.fetch=async url=>{require('fs').appendFileSync(${JSON.stringify(calls)},'1');if(${fails})return new Response(null,{status:403});return String(url).endsWith('.sha256')?new Response('${digest}  ${release.archiveName}'):new Response(Buffer.from('${bytes.toString('base64')}','base64'));};`);
   await writeFile(join(bin, 'node'), `#!/bin/sh\nexec ${shellQuote(process.execPath)} --require ${shellQuote(preload)} "$@"\n`, { mode: 0o700 });
   const nonce = randomBytes(16).toString('hex');
   const namespace = development ? 'd'.repeat(32) : undefined;
@@ -85,7 +111,7 @@ for (const mode of ['server', 'fallback', 'development']) test(`native bootstrap
   });
   assert.equal(await exited, 0, diagnostics); assert.equal(sent, fails || development);
   if (development) await assert.rejects(readFile(calls), { code: 'ENOENT' });
-  else assert.equal((await readFile(calls, 'utf8')).length, fails ? 3 : 2);
+  else assert.equal((await readFile(calls, 'utf8')).length, 2);
   const root = join(home, '.elevenex', development ? `desktop-remote-dev/${namespace}` : 'desktop-remote', 'runtimes');
   assert.deepEqual(await readdir(root), [`${release.tag}-${release.target}`]);
   assert.equal(await readFile(join(root, `${release.tag}-${release.target}`, 'installation.sha256'), 'utf8'), digest);

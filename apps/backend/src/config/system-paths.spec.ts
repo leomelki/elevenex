@@ -23,6 +23,7 @@ let children: MockShellProcess[];
 const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 
 jest.mock('@nestjs/common', () => ({
+  Injectable: () => (target: unknown) => target,
   Logger: jest.fn(() => ({ log: jest.fn(), warn: jest.fn() })),
 }));
 
@@ -219,6 +220,28 @@ describe('findBinary PATH precedence', () => {
     );
     expect(mockSpawn).toHaveBeenCalledTimes(1);
     expect(mockExecSync).not.toHaveBeenCalled();
+  });
+
+  it('shares an early shell capture with bootstrap and the first tool launch', async () => {
+    const { ShellEnvService } =
+      require('./shell-env.service.js') as typeof import('./shell-env.service.js');
+    const service = new ShellEnvService();
+    mockSpawn.mockImplementation(() => createShellProcess());
+    service.startWarmup();
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+
+    const launch = systemPaths.buildAugmentedEnvAsync({});
+    const bootstrap = jest.fn();
+    const ready = service.onApplicationBootstrap().then(bootstrap);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(bootstrap).not.toHaveBeenCalled();
+
+    await closeShellProcess(children[0], envOutput('/shell/bin'));
+    await ready;
+    expect((await launch).PATH).toContain('/shell/bin');
+    await service.onApplicationBootstrap();
+    expect(mockSpawn).toHaveBeenCalledTimes(1);
+    service.onModuleDestroy();
   });
 });
 

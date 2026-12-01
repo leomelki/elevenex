@@ -14,6 +14,21 @@ const run = promisify(execFile);
 const agentRequire = createRequire(require.resolve('../../../packages/browser-agent/package.json'));
 const backendRequire = createRequire(require.resolve('../../backend/package.json'));
 
+test('SQLite staging keeps the runtime binding and removes build intermediates', async t => {
+  const modules = await mkdtemp(join(tmpdir(), 'elevenex-sqlite-archive-'));
+  t.after(() => rm(modules, { recursive: true, force: true }));
+  const release = join(modules, 'better-sqlite3/build/Release');
+  await mkdir(join(release, 'obj.target'), { recursive: true });
+  for (const file of ['better_sqlite3.node', 'sqlite3.a', 'test_extension.node', 'obj.target/better_sqlite3.node']) {
+    await writeFile(join(release, file), 'fixture');
+  }
+  pruneStagedNodeModules(modules);
+  assert.equal(await readFile(join(release, 'better_sqlite3.node'), 'utf8'), 'fixture');
+  for (const file of ['sqlite3.a', 'test_extension.node', 'obj.target']) {
+    await assert.rejects(stat(join(release, file)), { code: 'ENOENT' });
+  }
+});
+
 test('browser runtime packages remain usable after final pruning and archive extraction', async t => {
   const root = await mkdtemp(join(tmpdir(), 'elevenex-backend-archive-'));
   t.after(() => rm(root, { recursive: true, force: true }));

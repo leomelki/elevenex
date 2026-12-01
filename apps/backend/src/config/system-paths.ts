@@ -1050,8 +1050,9 @@ export async function buildAugmentedEnvAsync(
 }
 
 /** Keep backend readiness responsive while a custom slow shell warms in the background. */
-export async function warmShellEnvironment(): Promise<boolean> {
-  const pending = refreshLoginShellEnv(true);
+export async function warmShellEnvironment(
+  pending = refreshLoginShellEnv(true),
+): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([

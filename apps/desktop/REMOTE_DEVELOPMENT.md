@@ -247,13 +247,16 @@ Release-platform certification remains outstanding.
 The selected desktop release's `elevenex-backend-<target>.tar.gz` and checksum are
 first downloaded on a **POSIX server**, when its PATH provides Node 22+. This optional
 installer receives the same HTTPS host/redirect allowlist, bounded download and
-safe archive validators as the client. It tries three times, each bounded to 45
-seconds, with one- and two-second backoff. It validates checksums, paths, entry
-types and expanded size before publishing anything. No download errors or signed
-release URLs are copied into diagnostics. A host without compatible Node skips
-direct downloads; bundled Node is still included in every installed runtime.
+safe archive validators as the client. It retries download failures up to
+three attempts, each bounded to 45 seconds, with one- and two-second backoff.
+An access denial, missing asset, timed-out download with no data, or rejection
+of a verified archive goes straight to the client transfer. It validates
+checksums, paths, entry types and expanded size before publishing anything.
+No download errors or signed release URLs are copied into diagnostics.
+A host without compatible Node skips direct downloads. Bundled Node is
+included in every installed runtime.
 
-After three failures (or without compatible Node), the client downloads and
+When a direct install fails or is unavailable, the client downloads and
 validates the archive, then streams it over the authenticated SSH channel into a
 private remote staging directory. An application-owned client archive cache
 coalesces downloads, hashing and extraction across hosts. Cancelling one host
