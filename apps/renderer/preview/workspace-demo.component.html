@@ -1,4 +1,5 @@
 <ex-app-shell
+  #shell
   [panelOpen]="panelOpen()"
   [wideReview]="wide()"
   (panelCloseRequested)="panelOpen.set(false); wide.set(false)" (reviewExited)="wide.set(false)"
@@ -128,6 +129,7 @@
           [mode]="reviewMode()"
           [wrap]="wrap()"
           [wide]="wide()"
+          [settledWidth]="shell.settledPanelWidth()"
           (modeChange)="reviewMode.set($event)"
           (wrapChange)="wrap.set($event)"
           (wideChange)="wide.set($event)"

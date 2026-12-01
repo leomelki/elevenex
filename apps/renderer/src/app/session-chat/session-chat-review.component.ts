@@ -33,6 +33,8 @@ export class SessionChatReviewComponent {
   readonly initialSource = input<SessionChatChangeSource>('net');
   readonly standalone = input(false);
   readonly wide = input(false);
+  /** Where the containing panel's width comes to rest; see `DiffReviewComponent.settledWidth`. */
+  readonly settledWidth = input<number>();
   readonly unreachable = input<string>();
   readonly reconnectRequested = output<void>();
   readonly wideChange = output<boolean>();

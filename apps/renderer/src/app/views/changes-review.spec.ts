@@ -134,6 +134,41 @@ describe('Changes review usability', () => {
     expect(wide).toHaveBeenCalledExactlyOnceWith(false);
   });
 
+  it('chooses the wide layout from the settled width so it opens with the panel', () => {
+    const fixture = TestBed.createComponent(DiffReviewComponent);
+    fixture.componentRef.setInput('files', files);
+    fixture.componentRef.setInput('layoutControls', false);
+    fixture.componentRef.setInput('splitAvailable', true);
+    fixture.componentRef.setInput('commentsEnabled', false);
+    fixture.componentRef.setInput('settledWidth', 440);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const review = root.querySelector<HTMLElement>('.review')!;
+    expect(review.classList).not.toContain('layout-motion');
+    // The panel is still narrow when wider review starts; layout follows where it will rest.
+    fixture.componentRef.setInput('wide', true);
+    fixture.componentRef.setInput('settledWidth', 1200);
+    fixture.detectChanges();
+    expect(review.classList).toContain('navigator');
+    expect(review.classList).toContain('roomy');
+    expect(review.classList).toContain('layout-motion');
+    expect(fixture.componentInstance.canSplit()).toBe(true);
+    // Resizing applies at once rather than animating the column.
+    fixture.componentRef.setInput('settledWidth', 540);
+    fixture.detectChanges();
+    expect(review.classList).not.toContain('navigator');
+    expect(review.classList).not.toContain('layout-motion');
+    expect(fixture.componentInstance.canSplit()).toBe(false);
+    fixture.componentRef.setInput('settledWidth', 1200);
+    fixture.detectChanges();
+    fixture.componentRef.setInput('wide', false);
+    fixture.componentRef.setInput('settledWidth', 440);
+    fixture.detectChanges();
+    expect(review.classList).not.toContain('navigator');
+    expect(review.classList).toContain('layout-motion');
+    expect(root.querySelector('.toolbar-fold')?.hasAttribute('inert')).toBe(false);
+  });
+
   it('disables unavailable empty-review actions', () => {
     const fixture = TestBed.createComponent(DiffReviewComponent);
     fixture.detectChanges();
@@ -152,7 +187,8 @@ describe('Changes review usability', () => {
     fixture.componentRef.setInput('filter', '');
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
-    expect(root.querySelector('.toolbar')).toBeNull();
+    // The file navigation folds away beside the navigator and leaves the tab order.
+    expect(root.querySelector('.toolbar-fold')?.hasAttribute('inert')).toBe(true);
     expect(root.querySelector('[aria-label="Wrap lines"]')).toBeNull();
     const changed = vi.fn();
     fixture.componentInstance.filterChange.subscribe(changed);

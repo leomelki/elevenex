@@ -51,7 +51,7 @@
       </div>
     } @else {
       <ex-diff-review [class.refreshing]="busy()" [attr.aria-busy]="busy()" [files]="files()" [fileOffset]="result.offset" [totalFiles]="result.total" (filePageRequested)="pageFiles($event)"
-        [contents]="contents()" [activeFileId]="activeFile()" [wide]="wide()" [showWideToggle]="false" [layoutControls]="false"
+        [contents]="contents()" [activeFileId]="activeFile()" [wide]="wide()" [settledWidth]="settledWidth()" [showWideToggle]="false" [layoutControls]="false"
         [filter]="repositoryAvailable() ? draft() : null" (filterChange)="filter($event)"
         [wrap]="wrap()" [fullFilesAvailable]="false" [splitAvailable]="true" [split]="split()" [commentsEnabled]="false" [openFilesAvailable]="!standalone() && !unreachable()"
         (openFileRequested)="openFileRequested.emit($event)" (fileSelected)="activeFile.set($event)" (fileRequested)="request($event)" (gapRequested)="requestGap($event)" (viewedChange)="viewed($event)"

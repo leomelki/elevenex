@@ -18,9 +18,15 @@
 .modes button { min-height: var(--space-6); border: 0; border-radius: var(--radius-xs); padding: 0 var(--space-2); background: transparent; color: var(--ink-muted); font: inherit; font-size: var(--text-caption-size); cursor: pointer; }
 .modes button[aria-pressed="true"] { color: var(--ink); background: var(--surface-raised); box-shadow: var(--shadow-raised); }
 .main { display: flex; flex: 1; min-height: 0; }
-aside { display: flex; flex-direction: column; width: 0; flex: none; overflow: hidden; opacity: 0; transition: width var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-out); }
-.navigator aside { width: 264px; opacity: 1; border-right: 1px solid var(--line); }
-.navigator-head { display: flex; flex-direction: column; gap: var(--space-2); width: 264px; box-sizing: border-box; padding: var(--space-3) var(--space-3) var(--space-1); }
+.toolbar-fold { flex: none; }
+/* The navigator's contents hang from its moving edge, so they slide out from
+   behind the diff column instead of being uncovered by it. */
+aside { display: flex; flex-direction: column; align-items: flex-end; width: 0; flex: none; overflow: hidden; opacity: 0; box-shadow: inset -1px 0 transparent; }
+.navigator aside { width: 264px; opacity: 1; box-shadow: inset -1px 0 var(--line); }
+/* Entering or leaving wider review moves the column with the panel, on its curve and duration. */
+.layout-motion aside { transition: width var(--dur-slow) var(--ease-in-out), opacity var(--dur-fast) var(--ease-in), box-shadow var(--dur-fast) var(--ease-in); }
+.layout-motion.navigator aside { transition: width var(--dur-slow) var(--ease-in-out), opacity var(--dur-slow) var(--ease-out) 40ms, box-shadow var(--dur-base) var(--ease-out); }
+.navigator-head { flex: none; display: flex; flex-direction: column; gap: var(--space-2); width: 264px; box-sizing: border-box; padding: var(--space-3) var(--space-3) var(--space-1); }
 aside ex-change-list { flex: 1; min-height: 0; width: 264px; padding: 0 var(--space-2) var(--space-2); box-sizing: border-box; }
 .filter { display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: var(--control-height); padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-muted); background: var(--surface); transition: border-color var(--dur-fast) var(--ease-out); }
 .filter:focus-within { border-color: var(--accent); }
@@ -32,6 +38,8 @@ aside ex-change-list { flex: 1; min-height: 0; width: 264px; padding: 0 var(--sp
 .progress b { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width var(--dur-base) var(--ease-out); }
 .scroller { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: auto; }
 .stream { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-6); }
+.roomy .stream { gap: var(--space-4); padding: var(--space-4) var(--space-4) var(--space-8); }
+.layout-motion .stream { transition: gap var(--dur-slow) var(--ease-in-out), padding var(--dur-slow) var(--ease-in-out); }
 .stream:empty { display: none; }
 .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100%; gap: var(--space-2); padding: var(--space-8); box-sizing: border-box; color: var(--ink-muted); font-size: var(--text-ui-size); text-align: center; }
 .empty p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
@@ -41,12 +49,9 @@ aside ex-change-list { flex: 1; min-height: 0; width: 264px; padding: 0 var(--sp
 .file-menu ex-change-list { flex: 1; min-height: 0; height: auto; }
 .file-menu p { margin: auto; color: var(--ink-muted); font-size: var(--text-caption-size); }
 .pages { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-1); color: var(--ink-muted); font-size: var(--text-overline-size); }
-/* Matches the navigator signal's width limit; resizing the window hides the sidebar without animating it. */
 @container (max-width: 600px) {
-  aside { display: none; }
   .toolbar { flex-wrap: wrap; }
 }
-@container (min-width: 760px) {
-  .stream { gap: var(--space-4); padding: var(--space-4) var(--space-4) var(--space-8); }
+@media (prefers-reduced-motion: reduce) {
+  .layout-motion aside, .layout-motion.navigator aside, .layout-motion .stream, .filter, .progress b { transition: none; }
 }
-@media (prefers-reduced-motion: reduce) { aside, .filter, .progress b { transition: none; } }

@@ -1,10 +1,13 @@
 import { A11yModule } from '@angular/cdk/a11y';
 import { OverlayModule } from '@angular/cdk/overlay';
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, ElementRef, inject, input, linkedSignal, output, signal, viewChild, viewChildren } from '@angular/core';
-import { ButtonComponent, IconComponent, IconButtonComponent } from '../ui';
+import { ButtonComponent, FoldComponent, IconComponent, IconButtonComponent } from '../ui';
 import { ChangeListComponent } from './change-list.component';
 import { DiffFileComponent } from './diff-file.component';
 import { ChangeFile, DiffComment, DiffContextRequest, DiffFileContent, DiffFileRequest, DiffGapRequest, ReviewMode, fileName } from './view.models';
+
+/** The navigator column's CSS width; its divider is an inset shadow. */
+const NAVIGATOR_WIDTH = 264;
 
 interface ReadingAnchor { readonly fileId: string; readonly lineId?: string; readonly offset: number }
 interface GapAnchor {
@@ -16,7 +19,7 @@ interface GapAnchor {
 
 @Component({
   selector: 'ex-diff-review',
-  imports: [A11yModule, OverlayModule, ButtonComponent, IconComponent, IconButtonComponent, ChangeListComponent, DiffFileComponent],
+  imports: [A11yModule, OverlayModule, ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, ChangeListComponent, DiffFileComponent],
   templateUrl: './diff-review.component.html',
   styleUrl: './diff-review.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -57,12 +60,33 @@ export class DiffReviewComponent {
   readonly commented = output<DiffComment>();
   readonly openFileRequested = output<string>();
   readonly exitRequested = output<void>();
+  /**
+   * The width this review comes to rest at while its host animates it, such as
+   * an expanding side panel. Layout follows the destination, so the file
+   * column, gutters and split open with the motion rather than partway through.
+   */
+  readonly settledWidth = input<number>();
   private readonly contentWidth = signal(0);
   private readonly reviewWidth = signal(Number.POSITIVE_INFINITY);
+  private readonly scrollbarWidth = signal(0);
+  private readonly layoutWidth = computed(() => this.settledWidth() ?? this.reviewWidth());
   /** The file navigator sidebar replaces the jump toolbar when the wide review has room for it. */
-  protected readonly navigator = computed(() => this.wide() && this.reviewWidth() > 600);
-  /** Whether the diff column currently has room for a side-by-side layout. */
-  readonly canSplit = computed(() => this.splitAvailable() && !this.commentsEnabled() && this.contentWidth() >= 560);
+  protected readonly navigator = computed(() => this.wide() && this.layoutWidth() > 600);
+  protected readonly roomy = computed(() => this.layoutWidth() >= 760);
+  /**
+   * Layout changes caused by entering or leaving wider review travel with the
+   * panel; those from resizing the window or panel apply at once.
+   */
+  protected readonly layoutMotion = linkedSignal<{ wide: boolean; navigator: boolean; roomy: boolean }, boolean>({
+    source: () => ({ wide: this.wide(), navigator: this.navigator(), roomy: this.roomy() }),
+    computation: (next, previous) => previous !== undefined && previous.source.wide !== next.wide,
+  });
+  private readonly settledContentWidth = computed(() => {
+    const settled = this.settledWidth();
+    return settled === undefined ? this.contentWidth() : settled - (this.navigator() ? NAVIGATOR_WIDTH : 0) - this.scrollbarWidth();
+  });
+  /** Whether the diff column has, or is about to have, room for a side-by-side layout. */
+  readonly canSplit = computed(() => this.splitAvailable() && !this.commentsEnabled() && this.settledContentWidth() >= 560);
   protected readonly sideBySide = computed(() => this.canSplit() && this.split());
   protected readonly names = fileName;
   protected readonly listOpen = linkedSignal({ source: this.navigator, computation: () => false });
@@ -110,6 +134,7 @@ export class DiffReviewComponent {
       const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
         this.contentWidth.set(root.clientWidth);
         this.reviewWidth.set(section.clientWidth);
+        this.scrollbarWidth.set(root.offsetWidth - root.clientWidth);
         schedule();
       });
       observer?.observe(root);

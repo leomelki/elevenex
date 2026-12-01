@@ -70,7 +70,7 @@
       <div workspaceChanges #workspaceChanges class="review-content">
         @if (selectedReview(); as target) {
           @if (shell.panelPresent() && panel() === 'changes' && active()) {
-            <ex-session-chat-review [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" [target]="target" [repositoryAvailable]="store.taskReviewAvailable() && store.selectedTask()?.state === 'ready'" [taskName]="store.selectedTask()?.name ?? ''" (openFileRequested)="openCode(target, $event)" [wide]="shell.panelWide()" (wideChange)="wideReview.set($event)" (exitRequested)="wideReview.set(false)" />
+            <ex-session-chat-review [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" [target]="target" [repositoryAvailable]="store.taskReviewAvailable() && store.selectedTask()?.state === 'ready'" [taskName]="store.selectedTask()?.name ?? ''" (openFileRequested)="openCode(target, $event)" [wide]="shell.panelWide()" [settledWidth]="shell.settledPanelWidth()" (wideChange)="wideReview.set($event)" (exitRequested)="wideReview.set(false)" />
           }
         } @else {
           <p class="review-hint">{{ store.selectedTask() ? 'Open Review beneath a reply for its recorded changes. Repository comparisons require a ready task and a compatible engine.' : 'Choose a task to review its changes.' }}</p>

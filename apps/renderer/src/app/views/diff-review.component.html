@@ -1,7 +1,8 @@
-<section #section class="review" [class.navigator]="navigator()" aria-label="Changes review" tabindex="0" (keydown)="keydown($event)">
-  @if (!navigator() || layoutControls()) {
+<section #section class="review" [class.navigator]="navigator()" [class.roomy]="roomy()" [class.layout-motion]="layoutMotion()" aria-label="Changes review" tabindex="0" (keydown)="keydown($event)">
+  <!-- The file navigation folds away as the navigator opens beside it, in the same motion. -->
+  <ex-fold class="toolbar-fold" [open]="!navigator() || layoutControls()">
     <div class="toolbar">
-      @if (!navigator()) {
+      @if (!navigator() || !layoutControls()) {
         <div class="file-navigation">
           <button class="jump" type="button" cdkOverlayOrigin #filesOrigin="cdkOverlayOrigin"
             [attr.aria-expanded]="listOpen()" [title]="current()?.path ?? 'Changed files'"
@@ -58,7 +59,7 @@
         </div>
       }
     </div>
-  }
+  </ex-fold>
   <div class="main">
     <aside [attr.inert]="!navigator() ? '' : null" [attr.aria-hidden]="!navigator() ? 'true' : null">
       <div class="navigator-head">

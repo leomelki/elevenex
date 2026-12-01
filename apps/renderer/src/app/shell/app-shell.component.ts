@@ -69,6 +69,20 @@ export class AppShellComponent {
   protected readonly panelWidth = computed(() => this.availableWidth() > 0
     ? Math.max(this.panelMinimum(), Math.min(this.panelMaximum(), this.preferredWidth() ?? this.defaultWidth()))
     : null);
+  /** The receded chat's edge beside a takeover; `availableWidth` already excludes the gutter. */
+  private readonly chatPeekWidth = signal(0);
+  /**
+   * Where the panel's width comes to rest once its current transition ends.
+   * Contents choose their layout from it, so columns and gutters open and
+   * close with the panel's motion instead of partway through or after it.
+   */
+  readonly settledPanelWidth = computed<number | undefined>(() => {
+    const available = this.availableWidth();
+    if (available <= 0) return undefined;
+    // A closing panel keeps its outgoing layout, including a wide one.
+    if (this.panelWide() || this.compact()) return Math.max(0, available - this.chatPeekWidth());
+    return this.panelWidth() ?? undefined;
+  });
   protected readonly canResize = computed(() =>
     this.panelOpen() && !this.takingOver() && this.panelMaximum() > this.panelMinimum());
   readonly panelResizing = linkedSignal({ source: this.canResize, computation: () => false });
@@ -93,6 +107,9 @@ export class AppShellComponent {
       const gutter = Number.parseFloat(styles.getPropertyValue('--space-2')) || 8;
       const defaultWidth = Number.parseFloat(styles.getPropertyValue('--panel-width'));
       if (defaultWidth > 0) this.defaultWidth.set(defaultWidth);
+      // The hidden peek still lays out at the chat-peek width.
+      const peek = this.root.querySelector<HTMLElement>('.peek');
+      this.chatPeekWidth.set(peek?.offsetWidth ?? 0);
       const measure = () => {
         const previous = this.panelWidth();
         this.availableWidth.set(Math.max(0, workspace.clientWidth - gutter));

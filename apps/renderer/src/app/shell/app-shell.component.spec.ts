@@ -156,6 +156,27 @@ describe("Desktop region ownership", () => {
     expect(width()).toBe(440);
   });
 
+  it('reports where the panel width settles before its transition runs, keeping a closing takeover wide', async () => {
+    const fixture = TestBed.createComponent(AppShellComponent);
+    const root: HTMLElement = fixture.nativeElement;
+    Object.defineProperty(root.querySelector('.workspace'), 'clientWidth', { value: 1080 });
+    Object.defineProperty(root.querySelector('.peek'), 'offsetWidth', { value: 40 });
+    const settle = async () => { fixture.detectChanges(); await fixture.whenStable(); };
+    fixture.componentRef.setInput('panelOpen', true);
+    await settle();
+    expect(fixture.componentInstance.settledPanelWidth()).toBe(440);
+    fixture.componentRef.setInput('wideReview', true);
+    await settle();
+    // Matches the takeover's calc(100% - chat peek - gutter).
+    expect(fixture.componentInstance.settledPanelWidth()).toBe(1080 - 40 - 8);
+    const closing = new Promise<void>(() => { /* The outgoing width motion is still running. */ });
+    Object.defineProperty(root.querySelector('.panel'), 'getAnimations', { value: () => [{ transitionProperty: 'width', finished: closing }] });
+    fixture.componentRef.setInput('panelOpen', false);
+    fixture.componentRef.setInput('wideReview', false);
+    await settle();
+    expect(fixture.componentInstance.settledPanelWidth()).toBe(1032);
+  });
+
   it("excludes the closed panel and the covered chat from keyboard navigation", () => {
     const fixture = TestBed.createComponent(AppShellComponent);
     fixture.detectChanges();
