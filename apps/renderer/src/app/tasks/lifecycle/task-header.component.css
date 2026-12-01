@@ -36,6 +36,12 @@ h1 {
   line-height: var(--text-title-line);
   letter-spacing: var(--text-title-tracking);
 }
+/* Keep long titles readable without reserving empty space after short ones. */
+@supports (min-width: calc-size(max-content, min(size, 10ch, 25%))) {
+  h1 {
+    min-width: calc-size(max-content, min(size, 10ch, 25%));
+  }
+}
 .breadcrumb-divider {
   flex: none;
   color: var(--ink-muted);
