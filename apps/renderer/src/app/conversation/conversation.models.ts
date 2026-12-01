@@ -158,6 +158,8 @@ export type StepKind =
 export interface WorkStep {
   readonly id: string;
   readonly kind: StepKind;
+  /** A specific icon for the step, overriding its kind's icon. */
+  readonly icon?: string;
   readonly detail?: string;
   readonly verb?: string;
   readonly status?: "running" | "done" | "failed" | "unknown";

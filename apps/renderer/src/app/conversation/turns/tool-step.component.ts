@@ -87,6 +87,7 @@ export class ToolStepComponent implements OnChanges {
   readonly active = input(true);
   readonly contentRequested = output<ToolContentRequest>();
   readonly openFile = output<string>();
+  readonly openLink = output<string>();
   readonly copiedCode = input<string | null>(null);
   readonly copyCode = output<string>();
   readonly expandedChange = output<boolean>();

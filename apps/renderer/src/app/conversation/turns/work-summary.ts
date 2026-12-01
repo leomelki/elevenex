@@ -221,11 +221,14 @@ export function stepVerb(step: WorkStep, live = false): string {
   return step.verb ?? (live ? present[step.kind] : past[step.kind]);
 }
 export function stepIcon(step: WorkStep): string {
+  if (step.icon) return step.icon;
   if (step.kind === "think") return "bulb";
   if (step.kind === "search") return "search";
   if (step.kind === "run" || step.kind === "test") return "terminal";
   if (step.kind === "edit" || step.kind === "create") return "changes";
   if (step.kind === "web") return "globe";
   if (step.kind === "tool") return "plug";
+  if (step.kind === "ask") return "question";
+  if (step.kind === "list") return "folder";
   return "file";
 }

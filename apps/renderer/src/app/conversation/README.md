@@ -84,7 +84,7 @@ calls have distinct status cues. `ToolStep.detailTruncation` defaults to
 path gives its filename priority. The full target remains in the text and
 hover title.
 
-Expanded tools put the result or change first, followed by relevant request fields in the same view. Long evidence scrolls inside its well. Shortened textual output can open in the paginated reader.
+Expanded tools put the result or change first, followed by request context the heading does not already show; secondary context (a search scope, an agent's model) closes the view as small chips. A successful acknowledgement that only restates the artifact ("Updated file") is omitted; failures are always shown. Each card bounds and scrolls its own content, so the body never nests scrollers. Shortened textual output can open in the paginated reader.
 
 Supply `WorkStep.deferredTool` for a tool with an addressable body and pass an
 `inspectTool` provider to Chat, Turn or WorkTimeline. ToolStep acquires the
@@ -595,9 +595,24 @@ path for both uses.
 
 
 `WorkStep.presentation` accepts a readonly `ToolPresentation` with a short summary,
-optional meta/notice and bounded fields, code, text, diff, patch or list blocks.
-`ToolStep` and live `NowLine` render these through `ToolContentComponent`; the
-legacy string output API remains supported. The ordered blocks contain results
+optional meta/notice and bounded blocks. `ToolStep` and live `NowLine` render
+these through `ToolContentComponent`; the legacy string output API remains
+supported. Choose the block that matches the evidence:
+
+| Block | Use for |
+| --- | --- |
+| `code` | File or command text; `startLine` adds a line-number gutter, `language` enables the shared lexer, and Copy yields the text without numbers |
+| `diff` / `patch` | A replacement or unified patch; the header shows the path (when it differs from the row), an optional `badge` such as `Proposed` and `+N −M` |
+| `files` | Paths with an optional annotation; a shared absolute directory becomes the card title |
+| `matches` | Search hits or references grouped by file, with line numbers and muted context lines |
+| `sources` | Web results; a source with a URL emits the owner's `openLink` intent |
+| `questions` | Asked questions, their options and the recorded answers |
+| `markdown` | Agent-authored prose such as a subagent report or plan, through the shared inert Markdown renderer |
+| `text` | Plain prose; `tone: 'quiet'` for request context such as a prompt, `'danger'` for a failure |
+| `fields` / `list` / `facts` | Structured values, status rows, and secondary chips |
+
+`ToolStep`, `ToolContent` and `ToolBlock` forward `copyCode`, `openLink` and
+`openFile` intents; the owner validates links before opening them. The ordered blocks contain results
 and useful request context in the same view. The terminal renders the command
 and captured text once, alongside parsed supplemental fields when present.
 Approval evidence uses the same renderer. All tool data stays inert text;

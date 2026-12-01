@@ -298,11 +298,50 @@ describe("tool evidence", () => {
     const host: HTMLElement = fixture.nativeElement;
     host.querySelector<HTMLButtonElement>(".head")!.click();
     fixture.detectChanges();
-    const evidence = host.querySelector(".evidence-well")?.textContent;
+    const evidence = host.querySelector(".evidence")?.textContent;
     expect(evidence).toContain("Last match");
     expect(evidence).toContain("/workspace/payments");
     expect(host.querySelector("summary")).toBeNull();
     expect(host.textContent).not.toContain('{"path"');
+  });
+
+  it("renders semantic evidence inertly and routes copies and links through the owner", () => {
+    const fixture = TestBed.createComponent(ToolStepComponent);
+    const copies: string[] = [];
+    const links: string[] = [];
+    fixture.componentInstance.copyCode.subscribe(value => copies.push(value));
+    fixture.componentInstance.openLink.subscribe(value => links.push(value));
+    fixture.componentRef.setInput("detail", "retry.ts");
+    fixture.componentRef.setInput("presentation", {
+      summary: "retry.ts",
+      blocks: [
+        { kind: "code", text: "const a = 1;\nreturn a;", startLine: 20, language: "ts", meta: "Lines 20–21" },
+        { kind: "matches", meta: "1 match in 1 file", groups: [{ path: "src/payments/retry.ts", lines: [{ line: 4, text: "<b>claim()</b>" }] }] },
+        { kind: "files", items: [{ path: "src/jobs/retry.ts", detail: "Deleted" }] },
+        { kind: "sources", items: [{ title: "Retry guide", url: "https://www.example.com/retry", snippet: "Same key" }, { title: "Offline note" }] },
+        { kind: "questions", items: [{ question: "How long?", options: [{ label: "24 hours" }, { label: "7 days" }], answers: ["7 days", "Log it"] }] },
+        { kind: "facts", fields: [{ label: "In", value: "src" }] },
+      ],
+    } satisfies ToolPresentation);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    host.querySelector<HTMLButtonElement>(".head")!.click();
+    fixture.detectChanges();
+    expect([...host.querySelectorAll(".code .line-number")].map(line => line.textContent)).toEqual(["20", "21"]);
+    host.querySelector<HTMLButtonElement>('.card-head ex-icon-button button')!.click();
+    expect(copies).toEqual(["const a = 1;\nreturn a;"]);
+    expect(host.querySelector(".matches b")).toBeNull();
+    expect(host.querySelector(".match-path .filename")?.textContent).toBe("retry.ts");
+    expect(host.querySelector(".files .file-detail")?.textContent).toBe("Deleted");
+    expect(host.querySelector(".sources .host")?.textContent).toBe("example.com");
+    // A source without a URL is plain text rather than a dead control.
+    expect(host.querySelectorAll(".sources button.source-title")).toHaveLength(1);
+    host.querySelector<HTMLButtonElement>(".sources button.source-title")!.click();
+    expect(links).toEqual(["https://www.example.com/retry"]);
+    expect([...host.querySelectorAll(".options .chosen .option-label")].map(option => option.textContent))
+      .toEqual(["7 days", "Log it"]);
+    expect(host.querySelector(".facts")?.textContent).toContain("src");
+    fixture.destroy();
   });
 
   it("updates a running tool in place without resetting its disclosure", () => {

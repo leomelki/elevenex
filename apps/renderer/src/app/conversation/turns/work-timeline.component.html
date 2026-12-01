@@ -173,6 +173,7 @@
                       [open]="openTools().has(step.id)"
                       [active]="rowVisible"
                       [copiedCode]="copiedCode()"
+                      (openLink)="openLink.emit($event)"
                       (openFile)="openFile.emit($event)"
                       (copyCode)="copyCode.emit($event)"
                       (expandedChange)="toolExpanded(step.id, $event)"

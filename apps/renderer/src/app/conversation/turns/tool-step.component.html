@@ -101,6 +101,8 @@
                   [copiedCode]="copiedCode()"
                   [fullContent]="panel.evidence.fullContent"
                   (copyCode)="copyCode.emit($event)"
+                  (openLink)="openLink.emit($event)"
+                  (openFile)="openFile.emit($event)"
                   (contentRequested)="contentRequested.emit($event)"
                 />
               }
@@ -112,6 +114,8 @@
               [copiedCode]="copiedCode()"
               [fullContent]="fullContent()"
               (copyCode)="copyCode.emit($event)"
+              (openLink)="openLink.emit($event)"
+              (openFile)="openFile.emit($event)"
               (contentRequested)="contentRequested.emit($event)"
             />
           } @else if (output()) {

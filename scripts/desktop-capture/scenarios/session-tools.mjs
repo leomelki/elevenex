@@ -86,7 +86,7 @@ export default async function* (capture) {
       await keyboardToggle(selector + ' .head');
       await finish();
       assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .head').getAttribute('aria-expanded'), selector), 'true');
-      const primary = await capture.evaluate(selector => [...document.querySelectorAll(selector + ' .tool-preview .tool-block, ' + selector + ' .tool-preview ex-shell-tool')].map(block => block.textContent).join('\n'), selector);
+      const primary = await capture.evaluate(selector => [...document.querySelectorAll(selector + ' .tool-preview ex-tool-block, ' + selector + ' .tool-preview ex-shell-tool')].map(block => block.textContent).join('\n'), selector);
       assert.ok(primary.trim(), `${name}: missing primary preview`);
       assert.ok(primary.includes(expected), `${name}: missing primary evidence ${expected}`);
       assert.equal(await capture.evaluate(selector => !!document.querySelector(selector + ' summary'), selector), false);

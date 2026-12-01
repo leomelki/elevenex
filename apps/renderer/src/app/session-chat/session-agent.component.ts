@@ -43,7 +43,7 @@ import {
   presentSessionTool,
   sessionToolKind,
 } from "./session-chat-tools";
-import { sessionToolHeading, sessionToolResultHeading } from "./session-tool-heading";
+import { sessionToolHeading, sessionToolIcon, sessionToolResultHeading } from "./session-tool-heading";
 import { formatUsage } from "./session-activity-model";
 import { sessionWorkStatus } from "./session-work-status";
 
@@ -184,7 +184,7 @@ export class SessionAgentComponent {
             return {
               item,
               tool,
-              icon: stepIcon({ id: item.id, kind: sessionToolKind(item) }),
+              icon: stepIcon({ id: item.id, kind: sessionToolKind(item), icon: sessionToolIcon(item.toolKind) }),
               ...sessionToolHeading(item, tool.summary),
               status: outcome ?? (finished ? "done" : "running"),
             };

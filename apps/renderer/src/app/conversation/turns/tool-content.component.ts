@@ -18,4 +18,6 @@ export class ToolContentComponent {
   readonly contentRequested = output<ToolContentRequest>();
   readonly copiedCode = input<string | null>(null);
   readonly copyCode = output<string>();
+  readonly openLink = output<string>();
+  readonly openFile = output<string>();
 }

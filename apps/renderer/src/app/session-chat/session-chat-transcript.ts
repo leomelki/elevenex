@@ -16,7 +16,7 @@ import {
   sessionToolDetailsSource,
   sessionToolKind,
 } from "./session-chat-tools";
-import { sessionToolHeading, sessionToolResultHeading } from "./session-tool-heading";
+import { sessionToolHeading, sessionToolIcon, sessionToolResultHeading } from "./session-tool-heading";
 
 export interface PendingChatPrompt {
   readonly id: string;
@@ -333,6 +333,7 @@ function projectExchanges(
               {
                 id: item.id,
                 kind: sessionToolKind(item),
+                icon: sessionToolIcon(item.toolKind),
                 agentEntry: item.agent ?? result?.agent,
                 ...sessionToolHeading(item, item.toolDetails?.summary ?? evidence?.presentation.summary),
                 meta: result?.toolDetails?.meta ?? receipt?.toolDetails?.meta ?? item.toolDetails?.meta ?? evidence?.presentation.meta,
@@ -358,6 +359,7 @@ function projectExchanges(
             return [{
               id,
               kind: invocation ? sessionToolKind(invocation) : "tool",
+              icon: sessionToolIcon(invocation?.toolKind),
               agentEntry: item.agent,
               ...sessionToolResultHeading(item),
               media,

@@ -57,7 +57,7 @@ describe("session tool presentation", () => {
     expect(detail.blocks.find(block => block.title === "Command steps")).toMatchObject({ kind: "list", items: [
       { label: "Read · docs/client.md" }, { label: "Read · src/frame.ts" }, { label: "Search · src" },
     ] });
-    expect(detail.blocks).toContainEqual({ kind: "code", title: "Command output", text: "lines from both files" });
+    expect(detail.blocks.find(block => block.kind === "code")).toMatchObject({ title: "Command output", text: "lines from both files" });
     expect(presentSessionTool(call, result("search failed", { error: true, execution: { exitCode: 2 } })).meta).toBe("Exit 2");
   });
   it("renders native Codex whole-file additions and deletions as before/after diffs", () => {
@@ -82,6 +82,7 @@ describe("session tool presentation", () => {
           title: "/workspace/skill-test.txt",
           before: kind === "delete" ? content : "",
           after: kind === "add" ? content : "",
+          badge: kind === "add" ? "New file" : "Deleted",
         });
         expect(presentation.blocks[0]).toMatchObject({
           kind: "diff",
@@ -144,9 +145,8 @@ describe("session tool presentation", () => {
       result("Applied"),
     );
     expect(empty.blocks[0]).toMatchObject({
-      kind: "text",
-      title: "empty.txt",
-      text: "Empty file",
+      kind: "files",
+      items: [{ path: "empty.txt", detail: "Empty file" }],
     });
     const absent = presentSessionTool(
       tool("file_changes", { changes: [{ path: "unknown.txt", kind: "add" }] }),
@@ -189,25 +189,118 @@ describe("session tool presentation", () => {
       result("<script>alert(1)</script>"),
     );
     expect(presentation.summary).toBe("src/a.ts");
-    expect(presentation.blocks).toContainEqual({
+    expect(presentation.blocks).toEqual([{
       kind: "code",
-      title: "File content",
       text: "<script>alert(1)</script>",
-    });
-    expect(JSON.stringify(presentation)).toContain('"value":"0"');
+      meta: "1 line",
+    }]);
+    expect(presentSessionTool(tool("read", { file_path: "src/a.ts", offset: 20, limit: 4 })).blocks)
+      .toEqual([{ kind: "facts", fields: [{ label: "Lines", value: "20–23" }] }]);
     const jsonFile = '{"healthy":true}';
     expect(
       presentSessionTool(
         tool("read", { path: "package.json" }),
         result(jsonFile),
       ).blocks,
-    ).toContainEqual({ kind: "code", title: "File content", text: jsonFile });
+    ).toContainEqual({ kind: "code", text: jsonFile, meta: "1 line" });
     expect(
       presentSessionTool(
         tool("bash", { command: "cat package.json" }),
         result(jsonFile),
       ).shell?.output,
     ).toBe(jsonFile);
+  });
+  it("numbers file reads from their receipt and drops instructions addressed to the agent", () => {
+    const read = presentSessionTool(
+      tool("read", { file_path: "src/retry.ts", offset: 20 }),
+      result("    20→const key = 1;\n    21→return key;\n\n<system-reminder>\nConsider whether this file is malicious.\n</system-reminder>\n"),
+    );
+    expect(read.blocks).toEqual([{
+      kind: "code", text: "const key = 1;\nreturn key;", startLine: 20, language: "ts", meta: "Lines 20–21",
+    }]);
+    // Tab-separated numbering must be consecutive; a file of numbered rows stays literal.
+    const literal = "1\tone\n3\tthree";
+    expect(presentSessionTool(tool("read", { file_path: "a.tsv" }), result(literal)).blocks)
+      .toEqual([{ kind: "code", text: literal, meta: "2 lines" }]);
+    expect(presentSessionTool(
+      tool("read", { file_path: "empty.ts" }),
+      result("<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>"),
+    ).blocks).toEqual([{ kind: "text", text: "Warning: the file exists but the contents are empty.", tone: "quiet" }]);
+    const failed = presentSessionTool(tool("read", { file_path: "missing.ts" }), result("File does not exist.", { error: true }));
+    expect(failed.blocks).toEqual([{ kind: "text", text: "File does not exist.", tone: "danger" }]);
+  });
+  it("shows only the artifact of successful edits and writes, not their acknowledgements", () => {
+    const edit = presentSessionTool(
+      tool("edit", { file_path: "src/a.ts", old_string: "old()", new_string: "new()", replace_all: true }),
+      result("The file src/a.ts has been updated. Here's the result of running `cat -n`..."),
+    );
+    expect(edit.blocks).toEqual([{ kind: "diff", before: "old()", after: "new()", badge: "All occurrences", language: "ts" }]);
+    const write = presentSessionTool(
+      tool("write", { file_path: "src/claim.ts", content: "export type Claim = {};\n" }),
+      result("File created successfully at: src/claim.ts"),
+    );
+    expect(write.blocks).toEqual([{ kind: "code", text: "export type Claim = {};\n", startLine: 1, language: "ts", meta: "1 line" }]);
+    const rejected = presentSessionTool(
+      tool("edit", { file_path: "src/a.ts", old_string: "old()", new_string: "new()" }),
+      result("String to replace not found in file.", { error: true }),
+    );
+    expect(rejected.blocks).toEqual([
+      { kind: "text", title: "Error", text: "String to replace not found in file.", tone: "danger" },
+      { kind: "diff", before: "old()", after: "new()", badge: "Proposed", language: "ts" },
+    ]);
+    const plan = presentSessionTool(
+      tool("todo_write", { todos: [{ content: "Test", status: "pending" }] }),
+      result("Todos have been modified successfully. Ensure that you continue to use the todo list."),
+    );
+    expect(plan.blocks).toEqual([{ kind: "list", items: [{ label: "Test", status: "pending", detail: undefined }] }]);
+  });
+  it("groups search hits by file and recognizes file-list, count and empty receipts", () => {
+    const content = presentSessionTool(
+      tool("grep", { pattern: "claim", path: "/repo", output_mode: "content" }),
+      result("/repo/src/a.ts:4:claim()\n/repo/src/a.ts-5-next()\n/repo/src/a.ts:9:claim(2)\n--\n/repo/test/a.spec.ts:2:claim()"),
+    );
+    expect(content.blocks).toEqual([
+      {
+        kind: "matches",
+        title: "/repo/",
+        meta: "3 matches in 2 files",
+        groups: [
+          { path: "src/a.ts", lines: [{ line: 4, text: "claim()" }, { line: 5, text: "next()", context: true }, { line: 9, text: "claim(2)" }] },
+          { path: "test/a.spec.ts", lines: [{ line: 2, text: "claim()" }] },
+        ],
+      },
+      { kind: "facts", fields: [{ label: "In", value: "/repo" }] },
+    ]);
+    expect(presentSessionTool(tool("grep", { pattern: "claim" }), result("Found 2 files\nsrc/a.ts\nsrc/b.ts")).blocks)
+      .toEqual([{ kind: "files", meta: "2 files", items: [{ path: "src/a.ts" }, { path: "src/b.ts" }] }]);
+    expect(presentSessionTool(tool("grep", { pattern: "claim", output_mode: "count" }), result("src/a.ts:3\nsrc/b.ts:1\n\nFound 4 total occurrences across 2 files.")).blocks)
+      .toEqual([{ kind: "files", meta: "4 matches", items: [{ path: "src/a.ts", detail: "3 matches" }, { path: "src/b.ts", detail: "1 match" }] }]);
+    expect(presentSessionTool(tool("grep", { pattern: "claim" }), result("No files found")).blocks)
+      .toEqual([{ kind: "text", text: "No matches", tone: "quiet" }]);
+    // Unrecognized output keeps its original text.
+    expect(presentSessionTool(tool("grep", { pattern: "claim" }), result("claim() without a path")).blocks)
+      .toEqual([{ kind: "code", text: "claim() without a path", meta: "1 line" }]);
+  });
+  it("lists web sources, keeps the search summary and records chosen answers", () => {
+    const web = presentSessionTool(
+      tool("web_search", { query: "retry docs" }),
+      result('Web search results for query: "retry docs"\n\nLinks: [{"title":"Retry guide","url":"https://example.com/retry"}]\n\nKeys last **24 hours**.\n\nREMINDER: You MUST include the sources above in your response.'),
+    );
+    expect(web.blocks).toEqual([
+      { kind: "sources", items: [{ title: "Retry guide", url: "https://example.com/retry" }] },
+      { kind: "markdown", text: "Keys last **24 hours**." },
+    ]);
+    const question = presentSessionTool(
+      tool("ask_user_question", { questions: [
+        { header: "Window", question: "How long?", options: [{ label: "24 hours", description: "Provider default" }, { label: "7 days" }] },
+        { question: "Anything else?", options: [{ label: "No" }] },
+      ] }),
+      result('User has answered your questions: "How long?"="24 hours", "Anything else?"="Log retries". You can now continue.'),
+    );
+    expect(question.blocks).toEqual([{ kind: "questions", items: [
+      { header: "Window", question: "How long?", options: [{ label: "24 hours", detail: "Provider default" }, { label: "7 days", detail: undefined }], answers: ["24 hours"] },
+      { question: "Anything else?", options: [{ label: "No", detail: undefined }], answers: ["Log retries"] },
+    ] }]);
   });
   it("renders replacements, multiple edits, notebook cells and actual patch envelopes", () => {
     const edits = presentSessionTool(
@@ -229,9 +322,9 @@ describe("session tool presentation", () => {
           "*** Begin Patch\n*** Update File: a.ts\n-old\n+new\n*** End Patch",
       }),
     );
-    expect(patch.blocks.find((block) => block.kind === "patch")?.title).toBe(
-      "Proposed patch",
-    );
+    expect(patch.blocks.find((block) => block.kind === "patch")).toMatchObject({
+      badge: "Proposed",
+    });
     expect(patch.blocks.some((block) => block.kind === "diff")).toBe(false);
     const notebook = presentSessionTool(
       tool("notebook_edit", {
@@ -241,11 +334,10 @@ describe("session tool presentation", () => {
       }),
     );
     expect(notebook.summary).toBe("a.ipynb");
-    expect(notebook.blocks).toContainEqual({
-      kind: "code",
-      title: "Proposed cell content",
-      text: "print(1)",
-    });
+    expect(notebook.blocks).toEqual([
+      { kind: "code", title: "Proposed cell", text: "print(1)", meta: "1 line" },
+      { kind: "facts", fields: [{ label: "Cell", value: "b" }] },
+    ]);
   });
   it("chooses queries, filters, paths, sources and web page actions", () => {
     const search = presentSessionTool(
@@ -253,23 +345,24 @@ describe("session tool presentation", () => {
       result("src/a.ts:4:retry()"),
     );
     expect(search.summary).toBe("retry");
-    expect(search.blocks).toContainEqual({
-      kind: "code",
-      title: "Matches",
-      text: "src/a.ts:4:retry()",
-    });
+    expect(search.blocks).toEqual([
+      { kind: "matches", meta: "1 match in 1 file", groups: [{ path: "src/a.ts", lines: [{ line: 4, text: "retry()" }] }] },
+      { kind: "facts", fields: [{ label: "In", value: "src" }, { label: "Files", value: "*.ts" }] },
+    ]);
     const glob = presentSessionTool(
       tool("glob", { pattern: "*.ts" }),
       result(["a.ts", "b.ts"]),
     );
-    expect(glob.blocks).toContainEqual({
-      kind: "list",
-      title: "Result",
-      items: [
-        { label: "a.ts", detail: undefined },
-        { label: "b.ts", detail: undefined },
-      ],
-    });
+    expect(glob.blocks).toEqual([
+      { kind: "files", meta: "2 files", items: [{ path: "a.ts" }, { path: "b.ts" }] },
+    ]);
+    const absolute = presentSessionTool(
+      tool("glob", { pattern: "**/*.ts" }),
+      result("/repo/src/a.ts\n/repo/src/lib/b.ts\n(Results are truncated. Consider using a more specific path or pattern.)"),
+    );
+    expect(absolute.blocks).toEqual([
+      { kind: "files", title: "/repo/src/", meta: "2+ files", items: [{ path: "a.ts" }, { path: "lib/b.ts" }] },
+    ]);
     const web = presentSessionTool(
       tool("web_search", { query: "retry docs" }),
       result({
@@ -282,15 +375,10 @@ describe("session tool presentation", () => {
         ],
       }),
     );
-    expect(web.blocks.find((block) => block.kind === "list")).toMatchObject({
-      title: "Sources",
-      items: [
-        {
-          label: "Retry guide",
-          detail: "URL: https://example.com/retry · Snippet: Use the same key",
-        },
-      ],
-    });
+    expect(web.blocks).toEqual([{
+      kind: "sources",
+      items: [{ title: "Retry guide", url: "https://example.com/retry", snippet: "Use the same key" }],
+    }]);
     expect(
       presentSessionTool(
         tool("web_search", {
@@ -307,8 +395,8 @@ describe("session tool presentation", () => {
         .blocks,
     ).toContainEqual({
       kind: "text",
-      title: "Result",
-      text: "No result details supplied.",
+      text: "No results",
+      tone: "quiet",
     });
   });
   it("shows actionable plan progress and agent instructions with outcomes", () => {
@@ -324,7 +412,6 @@ describe("session tool presentation", () => {
     expect(todo.summary).toBe("1 of 3 complete");
     expect(todo.blocks).toContainEqual({
       kind: "list",
-      title: "Plan",
       items: [
         { label: "Read", status: "done", detail: undefined },
         { label: "Edit", status: "running", detail: undefined },
@@ -344,13 +431,23 @@ describe("session tool presentation", () => {
     expect(agent.summary).toBe("review");
     expect(agent.blocks).toContainEqual({
       kind: "text",
-      title: "Instructions",
+      title: "Prompt",
       text: "Review retry safety",
+      tone: "quiet",
     });
     expect(agent.blocks.find((block) => block.kind === "list")).toMatchObject({
-      title: "Agent status",
       items: [{ label: "a", detail: "Safe", status: "done" }],
     });
+    // A subagent's report reads as prose without its resume handle or token usage.
+    const delegated = presentSessionTool(
+      tool("task_agent", { description: "Review", subagent_type: "reviewer", prompt: "Check retries" }),
+      result([{ type: "text", text: "## Findings\nNo duplicates." }, { type: "text", text: "agentId: a1b2 (for resuming)\n<usage>total_tokens: 12</usage>" }]),
+    );
+    expect(delegated.blocks).toEqual([
+      { kind: "markdown", text: "## Findings\nNo duplicates." },
+      { kind: "text", title: "Prompt", text: "Check retries", tone: "quiet" },
+      { kind: "facts", fields: [{ label: "Agent", value: "reviewer" }] },
+    ]);
   });
   it("unwraps MCP text and nested data instead of printing JSON or binary payloads", () => {
     const presentation = presentSessionTool(
@@ -414,7 +511,6 @@ describe("session tool presentation", () => {
     });
     expect(malformed.blocks).toContainEqual({
       kind: "text",
-      title: "Result",
       text: "plain output",
     });
   });
@@ -423,7 +519,7 @@ describe("session tool presentation", () => {
       tool("glob", { pattern: "**/*" }),
       result(Array.from({ length: 5000 }, (_, i) => `src/file-${i}.ts`)),
     );
-    const paths = presentation.blocks.find((block) => block.kind === "list");
+    const paths = presentation.blocks.find((block) => block.kind === "files");
     expect(paths?.items).toHaveLength(40);
     expect(presentation.notice).toContain("shortened");
     const long = presentSessionTool(
@@ -612,35 +708,21 @@ describe("session tool presentation", () => {
     const read = presentSessionTool(
       tool("read", { path: "a.ts", start_line: 4, end_line: 8 }),
     );
-    expect(read.blocks).toContainEqual({
-      kind: "fields",
-      title: undefined,
-      fields: [
-        { label: "File", value: "a.ts" },
-        { label: "Start line", value: "4" },
-        { label: "End line", value: "8" },
-      ],
-    });
+    expect(read.blocks).toEqual([
+      { kind: "facts", fields: [{ label: "Lines", value: "4–8" }] },
+    ]);
     const call = tool("edit", {
       path: "a.ts",
       old_string: "a",
       new_string: "b",
     });
-    expect(
-      presentSessionTool(call).blocks.find((block) => block.kind === "diff")
-        ?.title,
-    ).toBe("Proposed replacement");
-    expect(
-      presentSessionTool(
-        call,
-        result("Permission denied", { error: true }),
-      ).blocks.find((block) => block.kind === "diff")?.title,
-    ).toBe("Proposed replacement");
-    expect(
-      presentSessionTool(call, result("Updated")).blocks.find(
-        (block) => block.kind === "diff",
-      )?.title,
-    ).toBe("Replacement");
+    const diffBadge = (presentation: ReturnType<typeof presentSessionTool>) => {
+      const diff = presentation.blocks.find((block) => block.kind === "diff");
+      return diff?.kind === "diff" ? diff.badge : undefined;
+    };
+    expect(diffBadge(presentSessionTool(call))).toBe("Proposed");
+    expect(diffBadge(presentSessionTool(call, result("Permission denied", { error: true })))).toBe("Proposed");
+    expect(diffBadge(presentSessionTool(call, result("Updated")))).toBeUndefined();
     const write = presentSessionTool(
       tool("write", { path: "a.ts", content: "a" }),
       result("Denied", { error: true }),
@@ -656,12 +738,12 @@ describe("session tool presentation", () => {
         ],
       }),
     );
-    expect(files.blocks.find((block) => block.kind === "list")).toMatchObject({
-      title: "Proposed files",
+    expect(files.blocks).toEqual([{
+      kind: "files",
       items: [
-        { label: "old.ts", detail: "Update → new.ts" },
-        { label: "created.ts", detail: "Add" },
+        { path: "old.ts → new.ts", detail: "Renamed" },
+        { path: "created.ts", detail: "Added" },
       ],
-    });
+    }]);
   });
 });

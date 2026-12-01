@@ -22,7 +22,7 @@ export function toolDiffLines(
 ): readonly ToolDiffLine[] {
   const fileLanguage = (path: string): string =>
     /\.([cm]?[jt]sx?)$/i.exec(path)?.[1] ?? "";
-  let language = fileLanguage(block.title ?? "");
+  let language = block.language ?? fileLanguage(block.title ?? "");
   const line = (
     text: string,
     tone: ToolDiffLine["tone"],

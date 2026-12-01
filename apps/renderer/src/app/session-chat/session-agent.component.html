@@ -215,6 +215,8 @@
                     [presentation]="row.tool!"
                     [copiedCode]="copiedCode()"
                     (copyCode)="copyRequested.emit($event)"
+                    (openLink)="linkRequested.emit($event)"
+                    (openFile)="fileLinkRequested.emit($event)"
                   />
                 }
                 @case ("tool_result") {
@@ -227,6 +229,8 @@
                     [presentation]="row.tool!"
                     [copiedCode]="copiedCode()"
                     (copyCode)="copyRequested.emit($event)"
+                    (openLink)="linkRequested.emit($event)"
+                    (openFile)="fileLinkRequested.emit($event)"
                   />
                 }
                 @case ("thinking") {

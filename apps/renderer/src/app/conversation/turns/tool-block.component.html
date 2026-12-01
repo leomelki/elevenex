@@ -1,25 +1,33 @@
 @let block = view();
-<section
-  class="tool-block"
-  [class.change-block]="block.kind === 'diff' || block.kind === 'patch'"
-  [attr.aria-label]="block.title || null"
->
-  @if (block.title) {
-    @if (block.kind === "diff" || block.kind === "patch") {
-      <header class="change-heading">
+@if (block.kind === "diff" || block.kind === "patch") {
+  <section class="card change-block" [attr.aria-label]="block.title || block.badge || (block.kind === 'patch' ? 'Patch' : 'Change')">
+    <header class="card-head change-heading">
+      @if (block.title) {
         <ex-icon name="file" [size]="12" />
-        <h4 [title]="block.title"><bdi dir="ltr">{{ block.title }}</bdi></h4>
-      </header>
-    } @else {
-      <h4>{{ block.title }}</h4>
-    }
-  }
-  @if (block.kind === "diff" || block.kind === "patch") {
+        <h4 class="path-title" [title]="block.title"><bdi dir="ltr">{{ block.title }}</bdi></h4>
+      }
+      @if (block.badge) {
+        <span class="badge">{{ block.badge }}</span>
+      }
+      @if (block.title) {
+        <span class="grow"></span>
+      }
+      @if (block.added || block.removed) {
+        <span class="stats" [attr.aria-label]="block.added + ' added, ' + block.removed + ' removed'">
+          @if (block.added) {
+            <span class="stat-add">+{{ block.added }}</span>
+          }
+          @if (block.removed) {
+            <span class="stat-del">−{{ block.removed }}</span>
+          }
+        </span>
+      }
+    </header>
     <div
       class="diff"
       [class.patch]="block.kind === 'patch'"
       tabindex="0"
-      [attr.aria-label]="block.title || (block.kind === 'patch' ? 'Patch' : 'Proposed change')"
+      [attr.aria-label]="block.title || block.badge || (block.kind === 'patch' ? 'Patch' : 'Change')"
     >
       @for (line of block.lines; track $index) {
         <div
@@ -35,9 +43,51 @@
         </div>
       }
     </div>
-  } @else {
-    @switch (block.kind) {
-      @case ("fields") {
+  </section>
+} @else {
+  @switch (block.kind) {
+    @case ("code") {
+      @let copied = copiedCode() === block.text;
+      <section class="card" [attr.aria-label]="block.title || 'Code'">
+        <header class="card-head">
+          @if (block.title) {
+            <h4>{{ block.title }}</h4>
+          }
+          @if (block.meta) {
+            <span class="meta">{{ block.meta }}</span>
+          }
+          <span class="grow"></span>
+          <ex-icon-button
+            size="sm"
+            [icon]="copied ? 'check' : 'copy'"
+            [label]="copied ? 'Copied' : 'Copy'"
+            (pressed)="copyCode.emit(block.text)"
+          />
+        </header>
+        <div
+          class="code"
+          [class.numbered]="block.startLine !== undefined"
+          [style.--gutter]="block.startLine !== undefined ? (block.startLine + block.lines.length - 1).toString().length + 'ch' : null"
+          tabindex="0"
+          role="region"
+          [attr.aria-label]="block.title || block.meta || 'Code'"
+        >
+          @for (line of block.lines; track $index) {
+            <div class="code-line">
+              @if (block.startLine !== undefined) {
+                <span class="line-number" aria-hidden="true">{{ block.startLine + $index }}</span>
+              }
+              <code>@for (token of line; track $index) {<span [attr.data-token]="token.kind">{{ token.text }}</span>}</code>
+            </div>
+          }
+        </div>
+      </section>
+    }
+    @case ("fields") {
+      <section class="plain" [attr.aria-label]="block.title || null">
+        @if (block.title) {
+          <h4>{{ block.title }}</h4>
+        }
         <dl class="fields">
           @for (field of block.fields; track $index) {
             <div>
@@ -46,28 +96,70 @@
             </div>
           }
         </dl>
-      }
-      @case ("code") {
-        <pre
-          tabindex="0"
-          [attr.aria-label]="block.title || 'Code'"
-        ><code>{{ block.text }}</code></pre>
-      }
-      @case ("text") {
+      </section>
+    }
+    @case ("facts") {
+      <dl class="facts" [attr.aria-label]="block.title || 'Details'">
+        @for (field of block.fields; track $index) {
+          <div class="fact" [title]="field.label + ': ' + field.value">
+            <dt>{{ field.label }}</dt>
+            <dd><bdi>{{ field.value }}</bdi></dd>
+          </div>
+        }
+      </dl>
+    }
+    @case ("text") {
+      <section
+        class="plain"
+        [class.quiet]="block.tone === 'quiet'"
+        [class.danger]="block.tone === 'danger'"
+        [attr.aria-label]="block.title || null"
+      >
+        @if (block.title) {
+          <h4>{{ block.title }}</h4>
+        }
         <p class="tool-text">{{ block.text }}</p>
-      }
-      @case ("list") {
+      </section>
+    }
+    @case ("markdown") {
+      <section class="plain prose" [attr.aria-label]="block.title || null">
+        @if (block.title) {
+          <h4>{{ block.title }}</h4>
+        }
+        <div class="prose-body" tabindex="-1">
+          <ex-markdown
+            [source]="block.text"
+            [copiedCode]="copiedCode()"
+            (copyCode)="copyCode.emit($event)"
+            (openLink)="openLink.emit($event)"
+            (openFile)="openFile.emit($event)"
+          />
+        </div>
+      </section>
+    }
+    @case ("list") {
+      <section class="plain" [attr.aria-label]="block.title || null">
+        @if (block.title) {
+          <h4>{{ block.title }}</h4>
+        }
         <ul class="tool-rows">
           @for (row of block.items; track $index) {
-            <li>
+            <li [class.settled]="row.status === 'done'">
               @if (row.status) {
                 <ex-status-glyph
                   [status]="row.status === 'pending' ? 'queued' : row.status"
                   [size]="14"
                 />
               }
-              <div>
+              <div class="row-body">
                 <span class="row-label">{{ row.label }}</span>
+                @if (row.facts?.length) {
+                  <span class="row-facts">
+                    @for (fact of row.facts; track $index) {
+                      <span><span class="row-fact-label">{{ fact.label }}</span> {{ fact.value }}</span>
+                    }
+                  </span>
+                }
                 @if (row.detail) {
                   <span class="row-detail">{{ row.detail }}</span>
                 }
@@ -75,7 +167,125 @@
             </li>
           }
         </ul>
-      }
+      </section>
+    }
+    @case ("files") {
+      <section class="card" [attr.aria-label]="block.meta || block.title || 'Files'">
+        @if (block.title || block.meta) {
+          <header class="card-head">
+            @if (block.title) {
+              <h4 class="path-title" [title]="block.title"><bdi dir="ltr">{{ block.title }}</bdi></h4>
+              <span class="grow"></span>
+            }
+            @if (block.meta) {
+              <span class="meta">{{ block.meta }}</span>
+            }
+          </header>
+        }
+        <ul class="files" tabindex="0" [attr.aria-label]="block.meta || 'Files'">
+          @for (file of block.paths; track $index) {
+            <li [title]="file.path">
+              <ex-icon name="file" [size]="13" />
+              <span class="path">
+                <span class="directory"><bdi dir="ltr">{{ file.directory }}</bdi></span>
+                <span class="filename"><bdi dir="ltr">{{ file.name }}</bdi></span>
+              </span>
+              @if (file.detail) {
+                <span class="file-detail">{{ file.detail }}</span>
+              }
+            </li>
+          }
+        </ul>
+      </section>
+    }
+    @case ("matches") {
+      <section class="card" [attr.aria-label]="block.meta || 'Matches'">
+        @if (block.title || block.meta) {
+          <header class="card-head">
+            @if (block.title) {
+              <h4 class="path-title" [title]="block.title"><bdi dir="ltr">{{ block.title }}</bdi></h4>
+              <span class="grow"></span>
+            }
+            @if (block.meta) {
+              <span class="meta">{{ block.meta }}</span>
+            }
+          </header>
+        }
+        <div class="matches" tabindex="0" role="region" [attr.aria-label]="block.meta || 'Matches'">
+          @for (file of block.files; track $index) {
+            <div class="match-file">
+              <div class="match-path" [title]="file.path">
+                <ex-icon name="file" [size]="13" />
+                <span class="path">
+                  <span class="directory"><bdi dir="ltr">{{ file.directory }}</bdi></span>
+                  <span class="filename"><bdi dir="ltr">{{ file.name }}</bdi></span>
+                </span>
+              </div>
+              @for (line of file.lines; track $index) {
+                <div class="code-line" [class.context]="line.context">
+                  <span class="line-number" aria-hidden="true">{{ line.line ?? "" }}</span>
+                  <code>{{ line.text }}</code>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      </section>
+    }
+    @case ("sources") {
+      <ul class="card sources" [attr.aria-label]="block.title || 'Sources'">
+        @for (source of block.links; track $index) {
+          <li>
+            <div class="source-head">
+              @if (source.url) {
+                <button type="button" class="source-title" [title]="source.url" (click)="openLink.emit(source.url)">
+                  {{ source.title }}
+                </button>
+              } @else {
+                <span class="source-title">{{ source.title }}</span>
+              }
+              @if (source.host) {
+                <span class="host">{{ source.host }}</span>
+              }
+            </div>
+            @if (source.snippet) {
+              <p class="snippet">{{ source.snippet }}</p>
+            }
+          </li>
+        }
+      </ul>
+    }
+    @case ("questions") {
+      <div class="questions">
+        @for (question of block.items; track $index) {
+          <section class="question" [attr.aria-label]="question.header || question.question">
+            @if (question.header) {
+              <span class="question-header">{{ question.header }}</span>
+            }
+            <p class="question-text">{{ question.question }}</p>
+            <ul class="options">
+              @for (option of question.options; track $index) {
+                @let chosen = question.answers.includes(option.label);
+                <li [class.chosen]="chosen">
+                  <ex-icon [name]="chosen ? 'check' : 'minus'" [size]="13" />
+                  <span class="visually-hidden">{{ chosen ? "Chosen:" : "" }}</span>
+                  <span class="option-label">{{ option.label }}</span>
+                  @if (option.detail) {
+                    <span class="option-detail">{{ option.detail }}</span>
+                  }
+                </li>
+              }
+              @for (answer of question.replies; track $index) {
+                <li class="chosen">
+                  <ex-icon name="check" [size]="13" />
+                  <span class="visually-hidden">Answered:</span>
+                  <span class="option-label">{{ answer }}</span>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+      </div>
     }
   }
-</section>
+}

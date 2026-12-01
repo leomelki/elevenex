@@ -11,20 +11,31 @@
     </div>
   }
   @if (content.blocks.length) {
-    <div class="tool-preview evidence-well" [class.failure]="status() === 'failed'">
+    <div class="tool-preview evidence" [class.failure]="status() === 'failed'">
       @for (block of content.blocks; track $index) {
-        <ex-tool-block [block]="block" [compact]="true" />
+        <ex-tool-block
+          [block]="block"
+          [compact]="true"
+          [copiedCode]="copiedCode()"
+          (copyCode)="copyCode.emit($event)"
+          (openLink)="openLink.emit($event)"
+          (openFile)="openFile.emit($event)"
+        />
       }
     </div>
   }
-  @if (content.notice; as notice) {
-    <p class="notice">{{ notice }}</p>
-  }
-  @if (fullContent()?.outputId; as id) {
-    <div class="full-content">
-      <button exButton variant="ghost" size="sm" (click)="contentRequested.emit({ itemId: id, part: 'text' })">
-        View full output
-      </button>
+  @if (content.notice || fullContent()?.outputId) {
+    <div class="footer">
+      @if (content.notice; as notice) {
+        <p class="notice">{{ notice }}</p>
+      }
+      @if (fullContent()?.outputId; as id) {
+        <span class="full-content">
+          <button exButton variant="ghost" size="sm" (click)="contentRequested.emit({ itemId: id, part: 'text' })">
+            View full output
+          </button>
+        </span>
+      }
     </div>
   }
 </div>

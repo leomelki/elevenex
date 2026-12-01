@@ -6,12 +6,19 @@ import type {
   StepKind,
   ToolBlock,
   ToolField,
+  ToolFileItem,
   ToolListItem,
   ToolEvidence,
   ToolPresentation,
+  ToolQuestion,
+  ToolSource,
 } from "../conversation";
 import { sessionToolEvidenceLayout } from "./session-tool-evidence-layout";
 import { hasShellReceiptFields, sessionShellTool } from "./session-shell-tool";
+import {
+  agentReport, commonDirectory, numberedLines, pathReceipt, questionAnswers,
+  searchReceipt, webSearchReceipt, withoutReminders,
+} from "./session-tool-receipts";
 
 function toolReference(row?: Pick<SessionChatItem, 'id' | 'toolDetails'>): SessionChatToolReference | undefined {
   return row?.toolDetails ? { id: row.id, revision: row.toolDetails.revision } : undefined;
@@ -116,15 +123,27 @@ function containsData(value: unknown, target: unknown, depth = 0): boolean {
   );
 }
 function status(value: unknown): ToolListItem["status"] {
-  return value === "completed" || value === "done" || value === "success"
+  return value === "completed" || value === "done" || value === "success" || value === "succeeded" || value === "passed"
     ? "done"
     : value === "in_progress" || value === "running"
       ? "running"
-      : value === "failed" || value === "error"
+      : value === "failed" || value === "error" || value === "failure"
         ? "failed"
-        : value === "pending"
+        : value === "pending" || value === "queued"
           ? "pending"
           : undefined;
+}
+const extension = (path: string): string => /\.(\w+)$/.exec(path)?.[1] ?? "";
+/** The requested range of a read that has no receipt yet, e.g. "20–23". */
+function readRange(input: Data): string {
+  const start = Number(input["offset"] ?? input["start_line"]);
+  const limit = Number(input["limit"]);
+  const end = Number(input["end_line"]);
+  const first = Number.isInteger(start) && start > 0 ? start : 1;
+  const last = Number.isInteger(end) && end >= first ? end
+    : Number.isInteger(limit) && limit > 0 ? first + limit - 1 : undefined;
+  if (last !== undefined) return `${first}–${last}`;
+  return first > 1 ? `From ${first}` : "";
 }
 export function sessionToolKind(item: Pick<SessionChatItem, 'toolKind'>): StepKind {
   return sessionChatToolCategory(item.toolKind);
@@ -186,27 +205,74 @@ export function presentSessionTool(
     code = false,
     patch = false,
   ): void => {
+    if (resultStart !== undefined) value = withoutReminders(value).text || value;
     if (!value.trim()) return;
     const bounded = take(value);
-    if (bounded)
-      add({
-        kind: patch ? "patch" : code ? "code" : "text",
-        title,
-        text: bounded,
-      });
+    if (!bounded) return;
+    // Prose in a failed receipt is the failure itself.
+    const danger = !code && !patch && result?.error === true && resultStart !== undefined;
+    add({
+      kind: patch ? "patch" : code ? "code" : "text",
+      ...(title ? { title } : {}),
+      text: bounded,
+      ...(danger ? { tone: "danger" as const } : {}),
+    });
   };
-  const fields = (values: readonly ToolField[], title?: string): void => {
+  const quiet = (title: string, value: string): void => {
+    if (!value.trim()) return;
+    const bounded = take(value, 2400);
+    if (bounded) add({ kind: "text", ...(title ? { title } : {}), text: bounded, tone: "quiet" });
+  };
+  const prose = (value: string, title?: string): void => {
+    if (!value.trim()) return;
+    if (result?.error) return text(title ?? "Error", value);
+    const bounded = take(value);
+    if (bounded) add({ kind: "markdown", ...(title ? { title } : {}), text: bounded });
+  };
+  /** Code with optional positions; copying it yields the file text without numbers. */
+  const source = (value: string, extra: { title?: string; startLine?: number; meta?: string; language?: string } = {}): void => {
+    if (!value) return;
+    const bounded = take(value);
+    if (!bounded) return;
+    const lines = bounded.replace(/\r?\n$/, "").split("\n").length;
+    const meta = extra.meta ?? count(lines, "line", bounded.length < value.length);
+    add({ kind: "code", ...(extra.title ? { title: extra.title } : {}), text: bounded,
+      ...(extra.startLine !== undefined ? { startLine: extra.startLine } : {}),
+      ...(extra.language ? { language: extra.language } : {}), meta });
+  };
+  const bound = (values: readonly ToolField[]): ToolField[] => {
     const present = values.filter((field) => field.value !== "");
     if (present.length > MAX_ROWS) markShortened();
-    const bounded = present
+    return present
       .slice(0, MAX_ROWS)
       .map((field) => ({
         label: take(field.label, 100),
         value: take(field.value, 1600),
       }))
       .filter((field) => field.value);
-    if (bounded.length) add({ kind: "fields", title, fields: bounded });
   };
+  const fields = (values: readonly ToolField[], title?: string): void => {
+    const bounded = bound(values);
+    if (bounded.length) add({ kind: "fields", ...(title ? { title } : {}), fields: bounded });
+  };
+  const facts = (values: readonly ToolField[]): void => {
+    const bounded = bound(values);
+    if (bounded.length) add({ kind: "facts", fields: bounded });
+  };
+  /** Paths below a shared absolute directory are listed relative to it. */
+  const files = (paths: readonly ToolFileItem[], meta?: string, title?: string): void => {
+    if (paths.length > MAX_ROWS) markShortened();
+    const shown = paths.slice(0, MAX_ROWS);
+    const prefix = commonDirectory(shown.map(item => item.path));
+    const items = shown.map(item => ({
+      path: take(item.path.slice(prefix.length), 800),
+      ...(item.detail ? { detail: take(item.detail, 200) } : {}),
+    })).filter(item => item.path);
+    const heading = title ?? (prefix ? take(prefix, 400) : undefined);
+    if (items.length) add({ kind: "files", ...(heading ? { title: heading } : {}), ...(meta ? { meta } : {}), items });
+  };
+  const count = (value: number, noun: string, more = false): string =>
+    `${value}${more ? "+" : ""} ${noun}${value === 1 && !more ? "" : /(?:s|sh|ch|x)$/.test(noun) ? "es" : "s"}`;
   const rows = (
     title: string,
     values: readonly unknown[],
@@ -220,9 +286,10 @@ export function presentSessionTool(
         ...row,
         label: take(row.label, 800),
         detail: row.detail ? take(row.detail, 1600) : undefined,
+        ...(row.facts ? { facts: bound(row.facts) } : {}),
       }))
       .filter((row) => row.label || row.detail);
-    if (items.length) add({ kind: "list", title, items });
+    if (items.length) add({ kind: "list", ...(title ? { title } : {}), items });
   };
   const field = (name: string, ...keys: string[]): ToolField => ({
     label: name,
@@ -284,7 +351,9 @@ export function presentSessionTool(
       "id",
       "uri",
     );
-    const parts = Object.entries(entry)
+    const details: string[] = [];
+    const properties: ToolField[] = [];
+    for (const [key, value] of Object.entries(entry)
       .filter(
         ([key, value]) =>
           value !== undefined &&
@@ -292,12 +361,18 @@ export function presentSessionTool(
           !["type", "mimeType"].includes(key) &&
           !(key === "status" && status(value)),
       )
-      .slice(0, 8)
-      .map(([key, value]) => `${label(key)}: ${compact(value)}`);
+      .slice(0, 8)) {
+      const rendered = compact(value);
+      // Short scalars read as properties; prose and nested values read as a line.
+      if (value !== null && typeof value === "object") details.push(`${label(key)}: ${rendered}`);
+      else if (rendered.length > 80 || rendered.includes("\n")) details.push(rendered);
+      else properties.push({ label: label(key), value: rendered });
+    }
     if (Object.keys(entry).length > 8) markShortened();
     return {
       label: heading || label(string(entry, "type") || "Item"),
-      detail: parts.join(" · "),
+      ...(details.length ? { detail: details.join(" · ") } : {}),
+      ...(properties.length ? { facts: properties } : {}),
       status: status(entry["status"]),
     };
   };
@@ -418,6 +493,22 @@ export function presentSessionTool(
     : shell?.exitCode !== undefined ? `Exit ${shell.exitCode}` : heading.meta;
   const succeeded = result !== undefined && !result.error;
   let outputHandled = false;
+  // A successful acknowledgement ("Updated file.") repeats the artifact shown.
+  let quietReceipt = false;
+  /** Flat requests read as chips; nested ones keep their structure. */
+  const parameters = (value: unknown): void => {
+    const chip = (entry: unknown): string | undefined => {
+      const values = Array.isArray(entry) && entry.length <= 8 ? entry : [entry];
+      if (values.some(part => part !== null && typeof part === "object")) return undefined;
+      const rendered = values.map(scalar).join(", ");
+      return rendered.length <= 200 && !rendered.includes("\n") ? rendered : undefined;
+    };
+    const entries = value !== null && typeof value === "object" && !Array.isArray(value) ? Object.entries(value) : [];
+    const chips = entries.map(([key, entry]) => ({ label: label(key), value: chip(entry) }));
+    if (chips.length && chips.length <= 12 && chips.every(entry => entry.value !== undefined))
+      facts(chips.map(entry => ({ label: entry.label, value: entry.value ?? "" })));
+    else showValue("Parameters", value);
+  };
   switch (item.toolKind) {
     case "bash": {
       const data = record(output);
@@ -446,21 +537,6 @@ export function presentSessionTool(
     case "read": {
       const actions = list(input["commandActions"] ?? input["command_actions"]);
       const command = string(input, "command", "cmd");
-      fields([
-        ...(!actions.length ? [field("File", "file_path", "path", "filePath")] : []),
-        {
-          label: "Start line",
-          value: scalar(input["offset"] ?? input["start_line"]),
-        },
-        {
-          label: "Line limit",
-          value: scalar(input["limit"]),
-        },
-        { label: "End line", value: scalar(input["end_line"]) },
-      ]);
-      rows("Files", list(input["paths"] ?? input["files"]), (value) => ({
-        label: scalar(value),
-      }));
       rows("Command steps", actions, value => {
         const action = record(value);
         const type = string(action, "type");
@@ -472,40 +548,48 @@ export function presentSessionTool(
         };
       });
       text("Command", command, true);
+      const paths = list(input["paths"] ?? input["files"]).map(scalar).filter(Boolean);
+      files(paths.map(path => ({ path })), count(paths.length, "file"));
       if (result) {
         beginOutput();
-        fields([{ label: "Exit code", value: scalar(result.execution?.exitCode) }]);
-        text(
-          result.error ? "Read error" : command ? "Command output" : "File content",
-          result.text,
-          !result.error,
-        );
+        if (result.error) text("", result.text);
+        else {
+          const { text: body, reminder } = withoutReminders(result.text);
+          const numbered = command ? undefined : numberedLines(body);
+          if (numbered) {
+            const last = numbered.startLine + numbered.text.split("\n").length - 1;
+            source(numbered.text, {
+              startLine: numbered.startLine,
+              language: extension(string(input, "file_path", "path", "filePath")),
+              meta: last === numbered.startLine ? `Line ${last}` : `Lines ${numbered.startLine}–${last}`,
+            });
+          } else if (body) source(body, command ? { title: "Command output" } : {});
+          else quiet("", reminder || "Empty file");
+        }
         outputHandled = true;
-      }
+      } else facts([{ label: "Lines", value: readRange(input) }]);
       break;
     }
     case "image_view":
       fields([field("Image", "path", "file_path")]);
       break;
-    case "write":
-      fields([field("File", "file_path", "path", "filePath")]);
-      text(
-        succeeded ? "File content" : "Proposed content",
-        string(input, "content", "new_string", "text"),
-        true,
-      );
+    case "write": {
+      const content = string(input, "content", "new_string", "text");
+      if (content) source(content, {
+        startLine: 1,
+        language: extension(string(input, "file_path", "path", "filePath")),
+        ...(succeeded ? {} : { title: "Proposed content" }),
+      });
+      else if (typeof input["content"] === "string") quiet("", "Empty file");
+      quietReceipt = blocks.length > 0;
       break;
+    }
     case "edit": {
-      fields([
-        field("File", "file_path", "path", "filePath"),
-        {
-          label: "Replace all",
-          value:
-            typeof input["replace_all"] === "boolean"
-              ? scalar(input["replace_all"])
-              : "",
-        },
-      ]);
+      const language = extension(string(input, "file_path", "path", "filePath"));
+      const badge = [succeeded ? "" : "Proposed", input["replace_all"] === true ? "All occurrences" : ""]
+        .filter(Boolean).join(" · ");
+      // The row names the file; the card adds only what changed.
+      const extra = { ...(badge ? { badge } : {}), ...(language ? { language } : {}) };
       const edits = Array.isArray(input["edits"]) ? input["edits"] : [input];
       if (edits.length > 8) markShortened();
       for (const value of edits.slice(0, 8)) {
@@ -513,41 +597,41 @@ export function presentSessionTool(
         const before = string(edit, "old_string", "oldString"),
           after = string(edit, "new_string", "newString");
         if (after.startsWith("*** Begin Patch"))
-          text(succeeded ? "Patch" : "Proposed patch", after, false, true);
+          add({ kind: "patch", text: take(after), ...extra });
         else if (before || after)
           add({
             kind: "diff",
-            title: succeeded ? "Replacement" : "Proposed replacement",
             before: take(before, 4000),
             after: take(after, 4000),
+            ...extra,
           });
       }
+      quietReceipt = blocks.length > 0;
       break;
     }
     case "file_changes": {
       const changes = list(input["changes"]);
-      rows(succeeded ? "Changed files" : "Proposed files", changes, (value) => {
+      const listed: ToolFileItem[] = [];
+      if (changes.length > MAX_ROWS) markShortened();
+      for (const [index, value] of changes.slice(0, MAX_ROWS).entries()) {
         const change = record(value);
         const kind = record(change["kind"]);
         const operation =
-          string(change, "kind", "type", "status") ||
-          string(kind, "type") ||
-          "Modified";
+          string(change, "kind", "type", "status") || string(kind, "type");
         const destination =
           string(kind, "move_path", "movePath") ||
           string(change, "move_path", "movePath");
-        return {
-          label: string(change, "path", "file_path"),
-          detail: `${label(operation)}${destination ? ` → ${destination}` : ""}`,
-        };
-      });
-      if (changes.length > 8) markShortened();
-      for (const value of changes.slice(0, 8)) {
-        const change = record(value);
-        const operation =
-          string(change, "kind", "type", "status") ||
-          string(record(change["kind"]), "type");
-        const title = `${succeeded ? "" : "Proposed patch: "}${string(change, "path", "file_path") || "Patch"}`;
+        const path = string(change, "path", "file_path");
+        const title = destination ? `${path} → ${destination}` : path || "Patch";
+        const outcome = destination ? "Renamed" : operation === "add" ? "Added"
+          : operation === "delete" ? "Deleted" : "Modified";
+        const badge = !succeeded ? "Proposed" : operation === "add" ? "New file"
+          : operation === "delete" ? "Deleted" : "";
+        if (index >= 8) {
+          markShortened();
+          listed.push({ path: title, detail: outcome });
+          continue;
+        }
         const patch = [
           change["diff"],
           change["patch"],
@@ -572,56 +656,90 @@ export function presentSessionTool(
             (patch !== undefined &&
               (change["diffFormat"] === "content" || !unified)))
         ) {
-          const source = content ?? patch ?? "";
-          if (source === "") text(title, "Empty file");
+          const whole = content ?? patch ?? "";
+          if (whole === "") listed.push({ path: title, detail: operation === "add" ? "Empty file" : outcome });
           else {
-            const bounded = take(source, 8000);
+            const bounded = take(whole, 8000);
             add({
               kind: "diff",
               title,
               before: operation === "delete" ? bounded : "",
               after: operation === "add" ? bounded : "",
+              ...(badge ? { badge } : {}),
             });
           }
           continue;
         }
-        text(title, patch ?? "", false, true);
+        if (patch?.trim()) add({ kind: "patch", title, text: take(patch), ...(badge ? { badge } : {}) });
+        else listed.push({ path: title, detail: outcome });
       }
-      text(
-        succeeded ? "Patch" : "Proposed patch",
-        string(input, "patch", "input", "new_string"),
-        false,
-        true,
-      );
+      // The row already counts the files.
+      files(listed);
+      const raw = string(input, "patch", "input", "new_string");
+      if (raw.trim()) add({ kind: "patch", title: "Patch", text: take(raw), ...(succeeded ? {} : { badge: "Proposed" }) });
+      quietReceipt = blocks.length > 0;
       break;
     }
-    case "notebook_edit":
-      fields([
-        field("Notebook", "notebook_path", "file_path", "path"),
+    case "notebook_edit": {
+      const cell = string(input, "new_source", "source", "content");
+      source(cell, succeeded ? {} : { title: "Proposed cell" });
+      facts([
         field("Cell", "cell_id"),
-        field("Cell type", "cell_type"),
-        field("Operation", "edit_mode"),
+        field("Type", "cell_type"),
+        { label: "Mode", value: label(string(input, "edit_mode")) },
       ]);
-      text(
-        succeeded ? "Cell content" : "Proposed cell content",
-        string(input, "new_source", "source", "content"),
-        true,
-      );
+      quietReceipt = cell !== "";
       break;
+    }
     case "grep":
     case "glob": {
-      fields([
-        field("Pattern", "pattern", "query"),
-        field("Search in", "path", "directory", "root"),
-        field("File filter", "glob", "include", "type"),
-        field("Output mode", "output_mode"),
+      facts([
+        field("In", "path", "directory", "root"),
+        field("Files", "glob", "include", "type"),
       ]);
-      if (typeof output === "string") {
+      if (result && (typeof output === "string" || Array.isArray(output))) {
         beginOutput();
-        const lines = output.trim().split("\n").filter(Boolean);
-        if (item.toolKind === "glob" && lines.length && !result?.error) {
-          rows("Paths", lines, (value) => ({ label: String(value) }));
-        } else text(result?.error ? "Search error" : "Matches", output, true);
+        const raw = typeof output === "string" ? output : "";
+        if (result.error) text("", raw || result.text);
+        else if (item.toolKind === "glob") {
+          const found = Array.isArray(output)
+            ? { paths: output.map(scalar).filter(Boolean), truncated: false }
+            : pathReceipt(raw);
+          if (found.paths.length)
+            files(found.paths.map(path => ({ path })), count(found.paths.length, "file", found.truncated || result.truncated));
+          else quiet("", "No files found");
+        } else {
+          const receipt = searchReceipt(raw);
+          switch (receipt?.kind) {
+            case "empty":
+              quiet("", "No matches");
+              break;
+            case "files":
+              files(receipt.paths.map(path => ({ path })), count(receipt.total ?? receipt.paths.length, "file", result.truncated));
+              break;
+            case "counts": {
+              const total = receipt.items.reduce((sum, entry) => sum + entry.count, 0);
+              files(receipt.items.map(entry => ({ path: entry.path, detail: count(entry.count, "match") })), count(total, "match"));
+              break;
+            }
+            case "matches": {
+              const prefix = commonDirectory(receipt.groups.map(group => group.path));
+              const groups = receipt.groups.map(group => ({
+                path: take(group.path.slice(prefix.length), 800),
+                lines: group.lines.map(line => ({ ...line, text: take(line.text, 400) })),
+              }));
+              add({
+                kind: "matches",
+                ...(prefix ? { title: take(prefix, 400) } : {}),
+                meta: `${count(receipt.count, "match", result.truncated)} in ${count(groups.length, "file")}`,
+                groups,
+              });
+              break;
+            }
+            default:
+              source(raw);
+          }
+        }
         outputHandled = true;
       }
       break;
@@ -630,48 +748,64 @@ export function presentSessionTool(
     case "web_fetch": {
       const queries = list(input["queries"]);
       const action = record(input["action"]);
-      fields([
-        field("Query", "query", "search_term"),
-        field("URL", "url"),
-        field("Instructions", "prompt"),
-      ]);
-      fields([
-        { label: "Action", value: label(string(action, "type")) },
-        { label: "Page", value: string(action, "url") },
+      const actionType = string(action, "type");
+      facts([
+        { label: "Action", value: actionType && !/^search$/i.test(actionType) ? label(actionType) : "" },
+        { label: "Page", value: string(action, "url") === heading.summary ? "" : string(action, "url") },
         { label: "Find", value: string(action, "pattern") },
       ]);
-      rows("Queries", queries, (value) => ({
-        label:
-          typeof value === "string"
-            ? value
-            : string(record(value), "q", "query"),
-      }));
-      const sources = Array.isArray(output)
+      if (queries.length > 1)
+        rows("Queries", queries, (value) => ({
+          label:
+            typeof value === "string"
+              ? value
+              : string(record(value), "q", "query"),
+        }));
+      quiet("Prompt", string(input, "prompt"));
+      const parsed = typeof output === "string" ? webSearchReceipt(output) : undefined;
+      const sources = parsed?.sources ?? (Array.isArray(output)
         ? output
-        : list(record(output)["results"] ?? record(output)["sources"]);
+        : list(record(output)["results"] ?? record(output)["sources"]));
       if (sources.length) {
         beginOutput();
-        const siblings = Object.fromEntries(
+        const siblings = parsed ? {} : Object.fromEntries(
           Object.entries(record(output)).filter(
             ([key]) => !["results", "sources"].includes(key),
           ),
         );
         if (result?.error && !Array.isArray(output))
           showValue("Error", siblings);
-        rows("Sources", sources, genericRow);
+        if (sources.length > MAX_ROWS) markShortened();
+        const items = sources.slice(0, MAX_ROWS).flatMap((value): ToolSource[] => {
+          const entry = record(value);
+          const url = string(entry, "url", "link", "href", "uri");
+          const title = string(entry, "title", "name") || url;
+          const snippet = string(entry, "snippet", "description", "content", "text", "summary");
+          return title ? [{
+            title: take(title, 300),
+            ...(url ? { url: take(url, 2000) } : {}),
+            ...(snippet ? { snippet: take(snippet, 600) } : {}),
+          }] : [];
+        });
+        if (items.length) add({ kind: "sources", items });
+        if (parsed?.summary) prose(parsed.summary);
         if (!result?.error && !Array.isArray(output))
-          showValue("Result", siblings);
+          showValue("", siblings);
         outputHandled = true;
       } else if (result && !result.text.trim()) {
         beginOutput();
-        text("Result", "No result details supplied.");
+        quiet("", "No results");
+        outputHandled = true;
+      } else if (result && typeof output === "string") {
+        beginOutput();
+        prose(parsed?.summary ?? output);
         outputHandled = true;
       }
       break;
     }
     case "todo_write": {
       const todos = list(input["todos"] ?? input["items"] ?? input["plan"]);
-      rows("Plan", todos, (value) => {
+      rows("", todos, (value) => {
         const todo = record(value);
         return {
           label: string(todo, "content", "text", "step", "title"),
@@ -681,29 +815,29 @@ export function presentSessionTool(
               : (status(todo["status"]) ?? "pending"),
         };
       });
+      quietReceipt = blocks.length > 0;
       break;
     }
     case "task_agent":
     case "agent_collaboration": {
-      fields([
+      const task = string(input, "task_name");
+      facts([
         field("Agent", "subagent_type", "agent_type", "name"),
-        field("Target", "target", "agent_id", "id"),
         field("Model", "model"),
-        field("Task", "task_name"),
+        { label: "Task", value: task === heading.summary ? "" : task },
       ]);
-      const ids = list(input["receiverThreadIds"] ?? input["ids"]);
-      rows("Agents", ids, (value) => ({ label: scalar(value) }));
-      text("Instructions", string(input, "prompt", "message", "task"));
-      const states = record(record(output)["agentsStates"]);
+      quiet("Prompt", string(input, "prompt", "message", "task"));
+      const data = record(output);
+      const states = record(data["agentsStates"]);
       if (Object.keys(states).length) {
         beginOutput();
         const siblings = Object.fromEntries(
-          Object.entries(record(output)).filter(
+          Object.entries(data).filter(
             ([key]) => !["agentsStates", "agent_id"].includes(key),
           ),
         );
         if (result?.error) showValue("Error", siblings);
-        rows("Agent status", Object.entries(states), (value) => {
+        rows("", Object.entries(states), (value) => {
           const pair = list(value),
             id = scalar(pair[0]),
             state = pair[1],
@@ -717,59 +851,123 @@ export function presentSessionTool(
             status: status(typeof state === "string" ? state : info["status"]),
           };
         });
-        fields([
-          { label: "Agent ID", value: string(record(output), "agent_id") },
-        ]);
-        if (!result?.error) showValue("Result", siblings);
+        if (!result?.error) showValue("", siblings);
+        outputHandled = true;
+      } else if (result && !result.error) {
+        beginOutput();
+        const message = string(data, "message", "result", "final");
+        if (message) {
+          prose(message);
+          // Identifiers and a completed state repeat the row; other fields are evidence.
+          const rest = Object.fromEntries(Object.entries(data).filter(([key, value]) =>
+            !["message", "result", "final", "agent_id", "agentId"].includes(key) &&
+            !(key === "status" && status(value) === "done")));
+          showValue("", rest);
+        } else {
+          const report = agentReport(output);
+          if (report) prose(report);
+          else showValue("", output);
+        }
         outputHandled = true;
       }
       break;
     }
-    case "ask_user_question":
-      rows("Questions", list(input["questions"]), (value) => {
-        const question = record(value);
-        return {
-          label: string(question, "question", "title", "header"),
-          detail: list(question["options"])
-            .map((option) =>
-              typeof option === "string"
-                ? option
-                : string(record(option), "label"),
-            )
-            .join(" · "),
-        };
+    case "ask_user_question": {
+      const answers = questionAnswers(output);
+      const questions = list(input["questions"]);
+      if (questions.length > MAX_ROWS) markShortened();
+      const items = questions.slice(0, MAX_ROWS).flatMap((value): ToolQuestion[] => {
+        const entry = record(value);
+        const question = string(entry, "question", "title", "header");
+        if (!question) return [];
+        const header = string(entry, "header");
+        const options = list(entry["options"]).slice(0, 12).map(option => typeof option === "string"
+          ? { label: take(option, 200) }
+          : { label: take(string(record(option), "label"), 200), detail: take(string(record(option), "description", "detail"), 400) || undefined })
+          .filter(option => option.label);
+        const answer = answers.get(question) ?? (header ? answers.get(header) : undefined) ?? "";
+        const parts = answer.split(", ");
+        const chosen = parts.length > 1 && parts.every(part => options.some(option => option.label === part)) ? parts
+          : answer ? [answer] : [];
+        return [{
+          ...(header && header !== question ? { header: take(header, 100) } : {}),
+          question: take(question, 600),
+          options,
+          answers: chosen.map(part => take(part, 600)),
+        }];
       });
+      if (items.length) add({ kind: "questions", items });
+      quietReceipt = items.some(entry => entry.answers.length);
       break;
+    }
     case "enter_plan_mode":
-    case "exit_plan_mode":
-      text("Plan", string(input, "plan", "text", "content"));
-      fields([
-        field("Plan file", "planFilePath", "plan_file_path", "file_path"),
+    case "exit_plan_mode": {
+      const plan = string(input, "plan", "text", "content");
+      if (plan.trim()) add({ kind: "markdown", text: take(plan) });
+      facts([
+        field("Saved to", "planFilePath", "plan_file_path", "file_path"),
       ]);
+      quietReceipt = plan.trim() !== "";
       break;
-    case "worktree":
+    }
+    case "worktree": {
+      const data = record(output);
       fields([
-        field("Workspace", "name"),
-        field("Branch", "branch"),
-        field("Path", "path"),
-        field("Action", "action"),
+        { label: "Branch", value: string(data, "branch") || string(input, "branch") },
+        { label: "Path", value: string(data, "path", "worktree_path", "worktreePath") || string(input, "path") },
       ]);
+      facts([{ label: "Action", value: label(string(input, "action")) }]);
+      if (result && !result.error && typeof output !== "string") {
+        // Structured receipts are summarized by the fields above.
+        beginOutput();
+        const rest = Object.fromEntries(Object.entries(data).filter(([key, value]) =>
+          !["branch", "path", "worktree_path", "worktreePath", "name"].includes(key) &&
+          !(key === "status" && ["ready", "created", "done", "success"].includes(String(value)))));
+        showValue("", rest);
+        outputHandled = true;
+      }
       break;
-    case "lsp":
-      fields([
-        field("Operation", "operation", "method"),
-        field("File", "filePath", "file_path", "path"),
-        { label: "Line", value: scalar(input["line"]) },
-        {
-          label: "Column",
-          value: scalar(input["character"] ?? input["column"]),
-        },
-      ]);
+    }
+    case "lsp": {
+      const file = string(input, "filePath", "file_path", "path");
+      const line = scalar(input["line"]);
+      const column = scalar(input["character"] ?? input["column"]);
+      facts([{ label: "At", value: file ? [file, line, line && column].filter(Boolean).join(":") : "" }]);
+      if (result && !result.error && Array.isArray(output)) {
+        const groups = new Map<string, { line?: number; text: string }[]>();
+        for (const value of output.slice(0, MAX_ROWS)) {
+          const entry = record(value);
+          const path = string(entry, "file", "path", "uri", "filePath");
+          if (!path) continue;
+          const position = Number(entry["line"]);
+          const group = groups.get(path) ?? [];
+          group.push({
+            ...(Number.isFinite(position) && position > 0 ? { line: position } : {}),
+            text: take(string(entry, "text", "preview", "content", "name"), 400),
+          });
+          groups.set(path, group);
+        }
+        if (groups.size) {
+          beginOutput();
+          if (output.length > MAX_ROWS) markShortened();
+          const references = [...groups.values()].reduce((sum, entries) => sum + entries.length, 0);
+          add({
+            kind: "matches",
+            meta: `${count(references, "result")} in ${count(groups.size, "file")}`,
+            groups: [...groups].map(([path, lines]) => ({ path: take(path, 800), lines })),
+          });
+          outputHandled = true;
+        }
+      }
       break;
-    case "skill":
-      fields([field("Skill", "skill", "name")]);
-      if (input["args"] !== undefined) showValue("Arguments", input["args"]);
+    }
+    case "skill": {
+      const args = input["args"];
+      if (typeof args === "string") facts([{ label: "Arguments", value: args }]);
+      else if (args !== undefined) showValue("Arguments", args);
+      quietReceipt = typeof output === "string" && /^Launching skill\b/i.test(output.trim());
       break;
+    }
     case "mcp": {
       const args =
         input["arguments"] ??
@@ -778,15 +976,15 @@ export function presentSessionTool(
             ([key]) => !["tool", "server"].includes(key),
           ),
         );
-      showValue("Parameters", args);
+      parameters(args);
       break;
     }
     default:
-      showValue("Parameters", decodedInput);
+      parameters(decodedInput);
   }
   beginOutput();
-  if (result && !outputHandled)
-    showValue(result.error ? "Error" : "Result", output);
+  if (result && !outputHandled && !(quietReceipt && succeeded))
+    showValue(result.error ? "Error" : "", output);
   return {
     summary: heading.summary,
     ...(meta ? { meta } : {}),

@@ -21,10 +21,7 @@ describe("expanded tool evidence", () => {
   it("keeps every bounded read line in the primary block and includes the read range", () => {
     const text = Array.from({ length: 24 }, (_, i) => `Line ${i + 1}`).join("\n");
     const tool = presentSessionTool(call("read", { path: "src/retry.ts", offset: 42 }), receipt(text));
-    expect(tool.blocks[0]).toEqual({ kind: "code", title: "File content", text });
-    expect(tool.blocks[1]).toMatchObject({ kind: "fields", fields: [
-      { label: "File", value: "src/retry.ts" }, { label: "Start line", value: "42" },
-    ] });
+    expect(tool.blocks).toEqual([{ kind: "code", text, meta: "24 lines" }]);
   });
 
   it("shows all changed files and plan states through their semantic blocks", () => {
@@ -34,7 +31,8 @@ describe("expanded tool evidence", () => {
         { path: "three.ts", content: "third", kind: "add" }],
     }), receipt("Applied"));
     expect(changes.blocks.filter(block => block.kind === "diff")).toHaveLength(3);
-    expect(changes.blocks.some(block => block.title === "Changed files")).toBe(true);
+    // Each file has its own card, so no separate file list repeats them.
+    expect(changes.blocks.some(block => block.kind === "files")).toBe(false);
     const plan = presentSessionTool(call("todo_write", {
       todos: [{ content: "Collect receipts", status: "completed" }, { content: "Review", status: "pending" }],
     }));
@@ -46,7 +44,7 @@ describe("expanded tool evidence", () => {
     const tool = presentSessionTool(call("mcp", { tool: "get_issue", arguments: { key: "PAY-1" } }),
       receipt({ content: [{ type: "text", text: JSON.stringify(issue) }], structuredContent: issue }));
     expect(JSON.stringify(tool.blocks)).toContain("Retry safety");
-    expect(JSON.stringify(tool.blocks)).toContain("Parameters");
+    expect(tool.blocks.at(-1)).toEqual({ kind: "facts", fields: [{ label: "Key", value: "PAY-1" }] });
     expect(JSON.stringify(tool.blocks).match(/Retry safety/g)).toHaveLength(1);
   });
 
@@ -68,8 +66,8 @@ describe("expanded tool evidence", () => {
     const tool = presentSessionTool(call("edit", { path: "retry.ts", old_string: "old()", new_string: "retry()" }),
       receipt("File changed on disk", true));
     expect(tool.blocks.slice(0, 2)).toEqual([
-      { kind: "text", title: "Error", text: "File changed on disk" },
-      { kind: "diff", title: "Proposed replacement", before: "old()", after: "retry()" },
+      { kind: "text", title: "Error", text: "File changed on disk", tone: "danger" },
+      { kind: "diff", before: "old()", after: "retry()", badge: "Proposed", language: "ts" },
     ]);
   });
 

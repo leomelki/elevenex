@@ -25,6 +25,24 @@ const actions: Readonly<Record<string, string>> = {
   skill: "Load skill",
 };
 
+/** Tools without a file/command category get an icon for what they do. */
+const icons: Readonly<Record<string, string>> = {
+  glob: "folder",
+  ask_user_question: "question",
+  todo_write: "subtask",
+  task_agent: "agent",
+  agent_collaboration: "agent",
+  enter_plan_mode: "plan",
+  exit_plan_mode: "plan",
+  worktree: "workspace",
+  lsp: "code",
+  skill: "bolt",
+};
+
+export function sessionToolIcon(toolKind: string | null | undefined): string | undefined {
+  return toolKind && Object.hasOwn(icons, toolKind) ? icons[toolKind] : undefined;
+}
+
 function operationName(value: string): string {
   const name = value.trim().replace(/^mcp__.*?__/i, "");
   const words = /\s/.test(name) ? name : name
@@ -39,6 +57,8 @@ export function sessionToolHeading(item: ToolIdentity, summary = ""): { verb: st
   const kind = item.toolKind ?? "";
   const name = operationName(item.toolName ?? "");
   const target = summary.trim();
+  // A language-server call is named by its operation ("Find references").
+  if (kind === "lsp" && target) return { verb: operationName(target), detail: "" };
   const action = Object.hasOwn(actions, kind) ? actions[kind]! : undefined;
   if (action) {
     const duplicate = target === item.toolName || target === "Tool" || target.toLowerCase() === action.toLowerCase();
