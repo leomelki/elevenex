@@ -57,6 +57,9 @@ jobs:
           key: electron-ubuntu-22.04-X64-${{ hashFiles('apps/desktop/package.json') }}
       - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts
       - run: pnpm desktop:lint
+      # The backend archive test launches the bundled binary after extraction.
+      - name: Install FFmpeg for archive tests
+        run: node scripts/install-runtime-ffmpeg.cjs
       - run: xvfb-run -a pnpm desktop:test
         env:
           electron_config_cache: ${{ runner.temp }}/elevenex-electron
