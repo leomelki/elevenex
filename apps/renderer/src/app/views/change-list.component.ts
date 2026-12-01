@@ -7,6 +7,7 @@ type ChangeRow = { readonly id: string; readonly label: string; readonly file?: 
 
 @Component({
   selector: 'ex-change-list',
+  host: { '[class.menu]': "appearance() === 'menu'" },
   imports: [IconComponent, ScrollingModule],
   templateUrl: './change-list.component.html',
   styleUrl: './change-list.component.css',
@@ -18,6 +19,8 @@ export class ChangeListComponent {
   readonly active = input<string>();
   readonly grouped = input(true);
   readonly label = input('Changed files');
+  /** `menu` highlights the current row the way menu items do on a raised popover. */
+  readonly appearance = input<'list' | 'menu'>('list');
   readonly selected = output<string>();
   readonly activated = output<string>();
   protected readonly viewport = viewChild(CdkVirtualScrollViewport);

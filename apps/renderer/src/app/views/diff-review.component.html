@@ -21,7 +21,7 @@
                 </label>
               } @else { <h3>Changed files <small>{{ files().length }}</small></h3> }
               @if (files().length) {
-                <ex-change-list [items]="files()" [active]="current()?.id" (selected)="goTo($event, false)" (activated)="listOpen.set(false)" />
+                <ex-change-list appearance="menu" [items]="files()" [active]="current()?.id" (selected)="goTo($event, false)" (activated)="listOpen.set(false)" />
               } @else { <p>No matching files</p> }
             </div>
           </ng-template>
