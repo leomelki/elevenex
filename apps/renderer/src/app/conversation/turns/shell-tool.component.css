@@ -79,7 +79,7 @@ code {
   padding: var(--space-2) var(--space-3);
   background: var(--surface-sunken);
   scrollbar-gutter: stable;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   font: var(--text-code-size)/var(--text-code-line) var(--font-mono);
   font-variant-ligatures: none;
   tab-size: 4;

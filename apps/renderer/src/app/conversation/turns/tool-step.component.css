@@ -162,7 +162,7 @@ pre {
   overflow: auto;
   margin: var(--space-1) var(--space-2) var(--space-2);
   max-height: calc(var(--row-height) * 10);
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
 }
 @container (max-width: 380px) {
   .head {

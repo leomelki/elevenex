@@ -56,7 +56,15 @@ const examples: readonly ToolExample[] = [
   },
   {
     kind: 'file_changes', name: 'File changes',
-    input: { changes: [{ path: 'src/payments/retry.ts', kind: 'update', diff: '@@ -1 +1 @@\n-const claim = retries.find(key);\n+const claim = await retries.claim(key);' }, { path: 'src/payments/claim.ts', kind: { type: 'add' }, diff: 'export interface Claim { created: boolean; }\n' }] },
+    input: {
+      changes: [
+        { path: 'src/payments/retry.ts', kind: 'update', diff: '@@ -1 +1 @@\n-const claim = retries.find(key);\n+const claim = await retries.claim(key);' },
+        {
+          path: 'src/payments/claim.ts', kind: { type: 'add' },
+          diff: ['export interface Claim {', ...Array.from({ length: 20 }, (_, i) => `  field${i + 1}: boolean;`), '}'].join('\n'),
+        },
+      ],
+    },
     result: 'Applied changes to 2 files.',
   },
   {

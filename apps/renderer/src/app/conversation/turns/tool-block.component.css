@@ -80,13 +80,13 @@ code {
   color: var(--diff-del);
 }
 
-/* Source lines: file content, search hits and diffs share one grid. */
+/* Vertical wheel input continues into chat at the edge of inline evidence. */
 .code,
 .diff,
 .matches {
   max-height: calc(var(--text-code-line) * 14);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
 }
 .code {
   padding: var(--space-2) 0;
@@ -159,7 +159,7 @@ code {
 .files {
   max-height: calc(26px * 10 + var(--space-1) * 2);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   margin: 0;
   padding: var(--space-1) 0;
   list-style: none;
@@ -310,7 +310,7 @@ dd {
 .tool-text {
   max-height: calc(var(--text-caption-line) * 12);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -335,7 +335,7 @@ dd {
   --text-body-line: var(--text-caption-line);
   max-height: calc(var(--text-caption-line) * 20);
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
 }
 .prose-body:focus {
   outline: none;

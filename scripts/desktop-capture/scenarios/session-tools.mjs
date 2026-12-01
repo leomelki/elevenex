@@ -24,6 +24,40 @@ export default async function* (capture) {
     if (await capture.evaluate(() => !!document.querySelector('ex-chat-scroll .reminder .hide')))
       await capture.click('ex-chat-scroll .reminder .hide');
   };
+  const wheel = async (selector, deltaY) => {
+    const point = await capture.evaluate(selector => {
+      const { x, y, width, height } = document.querySelector(selector).getBoundingClientRect();
+      const center = { x: x + width / 2, y: y + height / 2 };
+      if (!document.elementFromPoint(center.x, center.y)?.closest(selector)) throw new Error('Diff is covered');
+      return center;
+    }, selector);
+    await capture.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY });
+  };
+  const checkDiffScroll = async (selector, overflow, innerEdge, deltaY, scrollTarget) => {
+    await scroll(selector);
+    await hideReminder();
+    const before = await capture.evaluate((selector, overflow, innerEdge) => {
+      const diff = document.querySelector(selector);
+      const chat = diff.closest('ex-chat-scroll .viewport');
+      if ((diff.scrollHeight > diff.clientHeight) !== overflow) throw new Error('Unexpected diff height');
+      diff.scrollTop = innerEdge === 'bottom' ? diff.scrollHeight : 0;
+      return { diff: diff.scrollTop, chat: chat.scrollTop };
+    }, selector, overflow, innerEdge);
+    await capture.settle();
+    await wheel(selector, deltaY);
+    await capture.waitFor((selector, before, deltaY, scrollTarget) => {
+      const diff = document.querySelector(selector);
+      const chat = diff.closest('ex-chat-scroll .viewport');
+      const current = scrollTarget === 'diff' ? diff.scrollTop : chat.scrollTop;
+      return (current - before[scrollTarget]) * Math.sign(deltaY) > 0;
+    }, selector, before, deltaY, scrollTarget);
+    await capture.settle();
+    const stationary = scrollTarget === 'diff' ? 'chat' : 'diff';
+    assert.equal(await capture.evaluate((selector, stationary) => {
+      const diff = document.querySelector(selector);
+      return (stationary === 'diff' ? diff : diff.closest('ex-chat-scroll .viewport')).scrollTop;
+    }, selector, stationary), before[stationary]);
+  };
   const examples = [
     ['command', '12 tests passed.', true],
     ['read', 'return provider.charge(request);', true],
@@ -91,7 +125,8 @@ export default async function* (capture) {
       assert.ok(primary.includes(expected), `${name}: missing primary evidence ${expected}`);
       assert.equal(await capture.evaluate(selector => !!document.querySelector(selector + ' summary'), selector), false);
       const size = await capture.evaluate(selector => Math.ceil(document.querySelector(selector + ' .tool-content').getBoundingClientRect().height), selector);
-      assert.ok(size <= (name.includes('command') ? 450 : 380), `${name}: default content is ${size}px high`);
+      const maxHeight = name.includes('command') || name === 'patch' ? 450 : 380;
+      assert.ok(size <= maxHeight, `${name}: default content is ${size}px high`);
       if (name === 'command') {
         assert.match(primary, /12 tests passed\./);
         assert.match(primary, /pnpm test retry/);
@@ -100,6 +135,14 @@ export default async function* (capture) {
       if (name === 'edit') {
         assert.match(primary, /const claim = await retries\.claim\(key\);/);
         assert.equal(await capture.evaluate(selector => document.querySelectorAll(selector + ' .tool-preview .diff-line').length >= 2, selector), true);
+      }
+      if (name === 'patch') {
+        const short = selector + ' .tool-preview ex-tool-block:nth-of-type(1) .diff';
+        const long = selector + ' .tool-preview ex-tool-block:nth-of-type(2) .diff';
+        await checkDiffScroll(short, false, 'top', 60, 'chat');
+        await checkDiffScroll(long, true, 'top', 60, 'diff');
+        await checkDiffScroll(long, true, 'bottom', 60, 'chat');
+        await checkDiffScroll(long, true, 'top', -60, 'chat');
       }
       if (name === 'todos') {
         assert.match(primary, /Verify failure recovery/);
@@ -162,6 +205,8 @@ export default async function* (capture) {
       const card = document.querySelector(selector + ' .tool-content');
       return card.scrollWidth <= card.clientWidth + 1;
     }, edit), true);
+    await checkDiffScroll(edit + ' .tool-preview .diff', false, 'top', -60, 'chat');
+    await scroll(edit);
     yield { name: `${theme}-narrow-diff-reduced-motion`, inspect: [edit, 'ex-composer'] };
 
     const longRead = tool(22) + ' .head';
