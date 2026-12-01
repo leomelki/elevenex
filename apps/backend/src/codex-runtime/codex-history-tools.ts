@@ -1,7 +1,7 @@
 import { codexImageResult, codexImageViewInput, codexImageViewResult } from './codex-image-result.js';
 import { canonicalizeAgentTool } from '../agent-runtime/agent-tool-normalization.js';
 import type { ClaudeTranscriptItem } from '../claude-runtime/claude-runtime.types.js';
-import { record } from './codex-subagents.js';
+import { collaborationTool, readableText, record } from './codex-subagents.js';
 import { codexWebSearchInput } from './codex-web-search.js';
 
 /** Rollouts retain native tool receipts inside code-mode exec calls. Decode
@@ -18,6 +18,23 @@ function codexHistoryTool(
   let content: string;
   let isError = item.status === 'failed' || item.status === 'declined';
   switch (item.type) {
+    case 'CollabAgentToolCall':
+    case 'collabAgentToolCall': {
+      const tool = collaborationTool(item.tool);
+      if (!tool) return [];
+      name = tool;
+      const receivers = item.receiverThreadIds ?? item.receiver_thread_ids;
+      const prompt = readableText(item.prompt);
+      input = { receiverThreadIds: receivers, prompt, description: prompt, model: item.model,
+        reasoning_effort: item.reasoningEffort ?? item.reasoning_effort };
+      const result = {
+        ...(tool === 'spawn_agent' && Array.isArray(receivers) && receivers.length === 1 ? { agent_id: receivers[0] } : {}),
+        agentsStates: item.agentsStates ?? item.agents_states,
+      };
+      item = { ...item, result };
+      content = JSON.stringify(result);
+      break;
+    }
     case 'CommandExecution':
       name = 'Bash';
       input = {
@@ -171,10 +188,21 @@ export function codexHistoryTools(records: readonly Record<string, unknown>[]) {
     if (entry.type !== 'event_msg') continue;
     if (payload.type === 'task_started' || payload.type === 'task_complete' || payload.type === 'turn_aborted')
       activeWrappers.clear();
-    if (payload.type !== 'item_completed')
-      continue;
+    // Older rollouts record collaboration as standalone events. Give them the
+    // same tool identity as item_completed and any corresponding function call.
+    let completed = record(payload.item);
+    if (payload.type === 'collab_agent_spawn_end') {
+      const receiver = text(payload.new_thread_id ?? payload.receiver_thread_id);
+      if (!receiver) continue;
+      completed = { ...payload, id: payload.call_id ?? `codex-record:${index}`, type: 'CollabAgentToolCall',
+        tool: 'spawn_agent', receiverThreadIds: [receiver], agentsStates: { [receiver]: { status: payload.status } } };
+    } else if (payload.type === 'collab_waiting_end') {
+      const statuses = record(payload.statuses);
+      completed = { id: payload.call_id ?? `codex-record:${index}`, type: 'CollabAgentToolCall',
+        tool: 'wait', receiverThreadIds: Object.keys(statuses), agentsStates: statuses };
+    } else if (payload.type !== 'item_completed') continue;
     const items = codexHistoryTool(
-      record(payload.item),
+      completed,
       text(entry.timestamp) || new Date().toISOString(),
       `codex-record:${index}`,
     );

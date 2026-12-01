@@ -1,4 +1,5 @@
 import { TranscriptNoticeTail, transcriptNotice } from '../agent-runtime/transcript-notice.js';
+import { chatAgentEntry } from '../desktop-workspace/desktop-chat-agent-tools.js';
 import type { ClaudeTranscriptItem } from './claude-runtime.types.js';
 import { claudeNoticeAlias, claudeSystemDisplay, claudeUserDisplay, linkClaudeTaskNotices } from './claude-transcript-notices.js';
 
@@ -51,5 +52,36 @@ describe('Claude transcript notices', () => {
     expect(tail.merge([input, actor, next], [])).toEqual([input, actor, stop, next]);
     const saved = [input, actor, { ...stop, id: 'saved-stop' }, next];
     expect(tail.merge(saved, [])).toBe(saved);
+  });
+
+  it('enriches the first receipt with the returned text and the actual child identity', () => {
+    const summary = claudeSystemDisplay({ subtype: 'task_notification', task_id: 'task', status: 'completed',
+      tool_use_id: 'launch', summary: 'Finished review' });
+    const echo = claudeUserDisplay('<task-notification><task-id>task</task-id><tool-use-id>launch</tool-use-id>' +
+      '<status>completed</status><summary>Finished review</summary><result>One issue:\n\nCheck the queue.</result></task-notification>',
+      { isSynthetic: true });
+    const rows = linkClaudeTaskNotices([
+      item('start', 1, { kind: 'tool_use', toolKind: 'task_agent', toolUseId: 'launch' }),
+      item('dispatch', 2, { kind: 'tool_result', toolUseId: 'launch', providerToolResult: { agentId: 'child' } }),
+      item('update', 3, summary), item('echo', 4, echo ?? {}),
+    ]);
+    expect(rows).toHaveLength(3);
+    expect(rows[2]).toMatchObject({ id: 'update', nativeTask: { agentId: 'child', status: 'completed' },
+      content: 'Agent finished\n\nFinished review\n\nOne issue:\n\nCheck the queue.' });
+  });
+
+  it('attaches named Claude messages and stops to the owned worker and leaves shell stops alone', () => {
+    const [launch, receipt, message, stop, shell] = linkClaudeTaskNotices([
+      item('start', 1, { kind: 'tool_use', toolKind: 'task_agent', toolName: 'Agent', toolUseId: 'launch',
+        toolInput: { name: 'reviewer', description: 'Check queue', model: 'sonnet' } }),
+      item('receipt', 2, { kind: 'tool_result', toolUseId: 'launch', providerToolResult: { agentId: 'worker', isAsync: true } }),
+      item('message', 3, { kind: 'tool_use', toolName: 'SendMessage', toolInput: { to: 'reviewer', message: 'Also check retries' } }),
+      item('stop', 4, { kind: 'tool_use', toolName: 'TaskStop', toolInput: { task_id: 'worker' } }),
+      item('shell-stop', 5, { kind: 'tool_use', toolName: 'TaskStop', toolInput: { task_id: 'shell' } }),
+    ]);
+    expect(chatAgentEntry(launch, receipt)?.operation.identity).toMatchObject({ provider: 'claude', model: 'sonnet' });
+    expect(chatAgentEntry(message)?.operation).toMatchObject({ type: 'message', agents: ['worker'], message: 'Also check retries' });
+    expect(chatAgentEntry(stop)?.operation).toEqual({ type: 'stop', agents: ['worker'] });
+    expect(chatAgentEntry(shell)).toBeUndefined();
   });
 });

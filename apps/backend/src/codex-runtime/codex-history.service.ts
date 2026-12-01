@@ -13,7 +13,7 @@ import { randomUUID } from 'crypto';
 import { codexWebSearchInput } from './codex-web-search.js';
 import { codexHistoryTools } from './codex-history-tools.js';
 import { orderCodexHistory } from './codex-history-order.js';
-import { codexAgentMessage, codexAgentPaths, codexAssistantPhase, linkCodexMessage } from './codex-agent-message.js';
+import { codexAgentMessage, codexAssistantPhase, linkCodexAgentHistory } from './codex-agent-message.js';
 import { codexInterruption, codexModelReroute, codexSubagentActivity } from './codex-transcript-notices.js';
 import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 import { promises as fs } from 'fs';
@@ -89,7 +89,7 @@ export class CodexHistoryService {
     contextUsage?: ClaudeSubagentState['contextUsage'];
     contextUsageUpdatedAt?: string;
   }>();
-  private childMetadata = new Map<string, Map<string, string>>();
+  private childMetadata = new Map<string, Map<string, string | undefined>>();
   private childMetadataAt = 0;
   private childMetadataScan: Promise<void> | null = null;
 
@@ -205,37 +205,6 @@ export class CodexHistoryService {
       threadId,
       this.childMetadata.get(threadId),
     );
-    // Some CLI versions persist collaboration as event_msg rather than function calls.
-    for (const entry of snapshot.records) {
-      if (entry.type !== 'event_msg') continue;
-      const raw = record(entry.payload);
-      const timestamp = textValue(entry.timestamp) ?? '';
-      if (ownPromptIndex >= 0 && timestamp < history[0].timestamp) continue;
-      const receiver = textValue(raw.new_thread_id ?? raw.receiver_thread_id);
-      if (raw.type === 'collab_agent_spawn_end' && receiver) {
-        tracker.collaboration(
-          {
-            id: raw.call_id,
-            tool: 'spawnAgent',
-            senderThreadId: threadId,
-            receiverThreadIds: [receiver],
-            prompt: raw.prompt,
-            model: raw.model,
-            agentsStates: { [receiver]: { status: raw.status } },
-          },
-          timestamp,
-          threadId,
-        );
-      } else if (raw.type === 'collab_waiting_end') {
-        for (const [id, status] of Object.entries(record(raw.statuses))) {
-          tracker.collaboration(
-            { tool: 'wait', agentsStates: { [id]: { status } } },
-            timestamp,
-            threadId,
-          );
-        }
-      }
-    }
     const lastTurn = [...snapshot.records]
       .reverse()
       .find(
@@ -249,9 +218,8 @@ export class CodexHistoryService {
           ].includes(String(record(entry.payload).type)),
       );
     const lastTurnType = record(lastTurn?.payload).type;
-    const paths = codexAgentPaths(tracker.agents.values());
     return {
-      history: paths.size ? history.map(item => linkCodexMessage(item, paths)) : history,
+      history: linkCodexAgentHistory(history, tracker.agents.values()),
       subagents: [...tracker.agents.values()],
       displayName: snapshot.displayName,
       agentType: snapshot.agentType,
@@ -283,7 +251,7 @@ export class CodexHistoryService {
     const scan = (async () => {
       const paths = await (this.fileScan ??
         this.findJsonlFiles(this.sessionsRoot));
-      const index = new Map<string, Map<string, string>>();
+      const index = new Map<string, Map<string, string | undefined>>();
       for (let cursor = 0; cursor < paths.length; cursor += 8) {
         await Promise.all(
           paths.slice(cursor, cursor + 8).map(async (path) => {
@@ -327,9 +295,10 @@ export class CodexHistoryService {
                 id = textValue(meta.id),
                 name = textValue(spawn.agent_path);
               if (!parent || !id || !name) return;
-              const aliases = index.get(parent) ?? new Map<string, string>();
-              aliases.set(name, id);
-              aliases.set(name.split('/').at(-1)!, id);
+              const aliases = index.get(parent) ?? new Map<string, string | undefined>();
+              for (const alias of [name, name.split('/').at(-1)!]) {
+                aliases.set(alias, aliases.has(alias) && aliases.get(alias) !== id ? undefined : id);
+              }
               index.set(parent, aliases);
               if (this.sessionPaths.size >= 512)
                 this.sessionPaths.delete(

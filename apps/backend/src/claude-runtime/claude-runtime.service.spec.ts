@@ -1,4 +1,5 @@
 import { ClaudeSessionRuntime } from './claude-session-runtime.js';
+import { readChatAgent } from '../desktop-workspace/desktop-chat-agents.js';
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
 import { Test, TestingModule } from '@nestjs/testing';
 import { Logger } from '@nestjs/common';
@@ -4450,6 +4451,29 @@ describe('ClaudeRuntimeService', () => {
     const later = (await service.getSubagentHistory(7, 'agent-1')).history;
     expect(both.map(row => row.id)).toEqual(['first:assistant:0', 'later:assistant:0']);
     expect(later[0]?.id).toBe(both[1]?.id);
+  });
+
+  it('pages SDK-only child history from the newest block and pins it while the child appends', async () => {
+    (listSubagents as jest.Mock).mockResolvedValue(['worker']);
+    const records = Array.from({ length: 790 }, (_, index) => ({
+      type: 'assistant', uuid: 'entry-' + index, timestamp: '2026-11-22T10:00:00Z',
+      message: { content: [{ type: 'text', text: 'Row ' + index }] },
+    }));
+    const read = getSubagentMessages as jest.Mock;
+    read.mockImplementation((_session, _id, options: { offset?: number; limit: number }) =>
+      Promise.resolve(records.slice(options.offset ?? 0, (options.offset ?? 0) + options.limit)));
+    const page = await readChatAgent(service, 7, 'worker');
+    expect(page.items.at(-1)?.text).toBe('Row 789');
+    records.push(...records.map((item, index) => ({ ...item, uuid: 'later-' + index })));
+    const items = [...page.items];
+    let before = page.before;
+    while (before) {
+      const older = await readChatAgent(service, 7, 'worker', before);
+      items.unshift(...older.items);
+      before = older.before;
+    }
+    expect(items.map(row => row.text)).toEqual(Array.from({ length: 790 }, (_, index) => 'Row ' + index));
+    expect(read.mock.calls.every(([, , options]) => options.limit <= 301)).toBe(true);
   });
 
   it('suppresses known SDK stop errors after an interrupt request', async () => {

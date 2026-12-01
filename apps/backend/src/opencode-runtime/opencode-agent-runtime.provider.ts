@@ -528,7 +528,7 @@ export class OpenCodeAgentRuntimeProvider
           const old = previous.get(child.id);
           const active = statuses ? !!statuses[child.id] && statuses[child.id].type !== 'idle' : old?.status !== 'stopped';
           const timestamp = old?.timestamp ?? new Date(child.time.created).toISOString();
-          return { ...old, agentId: child.id, agentType: child.title,
+            return { ...old, agentId: child.id, agentType: old?.taskTitle ? old.agentType : child.title,
             status: active ? 'started' as const : 'stopped' as const,
             executionStatus: active ? old?.executionStatus === 'waiting' ? 'waiting' as const : 'running' as const : old?.status === 'stopped' ? old.executionStatus ?? 'completed' as const : 'completed' as const,
             startedAt: old?.startedAt ?? timestamp,
@@ -1710,7 +1710,7 @@ export class OpenCodeAgentRuntimeProvider
     entry.questions = entry.questions.filter(request => request.sessionID !== agentId);
     this.syncRequests(entry);
   }
-  async getSubagentHistory(sessionId: number, agentId: string, options?: { page?: string }) {
+  async getSubagentHistory(sessionId: number, agentId: string, options?: { paged?: true; page?: string }) {
     const entry = await this.ensure(sessionId);
     if (
       !(await this.resolveOwnership(entry, agentId)) ||
@@ -1721,7 +1721,8 @@ export class OpenCodeAgentRuntimeProvider
       );
     const client = entry.client!;
     const signal = entry.controller.signal;
-    const page = await client.childHistory?.(agentId, options?.page, signal);
+    // The desktop opts into pages. Existing API consumers read the complete snapshot.
+    const page = options?.paged || options?.page ? await client.childHistory(agentId, options.page, signal) : undefined;
     const messages = page?.messages ?? (await client.session.messages({ sessionID: agentId }, { signal })).data ?? [];
     if (this.entries.get(sessionId) !== entry || entry.controller.signal.aborted || !this.owns(entry, agentId))
       throw new BadRequestException('Agent is no longer available.');

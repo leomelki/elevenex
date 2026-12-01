@@ -106,6 +106,7 @@ export interface ClaudeTranscriptItem {
     status: 'running' | 'completed' | 'stopped' | 'error';
     toolUseId?: string;
     summary?: string;
+    result?: string;
   };
   images?: ClaudeTranscriptImage[];
   toolUseId?: string;
@@ -536,6 +537,8 @@ export interface ClaudeSubagentHistoryPayload {
   transcriptState?: 'starting' | 'available' | 'unavailable' | 'error';
   hasEarlier?: boolean;
   nativeWindow?: true;
+  currentNativePage?: string;
+  nextNativePage?: string;
   retention?: 'partial';
   transcriptError?: string;
 }

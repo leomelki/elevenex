@@ -34,12 +34,15 @@ inspection only where the harness supports it. OpenCode tasks can become
 inspectable from their running metadata and retain their identity when resumed.
 Its background result notification updates the agent outcome without appearing
 as a human prompt.
+Pi uses Elevenex sessions for delegation. Antigravity shows native workers as
+read-only batches under the interactive parent conversation.
 
 Native subagents and delegated sessions share the board and Inspect action.
 "In this turn" identifies harness subagents. "Session" identifies delegated
 conversations, with "other task" when applicable. Session cards also offer
-Open, Open to answer or Open to retry, and Stop while running. Activity offers
-provider-supported controls for stopping or backgrounding native agents.
+Open, Open to answer or Open to retry. Both kinds offer Stop when the selected
+runtime reports that the child can be stopped. Activity also offers backgrounding
+where the harness supports it.
 Outcome chips open the inspector. A chip awaiting a session decision navigates
 directly to the decision.
 Codex `send_input`/`resume_agent` and `close_agent`/`interrupt_agent` arrive as
@@ -50,14 +53,19 @@ card shows the reported lifecycle. System rows can return
 outcomes as `nativeTask` status rows or as `agentMessage` results with
 `senderId`. A typed notice or handback that carries the agent's output stays
 in the expanded timeline beside its card. Status updates also appear on the
-card. Folded turns keep launches first in their bounded agent index, so cards
-keep their identity.
+card. Folded turns retain up to sixteen agents and fold evicted wait and stop
+receipts into their launch cards. Claude Code messages and stops addressed to a
+verified child ID or unique launch name update the same timeline.
 
 The same `SessionAgent` modal inspects both kinds. A native agent pages its
 history through the agent read. A delegated session reads bounded raw pages
 through the scoped `SessionChatClient.read`. Both reads use the same
 cancellation and target checks. The modal identifies the agent's origin and
-pins a finished reply above the transcript. A session inspector adds Open session,
+pins a finished reply above the transcript. When the harness retains just a
+reported message, the inspector labels it separately and identifies excerpts.
+The visible inspector refreshes a live child's newest page every five seconds.
+Reading scrollback, disconnecting, or closing the inspector pauses these reads.
+A session inspector adds Open session,
 and its waiting and failure
 banners offer Open to answer and Open to retry. Each closes the modal and uses
 the existing navigation path. Agent failures are shown separately from
@@ -65,7 +73,8 @@ transcript load errors. When the pinned result is the only row after the
 assignment, the modal says there is no other activity. The "Partial history"
 label comes from `SessionChatAgentPage.history` and requires provider evidence
 of omitted records. ⌥↑/⌥↓ and the footer buttons move between the turn's
-inspectable agents. Escape returns focus to the opening control. If a
+inspectable agents on the board that was opened, including when another turn
+resumed the same worker. Escape returns focus to the opening control. If a
 completed turn resumes while an outcome has focus, focus moves into the turn
 before the outcome footer closes.
 

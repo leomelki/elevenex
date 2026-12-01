@@ -1,6 +1,7 @@
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
 import { splitChatMentions } from '../desktop-workspace/desktop-chat-mentions.js';
 import { antigravityBatch } from './antigravity-children.js';
+import { acpObject } from './acp-stdio.js';
 
 const NATIVE_SCOPE = 'antigravity:native-session';
 const CONTEXT_LIMIT = 48_000;
@@ -38,7 +39,11 @@ export function visibleAntigravityItems(
     if (item.kind === 'user' && !item.editUnsupported)
       return { ...item, sourceMessageId: `${rowId}:${item.id}` };
     const batch = antigravityBatch(rowId, item);
-    return batch ? { ...item, nativeTask: { agentId: batch.agent.agentId, provider: 'antigravity' } } : item;
+    return batch ? {
+      ...item,
+      toolInput: { ...acpObject(item.toolInput), description: batch.agent.displayName },
+      nativeTask: { agentId: batch.agent.agentId, provider: 'antigravity' },
+    } : item;
   });
 }
 

@@ -119,6 +119,8 @@ export interface AgentSubagentHistoryPayload {
   nativeWindow?: true;
   /** Opaque continuation from an already scoped provider message page. */
   nextNativePage?: string;
+  /** Stable provider window for another display page inside this same block. */
+  currentNativePage?: string;
   /** The provider observed agent records that this history cannot return. */
   retention?: 'partial';
   transcriptError?: string;
@@ -257,7 +259,7 @@ export interface AgentRuntimeProviderFeatures {
   getSubagentHistory(
     sessionId: number,
     agentId: string,
-    options?: { before?: string; through?: string; page?: string },
+    options?: { before?: string; through?: string; paged?: true; page?: string },
   ): Promise<AgentSubagentHistoryPayload>;
   reloadMcpConfiguration(sessionId: number): Promise<void>;
   getMcpSnapshot(

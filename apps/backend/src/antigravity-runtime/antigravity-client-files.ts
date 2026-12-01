@@ -65,5 +65,6 @@ export async function readAntigravityTextFile(
     end = text.indexOf('\n', end + 1);
     if (end < 0) return { content: text.slice(offset) };
   }
-  return { content: text.slice(offset, end) };
+  // The range excludes the last line terminator, including both bytes of CRLF.
+  return { content: text.slice(offset, end > offset && text[end - 1] === '\r' ? end - 1 : end) };
 }

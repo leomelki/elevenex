@@ -3,12 +3,30 @@ import { sessionAgentPrompt, splitSessionAgentPrompt } from '../sessions/session
 import { chatAgentEntry } from './desktop-chat-agent-tools.js';
 import { chatItem, chatState } from './desktop-chat-projection.js';
 import { ChatCompletedTurns } from './desktop-chat-turns.js';
+import { AntigravityTurn } from '../antigravity-runtime/antigravity-acp.js';
+import { visibleAntigravityItems } from '../antigravity-runtime/antigravity-history.js';
 
 const at = '2026-11-24T02:00:00.000Z';
 const row = (id: string, kind: AgentTranscriptItem['kind'], extra: Partial<AgentTranscriptItem> = {}): AgentTranscriptItem =>
   ({ id, kind, timestamp: at, ...extra });
 
 describe('projecting delegation into chat', () => {
+  it('projects Antigravity ACP invocations into session and native cards through its real turn adapter', () => {
+    const turn = new AntigravityTurn('turn');
+    turn.update({ sessionUpdate: 'tool_call', title: 'Run mcp_elevenex_create_session?', kind: 'other',
+      toolCallId: 'launch', rawInput: { name: 'Check queue' }, _meta: { is_mcp_tool_call: true } });
+    turn.update({ sessionUpdate: 'tool_call_update', toolCallId: 'launch', status: 'completed',
+      rawOutput: { structuredContent: { data: { sessionId: 7, provider: 'pi' } } } });
+    turn.update({ sessionUpdate: 'tool_call', title: 'Running invoke_subagent', kind: 'other',
+      toolCallId: 'native', rawInput: { Role: 'Reviewer', Prompt: 'Check layout' } });
+    turn.update({ sessionUpdate: 'tool_call', title: 'Run mcp_other_create_session', toolCallId: 'other',
+      _meta: { is_mcp_tool_call: true } });
+    const [launch, receipt, native, other] = visibleAntigravityItems(4, turn.items);
+    expect(chatAgentEntry(launch, receipt)).toMatchObject({ operation: { type: 'launch', title: 'Check queue' }, result: { session: { sessionId: 7 } } });
+    expect(chatAgentEntry(native)).toMatchObject({ operation: { type: 'native', title: 'Reviewer', identity: { provider: 'antigravity' } },
+      result: { agentId: expect.stringMatching(/^agy-4-/), status: 'running' } });
+    expect(chatAgentEntry(other)).toBeUndefined();
+  });
   it('projects a parent-directed message through the existing agent message operation', () => {
     const call = row('message', 'tool_use', { toolKind: 'mcp', providerToolName: 'mcp__elevenex__send_session_message',
       toolInput: { to: 'parent', message: 'Need a decision', requestId: 'question' } });
@@ -17,7 +35,7 @@ describe('projecting delegation into chat', () => {
     } } });
     expect(chatAgentEntry(call, receipt)).toMatchObject({
       operation: { type: 'message', message: 'Need a decision', requestId: 'question' },
-      result: { session: { sessionId: 7 }, messageId: '11111111-1111-4111-8111-111111111111' },
+      result: { session: { sessionId: 7 }, delivery: 'queued', messageId: '11111111-1111-4111-8111-111111111111' },
     });
   });
   it.each([
@@ -125,7 +143,7 @@ describe('projecting delegation into chat', () => {
     });
 
     it.each([
-      ['live send input', 'send_input', { receiverThreadIds: ['thread-1'], prompt: 'Also check retries' }, 'message'],
+      ['live send input', 'send_input', { id: 'tool-call-id', receiverThreadIds: ['thread-1'], prompt: 'Also check retries' }, 'message'],
       ['persisted send input', 'send_input', { id: 'thread-1', message: 'Also check retries' }, 'message'],
       ['persisted item input', 'send_input', { id: 'thread-1', items: [{ type: 'text', text: 'Also check retries' }] }, 'message'],
       ['close agent', 'close_agent', { id: 'thread-1' }, 'stop'],
@@ -181,18 +199,20 @@ describe('projecting delegation into chat', () => {
 
     it('keeps every launch in a folded turn that exceeds the agent index bound', () => {
       const prompt = row('prompt', 'user', { content: 'Fan out' });
-      const work = Array.from({ length: 12 }, (_, index) => [
+      const work = Array.from({ length: 40 }, (_, index) => [
         collab('wait-' + index, 'wait', { receiverThreadIds: ['a-' + index] }),
         collab('send-' + index, 'send_input', { id: 'a-' + index, message: 'More' }),
       ]).flat();
       const launches = Array.from({ length: 6 }, (_, index) => collab('spawn-' + index, 'spawn_agent', { prompt: 'Agent ' + index, receiverThreadIds: ['a-' + index] }));
       const final = row('reply', 'assistant', { content: 'Done.', assistantPhase: 'final' });
-      const turn = [prompt, ...work, ...launches, final];
+      const outcome = row('handback', 'system', { nativeTask: { agentId: 'a-2', provider: 'codex', status: 'completed', detail: 'Found the issue' } });
+      const turn = [prompt, ...work, ...launches, outcome, ...work.map(item => ({ ...item, id: 'next-' + item.id })), final];
       const summary = new ChatCompletedTurns().summarize(turn, 0, turn.length, new Set(), undefined, true);
       const agents = summary?.completedTurn?.agents ?? [];
       expect(agents).toHaveLength(16);
       expect(agents.filter(entry => entry.operation.type === 'native').map(entry => entry.result?.agentId))
         .toEqual(['a-0', 'a-1', 'a-2', 'a-3', 'a-4', 'a-5']);
+      expect(agents.find(entry => entry.result?.agentId === 'a-2')?.result).toMatchObject({ status: 'completed', detail: 'Found the issue' });
     });
   });
 });

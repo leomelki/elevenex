@@ -15,10 +15,14 @@ jest.mock('child_process', () => {
 });
 
 import { CodexAuthService } from './codex-auth.service.js';
+import * as paths from '../config/system-paths.js';
+import * as binary from './codex-binary.js';
 
 describe('Codex installation discovery', () => {
   beforeEach(() => {
     mockExecFile.mockReset();
+    jest.spyOn(paths, 'buildAugmentedEnvAsync').mockResolvedValue({});
+    jest.spyOn(binary, 'resolveCodexBinaryAsync').mockResolvedValue('codex');
     jest.spyOn(fs, 'readFile').mockResolvedValue('{}');
   });
   afterEach(() => jest.restoreAllMocks());
@@ -28,18 +32,19 @@ describe('Codex installation discovery', () => {
     const statuses = jest.fn();
     service.on('status', statuses);
     let finish!: (output: { stdout: string; stderr: string }) => void;
-    mockExecFile.mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-    );
+    let started!: () => void;
+    const checking = new Promise<void>(resolve => { started = resolve; });
+    mockExecFile.mockImplementation(() => {
+      started();
+      return new Promise(resolve => { finish = resolve; });
+    });
     const first = service.getFastStatus();
     const second = service.getFastStatus();
     let settled = false;
     void first.then(() => {
       settled = true;
     });
-    await Promise.resolve();
+    await checking;
     expect(settled).toBe(false);
     expect(statuses).not.toHaveBeenCalled();
     expect(mockExecFile).toHaveBeenCalledTimes(1);

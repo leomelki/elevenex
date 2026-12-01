@@ -168,8 +168,14 @@ import {
   ClaudeToolInteractionSummary,
 } from './claude-runtime.types.js';
 import { ClaudeChildTranscriptStore } from './claude-subagent-history.js';
+import { ClaudeSdkChildHistory, SDK_CHILD_PAGE_SIZE } from './claude-sdk-child-history.js';
 import {
   claudeVersionAtLeast,
+  claudeAgentReceipt,
+  claudeControlTarget,
+  linkClaudeControl,
+  savedClaudeSubagents,
+  MAX_SETTLED_CLAUDE_TASKS,
   isLiveClaudeTask,
   mergeClaudeTask,
   mergeClaudeSubagent,
@@ -597,8 +603,6 @@ const MAX_IDLE_CLAUDE_RUNTIMES = 2;
 const CLAUDE_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
 const CLAUDE_MODELS_BACKGROUND_REFRESH_MS = 10 * 60 * 1000;
 const CLAUDE_PLAN_USAGE_TTL_MS = 60_000;
-/** Child messages read through the SDK when the native transcript file is missing. */
-const SUBAGENT_FALLBACK_LIMIT = 300;
 const CLAUDE_PLAN_USAGE_MAX_BACKOFF_MS = 15 * 60_000;
 
 interface PlanUsageRead {
@@ -618,9 +622,10 @@ export class ClaudeRuntimeService
   >();
   private readonly taskControls = new Map<string, Promise<void>>();
   private readonly childTranscripts = new ClaudeChildTranscriptStore();
+  private readonly sdkChildHistory = new ClaudeSdkChildHistory();
   private readonly childDiscovery = new Map<
     number,
-    { session: string; at: number; promise: Promise<void> }
+    { session: string; at: number; promise: Promise<readonly string[]> }
   >();
   private readonly transcriptPaths = new Map<string, string>();
   private readonly activeRuns = new Map<number, ActiveRunState>();
@@ -912,9 +917,9 @@ export class ClaudeRuntimeService
     sessionId: number,
     session: AgentRuntimeSession,
     state: RuntimeState,
-  ): Promise<void> {
+  ): Promise<readonly string[]> {
     const nativeSession = session.claudeSessionId;
-    if (!nativeSession || nativeSession === '-1') return;
+    if (!nativeSession || nativeSession === '-1') return [];
     const previous = this.childDiscovery.get(sessionId);
     if (previous?.session === nativeSession && Date.now() - previous.at < 5000)
       return previous.promise;
@@ -923,89 +928,27 @@ export class ClaudeRuntimeService
       const ids = await listSubagents(nativeSession, {
         dir: session.transcriptWorktreePath ?? session.worktreePath,
       });
-      if (
-        this.runtimeStates.get(sessionId) !== state ||
-        generation !== (this.sessionGenerations.get(sessionId) ?? 0)
-      )
-        return;
-      if (!ids.length) return;
+      const current = () => this.runtimeStates.get(sessionId) === state &&
+        generation === (this.sessionGenerations.get(sessionId) ?? 0);
+      if (!current()) return [];
+      const known = new Set(state.subagents.map(agent => agent.agentId));
+      // The Activity ring is bounded. Older verified IDs remain inspectable on demand.
+      const missing = ids.slice(-MAX_SETTLED_CLAUDE_TASKS).filter(id => /^[\w-]{1,256}$/.test(id) && !known.has(id));
+      if (!missing.length) return ids;
       const history = await this.getHistory(sessionId);
-      const calls = new Map(
-        history
-          .filter((item) => item.kind === 'tool_use')
-          .map((item) => [item.toolUseId, item]),
-      );
-      const saved = new Map<
-        string,
-        { call: ClaudeTranscriptItem | undefined; result: ClaudeTranscriptItem }
-      >();
-      for (const result of history) {
-        if (result.kind !== 'tool_result') continue;
-        const match = result.content?.match(/agentId:\s*([\w-]+)/);
-        if (match)
-          saved.set(match[1], { call: calls.get(result.toolUseId), result });
-      }
-      if (
-        this.runtimeStates.get(sessionId) !== state ||
-        generation !== (this.sessionGenerations.get(sessionId) ?? 0)
-      )
-        return;
-      for (const id of ids) {
-        if (
-          !/^[\w-]{1,256}$/.test(id) ||
-          state.subagents.some((agent) => agent.agentId === id)
-        )
-          continue;
-        const entry = saved.get(id);
-        const input = entry?.call?.providerToolInput ?? entry?.call?.toolInput;
-        const data =
-          input && typeof input === 'object'
-            ? (input as Record<string, unknown>)
-            : {};
-        this.publishSubagent(sessionId, {
-          agentId: id,
-          agentType:
-            typeof data.subagent_type === 'string'
-              ? data.subagent_type
-              : 'agent',
-          displayName:
-            typeof data.name === 'string'
-              ? data.name
-              : typeof data.description === 'string'
-                ? data.description
-                : undefined,
-          prompt: typeof data.prompt === 'string' ? data.prompt : undefined,
-          model: typeof data.model === 'string' ? data.model : undefined,
-          parentToolUseId: entry?.call?.toolUseId,
-          status: 'stopped',
-          executionStatus: entry
-            ? entry.result.isError
-              ? 'error'
-              : /async agent|running in (?:the )?background|still running/i.test(
-                    entry.result.content ?? '',
-                  ) ||
-                  (
-                    entry.result.providerToolResult as
-                      | { isAsync?: boolean }
-                      | undefined
-                  )?.isAsync
-                ? 'unavailable'
-                : 'completed'
-            : 'unavailable',
-          startedAt: entry?.call?.timestamp,
-          timestamp: entry?.result.timestamp ?? new Date(0).toISOString(),
-        });
-      }
-    })().catch((error) =>
-      this.logger.debug(
-        `Claude child discovery session=${sessionId}: ${String(error)}`,
-      ),
-    );
-    this.childDiscovery.set(sessionId, {
-      session: nativeSession,
-      at: Date.now(),
-      promise,
+      if (!current()) return [];
+      const observed = new Set(state.subagents.map(agent => agent.agentId));
+      for (const agent of savedClaudeSubagents(missing, history))
+        if (!observed.has(agent.agentId)) this.publishSubagent(sessionId, agent);
+      return ids;
+    })().catch((error) => {
+      this.logger.debug(`Claude child discovery session=${sessionId}: ${String(error)}`);
+      return [];
+    }).finally(() => {
+      const cache = this.childDiscovery.get(sessionId);
+      if (cache?.promise === promise) cache.at = Date.now();
     });
+    this.childDiscovery.set(sessionId, { session: nativeSession, at: Infinity, promise });
     while (this.childDiscovery.size > 64)
       this.childDiscovery.delete(this.childDiscovery.keys().next().value!);
     return promise;
@@ -1026,7 +969,7 @@ export class ClaudeRuntimeService
   async getSubagentHistory(
     sessionId: number,
     agentId: string,
-    options: { before?: string; through?: string } = {},
+    options: { before?: string; through?: string; paged?: true; page?: string } = {},
   ): Promise<ClaudeSubagentHistoryPayload> {
     const id = agentId.trim();
     const boundary = options.through ?? options.before;
@@ -1036,9 +979,16 @@ export class ClaudeRuntimeService
       throw new BadRequestException('A valid agentId is required.');
     const session = await this.sessionsService.findOne(sessionId);
     const state = this.ensureSessionState(sessionId, session);
-    if (!state.subagents.some((agent) => agent.agentId === id))
-      await this.recoverSubagents(sessionId, session, state);
-    const agent = state.subagents.find((item) => item.agentId === id);
+    let agent = state.subagents.find(item => item.agentId === id);
+    if (!agent) {
+      const owned = await this.recoverSubagents(sessionId, session, state);
+      agent = state.subagents.find(item => item.agentId === id);
+      if (!agent && owned.includes(id)) {
+        const history = await this.getHistory(sessionId);
+        if (this.runtimeStates.get(sessionId) === state)
+          [agent] = savedClaudeSubagents([id], history);
+      }
+    }
     if (!agent)
       throw new NotFoundException('Subagent not found for this session.');
     const subagent = this.withSubagentControls(sessionId, agent);
@@ -1059,10 +1009,13 @@ export class ClaudeRuntimeService
             `agent-${id}.jsonl`,
           )
         : null;
-      let messages: HistoryMessage[];
+      let messages: HistoryMessage[] | undefined;
       let hasEarlier = false;
       let nativeWindow = false;
-      if (path) {
+      let currentNativePage: string | undefined;
+      let nextNativePage: string | undefined;
+      let retention: 'partial' | undefined;
+      if (path && !options.page) {
         try {
           const page = await this.childTranscripts.read(path, boundary, !!options.through);
           nativeWindow = true;
@@ -1077,19 +1030,22 @@ export class ClaudeRuntimeService
           if (typeof cwd === 'string') subagent.worktreePath = cwd;
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-          messages = await getSubagentMessages(session.claudeSessionId, id, {
-            dir: session.transcriptWorktreePath ?? session.worktreePath,
-            limit: SUBAGENT_FALLBACK_LIMIT + 1,
-          });
         }
-      } else
-        messages = await getSubagentMessages(session.claudeSessionId, id, {
-          dir: session.transcriptWorktreePath ?? session.worktreePath,
-          limit: SUBAGENT_FALLBACK_LIMIT + 1,
-        });
-      // The SDK fallback reads from the start without a cursor; a lookahead record proves later ones were left out.
-      const retention = !nativeWindow && messages.length > SUBAGENT_FALLBACK_LIMIT ? 'partial' as const : undefined;
-      if (retention) messages = messages.slice(0, SUBAGENT_FALLBACK_LIMIT);
+      }
+      if (!messages) {
+        const dir = session.transcriptWorktreePath ?? session.worktreePath;
+        if (options.paged) {
+          if (boundary) throw new Error('The previous native transcript is no longer available.');
+          ({ messages, currentNativePage, nextNativePage } = await this.sdkChildHistory.read(session.claudeSessionId, id, dir, options.page));
+        } else {
+          // Keep the first-message window used by existing API consumers.
+          messages = await getSubagentMessages(session.claudeSessionId, id, { dir, limit: SDK_CHILD_PAGE_SIZE + 1 });
+          if (messages.length > SDK_CHILD_PAGE_SIZE) {
+            retention = 'partial';
+            messages = messages.slice(0, SDK_CHILD_PAGE_SIZE);
+          }
+        }
+      }
       const history = this.normalizeHistory(
         messages,
         await this.getInteractionSummaryMap(sessionId),
@@ -1101,7 +1057,7 @@ export class ClaudeRuntimeService
             ? undefined
             : item.parentToolUseId,
       }));
-      if (!subagent.prompt && !hasEarlier)
+      if (!subagent.prompt && !hasEarlier && !nextNativePage)
         subagent.prompt = history.find((item) => item.kind === 'user')?.content;
       return {
         subagent,
@@ -1115,6 +1071,7 @@ export class ClaudeRuntimeService
                   : ('unavailable' as const),
             }),
         hasEarlier,
+        ...(currentNativePage ? { currentNativePage, nextNativePage } : {}),
         ...(retention ? { retention } : {}),
         ...(nativeWindow ? { nativeWindow: true as const } : {}),
         transcriptAvailable: Boolean(history.length),
@@ -4530,11 +4487,13 @@ export class ClaudeRuntimeService
           authoredAt,
         };
         if (item.claudeTaskNotice) {
-          const task = this.ensureRuntimeState(sessionId).subagents.find(agent => agent.agentId === item.claudeTaskNotice?.taskId);
+          const task = this.ensureRuntimeState(sessionId).subagents.find(agent => agent.agentId === item.claudeTaskNotice?.taskId ||
+            (!!agent.parentToolUseId && agent.parentToolUseId === item.claudeTaskNotice?.toolUseId));
           if (task) Object.assign(item, claudeTaskNotice({
-            task_id: task.agentId, status: item.claudeTaskNotice.status, summary: item.claudeTaskNotice.summary,
+            task_id: item.claudeTaskNotice.taskId, status: item.claudeTaskNotice.status, summary: item.claudeTaskNotice.summary,
+            result: item.claudeTaskNotice.result,
             tool_use_id: task.parentToolUseId,
-          }, task.taskTitle ?? task.displayName, true));
+          }, task.taskTitle ?? task.displayName, task.agentId));
         }
         if (item.notice) this.publishTranscriptNotice(sessionId, item);
         else this.pushItem(sessionId, item);
@@ -4553,19 +4512,9 @@ export class ClaudeRuntimeService
     const state = this.ensureRuntimeState(sessionId);
     const assignment = state.agentAssignments.get(toolUseId);
     if (!assignment) return;
-    const data =
-      raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-    const id =
-      typeof data.agentId === 'string'
-        ? data.agentId
-        : typeof data.agent_id === 'string' ? data.agent_id
-        : text.match(/agentId:\s*([\w-]+)/)?.[1];
+    const { id, asynchronous: asyncLaunch } = claudeAgentReceipt(raw, text);
     if (!id) return;
     const task = state.tasks.find((item) => item.toolUseId === toolUseId);
-    const asyncLaunch =
-      data.isAsync === true ||
-      data.status === 'async_launched' ||
-      /async agent launched|agent is working in the background/i.test(text);
     const existing = state.subagents.find((item) => item.agentId === id);
     if (
       task &&
@@ -5298,12 +5247,13 @@ export class ClaudeRuntimeService
     });
     this.syncTaskBackgroundWork(sessionId, task);
     this.emitEvent({ type: 'task_notification', payload: { sessionId, task } });
-    const agent = state.subagents.find(agent => agent.agentId === task.taskId);
+    const agent = state.subagents.find(agent => agent.agentId === task.taskId ||
+      (!!task.toolUseId && agent.parentToolUseId === task.toolUseId));
     if (!message.uuid || task.skipTranscript || task.ambient ||
         (message.run_id && task.runId !== message.run_id) ||
         (!agent && !task.isBackgrounded && task.taskType && task.taskType !== 'local_agent') ||
         (previous?.status === task.status && previous.summary === task.summary)) return;
-    const notice = claudeTaskNotice(message, agent?.taskTitle ?? task.description, !!agent);
+    const notice = claudeTaskNotice(message, agent?.taskTitle ?? task.description, agent?.agentId);
     if (notice) this.publishTranscriptNotice(sessionId, {
       ...notice, id: message.uuid, timestamp: this.resolveMessageTimestamp(message),
       transcriptMessageId: message.uuid,
@@ -6087,7 +6037,8 @@ export class ClaudeRuntimeService
       pendingPrompts: [],
       queuePaused: false,
       liveItems: [],
-      notices: new TranscriptNoticeTail(claudeNoticeAlias),
+      notices: new TranscriptNoticeTail(claudeNoticeAlias,
+        (live, saved) => !!live.claudeTaskNotice?.result && !saved.claudeTaskNotice?.result),
       lastError: null,
       ...this.startupModelSettings(availableModels, modelSelection, agentSelection),
       modelSelection,
@@ -6437,6 +6388,13 @@ export class ClaudeRuntimeService
       | 'tool_use'
       | 'tool_result' = 'message_start',
   ): void {
+    const target = claudeControlTarget(item);
+    if (target) {
+      const state = this.ensureRuntimeState(sessionId);
+      const candidates = state.subagents.filter(agent => agent.agentId === target ||
+        (agent.parentToolUseId && state.agentAssignments.get(agent.parentToolUseId)?.name === target));
+      if (candidates.length === 1) item = linkClaudeControl(item, candidates[0].agentId);
+    }
     const run = this.activeRuns.get(sessionId);
     if (run && !item.agentId && !run.sawFirstVisibleItem) {
       run.sawFirstVisibleItem = true;
@@ -6516,7 +6474,11 @@ export class ClaudeRuntimeService
 
   private publishTranscriptNotice(sessionId: number, item: ClaudeTranscriptItem): void {
     const state = this.ensureRuntimeState(sessionId);
-    if (!item.agentId && item.claudeTaskNotice && state.notices.hasEquivalent(item)) return;
+    const previous = !item.agentId && item.claudeTaskNotice ? state.notices.equivalent(item) : undefined;
+    if (previous) {
+      if (!item.claudeTaskNotice?.result || previous.claudeTaskNotice?.result) return;
+      item = { ...item, id: previous.id, timestamp: previous.timestamp };
+    }
     if (!item.agentId) state.notices.remember(item);
     if (this.activeRuns.has(sessionId) || item.agentId)
       this.pushItem(sessionId, item);

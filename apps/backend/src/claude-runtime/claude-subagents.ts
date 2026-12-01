@@ -1,12 +1,82 @@
 import type {
   ClaudeSubagentState,
   ClaudeTaskState,
+  ClaudeTranscriptItem,
 } from './claude-runtime.types.js';
+import { asRecord } from '../agent-runtime/agent-tool-normalization.js';
 
 export const MAX_SETTLED_CLAUDE_TASKS = 200;
 export const isLiveClaudeTask = (
   task: Pick<ClaudeTaskState, 'status'>,
 ): boolean => ['pending', 'running', 'paused'].includes(task.status);
+
+export function claudeAgentReceipt(raw: unknown, content: string) {
+  const data = asRecord(raw);
+  const id = data.agentId ?? data.agent_id ?? /\bagentId:\s*([\w-]+)/.exec(content)?.[1];
+  return {
+    id: typeof id === 'string' && /^[\w-]{1,256}$/.test(id) ? id : undefined,
+    asynchronous: data.isAsync === true || data.status === 'async_launched' ||
+      /async agent|(?:working|running) in (?:the )?background|still running/i.test(content),
+  };
+}
+
+/** Both tools can address things other than local agents. Only promote a call
+ * when its target matches a verified child ID or an unambiguous launch name. */
+export function claudeControlTarget(item: ClaudeTranscriptItem): string | undefined {
+  if (item.kind !== 'tool_use') return;
+  const tool = item.providerToolName ?? item.toolName;
+  const input = asRecord(item.toolInput);
+  const target = tool === 'SendMessage' ? input.to ?? input.recipient : tool === 'TaskStop' ? input.task_id : undefined;
+  return typeof target === 'string' && target.length <= 256 ? target : undefined;
+}
+
+export function linkClaudeControl(item: ClaudeTranscriptItem, id: string): ClaudeTranscriptItem {
+  const input = asRecord(item.toolInput);
+  return { ...item, toolKind: 'agent_collaboration', toolInput: { ...input, id, message: input.message ?? input.content } };
+}
+
+/** Reconstruct only children whose ownership the SDK has verified. A dispatch
+ * acknowledgment carries no evidence that a background child finished. */
+export function savedClaudeSubagents(ids: readonly string[], history: readonly ClaudeTranscriptItem[]): ClaudeSubagentState[] {
+  const children = new Map<string, ClaudeSubagentState>(ids.map(agentId => [agentId, {
+    agentId, agentType: 'agent', status: 'stopped', executionStatus: 'unavailable', timestamp: new Date(0).toISOString(),
+  }]));
+  const calls = new Map<string, ClaudeTranscriptItem>();
+  const outcomes = new Map<string, ClaudeTranscriptItem>();
+  for (const item of history) {
+    if (item.kind === 'system') {
+      const id = item.nativeTask?.agentId ?? (item.agentMessage?.messageType === 'result' ? item.agentMessage.senderId : undefined);
+      if (id && children.has(id) && item.nativeTask?.status !== 'running') outcomes.set(id, item);
+    }
+    if (!item.toolUseId) continue;
+    if (item.kind === 'tool_use' && item.toolKind === 'task_agent') calls.set(item.toolUseId, item);
+    if (item.kind !== 'tool_result') continue;
+    const call = calls.get(item.toolUseId);
+    if (!call) continue;
+    const { id, asynchronous } = claudeAgentReceipt(item.providerToolResult, item.content ?? '');
+    if (!id || !children.has(id)) continue;
+    const input = asRecord(call.providerToolInput ?? call.toolInput);
+    const name = input.name ?? input.description;
+    children.set(id, {
+      agentId: id, agentType: typeof input.subagent_type === 'string' ? input.subagent_type : 'agent',
+      displayName: typeof name === 'string' ? name : undefined,
+      prompt: typeof input.prompt === 'string' ? input.prompt : undefined,
+      model: typeof input.model === 'string' ? input.model : undefined,
+      parentToolUseId: item.toolUseId, startedAt: call.timestamp, timestamp: item.timestamp,
+      status: 'stopped', executionStatus: item.isError ? 'error' : asynchronous ? 'unavailable' : 'completed',
+    });
+  }
+  for (const [id, row] of outcomes) {
+    const child = children.get(id)!;
+    if (child.startedAt && Date.parse(row.timestamp) < Date.parse(child.startedAt)) continue;
+    const status = row.nativeTask?.status;
+    child.executionStatus = status === 'stopped' ? 'interrupted' : status ?? 'completed';
+    child.lastAssistantMessage = row.claudeTaskNotice?.result ?? row.agentMessage?.body ?? row.nativeTask?.detail;
+    child.completedAt = row.timestamp;
+    child.timestamp = row.timestamp;
+  }
+  return [...children.values()];
+}
 
 /** Undefined fields are patches, not deletions. Old runs must never revive a worker. */
 export function mergeClaudeTask(

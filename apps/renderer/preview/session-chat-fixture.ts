@@ -1146,10 +1146,12 @@ ${detail}` : notice.title, { notice });
       const stopped = work?.running.find((item) => item.id === action.id);
       if (!work || !stopped)
         return { ok: false, error: { code: "http", status: 409, message: "This background work already finished." } };
-      const event: SessionChatWorkEvent = { id: `finished:${action.id}`, kind: "finished", tone: "info", title: `${stopped.label} stopped`, detail: "", at: new Date().toISOString() };
+      const event: SessionChatWorkEvent = { id: `finished:${action.id}`, kind: "finished", tone: "info", title: `${stopped.label} stopped`, detail: "", at: new Date().toISOString(),
+        ...(stopped.agentId ? { agentId: stopped.agentId, agentStatus: "stopped" } : {}) };
       session.state = {
         ...session.state,
         work: {
+            ...work,
           running: work.running.filter((item) => item.id !== action.id),
           recent: [
             event,

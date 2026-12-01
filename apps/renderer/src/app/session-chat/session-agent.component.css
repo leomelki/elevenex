@@ -135,6 +135,8 @@ h2:focus {
   margin: 0;
   padding: 0 var(--space-3) var(--space-3);
   white-space: pre-wrap;
+  max-block-size: 24dvh;
+  overflow: auto;
   overflow-wrap: anywhere;
   font-size: var(--text-ui-size);
   line-height: var(--text-body-line);

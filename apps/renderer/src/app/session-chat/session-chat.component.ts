@@ -261,39 +261,40 @@ export class SessionChatComponent {
   readonly copiedCode = signal<string | null>(null);
   readonly agentId = signal<string | null>(null);
   readonly agentOrigin = signal<HTMLElement | null>(null);
+  private readonly inspectedTurnId = signal<string | undefined>(undefined);
   /** The delegated session being inspected; null while a native agent is open. Retained when its card scrolls out. */
   readonly inspectedSession = signal<SessionAgentReference | null>(null);
-  /** Native agents and delegated sessions inspectable from the board that contains the inspected one. */
-  readonly agentSiblings = computed((): readonly InspectableAgent[] => {
+  /** One agent can be resumed in several turns. Navigate siblings on the board that was opened. */
+  readonly agentSiblings = computed(() => {
     const id = this.agentId();
     if (!id) return [];
-    for (const exchange of this.exchanges()) {
-      const agents = (exchange.agentCards ?? []).flatMap((card): InspectableAgent[] => !card.target ? [] :
-        card.target.kind === 'native' ? [{ agentId: card.target.agentId, title: card.title }]
-          : [{ agentId: sessionInspectionKey(card.target.session), title: card.title, session: card.target.session }]);
-      if (agents.some(agent => agent.agentId === id)) return agents.length > 1 ? agents : [];
+    const turn = this.inspectedTurnId();
+    const exchanges = this.exchanges();
+    for (let index = exchanges.length - 1; index >= 0; index--) {
+      const exchange = exchanges[index]!;
+      if (turn && exchange.id !== turn) continue;
+      const agents = (exchange.agentCards ?? []).flatMap(card => !card.target ? [] : [{
+        card, agentId: card.target.kind === 'native' ? card.target.agentId : sessionInspectionKey(card.target.session),
+        title: card.title, session: card.target.kind === 'session' ? card.target.session : undefined,
+      }]);
+      if (turn || agents.some(agent => agent.agentId === id)) return agents;
     }
     return [];
-  }, { equal: (a, b) => a.length === b.length && a.every((agent, index) => agent.agentId === b[index]?.agentId && agent.title === b[index]?.title) });
-  /** The board card for the inspected agent, when the transcript window contains it. */
-  readonly inspectedCard = computed(() => {
-    const id = this.agentId();
-    for (const exchange of this.exchanges())
-      for (const card of exchange.agentCards ?? []) {
-        const key = card.target?.kind === 'native' ? card.target.agentId
-          : card.target?.kind === 'session' ? sessionInspectionKey(card.target.session) : undefined;
-        if (key === id) return card;
-      }
-    return undefined;
   });
+  readonly inspectedCard = computed(() => this.agentSiblings().find(agent => agent.agentId === this.agentId())?.card);
   readonly inspectedStatus = computed(() => {
     const session = this.inspectedSession();
     if (session) return this.store.state()?.work?.sessions?.find(item => item.session.sessionId === session.sessionId)?.status ??
       this.inspectedCard()?.status;
-    return this.store.state()?.work?.recent.find(item => item.agentId === this.agentId())?.agentStatus;
+    const recorded = this.inspectedCard()?.status;
+    return this.store.state()?.work?.recent.find(item => item.agentId === this.agentId())?.agentStatus ??
+      (recorded === 'unavailable' ? undefined : recorded);
   });
-  protected inspect(agent: InspectableAgent, origin?: HTMLElement | null): void {
-    if (origin !== undefined) this.agentOrigin.set(origin);
+  protected inspect(agent: InspectableAgent, origin?: HTMLElement | null, turnId?: string): void {
+    if (origin !== undefined) {
+      this.agentOrigin.set(origin);
+      this.inspectedTurnId.set(turnId);
+    }
     this.inspectedSession.set(agent.session ?? null);
     this.agentId.set(agent.agentId);
   }
@@ -778,12 +779,19 @@ export class SessionChatComponent {
   }
   protected agentIntent(intent: AgentWorkIntent): void {
     if (intent.target.kind === 'native') {
-      this.inspect({ agentId: intent.target.agentId, title: '' }, intent.origin ?? null);
+      if (intent.action === 'stop') {
+        const id = intent.target.agentId;
+        const work = this.store.state()?.work?.running.find(row => row.agentId === id && row.stoppable);
+        if (work && !this.archived() && !this.agentNavigationDisabled())
+          void this.store.perform({ type: 'stop-background', id: work.id });
+        return;
+      }
+      this.inspect({ agentId: intent.target.agentId, title: '' }, intent.origin ?? null, intent.turnId);
       return;
     }
     if (intent.action === 'inspect') {
       const session = intent.target.session;
-      this.inspect({ agentId: sessionInspectionKey(session), title: session.title ?? '', session }, intent.origin ?? null);
+      this.inspect({ agentId: sessionInspectionKey(session), title: session.title ?? '', session }, intent.origin ?? null, intent.turnId);
       return;
     }
     const source = this.selection();

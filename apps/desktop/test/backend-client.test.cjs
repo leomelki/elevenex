@@ -1261,6 +1261,9 @@ test('agent transcript validation checks identity, bounds, states and reported c
   assert.throws(() => parseChatAgentPage({ ...titled, role: 7 }, 'child'));
   assert.equal(parseChatAgentPage(value, 'child').history, undefined);
   assert.equal(parseChatAgentPage({ ...value, history: 'partial' }, 'child').history, 'partial');
+  const reportedMessage = { text: 'Reviewed the queue.', truncated: false };
+  assert.deepEqual(parseChatAgentPage({ ...value, reportedMessage }, 'child').reportedMessage, reportedMessage);
+  assert.throws(() => parseChatAgentPage({ ...value, reportedMessage: { text: 'x'.repeat(4001), truncated: true } }, 'child'));
   assert.throws(() => parseChatAgentPage({ ...value, history: 'complete' }, 'child'));
   const { parseAgentEntry } = require('../dist/backend-client/session-agent-values');
   const control = parseAgentEntry({ id: 'send', at: '2026-11-24T02:00:00.000Z', operation: { type: 'message', agents: ['thread-1'], message: 'More' },

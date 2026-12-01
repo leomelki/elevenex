@@ -482,6 +482,7 @@ function agentContext(value: unknown): SessionChatAgentContext {
 export function parseChatAgentPage(value: unknown, agentId: string): SessionChatAgentPage {
   const raw = chatObject(value);
   if (raw["agentId"] !== agentId) throw invalid();
+  const reported = raw["reportedMessage"] === undefined ? undefined : chatObject(raw["reportedMessage"]);
   return {
     agentId, label: chatText(raw["label"], 240), status: oneOf(raw["status"], agentStatuses),
     ...(raw["title"] === undefined ? {} : { title: chatText(raw["title"], 300) }),
@@ -493,6 +494,7 @@ export function parseChatAgentPage(value: unknown, agentId: string): SessionChat
     availability: oneOf(raw["availability"], ["available", "starting", "unavailable", "error"] as const),
     message: chatText(raw["message"], 1000),
     ...(raw["history"] === undefined ? {} : { history: oneOf(raw["history"], ["partial"] as const) }),
+    ...(reported ? { reportedMessage: { text: chatText(reported["text"], 4000), truncated: bool(reported["truncated"]) } } : {}),
   };
 }
 function work(value: unknown, sessionId?: number, taskId?: number): SessionChatWork {

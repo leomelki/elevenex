@@ -61,7 +61,7 @@ export interface OpenCodeClient {
   };
   event: Pick<OpencodeClient['event'], 'subscribe'>;
   /** Protocol-specific operations implemented by the adapters. */
-  childHistory?(
+  childHistory(
     sessionID: string,
     cursor?: string,
     signal?: AbortSignal,

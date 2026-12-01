@@ -36,6 +36,7 @@ function fixture(nativeSessionId = '-1', changes?: Pick<TurnChangesService, 'beg
   let savedId = nativeSessionId;
   const turn = deferred<{ data: undefined }>();
   const client = {
+    childHistory: jest.fn(async (_id: string, _cursor?: string, _signal?: AbortSignal) => ({ messages, next: 'older' })),
     event: {
       subscribe: jest.fn(
         async (_input: unknown, options: { signal: AbortSignal }) => ({
@@ -913,6 +914,12 @@ describe('OpenCode runtime lifecycle', () => {
       expect(f.client.session.messages).toHaveBeenCalledWith({
         sessionID: 'grandchild',
       }, { signal: expect.any(AbortSignal) });
+      f.client.session.messages.mockClear();
+      expect(await f.provider.getSubagentHistory(1, 'grandchild', { paged: true })).toMatchObject({
+        history: [{ id: part.id, content: 'Complete' }], nextNativePage: 'older',
+      });
+      expect(f.client.childHistory).toHaveBeenCalledWith('grandchild', undefined, expect.any(AbortSignal));
+      expect(f.client.session.messages).not.toHaveBeenCalled();
       await expect(
         f.provider.getSubagentHistory(1, 'foreign'),
       ).rejects.toThrow();

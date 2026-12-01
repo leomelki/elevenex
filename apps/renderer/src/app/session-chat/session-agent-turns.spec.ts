@@ -126,6 +126,33 @@ describe('session agent turn projection', () => {
     expect(card.status).not.toBe('stopped');
   });
 
+  it('carries confirmed controls across turns without applying a pending or failed stop', () => {
+    const spawn: SessionAgentTurnEntry = { id: 'spawn', at, operation: { type: 'native', title: 'Review' },
+      result: { agentId: 't', status: 'running' } };
+    const stop: SessionAgentTurnEntry = { id: 'stop', at: later, operation: { type: 'stop', agents: ['t'] } };
+    const first = { ...exchange([], 'done'), agentIndex: [spawn] };
+    const project = (control: SessionAgentTurnEntry) => new SessionAgentTurnProjection().project([
+      first, { ...exchange([step(control)]), id: 'next' },
+    ], { provider: 'codex', nativeAgentInspection: true })[0]!.agentCards![0]!;
+    expect(project(stop).status).toBe('unavailable');
+    expect(project({ ...stop, endedAt: later, failed: true, result: { status: 'error' } }).status).toBe('unavailable');
+    expect(project({ ...stop, endedAt: later, result: { status: 'stopped' } })).toMatchObject({ status: 'stopped', endedAt: Date.parse(later) });
+  });
+
+  it('keeps a completed launch separate from a later turn that resumes the same native worker', () => {
+    const first: SessionAgentTurnEntry = { id: 'check', at, operation: { type: 'native', title: 'First check' }, result: { agentId: 'w', status: 'running' } };
+    const done: SessionAgentTurnEntry = { id: 'done', at, endedAt: at, operation: { type: 'native-wait', agents: ['w'] },
+      result: { agents: [{ agentId: 'w', status: 'completed', detail: 'First check passed' }] } };
+    const resume: SessionAgentTurnEntry = { ...first, id: 'resume', at: later, operation: { type: 'native', title: 'Second check' } };
+    const [old, active] = new SessionAgentTurnProjection().project([
+      exchange([step(first), step(done)], 'done'), { ...exchange([step(resume)]), id: 'follow-up' },
+    ], { provider: 'opencode', nativeAgentInspection: true, work: { recent: [], running: [{
+      id: 'subagent:w', agentId: 'w', kind: 'agent', label: 'Second check', status: 'running', detail: 'Reading', startedAt: later, stoppable: true, orphaned: false,
+    }] } });
+    expect(old?.agentCards).toMatchObject([{ title: 'First check', status: 'completed', detail: 'First check passed', stoppable: false }]);
+    expect(active?.agentCards).toMatchObject([{ title: 'Second check', status: 'running', stoppable: true }]);
+  });
+
   it('marks delegated sessions by source and flags another task', () => {
     const accepted: SessionAgentTurnEntry = { ...launch, endedAt: at, result: { session: { ...child, taskId: 9 }, status: 'running' } };
     const [turn] = new SessionAgentTurnProjection().project([exchange([step(accepted)])], null, 4);

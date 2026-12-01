@@ -115,7 +115,8 @@ mounted through single-to-group and status changes. Sent-message receipts
 appear as chronological agent actions in the work timeline. Quoted
 replies use the Markdown renderer and bounded changed-file chips. The owning
 chat handles typed `AgentWorkIntent` outputs, including opening sessions and
-inspecting native agents.
+  inspecting native agents. Intents from a turn include its `turnId` so the
+  inspector can navigate that turn's siblings.
 
 Use the `chatHeader` slot for a linked session breadcrumb. The agent identity
 exports also have a small `conversation/agents` entry for UI families that need

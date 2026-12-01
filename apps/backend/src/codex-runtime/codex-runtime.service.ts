@@ -833,6 +833,7 @@ export class CodexRuntimeService
           subagent: { ...agent, taskTitle: codexAgentTaskTitle(agent) },
           history,
           transcriptAvailable: !!snapshot || !!live?.size,
+          ...(!snapshot && tracker.partialLiveHistory.has(agentId) ? { retention: 'partial' as const } : {}),
           ...(!snapshot && !live?.size
             ? {
                 transcriptError:
@@ -847,6 +848,7 @@ export class CodexRuntimeService
           history: [],
           transcriptAvailable: false,
           transcriptError: 'Could not read the saved agent transcript.',
+          transcriptState: 'error',
         };
       }
     })().finally(() => {

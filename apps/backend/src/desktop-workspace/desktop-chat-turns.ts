@@ -24,6 +24,7 @@ import type { ChatToolDetails, ProjectChatTool } from './desktop-chat-tool-detai
 import { ChatToolLinks } from './desktop-chat-tool-links.js';
 import { savedTimelineRow } from './desktop-chat-turn-timeline.js';
 import { chatAgentEntry } from './desktop-chat-agent-tools.js';
+import { CompactChatAgentIndex } from './desktop-chat-agent-index.js';
 
 const RECENT_RECORDS = 32;
 const INLINE_RECORDS = 8;
@@ -33,17 +34,6 @@ const WORK_PAGE_BYTES = 384 * 1024;
 
 function captureMarker(item: AgentTranscriptItem): boolean {
   return item.kind === 'system' && !!item.turnChanges && !item.content?.trim() && !item.agentMessage?.body;
-}
-
-type CompactAgentEntry = NonNullable<SessionChatCompletedTurn['agents']>[number];
-/**
- * Folded turns rebuild their agent cards from this bounded index, so launches keep
- * their place ahead of follow-up waits, messages and stops in a busy turn.
- */
-function compactAgentIndex(entries: readonly CompactAgentEntry[]): CompactAgentEntry[] {
-  const kept = new Set(entries.filter(entry => entry.operation.type === 'launch' || entry.operation.type === 'native').slice(0, 16));
-  for (const entry of entries) if (kept.size < 16) kept.add(entry);
-  return entries.filter(entry => kept.has(entry));
 }
 
 /** Projects complete saved turns. The feed owns these weak fingerprints for one history revision. */
@@ -177,7 +167,7 @@ export class ChatCompletedTurns {
       if (bytes <= INLINE_BYTES) return undefined;
     }
     const counts: Partial<Record<SessionChatToolCategory, number>> = {};
-    const agents: NonNullable<SessionChatCompletedTurn['agents']>[number][] = [];
+    const agents = new CompactChatAgentIndex();
     let failures = 0;
     let events = 0;
     let ended = -Infinity;
@@ -190,9 +180,9 @@ export class ChatCompletedTurns {
       if (index < reply.start) beforeReply++;
       const peer = links.peer(item);
       if (item.kind === 'tool_result' && peer) continue;
-      if (agents.length < 64 && (item.kind === 'tool_use' || item.nativeTask || item.agentMessage?.senderId)) {
+      if (item.kind === 'tool_use' || item.nativeTask || item.agentMessage?.senderId) {
         const entry = chatAgentEntry(item, peer);
-        if (entry && ['launch', 'native', 'wait', 'native-wait', 'message', 'stop'].includes(entry.operation.type)) agents.push(entry);
+        if (entry) agents.add(entry);
       }
       if (item.notice) {
         events++;
@@ -217,7 +207,7 @@ export class ChatCompletedTurns {
         revision: this.revision(rows),
         endId: items.at(-1)!.id,
         reply: reply.records,
-        ...(agents.length ? { agents: compactAgentIndex(agents) } : {}),
+        ...(agents.entries.length ? { agents: agents.entries } : {}),
         beforeReply,
         total: hidden.length,
         counts,

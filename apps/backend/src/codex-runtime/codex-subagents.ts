@@ -135,6 +135,7 @@ export function subagentThreadMetadata(
 export class CodexSubagentTracker {
   readonly agents = new Map<string, ClaudeSubagentState>();
   readonly liveItems = new Map<string, Map<string, ClaudeTranscriptItem>>();
+  readonly partialLiveHistory = new Set<string>();
   private readonly liveOrder = new Map<
     string,
     { agentId: string; itemId: string; bytes: number }
@@ -158,6 +159,7 @@ export class CodexSubagentTracker {
     const items =
       this.liveItems.get(agentId) ?? new Map<string, ClaudeTranscriptItem>();
     if (bytes > 16 * 1024 * 1024) {
+      this.partialLiveHistory.add(agentId);
       items.delete(item.id);
       return;
     }
@@ -173,6 +175,7 @@ export class CodexSubagentTracker {
     while (this.liveBytes > 16 * 1024 * 1024 || this.liveOrder.size > 1200) {
       const oldestKey = this.liveOrder.keys().next().value!;
       const oldest = this.liveOrder.get(oldestKey)!;
+      this.partialLiveHistory.add(oldest.agentId);
       this.liveItems.get(oldest.agentId)?.delete(oldest.itemId);
       this.liveBytes -= oldest.bytes;
       this.liveOrder.delete(oldestKey);
@@ -270,7 +273,7 @@ export class CodexSubagentTracker {
     history: ClaudeTranscriptItem[],
     rootId: string,
     senderId = rootId,
-    aliases: ReadonlyMap<string, string> = new Map(),
+    aliases: ReadonlyMap<string, string | undefined> = new Map(),
   ): void {
     const calls = new Map<string, ClaudeTranscriptItem>();
     for (const item of history) {
@@ -309,6 +312,7 @@ export class CodexSubagentTracker {
           textValue(output.agent_id ?? output.agentId) ??
           (taskName ? aliases.get(taskName) : undefined);
         if (!id || id === rootId || id === senderId) continue;
+        const launchState = record(output.agentsStates)[id];
         this.upsert(
           id,
           {
@@ -324,7 +328,7 @@ export class CodexSubagentTracker {
             displayName: textValue(output.nickname ?? output.agent_nickname),
             model: textValue(input.model),
             reasoningEffort: textValue(input.reasoning_effort),
-            executionStatus: 'pending',
+            executionStatus: executionStatus(record(launchState).status ?? launchState) ?? 'pending',
             startedAt: call.timestamp,
           },
           item.timestamp,

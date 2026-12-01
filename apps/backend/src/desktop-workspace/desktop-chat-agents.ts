@@ -51,6 +51,7 @@ export async function readChatAgent(
   }
   // The provider verifies child ownership; do not accept a renderer-supplied path.
   const result = await provider.getSubagentHistory(sessionId, agentId, {
+    paged: true,
     before: position.nativeBefore,
     ...(position.nativeThrough ? { through: position.nativeThrough } : {}),
     ...(position.nativePage ? { page: position.nativePage } : {}),
@@ -71,9 +72,12 @@ export async function readChatAgent(
     ? history.find(item => item.id === window.before)?.transcriptMessageId : undefined;
   const next: AgentCursor | null = window.before
     ? nativeThrough ? { before: window.before, nativeThrough }
-      : { before: window.before, nativeBefore: position.nativeBefore, nativePage: position.nativePage }
+      : { before: window.before, nativeBefore: position.nativeBefore, nativePage: result.currentNativePage ?? position.nativePage }
     : result.nextNativePage ? { nativePage: result.nextNativePage }
       : result.hasEarlier && history[0]?.transcriptMessageId ? { nativeBefore: history[0].transcriptMessageId } : null;
+  const reported = !cursor && agent.status === 'stopped' && agent.lastAssistantMessage &&
+    (result.retention === 'partial' || !window.items.some(item => item.kind === 'assistant' && item.assistantPhase !== 'commentary' && item.text.trim()))
+    ? agent.lastAssistantMessage : undefined;
   return {
     agentId,
     label: display(agent.displayName || agent.agentType, 240),
@@ -108,6 +112,7 @@ export async function readChatAgent(
             ? 'starting'
             : 'unavailable',
     message: display(result.transcriptError, 1000),
+    ...(reported ? { reportedMessage: { text: reported.slice(0, 4000), truncated: reported.length > 4000 } } : {}),
     ...(result.retention === 'partial' ? { history: 'partial' as const } : {}),
   };
 }

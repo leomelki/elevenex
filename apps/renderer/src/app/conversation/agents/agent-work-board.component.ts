@@ -67,7 +67,7 @@ export class AgentWorkBoardComponent {
     if (agent.source === 'session')
       return 'A separate conversation you can open and continue' + (agent.elsewhere ? ' in another task' : '');
     const harness = agentIdentity(agent.selection, true).split(' · ')[0];
-    return (harness ? harness + ' subagent' : 'Subagent') + ' running inside this turn';
+    return (harness ? harness + ' subagent' : 'Subagent') + ' started in this turn';
   }
 
   protected request(agent: AgentWorkCard, action: AgentWorkIntent['action'], event: Event): void {

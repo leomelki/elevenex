@@ -2,6 +2,7 @@ import {
   mergeClaudeTask,
   mergeClaudeSubagent,
   retainClaudeTasks,
+  savedClaudeSubagents,
   taskSubagent,
 } from './claude-subagents.js';
 import type { ClaudeTaskState } from './claude-runtime.types.js';
@@ -15,6 +16,19 @@ const task = (
   updatedAt: '2026-10-12T10:00:00Z',
 });
 describe('Claude native task state', () => {
+  it('restores structured launch receipts and the later handback only for verified children', () => {
+    const timestamp = '2026-11-01T10:00:00Z';
+    const agents = savedClaudeSubagents(['worker', 'unknown'], [
+      { kind: 'tool_use', toolKind: 'task_agent', id: 'tool', toolUseId: 'launch', timestamp, toolInput: { description: 'Review errors', model: 'sonnet' } },
+      { kind: 'tool_result', id: 'dispatch', toolUseId: 'launch', timestamp, providerToolResult: { agentId: 'worker', isAsync: true } },
+      { kind: 'system', id: 'handback', timestamp, nativeTask: { agentId: 'worker', provider: 'claude', status: 'error', detail: 'Could not read log' } },
+      { kind: 'system', id: 'other', timestamp, nativeTask: { agentId: 'foreign', provider: 'claude', status: 'completed' } },
+    ]);
+    expect(agents).toMatchObject([
+      { agentId: 'worker', executionStatus: 'error', parentToolUseId: 'launch', displayName: 'Review errors', model: 'sonnet', lastAssistantMessage: 'Could not read log' },
+      { agentId: 'unknown', executionStatus: 'unavailable' },
+    ]);
+  });
   it('does not revive a completed run from metadata or late progress', () => {
     const done = task('completed');
     expect(

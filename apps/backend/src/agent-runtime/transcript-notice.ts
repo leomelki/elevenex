@@ -36,7 +36,10 @@ export class TranscriptNoticeTail {
   private readonly rows = new Map<string, AgentTranscriptItem>();
   private characters = 0;
 
-  constructor(private readonly alias: (item: AgentTranscriptItem) => string | undefined = () => undefined) {}
+  constructor(
+    private readonly alias: (item: AgentTranscriptItem) => string | undefined = () => undefined,
+    private readonly preferRetained: (live: AgentTranscriptItem, saved: AgentTranscriptItem) => boolean = () => false,
+  ) {}
 
   remember(item: AgentTranscriptItem): void {
     const observedAt = this.rows.get(item.id)?.timestamp;
@@ -62,13 +65,12 @@ export class TranscriptNoticeTail {
   }
 
   /** Match duplicate task/marker deliveries when older providers use a second ID. */
-  hasEquivalent(item: AgentTranscriptItem): boolean {
+  equivalent(item: AgentTranscriptItem): AgentTranscriptItem | undefined {
     const key = this.alias(item);
-    if (!key) return false;
+    if (!key) return;
     const at = Date.parse(item.timestamp);
     for (const candidate of this.rows.values())
-      if (this.alias(candidate) === key && Math.abs(Date.parse(candidate.timestamp) - at) < 10_000) return true;
-    return false;
+      if (this.alias(candidate) === key && Math.abs(Date.parse(candidate.timestamp) - at) < 10_000) return candidate;
   }
 
   merge(saved: AgentTranscriptItem[], live: readonly AgentTranscriptItem[]): AgentTranscriptItem[] {
@@ -84,35 +86,36 @@ export class TranscriptNoticeTail {
       if (matches) matches.push(item);
       else pendingAliases.set(key, [item]);
     }
-    for (const row of saved) {
-      if (pending.delete(row.id)) {
-        this.remove(row.id);
-        continue;
-      }
-      if (!pending.size) return saved;
+    let restored = saved;
+    for (const [index, row] of saved.entries()) {
+      if (!pending.size) break;
       const key = pendingAliases.size ? this.alias(row) : undefined;
       const matches = key ? pendingAliases.get(key) : undefined;
-      if (!matches) continue;
-      const time = Date.parse(row.timestamp);
-      let closest: AgentTranscriptItem | undefined;
-      let distance = 10_000;
-      for (const candidate of matches) {
-        const difference = Math.abs(Date.parse(candidate.timestamp) - time);
-        if (difference < distance && pending.has(candidate.id)) {
-          closest = candidate;
-          distance = difference;
+      let closest = pending.get(row.id);
+      if (!closest && matches) {
+        const time = Date.parse(row.timestamp);
+        let distance = 10_000;
+        for (const candidate of matches) {
+          const difference = Math.abs(Date.parse(candidate.timestamp) - time);
+          if (difference < distance && pending.has(candidate.id)) {
+            closest = candidate;
+            distance = difference;
+          }
         }
       }
       if (closest) {
         pending.delete(closest.id);
-        this.remove(closest.id);
+        if (this.preferRetained(closest, row)) {
+          if (restored === saved) restored = [...saved];
+          restored[index] = { ...closest, id: row.id, timestamp: row.timestamp, transcriptMessageId: row.transcriptMessageId };
+        } else this.remove(closest.id);
       }
     }
-    if (!pending.size) return saved;
+    if (!pending.size) return restored;
     const notices = [...pending.values()].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
     const result: AgentTranscriptItem[] = [];
     let next = 0;
-    for (const row of saved) {
+    for (const row of restored) {
       const time = Date.parse(row.timestamp);
       while (next < notices.length && Date.parse(notices[next].timestamp) < time)
         result.push(notices[next++]);

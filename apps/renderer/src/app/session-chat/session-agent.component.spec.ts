@@ -33,6 +33,39 @@ beforeEach(() => {
 afterEach(() => {
   TestBed.resetTestingModule();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it('follows a visible live child without overlapping reads or polling after close', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const visible = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const running = { ...page('child'), status: 'running' as const };
+  let finish!: (value: BackendResult<SessionChatAgentPage>) => void;
+  const agent = vi.fn<() => Promise<BackendResult<SessionChatAgentPage>>>()
+    .mockResolvedValueOnce({ ok: true, value: running })
+    .mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  TestBed.configureTestingModule({ providers: [{ provide: SessionChatClient, useValue: { agent, cancel: vi.fn() } }] });
+  const fixture = TestBed.createComponent(SessionAgentComponent);
+  fixture.componentRef.setInput('agentId', 'child');
+  fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1, sessionId: 2 });
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+  visible.mockReturnValue(true);
+  vi.advanceTimersByTime(10_000);
+  expect(agent).toHaveBeenCalledTimes(1);
+  visible.mockReturnValue(false);
+  vi.advanceTimersByTime(15_000);
+  expect(agent).toHaveBeenCalledTimes(2);
+  finish({ ok: true, value: { ...running, status: 'completed', reportedMessage: { text: 'Checked the queue.', truncated: true } } });
+  await fixture.whenStable();
+  fixture.detectChanges();
+  expect(document.querySelector('.agent-dialog .pinned-result')?.textContent).toContain('Last reported message · excerpt');
+  fixture.componentInstance.close();
+  fixture.detectChanges();
+  vi.advanceTimersByTime(10_000);
+  expect(agent).toHaveBeenCalledTimes(2);
+  visible.mockRestore();
 });
 
 it("cancels obsolete child reads and rejects replies after navigation and closing", async () => {
@@ -294,12 +327,14 @@ it("separates agent failure from load errors, explains a result-only page and st
   fixture.componentRef.setInput("selection", { scopeId: "scope", taskId: 1, sessionId: 2 });
   fixture.componentRef.setInput("agentId", "done");
   fixture.componentRef.setInput("provider", "codex");
+  fixture.componentRef.setInput("titleHint", "Map checkout");
   fixture.componentRef.setInput("siblings", [{ agentId: "done", title: "Map" }, { agentId: "failed", title: "Scan logs" }]);
   fixture.detectChanges();
   await fixture.whenStable();
   fixture.detectChanges();
   const dialog = document.querySelector<HTMLElement>(".agent-dialog")!;
   expect(dialog.querySelector(".lineage")?.textContent).toContain("Codex subagent");
+  expect(dialog.querySelector("h2")?.textContent).toContain("Map checkout");
   expect(dialog.querySelector(".empty h3")?.textContent).toContain("No other activity");
   expect(dialog.querySelector(".siblings .position")?.textContent).toContain("1 of 2");
   dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }));

@@ -2497,6 +2497,11 @@ export class PiRuntimeService
         id: id + ':interrupted', timestamp, sourceMessageId: id, transcriptMessageId,
         ...transcriptNotice('interruption', 'Pi stopped'),
       });
+      if (message.stopReason === 'error') items.push({
+        id: id + ':error', timestamp, sourceMessageId: id, transcriptMessageId, kind: 'error', isError: true,
+        content: typeof message.errorMessage === 'string' && message.errorMessage.trim()
+          ? message.errorMessage : 'Pi could not complete the request.',
+      });
       return items;
     }
     if (message.role === 'toolResult') {

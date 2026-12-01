@@ -25,8 +25,8 @@ export default async function* (capture) {
     ['Scan CI logs', 'error', 'In this turn'],
     ['Check flaky history', 'stopped', 'In this turn'],
   ]);
-  // Native agents expose only Inspect: Codex has no stop/message control on the board.
-  assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-agent-work-board .stop').length), 0);
+  assert.deepEqual(await capture.evaluate(() => [...document.querySelectorAll('ex-agent-work-board .stop')].filter(button => button.checkVisibility())
+    .map(button => button.getAttribute('aria-label'))), ['Stop Map checkout sessions']);
   // The message stays in the thread; the close is the card's Stopped status.
   await capture.waitFor(() => document.querySelector('[data-work-step="send-map"]')?.textContent.includes('Messaged Map checkout sessions'));
   assert.equal(await capture.evaluate(() => !!document.querySelector('[data-work-step="close-history"]')), false);
@@ -78,6 +78,8 @@ export default async function* (capture) {
   await capture.press('Escape');
   await capture.waitFor(() => !document.querySelector('.agent-dialog'));
 
+  await capture.click('ex-agent-work-board .stop[aria-label="Stop Map checkout sessions"]');
+  await capture.waitFor(() => document.querySelector('ex-agent-work-board .agent')?.dataset.state === 'stopped');
   await phase('native-done');
   await capture.waitFor(() => document.querySelector('.agent-outcomes .agent-chip')?.checkVisibility());
   assert.equal(await capture.evaluate(() => document.querySelectorAll('.agent-outcomes .agent-chip').length), 3);

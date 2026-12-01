@@ -219,6 +219,14 @@ Recent native agent completion events can carry the runtime's reported model
 and effort. Both fields are optional and Main applies the same limits as for
 live work. The renderer uses a reported selection when available.
 
+The desktop child inspector uses bounded provider pages with opaque continuations.
+OpenCode 1 and 2 follow their native cursors. Claude Code reads its local child
+transcript by record identity and uses SDK offsets when that file is unavailable.
+Display pages inside an SDK block retain its offset as new messages arrive.
+The existing unpaged provider API keeps its snapshot behavior. A child page may
+include `reportedMessage` with up to 4,000 characters and a truncation flag when
+the provider retained an outcome outside the available transcript.
+
 Engines advertising `presetEditing` accept saved preset update, reorder,
 delete and restore actions through `sessionChatCommand`. The desktop
 validates each action and the deletion receipt. The engine checks the same

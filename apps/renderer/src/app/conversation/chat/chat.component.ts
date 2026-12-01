@@ -72,6 +72,9 @@ export class ChatComponent {
   readonly copiedCode = input<string | null>(null);
   readonly toolContentRequested = output<ToolContentRequest>();
   readonly agentRequested = output<AgentWorkIntent>();
+  protected requestTurnAgent(turnId: string, intent: AgentWorkIntent): void {
+    this.agentRequested.emit({ ...intent, turnId });
+  }
   readonly agentNavigationDisabled = input(false);
   protected readonly agentTitle = sessionAgentTitle;
   readonly resolve = input<MarkdownAssetResolver>();

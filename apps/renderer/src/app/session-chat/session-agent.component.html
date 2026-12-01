@@ -10,6 +10,7 @@
     role="dialog"
     aria-modal="true"
     [attr.aria-labelledby]="titleId"
+    [attr.aria-keyshortcuts]="siblings().length > 1 ? 'Alt+ArrowUp Alt+ArrowDown' : null"
     tabindex="-1"
     [attr.inert]="open() ? null : ''"
   >
@@ -91,7 +92,7 @@
     @if (page()?.history === 'partial') {
       <p class="banner" role="note">
         <ex-icon name="clock" [size]="14" />
-        <span class="grow"><strong>Partial history.</strong> The harness kept more messages than can be shown here.</span>
+        <span class="grow"><strong>Partial history.</strong> Only part of this agent’s transcript is available.</span>
       </p>
     }
 
@@ -99,7 +100,7 @@
       <section class="pinned-result" aria-label="Agent result">
         <div class="result-head">
           <ex-status-glyph [status]="state().tone" [size]="14" />
-          <strong>Result</strong>
+          <strong>{{ result.reported ? (result.truncated ? 'Last reported message · excerpt' : 'Last reported message') : result.truncated ? 'Result excerpt' : 'Result' }}</strong>
           <button exButton size="sm" variant="ghost" type="button" class="result-copy"
             (click)="copyRequested.emit(result.text)"><ex-icon name="copy" [size]="12" />Copy</button>
         </div>
@@ -226,15 +227,16 @@
             <h3>
               {{
                 result() ? "No other activity"
-                : page.availability === "starting"
+                : page.availability === "starting" || (page.availability === "available" && status() === "running" && !page.before)
                   ? "Waiting for the first message"
                   : page.availability === "error"
                     ? "Transcript could not be loaded"
                     : "No retained messages"
               }}
             </h3>
-            <p>{{ result() ? "The result above is the only message after the assignment."
-              : page.message || "Refresh to check for new messages." }}</p>
+            <p>{{ result()?.reported ? "The harness returned a message without a full transcript."
+              : result() ? "The result above is the only message after the assignment."
+              : page.message || (status() === "running" || status() === "pending" ? "New activity will appear here." : "No transcript activity is available.") }}</p>
           </div>
         }
         <ol class="entries">
@@ -317,7 +319,7 @@
                 }
                 @case ("user") {
                   <div class="from-parent">
-                    <span class="overline">Message from the main agent</span>
+                    <span class="overline">{{ messageSource(row.item) }}</span>
                     <ex-markdown
                       [source]="row.item.text"
                       [copiedCode]="copiedCode()"
@@ -359,7 +361,7 @@
           <span class="position">{{ position() + 1 }} of {{ siblings().length }}</span>
           <ex-icon-button icon="chevron-down" size="sm" [label]="next() ? 'Next agent: ' + next()!.title : 'No next agent'"
             [disabled]="!next()" (pressed)="step(next())" />
-          <kbd aria-hidden="true">⌥↑</kbd><kbd aria-hidden="true">⌥↓</kbd>
+          <kbd aria-hidden="true">{{ altKey }}↑</kbd><kbd aria-hidden="true">{{ altKey }}↓</kbd>
         </div>
       }
       <span class="snapshot" role="status">

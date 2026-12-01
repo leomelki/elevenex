@@ -1,6 +1,7 @@
 import { asRecord } from '../agent-runtime/agent-tool-normalization.js';
 import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 import { claudeAgentMessage } from './claude-agent-message.js';
+import { claudeAgentReceipt, claudeControlTarget, linkClaudeControl } from './claude-subagents.js';
 import type { ClaudeTranscriptItem } from './claude-runtime.types.js';
 
 type UserMessageContext = {
@@ -17,7 +18,7 @@ const tag = (body: string, name: string) =>
   new RegExp('<' + name + '>([\\s\\S]*?)</' + name + '>').exec(body)?.[1]?.trim();
 
 export function claudeTaskNotice(
-  raw: unknown, taskLabel?: string, agent = false,
+  raw: unknown, taskLabel?: string, agentId?: string,
 ): SystemDisplay | undefined {
   const task = asRecord(raw);
   const taskId = nativeId(task.task_id);
@@ -26,14 +27,17 @@ export function claudeTaskNotice(
   const toolUseId = nativeId(task.tool_use_id);
   const label = taskLabel || text(task.description);
   const summary = text(task.summary).slice(0, 4000);
-  const name = agent ? 'Agent' : 'Background task';
+  const result = text(task.result).trim();
+  const name = agentId ? 'Agent' : 'Background task';
   const outcome = status === 'running' ? 'started' : status === 'completed' ? 'finished' : status === 'error' ? 'failed' : 'stopped';
-  return {
-    ...transcriptNotice(agent ? 'agent' : 'background', name + ' ' + outcome,
+  const notice = transcriptNotice(agentId ? 'agent' : 'background', name + ' ' + outcome,
       [label, summary === label ? '' : summary].filter(Boolean).join('\n'), status === 'error' ? 'danger' :
-        status === 'completed' ? 'success' : 'info'),
-    claudeTaskNotice: { taskId, status, toolUseId, summary },
-    ...(agent ? { nativeTask: { agentId: taskId, provider: 'claude', status, detail: summary } } : {}),
+        status === 'completed' ? 'success' : 'info');
+  return {
+    ...notice,
+    ...(result && result !== summary ? { content: notice.content + '\n\n' + result } : {}),
+    claudeTaskNotice: { taskId, status, toolUseId, summary, ...(result ? { result } : {}) },
+    ...(agentId ? { nativeTask: { agentId, provider: 'claude', status, detail: summary || result.slice(0, 4000) } } : {}),
   };
 }
 
@@ -64,7 +68,7 @@ export function claudeUserDisplay(content: string, context: UserMessageContext):
       task_id: tag(body, 'task-id'),
       tool_use_id: tag(body, 'tool-use-id'),
       status: tag(body, 'status'),
-      summary: tag(body, 'summary') || tag(body, 'result'),
+      summary: tag(body, 'summary'), result: tag(body, 'result'),
     });
     if (result) return result;
   }
@@ -151,7 +155,7 @@ export function claudeSystemDisplay(value: unknown): SystemDisplay | undefined {
       return notice('model', 'Model declined the request', data.content, 'warning');
     case 'task_notification':
       if (!data.skip_transcript && !data.ambient)
-        return claudeTaskNotice(data, undefined, data.task_type === 'local_agent' || !!data.subagent_type);
+        return claudeTaskNotice(data, undefined, data.task_type === 'local_agent' || data.subagent_type ? nativeId(data.task_id) : undefined);
       return;
     case 'task_started':
       if (data.is_backgrounded === true && !data.skip_transcript && !data.ambient &&
@@ -169,34 +173,54 @@ export function claudeSystemDisplay(value: unknown): SystemDisplay | undefined {
 
 /** Match saved task completions against their tool identity, even after a restart. */
 export function linkClaudeTaskNotices(items: ClaudeTranscriptItem[]): ClaudeTranscriptItem[] {
-  if (!items.some(item => item.claudeTaskNotice)) return items;
-  const launches = new Set<string>();
-  const childIds = new Set<string>();
+  if (!items.some(item => item.claudeTaskNotice || item.toolKind === 'task_agent')) return items;
+  const launches = new Map<string, ClaudeTranscriptItem>();
+  const childIds = new Map<string, string>();
+  const names = new Map<string, string | undefined>();
   for (const item of items) {
     if (!item.toolUseId) continue;
-    if (item.kind === 'tool_use' && item.toolKind === 'task_agent') launches.add(item.toolUseId);
+    if (item.kind === 'tool_use' && item.toolKind === 'task_agent') launches.set(item.toolUseId, item);
     if (item.kind !== 'tool_result' || !launches.has(item.toolUseId)) continue;
-    const result = asRecord(item.providerToolResult);
-    const id = nativeId(result.agentId ?? result.agent_id ?? /\bagentId:\s*([\w-]+)/.exec(item.content ?? '')?.[1]);
-    if (id) childIds.add(id);
+    const { id } = claudeAgentReceipt(item.providerToolResult, item.content ?? '');
+    if (id) {
+      childIds.set(item.toolUseId, id);
+      const name = asRecord(launches.get(item.toolUseId)?.toolInput).name;
+      if (typeof name === 'string') names.set(name, names.has(name) && names.get(name) !== id ? undefined : id);
+    }
   }
-  const recent = new Map<string, ClaudeTranscriptItem>();
-  return items.flatMap(item => {
+  const ids = new Set(childIds.values());
+  const recent = new Map<string, number>();
+  const rows: ClaudeTranscriptItem[] = [];
+  for (const item of items) {
     const task = item.claudeTaskNotice;
-    if (!task) return [item];
+    if (!task) {
+      const child = item.kind === 'tool_use' && item.toolKind === 'task_agent' && item.toolUseId ? childIds.get(item.toolUseId) : undefined;
+      const target = claudeControlTarget(item);
+      const addressed = target && (ids.has(target) ? target : names.get(target));
+      rows.push(child ? { ...item, nativeTask: { agentId: child, provider: 'claude' } } :
+        addressed ? linkClaudeControl(item, addressed) : item);
+      continue;
+    }
+    const agentId = (task.toolUseId && childIds.get(task.toolUseId)) || item.nativeTask?.agentId ||
+      (ids.has(task.taskId) || (task.toolUseId && launches.has(task.toolUseId)) ? task.taskId : undefined);
+    const linked = agentId && item.nativeTask?.agentId !== agentId ? {
+      ...item, ...claudeTaskNotice({
+        task_id: task.taskId, status: task.status, tool_use_id: task.toolUseId, summary: task.summary, result: task.result,
+      }, undefined, agentId),
+    } : item;
     const key = claudeNoticeAlias(item)!;
-    const previous = recent.get(key);
-    if (previous && Math.abs(Date.parse(item.timestamp) - Date.parse(previous.timestamp)) < 10_000) return [];
-    recent.set(key, item);
+    const index = recent.get(key);
+    if (index !== undefined && Math.abs(Date.parse(item.timestamp) - Date.parse(rows[index].timestamp)) < 10_000) {
+      const previous = rows[index];
+      if (task.result && !previous.claudeTaskNotice?.result)
+        rows[index] = { ...linked, id: previous.id, timestamp: previous.timestamp };
+      continue;
+    }
+    recent.set(key, rows.length);
     if (recent.size > 128) recent.delete(recent.keys().next().value!);
-    if (item.nativeTask || (!childIds.has(task.taskId) && !(task.toolUseId && launches.has(task.toolUseId)))) return [item];
-    return {
-      ...item,
-      ...claudeTaskNotice({
-        task_id: task.taskId, status: task.status, tool_use_id: task.toolUseId, summary: task.summary,
-      }, undefined, true),
-    };
-  });
+    rows.push(linked);
+  }
+  return rows;
 }
 
 export function claudeNoticeAlias(item: ClaudeTranscriptItem): string | undefined {

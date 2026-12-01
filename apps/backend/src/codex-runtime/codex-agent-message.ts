@@ -1,5 +1,5 @@
 import type { ClaudeSubagentState, ClaudeTranscriptItem } from '../claude-runtime/claude-runtime.types.js';
-import { readableText, record, textValue } from './codex-subagents.js';
+import { collaborationTool, readableText, record, textValue } from './codex-subagents.js';
 import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 
 export function codexAssistantPhase(value: unknown): ClaudeTranscriptItem['assistantPhase'] {
@@ -20,6 +20,35 @@ export function linkCodexMessage(item: ClaudeTranscriptItem, paths: ReadonlyMap<
   if (!message || message.senderId) return item;
   const senderId = paths.get(message.sender);
   return senderId ? { ...item, agentMessage: { ...message, senderId } } : item;
+}
+
+/** Project verified child identities onto saved calls without rewriting provider evidence. */
+export function linkCodexAgentHistory(history: ClaudeTranscriptItem[], agents: Iterable<ClaudeSubagentState>) {
+  const children = [...agents];
+  if (!children.length) return history;
+  const paths = codexAgentPaths(children);
+  const launches = new Map(children.map(child => [child.parentToolUseId, child]));
+  const aliases = new Map(paths);
+  for (const [path, id] of paths) {
+    const short = path.split('/').at(-1);
+    if (short && short !== path) aliases.set(short, aliases.has(short) && aliases.get(short) !== id ? undefined : id);
+  }
+  return history.map(item => {
+    if (item.agentMessage) return linkCodexMessage(item, paths);
+    if (item.kind !== 'tool_use' || !item.toolUseId) return item;
+    const tool = collaborationTool(item.providerToolName ?? item.toolName);
+    if (!tool) return item;
+    const child = launches.get(item.toolUseId);
+    if (tool === 'spawn_agent' && child && !item.nativeTask)
+      return { ...item, nativeTask: { agentId: child.agentId, provider: 'codex', model: child.model } };
+    const input = record(item.toolInput);
+    const target = textValue(input.target ?? input.agent_id ?? input.id);
+    const id = target && aliases.get(target);
+    if (id) return { ...item, toolInput: { ...input, id } };
+    if (Array.isArray(input.targets))
+      return { ...item, toolInput: { ...input, receiverThreadIds: input.targets.map(value => aliases.get(value) ?? value) } };
+    return item;
+  });
 }
 
 /** Incoming collaboration messages are distinct from the assistant's own agentMessage. */

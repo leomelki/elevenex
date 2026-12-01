@@ -189,13 +189,13 @@ export function acpTool(update: Record<string, unknown>) {
   const subagent =
     /^(?:Run(?:ning)?) (?:start|invoke)_subagent\??$/.test(name) &&
     (update.kind === undefined || update.kind === 'other');
+  const mcp = acpObject(update._meta).is_mcp_tool_call === true;
+  const tool = mcp ? /^(?:Run(?:ning)? )?(?:mcp__elevenex__|(?:mcp_)?elevenex_)([\w]+)\??$/.exec(name)?.[1] : undefined;
   return {
     toolName: name,
     toolDisplayName: name,
-    toolKind: subagent
-      ? acpObject(update._meta).is_mcp_tool_call === true
-        ? ('mcp' as const)
-        : ('task_agent' as const)
+    ...(tool ? { providerToolName: 'mcp__elevenex__' + tool } : {}),
+    toolKind: mcp ? ('mcp' as const) : subagent ? ('task_agent' as const)
       : (toolKinds.get(acpText(update.kind)) ?? (command ? 'bash' : 'unknown')),
     toolInput: {
       ...input,

@@ -1476,17 +1476,23 @@ describe('PiRuntimeService lifecycle', () => {
       const records = [
         { id: 'prompt', type: 'message', message: { role: 'user', timestamp, content } },
         { id: 'compact', type: 'compaction', timestamp: new Date(timestamp + 1).toISOString(), tokensBefore: 90000 },
+        { id: 'private', type: 'custom_message', display: false, content: 'Internal extension context' },
+        { id: 'visible', type: 'custom_message', display: true, content: 'Extension ready' },
         { id: 'reply', type: 'message', message: {
           role: 'assistant', timestamp: timestamp + 2, stopReason: 'aborted', content: [{ type: 'text', text: 'Partial reply' }],
         } },
+        { id: 'failed', type: 'message', message: { role: 'assistant', timestamp: timestamp + 3,
+          stopReason: 'error', errorMessage: 'Model unavailable', content: [] } },
       ];
       await writeFile(path, records.map(record => JSON.stringify(record)).join('\n') + '\n');
       const { service } = createService({ piSessionPath: path });
       expect(await service.getHistory(1)).toMatchObject([
         { kind: 'user', content: 'Report progress' },
         { kind: 'system', notice: { kind: 'compaction' } },
+        { kind: 'system', content: 'Pi extension message\n\nExtension ready' },
         { kind: 'assistant', content: 'Partial reply' },
         { kind: 'system', notice: { kind: 'interruption' } },
+        { kind: 'error', isError: true, content: 'Model unavailable' },
       ]);
     } finally {
       await rm(root, { recursive: true, force: true });

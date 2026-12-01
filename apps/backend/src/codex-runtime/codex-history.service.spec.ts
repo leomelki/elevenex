@@ -3,8 +3,29 @@ import { appendFile, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { chatWindow } from '../desktop-workspace/desktop-chat-window.js';
+import { chatAgentEntry } from '../desktop-workspace/desktop-chat-agent-tools.js';
 
 describe('CodexHistoryService', () => {
+  it('restores event-only collaboration in the parent chat and child registry', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-collab-events-'));
+    try {
+      const event = (payload: Record<string, unknown>, sec: number) => ({
+        type: 'event_msg', timestamp: new Date(1760000000000 + sec * 1000).toISOString(), payload,
+      });
+      await writeFile(join(root, 'parent.jsonl'), jsonl([
+        { type: 'session_meta', payload: { id: 'parent' } },
+        event({ type: 'collab_agent_spawn_end', call_id: 'spawn', new_thread_id: 'child', prompt: 'Check the queue', status: 'running' }, 1),
+        event({ type: 'collab_waiting_end', call_id: 'wait', statuses: { child: { completed: 'Reviewed' } } }, 2),
+      ]));
+      const snapshot = await new CodexHistoryService(root).getSubagentSnapshot('parent');
+      const [launch, dispatch, wait, reply] = snapshot!.history;
+      expect(chatAgentEntry(launch, dispatch)).toMatchObject({
+        operation: { type: 'native', title: 'Check the queue' }, result: { agentId: 'child', status: 'running' },
+      });
+      expect(chatAgentEntry(wait, reply)?.result?.agents).toEqual([{ agentId: 'child', status: 'completed', detail: 'Reviewed' }]);
+      expect(snapshot?.subagents).toMatchObject([{ agentId: 'child', executionStatus: 'completed' }]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
   it('restores a native child lifecycle and the interrupted turn that launched it', async () => {
     const root = await mkdtemp(join(tmpdir(), 'codex-lifecycle-'));
     try {
@@ -746,6 +767,8 @@ describe('CodexHistoryService', () => {
               output: '{"task_name":"/root/review"}',
             },
           },
+            { type: 'response_item', payload: { type: 'function_call', name: 'collaboration.send_message',
+              call_id: 'send', arguments: '{"target":"/root/review","message":"Also check the retry"}' } },
         ]),
       );
       await writeFile(
@@ -782,6 +805,9 @@ describe('CodexHistoryService', () => {
         }),
       ]);
       expect(two?.subagents).toEqual(one?.subagents);
+        const [launch, dispatch, send] = one!.history;
+        expect(chatAgentEntry(launch, dispatch)?.result).toMatchObject({ agentId: 'child', status: 'running' });
+        expect(chatAgentEntry(send)?.operation).toMatchObject({ type: 'message', agents: ['child'] });
       expect((await service.getSubagentSnapshot('child'))?.displayName).toBe(
         'Ada',
       );

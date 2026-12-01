@@ -22,9 +22,12 @@ import type {
   SessionChatWorkStatus,
 } from "@elevenex/shared";
 import { SessionChatClient } from "../backend/session-chat-client.service";
+import { ELEVENEX_BRIDGE } from "../backend/backend-client.service";
 import {
   ChatScrollComponent,
   AgentMarkComponent,
+  agentIdentity,
+  sessionAgentTitle,
   MarkdownComponent,
   ToolStepComponent,
   stepIcon,
@@ -68,9 +71,6 @@ export interface SessionAgentNavigation {
   readonly session: SessionAgentReference;
   readonly action: 'open' | 'answer' | 'message';
 }
-const harnessNames: Readonly<Record<string, string>> = {
-  claude: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi", antigravity: "Antigravity",
-};
 interface AgentRow {
   readonly item: SessionChatItem;
   readonly tool: ToolPresentation | null;
@@ -84,6 +84,7 @@ const clock = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 });
 const LIVE = new Set(["pending", "running", "waiting"]);
+const LIVE_REFRESH_MS = 5000;
 
 /** On-demand child history, stitched into a bounded scrolling window. */
 @Component({
@@ -121,6 +122,7 @@ export class SessionAgentComponent {
   readonly siblings = input<readonly InspectableAgent[]>([]);
   /** The outcome detail the turn already shows for this agent, such as its failure reason. */
   readonly detailHint = input("");
+  readonly titleHint = input("");
   /** A delegated session to read through the scoped transcript API instead of native agent history. */
   readonly session = input<SessionAgentReference | null>(null);
   /** The parent conversation's task; another task marks the session as living elsewhere. */
@@ -144,8 +146,9 @@ export class SessionAgentComponent {
     () =>
       this.work()?.title ||
       this.page()?.title ||
-      this.page()?.label ||
+      this.titleHint() ||
       this.session()?.title ||
+      this.page()?.label ||
       "Agent details",
   );
   protected readonly identity = computed(() => {
@@ -164,13 +167,12 @@ export class SessionAgentComponent {
     return work ? formatUsage(work) : "";
   });
   protected readonly status = computed(() => this.work()?.status ?? this.statusHint() ?? this.page()?.status);
-  private readonly latestResult = signal<SessionChatItem | undefined>(undefined);
+  private readonly latestResult = signal<{ id?: string; text: string; truncated: boolean; reported?: true } | undefined>(undefined);
   protected readonly result = computed(() => LIVE.has(this.status() ?? '') ? undefined : this.latestResult());
   protected readonly resultOpen = signal(false);
   protected readonly resultLong = computed(() => (this.result()?.text.length ?? 0) > 420 ||
     (this.result()?.text.split('\n', 7).length ?? 0) > 6);
   readonly state = computed(() => sessionWorkStatus(this.status()));
-  /** Where this agent came from; native subagents live inside the parent's turn. */
   /** A session in another task resolves relative file links against a different workspace. */
   protected readonly elsewhere = computed(() => {
     const taskId = this.session()?.taskId, parent = this.parentTaskId();
@@ -180,12 +182,16 @@ export class SessionAgentComponent {
     if (this.session())
       return "Session started by the main agent" + (this.elsewhere() ? " · in another task" : " · shares this task’s workspace");
     const provider = this.provider();
-    const harness = provider ? harnessNames[provider] ?? provider : "";
-    return "Started by the main agent" + (harness ? " · " + harness + " subagent" : "");
+    const harness = provider ? agentIdentity({ provider }, true) : "";
+    return "Started by the parent agent" + (harness ? " · " + harness + " subagent" : "");
   });
+  protected messageSource(item: SessionChatItem): string {
+    if (!this.session()) return "Message from the parent agent";
+    return item.sender ? "Message from " + sessionAgentTitle(item.sender.session) : "User message";
+  }
   /** Agent failure, as opposed to a failure to load its transcript. */
   protected readonly failure = computed(() => this.status() === "error"
-    ? this.work()?.detail || this.detailHint() || this.page()?.message || "" : undefined);
+    ? this.work()?.detail || this.detailHint() || (this.page()?.availability === 'error' ? '' : this.page()?.message) || "" : undefined);
   protected readonly position = computed(() => this.siblings().findIndex(agent => agent.agentId === this.agentId()));
   protected readonly previous = computed(() => this.position() > 0 ? this.siblings()[this.position() - 1] : undefined);
   protected readonly next = computed(() => {
@@ -216,6 +222,7 @@ export class SessionAgentComponent {
     if (target && this.open()) this.stepped.emit(target);
   }
   protected readonly titleId = `session-agent-${crypto.randomUUID()}`;
+  protected readonly altKey = inject(ELEVENEX_BRIDGE)?.platform === 'darwin' ? '⌥' : 'Alt+';
   protected readonly pageNotice =
     "Open page previews from the main conversation.";
   /** Long assignments start folded so the transcript keeps the space. */
@@ -289,7 +296,7 @@ export class SessionAgentComponent {
   private readonly client = inject(SessionChatClient);
   private readonly transcript =
     viewChild<ChatScrollComponent>("transcript");
-  private request: { scope: string; id: string; direction?: "before" | "following" } | undefined;
+  private request: { scope: string; id: string; direction?: "before" | "following" | "tail" } | undefined;
   private targetKey = "";
   /** Refresh alone resets position; adjacent pages preserve the visible row. */
   private resetScroll = true;
@@ -298,18 +305,30 @@ export class SessionAgentComponent {
   private generation = 0;
   constructor() {
     effect(() => {
-      void this.load(
-        this.selection(),
-        this.agentId(),
-        undefined,
-        this.unreachable(),
-      );
+      const target = this.selection(), id = this.agentId(), offline = this.unreachable();
+      untracked(() => void this.load(target, id, undefined, offline));
+    });
+    // Native harnesses do not all publish child transcript deltas. Only follow
+    // the visible, newest page; scrollback and manual navigation own their window.
+    effect(cleanup => {
+      if (!this.open() || this.unreachable() || this.error() || !this.page() || this.page()?.availability === 'error' ||
+          !LIVE.has(this.status() ?? "") || !this.transcript()?.atEnd() || this.hasNewer()) return;
+      const timer = setInterval(() => {
+        if (!document.hidden && !this.request && this.pages.length && !this.pages.at(-1)?.cursor)
+          void this.load(this.selection(), this.agentId(), undefined, false, "tail");
+      }, LIVE_REFRESH_MS);
+      cleanup(() => clearInterval(timer));
     });
     let priorStatus: SessionChatWorkStatus | undefined;
+    let priorId: string | undefined;
     effect(() => {
-      const status = this.statusHint();
-      if (priorStatus !== status && status && !LIVE.has(status))
-        untracked(() => { if (this.open() && this.page() && !this.busy() && !this.hasNewer()) this.refresh(); });
+      const status = this.work()?.status ?? this.statusHint(), id = this.agentId();
+      if (priorId === id && priorStatus !== status && status && !LIVE.has(status))
+        untracked(() => {
+          if (this.open() && !this.unreachable() && !this.hasNewer() && this.transcript()?.atEnd() &&
+              (!this.request?.direction || this.request.direction === "tail")) this.refresh();
+        });
+      priorId = id;
       priorStatus = status;
     });
     afterRenderEffect(() => {
@@ -360,7 +379,7 @@ export class SessionAgentComponent {
     void this.load(this.selection(), this.agentId(), next.cursor, false, "following");
   }
   cancelHistory(): void {
-    if (!this.request?.direction) return;
+    if (!this.request?.direction || this.request.direction === "tail") return;
     this.cancel();
     this.busy.set(false);
   }
@@ -390,14 +409,14 @@ export class SessionAgentComponent {
     return { ok: true, value: {
       agentId: sessionInspectionKey(session),
       label: session.title || "Session " + session.sessionId,
-      status: phase === "running" ? "running" : phase === "waiting" ? "waiting" : phase === "error" ? "error" : "completed",
+      status: phase === "idle" ? (page.state.queuePaused ? "paused" : "completed") : phase,
       prompt: assignment?.text ?? "",
       model: page.state.model ?? session.selection?.model ?? null,
-      context: null,
+      context: page.state.context ?? null,
       items,
       before: page.before,
-      availability: items.length ? "available" : "unavailable",
-      message: items.length ? "" : "This session has no messages yet.",
+      availability: items.length ? "available" : phase === "running" ? "starting" : "unavailable",
+      message: page.state.error || (items.length || phase === "running" ? "" : "This session has no messages yet."),
     } };
   }
   private async load(
@@ -405,7 +424,7 @@ export class SessionAgentComponent {
     agentId: string,
     before: string | undefined,
     unreachable: boolean,
-    direction?: "before" | "following",
+    direction?: "before" | "following" | "tail",
   ): Promise<void> {
     this.cancel();
     const key = JSON.stringify([target.scopeId, target.taskId, target.sessionId, agentId]);
@@ -430,7 +449,7 @@ export class SessionAgentComponent {
     const generation = this.generation,
       requestId = crypto.randomUUID();
     this.request = { scope: target.scopeId, id: requestId, direction };
-    this.busy.set(true);
+    this.busy.set(direction !== "tail");
     this.error.set("");
     const session = this.session();
     const result = session
@@ -445,7 +464,12 @@ export class SessionAgentComponent {
     if (generation !== this.generation) return;
     this.request = undefined;
     this.busy.set(false);
+    if (direction === "tail" && !this.transcript()?.atEnd()) return;
     if (result.ok) {
+      if (result.value.agentId !== agentId) {
+        this.error.set("This agent changed. Refresh to read it again.");
+        return;
+      }
       if (result.value.availability === 'error' && this.page()?.items.length) {
         this.error.set(result.value.message || 'Could not refresh this agent’s transcript.');
         return;
@@ -456,13 +480,18 @@ export class SessionAgentComponent {
         const rows = result.value.items;
         const boundary = rows.map(item => item.kind).lastIndexOf('user');
         const assistant = rows.slice(boundary + 1).filter(item => item.kind === 'assistant' && item.text.trim());
-        this.latestResult.set(assistant.filter(item => item.assistantPhase === 'final').at(-1) ??
+        const reported = result.value.reportedMessage;
+        this.latestResult.set(reported ? { ...reported, reported: true } :
+          result.value.history === 'partial' ? undefined :
+          assistant.filter(item => item.assistantPhase === 'final').at(-1) ??
           assistant.filter(item => item.assistantPhase !== 'commentary').at(-1));
       }
-      if (!direction || movedTail) {
+      if (direction === "tail" && this.pages.at(-1)?.page.items[0]?.id === result.value.items[0]?.id) {
+        this.pages[this.pages.length - 1] = { cursor: undefined, page: result.value };
+      } else if (!direction || direction === "tail" || movedTail) {
         this.pages = [{ cursor: before, page: result.value }];
         this.newer.set([]);
-        this.resetScroll = true;
+        this.resetScroll = direction !== "tail";
       } else if (direction === "before") {
         this.pages.unshift({ cursor: before, page: result.value });
         while (this.pages.length > 4) {
@@ -480,7 +509,7 @@ export class SessionAgentComponent {
         prompt: this.pages.find(page => !!page.page.prompt)?.page.prompt ?? "" });
       const retained = new Set(items.map(item => item.id));
       this.reasoningOpen.update(ids => new Set([...ids].filter(id => retained.has(id))));
-      if (direction) this.windowRevision.update(value => value + 1);
+      if (direction && direction !== "tail") this.windowRevision.update(value => value + 1);
       this.loadedAt.set(clock.format(Date.now()));
       // Short assignments read at a glance; long ones stay folded behind their preview.
       if (before === undefined && !this.assignmentTouched)

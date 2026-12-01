@@ -1,6 +1,6 @@
 import childProcess from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -493,7 +493,9 @@ describe('interactive Antigravity through ACP stdio', () => {
         agentId.replace(/-[a-f0-9]{24}$/, '-' + '0'.repeat(24)),
       ),
     ).rejects.toThrow('Unknown');
-    const secret = join(profileHome, 'other.jsonl');
+    const outside = join(profileHome, 'other-agent-logs');
+    await mkdir(outside);
+    const secret = join(outside, 'transcript.jsonl');
     await writeFile(
       secret,
       JSON.stringify({
@@ -502,8 +504,14 @@ describe('interactive Antigravity through ACP stdio', () => {
         content: 'Private',
       }),
     );
-    await rm(transcript);
-    await symlink(secret, transcript);
+    if (process.platform === 'win32') {
+      // Directory junctions exercise real redirection without the file-symlink privilege.
+      await rename(join(child, 'logs'), join(child, 'original-logs'));
+      await symlink(outside, join(child, 'logs'), 'junction');
+    } else {
+      await rm(transcript);
+      await symlink(secret, transcript);
+    }
     expect(
       (await runtime.getSubagentHistory(sessionId, agentId)).history.map(
         ({ content }) => content,

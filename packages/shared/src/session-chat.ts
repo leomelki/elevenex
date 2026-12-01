@@ -458,6 +458,8 @@ export interface SessionChatAgentPage {
    * cannot read. Absent means complete or unknown (older engines).
    */
   readonly history?: "partial";
+  /** Latest provider-reported text when the retained transcript lacks the handback. */
+  readonly reportedMessage?: { readonly text: string; readonly truncated: boolean };
 }
 /** A bounded, already-filtered runtime event worth a person's attention. */
 export interface SessionChatWorkEvent {

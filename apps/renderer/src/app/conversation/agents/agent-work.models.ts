@@ -10,6 +10,7 @@ export interface AgentWorkIntent {
   /** `inspect` reads an agent in place; the others navigate or change it. */
   readonly action: 'open' | 'inspect' | 'answer' | 'message' | 'stop' | 'return';
   readonly itemId?: string;
+  readonly turnId?: string;
   readonly origin?: HTMLElement;
 }
 
@@ -71,7 +72,7 @@ export function sessionAgentTitle(session: SessionAgentReference): string {
 }
 
 const harnessLabels: Readonly<Record<string, string>> = {
-  claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi',
+  claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity',
 };
 export function agentIdentity(selection?: SessionAgentSelection, includeHarness = false): string {
   if (!selection) return '';

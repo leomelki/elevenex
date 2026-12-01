@@ -17,6 +17,13 @@ const snapshot = (): AgentSubagentHistoryPayload => ({
   })),
 });
 describe('desktop child transcript', () => {
+  it('keeps a bounded reported message when the harness no longer has the transcript', async () => {
+    const value = snapshot();
+    value.history = [];
+    value.subagent = { ...value.subagent!, status: 'stopped', executionStatus: 'completed', lastAssistantMessage: 'x'.repeat(4100) };
+    const report = await readChatAgent({ getSubagentHistory: async () => value }, 1, 'child');
+    expect(report).toMatchObject({ items: [], availability: 'unavailable', reportedMessage: { text: 'x'.repeat(4000), truncated: true } });
+  });
   it('retains the task title and agent identity when opening finished work without a live row', async () => {
     const value = snapshot();
     value.subagent = {
@@ -68,7 +75,7 @@ describe('desktop child transcript', () => {
     const earlier = await readChatAgent(provider, 1, 'child', tail.before!);
     expect(earlier.items.at(-1)?.id).toBe('message-89');
     expect(earlier.items.at(-2)?.id).toBe('message-88');
-    expect(getSubagentHistory).toHaveBeenLastCalledWith(1, 'child', { through: 'raw-22' });
+    expect(getSubagentHistory).toHaveBeenLastCalledWith(1, 'child', { paged: true, through: 'raw-22' });
   });
   it('keeps a tool’s settled receipt when the result sits beyond the page edge', async () => {
     const value = snapshot();
@@ -92,7 +99,7 @@ describe('desktop child transcript', () => {
     expect(getSubagentHistory).toHaveBeenCalledTimes(3);
     expect(first.items.at(-1)?.id).toBe('message-9');
     const older = await readChatAgent(provider, 1, 'child', first.before!);
-    expect(getSubagentHistory).toHaveBeenLastCalledWith(1, 'child', { before: undefined, page: 'older' });
+    expect(getSubagentHistory).toHaveBeenLastCalledWith(1, 'child', { paged: true, before: undefined, page: 'older' });
     expect(older.items.map(item => item.id)).toEqual(['older-message']);
     expect(older.before).toBeNull();
   });
