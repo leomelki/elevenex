@@ -36,9 +36,10 @@ export class DesktopChatController {
     @Query('loadingMode') loadingMode: unknown,
     @Headers('last-event-id') after: unknown,
     @Res() response: Response,
+    @Query('opening') opening?: string,
   ) {
     return sendDesktopChatStream(response, signal =>
-      this.chat.openStream(resourceId(task), resourceId(session), loadingMode, after, signal));
+      this.chat.openStream(resourceId(task), resourceId(session), loadingMode, after, signal, opening));
   }
 
   @Post('attachments')
@@ -62,6 +63,7 @@ export class DesktopChatController {
     @Query('summarizeCompleted') summarizeCompleted?: string,
     @Query('deferToolDetails') deferToolDetails?: string,
     @Query('summarizeRecent') summarizeRecent?: string,
+    @Query('opening') opening?: string,
   ) {
     const abort = new AbortController();
     const close = () => abort.abort();
@@ -78,6 +80,7 @@ export class DesktopChatController {
         summarizeCompleted,
         deferToolDetails,
         summarizeRecent,
+        opening,
       );
       if (!abort.signal.aborted) response.json(result);
     } finally {

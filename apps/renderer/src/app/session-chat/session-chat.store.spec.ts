@@ -279,10 +279,10 @@ it.each(['stream', 'poll'] as const)('opens a split turn atomically through %s a
   const previous = item('previous', 'user', 'An earlier request');
   prefix.resolve(ok(page(2, { reset: false, items: [previous, ...records.slice(0, records.length % 80)], next: 'earlier-edge' })));
   await vi.waitFor(() => expect(store.loading()).toBe(false));
-  expect(store.items()).toEqual(records);
-  expect(store.before()).toBe(prompt.id);
+  expect(store.items()).toEqual([previous, ...records]);
+  expect(store.before()).toBeNull();
   expect(store.next()).toBeNull();
-  expect(store.exchanges()).toEqual([expect.objectContaining({
+  expect(store.exchanges()).toEqual([expect.objectContaining({ id: previous.id }), expect.objectContaining({
     id: prompt.id, status: 'live', answer: progress.text,
     steps: [expect.objectContaining({ id: intro.id, kind: 'say', text: intro.text }),
       ...tools.map(tool => expect.objectContaining({ id: tool.id, status: 'done' }))],
@@ -298,8 +298,116 @@ it.each(['stream', 'poll'] as const)('opens a split turn atomically through %s a
     await vi.advanceTimersByTimeAsync(80);
     expect(bridge.sessionChatRead.mock.calls.at(-1)?.[1].after).toBe('live-tail');
   }
-  expect(store.items()[0]).toBe(prompt);
-  expect(store.exchanges()[0]?.answer).toBe(progress.text + ' Still running.');
+  expect(store.items()[0]).toBe(previous);
+  expect(store.exchanges().at(-1)?.answer).toBe(progress.text + ' Still running.');
+});
+
+it.each(['poll', 'stream'] as const)('fills earlier turns on open through %s without scrolling or rolling back live output', async transport => {
+  const prompt = item('sixth', 'user', 'Heads-up on two small hunks');
+  const reply = item('working', 'assistant', 'Checking');
+  const running = { ...state, phase: 'running', canInterrupt: true, activePromptId: prompt.id } as const;
+  const tail = page(2, { cursor: 'live', items: [prompt, reply], before: prompt.id, next: null, state: running });
+  const history = Array.from({ length: 5 }, (_, i) => item('prompt-' + i, 'user', 'Earlier request ' + i));
+  const prefix = deferred<BackendResult<SessionChatPage>>();
+  const initial = deferred<BackendResult<SessionChatPage>>();
+  const streaming = transport === 'stream';
+  const { store, bridge, receive } = setup({ stream: streaming, initial: streaming ? undefined : initial.promise });
+  expect((streaming ? bridge.sessionChatWatch : bridge.sessionChatRead).mock.calls[0]?.[1]).toHaveProperty('opening', true);
+  bridge.sessionChatRead.mockImplementationOnce(() => prefix.promise);
+  if (streaming) receive(0, { type: 'page', delivery: 1, page: tail });
+  else initial.resolve(ok(tail));
+  await settle();
+  expect(store.loading()).toBe(false);
+  expect(store.exchanges().at(-1)?.answer).toBe('Checking');
+  expect(bridge.sessionChatRead.mock.calls.at(-1)?.[1]).toMatchObject({ before: prompt.id });
+  const update = page(2, { reset: false, state: running, cursor: 'advanced', next: null,
+    events: [{ type: 'delta', id: reply.id, text: ' both files' }] });
+  if (streaming) receive(0, { type: 'page', delivery: 2, page: update });
+  else {
+    bridge.sessionChatRead.mockResolvedValueOnce(ok(update));
+    await vi.advanceTimersByTimeAsync(80);
+  }
+  const liveTurn = store.exchanges().at(-1);
+  bridge.sessionChatRead.mockResolvedValueOnce(ok(page(2, { items: history.slice(0, 3) })));
+  prefix.resolve(ok(page(2, { items: history.slice(3), before: history[3]!.id })));
+  await settle();
+  expect(store.before()).toBeNull();
+  expect(store.exchanges().map(turn => turn.id)).toEqual([...history.map(row => row.id), prompt.id]);
+  expect(store.exchanges().at(-1)).toBe(liveTurn);
+  expect(liveTurn).toMatchObject({ answer: 'Checking both files', status: 'live' });
+  expect(store.state()).toBe(running);
+  expect(store.historical()).toBe(false);
+  expect(bridge.sessionChatUnwatch).not.toHaveBeenCalled();
+  if (streaming) expect(bridge.sessionChatAcknowledge).toHaveBeenCalledTimes(2);
+  else {
+    await vi.advanceTimersByTimeAsync(80);
+    expect(bridge.sessionChatRead.mock.calls.at(-1)?.[1].after).toBe('advanced');
+  }
+});
+
+it('cancels a background history read on navigation and reconciles a cached running conversation before accepting controls', async () => {
+  const target = { scopeId: 'scope', taskId: 1, sessionId: 2 };
+  const prompt = item('current', 'user', 'Current request');
+  const earlier = item('earlier', 'user', 'Earlier request');
+  const earlierReply = item('answer', 'assistant', 'Done');
+  const running = { ...state, phase: 'running', canInterrupt: true, activePromptId: prompt.id } as const;
+  const pending = deferred<BackendResult<SessionChatPage>>();
+  const { store, bridge, receive } = setup({ stream: true });
+  bridge.sessionChatRead.mockImplementationOnce(() => pending.promise);
+  receive(0, { type: 'page', delivery: 1, page: page(2, { cursor: 'live', before: earlier.id,
+    state: running, items: [earlier, earlierReply, prompt] }) });
+  const requestId = bridge.sessionChatRead.mock.calls[0]![1].requestId;
+  store.open({ ...target, sessionId: 3 }, false, true);
+  expect(bridge.sessionChatCancel).toHaveBeenCalledWith('scope', requestId);
+  store.open(target, false, true);
+  expect(store.items()).toEqual([earlier, earlierReply, prompt]);
+  expect(store.confirmingLiveState()).toBe(true);
+  await expect(store.perform({ type: 'stop' })).resolves.toBe(false);
+  expect(bridge.sessionChatCommand).not.toHaveBeenCalled();
+  expect(bridge.sessionChatWatch.mock.calls.at(-1)?.[1].after).toBeUndefined();
+  pending.resolve(ok(page(2, { items: [item('obsolete', 'user', 'Removed')] })));
+  await settle();
+  expect(store.items()[0]).toBe(earlier);
+  receive(2, { type: 'page', delivery: 1, page: page(2, { state: { ...state, historyRewrite: 'new' }, items: [earlier] }) });
+  expect(store.confirmingLiveState()).toBe(false);
+  expect(store.items()).toEqual([earlier]);
+});
+
+it('shares the adjacent read with a reader who reaches the opening limit', async () => {
+  const pending = deferred<BackendResult<SessionChatPage>>();
+  const { store, bridge, receive } = setup({ stream: true });
+  const prompts = Array.from({ length: 80 }, (_, i) => item(String(i), 'user', 'Question ' + i));
+  bridge.sessionChatRead.mockImplementationOnce(() => pending.promise);
+  receive(0, { type: 'page', delivery: 1, page: page(2, { items: prompts, before: '0' }) });
+  const paging = store.older();
+  expect(bridge.sessionChatRead).toHaveBeenCalledTimes(1);
+  expect(bridge.sessionChatCancel).not.toHaveBeenCalled();
+  pending.resolve(ok(page(2, { items: [item('previous', 'user', 'Previous')] })));
+  await paging;
+  expect(store.before()).toBeNull();
+  expect(store.items()[0]?.id).toBe('previous');
+});
+
+it('retains a bounded, readable suffix of a large transcript only for its verified machine and task', async () => {
+  setup(); await settle();
+  const drafts = TestBed.inject(SessionChatDrafts);
+  const target = { scopeId: 'scope', taskId: 1, sessionId: 2 };
+  const prompt = item('prompt', 'user', 'Inspect the full output');
+  const rows = [prompt, ...Array.from({ length: 180 }, (_, i) => item(String(i), 'system', 'é'.repeat(8000)))];
+  drafts.history.remember(target, { items: rows, state, before: null, leadingPrompt: null });
+  const snapshot = drafts.history.get(target)!;
+  expect(new TextEncoder().encode(JSON.stringify(snapshot.items)).byteLength).toBeLessThanOrEqual(2 * 1024 * 1024);
+  expect(snapshot.before).toBe(snapshot.items[0]?.id);
+  expect(snapshot.leadingPrompt).toBe(prompt);
+  expect(snapshot.items.at(-1)).toBe(rows.at(-1));
+  expect(drafts.history.get({ ...target, taskId: 3 })).toBeUndefined();
+  drafts.rebind('scope', 'recovered');
+  expect(drafts.history.get(target)).toBeUndefined();
+  const recovered = { ...target, scopeId: 'recovered' };
+  expect(drafts.history.get(recovered)).toBe(snapshot);
+  drafts.selectMachine({ kind: 'local' });
+  drafts.entry(recovered);
+  expect(drafts.history.get(recovered)).toBeUndefined();
 });
 
 it('cancels turn hydration on navigation and does not apply or acknowledge its late result', async () => {
@@ -547,6 +655,7 @@ describe("session chat ownership", () => {
     expect(store.loading()).toBe(true);
     expect(bridge.sessionChatCancel).toHaveBeenCalledWith('scope', bridge.sessionChatRead.mock.calls[0]![1].requestId);
     expect(bridge.sessionChatRead.mock.calls[1]?.[1].loadingMode).toBe('progressive');
+    expect(bridge.sessionChatRead.mock.calls[1]?.[1].opening).toBeUndefined();
     first.resolve(ok(page(2, { items: [item('stale', 'assistant', 'Old larger response')] })));
     await settle(); expect(store.state()).toBeNull();
     second.resolve(ok(page(2, { items: [item('latest', 'assistant', 'Latest reply')] })));
@@ -822,7 +931,7 @@ describe("session chat ownership", () => {
   });
 
   it.each(["paging", "navigation"] as const)("releases reconciled turn identities after %s", async boundary => {
-    const { store, bridge } = setup(); await settle();
+    const { store, bridge } = setup({ progressive: false }); await settle();
     const sendOrigin = { left: 20, top: 400, at: performance.now() };
     await store.submit({ text: "Hi", intent: "send", context: [], sendOrigin });
     const temporaryId = store.exchanges().at(-1)!.id;
@@ -1503,7 +1612,7 @@ describe("session chat ownership", () => {
     const previous = item('previous', 'user', 'An earlier request');
     const earlierAnswer = item('earlier-answer', 'assistant', 'Done.');
     const older = page(2, { state: active, items: [previous, earlierAnswer] });
-    const { store, bridge } = setup({ initial: Promise.resolve(ok(page(2, {
+    const { store, bridge } = setup({ progressive: false, initial: Promise.resolve(ok(page(2, {
       state: active, before, next: null, leadingPrompt: prompt, items: latest,
     }))) });
     bridge.sessionChatRead.mockResolvedValueOnce(ok(page(2, { state: active, items: [previous, earlierAnswer, prompt] })));

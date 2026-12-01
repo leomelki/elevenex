@@ -1,4 +1,4 @@
-import { SESSION_CHAT_TURN_FILES_LIMIT, type SessionChatItem } from '@elevenex/shared';
+import { SESSION_CHAT_OPENING_BYTES, SESSION_CHAT_OPENING_RECORDS, SESSION_CHAT_OPENING_TURNS, SESSION_CHAT_TURN_FILES_LIMIT, type SessionChatItem } from '@elevenex/shared';
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
 import { capturedChangeSummary, summarizeTurnChanges } from './desktop-chat-changes.js';
 import { chatItem, chatItemChanges, type ChatChangesCache, type ChatMediaCache } from './desktop-chat-projection.js';
@@ -77,6 +77,7 @@ interface ChatWindowOptions {
   readonly before?: string;
   readonly following?: string;
   readonly loadingMode?: 'window' | 'progressive';
+  readonly opening?: boolean;
   readonly changesCache?: ChatChangesCache;
   readonly mediaCache?: ChatMediaCache;
   readonly historyIndex?: ChatHistoryIndex;
@@ -133,9 +134,11 @@ function historyCandidates(
   const step = forward ? 1 : -1;
   let position = forward ? start : end - 1;
   let summaryCount = 0;
+  let promptCount = 0;
   const lastPrompt = turns && options.liveTurn && end === history.length
     ? index.promptIndexBefore(history, history.length) : -1;
-  while (position >= start && position < end && result.length < limit && summaryCount < SAVED_SUMMARY_LIMIT) {
+  while (position >= start && position < end && result.length < limit &&
+      (options.opening ? promptCount < SESSION_CHAT_OPENING_TURNS : summaryCount < SAVED_SUMMARY_LIMIT)) {
     const boundary = turns && (forward ? history[position].kind === 'user'
       : position + 1 === history.length || history[position + 1].kind === 'user');
     if (boundary) {
@@ -148,12 +151,15 @@ function historyCandidates(
         if (summary) {
           result.push({ item: history[first], summary, historyIndex: first, historyEnd: through - 1 });
           summaryCount++;
+          promptCount++;
           position = forward ? through : first - 1;
           continue;
         }
       }
     }
-    result.push({ item: history[position], historyIndex: position, historyEnd: position });
+    const item = history[position];
+    if (item.kind === 'user') promptCount++;
+    result.push({ item, historyIndex: position, historyEnd: position });
     position += step;
   }
   return forward ? result : result.reverse();
@@ -169,8 +175,8 @@ export function chatWindow(
   const { before, following, loadingMode, changesCache, mediaCache } = options;
   const wideWindow = loadingMode === 'window' && !before && !following;
   // Adjacent pages overlap the renderer's retained 320-record window.
-  const limit = wideWindow ? 320 : 80;
-  const byteLimit = wideWindow ? 2 * 1024 * 1024 : 512 * 1024;
+  const limit = options.opening ? SESSION_CHAT_OPENING_RECORDS : wideWindow ? 320 : 80;
+  const byteLimit = options.opening || wideWindow ? SESSION_CHAT_OPENING_BYTES : 512 * 1024;
   const candidateLimit = limit * 2;
   const cursor = following ?? before;
   const liveOnly = !savedHistory.length && options.includeLeadingPrompt === false && !cursor;
@@ -213,7 +219,8 @@ export function chatWindow(
     return options.promptEditing && saved && editableChatPrompt(saved);
   };
   const items: SessionChatItem[] = [];
-  let bytes = 0;
+  let bytes = options.opening ? 2 : 0;
+  let records = 0;
   let edge = following ? 0 : ordered.length;
   while ((following ? edge < ordered.length : edge > 0) && items.length < limit) {
     const position = following ? edge : edge - 1;
@@ -246,8 +253,9 @@ export function chatWindow(
     const liveItem = item;
     if (editable(raw))
       item = { ...item, editable: true };
-    bytes += Buffer.byteLength(JSON.stringify(item));
-    if (bytes > byteLimit) break;
+    bytes += Buffer.byteLength(JSON.stringify(item)) + Number(!!options.opening && items.length > 0);
+    records += 1 + (options.opening ? summary?.completedTurn?.reply.length ?? 0 : 0);
+    if (bytes > byteLimit || records > limit) break;
     if (summary) historyIndex.remember(item.id, ordered[position].historyIndex);
     items.push(item);
     if (streamingIds.has(raw.id)) options.projectedLive?.push(liveItem);

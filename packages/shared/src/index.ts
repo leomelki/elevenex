@@ -21,7 +21,7 @@ export { sessionChatToolCategory, sessionChatToolStatus, SESSION_CHAT_TOOL_CATEG
 export { SESSION_CHAT_TURN_TIMELINE_BYTES, SESSION_CHAT_TURN_TIMELINE_SLOTS, SESSION_CHAT_TOOL_LABEL_LIMIT, SESSION_CHAT_TOOL_META_LIMIT } from './session-chat';
 export { SESSION_CHAT_FULL_TIMELINE_BYTES, SESSION_CHAT_FULL_TIMELINE_SLOTS } from './session-chat';
 export { SESSION_CHAT_TURN_TOOL_LABEL_LIMIT, SESSION_CHAT_TURN_TOOL_META_LIMIT } from './session-chat';
-export { SESSION_CHAT_STREAM_FRAME_BYTES } from './session-chat';
+export { SESSION_CHAT_STREAM_FRAME_BYTES, SESSION_CHAT_OPENING_RECORDS, SESSION_CHAT_OPENING_TURNS, SESSION_CHAT_OPENING_BYTES } from './session-chat';
 export { SESSION_CHAT_PROMPT_LIMIT } from './session-chat';
 export type { SessionChatPromptEdit, SessionChatPromptEditRead } from './session-chat';
 export { sessionChatToolHeading } from './session-chat-tool-heading';

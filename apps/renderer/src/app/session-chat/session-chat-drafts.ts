@@ -1,8 +1,9 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
-import type { EnvironmentSelection, SessionChatDraftTarget, SessionChatItem, SessionChatState } from '@elevenex/shared';
+import type { EnvironmentSelection, SessionChatDraftTarget } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionDraft } from './session-chat-draft';
 import type { ChatSelection } from './session-chat.store';
+import { SessionChatHistoryCache } from './session-chat-history-cache';
 
 export { SessionDraft, type AttachmentDraft } from './session-chat-draft';
 
@@ -16,13 +17,6 @@ export interface StartingSession {
   readonly error?: string;
 }
 
-interface ChatSnapshot {
-  readonly items: readonly SessionChatItem[];
-  readonly leadingPrompt: SessionChatItem | null;
-  readonly state: SessionChatState;
-  readonly before: string | null;
-}
-
 /** Bounded live entries and transcript snapshots for the connected workspace. */
 @Injectable()
 export class SessionChatDrafts {
@@ -30,7 +24,7 @@ export class SessionChatDrafts {
   private environment?: EnvironmentSelection;
   private scope = '';
   private readonly entries = new Map<number, SessionDraft>();
-  private readonly snapshots = new Map<number, ChatSnapshot>();
+  readonly history = new SessionChatHistoryCache(() => this.scope);
 
   constructor() {
     inject(DestroyRef).onDestroy(() => { this.environment = undefined; });
@@ -40,18 +34,9 @@ export class SessionChatDrafts {
     this.environment = environment;
     this.scope = '';
     this.entries.clear();
-    this.snapshots.clear();
+    this.history.clear();
   }
 
-  remember({ scopeId, sessionId }: ChatSelection, snapshot: ChatSnapshot): void {
-    if (scopeId !== this.scope) return;
-    this.snapshots.delete(sessionId);
-    // Five 1 MiB transcript snapshots, with the existing 320-item window cap.
-    if (JSON.stringify(snapshot).length > 1_000_000) return;
-    this.snapshots.set(sessionId, snapshot);
-    if (this.snapshots.size > 5) this.snapshots.delete(this.snapshots.keys().next().value!);
-  }
-  snapshot(session: number) { return this.snapshots.get(session); }
   /** Same machine only, after workspace recovery; opaque scope IDs themselves are never persisted. */
   rebind(previous: string, next: string): void { if (this.scope === previous) this.scope = next; }
 
@@ -90,7 +75,7 @@ export class SessionChatDrafts {
   private selectScope(scope: string): void {
     if (this.scope !== scope) {
       this.scope = scope;
-      this.entries.clear(); this.snapshots.clear();
+      this.entries.clear(); this.history.clear();
     }
   }
 

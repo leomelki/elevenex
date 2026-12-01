@@ -114,7 +114,9 @@ Older engines omit the capability and retain their original send contract.
   transcript, scroll position and draft.
   The reconnect message appears after a short delay. Confirmed non-configuration
   actions reconcile through the open stream.
-- Adjacent history reads pause the watch and resume it when the page arrives.
+- Explicit paging pauses the watch and resumes it when the page arrives.
+  Background opening reads run alongside the watch and contribute only older
+  records. Live state, delivery receipts and the replay cursor stay current.
   Live updates refresh runtime state while the user reads a historical window.
   The engine's optional `state.activePromptId` identifies the foreground turn
   independently of paging. A visible slice of that turn keeps Working and its
@@ -124,7 +126,7 @@ Older engines omit the capability and retain their original send contract.
   incremental reading resumes. Returning to latest keeps the
   historical window and its cursors until the fresh snapshot succeeds.
   Older engines without `chatStream` use bounded long reads and the same history controls.
-- Paging keeps at most 320 contiguous raw records. When hidden work leaves the
+- Explicit reader paging keeps at most 320 contiguous raw records. When hidden work leaves the
   newer edge, `session-chat-tail` retains compact prompt/reply, media and outcome
   context for up to 16 nearest turns, 80 records and 256,000 text/input characters.
   Source message boundaries keep a progress update from merging into the answer
@@ -337,22 +339,26 @@ projecting a transcript. Legacy reads still wait up to eight seconds with an
 unchanged cursor.
 
 Progressive loading is enabled by default through
-`SESSION_CHAT_PROGRESSIVE_LOADING`. The first request loads up to
-**80 records / 512 KiB** with compact completed turns on supporting engines.
-The viewport can prefetch older pages when idle to fill available space, within
-a four-page budget and while each page adds visible height. Prefetch preserves
-the latest records when the buffer fills. A cold conversation
+`SESSION_CHAT_PROGRESSIVE_LOADING`. A cursorless opening requests up to
+**2,048 projected records, 80 prompts and 2 MiB** with compact completed turns
+and deferred tool evidence. The store fills the available window immediately,
+including while the session is running. On engines with smaller pages it starts
+from the latest reply and reads backwards automatically. One older page can
+remain ready beyond the window. Scrolling to its edge uses that same read,
+including if it is still in flight. Paging farther back prepares the next older
+page while preserving the reading position. Navigation, hiding and scope changes release it.
+A cold conversation
 open shows a transcript and composer skeleton after 150 ms. The real chat
 renders as soon as the page is ready, with the latest reply positioned before
 paint. The placeholder surface crossfades to that view over 140 ms while the
 composer stays interactive. Reduced motion swaps the surface immediately.
-Cached settled opens, new-session drafts and background history reads use their
+Cached conversations, new-session drafts and background history reads use their
 existing content immediately. History prefetch preserves the reading position.
 
 An override can start in window mode at **320 records / 2 MiB** and defer
 older pages until scroll intent. If an uncached opening takes more than
 **1,750 ms**, the application-wide `SessionChatLoadingPolicy` retries it in
-progressive mode and switches the other chats on that connection. The deadline
+progressive mode with an 80-record first page and switches the other chats on that connection. The deadline
 applies only to uncached openings. Navigation, hiding, pausing and destruction
 cancel it. Backend scope rotation and app restart reset the adaptive choice.
 
@@ -369,21 +375,22 @@ Omission retains legacy 80-item pages; older engines may
 ignore the new option and continue returning those pages. Main validates the
 option and the corresponding reply bound. Active-session fallback hydration shares
 the backend's in-flight source/runtime reads; cancelled responses skip projection.
-If the latest snapshot starts inside a turn, the renderer reads backward in
-bounded pages to its prompt and publishes the assembled turn together. Its
+If the entire latest snapshot falls inside a single turn, the renderer reads
+backward to its prompt and publishes the assembled turn together, retaining
+earlier messages that came back on the same page. Its
 messages and collapsed activity counts are available on first paint. Evidence
 inside individual tools remains on demand. The stream acknowledges the original
 snapshot only after hydration, so later events apply to the assembled transcript.
 Navigation cancels the current read, and a history rewrite discards the collected
 pages. The opening read uses the saved timeline bounds of 4 MiB and 32,768 records.
 If the start cannot be loaded, the chat shows the available tail and offers Refresh.
-Cached settled conversations render immediately while the renderer requests the
+Cached conversations render immediately while the renderer requests the
 latest saved page, including provider writes that happened without a live event.
 A connection interruption in the selected conversation resumes from its last
-applied cursor. When the last snapshot has a running, waiting or dispatching
-turn, an online reopen paints from a fresh snapshot, so tool activity that
-changed during navigation appears on the first transcript paint. Offline
-reopening can still use the cached snapshot. The backend provider's source-history
+applied cursor. When the cache contains a running, waiting or dispatching turn,
+the reader can scroll immediately. Live controls wait for current engine state.
+The fresh snapshot reconciles changed activity and drops rewound records.
+The backend provider's source-history
 API remains a full-history read, so a cold provider parse can still dominate
 initial latency.
 
@@ -395,14 +402,14 @@ initial latency.
   ordinary window and the paginated Changes review use the same reconciliation.
   The default profile requests compact entries for recent saved turns too.
   Older engines may return small recent turns inline. A prompt with no hidden
-  work stays inline. The engine selects at most 40 summaries per history read
+  work stays inline. The engine selects at most 40 summaries per ordinary history read
   and keeps the current live turn's stream and saved completion handoff
   available. Replies exceeding eight blocks or 128 KiB use the ordinary
   history window so all their visible text stays accessible.
 - Summary selection occurs only at complete saved turn boundaries. Backward
   paging uses the prompt ID and forward paging uses the last source ID. A
   page starting or ending inside a turn uses ordinary rows at that seam.
-  The renderer counts visible reply blocks toward its 320-record window.
+  The renderer counts visible reply blocks toward its history window.
 - Opening Worked requests a compact timeline. Each tool call carries the same
   heading and outcome as the ordinary timeline, plus an optional result ID.
   Its paired receipt uses an empty source slot or carries bounded image
@@ -482,8 +489,9 @@ bounded `leadingPrompt` when the first item belongs to an earlier user message.
 That prompt supplies the turn identity and reminder without moving the page cursor
 or claiming that the intervening evidence has loaded. It survives item eviction
 and cached reopening, and disappears when its actual user row enters the window.
-Older engines can omit it. The latest window budgets 320 items and extends to
-the prompt when that cut lands inside a fully loaded turn, up to 32,768 records.
+Older engines can omit it. The progressive opening retains its bounded window
+as live output arrives. A fully loaded raw turn can extend the ordinary
+320-record cut to its prompt, up to 32,768 records.
 Earlier-history reading windows retain their 320-item budget. Scrolling near either
 edge automatically loads an adjacent page and evicts content at the opposite edge.
 Stable row anchors preserve the
@@ -944,10 +952,12 @@ app restarts. SSH credential prompts remain outside the journal.
 Draft text, files, mentions and in-flight uncertainty share the retained entry
 through a same-machine scope rebind. Late command results update their original
 draft entry without overwriting another session. Local draft storage is
-independent of the waiting-action journal. It cannot dispatch messages. Up to five transcript snapshots
-of one million serialized characters each retain loaded conversations for offline
-navigation, alongside the existing 320-item live window and ordinary twenty-draft
-cache. Unresolved draft uncertainty keeps its existing preservation policy.
+independent of the waiting-action journal. It cannot dispatch messages. The
+workspace retains up to five recent transcript snapshots for immediate online
+and offline navigation. Each snapshot uses the opening record budget and allows
+up to 2 MiB more for state and leading prompt context. An oversized transcript
+keeps its newest fitting suffix and an earlier-history cursor. Drafts retain
+their separate twenty-entry cache and unresolved-write preservation policy.
 Session reads pause on outage, Home, document hiding and disposal. Reconnect does
 not replay prompts, upload mutations, settings or accepted queue operations.
 

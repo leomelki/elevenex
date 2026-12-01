@@ -41,7 +41,7 @@ test('chat stream gates IPC delivery on acknowledgements and resumes a broken co
   let remoteClosed;
   const closed = new Promise(resolve => { remoteClosed = resolve; });
   const url = await server(context, (request, response) => {
-    assert.equal(request.url, '/api/desktop-workspace/tasks/1/sessions/2/chat/events?loadingMode=progressive');
+    assert.equal(request.url, '/api/desktop-workspace/tasks/1/sessions/2/chat/events?loadingMode=progressive' + (requests ? '' : '&opening=1'));
     assert.equal(request.headers.accept, 'text/event-stream');
     assert.equal(request.headers.authorization, 'private test credential');
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -65,7 +65,7 @@ test('chat stream gates IPC delivery on acknowledgements and resumes a broken co
   const lifetime = new AbortController();
   let released = 0;
   const endpoint = { ...local(url), headers: { Authorization: 'private test credential' } };
-  const stream = new SessionChatConnection('scope', { taskId: 1, sessionId: 2, watchId: 'reader', loadingMode: 'progressive' }, {
+  const stream = new SessionChatConnection('scope', { taskId: 1, sessionId: 2, watchId: 'reader', loadingMode: 'progressive', opening: true }, {
     endpoint, signal: lifetime.signal, release: () => { lifetime.abort(); released++; },
   }, packet => delivered.push(packet), () => undefined);
   context.after(() => stream.close());
@@ -932,6 +932,12 @@ test('harness selection requires a known action shape and an expected current pr
   assert.equal(parseChatPage(window, 1, 2, 'window').items.length, 320);
   assert.throws(() => parseChatPage(window, 1, 2));
   assert.throws(() => parseChatPage(window, 1, 2, 'progressive'));
+  const opening = data => parseChatPage(data, 1, 2, 'progressive', true, true, true);
+  assert.equal(opening(window).items.length, 320);
+  assert.throws(() => opening({ ...window, reset: false }));
+  assert.throws(() => opening({ ...page, items: Array(2049).fill(record) }));
+  assert.throws(() => opening({ ...page, items: Array(81).fill({ ...record, kind: 'user' }) }));
+  assert.throws(() => opening({ ...page, events: Array(81).fill({ type: 'item', item: record }) }));
   assert.throws(() => parseChatPage({ ...window, items: [...window.items, record] }, 1, 2, 'window'));
   assert.throws(() => parseChatPage({ ...page, events: Array(321).fill({ type: 'item', item: record }) }, 1, 2, 'window'));
   const active = { ...state, phase: 'running', activePromptId: 'prompt' };
@@ -1529,6 +1535,11 @@ test('completed activity and tool details validate opted-in, scoped and bounded 
   response = page;
   assert.equal((await chatRead({ ...recent, deferToolDetails: true })).ok, true);
   assert.match(requests.at(-1), /loadingMode=progressive&summarizeCompleted=1&summarizeRecent=1&deferToolDetails=1$/);
+  const opening = { ...recent, opening: true, deferToolDetails: true };
+  assert.equal((await chatRead(opening)).ok, true);
+  assert.match(requests.at(-1), /&opening=1$/);
+  for (const invalid of [{ opening: false }, { before: 'edge' }, { following: 'edge' }, { after: 'cursor' }, { deferToolDetails: undefined }])
+    assert.throws(() => chatRead({ ...opening, ...invalid }));
 
   const review = value => handlers.get('session-chat:changes')({ senderFrame: frame, sender }, scope,
     { taskId: 5, sessionId: 9, requestId: 'review', turnId: 'prompt', offset: 0, ...value });

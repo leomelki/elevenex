@@ -14,9 +14,11 @@ export const SESSION_CHAT_SLOW_OPEN_MS = 1750;
 @Injectable({ providedIn: 'root' })
 export class SessionChatLoadingPolicy {
   private readonly backend = inject(BackendClientService);
-  private readonly enabledByDefault = inject(SESSION_CHAT_PROGRESSIVE_LOADING);
+  // A slow window-mode open deliberately retries with the small first page.
+  // Both profiles can fill the rest in the background once it arrives.
+  readonly requestOpeningSnapshot = inject(SESSION_CHAT_PROGRESSIVE_LOADING);
   private readonly slowScope = signal<string | null>(null);
-  readonly progressive = computed(() => this.enabledByDefault ||
+  readonly progressive = computed(() => this.requestOpeningSnapshot ||
     (!!this.slowScope() && this.slowScope() === this.backend.state().scope?.id));
   readonly profile = computed<Required<Pick<SessionChatRead, 'loadingMode'>> & Pick<SessionChatRead, 'summarizeCompleted' | 'summarizeRecent'>>(
     () => this.progressive() ? { loadingMode: 'progressive', summarizeCompleted: true, summarizeRecent: true } : { loadingMode: 'window' },

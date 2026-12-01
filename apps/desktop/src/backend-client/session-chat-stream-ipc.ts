@@ -25,17 +25,21 @@ export function registerSessionChatStreamIpc(client: BackendClient, trusted: Tru
       const raw = chatObject(args[1]);
       const loadingMode = raw['loadingMode'];
       const after = raw['after'];
+      const opening = raw['opening'];
+      if (opening !== undefined && (opening !== true || after !== undefined || loadingMode !== 'progressive'))
+        throw new Error('Invalid conversation opening.');
       if ((loadingMode !== 'window' && loadingMode !== 'progressive') ||
           (after !== undefined && !chatEventId(after)))
         throw new Error('Invalid conversation stream view or cursor.');
       const watch: SessionChatWatch = {
         taskId: chatId(raw['taskId']), sessionId: chatId(raw['sessionId']),
-        watchId: requestId(raw['watchId']), loadingMode, after,
+        watchId: requestId(raw['watchId']), loadingMode, after, opening,
       };
       const existing = find(window, scope, watch.watchId);
       if (existing) {
         if (existing.watch.taskId !== watch.taskId || existing.watch.sessionId !== watch.sessionId ||
-            existing.watch.loadingMode !== watch.loadingMode || existing.watch.after !== watch.after)
+            existing.watch.loadingMode !== watch.loadingMode || existing.watch.after !== watch.after ||
+            existing.watch.opening !== watch.opening)
           throw new Error('Conversation watch ID is already in use.');
         return { ok: true as const, value: { accepted: true as const } };
       }

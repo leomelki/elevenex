@@ -204,6 +204,57 @@ describe('selected session chat', () => {
     expect(runtime.getHistory).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['stream', 'poll'])('includes earlier saved turns alongside a busy live turn in one opt-in %s opening', async transport => {
+    history = Array.from({ length: 5 }, (_, i): AgentTranscriptItem[] => [
+      { ...item('request-' + i), kind: 'user' }, { ...item('work-' + i), kind: 'thinking' }, item('answer-' + i),
+    ]).flat();
+    live = [{ ...item('sixth-request'), kind: 'user' },
+      ...Array.from({ length: 350 }, (_, i): AgentTranscriptItem => ({ ...item('activity-' + i), kind: 'thinking' })),
+      item('progress')];
+    const abort = new AbortController();
+    const stream = transport === 'stream' ? await chat.openStream(1, 2, 'progressive', undefined, abort.signal, '1') : null;
+    try {
+      const opening = stream ? ((await stream.next()).value as SessionChatStreamPage).page
+        : (await chat.read(1, 2, undefined, undefined, abort.signal, undefined, 'progressive', '1', '1', '1', '1'))!;
+      expect(opening.before).toBeNull();
+      expect(opening.items.filter(row => row.kind === 'user').map(row => row.id)).toEqual([
+        'request-0', 'request-1', 'request-2', 'request-3', 'request-4', 'sixth-request',
+      ]);
+      expect(opening.items.filter(row => row.completedTurn)).toHaveLength(5);
+      expect(opening.items.at(-1)?.id).toBe('progress');
+      expect(runtime.getHistory).toHaveBeenCalledTimes(1);
+      const legacy = (await chat.read(1, 2, undefined, undefined, abort.signal, undefined, 'progressive', '1', '1', '1'))!;
+      expect(legacy.items).toHaveLength(80);
+      expect(legacy.cursor).not.toBe(opening.cursor);
+      const historyReads = runtime.getHistory.mock.calls.length;
+      live = [...live, item('more-output')];
+      emit();
+      const update = stream ? ((await stream.next()).value as SessionChatStreamPage).page
+        : (await chat.read(1, 2, opening.cursor, undefined, abort.signal, undefined, 'progressive', '1', '1', '1'))!;
+      expect(update).toMatchObject({ reset: false, items: [], events: [{ type: 'item', item: { id: 'more-output' } }] });
+      const legacyUpdate = (await chat.read(1, 2, legacy.cursor, undefined, abort.signal, undefined, 'progressive', '1', '1', '1'))!;
+      expect(legacyUpdate.events).toEqual(update.events);
+      expect(runtime.getHistory).toHaveBeenCalledTimes(historyReads);
+    } finally { abort.abort(); await stream?.return(undefined); }
+  });
+
+  it('bounds a large opening and keeps the adjacent cursor on the ordinary page contract', async () => {
+    status = 'archived';
+    history = Array.from({ length: 2400 }, (_, i) => item(String(i)));
+    const signal = new AbortController().signal;
+    const opening = (await chat.read(1, 2, undefined, undefined, signal, undefined, 'progressive', '1', '1', '1', '1'))!;
+    expect(opening.items).toHaveLength(2048);
+    expect(opening.before).toBe('352');
+    const older = (await chat.read(1, 2, undefined, opening.before!, signal, undefined, 'progressive', '1', '1', '1'))!;
+    expect(older.items).toHaveLength(80);
+    expect(older.items.at(-1)?.id).toBe('351');
+    await expect(chat.read(1, 2, undefined, opening.before!, signal, undefined, 'progressive', '1', '1', '1', '1')).rejects.toThrow('Invalid conversation opening');
+    history = Array.from({ length: 100 }, (_, i) => ({ ...item(String(i)), kind: 'user' }));
+    const prompts = (await chat.read(1, 2, undefined, undefined, signal, undefined, 'progressive', '1', '1', '1', '1'))!;
+    expect(prompts.items).toHaveLength(80);
+    expect(prompts.before).toBe('20');
+  });
+
   it('summarizes small recent turns for the new reader while preserving the legacy inline option', async () => {
     status = 'archived';
     history = [

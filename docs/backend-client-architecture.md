@@ -1,13 +1,18 @@
 # Desktop backend client
 
-Conversation reads optionally select `loadingMode: 'window' | 'progressive'`
-through the existing scope-bound `sessionChatRead`. Window mode caps records at
-320 / 2 MiB; progressive mode and omitted options retain 80 / 512 KiB. Adjacent
-pages use 80 / 512 KiB in either mode to preserve overlap in the rolling window.
-Main validates the mode and reply count and retains its 4 MiB transport limit.
-The renderer requests progressive pages from the first read. With the
+The selected conversation opens with a cursorless progressive JSON read or SSE
+watch carrying `opening: true`. The engine returns the compact transcript in one
+snapshot when it fits 2,048 projected records, 80 prompts and 2 MiB. Reply blocks
+inside completed turns count toward the record budget. The option applies only
+to the opening snapshot. Reconnects, live events and adjacent pages keep their
+existing bounds. Older engines ignore the query option and page normally.
+The renderer fills earlier history in the background while live updates continue.
+
+Window mode caps latest reads at 320 records / 2 MiB. Ordinary progressive
+reads and adjacent pages in both modes use 80 records / 512 KiB. Main validates
+the requested profile and the reply, with a 4 MiB transport limit. With the
 window-mode override, an uncached opening still pending after 1.75 seconds
-switches to progressive pages for the application connection. The root
+switches to small progressive pages for the application connection. The root
 `SessionChatLoadingPolicy` owns that transient choice separately from connection
 state and per-chat drafts. Scope rotation and application restart reset it.
 The renderer cancels superseded reads and discards stale replies. The backend
@@ -34,7 +39,8 @@ statuses and counts. Review loads file contents and diff lines separately.
 
 The backend counts the UTF-8 bytes of each serialized history record, including
 its summary and references, against the page budget. Candidate collection also
-stops at 40 completed-turn summaries per page. The renderer separately bounds
+stops at 40 completed-turn summaries per ordinary page. The opening snapshot
+can include up to 80 prompts. The renderer separately bounds
 its retained window, counting the reply blocks inside a summary.
 
 Both history modes and turn activity reads can opt into `deferToolDetails`.

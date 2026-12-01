@@ -3,6 +3,8 @@ import { parseChangeSummary } from "./session-chat-changes";
 import { parseAgentContext, parseAgentEntry, parseAgentSender, parseDelegatedWork } from './session-agent-values';
 import {
   SESSION_CHAT_FULL_TIMELINE_SLOTS,
+  SESSION_CHAT_OPENING_RECORDS,
+  SESSION_CHAT_OPENING_TURNS,
   SESSION_CHAT_PROMPT_LIMIT,
   SESSION_CHAT_TOOL_CATEGORIES,
   SESSION_CHAT_TURN_FILES_LIMIT,
@@ -814,9 +816,10 @@ export function parseChatPage(
   loadingMode?: 'window' | 'progressive',
   summarizeCompleted = false,
   deferToolDetails = false,
+  opening = false,
 ): SessionChatPage {
   const raw = chatObject(value);
-  return { ...parseChatPageWindow(raw, taskId, sessionId, loadingMode, summarizeCompleted, deferToolDetails),
+  return { ...parseChatPageWindow(raw, taskId, sessionId, loadingMode, summarizeCompleted, deferToolDetails, opening),
     state: parseChatState(raw['state'], sessionId, taskId) };
 }
 
@@ -827,21 +830,34 @@ export function parseChatPageWindow(
   loadingMode?: 'window' | 'progressive',
   summarizeCompleted = false,
   deferToolDetails = false,
+  opening = false,
 ): Omit<SessionChatPage, 'state'> {
   if (raw["taskId"] !== taskId || raw["sessionId"] !== sessionId)
     throw invalid();
   const leadingPrompt = raw['leadingPrompt'] == null ? raw['leadingPrompt'] : item(raw['leadingPrompt']);
   if (leadingPrompt && leadingPrompt.kind !== 'user') throw invalid();
+  const reset = bool(raw['reset']);
+  const limit = loadingMode === 'window' ? 320 : 80;
+  const items = array(raw['items'], opening && reset ? SESSION_CHAT_OPENING_RECORDS : limit,
+    value => historyItem(value, summarizeCompleted, deferToolDetails));
+  if (opening) {
+    let turns = 0, records = items.length;
+    for (const item of items) {
+      if (item.kind === 'user') turns++;
+      records += item.completedTurn?.reply.length ?? 0;
+    }
+    if (turns > SESSION_CHAT_OPENING_TURNS || records > SESSION_CHAT_OPENING_RECORDS) throw invalid();
+  }
   return {
     taskId,
     sessionId,
     ...(leadingPrompt !== undefined ? { leadingPrompt } : {}),
     cursor: chatText(raw["cursor"], 200),
-    reset: bool(raw["reset"]),
+    reset,
     before: nullable(raw["before"]),
     ...(raw["next"] !== undefined ? { next: nullable(raw["next"]) } : {}),
-    items: array(raw["items"], loadingMode === 'window' ? 320 : 80, value => historyItem(value, summarizeCompleted, deferToolDetails)),
-    events: array(raw["events"], loadingMode === 'window' ? 320 : 80, (value): SessionChatEvent => {
+    items,
+    events: array(raw["events"], limit, (value): SessionChatEvent => {
       const event = chatObject(value);
       if (event["type"] === "reset") return { type: "reset" };
       if (event["type"] === "item")

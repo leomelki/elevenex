@@ -9,6 +9,8 @@ export interface SessionChatRead extends SessionChatTarget {
   readonly requestId: string;
   /** Omitted by older clients: 80-item pages. Window mode requests up to 320. */
   readonly loadingMode?: 'window' | 'progressive';
+  /** Request a larger compact snapshot on a cursorless progressive open. */
+  readonly opening?: true;
   /** Older engines can ignore this option and return ordinary transcript items. */
   readonly summarizeCompleted?: true;
   /** Include small recent saved turns in the completed view. */
@@ -24,6 +26,7 @@ export interface SessionChatRead extends SessionChatTarget {
 export interface SessionChatWatch extends SessionChatTarget {
   readonly watchId: string;
   readonly loadingMode: 'window' | 'progressive';
+  readonly opening?: true;
   /** The last applied live cursor for this session and view. */
   readonly after?: string;
 }
@@ -47,6 +50,10 @@ export type SessionChatStreamUpdate = Omit<SessionChatPage, 'state'> & {
   readonly state?: SessionChatState;
 };
 export const SESSION_CHAT_STREAM_FRAME_BYTES = 4 * 1024 * 1024;
+/** A tool-heavy active turn can span many rows while exposing only a few messages. */
+export const SESSION_CHAT_OPENING_RECORDS = 2048;
+export const SESSION_CHAT_OPENING_TURNS = 80;
+export const SESSION_CHAT_OPENING_BYTES = 2 * 1024 * 1024;
 /** Display metadata from a durable session-context snapshot; never includes its contents or path. */
 export interface SessionChatMention {
   readonly sessionId: number;

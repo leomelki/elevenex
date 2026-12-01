@@ -61,9 +61,10 @@ import type {
   SessionChatPromptEdit,
 } from '@elevenex/shared';
 
-type ChatReadView = `${'window' | 'progressive' | 'summary' | 'recent-summary'}:${'inline' | 'deferred'}`;
+type ChatReadView = `${'' | 'opening:'}${'window' | 'progressive' | 'summary' | 'recent-summary'}:${'inline' | 'deferred'}`;
 interface ChatFeed {
   readonly id: string;
+  readonly openingReadId: string;
   readonly provider: AgentRuntimeProvider;
   readonly stop: () => void;
   readonly waiters: Set<() => void>;
@@ -113,8 +114,8 @@ function chatRunning(state: SessionChatState): boolean {
   return state.phase === 'running' || state.phase === 'waiting';
 }
 
-function chatReadCursor(feed: ChatFeed): string {
-  return `${feed.id}:${feed.revision}:${feed.historyRevision}`;
+function chatReadCursor(feed: ChatFeed, opening: boolean): string {
+  return `${opening ? feed.openingReadId : feed.id}:${feed.revision}:${feed.historyRevision}`;
 }
 
 /** Only selected conversations are observed. Idle feeds expire and never hydrate sidebar sessions. */
@@ -338,6 +339,7 @@ export class DesktopChatService implements OnModuleDestroy {
     const releaseProvider = this.retainProvider(provider);
     const feed: ChatFeed = {
       id: randomUUID(),
+      openingReadId: randomUUID(),
       provider,
       revision: 0,
       historyRevision: 0,
@@ -430,9 +432,11 @@ export class DesktopChatService implements OnModuleDestroy {
     });
   }
 
-  async openStream(taskId: number, sessionId: number, loadingMode: unknown, after: unknown, signal: AbortSignal) {
+  async openStream(taskId: number, sessionId: number, loadingMode: unknown, after: unknown, signal: AbortSignal, opening?: string) {
     if (loadingMode !== 'window' && loadingMode !== 'progressive')
       throw new BadRequestException('Invalid conversation loading mode.');
+    if (opening !== undefined && (opening !== '1' || after !== undefined || loadingMode !== 'progressive'))
+      throw new BadRequestException('Invalid conversation opening.');
     if (after !== undefined && (typeof after !== 'string' || !/^[a-f0-9-]{36}:\d{1,12}:\d{1,12}$/.test(after)))
       throw new BadRequestException('Invalid conversation event ID.');
     const lifetime = AbortSignal.any([signal, this.lifetime.signal]);
@@ -441,12 +445,12 @@ export class DesktopChatService implements OnModuleDestroy {
       throw new GoneException('This conversation was archived.');
     if ((this.feeds.get(sessionId)?.observers ?? 0) >= 8)
       throw new HttpException('Too many conversation observers.', 429);
-    return this.streamPages(taskId, sessionId, loadingMode, after, lifetime);
+    return this.streamPages(taskId, sessionId, loadingMode, after, lifetime, opening === '1');
   }
 
   private async *streamPages(
     taskId: number, sessionId: number, loadingMode: SessionChatWatch['loadingMode'],
-    after: string | undefined, signal: AbortSignal,
+    after: string | undefined, signal: AbortSignal, opening: boolean,
   ): AsyncGenerator<SessionChatStreamPage> {
     let observed: ChatFeed | undefined;
     let previousState: string | undefined;
@@ -522,6 +526,7 @@ export class DesktopChatService implements OnModuleDestroy {
             projectedLive.length = 0;
             const window = chatWindow(saved ?? [], live, {
               ...options, historyIndex: this.historyWindowIndex(feed),
+              opening: opening && !after,
               completedTurns: loadingMode === 'progressive' ? this.completedTurns(feed) : undefined,
               summarizeRecent: true, liveTurn: chatRunning(state),
               settling: feed.handoff.carry(saved ?? []),
@@ -558,6 +563,7 @@ export class DesktopChatService implements OnModuleDestroy {
     summarizeCompleted?: string,
     deferToolDetails?: string,
     summarizeRecent?: string,
+    opening?: string,
   ) {
     let session = await this.target(taskId, sessionId);
     if (loadingMode !== undefined && loadingMode !== 'window' && loadingMode !== 'progressive')
@@ -574,11 +580,12 @@ export class DesktopChatService implements OnModuleDestroy {
     )
       throw new BadRequestException('Invalid conversation cursor.');
     const paging = !!(before || following);
+    if (opening !== undefined && (opening !== '1' || paging || after !== undefined || !summarizeCompleted || deferToolDetails !== '1'))
+      throw new BadRequestException('Invalid conversation opening.');
     const archived = () => session.status === 'archived' || !!session.workspaceArchivedAt;
     const mode: SessionChatWatch['loadingMode'] = loadingMode ?? 'progressive';
     const deferDetails = toolDetailsRequested(deferToolDetails);
     const evidence = deferDetails ? 'deferred' : 'inline';
-    const view: ChatReadView = `${summarizeRecent ? 'recent-summary' : summarizeCompleted ? 'summary' : mode}:${evidence}`;
     const readArchived = async () => {
       if (this.feeds.get(sessionId)?.attached) this.release(sessionId);
       const archivedFeed = this.feed(sessionId, session.activeAgentProvider, false);
@@ -588,6 +595,7 @@ export class DesktopChatService implements OnModuleDestroy {
       if (signal.aborted) return;
       const window = chatWindow(history, [], {
         before, following, loadingMode: mode, historyIndex,
+        opening: opening === '1',
         changesCache: archivedFeed.changesCache, mediaCache: archivedFeed.mediaCache,
         completedTurns: summarizeCompleted ? this.completedTurns(archivedFeed) : undefined,
         summarizeRecent: summarizeRecent === '1',
@@ -614,7 +622,11 @@ export class DesktopChatService implements OnModuleDestroy {
     );
     if (waitingFeed.waiters.size >= 32)
       throw new BadRequestException('Too many conversation observers.');
-    if (!paging && after === chatReadCursor(waitingFeed))
+    // Two windows can open different-sized snapshots at the same feed revision.
+    // Their HTTP replay checkpoints and older edges must remain independent.
+    const openingReplay = opening === '1' || !!after?.startsWith(waitingFeed.openingReadId + ':');
+    const view: ChatReadView = `${openingReplay ? 'opening:' : ''}${summarizeRecent ? 'recent-summary' : summarizeCompleted ? 'summary' : mode}:${evidence}`;
+    if (!paging && after === chatReadCursor(waitingFeed, openingReplay))
       await this.waitForChange(sessionId, waitingFeed, waitingFeed.revision, signal, 8000);
     if (signal.aborted) return;
     // Long polls can outlive completion or another window viewing the reply.
@@ -633,7 +645,7 @@ export class DesktopChatService implements OnModuleDestroy {
     while (!signal.aborted) {
       // Keep a pre-read cursor so a newer event can wake the next poll even
       // if it arrives during these asynchronous reads.
-      const revision = chatReadCursor(feed), historyRevision = feed.historyRevision;
+      const revision = chatReadCursor(feed, openingReplay), historyRevision = feed.historyRevision;
       const current = () => !signal.aborted && feed.historyRevision === historyRevision && this.feeds.get(sessionId) === feed;
       const prior = paging ? undefined : replay.checkpoint(after, historyRevision);
       let history = prior ? undefined : await this.history(feed, sessionId);
@@ -667,7 +679,7 @@ export class DesktopChatService implements OnModuleDestroy {
           if (state.activePromptId) feed.livePrompt = state.activePromptId;
           feed.handoff.observe(live);
           replay.remember(checkpoint, revision);
-          if (revision === chatReadCursor(feed)) feed.latestBounds.set(view, { revision, before: liveWindow.before });
+          if (revision === chatReadCursor(feed, openingReplay)) feed.latestBounds.set(view, { revision, before: liveWindow.before });
           return { taskId, sessionId, cursor: revision, reset: false, items: [], events, before: liveWindow.before, next: null, state };
         }
         history = await this.history(feed, sessionId);
@@ -684,15 +696,16 @@ export class DesktopChatService implements OnModuleDestroy {
       feed.handoff.observe(live);
       const window = chatWindow(history ?? [], live, {
         ...options, before, following, historyIndex: this.historyWindowIndex(feed),
+        opening: opening === '1',
         completedTurns: summarizeCompleted ? this.completedTurns(feed) : undefined,
         summarizeRecent: summarizeRecent === '1', liveTurn: chatRunning(state),
         settling: feed.handoff.carry(history ?? []),
-        keepTurnId: state.activePromptId ?? (paging || after?.startsWith(feed.id + ':') ? feed.livePrompt : undefined),
+        keepTurnId: state.activePromptId ?? (paging || after?.startsWith((openingReplay ? feed.openingReadId : feed.id) + ':') ? feed.livePrompt : undefined),
       });
       if (!window) throw new BadRequestException('History cursor expired. Return to latest messages.');
       if (!paging) {
         replay.remember(replay.describe(historyRevision, liveSource(live), projectedLive, prior, window.items), revision);
-        if (revision === chatReadCursor(feed)) feed.latestBounds.set(view, { revision, before: window.before });
+        if (revision === chatReadCursor(feed, openingReplay)) feed.latestBounds.set(view, { revision, before: window.before });
       }
       return { taskId, sessionId, cursor: revision, reset: !paging, ...window, events: [], state };
     }

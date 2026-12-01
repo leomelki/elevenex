@@ -94,6 +94,7 @@ export class SessionChatConnection {
     const connection = new AbortController();
     const signal = AbortSignal.any([leaseSignal, connection.signal]);
     const query = new URLSearchParams({ loadingMode });
+    if (this.watch.opening && !this.after) query.set('opening', '1');
     const url = backendOperationUrl(endpoint, `/api/desktop-workspace/tasks/${taskId}/sessions/${sessionId}/chat/events?${query}`);
     let response: Response | undefined;
     let idle: ReturnType<typeof setTimeout> | undefined;

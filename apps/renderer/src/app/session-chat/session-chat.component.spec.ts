@@ -499,7 +499,7 @@ describe("connected chat reply rendering", () => {
     expect(root.querySelector('ex-turn')?.textContent).toContain('Latest saved reply');
   });
 
-  it('opens a recently running session on fresh tool activity', async () => {
+  it('restores a running transcript immediately and replaces its cached tool with confirmed activity', async () => {
     const running = { ...state, phase: 'running' as const, canInterrupt: true };
     const prompt = item('prompt', 'user', 'Run verification');
     const tool = (id: string, command: string) => ({
@@ -518,12 +518,15 @@ describe("connected chat reply rendering", () => {
     bridge.sessionChatRead.mockImplementationOnce(() => new Promise(yes => { resolve = yes; }));
     fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1, sessionId: 2 });
     await settle(fixture);
-    expect(root.querySelector('ex-tool-step')).toBeNull();
+    expect(root.querySelector('[data-user-message="prompt"]')?.textContent).toContain('Run verification');
+    expect(fixture.componentInstance.store.confirmingLiveState()).toBe(true);
     expect(bridge.sessionChatRead.mock.calls.at(-1)?.[1].after).toBeUndefined();
 
     resolve({ ok: true, value: { taskId: 1, sessionId: 2, cursor: 'fresh', reset: true,
       before: null, events: [], state: running, items: [prompt, tool('new-call', 'pnpm build')] } });
     await settle(fixture);
+    expect(fixture.componentInstance.store.confirmingLiveState()).toBe(false);
+    expect(root.querySelector('ex-chat')?.textContent).not.toContain('pnpm lint');
     expect(root.querySelector('ex-tool-step')?.textContent).toContain('pnpm build');
     expect(root.querySelector('[data-work-step].step-enter')).toBeNull();
     expect(fixture.componentInstance.composer()!.draft()).toBe('Retain my writing');

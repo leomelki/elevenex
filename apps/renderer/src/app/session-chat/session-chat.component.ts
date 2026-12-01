@@ -284,6 +284,7 @@ export class SessionChatComponent {
   readonly blocked = computed(
     () =>
       (this.store.offline() && !this.store.outbox) ||
+      this.store.confirmingLiveState() ||
       !!this.store.busy() ||
       this.store.sending() ||
       !!this.store.uncertain() ||
@@ -293,6 +294,7 @@ export class SessionChatComponent {
   );
   readonly activityDisabledReason = computed(() => this.workspaceUnavailable() ? 'Prepare the workspace to continue.' : this.archived() ? 'This session is archived. Activity is read only.'
     : this.store.offline() ? 'Reconnect to control this work.'
+    : this.store.confirmingLiveState() ? 'Checking the current conversation state.'
     : this.store.uncertain() ? 'Check the previous action’s outcome before another action.'
     : this.store.busy() || this.store.sending() ? 'An action is in progress.' : '');
   private readonly modelLimits = computed(

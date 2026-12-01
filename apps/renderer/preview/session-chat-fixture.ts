@@ -1,5 +1,6 @@
 import { sessionActivityWork } from './session-activity-fixture';
 import { previewChatImage } from './session-chat-media-fixture';
+import { ChatOpeningWindow } from '../src/app/session-chat/session-chat-tail';
 import type { DestroyRef } from "@angular/core";
 import { sessionCodexFileItems, sessionShellItems, sessionToolItems } from './session-tools-fixture';
 import { sessionTimelineItems, type TimelineScene } from './session-timeline-fixture';
@@ -704,6 +705,7 @@ export class SessionChatFixture {
     }
   }
   private readsHeld = false;
+  private readonly openingWindow = new ChatOpeningWindow();
   private readonly heldReads = new Map<string, () => void>();
   /** Controlled transport latency for first-frame/session-switch regressions. */
   holdReads(held: boolean): void {
@@ -817,7 +819,8 @@ export class SessionChatFixture {
         this.waiting.set(input.requestId, done);
       });
     const session = this.session(input.sessionId),
-      limit = input.loadingMode === 'window' && !input.before && !input.following ? 320 : 80,
+      limit = input.opening ? this.openingWindow.suffixLength(session.items)
+        : input.loadingMode === 'window' && !input.before && !input.following ? 320 : 80,
       start = input.following ? session.items.findIndex(item => item.id === input.following) + 1 : -1,
       end = input.following ? Math.min(session.items.length, start + limit) : input.before
         ? session.items.findIndex((item) => item.id === input.before)

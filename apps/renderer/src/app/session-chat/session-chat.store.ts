@@ -23,6 +23,7 @@ import { ambiguousChatDelivery, checkChatDelivery } from './session-chat-deliver
 import { SessionChatOutbox } from './session-chat-outbox';
 import { CHAT_TURN_TOO_LARGE, chatTailContext, completeChatTail, promptBefore, retainChatWindow } from './session-chat-tail';
 import { SessionChatLoadingPolicy, SESSION_CHAT_SLOW_OPEN_MS } from './session-chat-loading';
+import { SessionChatEarlierHistory, type EarlierChatRead } from './session-chat-earlier-history';
 import { completedTurnRecords, SessionChatTurnWork, SessionChatWorkCache } from './session-chat-turn-work';
 import { SessionChatToolCache, SessionChatToolDetails } from './session-chat-tool-details';
 import { SessionChatClient } from "../backend/session-chat-client.service";
@@ -56,6 +57,8 @@ export interface ChatSelection extends SessionChatTarget {
 @Injectable()
 export class SessionChatStore {
   private readonly client = inject(SessionChatClient);
+  private readonly earlier = new SessionChatEarlierHistory(this.client);
+  private warmOnResume = true;
   private readonly bodies = new SessionChatMessageBodies(this.client);
   private readonly hydratedItems = new WeakMap<SessionChatItem, SessionChatItem>();
   private readonly injector = inject(Injector);
@@ -66,6 +69,7 @@ export class SessionChatStore {
   });
   private readonly transcript = new ChatTranscriptProjection();
   private readonly drafts = inject(SessionChatDrafts);
+  private readonly historyCache = this.drafts.history;
   private readonly loadingPolicy = inject(SessionChatLoadingPolicy);
   readonly progressiveLoading = this.loadingPolicy.progressive;
   private readonly backend = inject(BackendClientService);
@@ -109,6 +113,8 @@ export class SessionChatStore {
   private readonly trailingContext = signal<readonly SessionChatItem[]>([]);
   readonly fresh = signal<ReadonlySet<string>>(new Set(), { equal: (a, b) => a.size === b.size && [...a].every(id => b.has(id)) });
   readonly loading = signal(true);
+  private readonly cachedLiveState = signal(false);
+  readonly confirmingLiveState = computed(() => this.cachedLiveState() && !this.offline());
   readonly turnHistoryError = signal('');
   /** A new local conversation stays on its welcome view through initial hydration. */
   readonly starting = signal(false);
@@ -169,7 +175,7 @@ export class SessionChatStore {
     this.retainedLimit() || !this.deliveryInProgress(item.id)));
   readonly retainedUnconfirmedCount = computed(() => this.visibleRetained().filter(item => !item.rejected && !this.deliveryInProgress(item.id)).length + this.waitingResidual().length);
   readonly retainedLimit = computed(() => this.retained().length >= SESSION_CHAT_RETAINED_SEND_LIMIT);
-  readonly submissionBlocked = computed(() => !!this.uncertain() || this.waitingUncertain() ||
+  readonly submissionBlocked = computed(() => this.confirmingLiveState() || !!this.uncertain() || this.waitingUncertain() ||
     (!this.offline() && (!!this.delivery() || this.retainedLimit())));
   deliveryInProgress(id: string | null): boolean { return id !== null && this.enginePendingReceipts().has(id); }
   readonly sendError = signal('');
@@ -293,7 +299,7 @@ export class SessionChatStore {
       fresh,
       showPending ? pending : undefined,
       work,
-      !this.historical(),
+      !this.historical() && !this.confirmingLiveState(),
     );
     if (!pending && !this.turnArrivals().size && !localDeliveryIds.size) return exchanges;
     return exchanges.map((exchange): ChatExchange => {
@@ -319,7 +325,7 @@ export class SessionChatStore {
   /** Called only after the focused view has rendered its latest content. */
   async markSeen(): Promise<void> {
     const selection = this.selection, at = this.state()?.unseenCompletionAt;
-    if (!selection || !at || this.disposed || this.offline() || !this.active() || this.loading() || this.historical() || this.next()) return;
+    if (!selection || !at || this.disposed || this.offline() || !this.active() || this.loading() || this.confirmingLiveState() || this.historical() || this.next()) return;
     const epoch = this.epoch, key = `${selection.scopeId}:${selection.sessionId}:${at}`;
     if (this.seenRequest === key) return;
     this.seenRequest = key;
@@ -435,6 +441,7 @@ export class SessionChatStore {
     this.remember(); this.stopRead(); this.epoch++;
     this.requestedReasoning.set(undefined);
     this.selection = null; this.startingId = starting.id; this.starting.set(true); this.hadStartupDraft.set(false);
+    this.cachedLiveState.set(false);
     this.work.select(null);
     this.bodies.select(null);
     this.tools.select(null);
@@ -492,12 +499,9 @@ export class SessionChatStore {
     this.pendingQueue.set(null);
     if (!recovery) this.queuedDeliveries.set(new Map());
     if (!recovery && !startingHandoff) { this.viewRevision.update(value => value + 1); this.turnArrivals.set(new Map()); this.queueRenderIds.set(new Map()); }
-    const snapshot = this.drafts.snapshot(selection.sessionId);
-    // A running turn can change its visible tools while another session is
-    // selected. Open on a fresh bounded page so that work paints only once.
-    const cachedLive = snapshot && (snapshot.state.phase === 'running' ||
-      snapshot.state.phase === 'waiting' || !!snapshot.state.dispatchingPrompts?.length);
-    const cached = !readOnly && !this.offline() && cachedLive ? undefined : snapshot;
+    const cached = this.historyCache.get(selection);
+    if (!recovery) this.cachedLiveState.set(!!cached && !readOnly && (cached.state.phase === 'running' ||
+      cached.state.phase === 'waiting' || !!cached.state.dispatchingPrompts?.length));
     if (!recovery) { this.items.set(cached?.items ?? []); this.leadingPrompt.set(cached?.leadingPrompt ?? null); this.trailingContext.set([]); this.state.set(cached?.state ?? null); }
     this.before.set(recovery ? previousBefore : cached?.before ?? null);
     if (!recovery) this.next.set(null);
@@ -516,19 +520,21 @@ export class SessionChatStore {
     // runtime changes and could miss saved rows written while away.
     this.cursor = recovery ? previousCursor : undefined;
     this.loading.set(!this.state() && !this.offline());
-    void this.load(!recovery && !cached);
+    void this.load(!recovery && (!cached || this.confirmingLiveState()));
   }
   private remember(): void {
     const state = this.state();
     // Opening always means the latest conversation. A paged reading window is
     // not a usable opening snapshot: showing it before the tail would jump.
     if (this.selection && state && !this.historical() && !this.next() && !this.turnHistoryError())
-      this.drafts.remember(this.selection, { items: this.items(), leadingPrompt: this.leadingPrompt(), state, before: this.before() });
+      this.historyCache.remember(this.selection, { items: this.items(), leadingPrompt: this.leadingPrompt(), state, before: this.before() });
   }
   setDraft(value: string): void {
     this.entry.setText(value);
   }
   private stopRead(): void {
+    this.earlier.clear();
+    this.warmOnResume = true;
     clearTimeout(this.timer);
     clearTimeout(this.slowOpenTimer);
     this.slowOpenTimer = undefined;
@@ -549,9 +555,11 @@ export class SessionChatStore {
     return this.load(true);
   }
   async older(source: ChatHistoryRequest['source'] = 'reader'): Promise<void> {
-    if (!this.before() || this.loading() || this.historyLoading()) return;
+    const before = this.before();
+    if (!before || this.loading() || this.historyLoading() || this.disposed || document.hidden || !this.active() || this.offline()) return;
+    const warmed = this.earlier.take(before);
     this.stopRead();
-    await this.load(false, this.before()!, "before", source === 'prefetch' && !this.historical());
+    await this.load(false, before, "before", source === 'prefetch' && !this.historical(), warmed);
   }
   async newer(): Promise<void> {
     if (!this.next() || this.loading() || this.historyLoading()) return;
@@ -564,7 +572,7 @@ export class SessionChatStore {
     this.stopRead();
     if (!this.readOnly()) void this.load(false);
   }
-  private async load(reset: boolean, position?: string, direction?: "before" | "following", preserveTail = false): Promise<boolean> {
+  private async load(reset: boolean, position?: string, direction?: "before" | "following", preserveTail = false, warmed?: EarlierChatRead): Promise<boolean> {
     const selection = this.selection;
     if (!selection || this.request || this.disposed || document.hidden || this.offline() || !this.active()) return false;
     clearTimeout(this.timer);
@@ -573,14 +581,14 @@ export class SessionChatStore {
       return this.stream?.first ?? this.loadStream(selection, reset);
     const epoch = this.epoch,
       readEpoch = ++this.readEpoch,
-      requestId = crypto.randomUUID();
+      requestId = warmed?.requestId ?? crypto.randomUUID();
     this.request = requestId;
     const profile = this.loadingPolicy.profile();
     this.requestMode = profile.loadingMode;
     if (reset || !this.state()) this.loading.set(true);
     if (direction) { this.historyLoading.set(true); this.historyError.set(""); }
     this.watchSlowOpen(selection, readEpoch, () => this.load(reset, position, direction, preserveTail));
-    let result = await this.client.read(selection.scopeId, {
+    let result = await (warmed?.result ?? this.client.read(selection.scopeId, {
       taskId: selection.taskId,
       sessionId: selection.sessionId,
       requestId,
@@ -590,8 +598,8 @@ export class SessionChatStore {
         ? { [direction]: position }
         : !reset && this.cursor
           ? { after: this.cursor }
-          : {}),
-    });
+          : this.loadingPolicy.requestOpeningSnapshot ? { opening: true } : {}),
+    }));
     if (this.disposed || epoch !== this.epoch || readEpoch !== this.readEpoch)
       return false;
     clearTimeout(this.slowOpenTimer);
@@ -614,7 +622,12 @@ export class SessionChatStore {
     this.historyLoading.set(false);
     if (result.ok) {
       this.error.set("");
-      if (direction && this.historyRewritten(result.value)) {
+      // The live watch may have advanced while this adjacent page was warming.
+      // History contributes records only. Keep the latest accepted runtime state.
+      const state = this.state();
+      if (warmed && state && state.historyRewrite === result.value.state.historyRewrite)
+        result = { ok: true, value: { ...result.value, state } };
+      if (direction && (this.historyRewritten(result.value) || (warmed && state?.historyRewrite !== result.value.state.historyRewrite))) {
         // This page used an edge from the previous transcript. Resolve the
         // new tail before merging anything into the reading window.
         this.cursor = undefined;
@@ -690,7 +703,7 @@ export class SessionChatStore {
     this.watchSlowOpen(selection, readEpoch, () => this.load(reset));
     const watch = this.client.watch(scopeId, {
       taskId, sessionId, loadingMode, watchId: crypto.randomUUID(),
-      ...(!reset && this.cursor ? { after: this.cursor } : {}),
+      ...(!reset && this.cursor ? { after: this.cursor } : this.loadingPolicy.requestOpeningSnapshot ? { opening: true } : {}),
     }, event => {
       if (!current()) return false;
       clearTimeout(reconnectTimer);
@@ -739,6 +752,9 @@ export class SessionChatStore {
     if (!page.reset || !page.before || !page.items.length || page.leadingPrompt === null ||
         page.items[0]?.kind === 'user' || (this.historical() && !reset && !rewritten))
       return false;
+    // The latest turn is already complete in this snapshot. Earlier partial
+    // turns can fill behind it without holding the first paint or stream credit.
+    if (this.progressiveLoading() && page.items.some(item => item.kind === 'user')) return false;
     // A previous full turn can already provide the prefix for this reset.
     if (!rewritten && !this.historical()) {
       const current = this.items();
@@ -763,11 +779,13 @@ export class SessionChatStore {
       if (readEpoch !== this.readEpoch) return;
       this.request = undefined;
       return result;
-    });
+    }, this.progressiveLoading());
     return current() ? result : undefined;
   }
 
   private receivePage(page: SessionChatPage, reset: boolean, direction?: 'before' | 'following', preserveTail = false): void {
+    if (!direction) this.cachedLiveState.set(false);
+    const previousFirst = this.items()[0], previousEdge = this.before();
     const settled = page.state.settledDeliveryId;
     if (settled && settled !== this.state()?.settledDeliveryId && this.selection) {
       if (this.delivery()?.id === settled) this.deliveryHint.set(settled);
@@ -788,11 +806,40 @@ export class SessionChatStore {
       this.cursor = page.cursor;
       this.reconcileDelivery(page.state);
     } else this.accept(page, direction, preserveTail, rewritten);
+    const changedEdge = previousFirst !== this.items()[0] || previousEdge !== this.before();
+    if ((!direction && (this.warmOnResume || rewritten || (page.reset && changedEdge))) ||
+        (direction === 'before' && this.historical())) {
+      this.warmOnResume = false;
+      this.earlier.clear();
+      this.warmEarlierHistory();
+    }
     if (this.uncertain()) this.checked.set(true);
   }
 
   private historyRewritten(page: SessionChatPage): boolean {
     return !!page.state.historyRewrite && page.state.historyRewrite !== this.state()?.historyRewrite;
+  }
+
+  private warmEarlierHistory(): void {
+    const selection = this.selection, before = this.before();
+    if (!selection || !before || !this.progressiveLoading() || (!this.historical() && this.turnHistoryError())) return;
+    const { taskId, sessionId, scopeId } = selection;
+    void this.earlier.fill(scopeId, { taskId, sessionId, ...this.loadingPolicy.profile() }, before, (edge, page) => {
+      const state = this.state();
+      if (!state || this.selection !== selection || this.before() !== edge ||
+          document.hidden || !this.active() || this.offline() || state.historyRewrite !== page.state.historyRewrite)
+        return 'stale';
+      const items = this.items();
+      const mounted = new Set(items.map(item => item.id));
+      if (page.items.some(item => mounted.has(item.id))) return 'stale';
+      // Only a deliberate reader action can evict the other end. Otherwise
+      // keep this page ready for the first scroll at the boundary.
+      if (this.historical()) return 'cached';
+      const combined = [...page.items, ...items];
+      if (this.historyCache.window.suffixLength(combined) < combined.length) return 'cached';
+      this.accept({ ...page, events: [], state }, 'before', true);
+      return 'applied';
+    });
   }
 
   private accept(page: SessionChatPage, direction?: "before" | "following", preserveTail = false, rewritten = false): void {
@@ -875,7 +922,9 @@ export class SessionChatStore {
       ? this.acceptQueuedDeliveries(page.state, previous, reordered, !page.reset, delivered?.id)
       : { records: reordered, arrivals: new Map<string, string>() };
     const atTail = !keepsOlder && (!direction || preserveTail || !page.next);
-    const items = retainChatWindow(all, keepsOlder, atTail);
+    const opening = atTail && (!direction || preserveTail) && this.progressiveLoading() && !this.turnHistoryError()
+      ? this.historyCache.window : undefined;
+    const items = retainChatWindow(all, keepsOlder, atTail, opening);
     const evicted = all.length > items.length;
     if (keepsOlder && evicted) {
       const contextIds = new Set(all.map(item => item.id));
@@ -1180,7 +1229,7 @@ export class SessionChatStore {
   async perform(action: SessionChatAction): Promise<boolean> {
     const selection = this.selection;
     if (
-      !selection ||
+      !selection || this.confirmingLiveState() ||
       action.type === 'send' ||
       ((this.busy() || this.sending()) && action.type !== "stop") ||
       this.readOnly() ||

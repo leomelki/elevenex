@@ -1,9 +1,40 @@
 import {
   SESSION_CHAT_FULL_TIMELINE_BYTES, SESSION_CHAT_FULL_TIMELINE_SLOTS,
-  type BackendResult, type SessionChatItem, type SessionChatPage,
+  SESSION_CHAT_OPENING_BYTES, SESSION_CHAT_OPENING_RECORDS, SESSION_CHAT_OPENING_TURNS,
+  type BackendResult, type SessionChatItem, type SessionChatPage, type SessionChatState,
 } from '@elevenex/shared';
 
 const WINDOW_RECORD_LIMIT = 320;
+
+/** Size immutable IPC records once, including reply blocks nested in a summary.
+ * The same budget bounds eager paging, live retention and workspace snapshots. */
+export class ChatOpeningWindow {
+  private readonly bytes = new WeakMap<SessionChatItem | SessionChatState, number>();
+  private readonly encoder = new TextEncoder();
+
+  byteLength(value: SessionChatItem | SessionChatState): number {
+    let bytes = this.bytes.get(value);
+    if (bytes === undefined) {
+      bytes = this.encoder.encode(JSON.stringify(value)).byteLength;
+      this.bytes.set(value, bytes);
+    }
+    return bytes;
+  }
+
+  suffixLength(items: readonly SessionChatItem[]): number {
+    let records = 0, turns = 0, bytes = 2;
+    for (let index = items.length - 1; index >= 0; index--) {
+      const item = items[index]!;
+      records += 1 + (item.completedTurn?.reply.length ?? 0);
+      if (item.kind === 'user') turns++;
+      bytes += this.byteLength(item) + Number(index < items.length - 1);
+      if (records > SESSION_CHAT_OPENING_RECORDS || turns > SESSION_CHAT_OPENING_TURNS || bytes > SESSION_CHAT_OPENING_BYTES)
+        return items.length - index - 1;
+    }
+    return items.length;
+  }
+}
+
 export const CHAT_TURN_TOO_LARGE = 'This turn is too large to load at once. Scroll up to read earlier messages.';
 
 function promptIndexBefore(items: readonly SessionChatItem[], end: number): number {
@@ -21,6 +52,7 @@ export function promptBefore(items: readonly SessionChatItem[], end: number): Se
 export async function completeChatTail(
   tail: SessionChatPage,
   readBefore: (cursor: string) => Promise<BackendResult<SessionChatPage> | undefined>,
+  keepEarlier = false,
 ): Promise<{ page: SessionChatPage; error?: string } | 'rewritten' | undefined> {
   const pages: (readonly SessionChatItem[])[] = [tail.items];
   const visited = new Set<string>();
@@ -48,11 +80,17 @@ export async function completeChatTail(
       return { page: tail, error: CHAT_TURN_TOO_LARGE };
     pages.push(prefix);
     if (prompt >= 0 || (!page.before && !expectedPrompt)) {
+      // The page containing the sought prompt often contains the entire older
+      // conversation as well. Preserve its actual cursor and leading context.
+      const earlier = keepEarlier && prompt > 0 ? page.items.slice(0, prompt) : [];
+      const keepPage = earlier.length > 0 && count + earlier.length <= SESSION_CHAT_FULL_TIMELINE_SLOTS &&
+        bytes + encoder.encode(JSON.stringify(earlier)).byteLength <= SESSION_CHAT_FULL_TIMELINE_BYTES;
+      if (keepPage) pages[pages.length - 1] = page.items;
       return { page: {
         ...tail,
         items: pages.reverse().flat(),
-        before: prompt > 0 ? prefix[0]!.id : page.before,
-        leadingPrompt: null,
+        before: !keepPage && prompt > 0 ? prefix[0]!.id : page.before,
+        leadingPrompt: keepPage ? page.leadingPrompt : null,
       } };
     }
     before = page.before;
@@ -65,6 +103,7 @@ export async function completeChatTail(
  * incremental output does not push its earlier messages out of view. */
 export function retainChatWindow(
   items: readonly SessionChatItem[], keepOlder: boolean, keepWholeTurns = false,
+  opening?: ChatOpeningWindow,
 ): readonly SessionChatItem[] {
   let records = 0;
   let count = 0;
@@ -78,6 +117,13 @@ export function retainChatWindow(
     if (prompt >= 0 && items.length - prompt <= SESSION_CHAT_FULL_TIMELINE_SLOTS)
       count = items.length - prompt;
   }
+  if (opening && !keepOlder && count < items.length) {
+    let start = items.length - opening.suffixLength(items);
+    // Drop whole older turns as new live records grow beyond the budget.
+    if (start > 0) while (start < items.length - count && items[start]?.kind !== 'user') start++;
+    count = Math.max(count, items.length - start);
+  }
+  if (count === items.length) return items;
   return keepOlder ? items.slice(0, count) : items.slice(items.length - count);
 }
 

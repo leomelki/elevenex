@@ -65,6 +65,11 @@ export function registerSessionChatIpc(
       if (summarizeRecent) query.set('summarizeRecent', '1');
       const deferDetails = deferredToolDetails(raw['deferToolDetails']);
       if (deferDetails) query.set('deferToolDetails', '1');
+      const opening = raw['opening'];
+      if (opening !== undefined && (opening !== true || !summarizeCompleted || !deferDetails ||
+          raw['before'] !== undefined || raw['following'] !== undefined || raw['after'] !== undefined))
+        throw new Error('Invalid conversation opening.');
+      if (opening) query.set('opening', '1');
       if (raw["after"] !== undefined)
         query.set("after", chatText(raw["after"], 200));
       if (raw["before"] !== undefined)
@@ -93,6 +98,7 @@ export function registerSessionChatIpc(
             loadingMode,
             summarizeCompleted,
             deferDetails,
+            opening,
           ),
         15000,
       );

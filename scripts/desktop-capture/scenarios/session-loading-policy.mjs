@@ -59,7 +59,9 @@ export default async function* (capture) {
           measurements.push(performance.now() - start);
           if (owner.store.exchanges().find(exchange => exchange.id === old.id) !== old || !node.isConnected || window.ng.getComponent(node) !== turn ||
               composer !== document.querySelector('ex-composer')) throw new Error('Unchanged conversation UI was replaced');
-          if (owner.store.items().length > 320) throw new Error('History window grew beyond its bound');
+          // A cut inside one of these ten-record turns retains its prompt.
+          const mounted = owner.store.items();
+          if (mounted.length > 329 || mounted[0]?.kind !== 'user') throw new Error('History window lost its bounded turn boundary');
         }
         return measurements;
       });
@@ -134,6 +136,10 @@ export default async function* (capture) {
       // Background history reads leave the mounted chat unchanged.
       await capture.component('ex-connected-workspace-demo', owner => owner.fixture.chat.holdReads(true));
       await capture.component('ex-session-chat', owner => { void owner.store.older(); });
+      // The first adjacent page can already be in memory. Move to the first
+      // uncached edge to exercise a held transport read.
+      if (!await capture.component('ex-session-chat', owner => owner.store.historyLoading()))
+        await capture.component('ex-session-chat', owner => { void owner.store.older(); });
       await capture.waitFor(() => window.ng.getComponent(document.querySelector('ex-session-chat')).store.historyLoading());
       assert.equal(await capture.evaluate(() => document.querySelector('ex-chat-loading .skeleton, .history-indicator')), null);
       yield { name: `${prefix}-background-history`, inspect: ['ex-chat-scroll'] };

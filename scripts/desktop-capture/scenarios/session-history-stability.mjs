@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 export default async function* (capture) {
   for (const theme of ['light', 'dark']) {
     for (const narrow of [false, true]) {
-      await capture.evaluate(() => { location.href = '/connected-workspace'; });
+      await capture.evaluate(() => { location.href = '/connected-workspace?chatLoading=window'; });
       await capture.waitFor(() => document.querySelector('ex-machine-workspace ex-task-list'));
       await capture.viewport(narrow ? 1000 : 1440, narrow ? 900 : 1080);
       await capture.theme(theme); await capture.reducedMotion(narrow);
@@ -14,7 +14,9 @@ export default async function* (capture) {
         const base = { timestamp: '2026-11-17T10:00:00Z', toolId: null, toolName: null, toolKind: null, input: '', error: false, truncated: false };
         const turn = (number) => [
           { ...base, id: `prompt-${number}`, kind: 'user', text: `Request ${number}: keep the conversation stable while paging hidden activity.` },
-          ...Array.from({ length: 600 }, (_, i) => ({ ...base, id: `evidence-${number}-${i}`, kind: i % 35 ? 'system' : 'assistant', text: `Progress update ${number}.${i}` })),
+          // Keep the raw turn larger than whole-turn hydration so the ordinary
+          // reader really does evict rows and retain their collapsed replies.
+          ...Array.from({ length: 600 }, (_, i) => ({ ...base, id: `evidence-${number}-${i}`, kind: i % 35 ? 'system' : 'assistant', input: 'x'.repeat(8000), text: `Progress update ${number}.${i}` })),
           { ...base, id: `answer-${number}`, kind: 'assistant', text: `Finished request ${number}.\n\nThe completed answer stays visible while hidden work is paged out.\n\nValidation passed.` },
         ];
         owner.fixture.chat.seed(101, { state: result.value.state, items: [...turn(1), ...turn(2)] });
