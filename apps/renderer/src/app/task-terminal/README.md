@@ -9,11 +9,17 @@ The workspace projects it through `WorkspacePanels[workspaceTerminal]`; task ide
 is independent of the selected conversation. The workspace loads and mounts the
 terminal component when its panel first becomes visible. The same component owns
 the cached surfaces across subsequent tab switches. Opening Terminal checks the current task's backend list and starts one shell
-if it is empty. Existing tabs (including exited shells) are retained. Each opening
+if it is empty. When opening takes more than 150 ms, a terminal-shaped skeleton
+occupies the output area until the first tab is available. Startup leaves keyboard
+focus where it is. Launch errors and disconnections use the existing notices.
+Existing tabs (including exited shells) are retained. Each opening
 attempts startup once; polling and reconnect never retry it. Hiding or switching
 tasks cancels a pending opening before startup. New shell, script launch, interrupt,
 rerun and process close remain user actions. There are no agent terminal tools or
 chat-output mirrors. Existing agent approval flows are unchanged.
+
+The `/terminal-stream?closed` preview starts with the terminal inactive so capture
+scenarios can hold the initial list and startup replies before opening it.
 
 Browser handoff feedback is supplied on its owning `TerminalTab`, so the serving
 port, clickable service URL, Copy URL and Stop share the view's server row.

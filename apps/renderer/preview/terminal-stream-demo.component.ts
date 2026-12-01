@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ActivatedRoute } from '@angular/router';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../src/app/backend/backend-client.service';
 import { TaskTerminalComponent, type TerminalBrowserState } from '../src/app/task-terminal';
 import { TerminalStreamFixture } from './terminal-stream-fixture';
@@ -15,7 +16,7 @@ import { TerminalStreamFixture } from './terminal-stream-fixture';
 export class TerminalStreamDemoComponent {
   readonly platform = inject(TerminalStreamFixture);
   readonly selection = { scopeId: 'terminal-preview', taskId: 1 };
-  readonly visible = signal(true);
+  readonly visible = signal(!inject(ActivatedRoute).snapshot.queryParamMap.has('closed'));
   readonly browserState = signal<TerminalBrowserState | null>(null);
   readonly browserOpens = signal(0);
   readonly copiedUrl = signal('');

@@ -35,8 +35,5 @@ button.port-open { flex: 1; min-width: 0; justify-content: flex-start; gap: var(
 .failure > ex-icon { color: var(--danger); }
 .failure > span { flex: 1; overflow-wrap: anywhere; }
 .failure code { font-family: var(--font-mono); }
-.empty { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-6); color: var(--ink-muted); text-align: center; font-size: var(--text-ui-size); }
-.empty p { margin: 0; }
-
 .find-status { flex: none; white-space: nowrap; font: var(--text-caption-size)/var(--text-caption-line) var(--font-sans); font-variant-numeric: tabular-nums; }
 @container (max-width: 380px) { .toolbar-actions { gap: var(--space-1); } .find { gap: var(--space-1); } .find-actions { gap: 0; } .find-divider { margin-inline: 0; } }

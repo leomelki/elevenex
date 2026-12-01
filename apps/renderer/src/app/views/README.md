@@ -103,6 +103,7 @@ The `/browser-agent` preview shows the controls, target/cursor and completion;
 `browser-agent-feedback.mjs` captures motion, interruption and both themes.
 
 `TerminalView` accepts `[terminalContent]` for the [production user-terminal adapter](../task-terminal/README.md).
+The adapter supplies startup feedback in this slot. New terminal stays in the tab strip.
 Its `[terminalActions]` slot projects owner-supplied toolbar actions beside Find; the
 owner retains menu lifecycle, capability checks and typed platform operations.
 Its text preview uses escaped `TerminalLine` objects and CDK virtualization, bounded to the

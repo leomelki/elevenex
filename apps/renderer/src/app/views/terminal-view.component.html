@@ -53,7 +53,6 @@
         <div class="line" *cdkVirtualFor="let line of preview(); trackBy: trackLine" [attr.data-kind]="line.kind">{{ line.text }}</div>
       </cdk-virtual-scroll-viewport>
     }
-    @if (!tabs().length) { <div class="empty"><ex-icon name="terminal" [size]="24" /><p>Your terminals run in this task’s workspace.</p><button exButton variant="secondary" [disabled]="disabled()" (click)="added.emit()">New terminal</button></div> }
   </div>
   <ex-fold [open]="!!failure()">@if (failure(); as failed) { <div class="failure" role="status"><ex-icon name="alert" [size]="14" /><span>Exited {{ failed.code }} · <code>{{ failed.cmd }}</code></span><button exButton size="sm" variant="secondary" [disabled]="disabled() || askDisabled()" (click)="failureAction('ask')">Ask the agent</button><button exButton size="sm" variant="ghost" [disabled]="disabled() || rerunDisabled()" (click)="failureAction('rerun')">Run again</button></div> }</ex-fold>
 </section>

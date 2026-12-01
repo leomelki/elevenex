@@ -14,14 +14,14 @@ async function settle(fixture: ComponentFixture<TaskTerminalComponent>): Promise
   await fixture.whenStable();
 }
 
-function setup(initial: readonly TaskTerminal[] = []) {
+function setup(initial: readonly TaskTerminal[] = [], renderView = false) {
   const rows = new Map<number, readonly TaskTerminal[]>([[1, initial]]);
   const page = (taskId: number): BackendResult<TaskTerminalList> => ({
     ok: true, value: { taskId, terminals: rows.get(taskId) ?? [], scripts: [], limit: 16 },
   });
   const bridge = {
     taskTerminalList: vi.fn(async (_scope: string, taskId: number) => page(taskId)),
-    taskTerminalCreate: vi.fn(async (_scope: string, input: { taskId: number }) => {
+    taskTerminalCreate: vi.fn(async (_scope: string, input: { taskId: number }): Promise<BackendResult<TaskTerminal>> => {
       const row = terminal(input.taskId);
       rows.set(input.taskId, [row]);
       return { ok: true, value: row };
@@ -37,7 +37,7 @@ function setup(initial: readonly TaskTerminal[] = []) {
     { provide: ELEVENEX_BRIDGE, useValue: bridge },
   ] });
   // Exercise lifecycle ownership without xterm's browser-only layout adapter.
-  TestBed.overrideComponent(TaskTerminalComponent, { set: { template: '', imports: [] } });
+  if (!renderView) TestBed.overrideComponent(TaskTerminalComponent, { set: { template: '', imports: [] } });
   const fixture = TestBed.createComponent(TaskTerminalComponent);
   fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1 });
   const component = fixture.componentInstance;
@@ -50,7 +50,44 @@ describe('Task terminal panel lifecycle', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   });
-  afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+  afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('reveals one delayed, decorative skeleton across listing and creation, then shows a startup error', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { fixture, bridge, page } = setup([], true);
+    const root = fixture.nativeElement as HTMLElement;
+    let list!: (reply: BackendResult<TaskTerminalList>) => void;
+    let create!: (reply: BackendResult<TaskTerminal>) => void;
+    bridge.taskTerminalList.mockImplementationOnce(() => new Promise(resolve => { list = resolve; }));
+    bridge.taskTerminalCreate.mockImplementationOnce(() => new Promise(resolve => { create = resolve; }));
+    fixture.componentRef.setInput('visible', true);
+    await settle(fixture);
+    const status = root.querySelector('.live-content [role="status"]');
+    expect(root.querySelector('.terminal > .content button')).toBeNull();
+    vi.advanceTimersByTime(149);
+    fixture.detectChanges();
+    expect(status?.textContent).toBe('');
+    expect(root.querySelector('.startup-skeleton')).toBeNull();
+
+    vi.advanceTimersByTime(1);
+    fixture.detectChanges();
+    const skeleton = root.querySelector('.startup-skeleton');
+    expect(skeleton?.getAttribute('aria-hidden')).toBe('true');
+    expect(skeleton?.querySelector('button, input, textarea, [tabindex]')).toBeNull();
+    expect(status?.textContent).toBe('Opening terminal…');
+    list(page(1));
+    await settle(fixture);
+    expect(bridge.taskTerminalCreate).toHaveBeenCalledExactlyOnceWith('scope', { taskId: 1 });
+    expect(root.querySelector('.startup-skeleton')).toBe(skeleton);
+    expect(root.querySelector<HTMLButtonElement>('[aria-label="New terminal (⌘T)"]')?.disabled).toBe(true);
+
+    create({ ok: false, error: { code: 'transport', message: 'Shell unavailable' } });
+    await settle(fixture);
+    expect(root.querySelector('.startup-skeleton')).toBeNull();
+    expect(status?.textContent).toBe('');
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('Shell unavailable');
+    expect(root.querySelector<HTMLButtonElement>('[aria-label="New terminal (⌘T)"]')?.disabled).toBe(false);
+  });
 
   it('starts one shell only when opened, reuses it on reopening and refresh, and creates after the last close', async () => {
     const { fixture, component, bridge, lastClosed } = setup();

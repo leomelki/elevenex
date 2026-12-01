@@ -5,6 +5,7 @@ import {
   Component,
   computed,
   DestroyRef,
+  effect,
   ElementRef,
   inject,
   input,
@@ -99,6 +100,8 @@ export class TaskTerminalComponent {
   private tabTask = "";
   private openingTask = "";
   private openingAttempted = false;
+  private readonly opening = signal(false);
+  private readonly startupDelayElapsed = signal(false);
   readonly inputBlocked = signal(false);
   readonly searchResult = signal("");
   readonly searchMatches = signal<number | null>(null);
@@ -107,6 +110,12 @@ export class TaskTerminalComponent {
   private preferencesScope = '';
   private preferencesRead?: Promise<void>;
   readonly current = this.store.current;
+  private readonly startupPending = computed(() =>
+    this.visible() && this.available() && this.store.connected() &&
+    !this.current() && !this.store.error() &&
+    (this.opening() || this.store.loading() || this.store.busy()),
+  );
+  protected readonly showStartup = computed(() => this.startupPending() && this.startupDelayElapsed());
   private readonly protocolVersion = computed(() => this.store.snapshot()?.streamVersion);
   readonly tabs = computed<readonly TerminalTab[]>(() =>
     (this.store.snapshot()?.terminals ?? []).map((row) => {
@@ -148,9 +157,16 @@ export class TaskTerminalComponent {
       !this.available() ||
       !this.store.connected() ||
       this.store.busy() ||
-      this.store.loading(),
+      this.store.loading() ||
+      (this.opening() && !this.current()),
   );
   constructor() {
+    effect(onCleanup => {
+      this.startupDelayElapsed.set(false);
+      if (!this.startupPending()) return;
+      const timer = setTimeout(() => this.startupDelayElapsed.set(true), 150);
+      onCleanup(() => clearTimeout(timer));
+    });
     afterRenderEffect(() => {
       const scope = this.store.selection()?.scopeId ?? '';
       if (scope === this.preferencesScope) return;
@@ -192,8 +208,14 @@ export class TaskTerminalComponent {
       // One attempt per opening/task, never a mutation retry on poll or reconnect.
       this.openingAttempted = true;
       const controller = new AbortController();
-      onCleanup(() => controller.abort());
-      untracked(() => void this.open(controller.signal));
+      this.opening.set(true);
+      onCleanup(() => {
+        controller.abort();
+        this.opening.set(false);
+      });
+      untracked(() => void this.open(controller.signal).finally(() => {
+        if (!controller.signal.aborted) this.opening.set(false);
+      }));
     });
     afterRenderEffect(() => {
       const selection = this.store.selection(),
@@ -565,19 +587,20 @@ export class TaskTerminalComponent {
     if (entry?.terminal.id === Number(id) && this.canType(entry))
       entry.input.push("\x03");
   }
-  async create(scriptId?: string): Promise<void> {
-    this.focusOnAttach = true;
+  async create(scriptId?: string, opening?: AbortSignal): Promise<void> {
     const target = this.store.selection(), host = this.host()?.nativeElement;
     let size;
     if (host && this.store.snapshot()?.streamVersion === 1) {
       await this.preferencesRead;
       const { prepareTerminalFonts, initialTerminalSize } = await import('./terminal-surface');
       await prepareTerminalFonts();
-      if (this.disposed || target?.scopeId !== this.store.selection()?.scopeId || target?.taskId !== this.store.selection()?.taskId) return;
       size = initialTerminalSize(host);
     }
+    if (this.disposed || opening?.aborted || target?.scopeId !== this.store.selection()?.scopeId || target?.taskId !== this.store.selection()?.taskId) return;
+    // Automatic startup may finish after the user has moved on to another control.
+    if (!opening) this.focusOnAttach = true;
     await this.store.create(scriptId, true, size, this.preferences().profile ?? undefined);
-    requestAnimationFrame(() => this.attached?.surface.focus());
+    if (!opening) requestAnimationFrame(() => this.attached?.surface.focus());
   }
   private async open(signal: AbortSignal): Promise<void> {
     const refreshed = await this.store.readForOpening();
@@ -585,7 +608,7 @@ export class TaskTerminalComponent {
       signal.aborted || !refreshed || this.store.busy() || this.store.error() ||
       this.store.snapshot()?.terminals.length !== 0
     ) return;
-    await this.create();
+    await this.create(undefined, signal);
   }
   async close(id: string): Promise<void> {
     if (this.disposed || !this.store.snapshot()?.terminals.some(row => row.id === Number(id))) return;
