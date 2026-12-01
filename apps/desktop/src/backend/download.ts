@@ -131,3 +131,15 @@ export async function downloadBackend(
     void archive.then(response => response.body?.cancel()).catch(() => undefined);
   }
 }
+
+/** Components pin the checksum in the already verified engine archive. */
+export async function downloadPinnedArchive(
+  url: string, destination: string, expected: string, signal: AbortSignal,
+): Promise<void> {
+  const response = await releaseResponse(url, signal);
+  try {
+    await saveArchive(response, expected, destination, signal, () => undefined);
+  } finally {
+    await response.body?.cancel().catch(() => undefined);
+  }
+}

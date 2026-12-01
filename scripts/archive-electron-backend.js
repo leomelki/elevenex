@@ -479,7 +479,7 @@ function validateArchivableTree(rootDir) {
   }
 }
 
-function main() {
+async function main() {
   if (!existsSync(stageBackendRoot)) {
     throw new Error(`Stage backend root is missing: ${stageBackendRoot}`);
   }
@@ -494,6 +494,15 @@ function main() {
   validateNoEmbeddedAgentExecutables();
   validateRuntimeLoad();
   validateArchivableTree(stageBackendRoot);
+  if (process.env.ELEVENEX_RUNTIME_RELEASE_TAG) {
+    if (process.platform === 'linux') {
+      const { verifyLinuxCompatibility } = await import('./desktop-backend-compatibility.mjs');
+      await verifyLinuxCompatibility(stageBackendRoot);
+    }
+    const { stageRuntimeComponents } = require('./desktop-runtime-components.cjs');
+    await stageRuntimeComponents(stageBaseRoot, path.join(repoRoot, 'apps/backend/bundle'),
+      process.env.ELEVENEX_RUNTIME_RELEASE_TAG, { onnx: ONNXRUNTIME_TARGET_SUPPORTED });
+  }
   logStageSizeSummary();
 
   // GNU tar treats a drive-letter prefix in the archive name as a remote host.
@@ -506,12 +515,10 @@ function main() {
 }
 
 if (require.main === module) {
-  try {
-    main();
-  } catch (error) {
+  main().catch(error => {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;
-  }
+  });
 }
 
 module.exports = { pruneStagedNodeModules, validateArchivableTree };

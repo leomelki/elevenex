@@ -34,7 +34,7 @@ async function fixture(t, lineEnding = '\n') {
     'packages/shared/package.json', 'e2e/package.json', 'apps/backend/bundle/main.cjs', 'apps/backend/bundle/browser-setup.cjs', 'apps/backend/drizzle/migration.sql',
     'apps/backend/bin/helper', 'apps/frontend/proxy.conf.json',
     'scripts/desktop-backend-runtime.mjs', 'scripts/desktop-backend-smoke.mjs', 'scripts/desktop-backend-compatibility.mjs', 'scripts/desktop-backend-linux.mjs', 'scripts/stage-electron-backend.js',
-    'scripts/rebuild-electron-backend-natives.js', 'scripts/archive-electron-backend.js',
+    'scripts/rebuild-electron-backend-natives.js', 'scripts/archive-electron-backend.js', 'scripts/desktop-runtime-components.cjs',
     'scripts/runtime-stage-utils.js', 'scripts/desktop-backend-linux.Dockerfile', 'scripts/install-runtime-ffmpeg.cjs', ...patchrightLegalFiles,
     // Neither installed dependencies, unrelated sources nor secrets belong in the context.
     'apps/backend/node_modules/native.node', 'apps/desktop/src/unrelated.ts', '.env',

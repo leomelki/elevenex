@@ -28,6 +28,16 @@ The app uses the backend's `desktop-workspace` routes. A versioned capability
 probe identifies engines that lack workspace support. The backend applies the
 metadata migration automatically.
 
+Published desktop engines keep FFmpeg and the offline dictation runtime in
+separate release assets. The engine starts preparing FFmpeg in the background
+and fetches ONNX Runtime when a local Whisper model first needs to load. Each
+machine keeps verified components in its engine data directory and reuses them
+across upgrades with matching component contents. Existing Whisper model
+weights are stored separately and survive these upgrades.
+
+For SSH hosts, the engine downloads components on the host. For hosts without
+GitHub access, see [offline component setup](REMOTE_DEVELOPMENT.md#offline-component-setup).
+
 ## Antigravity
 
 Install the [official Antigravity CLI](https://antigravity.google/docs/getting-started#download-and-install)

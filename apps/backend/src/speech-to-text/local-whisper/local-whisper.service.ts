@@ -3,6 +3,7 @@ import { createWriteStream } from 'node:fs';
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
+import { createRequire } from 'node:module';
 import { pipeline as streamPipeline } from 'node:stream/promises';
 import { Subject } from 'rxjs';
 import { SettingsService } from '../../settings/settings.service.js';
@@ -25,6 +26,7 @@ import {
 } from './whisper-catalog.js';
 import { describeUnsupportedPlatform } from './whisper-platform.js';
 import { getElevenexDataRoot } from '../../config/app-data-paths.js';
+import { runtimeComponents } from '../../config/runtime-components.js';
 
 /**
  * Weights live under the user's home rather than inside the app bundle so they
@@ -679,9 +681,15 @@ export class LocalWhisperService implements OnModuleDestroy {
     }
 
     this.transformersPromise = (async () => {
+      const component = await runtimeComponents.ensure('onnx').catch((error: unknown) => {
+        this.transformersPromise = null;
+        // A temporary release download failure must leave local model setup retryable.
+        throw new SpeechToTextProviderError(describeError(error));
+      });
       try {
-        const transformers =
-          (await import('@huggingface/transformers')) as unknown as TransformersModule;
+        const transformers = (component
+          ? createRequire(__filename)(join(component, 'whisper.cjs'))
+          : await import('@huggingface/transformers')) as TransformersModule;
 
         transformers.env.cacheDir = this.cacheDir;
         // Resolve strictly through our cache directory. Transformers.js

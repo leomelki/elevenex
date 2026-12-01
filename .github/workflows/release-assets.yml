@@ -78,6 +78,7 @@ jobs:
     uses: ./.github/workflows/reusable-build-runtime.yml
     with:
       source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
+      release-tag: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
       release-signing: true
     secrets:
       APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}

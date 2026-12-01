@@ -30,12 +30,12 @@ const backend = [
 ];
 const assets = [...targets, ...desktop, ...backend];
 
-function fixture(context) {
+function fixture(context, extra = []) {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'elevenex-manifest-'));
   context.after(() => rmSync(directory, { recursive: true, force: true }));
   const source = path.join(directory, 'source');
   mkdirSync(source);
-  const files = assets.map(asset => {
+  const files = [...assets, ...extra].map(asset => {
     const file = path.join(source, asset);
     writeFileSync(file, asset);
     return file;
@@ -45,6 +45,17 @@ function fixture(context) {
   assert.equal(result.status, 0, result.stderr);
   return staged;
 }
+
+test('split releases require both verified components for all desktop targets', (context) => {
+  const components = backend.flatMap(archive => ['ffmpeg', 'onnx'].map(name => archive.replace('-backend-', `-${name}-`)));
+  const directory = fixture(context, components);
+  const result = publish(directory);
+  assert.equal(result.status, 0, result.stderr);
+  const manifest = JSON.parse(readFileSync(path.join(directory, 'manifest-new-desktop.json'), 'utf8'));
+  assert.deepEqual(manifest.components.map(asset => asset.archive), components);
+  rmSync(path.join(directory, components[1]));
+  assert.notEqual(publish(directory).status, 0);
+});
 
 function publish(directory, env = {}) {
   return spawnSync(process.execPath, [path.join(__dirname, 'write-release-manifest.cjs'), directory], {

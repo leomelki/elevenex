@@ -158,6 +158,24 @@ async function main() {
     logLevel: 'info',
   });
 
+  // The split release loads Whisper in the component directory so normal Node
+  // resolution finds its matching native libraries beside the standalone bundle.
+  await esbuild.build({
+    stdin: { contents: "import * as transformers from '@huggingface/transformers'; module.exports = transformers;", resolveDir: backendRoot },
+    outfile: path.join(backendBundleRoot, 'whisper.cjs'),
+    bundle: true, platform: 'node', format: 'cjs', target: 'node22',
+    banner: { js: "const __elevenexImportMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
+    define: { 'import.meta.url': '__elevenexImportMetaUrl' },
+    external: ['onnxruntime-node'],
+    plugins: [createSharpStubPlugin()],
+    legalComments: 'none',
+  });
+  await esbuild.build({
+    entryPoints: [path.join(repoRoot, 'apps/desktop/src/backend/component-installer.ts')],
+    outfile: path.join(backendBundleRoot, 'runtime-component-installer.cjs'),
+    bundle: true, platform: 'node', format: 'cjs', target: 'node22',
+  });
+
   // Standalone administrative entry: loading it must not start the backend or
   // import native agent/database/PTY dependencies.
   await esbuild.build({

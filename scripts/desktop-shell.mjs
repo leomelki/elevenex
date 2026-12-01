@@ -236,7 +236,7 @@ try {
       await run(null, ['--test', 'scripts/desktop-backend-linux.test.mjs', 'scripts/install-runtime-ffmpeg.test.cjs']);
       await run(null, ['--test', 'scripts/desktop-backend-smoke.test.mjs']);
       await run(null, ['--test', 'scripts/desktop-backend-compatibility.test.mjs']);
-      await run(null, ['--test', 'test/backend-archive.test.cjs'], desktop);
+      await run(null, ['--test', 'test/backend-archive.test.cjs', 'test/runtime-component.test.cjs'], desktop);
       // ng test transpiles TypeScript; tsc also checks the negative IPC type cases.
       await run(tsc, ['-p', join(renderer, 'tsconfig.spec.json'), '--noEmit']);
       await run(ng, ['test', '--watch=false'], renderer);

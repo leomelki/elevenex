@@ -38,6 +38,7 @@ import { ElevenexMcpModule } from './mcp/elevenex-mcp.module.js';
 import { ElevenexAgentModule } from './elevenex-agent/elevenex-agent.module.js';
 import { AgentFocusModule } from './agent-focus/agent-focus.module.js';
 import { ShellEnvService } from './config/shell-env.service.js';
+import { RuntimeComponents, runtimeComponents } from './config/runtime-components.js';
 import { TasksModule } from './tasks/tasks.module.js';
 
 @Module({
@@ -81,7 +82,7 @@ import { TasksModule } from './tasks/tasks.module.js';
     AgentFocusModule,
   ],
   controllers: [AppController],
-  providers: [AppService, ShellEnvService],
+  providers: [AppService, ShellEnvService, { provide: RuntimeComponents, useValue: runtimeComponents }],
   exports: [ShellEnvService],
 })
 export class AppModule {}

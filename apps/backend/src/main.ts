@@ -50,6 +50,7 @@ import {
   getBackendRuntimeRoot,
 } from './config/runtime-paths.js';
 import { ShellEnvService } from './config/shell-env.service.js';
+import { runtimeComponents } from './config/runtime-components.js';
 import {
   buildMcpAuthProxyUnavailableHtml,
   parseMcpAuthProxyRequestUrl,
@@ -292,6 +293,8 @@ async function bootstrap() {
   await app.get(McpAgentEndpointService).prepare();
   // Capture against the fully configured environment while Nest initializes.
   shellEnvService.startWarmup();
+  // Video tools can join the same transfer. Application readiness stays independent.
+  void runtimeComponents.ensure('ffmpeg').catch(() => undefined);
   await app.init();
 
   const edgeProxyServer = createEdgeProxyServer({

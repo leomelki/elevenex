@@ -29,7 +29,8 @@ COPY runtime/ ./
 # The Windows build context cannot carry the Unix executable bit.
 COPY --chmod=755 runtime/apps/backend/bin/plannotator-wrapper.sh ./apps/backend/bin/plannotator-wrapper.sh
 ARG DEVELOPMENT_VERSION
-RUN ELEVENEX_LINUX_RUNTIME_BUILDER=1 ELEVENEX_BACKEND_STAGE_VERSION=${DEVELOPMENT_VERSION} node scripts/desktop-backend-runtime.mjs
+ARG RUNTIME_RELEASE_TAG
+RUN ELEVENEX_LINUX_RUNTIME_BUILDER=1 ELEVENEX_BACKEND_STAGE_VERSION=${DEVELOPMENT_VERSION} ELEVENEX_RUNTIME_RELEASE_TAG=${RUNTIME_RELEASE_TAG} node scripts/desktop-backend-runtime.mjs
 
 FROM scratch
 COPY --from=build /workspace/dist-runtime/ /

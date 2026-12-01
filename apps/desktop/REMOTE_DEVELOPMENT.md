@@ -264,6 +264,26 @@ only releases its own lease; preparation aborts after its last owner leaves.
 The remote independently verifies transferred bytes, tests bundled Node, and
 atomically publishes the immutable installation. A healthy remote cache skips
 both paths. No previous version or user data is removed during an update.
+
+### Offline component setup
+
+The desktop engine archive in a published release carries a
+`backend/runtime-components.json` manifest with the target, release tag and
+SHA-256 of each separate component. The engine host normally downloads these
+assets directly from the release. FFmpeg starts downloading in the background
+during engine startup. ONNX Runtime downloads on first use of offline dictation.
+Engine readiness is independent of both transfers.
+
+On a host without GitHub access, download the matching
+`elevenex-ffmpeg-<target>.tar.gz` and, if using offline dictation,
+`elevenex-onnx-<target>.tar.gz` from that release on a connected machine.
+Place each archive under `data/runtime-component-archives/` in the remote
+engine root as `<sha256>.tar.gz`, using the corresponding checksum from the
+manifest. For an ordinary SSH installation, the engine root is
+`~/.elevenex/desktop-remote`. Keep the archive intact. The engine verifies it
+before extraction, installs it under `data/runtime-components/`, and reuses the
+installed component across updates. Development and older combined runtimes
+use their bundled dependencies.
 Interrupted downloads/uploads clean their own staging files;
 SIGKILL/power loss can leave harmless `.install-*` directories for later manual
 cleanup. Damaged published caches require moving that version aside, rather

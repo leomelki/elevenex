@@ -31,9 +31,15 @@ async function main() {
     { key: 'linux-arm64', archive: 'elevenex-backend-linux-arm64.tar.gz' },
     { key: 'windows-x64', archive: 'elevenex-backend-windows-x64.tar.gz' },
   ];
-  const assets = [...targets, ...desktop, ...backend];
+  const files = await readdir(artifactsDir);
+  const components = files.some(name => /^elevenex-(?:ffmpeg|onnx)-/.test(name))
+    ? backend.flatMap(({ key }) => ['ffmpeg', 'onnx'].map(component => ({
+      key, component, archive: `elevenex-${component}-${key}.tar.gz`,
+    })))
+    : [];
+  const assets = [...targets, ...desktop, ...backend, ...components];
   const expectedFiles = new Set(assets.flatMap(({ archive }) => [archive, `${archive}.sha256`]));
-  for (const file of await readdir(artifactsDir)) {
+  for (const file of files) {
     if (!expectedFiles.has(file)) throw new Error(`Unexpected release asset: ${file}`);
   }
   for (const asset of assets) {
@@ -46,7 +52,8 @@ async function main() {
   }
   const ref = pullRequest ? `refs/pull/${pullRequest}/head` : process.env.GITHUB_REF;
   // Keep the manifest shape and filename published by the desktop previews.
-  const manifest = { version, ref, releaseTag, pullRequest, targets, desktopRuntime: [], desktop, backend, sourceMaps: null };
+  const manifest = { version, ref, releaseTag, pullRequest, targets, desktopRuntime: [], desktop, backend,
+    ...(components.length ? { components } : {}), sourceMaps: null };
   await writeFile(join(artifactsDir, 'manifest-new-desktop.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 

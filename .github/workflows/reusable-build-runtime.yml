@@ -11,6 +11,10 @@ on:
         description: Require Developer ID signing and notarization for the Mac agent
         type: boolean
         default: false
+      release-tag:
+        description: Runtime asset tag for the release or PR preview
+        type: string
+        required: true
     secrets:
       APPLE_CERT_BASE64:
         required: false
@@ -168,6 +172,7 @@ jobs:
       - name: Build backend and portable Node archive
         env:
           ELEVENEX_LINUX_BUILDX_CACHE: ${{ runner.temp }}/elevenex-buildx
+          ELEVENEX_RUNTIME_RELEASE_TAG: ${{ inputs.release-tag }}
         run: pnpm desktop:backend
 
       - name: Verify public Mac agent after archive extraction
@@ -210,6 +215,8 @@ jobs:
           name: elevenex-runtimes-${{ matrix.target }}
           path: |
             dist-runtime/elevenex-backend-${{ matrix.desktop-target }}.tar.gz*
+            dist-runtime/elevenex-ffmpeg-${{ matrix.desktop-target }}.tar.gz*
+            dist-runtime/elevenex-onnx-${{ matrix.desktop-target }}.tar.gz*
             dist-runtime/elevenex-remote-runtime-${{ matrix.target }}.${{ matrix.extension }}*
           if-no-files-found: error
           compression-level: 0

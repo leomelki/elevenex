@@ -9,7 +9,6 @@ import {
   type VideoEncoderTarget,
 } from '../desktop-browser/runtime-video-profiles.js';
 import { CaptureRate } from './capture-rate.js';
-import { managedVideoExecutable } from '../desktop-browser/runtime-video-catalog.js';
 import type { AppDisplaySize } from './app-display-size.js';
 
 const FRAME_LIMIT = 3_000_000;
@@ -110,10 +109,7 @@ export class DisplayCapture {
   private readonly excluded = new Set<string>();
   private watchLifetime?: AbortController;
   private unregister?: () => void;
-  private readonly software: VideoEncoderTarget = {
-    kind: 'software',
-    executable: managedVideoExecutable(),
-  };
+  private software?: VideoEncoderTarget;
 
   constructor(
     private readonly source: {
@@ -169,30 +165,9 @@ export class DisplayCapture {
         this.watchLifetime = lifetime;
         this.excluded.clear();
         this.rate = new CaptureRate();
-        this.start(this.software);
-        const initial = this.child;
-        // Hardware probes coalesce with Browser. Do not hold up the first
-        // software frame on a cold host or switch a single-use Windows pipe.
-        if (
-          this.source.restartable &&
-          this.host.settings.encoder !== 'software'
-        ) {
-          void this.host
-            .select(lifetime.signal, this.excluded)
-            .then((target) => {
-              if (
-                lifetime.signal.aborted ||
-                this.child !== initial ||
-                target.kind === 'software'
-              )
-                return;
-              this.replaceEncoder(target);
-            })
-            .catch(() => {
-              if (!this.child && !lifetime.signal.aborted)
-                this.close('App encoder unavailable');
-            });
-        }
+        void this.prepareEncoder(lifetime.signal).catch((error: unknown) => {
+          if (!lifetime.signal.aborted) this.close(error instanceof Error ? error.message : 'App encoder unavailable');
+        });
       } else if (this.scaled && !listener.scaledVideo && this.target) {
         // Legacy viewers use decoded pixels for input. Restore the original
         // geometry for everyone before the legacy viewer receives a keyframe.
@@ -207,6 +182,25 @@ export class DisplayCapture {
       if (!this.listeners.delete(listener)) return;
       if (!this.listeners.size) this.close('View closed');
     };
+  }
+
+  private async prepareEncoder(signal: AbortSignal): Promise<void> {
+    const executable = await this.host.catalog.softwareExecutable();
+    signal.throwIfAborted();
+    this.software = { kind: 'software', executable };
+    this.start(this.software);
+    const initial = this.child;
+    // Do not hold up the first software frame for hardware probes or
+    // switch a single-use Windows pipe.
+    if (this.source.restartable && this.host.settings.encoder !== 'software') {
+      try {
+        const target = await this.host.select(signal, this.excluded);
+        if (!signal.aborted && this.child === initial && target.kind !== 'software')
+          this.replaceEncoder(target);
+      } catch {
+        if (!signal.aborted && !this.child) this.close('App encoder unavailable');
+      }
+    }
   }
 
   private resolutionScale(): number {
@@ -309,7 +303,7 @@ export class DisplayCapture {
       this.excluded.add(videoTargetId(target));
       child.kill('SIGKILL');
       this.child = undefined;
-      if (!this.excluded.has(videoTargetId(this.software))) {
+      if (this.software && !this.excluded.has(videoTargetId(this.software))) {
         try {
           this.replaceEncoder(this.software);
         } catch {

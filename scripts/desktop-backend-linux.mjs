@@ -70,7 +70,7 @@ export async function buildLinuxDevelopmentRuntime(root, version, architecture, 
       'scripts/stage-electron-backend.js', 'scripts/rebuild-electron-backend-natives.js',
       // Runtime assembly uses this utility for both core and browser backends.
       // Playwright does not imply that legacy VS Code assets exist in the checkout.
-      'scripts/archive-electron-backend.js', 'scripts/runtime-stage-utils.js',
+      'scripts/archive-electron-backend.js', 'scripts/runtime-stage-utils.js', 'scripts/desktop-runtime-components.cjs',
       ...(browserRuntime ? ['scripts/third-party/patchright/LICENSE', 'scripts/third-party/patchright/NOTICE'] : []),
       'apps/backend/node_modules/@openai/codex-sdk/package.json', 'apps/backend/node_modules/@openai/codex-sdk/dist',
       'apps/backend/node_modules/@openai/codex-sdk/LICENSE', 'apps/backend/node_modules/@anthropic-ai/claude-agent-sdk/package.json',
@@ -104,6 +104,7 @@ export async function buildLinuxDevelopmentRuntime(root, version, architecture, 
         '--build-arg', `NODE_ARCHIVE_SHA256=${nodeArchiveHashes[architecture]}`,
         '--build-arg', `LINUX_BUILD_IMAGE=quay.io/pypa/manylinux_2_28_${architecture === 'x64' ? 'x86_64' : 'aarch64'}`,
         '--build-arg', `PNPM_VERSION=${packageManager.slice(5)}`,
+        ...(process.env.ELEVENEX_RUNTIME_RELEASE_TAG ? ['--build-arg', `RUNTIME_RELEASE_TAG=${process.env.ELEVENEX_RUNTIME_RELEASE_TAG}`] : []),
         '--build-arg', `DEVELOPMENT_VERSION=${version}`, '--output', 'type=local,dest=output', '.'], context);
     } catch (error) {
       throw new Error(`Linux runtime build failed. Ensure Docker with Buildx (Docker Desktop or OrbStack on macOS) is running with Linux ${architecture} support; see Docker output above.`, { cause: error });
@@ -111,7 +112,10 @@ export async function buildLinuxDevelopmentRuntime(root, version, architecture, 
     const archiveName = `elevenex-backend-linux-${architecture}.tar.gz`;
     const output = join(root, 'dist-runtime');
     await mkdir(output, { recursive: true });
-    for (const file of [archiveName, `${archiveName}.sha256`]) await rename(join(context, 'output', file), join(output, file));
+    const archives = [archiveName, ...(process.env.ELEVENEX_RUNTIME_RELEASE_TAG
+      ? ['ffmpeg', 'onnx'].map(name => `elevenex-${name}-linux-${architecture}.tar.gz`) : [])];
+    for (const file of archives.flatMap(name => [name, `${name}.sha256`]))
+      await rename(join(context, 'output', file), join(output, file));
     return join(output, archiveName);
   } finally {
     await rm(context, { recursive: true, force: true, maxRetries: 3 });

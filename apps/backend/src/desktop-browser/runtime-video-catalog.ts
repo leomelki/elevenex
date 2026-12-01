@@ -15,6 +15,7 @@ import {
   type VideoEncoderTarget,
 } from './runtime-video-profiles.js';
 import type { VideoSettings } from './runtime-video-resources.js';
+import { runtimeComponents } from '../config/runtime-components.js';
 
 export function managedVideoExecutable(): string {
   return join(
@@ -22,6 +23,7 @@ export function managedVideoExecutable(): string {
     process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
   );
 }
+const executableName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
 export function videoCandidates(
   executable: string,
   compiled: ReadonlySet<string>,
@@ -92,25 +94,38 @@ export class RuntimeVideoCatalog {
     private readonly environment: NodeJS.ProcessEnv = process.env,
   ) {}
   targets(): Promise<readonly VideoEncoderTarget[]> {
-    this.discovery ??= this.discover();
+    this.discovery ??= this.discover().then(targets => {
+      if (!targets.length) this.discovery = undefined;
+      return targets;
+    }, (error: unknown) => {
+      this.discovery = undefined;
+      throw error;
+    });
     return this.discovery;
   }
-  private async discover(): Promise<readonly VideoEncoderTarget[]> {
-    const binaries: string[] = [];
-    const candidatePaths = [
-      this.settings.executable,
-      managedVideoExecutable(),
-      ...(this.environment['PATH'] ?? '')
+  private systemExecutables(): string[] {
+    return (this.environment['PATH'] ?? '')
         .split(delimiter)
         .filter((directory) => isAbsolute(directory))
         .slice(0, 32)
-        .map((directory) =>
-          join(
-            directory,
-            process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
-          ),
-        ),
-    ];
+        .map(directory => join(directory, executableName));
+  }
+  private async managedExecutable(): Promise<string> {
+    const component = await runtimeComponents.ensure('ffmpeg');
+    return component ? join(component, executableName) : managedVideoExecutable();
+  }
+  async softwareExecutable(): Promise<string> {
+    try { return await this.managedExecutable(); }
+    catch (error) {
+      for (const executable of [this.settings.executable, ...this.systemExecutables()]) {
+        if (executable && await access(executable, constants.X_OK).then(() => true, () => false)) return executable;
+      }
+      throw error;
+    }
+  }
+  private async discover(): Promise<readonly VideoEncoderTarget[]> {
+    const binaries: string[] = [];
+    const candidatePaths = [this.settings.executable, await this.managedExecutable().catch(() => undefined), ...this.systemExecutables()];
     for (const file of candidatePaths) {
       if (!file || binaries.length >= 3) continue;
       try {

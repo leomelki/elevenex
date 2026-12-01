@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { verifyRemoteBackend } from './desktop-backend-smoke.mjs';
 import { verifyLinuxCompatibility } from './desktop-backend-compatibility.mjs';
 import { buildLinuxDevelopmentRuntime } from './desktop-backend-linux.mjs';
@@ -68,7 +68,9 @@ try {
     await run('stage-electron-backend.js');
     await run('rebuild-electron-backend-natives.js');
     await run('archive-electron-backend.js');
-    if (process.platform === 'linux') await verifyLinuxCompatibility(join(stage, 'backend'), lifetime.signal);
+    if (process.platform === 'linux' && !process.env.ELEVENEX_RUNTIME_RELEASE_TAG) {
+      await verifyLinuxCompatibility(join(stage, 'backend'), lifetime.signal);
+    }
     if (process.platform !== 'win32') {
       // Native require checks alone miss bundled JS, migration and startup bugs.
       // Validate the final pruned runtime before publishing a transferable archive.
@@ -83,6 +85,12 @@ try {
     const hash = createHash('sha256');
     for await (const bytes of createReadStream(destination)) hash.update(bytes);
     await writeFile(`${destination}.sha256`, `${hash.digest('hex')}  ${archiveName}\n`);
+    if (process.env.ELEVENEX_RUNTIME_RELEASE_TAG) {
+      for (const component of await readdir(stage)) {
+        if (/^elevenex-(?:ffmpeg|onnx)-[a-z0-9-]+\.tar\.gz(?:\.sha256)?$/.test(component))
+          await copyFile(join(stage, component), join(output, component));
+      }
+    }
     console.log(`Backend runtime and checksum written to ${destination}`);
   }
 } finally {
