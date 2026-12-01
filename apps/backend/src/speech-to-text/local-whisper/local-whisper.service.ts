@@ -27,6 +27,7 @@ import {
 import { describeUnsupportedPlatform } from './whisper-platform.js';
 import { getElevenexDataRoot } from '../../config/app-data-paths.js';
 import { runtimeComponents } from '../../config/runtime-components.js';
+import { getBackendRuntimeRoot } from '../../config/runtime-paths.js';
 
 /**
  * Weights live under the user's home rather than inside the app bundle so they
@@ -687,9 +688,12 @@ export class LocalWhisperService implements OnModuleDestroy {
         throw new SpeechToTextProviderError(describeError(error));
       });
       try {
-        const transformers = (component
-          ? createRequire(__filename)(join(component, 'whisper.cjs'))
-          : await import('@huggingface/transformers')) as TransformersModule;
+        const require = createRequire(__filename);
+        const transformers = component
+          ? (require(join(getBackendRuntimeRoot(), 'whisper.cjs')) as (onnx: unknown) => TransformersModule)(
+              require(join(component, 'node_modules', 'onnxruntime-node')),
+            )
+          : (await import('@huggingface/transformers')) as unknown as TransformersModule;
 
         transformers.env.cacheDir = this.cacheDir;
         // Resolve strictly through our cache directory. Transformers.js

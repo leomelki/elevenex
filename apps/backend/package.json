@@ -49,7 +49,7 @@
     "hash-wasm": "^4.12.0",
     "jsonc-parser": "3.3.1",
     "node-pty": "^1.1.0",
-    "onnxruntime-node": "^1.29.0",
+    "onnxruntime-node": "1.29.0",
     "parse5": "^8.0.0",
     "patchright-core": "1.64.3",
     "reflect-metadata": "^0.2.2",

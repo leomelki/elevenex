@@ -158,16 +158,22 @@ async function main() {
     logLevel: 'info',
   });
 
-  // The split release loads Whisper in the component directory so normal Node
-  // resolution finds its matching native libraries beside the standalone bundle.
+  // Keep the Whisper adapter with the engine. Inject the verified ONNX module
+  // when loading it so rebuilding the adapter cannot invalidate native assets.
   await esbuild.build({
     stdin: { contents: "import * as transformers from '@huggingface/transformers'; module.exports = transformers;", resolveDir: backendRoot },
     outfile: path.join(backendBundleRoot, 'whisper.cjs'),
     bundle: true, platform: 'node', format: 'cjs', target: 'node22',
-    banner: { js: "const __elevenexImportMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
+    banner: { js: "module.exports = function loadWhisper(__elevenexOnnx) { const module = { exports: {} }; const __elevenexImportMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
+    footer: { js: 'return module.exports; };' },
     define: { 'import.meta.url': '__elevenexImportMetaUrl' },
-    external: ['onnxruntime-node'],
-    plugins: [createSharpStubPlugin()],
+    plugins: [createSharpStubPlugin(), {
+      name: 'runtime-component-onnx',
+      setup(build) {
+        build.onResolve({ filter: /^onnxruntime-node$/ }, () => ({ path: 'onnxruntime-node', namespace: 'runtime-component' }));
+        build.onLoad({ filter: /.*/, namespace: 'runtime-component' }, () => ({ contents: 'module.exports = __elevenexOnnx;' }));
+      },
+    }],
     legalComments: 'none',
   });
   await esbuild.build({

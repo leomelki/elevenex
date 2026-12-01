@@ -32,8 +32,16 @@ Published desktop engines keep FFmpeg and the offline dictation runtime in
 separate release assets. The engine starts preparing FFmpeg in the background
 and fetches ONNX Runtime when a local Whisper model first needs to load. Each
 machine keeps verified components in its engine data directory and reuses them
-across upgrades with matching component contents. Existing Whisper model
+across upgrades with matching executable files and runtime packages. Archive
+metadata, documentation, and engine-side Whisper adapter changes do not
+trigger a component reinstall. Existing Whisper model
 weights are stored separately and survive these upgrades.
+
+FFmpeg and ONNX Runtime use exact dependency pins. Change a pin for an
+applicable security fix, a supported-platform requirement, or a demonstrated
+improvement to video or offline dictation. Test the affected feature on the
+release targets before changing the pin. The installer can adopt matching
+binaries from a previous combined engine on the same machine.
 
 For SSH hosts, the engine downloads components on the host. For hosts without
 GitHub access, see [offline component setup](REMOTE_DEVELOPMENT.md#offline-component-setup).

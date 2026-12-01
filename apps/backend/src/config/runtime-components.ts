@@ -1,13 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { getElevenexDataRoot } from './app-data-paths.js';
 import { getBackendRuntimeRoot } from './runtime-paths.js';
 
 type Component = 'ffmpeg' | 'onnx';
 interface ComponentIdentity { readonly key: string; readonly sha256: string }
 type Installer = (
-  cache: string, offlineArchives: string, url: string, key: string, digest: string, entries: readonly string[], signal: AbortSignal,
+  cache: string, offlineArchives: string, url: string, key: string, digest: string, entries: readonly string[], signal: AbortSignal, kind: Component,
+  bundledRuntimes?: string,
 ) => Promise<string>;
 
 const targets: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macos', win32: 'windows', linux: 'linux' };
@@ -63,14 +64,16 @@ export class RuntimeComponents {
       installRuntimeComponent: Installer;
     };
     const entries = component === 'onnx'
-      ? ['whisper.cjs', join('node_modules', 'onnxruntime-node', 'bin', 'napi-v6', process.platform, process.arch, 'onnxruntime_binding.node')]
+      ? [join('node_modules', 'onnxruntime-node', 'bin', 'napi-v6', process.platform, process.arch, 'onnxruntime_binding.node')]
       : [process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'];
     const data = getElevenexDataRoot();
     const cache = join(data, 'runtime-components', component);
+    const runtimes = dirname(dirname(root));
     const url = `https://github.com/leomelki/elevenex/releases/download/${manifest.tag}/elevenex-${component}-${target}.tar.gz`;
     try {
       return await installRuntimeComponent(cache, join(data, 'runtime-component-archives'), url, value.key, value.sha256, entries,
-        AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(180_000)]));
+        AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(180_000)]), component,
+        basename(runtimes) === 'runtimes' ? runtimes : undefined);
     } catch (error) {
       this.lifetime.signal.throwIfAborted();
       throw new Error(`Could not install ${component === 'onnx' ? 'the offline dictation runtime' : 'FFmpeg'}. Check that this machine can reach the Elevenex release on GitHub, then retry.`, { cause: error });
