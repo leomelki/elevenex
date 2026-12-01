@@ -108,7 +108,7 @@ describe('TaskGitService checkout inspection with real Git', () => {
     jest.restoreAllMocks();
     if (optionalLocks === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
     else process.env.GIT_OPTIONAL_LOCKS = optionalLocks;
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it('uses one canonical repository key for root, nested, linked and symlinked checkouts', async () => {
@@ -181,6 +181,7 @@ describe('TaskGitService checkout inspection with real Git', () => {
     expect(raw.mock.calls[0][0]).toContain('--no-renames');
   });
 
+  // This scenario runs many Git subprocesses, whose startup time varies on Windows runners.
   it('handles detached HEAD, renames with header-like paths, untracked files and conflicts', async () => {
     const git = worktreeSimpleGit(root);
     const unusualPath =
@@ -236,7 +237,7 @@ describe('TaskGitService checkout inspection with real Git', () => {
       dirty: true,
       conflicts: true,
     });
-  });
+  }, process.platform === 'win32' ? 20_000 : 5_000);
 
   it('selects configured remote defaults in two processes, including symbolic custom defaults', async () => {
     const git = worktreeSimpleGit(root);
