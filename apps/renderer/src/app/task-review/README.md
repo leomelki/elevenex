@@ -29,6 +29,10 @@ The trailing fold control hides them again. A
 file window holds up to 120 expanded lines. Recorded turns provide the context
 saved with their patch and **Show more diff lines** when another page is available.
 
+Changes highlights JavaScript, TypeScript, HTML, XML, SVG, CSS, SCSS and Less.
+Highlighting works on individual diff lines. Other formats and very long lines
+use plain text, and each file window has a fixed token budget.
+
 Diff lint flags conflict markers and whitespace issues in displayed added lines,
 inline and as a per-file count. Run project scripts from the task's Terminal.
 Repository comparisons require an engine that advertises the task review capability.

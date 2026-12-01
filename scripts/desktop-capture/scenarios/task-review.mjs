@@ -15,10 +15,41 @@ export default async function* (capture) {
     assert.equal(await capture.evaluate(() => document.querySelector('aside').checkVisibility()), true);
     yield { name: theme + '-branch-review', inspect: [panel + ' .bar', 'ex-diff-review aside', '.lint-note'] };
   }
+  await capture.fill(filter, 'retry-button');
+  await capture.waitFor(() => {
+    const tokens = [...document.querySelectorAll('ex-diff-file code [data-token]')];
+    return document.querySelectorAll('ex-diff-file').length === 2
+      && tokens.some(token => token.textContent === '[disabled]')
+      && tokens.some(token => token.textContent === '16px');
+  });
+  for (const theme of ['dark', 'light']) {
+    await capture.theme(theme);
+    await capture.settle();
+    assert.deepEqual(await capture.evaluate(() => {
+      const tokens = [...document.querySelectorAll('ex-diff-file code [data-token]')];
+      return ['<button', '[disabled]', '"pending"', 'padding', '16px'].map(text => {
+        const token = tokens.find(node => node.textContent === text);
+        return token && getComputedStyle(token).color !== getComputedStyle(token.closest('code')).color;
+      });
+    }), [true, true, true, true, true]);
+    assert.equal(await capture.evaluate(() => document.querySelector('ex-diff-file code button')), null);
+    yield { name: theme + '-html-and-css', inspect: ['ex-diff-file code [data-token]'] };
+  }
+  await capture.fill(filter, '');
+  await capture.waitFor(() => document.querySelector('.lint-note'));
   await capture.click('[role="radiogroup"][aria-label="Diff layout"] [role="radio"]:last-of-type');
   await capture.waitFor(() => document.querySelector('ex-split-diff .lint-note'));
   assert.ok(await capture.evaluate(() => [...document.querySelectorAll('ex-split-diff .cell[data-kind="del"] code')].some(line => line.textContent.includes('gateway.charge'))));
   yield { name: 'side-by-side', inspect: ['ex-split-diff', '.lint-note'] };
+  await capture.fill(filter, 'retry-button');
+  await capture.waitFor(() => {
+    const tokens = [...document.querySelectorAll('ex-split-diff .cell[data-kind="add"] code [data-token]')];
+    return document.querySelectorAll('ex-diff-file').length === 2
+      && tokens.some(token => token.textContent === '[disabled]')
+      && tokens.some(token => token.textContent === '16px');
+  });
+  await capture.settle();
+  yield { name: 'side-by-side-html-and-css', inspect: ['ex-split-diff code [data-token]'] };
   await capture.fill(filter, 'receipts');
   await capture.waitFor(() => document.querySelectorAll('ex-diff-file').length === 1 && document.querySelector('.fold')?.title === 'src/payments/receipts.ts');
   await capture.fill(filter, 'no-such-file');
@@ -26,7 +57,7 @@ export default async function* (capture) {
   // The sidebar field keeps focus and clears itself; no separate Clear button is shown beside it.
   assert.equal(await capture.evaluate(() => document.querySelector('ex-diff-review .empty button')), null);
   await capture.fill(filter, '');
-  await capture.waitFor(() => document.querySelectorAll('ex-diff-file').length === 4);
+  await capture.waitFor(() => document.querySelectorAll('ex-diff-file').length === 6);
   assert.equal(await capture.evaluate(() => document.activeElement?.type), 'search');
   await capture.click(source);
   await capture.waitFor(() => document.querySelector('[role="menuitemradio"]'));
@@ -55,8 +86,10 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('.fold')?.title === 'docs/payments.md');
   await capture.reducedMotion(true);
   await capture.viewport(420, 680);
-  await capture.settle();
-  assert.equal(await capture.evaluate(() => document.querySelector('aside').checkVisibility()), false);
+  await capture.waitFor(() => {
+    const navigator = document.querySelector('ex-diff-review aside');
+    return navigator.inert && navigator.getBoundingClientRect().width === 0;
+  });
   assert.equal(await capture.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   yield { name: 'compact-last-commit', inspect: ['.bar', 'ex-diff-review .toolbar', '.line'] };
 }

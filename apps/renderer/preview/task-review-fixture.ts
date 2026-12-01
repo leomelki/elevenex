@@ -37,8 +37,21 @@ const test: Example = {
   ],
 };
 const docs: Example = { path: 'docs/payments.md', before: 'docs/charges.md', status: 'R', start: 1, heading: '@@ -1 +1 @@', patch: ['-# Charges', '+# Payments'] };
+const retryTemplate: Example = {
+  path: 'src/payments/retry-button.html', status: 'M', heading: '@@ -1,3 +1,3 @@', start: 1, patch: [
+    ' <div class="payment-actions">',
+    '-  <button class="retry">Retry</button>',
+    '+  <button class="retry" [disabled]="pending">Retry payment</button>',
+    ' </div>',
+  ],
+};
+const retryStyles: Example = {
+  path: 'src/payments/retry-button.css', status: 'M', heading: '@@ -1,3 +1,4 @@', start: 1, patch: [
+    ' .retry {', '-  padding: 8px;', '+  padding: 8px 16px;', '+  color: var(--accent);', ' }',
+  ],
+};
 const comparisons: Record<TaskReviewComparison, readonly Example[]> = {
-  uncommitted: [retry, receipt, test], 'last-commit': [docs], branch: [retry, receipt, test, docs],
+  uncommitted: [retry, receipt, test], 'last-commit': [docs], branch: [retry, receipt, test, docs, retryTemplate, retryStyles],
 };
 
 function metadata(example: Example): TaskReviewFile {

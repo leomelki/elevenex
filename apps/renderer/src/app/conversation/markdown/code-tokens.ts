@@ -8,11 +8,57 @@ export interface CodeToken {
     | "comment";
   readonly text: string;
 }
+
+const syntaxKinds = ["keyword", "string", "number", "function", "comment"] as const;
+
+// Named captures mark only the colored range, leaving separators such as "=" in plain text.
+function capturedTokens(source: string, pattern: RegExp): CodeToken[] {
+  const tokens: CodeToken[] = [];
+  let offset = 0;
+  for (const match of source.matchAll(pattern)) {
+    const ranges = match.indices?.groups;
+    const kind = syntaxKinds.find(kind => ranges?.[kind]);
+    if (!kind || !ranges) continue;
+    const [start, end] = ranges[kind]!;
+    if (start > offset) tokens.push({ kind: "plain", text: source.slice(offset, start) });
+    tokens.push({ kind, text: source.slice(start, end) });
+    offset = end;
+  }
+  if (offset < source.length) tokens.push({ kind: "plain", text: source.slice(offset) });
+  return tokens;
+}
+
+const stylesheetPattern =
+  /(?<comment>\/\*[\s\S]*?(?:\*\/|$))|(?<string>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?<number>#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{3,4})(?![\w-])|(?<![\w-])[+-]?(?:\d*\.\d+|\d+)(?:[a-z]+|%)?)|(?<function>(?<![\w-])[a-z_-][\w-]*(?=\())|(?<keyword>[@.#][a-z_-][\w-]*|(?<![\w-])[a-z_-][\w-]*(?=\s*(?::(?!:)|\{)))/dgi;
+
+// A diff row may start inside an open tag, with an indented attribute assignment.
+const markupPattern =
+  /<!--[\s\S]*?(?:-->|$)|(?:<\/?!?[a-z][\w:.-]*(?=[\s/>]|$)|^[\t ]+(?=[^\s"'<>/=]+[\t ]*=))(?:[^<>"']|"[^"]*"|'[^']*')*>?|&(?:#[\da-fx]+|[a-z][\w-]*);/gi;
+const markupTagPattern =
+  /(?<keyword>^<\/?!?[a-z][\w:.-]*)|=\s*(?<string>"[^"]*"|'[^']*'|[^\s"'=<>\x60]+)|(?<function>[^\s"'<>/=]+)/dgi;
+
+function markupTokens(source: string): CodeToken[] {
+  const tokens: CodeToken[] = [];
+  let offset = 0;
+  for (const match of source.matchAll(markupPattern)) {
+    if (match.index > offset) tokens.push({ kind: "plain", text: source.slice(offset, match.index) });
+    const text = match[0];
+    if (text.startsWith("<!--")) tokens.push({ kind: "comment", text });
+    else if (text.startsWith("&")) tokens.push({ kind: "string", text });
+    else tokens.push(...capturedTokens(text, markupTagPattern));
+    offset = match.index + text.length;
+  }
+  if (offset < source.length) tokens.push({ kind: "plain", text: source.slice(offset) });
+  return tokens;
+}
+
 /** A display lexer only: never executes source, never creates HTML. */
 export function codeTokens(
   source: string,
   language: string,
 ): readonly CodeToken[] {
+  if (/^(?:html?|xml|svg)$/i.test(language)) return markupTokens(source);
+  if (/^(?:css|scss|less)$/i.test(language)) return capturedTokens(source, stylesheetPattern);
   if (!/^(?:[cm]?[jt]sx?|javascript|typescript)$/i.test(language))
     return [{ kind: "plain", text: source }];
   const pattern =

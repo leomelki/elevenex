@@ -11,8 +11,7 @@ function lintAddition(text: string, markdown: boolean): string | undefined {
 }
 
 export function reviewHunks(path: string, lines: readonly SessionChatChangeLine[], fallback: string, gaps: readonly TaskReviewGap[] = []): readonly DiffHunk[] {
-  const language = path.split('.').at(-1) ?? '';
-  const highlight = /^(?:[cm]?[jt]sx?)$/i.test(language);
+  const language = /\.([a-z]+)$/i.exec(path)?.[1] ?? '';
   const markdown = /^(?:md|mdx|markdown)$/i.test(language);
   const hunks: Array<DiffHunk & { lines: DiffLine[] }> = [];
   let spanBudget = 1600;
@@ -34,7 +33,7 @@ export function reviewHunks(path: string, lines: readonly SessionChatChangeLine[
     }
     previousGroup = group;
     let spans: CodeSpan[] | undefined;
-    if (highlight && spanBudget > 0 && line.text.length <= 512) {
+    if (language && spanBudget > 0 && line.text.length <= 512) {
       const tokens = codeTokens(line.text, language);
       if (tokens.length <= spanBudget && tokens.some(token => token.kind !== 'plain')) {
         spans = tokens.map(({ text, kind }) => kind === 'plain' ? { text } : { text, token: kind });
