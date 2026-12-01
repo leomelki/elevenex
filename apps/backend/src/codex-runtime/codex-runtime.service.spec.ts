@@ -3205,6 +3205,145 @@ describe('CodexRuntimeService', () => {
     );
   });
 
+  it('uses quota pushes across sessions and ignores an older in-flight quota read', async () => {
+    const { service, appServer } = createService();
+    const read = 'account/rateLimits/read';
+    let reply!: (result: unknown) => void;
+    appServer.request.mockImplementation(async (method) =>
+      method === read ? new Promise(resolve => { reply = resolve; }) : { data: [] },
+    );
+    service.onModuleInit();
+    try {
+      await Promise.all([service.getRuntimeState(7), service.getRuntimeState(8)]);
+      const receive = appServer.onNotification.mock.calls[0][0];
+      const push = (usedPercent: number, limitId = 'codex') => receive({
+        method: 'account/rateLimits/updated',
+        params: { rateLimits: { limitId, primary: { usedPercent } } },
+      });
+
+      push(15);
+      push(20);
+      push(99, 'codex_other');
+      reply({ rateLimits: { limitId: 'codex', primary: { usedPercent: 10 } } });
+      await new Promise(setImmediate);
+
+      for (const id of [7, 8, 9]) {
+        expect((await service.getRuntimeState(id)).planUsage?.windows[0].remainingPercentage).toBe(80);
+      }
+      expect(appServer.request.mock.calls.filter(([method]) => method === read)).toHaveLength(1);
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
+
+  it('keeps metadata from a full quota read across sparse pushes and clears it on account changes', async () => {
+    const { service, appServer } = createService();
+    const read = 'account/rateLimits/read';
+    appServer.request.mockImplementation(async method => method === read ? {
+      rateLimits: {
+        planType: 'plus',
+        primary: { usedPercent: 20 },
+        secondary: { usedPercent: 8 },
+      },
+    } : { data: [] });
+    service.onModuleInit();
+    try {
+      await service.getRuntimeState(7);
+      await new Promise(setImmediate);
+      const receive = appServer.onNotification.mock.calls[0][0];
+      receive({
+        method: 'account/rateLimits/updated',
+        params: {
+          rateLimits: {
+            planType: null,
+            primary: { usedPercent: 22 },
+            secondary: null,
+          },
+        },
+      });
+      expect((await service.getRuntimeState(7)).planUsage).toMatchObject({
+        planName: 'Plus',
+        windows: [{ remainingPercentage: 78 }, { remainingPercentage: 92 }],
+      });
+      receive({ method: 'account/updated', params: { authMode: null } });
+      expect((await service.getRuntimeState(7)).planUsage).toBeNull();
+      expect(appServer.request.mock.calls.filter(([method]) => method === read)).toHaveLength(1);
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
+
+  it('backs off failed quota reads while retaining the last observed usage time', async () => {
+    const { service, appServer } = createService();
+    const read = 'account/rateLimits/read';
+    const usageResponse = { rateLimits: { primary: { usedPercent: 25 } } };
+    const quotaRead = jest.fn<() => Promise<unknown>>()
+      .mockResolvedValueOnce(usageResponse)
+      .mockRejectedValueOnce(new Error('Unavailable'))
+      .mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValue(usageResponse);
+    appServer.request.mockImplementation(async method =>
+      method === read ? quotaRead() : { data: [] },
+    );
+    const now = jest.spyOn(Date, 'now').mockReturnValue(120_000);
+    const readState = async () => {
+      await service.getRuntimeState(7);
+      await new Promise(setImmediate);
+      return (await service.getRuntimeState(7)).planUsage;
+    };
+    try {
+      const first = await readState();
+      expect(first?.windows[0].remainingPercentage).toBe(75);
+      now.mockReturnValue(180_000);
+      expect(await readState()).toEqual(first);
+      now.mockReturnValue(240_000);
+      expect(await readState()).toEqual(first);
+      now.mockReturnValue(300_000);
+      expect(await readState()).toEqual(first);
+      expect(quotaRead).toHaveBeenCalledTimes(3);
+      now.mockReturnValue(360_000);
+      expect((await readState())?.updatedAt).not.toBe(first?.updatedAt);
+      expect(quotaRead).toHaveBeenCalledTimes(4);
+    } finally {
+      now.mockRestore();
+      service.onModuleDestroy();
+    }
+  });
+
+  it('projects a Codex 429 retry using the attempt reported by the provider', async () => {
+    const { service, appServer } = createService();
+    const wire = wireAppServerTurn(appServer);
+    const work = async () => chatWork(
+      { ...await service.getRuntimeState(7) },
+      { stopTask: true, stopAgent: true },
+    ).recent;
+    const pending = service.submitPrompt(7, 'Check retry status');
+    await new Promise(setImmediate);
+    const params = {
+      threadId: 'thread-1', turnId: 'turn-1', willRetry: true,
+      error: {
+        message: 'Reconnecting... 2/5',
+        codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 429 } },
+      },
+    };
+    try {
+      wire.notificationHandler({ method: 'error', params: { ...params, turnId: 'old-turn' } });
+      expect(await work()).toEqual([]);
+      wire.notificationHandler({ method: 'error', params });
+      expect(await work()).toEqual([expect.objectContaining({
+        kind: 'retry', title: 'Rate limited, retrying · attempt 2 of 5', detail: 'HTTP 429',
+      })]);
+    } finally {
+      wire.notificationHandler({
+        method: 'turn/completed',
+        params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } },
+      });
+      await pending;
+      service.onModuleDestroy();
+    }
+    expect(await work()).toEqual([]);
+  });
+
   it('coalesces concurrent prewarm calls for one session', async () => {
     const { service, sessionsService, appServer } = createService();
     let resolvePrewarm!: () => void;

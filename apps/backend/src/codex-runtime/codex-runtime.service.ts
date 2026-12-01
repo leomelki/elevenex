@@ -126,6 +126,7 @@ const CODEX_MODEL_REFRESH_RETRY_MS = 3_000;
 const CODEX_MODEL_LIST_TIMEOUT_MS = 8_000;
 const CODEX_PREWARM_COOLDOWN_MS = 30_000;
 const CODEX_PLAN_USAGE_TTL_MS = 60_000;
+const CODEX_PLAN_USAGE_MAX_BACKOFF_MS = 15 * 60_000;
 interface CodexAppServerModel {
   id?: unknown;
   model?: unknown;
@@ -236,8 +237,12 @@ export class CodexRuntimeService
   private readonly prewarmInFlight = new Map<number, Promise<void>>();
   private readonly lastPrewarmAt = new Map<number, number>();
   private codexPlanUsage: AgentPlanUsage | null = null;
+  private codexPlanSnapshot: CodexRateLimitSnapshot | null = null;
   private planUsageRefreshInFlight: Promise<void> | null = null;
-  private lastPlanUsageRefreshAt = 0;
+  private lastPlanUsageObservedAt = -Infinity;
+  private nextPlanUsageReadAt = -Infinity;
+  private planUsageReadFailures = 0;
+  private planUsageRevision = 0;
   private unsubscribePlanUsageNotifications: (() => void) | null = null;
   constructor(
     private readonly sessionsService: SessionsService,
@@ -293,14 +298,17 @@ export class CodexRuntimeService
     this.unsubscribePlanUsageNotifications = this.appServer.onNotification(
       (notification) => {
         this.handleSubagentNotification(notification);
-        const hasOAuthSession = [...this.runtimeStates.values()].some(
-          (state) => state.authStatus?.authMethod === 'oauth',
-        );
-        if (
-          notification.method === 'account/rateLimits/updated' &&
-          hasOAuthSession
-        ) {
-          void this.refreshCodexPlanUsage(true);
+        if (notification.method === 'account/updated') {
+          this.planUsageRevision++;
+          this.lastPlanUsageObservedAt = -Infinity;
+          this.codexPlanSnapshot = null;
+          this.publishPlanUsage(null);
+        } else if (notification.method === 'account/rateLimits/updated') {
+          const response = record(notification.params) as CodexRateLimitsResponse;
+          const snapshot = this.planUsageSnapshot(response);
+          if (snapshot) {
+            this.observePlanUsage(snapshot, response.ordinaryUsageAllowed, true);
+          }
         }
       },
     );
@@ -360,6 +368,7 @@ export class CodexRuntimeService
     this.backgroundRefs.clear();
     this.unsubscribePlanUsageNotifications?.();
     this.unsubscribePlanUsageNotifications = null;
+    this.planUsageRevision++;
     this.modelCatalogDestroyed = true;
     this.modelRefreshRevision++;
     this.modelCatalogRetry.stop();
@@ -1839,6 +1848,7 @@ export class CodexRuntimeService
     state.sessionState = 'running';
     state.canInterrupt = true;
     state.lastError = null;
+    state.latestApiRetry = null;
     state.liveItems = [];
     // Both the DB status write and the auth refresh are not on the critical
     // path for streaming the first token — fire them off in the background.
@@ -2668,9 +2678,6 @@ export class CodexRuntimeService
       // Context is published by thread/tokenUsage/updated while the turn runs.
       // Completion has no independent context/window data and must not reset it.
       this.emitRunState(sessionId);
-      if (state.authStatus?.authMethod === 'oauth') {
-        void this.refreshCodexPlanUsage(true);
-      }
       return;
     }
     if (event.type === 'turn.failed') {
@@ -3415,29 +3422,30 @@ export class CodexRuntimeService
     sessionId?: number,
   ): Promise<void> {
     state.authStatus = await this.authService.getFastStatus();
-    if (state.authStatus.authMethod !== 'oauth') {
-      const hadPlanUsage = state.planUsage !== null;
-      state.planUsage = null;
-      if (hadPlanUsage && sessionId !== undefined) {
-        this.emitEvent({
-          type: 'plan_usage',
-          payload: { sessionId, planUsage: null },
-        });
-      }
+    const planUsage = state.authStatus.authMethod === 'oauth'
+      ? this.codexPlanUsage : null;
+    const changed = state.planUsage !== planUsage;
+    state.planUsage = planUsage;
+    if (changed && sessionId !== undefined) {
+      this.emitEvent({ type: 'plan_usage', payload: { sessionId, planUsage } });
     }
   }
 
-  private refreshCodexPlanUsage(force = false): Promise<void> {
-    if (
-      !force &&
-      Date.now() - this.lastPlanUsageRefreshAt < CODEX_PLAN_USAGE_TTL_MS
-    ) {
-      return Promise.resolve();
-    }
+  private refreshCodexPlanUsage(): Promise<void> {
     if (this.planUsageRefreshInFlight) {
       return this.planUsageRefreshInFlight;
     }
+    const now = Date.now();
+    if (
+      this.modelCatalogDestroyed ||
+      now < this.nextPlanUsageReadAt ||
+      now - this.lastPlanUsageObservedAt < CODEX_PLAN_USAGE_TTL_MS
+    ) {
+      return Promise.resolve();
+    }
 
+    const revision = this.planUsageRevision;
+    this.nextPlanUsageReadAt = now + CODEX_PLAN_USAGE_TTL_MS;
     this.planUsageRefreshInFlight = (async () => {
       try {
         const response = await this.appServer.request<CodexRateLimitsResponse>(
@@ -3445,13 +3453,18 @@ export class CodexRuntimeService
           { excludeResetCreditDetails: true },
           8_000,
         );
-        this.lastPlanUsageRefreshAt = Date.now();
-        this.codexPlanUsage = this.toCodexPlanUsage(response);
-        this.broadcastPlanUsage();
+        // The account or the quota snapshot can change before the read returns.
+        if (revision !== this.planUsageRevision) return;
+        this.planUsageReadFailures = 0;
+        const snapshot = this.planUsageSnapshot(response);
+        if (snapshot) this.observePlanUsage(snapshot, response.ordinaryUsageAllowed);
       } catch (error) {
-        // Older app-server builds may not implement this method. Quota is
-        // optional UI, so keep it hidden and retry after the normal TTL.
-        this.lastPlanUsageRefreshAt = Date.now();
+        if (revision !== this.planUsageRevision) return;
+        this.planUsageReadFailures = Math.min(this.planUsageReadFailures + 1, 5);
+        this.nextPlanUsageReadAt = Date.now() + Math.min(
+          CODEX_PLAN_USAGE_MAX_BACKOFF_MS,
+          CODEX_PLAN_USAGE_TTL_MS * 2 ** (this.planUsageReadFailures - 1),
+        );
         this.logger.debug(`Codex plan usage unavailable: ${String(error)}`);
       } finally {
         this.planUsageRefreshInFlight = null;
@@ -3460,11 +3473,43 @@ export class CodexRuntimeService
     return this.planUsageRefreshInFlight;
   }
 
+  private planUsageSnapshot(
+    response: CodexRateLimitsResponse,
+  ): CodexRateLimitSnapshot | null {
+    const snapshot = response?.rateLimitsByLimitId?.['codex'] ?? response?.rateLimits;
+    return snapshot && typeof snapshot === 'object' &&
+      (snapshot.limitId == null || snapshot.limitId === 'codex') ? snapshot : null;
+  }
+
+  private observePlanUsage(
+    snapshot: CodexRateLimitSnapshot,
+    ordinaryUsageAllowed: unknown,
+    partial = false,
+  ): void {
+    if (partial && ![snapshot.primary, snapshot.secondary].some(
+      window => typeof window?.usedPercent === 'number' && Number.isFinite(window.usedPercent),
+    )) return;
+    // Codex sends sparse rolling updates with null for unavailable metadata.
+    const previous = this.codexPlanSnapshot;
+    const merged = partial && previous ? {
+      ...snapshot,
+      primary: snapshot.primary ?? previous.primary,
+      secondary: snapshot.secondary ?? previous.secondary,
+      credits: snapshot.credits ?? previous.credits,
+      planType: snapshot.planType ?? previous.planType,
+    } : snapshot;
+    const usage = this.toCodexPlanUsage({ rateLimits: merged, ordinaryUsageAllowed });
+    if (!usage) return;
+    this.planUsageRevision++;
+    this.lastPlanUsageObservedAt = Date.now();
+    this.codexPlanSnapshot = merged;
+    this.publishPlanUsage(usage);
+  }
+
   private toCodexPlanUsage(
     response: CodexRateLimitsResponse,
   ): AgentPlanUsage | null {
-    const snapshot =
-      response.rateLimitsByLimitId?.['codex'] ?? response.rateLimits ?? null;
+    const snapshot = this.planUsageSnapshot(response);
     if (!snapshot) return null;
 
     const windows = [snapshot.primary, snapshot.secondary]
@@ -3505,7 +3550,7 @@ export class CodexRuntimeService
             unlimited: credits?.unlimited === true,
           }
         : null,
-      updatedAt: new Date().toISOString(),
+      updatedAt: new Date(Date.now()).toISOString(),
     };
   }
 
@@ -3513,7 +3558,8 @@ export class CodexRuntimeService
     window: CodexRateLimitWindow | null | undefined,
     index: number,
   ): AgentPlanUsage['windows'][number] | null {
-    if (!window || typeof window.usedPercent !== 'number') return null;
+    if (!window || typeof window.usedPercent !== 'number' ||
+        !Number.isFinite(window.usedPercent)) return null;
     const durationMinutes =
       typeof window.windowDurationMins === 'number'
         ? window.windowDurationMins
@@ -3560,10 +3606,12 @@ export class CodexRuntimeService
     );
   }
 
-  private broadcastPlanUsage(): void {
+  private publishPlanUsage(usage: AgentPlanUsage | null): void {
+    this.codexPlanUsage = usage;
     for (const [sessionId, state] of this.runtimeStates) {
       if (state.authStatus?.authMethod !== 'oauth') continue;
-      state.planUsage = this.codexPlanUsage;
+      if (state.planUsage === usage) continue;
+      state.planUsage = usage;
       this.emitEvent({
         type: 'plan_usage',
         payload: { sessionId, planUsage: state.planUsage },
@@ -4162,11 +4210,27 @@ export class CodexRuntimeService
           // v2::ErrorNotification has the shape:
           //   { error: TurnError, willRetry: boolean, threadId, turnId }
           if (params?.threadId && !matchesThread(params)) return;
-          if (params?.willRetry) {
-            state.latestApiRetry = { attempt: (state.latestApiRetry?.attempt ?? 0) + 1,
-              maxRetries: 0, retryDelayMs: 0, errorStatus: null,
-              error: typeof params?.error?.message === 'string' ? params.error.message.slice(0, 1000) : 'Upstream request failed',
-              timestamp: new Date().toISOString() };
+          if (params?.willRetry === true) {
+            // Older app-servers may omit the first retry and do not send a
+            // retry deadline. Only report facts in the notification.
+            if (!turnStartAcknowledged || !matchesThread(params) || !matchesTurn(params))
+              return;
+            const error = record(params.error);
+            const info = record(error.codexErrorInfo);
+            const status = record(info.responseTooManyFailedAttempts ??
+              info.httpConnectionFailed ?? info.responseStreamConnectionFailed ??
+              info.responseStreamDisconnected).httpStatusCode;
+            const message = textValue(error.message)?.slice(0, 1000) ?? '';
+            const attempt = /^Reconnecting\.\.\. (\d{1,3})\/(\d{1,3})$/.exec(message);
+            state.latestApiRetry = {
+              attempt: attempt ? Number(attempt[1]) : 0,
+              maxRetries: attempt ? Number(attempt[2]) : 0,
+              retryDelayMs: 0,
+              errorStatus: typeof status === 'number' && Number.isInteger(status) &&
+                status >= 100 && status <= 599 ? status : null,
+              error: attempt ? '' : message,
+              timestamp: new Date().toISOString(),
+            };
             this.emitRunState(sessionId);
             return;
           }

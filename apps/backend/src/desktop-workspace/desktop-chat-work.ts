@@ -433,16 +433,17 @@ function signals(raw: Record<string, unknown>): ChatWorkEvent[] {
     !(Date.parse(text(retry.timestamp)) < runStarted)
   ) {
     const status = count(retry.errorStatus);
+    const title = status === 429 ? 'Rate limited, retrying' : 'Retrying request';
     events.push({
       id: `retry:${text(retry.timestamp)}`,
       kind: 'retry',
       tone: 'warning',
       title:
         count(retry.attempt) && count(retry.maxRetries)
-          ? `Retrying request · attempt ${count(retry.attempt)} of ${count(retry.maxRetries)}`
+          ? `${title} · attempt ${count(retry.attempt)} of ${count(retry.maxRetries)}`
           : count(retry.attempt)
-            ? `Retrying request · attempt ${count(retry.attempt)}`
-            : 'Retrying request',
+            ? `${title} · attempt ${count(retry.attempt)}`
+            : title,
       detail: [
         status ? `HTTP ${status}` : '',
         count(retry.retryDelayMs)

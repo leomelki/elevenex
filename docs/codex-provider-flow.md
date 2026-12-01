@@ -46,6 +46,21 @@ Elevenex starts Codex app-server with `model_context_window=1000000` for new
 and resumed conversations. Codex applies the selected model's advertised
 maximum and reserves headroom, so the usable window it reports can be smaller.
 
+## Subscription usage and retries
+
+Codex account usage is shared across OAuth conversations. Elevenex applies
+the app-server's quota notifications directly and preserves account metadata
+missing from sparse updates. Opening or prewarming a conversation can fetch a
+snapshot when usage has been unavailable or unobserved for a minute. Concurrent
+reads share one request, and consecutive failures back off from one minute
+to a maximum of fifteen minutes. A failed read preserves the previous
+snapshot and its observation time. An account change clears cached usage.
+
+The desktop's conversation Activity shows retry notifications from the active
+turn. A reported HTTP 429 appears as rate limited. Codex owns generation
+retries and may suppress the first WebSocket retry notification. A retry
+notification without a deadline does not produce a countdown.
+
 ## Background commands
 
 When a Codex turn launches a terminal, Elevenex checks the app-server's live
