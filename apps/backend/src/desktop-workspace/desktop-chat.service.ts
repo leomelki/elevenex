@@ -232,6 +232,7 @@ export class DesktopChatService implements OnModuleDestroy {
         // Persisted history is read only when its identity/content can change.
         this.invalidate(sessionId, event.type === 'conversation_rewound' || event.type === 'history_snapshot' ||
           event.type === 'session_snapshot' ||
+          ((event.type === 'message_start' || event.type === 'tool_use') && record(event.payload).historyChanged === true) ||
           (event.type === 'run_state' && record(event.payload).runPhase !== 'running'));
       } };
       this.providerObservers.set(provider, observer);

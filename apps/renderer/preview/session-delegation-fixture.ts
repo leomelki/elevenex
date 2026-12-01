@@ -4,7 +4,44 @@ import type {
 } from '@elevenex/shared';
 import { previewChatState, type SessionChatFixture } from './session-chat-fixture';
 
-export type DelegationScene = 'starting' | 'running' | 'waiting' | 'reply' | 'settled' | 'failed' | 'harnesses';
+export type DelegationScene = 'starting' | 'running' | 'waiting' | 'reply' | 'settled' | 'failed' | 'harnesses' | 'native' | 'native-done';
+
+type RecordFactory = (id: string, kind: SessionChatItem['kind'], text: string, extra?: Partial<SessionChatItem>) => SessionChatItem;
+type Tool = (id: string, operation: SessionAgentOperation, result?: SessionAgentTurnEntry['result']) => SessionChatItem;
+
+/** A Codex parent whose turn spawns, messages, waits for and closes native agents. */
+function seedNative(chat: SessionChatFixture, done: boolean, record: RecordFactory, tool: Tool, at: (age?: number) => string): readonly WorkspaceSession[] {
+  const codex = { provider: 'codex', model: 'gpt-5.3-codex', effort: 'high' };
+  const spawn = (id: string, title: string, agentId: string, status: 'running' | 'error' | 'completed', detail?: string) =>
+    tool(id, { type: 'native', title, identity: codex }, { agentId, status, ...(detail ? { detail } : {}) });
+  const items = [
+    record('native-prompt', 'user', 'Find why the checkout test flakes. Split the reading across agents.'),
+    record('native-commentary', 'assistant', 'I’ll have three agents read in parallel and close any that stop being useful.', { assistantPhase: 'commentary' }),
+    spawn('spawn-map', 'Map checkout sessions', 'thread-map', 'running'),
+    spawn('spawn-logs', 'Scan CI logs', 'thread-logs', 'error', 'Could not read ci/logs/run-8812.txt: file too large (48 MB)'),
+    spawn('spawn-history', 'Check flaky history', 'thread-history', 'running'),
+    tool('send-map', { type: 'message', agents: ['thread-map'], message: 'Also list every place the mock server is awaited.' },
+      { agentId: 'thread-map', delivery: 'accepted' }),
+    tool('close-history', { type: 'stop', agents: ['thread-history'] }, { agentId: 'thread-history', status: 'stopped' }),
+    tool('wait-map', { type: 'native-wait', agents: ['thread-map'] }, done
+      ? { agents: [{ agentId: 'thread-map', status: 'completed', detail: 'Only createCheckout() awaits mockServer.ready().' }] } : undefined),
+    ...(done ? [record('native-reply', 'assistant', 'The flake comes from helpers that start checkout before the mock server is ready.',
+      { assistantPhase: 'final', timestamp: at() })] : []),
+  ];
+  chat.agentPages.clear();
+  chat.agentPages.set('thread-logs', { status: 'error', history: 'partial', label: 'Scan CI logs', before: null, items: [
+    record('logs-list', 'tool_use', '', { toolId: 'logs-list', toolName: 'Bash', toolKind: 'bash', input: '{"command":"ls ci/logs"}' }),
+    record('logs-list-result', 'tool_result', 'run-8811.txt\nrun-8812.txt', { toolId: 'logs-list' }),
+    record('logs-error', 'error', 'Could not read ci/logs/run-8812.txt: file too large (48 MB)'),
+  ] });
+  chat.agentPages.set('thread-history', { status: 'stopped', label: 'Check flaky history', before: null, context: null,
+    items: [record('history-answer', 'assistant', 'The flake started with the mock server upgrade in October.', { assistantPhase: 'final' })] });
+  chat.agentPages.set('thread-map', { status: done ? 'completed' : 'running', label: 'Map checkout sessions' });
+  chat.seed(101, { items, state: { ...previewChatState(), provider: 'codex', providerLocked: true, model: codex.model,
+    nativeAgentInspection: true, phase: done ? 'idle' : 'running', canInterrupt: !done,
+    ...(!done ? { activePromptId: items[0]!.id } : {}), work: { running: [], recent: [] } } });
+  return [{ id: 101, taskId: 11, repoId: 1, name: 'Find the checkout flake', provider: 'codex', status: done ? 'done' : 'running', updatedAt: at() }];
+}
 
 const parent = { sessionId: 101, taskId: 11, title: 'Coordinate the retry fix', selection: { provider: 'claude', model: 'Opus', effort: 'high' } };
 const review = { sessionId: 202, taskId: 11, title: 'Review the retry boundary', selection: { provider: 'codex', model: 'GPT-6', effort: 'high' } };
@@ -31,6 +68,9 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
       ...(result ? { result, endedAt: at(operation.type === 'wait' ? 1000 : 200_000) } : {}) };
     return record(id, 'tool_use', '', { agent, toolId: id, toolName: 'MCP', toolKind: 'mcp' });
   };
+  if (scene === 'native' || scene === 'native-done') return seedNative(chat, scene === 'native-done', record, tool, at);
+  const nativeTitle = 'Audit the callback paths';
+  chat.agentPages.set('native-inspect', { title: nativeTitle });
   const launch = (session: SessionAgentReference, accepted: boolean) =>
     tool('launch-' + session.sessionId, { type: 'launch', title: session.title, identity: session.selection, requestId: 'start-' + session.sessionId },
       accepted ? { session, status: 'running', delivery: 'accepted' } : undefined);
@@ -49,7 +89,7 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
     launch(review, started),
     ...(started ? [
       launch(tests, true),
-      tool('spawn-native', { type: 'native', title: 'Audit the callback paths', message: 'Explore' },
+      tool('spawn-native', { type: 'native', title: nativeTitle, message: 'Explore' },
         { agentId: 'native-inspect', status: 'completed', detail: 'The callback preserves the original retry key.' }),
       ...(scene === 'harnesses' ? [launch(docs, true), launch(openCode, true)] : []),
       tool('message-review', { type: 'message', sessions: [202], message: 'Check delayed provider responses too.' },
@@ -69,7 +109,7 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
   const base = previewChatState();
   chat.seed(101, { items, state: { ...base, provider: 'claude', providerLocked: true, model: 'Opus', nativeAgentInspection: true,
     phase: done ? 'idle' : 'running', canInterrupt: !done, ...(!done ? { activePromptId: items[0]!.id } : {}),
-    work: { running: [], recent: started ? [{ id: 'native:done', kind: 'finished', tone: 'success', title: 'Audit the callback paths',
+    work: { running: [], recent: started ? [{ id: 'native:done', kind: 'finished', tone: 'success', title: nativeTitle,
       detail: 'The callback preserves the original retry key.', agentId: 'native-inspect', agentStatus: 'completed',
       model: 'Sonnet', at: at(5000) }] : [],
     sessions },

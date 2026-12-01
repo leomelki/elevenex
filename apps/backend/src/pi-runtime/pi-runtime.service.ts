@@ -1,4 +1,5 @@
 import { applyPiActivity } from './pi-activity.js';
+import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 import type { PiMcpStatus } from './pi-mcp-bridge.js';
 import { piThinkingLevels } from './pi-thinking-levels.js';
 import type { ClaudeMcpSnapshot } from '../claude-runtime/claude-runtime.types.js';
@@ -2290,6 +2291,29 @@ export class PiRuntimeService
     for (const index of piSessionBranch(entries, leaf)) {
       const entry = entries[index];
       const type = entry.type;
+      const entryId = this.piEntryAnchorId(entry, index);
+      if (type === 'compaction' || type === 'branch_summary') {
+        const detail = type === 'compaction' && typeof entry.tokensBefore === 'number' && Number.isSafeInteger(entry.tokensBefore)
+          ? entry.tokensBefore + ' tokens before compaction' : '';
+        result.push({
+          id: 'pi-context:' + entryId,
+          timestamp: this.timestampFromMessage(entry),
+          transcriptMessageId: entryId,
+          ...transcriptNotice(type === 'compaction' ? 'compaction' : 'notification',
+            type === 'compaction' ? 'Context compacted' : 'Conversation branch summarized', detail),
+        });
+        continue;
+      }
+      if (type === 'custom_message' && entry.display === true) {
+        const content = this.contentToText(entry.content);
+        if (content.trim()) result.push({
+          id: 'pi-notice:' + entryId,
+          timestamp: this.timestampFromMessage(entry),
+          transcriptMessageId: entryId,
+          ...transcriptNotice('notification', 'Pi extension message', content),
+        });
+        continue;
+      }
       // Accept both Pi SDK format ("message") and Claude Code CLI format ("user"/"assistant").
       if (type !== 'message' && type !== 'user' && type !== 'assistant')
         continue;
@@ -2300,7 +2324,6 @@ export class PiRuntimeService
         typeof entry.timestamp === 'string' && !rawMessage['timestamp']
           ? { ...rawMessage, timestamp: entry.timestamp }
           : rawMessage;
-      const entryId = this.piEntryAnchorId(entry, index);
       const id = uniquePiMessageId(this.messageId(message, entryId), messageIds);
       result.push(...this.messageToTranscriptItems(message, id, entryId));
     }
@@ -2469,6 +2492,10 @@ export class PiRuntimeService
             receivedAt: timestamp,
           });
         }
+      });
+      if (message.stopReason === 'aborted') items.push({
+        id: id + ':interrupted', timestamp, sourceMessageId: id, transcriptMessageId,
+        ...transcriptNotice('interruption', 'Pi stopped'),
       });
       return items;
     }

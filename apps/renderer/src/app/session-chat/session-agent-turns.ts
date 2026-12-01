@@ -18,6 +18,7 @@ type Runtime = {
   readonly recent: ReadonlyMap<string, SessionChatWorkEvent>;
   readonly references: ReadonlyMap<number, SessionAgentReference>;
   readonly nativeOutcomes: ReadonlyMap<string, SessionAgentTurnEntry>;
+  readonly nativeTitles: ReadonlyMap<string, string>;
 };
 type AgentState = Pick<SessionChatState, 'work' | 'provider' | 'delegation' | 'nativeAgentInspection'>;
 type Launch = { readonly key: string; readonly entry: SessionAgentTurnEntry };
@@ -34,17 +35,20 @@ function indexRuntime(state: AgentState | null, exchanges: readonly ChatExchange
   }
   const references = new Map<number, SessionAgentReference>();
   const nativeOutcomes = new Map<string, SessionAgentTurnEntry>();
+  const nativeTitles = new Map<string, string>();
   for (const exchange of exchanges) {
     const add = (entry: SessionAgentTurnEntry | undefined) => {
       const reference = entry?.result?.session;
       if (reference?.title) references.set(reference.sessionId, reference);
       if (entry?.operation.type === 'native-wait' && entry.endedAt)
         for (const agent of entry.result?.agents ?? []) nativeOutcomes.set(agent.agentId, entry);
+      if (entry?.operation.type === 'native' && entry.result?.agentId && entry.operation.title)
+        nativeTitles.set(entry.result.agentId, entry.operation.title);
     };
     for (const entry of exchange.agentIndex ?? []) add(entry);
     for (const step of exchange.steps) add(step.agentEntry);
   }
-  return { native, recent, references, nativeOutcomes, sessions: new Map(state?.work?.sessions?.map(item => [item.session.sessionId, item])) };
+  return { native, recent, references, nativeOutcomes, nativeTitles, sessions: new Map(state?.work?.sessions?.map(item => [item.session.sessionId, item])) };
 }
 
 function target(session?: SessionAgentReference): AgentWorkTarget | undefined {
@@ -60,7 +64,15 @@ function sessionOf(entry: SessionAgentTurnEntry, runtime: Runtime): SessionAgent
     selection: known.selection ?? receipt?.selection,
   } : receipt ?? { sessionId: id };
 }
+/** Native controls address one harness agent by ID and carry no Elevenex session. */
+function nativeControlTarget(entry: SessionAgentTurnEntry): string | undefined {
+  const { operation } = entry;
+  return (operation.type === 'message' || operation.type === 'stop') && !operation.sessions?.length && operation.agents?.length === 1
+    ? operation.agents[0] : undefined;
+}
 function sessionLabel(entry: SessionAgentTurnEntry, runtime: Runtime): string {
+  const agentId = nativeControlTarget(entry);
+  if (agentId) return runtime.native.get(agentId)?.title || runtime.nativeTitles.get(agentId) || 'agent';
   const ref = sessionOf(entry, runtime);
   return ref?.title || entry.operation.title || (ref ? sessionAgentTitle(ref) : 'agent');
 }
@@ -120,7 +132,7 @@ function describe(entry: SessionAgentTurnEntry, runtime: Runtime, live: boolean)
       return { label: failed ? 'Couldn’t check available agents' : active ? 'Checking available agents' : 'Checked available agents', detail };
     case 'native-wait': {
       const count = operation.agents?.length ?? 0;
-      const names = operation.agents?.map(id => runtime.native.get(id)?.title).filter(Boolean);
+      const names = operation.agents?.map(id => runtime.native.get(id)?.title || runtime.nativeTitles.get(id)).filter(Boolean);
       const group = names?.length === count && names.length ? names.join(' and ') :
         count ? count + (count === 1 ? ' agent' : ' agents') : 'agents';
       return { label: (active ? 'Waiting for ' : failed ? 'Couldn’t wait for ' : 'Wait ended for ') + group };
@@ -131,7 +143,7 @@ function describe(entry: SessionAgentTurnEntry, runtime: Runtime, live: boolean)
   }
 }
 
-function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], runtime: Runtime, state: AgentState | null, live: boolean): AgentWorkCard {
+function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], runtime: Runtime, state: AgentState | null, live: boolean, taskId?: number): AgentWorkCard {
   const { key, entry } = launch;
   const { result, operation } = entry;
   const startedAt = timestamp(entry.at);
@@ -147,9 +159,14 @@ function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], r
       agent.agentId === agentId ? [{ ...agent, endedAt: operation.endedAt }] : []) ?? []).at(-1) : undefined;
     const receipt = result?.status;
     const reported = receipt === 'running' && !live ? 'unavailable' : receipt;
-    const status = work?.status ?? received?.status ?? recent?.agentStatus ?? (failed ? 'error' : reported ?? (live ? 'pending' : 'unavailable'));
+    // Codex messages resume an agent and close_agent stops it; the latest control wins over an older receipt.
+    const controls = agentId ? operations.filter(op => nativeControlTarget(op) === agentId) : [];
+    const stopped = controls.at(-1)?.operation.type === 'stop' && !controls.at(-1)?.failed ? controls.at(-1) : undefined;
+    const status = work?.status ?? (stopped ? 'stopped' : undefined) ?? received?.status ?? recent?.agentStatus ??
+      (failed ? 'error' : reported ?? (live ? 'pending' : 'unavailable'));
     return {
       id: key, title: work?.title || operation.title || work?.label || 'Agent',
+      source: 'native',
       status, selection: operation.identity || state?.provider ? {
         provider: operation.identity?.provider ?? state?.provider ?? 'agent',
         model: work?.model ?? recent?.model ?? operation.identity?.model,
@@ -157,7 +174,7 @@ function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], r
       } : undefined,
       detail: work?.detail || received?.detail || recent?.detail || result?.detail || '',
       startedAt: timestamp(work?.startedAt) ?? startedAt,
-      endedAt: agentWorkLive(status) ? undefined : timestamp(recent?.at ?? received?.endedAt) ?? endedAt,
+      endedAt: agentWorkLive(status) ? undefined : timestamp(stopped?.endedAt ?? recent?.at ?? received?.endedAt) ?? endedAt,
       target: agentId && (state?.nativeAgentInspection || work?.inspectable || recent)
         ? { kind: 'native', agentId } : undefined,
     };
@@ -182,6 +199,8 @@ function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], r
     (live ? 'pending' : 'unavailable');
   return {
     id: key, title: ref?.title || operation.title || (ref ? sessionAgentTitle(ref) : 'Agent session'),
+    source: 'session',
+    ...(taskId !== undefined && ref?.taskId !== undefined && ref.taskId !== taskId ? { elsewhere: true as const } : {}),
     status, selection: ref?.selection ?? operation.identity,
     detail: recorded?.result?.detail || (failed && !progress ? result?.detail : undefined) || progress?.detail || result?.detail || '',
     startedAt: recorded ? startedAt : timestamp(progress?.startedAt) ?? startedAt,
@@ -237,7 +256,7 @@ function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | n
   const live = exchange.status === 'live';
   const groups = launches(operations);
   const groupedLaunches = new Set(groups.map(launch => launchIdentity(launch.entry)));
-  const cards = groups.map(launch => cardFor(launch, operations, runtime, state, live));
+  const cards = groups.map(launch => cardFor(launch, operations, runtime, state, live, taskId));
   const ownSessions = new Set(cards.flatMap(card => card.target?.kind === 'session' ? [card.target.session.sessionId] : []));
   const native = new Set(cards.flatMap(card => card.target?.kind === 'native' ? [card.target.agentId] : []));
   const first = groups[0]?.key;
@@ -262,7 +281,10 @@ function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | n
       } }];
     }
     const entry = calls.get(source.id) ?? source;
-    if (step.kind === 'note' && source.operation.type === 'native-wait') return coversNative(source) ? [] : [step];
+    // A returned outcome or typed notice keeps its own heading unless a mounted card already shows it.
+    // A notice carrying the agent's full output stays: the card holds only a bounded excerpt.
+    if (source.operation.type === 'native-wait' && (step.kind === 'note' || step.verb))
+      return coversNative(source) && !step.output ? [] : [step];
     if (step.id === first && cards.length)
       return [{ ...step, agentBoard: { agents: cards, wait, waiting: !!wait && !waiting?.endedAt }, status: live ? 'running' : 'done' }];
     if ((entry.operation.type === 'launch' || entry.operation.type === 'native') && groupedLaunches.has(launchIdentity(entry))) return [];
@@ -270,6 +292,9 @@ function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | n
       !!entry.operation.sessions?.length && entry.operation.sessions.every(id => ownSessions.has(id)) &&
       (entry === waiting || entry.result?.status === 'completed');
     if (mergedWait || (entry.operation.type === 'native-wait' && !entry.failed && coversNative(entry))) return [];
+    // Stopping an agent on this turn's board is its card's status; messages stay in the thread as actions.
+    const controlled = nativeControlTarget(entry);
+    if (controlled && entry.operation.type === 'stop' && native.has(controlled) && !entry.failed) return [];
     const status = entry.operation.type === 'message' && (entry.failed || entry.endedAt || entry.result)
       ? entry.failed ? 'failed' : 'done'
       : step.status;

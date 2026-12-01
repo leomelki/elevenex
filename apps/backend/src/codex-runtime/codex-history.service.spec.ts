@@ -5,6 +5,39 @@ import { join } from 'path';
 import { chatWindow } from '../desktop-workspace/desktop-chat-window.js';
 
 describe('CodexHistoryService', () => {
+  it('restores a native child lifecycle and the interrupted turn that launched it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-lifecycle-'));
+    try {
+      const timestamp = '2026-12-01T10:00:00.000Z';
+      const event = (payload: Record<string, unknown>) => ({ type: 'event_msg', timestamp, payload });
+      await writeFile(join(root, 'lifecycle.jsonl'), [
+        { type: 'session_meta', payload: { id: 'lifecycle', cwd: '/repo' } },
+        event({ type: 'task_started', turn_id: 'turn1' }),
+        event({ type: 'item_completed', item: { type: 'UserMessage', id: 'prompt', content: [{ text: 'Review' }] } }),
+        event({ type: 'item_completed', item: { type: 'SubAgentActivity', id: 'launch', kind: 'started',
+          agent_thread_id: 'child', agent_path: '/root/reviewer', model: 'reviewer' } }),
+        event({ type: 'item_completed', item: { type: 'SubAgentActivity', id: 'end', kind: 'completed',
+          agent_thread_id: 'child' } }),
+        event({ type: 'item_completed', item: { type: 'AgentMessage', id: 'result', author: '/root/reviewer',
+          message_type: 'result', content: [{ text: 'Checks passed' }] } }),
+        event({ type: 'turn_aborted', turn_id: 'turn1', reason: 'interrupted' }),
+      ].map(entry => JSON.stringify(entry)).join('\n') + '\n');
+      const snapshot = await new CodexHistoryService(root).getSubagentSnapshot('lifecycle');
+      expect(snapshot?.subagents).toMatchObject([
+        { agentId: 'child', parentToolUseId: 'launch', executionStatus: 'completed', agentPath: '/root/reviewer' },
+      ]);
+      const history = snapshot?.history;
+      expect(history).toMatchObject([
+        { id: 'prompt', kind: 'user' },
+        { id: 'launch:tool_use', kind: 'tool_use', nativeTask: { agentId: 'child' } },
+        { id: 'end', kind: 'system', nativeTask: { agentId: 'child', status: 'completed' } },
+        { id: 'result', kind: 'system', agentMessage: { senderId: 'child', body: 'Checks passed' } },
+        { id: 'codex-interruption:turn1', kind: 'system', notice: { kind: 'interruption' } },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('restores commentary and final phases from saved assistant receipts', async () => {
     const root = await mkdtemp(join(tmpdir(), 'codex-assistant-phase-'));
     try {

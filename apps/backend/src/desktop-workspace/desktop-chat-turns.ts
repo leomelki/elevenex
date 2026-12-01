@@ -35,6 +35,17 @@ function captureMarker(item: AgentTranscriptItem): boolean {
   return item.kind === 'system' && !!item.turnChanges && !item.content?.trim() && !item.agentMessage?.body;
 }
 
+type CompactAgentEntry = NonNullable<SessionChatCompletedTurn['agents']>[number];
+/**
+ * Folded turns rebuild their agent cards from this bounded index, so launches keep
+ * their place ahead of follow-up waits, messages and stops in a busy turn.
+ */
+function compactAgentIndex(entries: readonly CompactAgentEntry[]): CompactAgentEntry[] {
+  const kept = new Set(entries.filter(entry => entry.operation.type === 'launch' || entry.operation.type === 'native').slice(0, 16));
+  for (const entry of entries) if (kept.size < 16) kept.add(entry);
+  return entries.filter(entry => kept.has(entry));
+}
+
 /** Projects complete saved turns. The feed owns these weak fingerprints for one history revision. */
 export class ChatCompletedTurns {
   private readonly digests = new WeakMap<AgentTranscriptItem, Buffer>();
@@ -71,7 +82,9 @@ export class ChatCompletedTurns {
     for (const value of [
       item.id, item.kind, item.assistantPhase, item.timestamp, item.toolUseId, item.toolKind,
       item.toolDisplayName, item.providerToolName, item.toolName, item.isError,
-      item.content, item.toolInput, item.providerToolResult, item.nativeTask, item.agentMessage?.body,
+      item.content, item.toolInput, item.providerToolResult, item.nativeTask, item.notice,
+      item.agentMessage?.sender, item.agentMessage?.senderId, item.agentMessage?.recipient,
+      item.agentMessage?.messageType, item.agentMessage?.bodyUnavailable, item.agentMessage?.body,
       changeSummary(item.turnChanges),
     ]) {
       const encoded = typeof value === 'string' ? value : JSON.stringify(value ?? null);
@@ -166,6 +179,7 @@ export class ChatCompletedTurns {
     const counts: Partial<Record<SessionChatToolCategory, number>> = {};
     const agents: NonNullable<SessionChatCompletedTurn['agents']>[number][] = [];
     let failures = 0;
+    let events = 0;
     let ended = -Infinity;
     let beforeReply = 0;
     for (let index = 1; index < rows.length; index++) {
@@ -176,9 +190,14 @@ export class ChatCompletedTurns {
       if (index < reply.start) beforeReply++;
       const peer = links.peer(item);
       if (item.kind === 'tool_result' && peer) continue;
-      if (agents.length < 16 && (item.kind === 'tool_use' || item.nativeTask)) {
+      if (agents.length < 64 && (item.kind === 'tool_use' || item.nativeTask || item.agentMessage?.senderId)) {
         const entry = chatAgentEntry(item, peer);
         if (entry && ['launch', 'native', 'wait', 'native-wait', 'message', 'stop'].includes(entry.operation.type)) agents.push(entry);
+      }
+      if (item.notice) {
+        events++;
+        if (item.notice.tone === 'danger') failures++;
+        continue;
       }
       const error = item.kind === 'error' || chatItemFailed(item);
       const category = item.kind === 'tool_use' ? sessionChatToolCategory(item.toolKind)
@@ -190,17 +209,21 @@ export class ChatCompletedTurns {
     }
     const outcome = summarizeTurnChanges(rows, SESSION_CHAT_TURN_FILES_LIMIT);
     const started = Date.parse(rows[0].timestamp);
+    const lastOutcome = rows.findLast(row =>
+      (row.kind === 'assistant' && row.content?.trim()) || row.kind === 'error' || row.notice?.kind === 'interruption');
     return {
       ...this.message(rows[0]),
       completedTurn: {
         revision: this.revision(rows),
         endId: items.at(-1)!.id,
         reply: reply.records,
-        ...(agents.length ? { agents } : {}),
+        ...(agents.length ? { agents: compactAgentIndex(agents) } : {}),
         beforeReply,
         total: hidden.length,
         counts,
         failures,
+        ...(events ? { events } : {}),
+        ...(lastOutcome?.notice?.kind === 'interruption' && lastOutcome.notice.tone !== 'danger' ? { interrupted: true as const } : {}),
         ...(Number.isFinite(started) && Number.isFinite(ended) ? { duration: Math.max(0, (ended - started) / 1000) } : {}),
         ...(outcome ? { changes: outcome } : {}),
       } satisfies SessionChatCompletedTurn,

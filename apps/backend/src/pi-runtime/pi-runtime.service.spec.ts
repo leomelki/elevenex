@@ -1467,6 +1467,32 @@ describe('PiRuntimeService lifecycle', () => {
     expect(mockSpawn).not.toHaveBeenCalled();
   });
 
+  it('restores Pi compaction and interruption as activity in the same turn', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pi-transcript-notices-'));
+    try {
+      const path = join(root, 'session.jsonl');
+      const timestamp = Date.parse('2026-11-22T09:00:00Z');
+      const content = [{ type: 'text', text: 'Report progress' }];
+      const records = [
+        { id: 'prompt', type: 'message', message: { role: 'user', timestamp, content } },
+        { id: 'compact', type: 'compaction', timestamp: new Date(timestamp + 1).toISOString(), tokensBefore: 90000 },
+        { id: 'reply', type: 'message', message: {
+          role: 'assistant', timestamp: timestamp + 2, stopReason: 'aborted', content: [{ type: 'text', text: 'Partial reply' }],
+        } },
+      ];
+      await writeFile(path, records.map(record => JSON.stringify(record)).join('\n') + '\n');
+      const { service } = createService({ piSessionPath: path });
+      expect(await service.getHistory(1)).toMatchObject([
+        { kind: 'user', content: 'Report progress' },
+        { kind: 'system', notice: { kind: 'compaction' } },
+        { kind: 'assistant', content: 'Partial reply' },
+        { kind: 'system', notice: { kind: 'interruption' } },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('keeps one prompt and one tool across Pi events and a saved transcript without signatures', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pi-transcript-identities-'));
     try {

@@ -96,7 +96,9 @@ import {
   textValue,
 } from './codex-subagents.js';
 import { CodexSubagentMetadataLoader } from './codex-subagent-metadata.js';
-import { codexAgentMessage, codexAssistantPhase } from './codex-agent-message.js';
+import { codexAgentMessage, codexAgentPaths, codexAssistantPhase, linkCodexMessage } from './codex-agent-message.js';
+import { codexInterruption, codexModelReroute, codexPlanUpdate, codexSubagentActivity } from './codex-transcript-notices.js';
+import { TranscriptNoticeTail, transcriptNotice } from '../agent-runtime/transcript-notice.js';
 import type {
   ClaudeSubagentState,
   ClaudeSubagentHistoryPayload,
@@ -117,6 +119,7 @@ type CodexTurnEvent =
   | Exclude<ThreadEvent, { item: ThreadItem }>
   | { type: 'item.started' | 'item.updated' | 'item.completed'; item: CodexThreadItem }
   | { type: 'user.message'; message: { id: string; text: string } }
+  | { type: 'transcript.notice'; item: ClaudeTranscriptItem; liveOnly?: true }
   | { type: 'turn.interrupted' };
 
 const CODEX_STOP_UNCONFIRMED_MESSAGE =
@@ -375,7 +378,9 @@ export class CodexRuntimeService
   }
 
   async getHistory(sessionId: number, options?: { changeDetails?: 'summary' }): Promise<ClaudeTranscriptItem[]> {
-    const history = await this.loadProviderHistory(sessionId);
+    const saved = await this.loadProviderHistory(sessionId);
+    const state = this.runtimeStates.get(sessionId);
+    const history = state?.notices.merge(saved, state.liveItems) ?? saved;
     if (!this.turnChanges) return history;
     const session = await this.sessionsService.findOne(sessionId);
     return this.turnChanges.attachHistory(sessionId, 'codex', session.codexSessionId, history, options?.changeDetails);
@@ -1056,6 +1061,13 @@ export class CodexRuntimeService
       if (!threadId || (threadId !== rootId && !tracker.agents.has(threadId)))
         continue;
       const raw = record(params.item);
+      if (threadId === rootId && notification.method === 'item/completed' && !this.activeRuns.has(sessionId) &&
+          (raw.type === 'agent_message' || (raw.type === 'agentMessage' && raw.author))) {
+        const incoming = codexAgentMessage(raw);
+        const id = textValue(raw.id);
+        if (incoming && id)
+          this.publishTranscriptNotice(sessionId, { ...incoming, id, timestamp, receivedAt: timestamp }, false);
+      }
       if (
         notification.method === 'turn/completed' ||
         (notification.method === 'error' && !params.willRetry)
@@ -1081,6 +1093,8 @@ export class CodexRuntimeService
           const status =
             raw.kind === 'completed'
               ? 'completed'
+              : raw.kind === 'failed'
+                ? 'error'
               : raw.kind === 'interrupted'
                 ? 'interrupted'
                 : raw.kind === 'started'
@@ -1097,6 +1111,7 @@ export class CodexRuntimeService
                     }
                   : {}),
                 ...(status ? { executionStatus: status } : {}),
+                ...(raw.kind === 'started' && !old?.parentToolUseId ? { parentToolUseId: textValue(raw.id) } : {}),
                 ...(textValue(raw.agentPath)
                   ? { agentPath: textValue(raw.agentPath) }
                   : {}),
@@ -1111,6 +1126,13 @@ export class CodexRuntimeService
             ),
           ]);
           this.loadSubagentMetadata(sessionId, id);
+        }
+        if (notification.method === 'item/completed') {
+          const activity = codexSubagentActivity(raw, timestamp);
+          if (activity && threadId === rootId && !this.activeRuns.has(sessionId))
+            this.publishTranscriptNotice(sessionId, activity, false);
+          else if (activity && threadId !== rootId)
+            tracker.storeItem(threadId, activity);
         }
       }
       if (
@@ -1246,6 +1268,7 @@ export class CodexRuntimeService
               kind: 'system',
               content: incoming.content,
               agentMessage: incoming.agentMessage,
+              notice: incoming.notice,
               timestamp,
             });
           } else if (
@@ -1394,6 +1417,7 @@ export class CodexRuntimeService
       rewoundSessionId, rewindTarget.promptTimestamp);
 
     const state = this.ensureRuntimeState(sessionId);
+    state.notices.clear();
     state.codexSessionId = rewoundSessionId;
     state.runPhase = 'idle';
     state.sessionState = 'idle';
@@ -2662,6 +2686,11 @@ export class CodexRuntimeService
       this.emitSessionMetadata(sessionId, state, cwd);
       return;
     }
+    if (event.type === 'transcript.notice') {
+      if (event.liveOnly) this.upsertLiveItem(sessionId, event.item, 'message_start', true);
+      else this.publishTranscriptNotice(sessionId, event.item, true);
+      return;
+    }
     if (event.type === 'item.started' || event.type === 'item.updated') {
       this.handleItemEvent(
         sessionId,
@@ -2695,6 +2724,16 @@ export class CodexRuntimeService
     }
   }
 
+  private publishTranscriptNotice(sessionId: number, item: ClaudeTranscriptItem, live: boolean): void {
+    const state = this.ensureRuntimeState(sessionId);
+    if (item.agentMessage && !item.agentMessage.senderId)
+      item = linkCodexMessage(item, codexAgentPaths(this.tracker(sessionId).agents.values()));
+    state.notices.remember(item);
+    const eventType = item.kind === 'tool_use' ? 'tool_use' : 'message_start';
+    if (live) this.upsertLiveItem(sessionId, item, eventType, true);
+    else this.emitEvent({ type: eventType, payload: { sessionId, item, historyChanged: true } });
+  }
+
   private handleItemEvent(
     sessionId: number,
     item: CodexThreadItem,
@@ -2703,19 +2742,13 @@ export class CodexRuntimeService
     const timestamp = new Date().toISOString();
     const incoming = item as unknown as ClaudeTranscriptItem & { type: string };
     if (incoming.type === 'collaboration_message' && incoming.agentMessage) {
-      this.upsertLiveItem(
-        sessionId,
-        {
-          id: incoming.id,
-          kind: 'system',
-          content: incoming.content,
-          agentMessage: incoming.agentMessage,
-          timestamp,
-          receivedAt: timestamp,
-        },
-        'message_start',
-        terminal,
-      );
+      const message: ClaudeTranscriptItem = {
+        id: incoming.id, kind: 'system', content: incoming.content,
+        agentMessage: incoming.agentMessage, notice: incoming.notice,
+        timestamp, receivedAt: timestamp,
+      };
+      if (terminal) this.publishTranscriptNotice(sessionId, message, true);
+      else this.upsertLiveItem(sessionId, message, 'message_start', false);
       return;
     }
     const planItem = item as unknown as {
@@ -3019,6 +3052,7 @@ export class CodexRuntimeService
     if (!codexSessionId || state.codexSessionId === codexSessionId) {
       return;
     }
+    if (state.codexSessionId) state.notices.clear();
     state.codexSessionId = codexSessionId;
     // Emit the session-created event immediately so the frontend can render
     // the thread id without waiting on the DB round-trip.
@@ -3115,6 +3149,10 @@ export class CodexRuntimeService
     const state = this.ensureRuntimeState(sessionId);
     this.queuedDispatches.clear(state);
     if (!this.unconfirmedStops.has(sessionId)) {
+      const run = this.activeRuns.get(sessionId);
+      if (run?.turnId && state.liveItems.length)
+        this.publishTranscriptNotice(sessionId, codexInterruption(run.turnId, new Date().toISOString(),
+          run.interruptRequested ? 'interrupted' : undefined), true);
       state.runPhase = 'idle';
       state.sessionState = 'idle';
       state.canInterrupt = false;
@@ -3180,6 +3218,7 @@ export class CodexRuntimeService
           existing.codexSessionId !== codexSessionId
         ) {
           this.subagentTrackers.delete(sessionId);
+          existing.notices.clear();
           this.subagentRestores.delete(sessionId);
           if (this.backgroundRefs.delete(sessionId)) this.appServer.release();
         }
@@ -3203,6 +3242,7 @@ export class CodexRuntimeService
       pendingPrompts: [],
       queuePaused: false,
       liveItems: [],
+      notices: new TranscriptNoticeTail(),
       pendingPermissionRequest: null,
       pendingUserInputRequest: null,
       asyncUserInputRequests: new Map(),
@@ -3377,7 +3417,7 @@ export class CodexRuntimeService
     item = { ...existing, ...item, timestamp: existing.timestamp, receivedAt: existing.receivedAt,
       ...(!item.content && existing.content ? { content: existing.content } : {}) };
     state.liveItems = state.liveItems.with(position, item);
-    if (item.agentMessage) {
+    if (item.agentMessage || item.notice) {
       // Routing and payload may arrive together only on the completed item.
       this.emitEvent({ type: 'message_start', payload: { sessionId, item } });
       return;
@@ -4024,6 +4064,7 @@ export class CodexRuntimeService
         notification.method.startsWith('item/') ||
         notification.method === 'thread/tokenUsage/updated' ||
         notification.method === 'serverRequest/resolved' ||
+        notification.method === 'model/rerouted' ||
         (notification.method === 'error' &&
           (params?.threadId != null || params?.turnId != null));
       if (turnScoped) {
@@ -4059,6 +4100,19 @@ export class CodexRuntimeService
         case 'turn/started': {
           if (!matchesThread(params)) return;
           push({ type: 'turn.started' });
+          return;
+        }
+        case 'model/rerouted': {
+          if (!turnIdFilter) return;
+          const item = codexModelReroute(turnIdFilter, new Date().toISOString(), record(params));
+          if (item) push({ type: 'transcript.notice', item });
+          return;
+        }
+        case 'turn/plan/updated': {
+          if (!turnIdFilter) return;
+          const item = codexPlanUpdate(turnIdFilter, new Date().toISOString(), record(params));
+          // Saved update_plan calls already expose their checklists in the history timeline.
+          if (item) push({ type: 'transcript.notice', item, liveOnly: true });
           return;
         }
         case 'thread/tokenUsage/updated': {
@@ -4152,10 +4206,21 @@ export class CodexRuntimeService
                   : item.status === 'declined' || item.status === 'failed' || item.exitCode ? 'failed' : 'completed');
           }
           if (params?.item?.type === 'contextCompaction') {
+            const timestamp = new Date().toISOString();
+            if (turnIdFilter)
+              push({ type: 'transcript.notice', item: {
+                id: 'codex-compaction:' + turnIdFilter, timestamp,
+                ...transcriptNotice('compaction', 'Context compacted'),
+              } });
             state.activityNotifications = [...(state.activityNotifications ?? []).filter(note => note.key !== 'compaction'), {
-              key: 'compaction', text: 'Context compacted', priority: 'low' as const, timestamp: new Date().toISOString(),
+              key: 'compaction', text: 'Context compacted', priority: 'low' as const, timestamp,
             }].slice(-8);
             this.emitRunState(sessionId);
+          }
+          const activity = codexSubagentActivity(record(params?.item), new Date().toISOString());
+          if (activity) {
+            push({ type: 'transcript.notice', item: activity });
+            return;
           }
           this.receiveCodexAsyncUserInput(sessionId, params?.item);
           const message = codexUserMessage(params?.item);
@@ -4222,6 +4287,11 @@ export class CodexRuntimeService
               info.responseStreamDisconnected).httpStatusCode;
             const message = textValue(error.message)?.slice(0, 1000) ?? '';
             const attempt = /^Reconnecting\.\.\. (\d{1,3})\/(\d{1,3})$/.exec(message);
+            if (turnIdFilter) push({ type: 'transcript.notice', item: {
+              id: 'codex-retry:' + turnIdFilter, timestamp: new Date().toISOString(),
+              ...transcriptNotice('retry', 'Retrying provider request',
+                attempt ? 'Attempt ' + attempt[1] + ' of ' + attempt[2] : message, 'warning'),
+            } });
             state.latestApiRetry = {
               attempt: attempt ? Number(attempt[1]) : 0,
               maxRetries: attempt ? Number(attempt[2]) : 0,

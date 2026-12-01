@@ -13,7 +13,9 @@ import { randomUUID } from 'crypto';
 import { codexWebSearchInput } from './codex-web-search.js';
 import { codexHistoryTools } from './codex-history-tools.js';
 import { orderCodexHistory } from './codex-history-order.js';
-import { codexAgentMessage, codexAssistantPhase } from './codex-agent-message.js';
+import { codexAgentMessage, codexAgentPaths, codexAssistantPhase, linkCodexMessage } from './codex-agent-message.js';
+import { codexInterruption, codexModelReroute, codexSubagentActivity } from './codex-transcript-notices.js';
+import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 import { promises as fs } from 'fs';
 import { createReadStream } from 'fs';
 import { homedir } from 'os';
@@ -232,25 +234,6 @@ export class CodexHistoryService {
             threadId,
           );
         }
-      } else if (raw.type === 'item_completed') {
-        const activity = record(raw.item);
-        const id = textValue(activity.agent_thread_id);
-        if (
-          activity.type === 'SubAgentActivity' &&
-          id &&
-          tracker.agents.has(id)
-        ) {
-          const status =
-            activity.kind === 'completed'
-              ? 'completed'
-              : activity.kind === 'interrupted'
-                ? 'interrupted'
-                : activity.kind === 'started'
-                  ? 'running'
-                  : undefined;
-          if (status)
-            tracker.upsert(id, { executionStatus: status }, timestamp);
-        }
       }
     }
     const lastTurn = [...snapshot.records]
@@ -266,8 +249,9 @@ export class CodexHistoryService {
           ].includes(String(record(entry.payload).type)),
       );
     const lastTurnType = record(lastTurn?.payload).type;
+    const paths = codexAgentPaths(tracker.agents.values());
     return {
-      history,
+      history: paths.size ? history.map(item => linkCodexMessage(item, paths)) : history,
       subagents: [...tracker.agents.values()],
       displayName: snapshot.displayName,
       agentType: snapshot.agentType,
@@ -602,6 +586,7 @@ export class CodexHistoryService {
     const { native, nativeToolIds, wrappers } = codexHistoryTools(records);
     const asyncQuestions = new Map<string, ClaudeTranscriptItem>();
     const answeredQuestions = new Map<string, ClaudeTranscriptItem>();
+    let activeTurnId: string | undefined;
     const responseMessages = new Set(
       records.flatMap((entry) => {
         if (entry.type !== 'response_item') return [];
@@ -615,6 +600,18 @@ export class CodexHistoryService {
     for (const [index, record] of records.entries()) {
       const timestamp =
         stringValue(record.timestamp) ?? new Date().toISOString();
+      const event = asRecord(record.payload);
+      if (record.type === 'turn_context' ||
+          (record.type === 'event_msg' && event?.type === 'task_started'))
+        activeTurnId = textValue(event?.turn_id ?? event?.turnId) ?? activeTurnId;
+      if (record.type === 'compacted') {
+        items.push({
+          id: 'codex-compaction:' + (activeTurnId ?? index),
+          transcriptMessageId: this.recordAnchorId(index), timestamp,
+          ...transcriptNotice('compaction', 'Context compacted'),
+        });
+        continue;
+      }
       const nativeTools = native.get(index);
       if (nativeTools) {
         items.push(...nativeTools);
@@ -673,6 +670,31 @@ export class CodexHistoryService {
       if (record.type === 'event_msg') {
         const payload = asRecord(record.payload);
         const completed = asRecord(payload?.item);
+        const anchor = this.recordAnchorId(index);
+        if (payload?.type === 'turn_aborted') {
+          items.push({ ...codexInterruption(textValue(payload.turn_id ?? payload.turnId) ?? activeTurnId ?? anchor,
+            timestamp, payload.reason), transcriptMessageId: anchor });
+          continue;
+        }
+        if (payload?.type === 'model_reroute' || payload?.type === 'model_rerouted') {
+          const item = codexModelReroute(textValue(payload.turn_id ?? payload.turnId) ?? activeTurnId ?? anchor, timestamp, payload);
+          if (item) items.push({ ...item, transcriptMessageId: anchor });
+          continue;
+        }
+        if (payload?.type === 'item_completed' && completed) {
+          const activity = codexSubagentActivity(completed, timestamp);
+          if (activity) {
+            items.push({ ...activity, transcriptMessageId: anchor });
+            continue;
+          }
+          if ((completed.type === 'AgentMessage' || completed.type === 'agentMessage') && completed.author) {
+            const message = codexAgentMessage(completed);
+            if (message) items.push({
+              ...message, id: textValue(completed.id) ?? anchor, timestamp, transcriptMessageId: anchor,
+            });
+            continue;
+          }
+        }
         if (
           payload?.type === 'item_completed' &&
           completed?.type === 'AgentMessage' &&

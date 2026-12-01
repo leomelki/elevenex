@@ -9,6 +9,7 @@ import {
 import { and, desc, eq, gt, isNull, ne } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 import type {
   AgentAutocompleteItem,
   AgentImageInput,
@@ -529,7 +530,7 @@ export class AntigravityRuntimeProvider
     const children = parent ? await readAntigravityChildren(root, parent) : [];
     // Retain the scoped parent/row as the authority. Never use a renderer-supplied path.
     const siblings = selected && entry ? entry.children.records : recorded;
-    const history = await readAntigravityBatchHistory(
+    const { history, partial } = await readAntigravityBatchHistory(
       root,
       batch,
       children,
@@ -544,6 +545,7 @@ export class AntigravityRuntimeProvider
     return {
       subagent,
       history,
+      ...(partial ? { retention: 'partial' as const } : {}),
       transcriptAvailable: history.length > 0,
       transcriptState: history.length
         ? 'available'
@@ -1052,6 +1054,7 @@ export class AntigravityRuntimeProvider
     let capture: TurnChangeCapture | undefined;
     let titleJob: TitleJob | undefined;
     let successful = false;
+    let cancelled = false;
     let failure: Error | undefined;
     const cwd = session.worktreePath;
     try {
@@ -1135,7 +1138,8 @@ export class AntigravityRuntimeProvider
       if (!entry.stopping) await this.settleBackground(entry);
       if (!acpText(result.stopReason))
         throw new Error('Antigravity did not confirm completion.');
-      successful = !entry.stopping && result.stopReason !== 'cancelled';
+      cancelled = result.stopReason === 'cancelled';
+      successful = !entry.stopping && !cancelled;
       if (successful) this.quota.available(entry.options.model?.current);
       if (!successful && entry.pendingPrompts.length) entry.queuePaused = true;
     } catch (error) {
@@ -1146,6 +1150,11 @@ export class AntigravityRuntimeProvider
           : this.fail(entry, error);
       receipt.reject(failure);
     } finally {
+      if (entry.turn && (entry.stopping || cancelled))
+        entry.liveItems.push({
+          id: entry.turn.id + ':interrupted', timestamp: new Date().toISOString(),
+          ...transcriptNotice('interruption', entry.stopping ? 'Stopped by user' : 'Antigravity stopped'),
+        });
       if (titleJob) {
         titleJob.turnSettled = true;
         this.applyTitleFallback(entry.id, titleJob);

@@ -57,6 +57,7 @@ import { OpenCodeCatalogService } from './opencode-catalog.service.js';
 import { loadOpenCodeModels } from './opencode-model-catalog.js';
 import {
   openCodeModel,
+  openCodeMessageOutcome,
   openCodePartItems,
   openCodePermission,
   openCodeQuestion,
@@ -678,6 +679,8 @@ export class OpenCodeAgentRuntimeProvider
           await this.syncNativeAgent(entry, message.agent);
         if (message.role === 'assistant') {
           state.contextUsage = this.contextUsage(entry, message);
+          const outcome = openCodeMessageOutcome(message);
+          if (outcome) this.emitTranscriptItem(entry, outcome);
           this.emitState(entry);
         }
         break;
@@ -789,7 +792,10 @@ export class OpenCodeAgentRuntimeProvider
           );
           if (agent) {
             agent.status = status.type === 'idle' ? 'stopped' : 'started';
-            agent.executionStatus = status.type === 'idle' ? agent.executionStatus === 'error' ? 'error' : agent.stoppedByUser ? 'interrupted' : 'completed' : 'running';
+            agent.executionStatus = status.type === 'idle'
+              ? agent.executionStatus === 'error' ? 'error'
+                : agent.stoppedByUser || agent.executionStatus === 'interrupted' ? 'interrupted' : 'completed'
+              : 'running';
             if (status.type !== 'idle') agent.stoppedByUser = false;
             agent.canStop = status.type !== 'idle';
             agent.timestamp = new Date().toISOString();
@@ -833,8 +839,10 @@ export class OpenCodeAgentRuntimeProvider
       }
       case 'session.error': {
         const child = state.subagents.find(agent => agent.agentId === event.properties.sessionID);
-        if (child && event.properties.error?.name !== 'MessageAbortedError') {
-          child.status = 'stopped'; child.executionStatus = 'error'; child.canStop = false;
+        if (child && event.properties.error) {
+          child.status = 'stopped';
+          child.executionStatus = event.properties.error.name === 'MessageAbortedError' ? 'interrupted' : 'error';
+          child.canStop = false;
           child.timestamp = new Date().toISOString(); child.completedAt = child.timestamp;
           this.emitState(entry);
           break;
@@ -851,6 +859,7 @@ export class OpenCodeAgentRuntimeProvider
           state.runtimeStatus = { status: null, compactResult: 'success' };
           state.notifications = [...state.notifications.filter(note => note.key !== 'compaction'), { key: 'compaction', text: 'Context compacted', priority: 'low' as const, timestamp: new Date().toISOString() }].slice(-8);
           this.emitState(entry);
+          void this.restore(entry, false).catch(() => undefined);
         }
         break;
       case 'server.connected':
@@ -864,39 +873,46 @@ export class OpenCodeAgentRuntimeProvider
   private emitPart(entry: RuntimeEntry, part: Part): void {
     let settled = false;
     for (const item of entry.transcript.partItems(part)) {
-      const index = entry.state.liveItems.findIndex(
-        (existing) => existing.id === item.id,
-      );
-      entry.state.liveItems =
-        index < 0
-          ? [...entry.state.liveItems, item]
-          : entry.state.liveItems.map((existing, position) =>
-              position === index ? item : existing,
-            );
-      this.emit('event', {
-        type:
-          item.kind === 'tool_use'
-            ? 'tool_use'
-            : item.kind === 'tool_result'
-              ? 'tool_result'
-              : item.kind === 'thinking'
-                ? 'thinking_start'
-                : 'message_start',
-        payload: { sessionId: entry.state.sessionId, item },
-      });
-      const result = item.kind === 'system' ? item.nativeTask : undefined;
-      if (result?.status !== 'completed' && result?.status !== 'error') continue;
+      this.emitTranscriptItem(entry, item);
+      const result = item.nativeTask;
+      if (!result) continue;
       const agent = entry.state.subagents.find(child => child.agentId === result.agentId);
-      if (!agent || (agent.status === 'stopped' && agent.executionStatus === result.status &&
-          (!result.detail || agent.lastAssistantMessage === result.detail))) continue;
+      if (!agent) continue;
+      if (item.kind === 'tool_use' && item.toolUseId && agent.parentToolUseId !== item.toolUseId) {
+        agent.parentToolUseId = item.toolUseId;
+        if (part.type === 'tool') {
+          const input = part.state.input;
+          if (typeof input.prompt === 'string') agent.prompt = input.prompt;
+          if (typeof input.description === 'string') agent.taskTitle = input.description;
+          const role = input.agent ?? input.subagent_type;
+          if (typeof role === 'string') agent.agentType = role;
+        }
+        settled = true;
+      }
+      if (item.kind !== 'system' || !result.status || result.status === 'running') continue;
+      const outcome = result.status === 'stopped' ? 'interrupted' : result.status;
+      if (agent.status === 'stopped' && agent.executionStatus === outcome &&
+          (!result.detail || agent.lastAssistantMessage === result.detail)) continue;
       agent.status = 'stopped';
-      agent.executionStatus = result.status;
+      agent.executionStatus = outcome;
       agent.lastAssistantMessage = result.detail ?? agent.lastAssistantMessage;
       agent.completedAt = item.timestamp;
       agent.canStop = false;
       settled = true;
     }
     if (settled) this.emitState(entry);
+  }
+
+  private emitTranscriptItem(entry: RuntimeEntry, item: ClaudeTranscriptItem): void {
+    const { state } = entry;
+    const index = state.liveItems.findIndex(existing => existing.id === item.id);
+    state.liveItems = index < 0 ? [...state.liveItems, item] : state.liveItems.with(index, item);
+    this.emit('event', {
+      type: item.kind === 'tool_use' ? 'tool_use' :
+        item.kind === 'tool_result' ? 'tool_result' :
+          item.kind === 'thinking' ? 'thinking_start' : 'message_start',
+      payload: { sessionId: state.sessionId, item },
+    });
   }
   private syncRequests(entry: RuntimeEntry): void {
     entry.state.pendingPermissionRequest = entry.permissions[0]
@@ -1694,7 +1710,7 @@ export class OpenCodeAgentRuntimeProvider
     entry.questions = entry.questions.filter(request => request.sessionID !== agentId);
     this.syncRequests(entry);
   }
-  async getSubagentHistory(sessionId: number, agentId: string) {
+  async getSubagentHistory(sessionId: number, agentId: string, options?: { page?: string }) {
     const entry = await this.ensure(sessionId);
     if (
       !(await this.resolveOwnership(entry, agentId)) ||
@@ -1703,8 +1719,10 @@ export class OpenCodeAgentRuntimeProvider
       throw new BadRequestException(
         'Subagent does not belong to this session.',
       );
-    const messages =
-      (await entry.client!.session.messages({ sessionID: agentId })).data ?? [];
+    const client = entry.client!;
+    const signal = entry.controller.signal;
+    const page = await client.childHistory?.(agentId, options?.page, signal);
+    const messages = page?.messages ?? (await client.session.messages({ sessionID: agentId }, { signal })).data ?? [];
     if (this.entries.get(sessionId) !== entry || entry.controller.signal.aborted || !this.owns(entry, agentId))
       throw new BadRequestException('Agent is no longer available.');
     this.syncSubagents(entry);
@@ -1717,10 +1735,14 @@ export class OpenCodeAgentRuntimeProvider
       for (const part of parts)
         if (part.sessionID === agentId && part.messageID === info.id) transcript.putPart(part);
     }
+    const history = transcript.history();
+    const prompt = subagent.prompt ?? (!page?.next && !page?.partial ? history.find(item => item.kind === 'user')?.content : undefined);
     return {
-      subagent: { ...subagent },
-      history: transcript.history(),
-      transcriptAvailable: true,
+      subagent: { ...subagent, prompt },
+      history,
+      transcriptAvailable: history.length > 0,
+      ...(page?.next ? { nextNativePage: page.next } : {}),
+      ...(page?.partial ? { retention: 'partial' as const } : {}),
     };
   }
   async forkConversation(request: AgentForkConversationRequest) {

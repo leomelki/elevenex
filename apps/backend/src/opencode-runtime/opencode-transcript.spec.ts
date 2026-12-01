@@ -1,5 +1,6 @@
 import {
   openCodeModel,
+  openCodeMessageOutcome,
   openCodePartItems,
   openCodePermissionRules,
   openCodeQuestion,
@@ -104,7 +105,8 @@ describe('OpenCode protocol normalization', () => {
     expect(openCodePartItems({
       id: 'result', messageID: 'm', sessionID: 'ses_parent', type: 'text', synthetic: true,
       text: '<task id="ses_reviewer" state="completed">\n<task_result>Review complete.</task_result>\n</task>',
-    }, info)[0]).toMatchObject({ kind: 'system', content: 'Review complete.', nativeTask: { agentId: 'ses_reviewer', status: 'completed' } });
+    }, info)[0]).toMatchObject({ kind: 'system', notice: { kind: 'agent', title: 'Agent finished' },
+      nativeTask: { agentId: 'ses_reviewer', status: 'completed', detail: 'Review complete.' } });
   });
   it('preserves typed v2 forms including numeric and multiselect fields', () => {
     const request = openCodeQuestion({
@@ -163,5 +165,27 @@ describe('OpenCode protocol normalization', () => {
         .flatMap((part) => openCodePartItems(part, mapped.info))
         .map((item) => item.kind),
     ).toEqual(['thinking', 'assistant']);
+  });
+
+  it('normalizes native V2 skills, background handoffs and interrupted steps from saved messages', () => {
+    const time = { created: 1 };
+    const skill = v2Message('ses_parent', {
+      id: 'skill', time, type: 'skill', skill: 'quality-checks', name: 'Quality checks', text: 'Skill instructions',
+    })!;
+    expect(openCodePartItems(skill.parts[0], skill.info)[0]).toMatchObject({
+      kind: 'system', notice: { kind: 'skill' }, content: 'Loaded skill Quality checks',
+    });
+    const handoff = v2Message('ses_parent', {
+      id: 'handoff', time, type: 'synthetic',
+      text: '<subagent sessionID="ses_child" state="completed" description="Review">\nChanges checked.\n</subagent>',
+    })!;
+    expect(openCodePartItems(handoff.parts[0], handoff.info)[0]).toMatchObject({
+      kind: 'system', nativeTask: { agentId: 'ses_child', status: 'completed', detail: 'Changes checked.' },
+    });
+    const aborted = v2Message('ses_parent', { id: 'aborted', time, type: 'assistant', agent: 'build',
+      model: { id: 'model', providerID: 'provider' }, content: [], error: { type: 'aborted', message: 'Step interrupted' } })!;
+    expect(openCodeMessageOutcome(aborted.info)).toMatchObject({
+      id: 'aborted:error', kind: 'system', notice: { kind: 'interruption', tone: 'info' },
+    });
   });
 });

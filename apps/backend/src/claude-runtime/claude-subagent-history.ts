@@ -45,9 +45,9 @@ function parseRecord(line: string): ClaudeChildRecord | null {
   try {
     const record = JSON.parse(line) as ClaudeChildRecord;
     return record &&
-      (record.type === 'assistant' || record.type === 'user') &&
-      record.message &&
-      typeof record.uuid === 'string'
+      typeof record.uuid === 'string' &&
+      ((record.type === 'system') ||
+        ((record.type === 'assistant' || record.type === 'user') && record.message))
       ? record
       : null;
   } catch {

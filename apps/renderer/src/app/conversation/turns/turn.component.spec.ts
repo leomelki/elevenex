@@ -16,6 +16,22 @@ class ReplyHostComponent {
 }
 
 describe("turn work disclosure", () => {
+  it('moves focus into the turn before reopening work hides its focused outcome', () => {
+    const fixture = TestBed.createComponent(TurnComponent);
+    fixture.componentRef.setInput('agentCards', [{
+      id: 'check', title: 'Review', status: 'completed', detail: '', target: { kind: 'native', agentId: 'reviewer' },
+    }]);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    const chip = host.querySelector<HTMLButtonElement>('.agent-chip')!;
+    chip.focus();
+    expect(document.activeElement).toBe(chip);
+    fixture.componentRef.setInput('status', 'live');
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(host);
+    expect(chip.closest('ex-fold')?.hasAttribute('inert')).toBe(true);
+    fixture.destroy();
+  });
   it('keeps a dwell across the reply and Worked, and retains independent keyboard focus', () => {
     vi.useFakeTimers();
     const fixture = TestBed.createComponent(TurnComponent);

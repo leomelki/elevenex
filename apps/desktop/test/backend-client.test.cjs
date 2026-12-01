@@ -859,6 +859,21 @@ test('chat preserves a bounded message prefix with a validated content reference
   assert.throws(() => parse({ ...row, kind: 'tool_result', textSource: source }));
 });
 
+test('chat validates provider notices without exposing raw metadata', () => {
+  const { parseChatPage } = require('../dist/backend-client/session-chat-validation');
+  const notice = { kind: 'skill', title: 'Loaded skill checks', tone: 'info' };
+  const row = { id: 'notice', kind: 'system', text: notice.title, timestamp: '',
+    toolId: null, toolKind: null, toolName: null, input: '', error: false, truncated: false };
+  const parse = item => parseChatPage({
+    taskId: 1, sessionId: 2, cursor: 'next', reset: true, items: [item],
+    before: null, events: [], state: chatState,
+  }, 1, 2).items[0];
+  assert.deepEqual(parse({ ...row, notice: { ...notice, extra: 'internal' } }).notice, notice);
+  for (const invalid of [{ ...notice, kind: 'raw' }, { ...notice, title: 'x'.repeat(241) }, { ...notice, tone: 'neutral' }])
+    assert.throws(() => parse({ ...row, notice: invalid }));
+  assert.throws(() => parse({ ...row, kind: 'user', notice }));
+});
+
 test('chat preserves bounded confirmation details and passes only the scoped elicitation answer', () => {
   const { parseChatAction, parseChatState } = require('../dist/backend-client/session-chat-validation');
   const question = { id: 'elicitation', message: 'Allow Computer Use to use "Google Chrome"?', questions: [], url: null };
@@ -1244,6 +1259,13 @@ test('agent transcript validation checks identity, bounds, states and reported c
   assert.throws(() => parseChatAgentPage({ ...titled, agentName: 'x'.repeat(161) }, 'child'));
   assert.throws(() => parseChatAgentPage({ ...titled, title: 'x'.repeat(301) }, 'child'));
   assert.throws(() => parseChatAgentPage({ ...titled, role: 7 }, 'child'));
+  assert.equal(parseChatAgentPage(value, 'child').history, undefined);
+  assert.equal(parseChatAgentPage({ ...value, history: 'partial' }, 'child').history, 'partial');
+  assert.throws(() => parseChatAgentPage({ ...value, history: 'complete' }, 'child'));
+  const { parseAgentEntry } = require('../dist/backend-client/session-agent-values');
+  const control = parseAgentEntry({ id: 'send', at: '2026-11-24T02:00:00.000Z', operation: { type: 'message', agents: ['thread-1'], message: 'More' },
+    result: { agentId: 'thread-1', delivery: 'accepted' } }, false);
+  assert.deepEqual([control.operation.agents, control.operation.sessions, control.result.agentId], [['thread-1'], undefined, 'thread-1']);
   for (const malformed of [{ ...value, agentId: 'other' }, { ...value, status: 'success' }, { ...value, context: { tokens: 100, limit: 0, percentage: 50 } }, { ...value, items: Array(81).fill({}) }])
     assert.throws(() => parseChatAgentPage(malformed, 'child'));
   assert.deepEqual(parseChatAction({ type: 'background-agent', id: 'child' }), { type: 'background-agent', id: 'child' });
@@ -1367,7 +1389,8 @@ test('completed activity and tool details validate opted-in, scoped and bounded 
   const page = { taskId: 5, sessionId: 9, cursor: 'cursor', reset: true, state, items: [{ ...record('prompt', 'user'), completedTurn: summary }], events: [], before: null };
   assert.equal(parseChatPage(page, 5, 9, 'progressive', true).items[0].completedTurn.revision, revision);
   assert.throws(() => parseChatPage(page, 5, 9, 'progressive'), /incompatible/);
-  for (const completedTurn of [{ ...summary, total: 0 }, { ...summary, beforeReply: 2 }, { ...summary, counts: { run: 2 } }, { ...summary, reply: [record('tool', 'tool_use')] }]) {
+  assert.equal(parseChatPage({ ...page, items: [{ ...page.items[0], completedTurn: { ...summary, total: 2, events: 1 } }] }, 5, 9, 'progressive', true).items[0].completedTurn.events, 1);
+  for (const completedTurn of [{ ...summary, events: 1 }, { ...summary, events: -1 }, { ...summary, events: 0.5 }, { ...summary, total: 0 }, { ...summary, beforeReply: 2 }, { ...summary, counts: { run: 2 } }, { ...summary, reply: [record('tool', 'tool_use')] }]) {
     assert.throws(() => parseChatPage({ ...page, items: [{ ...page.items[0], completedTurn }] }, 5, 9, 'progressive', true), /incompatible/);
   }
   const changes = { total: 14, files: [{ path: 'retry.ts', status: 'M', add: 2, del: 1 }], lineTotals: { add: 216, del: 339 } };

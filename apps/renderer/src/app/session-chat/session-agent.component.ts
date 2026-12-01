@@ -1,3 +1,4 @@
+import { NgTemplateOutlet } from "@angular/common";
 import {
   ChangeDetectionStrategy,
   Component,
@@ -13,6 +14,8 @@ import {
   viewChild,
 } from "@angular/core";
 import type {
+  BackendResult,
+  SessionAgentReference,
   SessionChatAgentPage,
   SessionChatBackgroundWork,
   SessionChatItem,
@@ -44,10 +47,30 @@ import {
   sessionToolKind,
 } from "./session-chat-tools";
 import { sessionToolHeading, sessionToolIcon, sessionToolResultHeading } from "./session-tool-heading";
+import { hasNotice, noticeView, type NoticeView } from "./session-chat-notice";
 import { formatUsage } from "./session-activity-model";
 import { sessionWorkStatus } from "./session-work-status";
 
 type StepStatus = "running" | "done" | "failed" | "unknown";
+/** Another inspectable agent started by the same turn: a native subagent or a delegated session. */
+export interface InspectableAgent {
+  /** Native agent ID, or `session:<taskId>:<id>` for a delegated session. */
+  readonly agentId: string;
+  readonly title: string;
+  readonly session?: SessionAgentReference;
+}
+export function sessionInspectionKey(session: SessionAgentReference): string {
+  // The child task is part of the identity, so a refreshed reference cannot reuse a stale target.
+  return 'session:' + (session.taskId ?? '') + ':' + session.sessionId;
+}
+/** Navigation the inspector hands back to its owner for a delegated session. */
+export interface SessionAgentNavigation {
+  readonly session: SessionAgentReference;
+  readonly action: 'open' | 'answer' | 'message';
+}
+const harnessNames: Readonly<Record<string, string>> = {
+  claude: "Claude Code", codex: "Codex", opencode: "OpenCode", pi: "Pi", antigravity: "Antigravity",
+};
 interface AgentRow {
   readonly item: SessionChatItem;
   readonly tool: ToolPresentation | null;
@@ -66,6 +89,7 @@ const LIVE = new Set(["pending", "running", "waiting"]);
 @Component({
   selector: "ex-session-agent",
   imports: [
+    NgTemplateOutlet,
     ChatScrollComponent,
     AgentMarkComponent,
     MarkdownComponent,
@@ -93,6 +117,16 @@ export class SessionAgentComponent {
   readonly unreachable = input(false);
   /** The live Activity record, when the agent is still listed; supplies usage. */
   readonly work = input<SessionChatBackgroundWork | null>(null);
+  /** Inspectable agents of the turn that started this one, in board order. */
+  readonly siblings = input<readonly InspectableAgent[]>([]);
+  /** The outcome detail the turn already shows for this agent, such as its failure reason. */
+  readonly detailHint = input("");
+  /** A delegated session to read through the scoped transcript API instead of native agent history. */
+  readonly session = input<SessionAgentReference | null>(null);
+  /** The parent conversation's task; another task marks the session as living elsewhere. */
+  readonly parentTaskId = input<number>();
+  readonly navigated = output<SessionAgentNavigation>();
+  readonly stepped = output<InspectableAgent>();
   readonly copiedCode = input<string | null>(null);
   readonly copyRequested = output<string>();
   readonly linkRequested = output<string>();
@@ -111,6 +145,7 @@ export class SessionAgentComponent {
       this.work()?.title ||
       this.page()?.title ||
       this.page()?.label ||
+      this.session()?.title ||
       "Agent details",
   );
   protected readonly identity = computed(() => {
@@ -135,6 +170,51 @@ export class SessionAgentComponent {
   protected readonly resultLong = computed(() => (this.result()?.text.length ?? 0) > 420 ||
     (this.result()?.text.split('\n', 7).length ?? 0) > 6);
   readonly state = computed(() => sessionWorkStatus(this.status()));
+  /** Where this agent came from; native subagents live inside the parent's turn. */
+  /** A session in another task resolves relative file links against a different workspace. */
+  protected readonly elsewhere = computed(() => {
+    const taskId = this.session()?.taskId, parent = this.parentTaskId();
+    return taskId !== undefined && parent !== undefined && taskId !== parent;
+  });
+  protected readonly lineage = computed(() => {
+    if (this.session())
+      return "Session started by the main agent" + (this.elsewhere() ? " · in another task" : " · shares this task’s workspace");
+    const provider = this.provider();
+    const harness = provider ? harnessNames[provider] ?? provider : "";
+    return "Started by the main agent" + (harness ? " · " + harness + " subagent" : "");
+  });
+  /** Agent failure, as opposed to a failure to load its transcript. */
+  protected readonly failure = computed(() => this.status() === "error"
+    ? this.work()?.detail || this.detailHint() || this.page()?.message || "" : undefined);
+  protected readonly position = computed(() => this.siblings().findIndex(agent => agent.agentId === this.agentId()));
+  protected readonly previous = computed(() => this.position() > 0 ? this.siblings()[this.position() - 1] : undefined);
+  protected readonly next = computed(() => {
+    const index = this.position();
+    return index >= 0 ? this.siblings()[index + 1] : undefined;
+  });
+  /** Alt+Up/Down mirror the review's previous/next file without closing the inspector. */
+  protected navigate(event: KeyboardEvent): void {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const target = event.key === "ArrowUp" ? this.previous() : event.key === "ArrowDown" ? this.next() : undefined;
+    if (!target) return;
+    event.preventDefault();
+    this.step(target);
+  }
+  protected openFile(path: string): void {
+    if (this.elsewhere()) {
+      this.notice.set("Open the session to follow file links from another task.");
+      return;
+    }
+    this.fileLinkRequested.emit(path);
+  }
+  protected requestNavigation(action: SessionAgentNavigation["action"]): void {
+    const session = this.session();
+    if (!session || !this.open()) return;
+    this.navigated.emit({ session, action });
+  }
+  protected step(target: InspectableAgent | undefined): void {
+    if (target && this.open()) this.stepped.emit(target);
+  }
   protected readonly titleId = `session-agent-${crypto.randomUUID()}`;
   protected readonly pageNotice =
     "Open page previews from the main conversation.";
@@ -143,6 +223,10 @@ export class SessionAgentComponent {
   private assignmentTouched = false;
   readonly reasoningOpen = signal<ReadonlySet<string>>(new Set());
   readonly loadedAt = signal("");
+  /** Typed runtime notices; older untyped system/error rows keep their plain text. */
+  protected noticeOf(item: SessionChatItem): NoticeView | undefined {
+    return hasNotice(item) ? noticeView(item) : undefined;
+  }
   readonly rows = computed((): readonly AgentRow[] => {
     const page = this.page();
     const items = page?.items ?? [];
@@ -281,6 +365,41 @@ export class SessionAgentComponent {
     this.busy.set(false);
   }
   latest(): void { this.refresh(); }
+  /**
+   * Reads one bounded raw page of a delegated session and presents it with the
+   * native inspector's page shape. Replies for another session or task are stale.
+   */
+  private async readSession(
+    target: ChatSelection,
+    session: SessionAgentReference,
+    before: string | undefined,
+    requestId: string,
+  ): Promise<BackendResult<SessionChatAgentPage>> {
+    const taskId = session.taskId ?? target.taskId;
+    const reply = await this.client.read(target.scopeId, {
+      taskId, sessionId: session.sessionId, requestId, ...(before ? { before } : {}),
+    });
+    if (!reply.ok) return reply;
+    const page = reply.value;
+    if (page.sessionId !== session.sessionId || page.taskId !== taskId)
+      return { ok: false, error: { code: "stale-scope", message: "This session changed. Refresh to read it again." } };
+    const items = page.items.filter(item => item.kind !== "user" || item.text.trim());
+    const assignment = page.before === null
+      ? items.find(item => item.kind === "user" && item.sender?.purpose === "assignment") : undefined;
+    const phase = page.state.phase;
+    return { ok: true, value: {
+      agentId: sessionInspectionKey(session),
+      label: session.title || "Session " + session.sessionId,
+      status: phase === "running" ? "running" : phase === "waiting" ? "waiting" : phase === "error" ? "error" : "completed",
+      prompt: assignment?.text ?? "",
+      model: page.state.model ?? session.selection?.model ?? null,
+      context: null,
+      items,
+      before: page.before,
+      availability: items.length ? "available" : "unavailable",
+      message: items.length ? "" : "This session has no messages yet.",
+    } };
+  }
   private async load(
     target: ChatSelection,
     agentId: string,
@@ -313,13 +432,16 @@ export class SessionAgentComponent {
     this.request = { scope: target.scopeId, id: requestId, direction };
     this.busy.set(true);
     this.error.set("");
-    const result = await this.client.agent(target.scopeId, {
-      taskId: target.taskId,
-      sessionId: target.sessionId,
-      agentId,
-      before,
-      requestId,
-    });
+    const session = this.session();
+    const result = session
+      ? await this.readSession(target, session, before, requestId)
+      : await this.client.agent(target.scopeId, {
+        taskId: target.taskId,
+        sessionId: target.sessionId,
+        agentId,
+        before,
+        requestId,
+      });
     if (generation !== this.generation) return;
     this.request = undefined;
     this.busy.set(false);

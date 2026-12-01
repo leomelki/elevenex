@@ -64,7 +64,7 @@ import type { StartingSession } from './session-chat-drafts';
 import { SessionChatStore, type ChatSelection } from "./session-chat.store";
 import { SessionChatContentComponent } from "./session-chat-content.component";
 import { SessionPromptEditorComponent } from './session-prompt-editor.component';
-import { SessionAgentComponent } from './session-agent.component';
+import { SessionAgentComponent, sessionInspectionKey, type InspectableAgent, type SessionAgentNavigation } from './session-agent.component';
 import { SessionActivityComponent } from "./session-activity.component";
 import { SessionChatPresets } from "./session-chat-presets";
 import { SessionPresetChangesComponent } from "./session-preset-changes.component";
@@ -261,7 +261,52 @@ export class SessionChatComponent {
   readonly copiedCode = signal<string | null>(null);
   readonly agentId = signal<string | null>(null);
   readonly agentOrigin = signal<HTMLElement | null>(null);
-  readonly inspectedStatus = computed(() => this.store.state()?.work?.recent.find(item => item.agentId === this.agentId())?.agentStatus);
+  /** The delegated session being inspected; null while a native agent is open. Retained when its card scrolls out. */
+  readonly inspectedSession = signal<SessionAgentReference | null>(null);
+  /** Native agents and delegated sessions inspectable from the board that contains the inspected one. */
+  readonly agentSiblings = computed((): readonly InspectableAgent[] => {
+    const id = this.agentId();
+    if (!id) return [];
+    for (const exchange of this.exchanges()) {
+      const agents = (exchange.agentCards ?? []).flatMap((card): InspectableAgent[] => !card.target ? [] :
+        card.target.kind === 'native' ? [{ agentId: card.target.agentId, title: card.title }]
+          : [{ agentId: sessionInspectionKey(card.target.session), title: card.title, session: card.target.session }]);
+      if (agents.some(agent => agent.agentId === id)) return agents.length > 1 ? agents : [];
+    }
+    return [];
+  }, { equal: (a, b) => a.length === b.length && a.every((agent, index) => agent.agentId === b[index]?.agentId && agent.title === b[index]?.title) });
+  /** The board card for the inspected agent, when the transcript window contains it. */
+  readonly inspectedCard = computed(() => {
+    const id = this.agentId();
+    for (const exchange of this.exchanges())
+      for (const card of exchange.agentCards ?? []) {
+        const key = card.target?.kind === 'native' ? card.target.agentId
+          : card.target?.kind === 'session' ? sessionInspectionKey(card.target.session) : undefined;
+        if (key === id) return card;
+      }
+    return undefined;
+  });
+  readonly inspectedStatus = computed(() => {
+    const session = this.inspectedSession();
+    if (session) return this.store.state()?.work?.sessions?.find(item => item.session.sessionId === session.sessionId)?.status ??
+      this.inspectedCard()?.status;
+    return this.store.state()?.work?.recent.find(item => item.agentId === this.agentId())?.agentStatus;
+  });
+  protected inspect(agent: InspectableAgent, origin?: HTMLElement | null): void {
+    if (origin !== undefined) this.agentOrigin.set(origin);
+    this.inspectedSession.set(agent.session ?? null);
+    this.agentId.set(agent.agentId);
+  }
+  protected closeInspector(): void {
+    this.agentId.set(null);
+    this.inspectedSession.set(null);
+  }
+  /** Explicit navigation from a session inspector closes it and follows the existing intent path. */
+  protected inspectorNavigated(navigation: SessionAgentNavigation): void {
+    const origin = this.agentOrigin() ?? undefined;
+    this.closeInspector();
+    this.agentIntent({ target: { kind: 'session', session: navigation.session }, action: navigation.action, origin });
+  }
   /** The inspected agent's live Activity record, while it is still listed. */
   readonly agentWork = computed(() => {
     const id = this.agentId();
@@ -626,6 +671,7 @@ export class SessionChatComponent {
       this.store.viewRevision();
       this.contentId.set(null);
       this.agentId.set(null);
+      this.inspectedSession.set(null);
       this.agentOrigin.set(null);
       this.moreDecisions.set(false);
       this.stoppingAgents.clear();
@@ -732,8 +778,12 @@ export class SessionChatComponent {
   }
   protected agentIntent(intent: AgentWorkIntent): void {
     if (intent.target.kind === 'native') {
-      this.agentOrigin.set(intent.origin ?? null);
-      this.agentId.set(intent.target.agentId);
+      this.inspect({ agentId: intent.target.agentId, title: '' }, intent.origin ?? null);
+      return;
+    }
+    if (intent.action === 'inspect') {
+      const session = intent.target.session;
+      this.inspect({ agentId: sessionInspectionKey(session), title: session.title ?? '', session }, intent.origin ?? null);
       return;
     }
     const source = this.selection();

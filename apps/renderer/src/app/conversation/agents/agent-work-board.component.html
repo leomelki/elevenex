@@ -27,6 +27,11 @@
                 <span class="model" [exTooltip]="identity(selection)">{{ compactIdentity(selection) }}</span>
               }
             }
+            @if (sourceLabel(agent); as source) {
+              <span class="source" [attr.data-source]="agent.source" [exTooltip]="sourceHint(agent)">
+                @if (agent.source === 'session') { <ex-icon name="subtask" [size]="11" /> }{{ source }}
+              </span>
+            }
           </div>
           <span class="status" [attr.data-tone]="presentation.glyph">
             <span class="status-label" [exTooltip]="presentation.label">
@@ -57,6 +62,10 @@
                   [attr.tabindex]="agent.stoppable ? null : -1" [attr.aria-disabled]="!agent.stoppable || sessionDisabled || !active() ? true : null"
                   [attr.aria-label]="'Stop ' + agent.title" exTooltip="Stop agent"
                   (click)="request(agent, 'stop', $event)"><ex-icon name="stop" [size]="14" /></button>
+              }
+              @if (sessionId !== null) {
+                <button exButton size="sm" variant="ghost" class="inspect" [attr.aria-disabled]="!active() ? true : null"
+                  [attr.aria-label]="'Inspect ' + agent.title" (click)="request(agent, 'inspect', $event)">Inspect</button>
               }
               <button exButton size="sm" [variant]="decision ? 'secondary' : 'ghost'" class="primary-action" [class.decision]="decision"
                 [attr.data-agent-session]="sessionId" [attr.aria-disabled]="sessionDisabled || !active() ? true : null"

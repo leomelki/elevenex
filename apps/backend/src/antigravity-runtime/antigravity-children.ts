@@ -281,12 +281,11 @@ export async function readAntigravityBatchHistory(
   batch: AntigravityBatch,
   children: NativeChild[],
   siblings: AntigravityBatch[],
-): Promise<AgentTranscriptItem[]> {
+): Promise<{ history: AgentTranscriptItem[]; partial: boolean }> {
   const history: AgentTranscriptItem[] = [];
-  for (const child of matchingChildren(batch, children, siblings).slice(
-    0,
-    12,
-  )) {
+  const owned = matchingChildren(batch, children, siblings);
+  let partial = owned.length > 12;
+  for (const child of owned.slice(0, 12)) {
     const id = `${batch.agent.agentId}-${child.id}`;
     history.push({
       id,
@@ -306,6 +305,9 @@ export async function readAntigravityBatchHistory(
         const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
         const lines = buffer.toString('utf8', 0, bytesRead).split('\n');
         if (start) lines.shift();
+        // A trailing newline does not consume one of the retained record slots.
+        if (!lines.at(-1)) lines.pop();
+        if (start || lines.length > 32) partial = true;
         return lines.slice(-32);
       },
     ).catch(() => undefined);
@@ -335,7 +337,7 @@ export async function readAntigravityBatchHistory(
       }
     }
   }
-  return history;
+  return { history, partial };
 }
 
 /** One live batch window per conversation. Only active launches need a profile poll. */

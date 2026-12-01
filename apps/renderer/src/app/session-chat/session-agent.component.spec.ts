@@ -252,3 +252,138 @@ it("forwards shell copies and reports native command failures in delegated work"
   expect(dialog.querySelector('[aria-label="Output copied"]')).not.toBeNull();
   fixture.destroy();
 });
+
+it("renders typed runtime notices as rows and leaves untyped system text alone", async () => {
+  const row = (id: string, kind: SessionChatItem["kind"], text: string, extra: Partial<SessionChatItem> = {}): SessionChatItem => ({
+    id, kind, text, timestamp: "", toolId: null, toolName: null, toolKind: null, input: "", error: false, truncated: false, ...extra,
+  });
+  const client = {
+    agent: vi.fn(async () => ({ ok: true as const, value: { ...page("child"), status: "completed" as const, availability: "available" as const, items: [
+      row("s", "system", "Loaded skill review\n\nFrom .claude/skills", { notice: { kind: "skill", title: "Loaded skill review", tone: "info" } }),
+      row("h", "error", "Hook failed\n\nexit 2", { notice: { kind: "hook", title: "Hook failed", tone: "danger" } }),
+      row("old", "system", "Turn completed"),
+    ] } })),
+    cancel: vi.fn(),
+  };
+  TestBed.configureTestingModule({ providers: [{ provide: SessionChatClient, useValue: client }] });
+  const fixture = TestBed.createComponent(SessionAgentComponent);
+  fixture.componentRef.setInput("selection", { scopeId: "scope", taskId: 1, sessionId: 2 });
+  fixture.componentRef.setInput("agentId", "child");
+  fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+  const entries = [...document.querySelectorAll<HTMLElement>(".agent-dialog .entries > li")];
+  expect(entries[0]!.querySelector("ex-tool-step")?.textContent).toContain("Loaded skill review");
+  expect(entries[1]!.querySelector("ex-tool-step section")?.className).not.toBe("");
+  expect(entries[1]!.querySelector("ex-tool-step")?.textContent).toContain("Hook failed");
+  expect(entries[2]!.querySelector("p.system")?.textContent).toContain("Turn completed");
+  fixture.destroy();
+});
+
+it("separates agent failure from load errors, explains a result-only page and steps between siblings", async () => {
+  const items: SessionChatItem[] = [{ id: "final", kind: "assistant", assistantPhase: "final", text: "Found the race.",
+    timestamp: "2026-11-24T02:00:00.000Z", toolId: null, toolName: null, toolKind: null, input: "", error: false, truncated: false }];
+  const client = {
+    agent: vi.fn(async (_scope: string, read: SessionChatAgentRead) => ({ ok: true as const, value: read.agentId === "failed"
+      ? { ...page("failed"), status: "error" as const, availability: "available" as const, message: "", history: "partial" as const }
+      : { ...page(read.agentId), status: "completed" as const, availability: "available" as const, message: "", items } })),
+    cancel: vi.fn(),
+  };
+  TestBed.configureTestingModule({ providers: [{ provide: SessionChatClient, useValue: client }] });
+  const fixture = TestBed.createComponent(SessionAgentComponent);
+  const stepped: string[] = [];
+  fixture.componentInstance.stepped.subscribe(agent => stepped.push(agent.agentId));
+  fixture.componentRef.setInput("selection", { scopeId: "scope", taskId: 1, sessionId: 2 });
+  fixture.componentRef.setInput("agentId", "done");
+  fixture.componentRef.setInput("provider", "codex");
+  fixture.componentRef.setInput("siblings", [{ agentId: "done", title: "Map" }, { agentId: "failed", title: "Scan logs" }]);
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+  const dialog = document.querySelector<HTMLElement>(".agent-dialog")!;
+  expect(dialog.querySelector(".lineage")?.textContent).toContain("Codex subagent");
+  expect(dialog.querySelector(".empty h3")?.textContent).toContain("No other activity");
+  expect(dialog.querySelector(".siblings .position")?.textContent).toContain("1 of 2");
+  dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true }));
+  dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true }));
+  expect(stepped).toEqual(["failed"]);
+
+  fixture.componentRef.setInput("agentId", "failed");
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+  expect(dialog.querySelector(".banner.danger")?.textContent).toContain("Agent failed.");
+  expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  expect(dialog.textContent).toContain("Partial history.");
+});
+
+it("inspects a delegated session through bounded scoped reads, rejects another target and hands back explicit navigation", async () => {
+  const at = "2026-11-24T02:00:00.000Z";
+  const row = (id: string, kind: SessionChatItem["kind"], text: string, extra: Partial<SessionChatItem> = {}): SessionChatItem =>
+    ({ id, kind, text, timestamp: at, toolId: null, toolName: null, toolKind: null, input: "", error: false, truncated: false, ...extra });
+  const parent = { sessionId: 2, taskId: 1, title: "Coordinate" };
+  const items = [
+    row("brief", "user", "Review the retry boundary.", { sender: { session: parent, purpose: "assignment" } }),
+    row("final", "assistant", "Both requests share the claim. [Details](src/payments/retry-claims.ts)", { assistantPhase: "final" }),
+  ];
+  let sessionId = 7;
+  const read = vi.fn(async (_scope: string, input: { taskId: number; sessionId: number; before?: string }) => ({ ok: true as const, value: {
+    taskId: input.taskId, sessionId, cursor: "c", reset: false, items, events: [], before: null,
+    state: { phase: "waiting", model: "GPT-6" },
+  } }));
+  const client = { agent: vi.fn(), read, cancel: vi.fn() };
+  TestBed.configureTestingModule({ providers: [{ provide: SessionChatClient, useValue: client }] });
+  const fixture = TestBed.createComponent(SessionAgentComponent);
+  const navigation: string[] = [];
+  fixture.componentInstance.navigated.subscribe(event => navigation.push(event.action + ":" + event.session.sessionId));
+  const fileRequested = vi.fn();
+  fixture.componentInstance.fileLinkRequested.subscribe(fileRequested);
+  const session = { sessionId: 7, taskId: 1, title: "Review the retry boundary", selection: { provider: "codex", model: "GPT-6" } };
+  fixture.componentRef.setInput("selection", { scopeId: "scope", taskId: 1, sessionId: 2 });
+  fixture.componentRef.setInput("session", session);
+  fixture.componentRef.setInput("agentId", "session:1:7");
+  fixture.componentRef.setInput("parentTaskId", 1);
+  fixture.componentRef.setInput("statusHint", "completed");
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+  await new Promise(resolve => setTimeout(resolve));
+  fixture.detectChanges();
+  expect(client.agent).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledWith("scope", expect.objectContaining({ taskId: 1, sessionId: 7 }));
+  const request = read.mock.calls[0]![1] as unknown as Record<string, unknown>;
+  expect(request["summarizeCompleted"]).toBeUndefined();
+  const dialog = document.querySelector<HTMLElement>(".agent-dialog")!;
+  expect(dialog.querySelector("h2")?.textContent).toContain("Review the retry boundary");
+  expect(dialog.querySelector(".lineage")?.textContent).toContain("Session started by the main agent");
+  expect(dialog.querySelector(".pinned-result")?.textContent).toContain("Both requests share the claim.");
+  expect(dialog.querySelector(".assignment")?.textContent).toContain("Review the retry boundary.");
+  expect(dialog.querySelector(".empty h3")?.textContent).toContain("No other activity");
+  dialog.querySelector<HTMLButtonElement>(".open-session")!.click();
+  expect(navigation).toEqual(["open:7"]);
+  dialog.querySelector<HTMLButtonElement>(".pinned-result button.file")!.click();
+  expect(fileRequested).toHaveBeenCalledOnce();
+
+  fixture.componentRef.setInput("statusHint", "waiting");
+  fixture.detectChanges();
+  [...dialog.querySelectorAll<HTMLButtonElement>(".banner.attention button")].find(button => button.textContent?.includes("Open to answer"))!.click();
+  expect(navigation).toEqual(["open:7", "answer:7"]);
+
+  sessionId = 8;
+  fixture.componentInstance.refresh();
+  await new Promise(resolve => setTimeout(resolve));
+  fixture.detectChanges();
+  expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("This session changed");
+
+  sessionId = 7;
+  fixture.componentRef.setInput("session", { ...session, taskId: 5 });
+  fixture.componentRef.setInput("agentId", "session:5:7");
+  fixture.componentRef.setInput("statusHint", "completed");
+  await vi.waitFor(() => {
+    fixture.detectChanges();
+    expect(document.querySelector(".agent-dialog .pinned-result button.file")).not.toBeNull();
+  });
+  expect(read).toHaveBeenLastCalledWith("scope", expect.objectContaining({ taskId: 5, sessionId: 7 }));
+  document.querySelector<HTMLButtonElement>(".agent-dialog .pinned-result button.file")!.click();
+  fixture.detectChanges();
+  expect(fileRequested).toHaveBeenCalledOnce();
+  expect(dialog.textContent).toContain("Open the session to follow file links from another task.");
+});

@@ -54,6 +54,16 @@ export interface SessionChatMention {
 }
 export type AssistantMessagePhase = "commentary" | "final";
 
+/** Display semantics for provider activity. The record text remains readable on older desktops. */
+export const SESSION_CHAT_NOTICE_KINDS = [
+  'skill', 'interruption', 'background', 'compaction', 'permission', 'hook', 'retry', 'notification', 'model', 'agent',
+] as const;
+export interface SessionChatNotice {
+  readonly kind: (typeof SESSION_CHAT_NOTICE_KINDS)[number];
+  readonly title: string;
+  readonly tone: 'info' | 'success' | 'warning' | 'danger';
+}
+
 export interface SessionChatRecord {
   readonly id: string;
   /** A saved user prompt with a provider history boundary. */
@@ -68,6 +78,7 @@ export interface SessionChatRecord {
     | "error";
   /** Provider-reported phase of an assistant message. Older engines may omit it. */
   readonly assistantPhase?: AssistantMessagePhase;
+  readonly notice?: SessionChatNotice;
   /** Attachment references only; bytes are fetched separately for the selected chat. */
   readonly media?: readonly SessionChatMediaReference[];
   readonly mentions?: readonly SessionChatMention[];
@@ -150,6 +161,10 @@ export interface SessionChatCompletedTurn {
   readonly total: number;
   readonly counts: Readonly<Partial<Record<SessionChatToolCategory, number>>>;
   readonly failures: number;
+  /** A stopped saved turn keeps its outcome before the workspace loads the activity. */
+  readonly interrupted?: true;
+  /** Typed provider notices in the folded activity. They are not tool calls and are not in `counts`. */
+  readonly events?: number;
   readonly duration?: number;
   readonly changes?: SessionChatChangeSummary;
 }
@@ -438,6 +453,11 @@ export interface SessionChatAgentPage {
   readonly before: string | null;
   readonly availability: "available" | "starting" | "unavailable" | "error";
   readonly message: string;
+  /**
+   * Present only when the engine observed agent records that this inspector
+   * cannot read. Absent means complete or unknown (older engines).
+   */
+  readonly history?: "partial";
 }
 /** A bounded, already-filtered runtime event worth a person's attention. */
 export interface SessionChatWorkEvent {

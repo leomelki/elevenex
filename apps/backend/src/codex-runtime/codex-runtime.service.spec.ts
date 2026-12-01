@@ -244,6 +244,31 @@ describe('CodexRuntimeService', () => {
     }
   });
 
+  it('updates one plan notice for the owned turn and preserves model reroutes in the timeline', async () => {
+    const { service, appServer } = createService();
+    const wire = wireAppServerTurn(appServer);
+    const notify = (method: string, params: Record<string, unknown>) =>
+      wire.notificationHandler({ method, params: { threadId: 'thread-1', turnId: 'turn-1', ...params } });
+    try {
+      const pending = service.submitPrompt(7, 'Run the checks');
+      await new Promise(setImmediate);
+      notify('turn/plan/updated', { plan: [{ step: 'Run tests', status: 'inProgress' }] });
+      notify('model/rerouted', { fromModel: 'initial-model', toModel: 'fallback-model' });
+      notify('model/rerouted', { threadId: 'other', fromModel: 'secret', toModel: 'different' });
+      notify('turn/plan/updated', { plan: [{ step: 'Run tests', status: 'completed' }] });
+      await new Promise(setImmediate);
+      expect((await service.getRuntimeState(7)).liveItems).toMatchObject([
+        { id: 'codex-plan:turn-1', kind: 'system', content: 'Plan updated\n\nDone · Run tests' },
+        { id: 'codex-reroute:turn-1', kind: 'system', notice: { kind: 'model', tone: 'warning' },
+          content: 'Codex switched models\n\ninitial-model → fallback-model' },
+      ]);
+      notify('turn/completed', { turn: { id: 'turn-1', status: 'completed' } });
+      await pending;
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
+
   it('forwards only successful patch completions and command boundaries for the owned turn', async () => {
     const capture = { id: 'capture' };
     const changes = {

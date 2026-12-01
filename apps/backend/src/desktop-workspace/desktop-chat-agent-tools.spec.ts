@@ -76,11 +76,15 @@ describe('projecting delegation into chat', () => {
     expect(chatAgentEntry({ ...start, toolInput: { server: 'other', tool: 'create_session' } }, created)).toBeUndefined();
   });
 
-  it('uses a native harness wait receipt to record a finished agent outcome', () => {
+  it.each([
+    { status: 'completed', message: 'Checked the tracker.' },
+    { status: { completed: { message: 'Checked the tracker.' } } },
+    { completed: 'Checked the tracker.' },
+  ])('uses a native harness wait receipt to record a finished agent outcome (%j)', state => {
     const wait = row('wait', 'tool_use', { toolKind: 'agent_collaboration', toolName: 'multi_agent.wait_agent',
       toolInput: { receiverThreadIds: ['worker'] } });
     const answer = row('receipt', 'tool_result', {
-      content: '{"agentsStates":{"worker":{"status":"completed","message":"Checked the tracker."}}}',
+      content: JSON.stringify({ agentsStates: { worker: state } }),
     });
     expect(chatAgentEntry(wait, answer)).toMatchObject({
       operation: { type: 'native-wait', agents: ['worker'] },
@@ -106,6 +110,89 @@ describe('projecting delegation into chat', () => {
     expect(chatAgentEntry(answer, call)).toMatchObject({
       operation: { type: 'launch', title: 'Review' },
       result: { session: { sessionId: 8 }, status: 'completed', event: 'completed', reply: { id: 'final', text: 'Reviewed.' } },
+    });
+  });
+
+  describe('native agent lifecycle', () => {
+    const collab = (id: string, tool: string, input: Record<string, unknown>) =>
+      row(id, 'tool_use', { toolKind: 'agent_collaboration', toolName: tool, providerToolName: tool, providerToolInput: input });
+
+    it('identifies a live Codex spawn from its receiver before a receipt arrives', () => {
+      const call = collab('spawn', 'spawn_agent', { prompt: 'Map checkout', receiverThreadIds: ['thread-1'] });
+      expect(chatAgentEntry(call)).toMatchObject({ operation: { type: 'native', title: 'Map checkout' }, result: { agentId: 'thread-1', status: 'running' } });
+      const done = row('done', 'tool_result', { content: JSON.stringify({ agentsStates: { 'thread-1': { status: 'completed', message: 'Mapped.' } } }) });
+      expect(chatAgentEntry(call, done)?.result).toMatchObject({ agentId: 'thread-1', status: 'completed', detail: 'Mapped.' });
+    });
+
+    it.each([
+      ['live send input', 'send_input', { receiverThreadIds: ['thread-1'], prompt: 'Also check retries' }, 'message'],
+      ['persisted send input', 'send_input', { id: 'thread-1', message: 'Also check retries' }, 'message'],
+      ['persisted item input', 'send_input', { id: 'thread-1', items: [{ type: 'text', text: 'Also check retries' }] }, 'message'],
+      ['close agent', 'close_agent', { id: 'thread-1' }, 'stop'],
+      ['live close agent', 'closeAgent', { receiverThreadIds: ['thread-1'] }, 'stop'],
+    ])('projects a Codex %s as a native control', (_label, tool, input, type) => {
+      const entry = chatAgentEntry(collab('control', tool, input), row('receipt', 'tool_result', { content: '{"submission_id":"s"}' }));
+      expect(entry).toMatchObject({ operation: { type, agents: ['thread-1'] }, result: { agentId: 'thread-1' } });
+      expect(entry?.operation.sessions).toBeUndefined();
+      if (type === 'message') expect(entry).toMatchObject({ operation: { message: 'Also check retries' }, result: { delivery: 'accepted' } });
+      else expect(entry?.result?.status).toBe('stopped');
+    });
+
+    it('does not invent a target for an unaddressed control and reports failed delivery', () => {
+      expect(chatAgentEntry(collab('control', 'send_input', { message: 'hi' }))).toBeUndefined();
+      const failed = chatAgentEntry(collab('control', 'send_input', { id: 'thread-1', message: 'hi' }),
+        row('receipt', 'tool_result', { content: 'agent not found', isError: true }));
+      expect(failed).toMatchObject({ failed: true, result: { status: 'error', detail: 'agent not found' } });
+      expect(failed?.result?.delivery).toBeUndefined();
+    });
+
+    it('uses a native handback body as the agent outcome', () => {
+      const handback = row('handback', 'system', {
+        nativeTask: { agentId: 'task-1', provider: 'claude', status: 'completed', detail: 'Completed' },
+        agentMessage: { sender: 'task-1', messageType: 'result', body: 'Found the race in ready().', bodyUnavailable: false },
+      });
+      expect(chatAgentEntry(handback)).toMatchObject({
+        operation: { type: 'native-wait', agents: ['task-1'] },
+        result: { agents: [{ agentId: 'task-1', status: 'completed', detail: 'Found the race in ready().' }] },
+      });
+      const stopped = row('stopped', 'system', { nativeTask: { agentId: 'task-1', provider: 'claude', status: 'stopped' } });
+      expect(chatAgentEntry(stopped)?.result?.agents?.[0]?.status).toBe('stopped');
+    });
+
+    it('hands a system-row native result back to its agent by sender identity', () => {
+      const message = { sender: 'Explorer', senderId: 'task-1', messageType: 'result' as const, body: 'Done mapping.', bodyUnavailable: false };
+      expect(chatAgentEntry(row('back', 'system', { agentMessage: message }))).toMatchObject({
+        id: 'back', operation: { type: 'native-wait', agents: ['task-1'] },
+        result: { agents: [{ agentId: 'task-1', status: 'completed', detail: 'Done mapping.' }] },
+      });
+      expect(chatAgentEntry(row('back', 'user', { agentMessage: message }))).toBeUndefined();
+      expect(chatAgentEntry(row('back', 'system', { agentMessage: { ...message, messageType: 'message' } }))).toBeUndefined();
+      expect(chatAgentEntry(row('back', 'system', { agentMessage: { ...message, senderId: undefined } }))).toBeUndefined();
+    });
+
+    it('keeps an Antigravity launch running with its native identity after the dispatch receipt', () => {
+      const call = row('launch', 'tool_use', { toolKind: 'task_agent', toolName: 'Agent', toolInput: { description: 'Map checkout' },
+        nativeTask: { agentId: 'worker-1', provider: 'antigravity' } });
+      const receipt = row('ack', 'tool_result', { content: 'Subagent dispatched.' });
+      expect(chatAgentEntry(call, receipt)).toMatchObject({ result: { agentId: 'worker-1', status: 'running' } });
+      expect(chatAgentEntry(call, receipt)?.result?.detail).toBeUndefined();
+      expect(chatAgentEntry(call, { ...receipt, isError: true })).toMatchObject({ failed: true, result: { agentId: 'worker-1', status: 'error' } });
+    });
+
+    it('keeps every launch in a folded turn that exceeds the agent index bound', () => {
+      const prompt = row('prompt', 'user', { content: 'Fan out' });
+      const work = Array.from({ length: 12 }, (_, index) => [
+        collab('wait-' + index, 'wait', { receiverThreadIds: ['a-' + index] }),
+        collab('send-' + index, 'send_input', { id: 'a-' + index, message: 'More' }),
+      ]).flat();
+      const launches = Array.from({ length: 6 }, (_, index) => collab('spawn-' + index, 'spawn_agent', { prompt: 'Agent ' + index, receiverThreadIds: ['a-' + index] }));
+      const final = row('reply', 'assistant', { content: 'Done.', assistantPhase: 'final' });
+      const turn = [prompt, ...work, ...launches, final];
+      const summary = new ChatCompletedTurns().summarize(turn, 0, turn.length, new Set(), undefined, true);
+      const agents = summary?.completedTurn?.agents ?? [];
+      expect(agents).toHaveLength(16);
+      expect(agents.filter(entry => entry.operation.type === 'native').map(entry => entry.result?.agentId))
+        .toEqual(['a-0', 'a-1', 'a-2', 'a-3', 'a-4', 'a-5']);
     });
   });
 });

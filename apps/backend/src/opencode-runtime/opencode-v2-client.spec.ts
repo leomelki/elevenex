@@ -18,6 +18,21 @@ const assistant = (id: string): SessionMessageInfo => ({
 });
 
 describe('OpenCode v2 protocol adapter', () => {
+  it('reads one bounded child page at a time without hydrating unrelated sessions', async () => {
+    const list = jest.fn()
+      .mockResolvedValueOnce({ data: [assistant('newest')], cursor: { next: 'older' } })
+      .mockResolvedValueOnce({ data: [assistant('oldest')], cursor: { next: null } });
+    const client = createOpenCodeV2Client({ message: { list } } as unknown as NativeClient, '/repo');
+    const { signal } = new AbortController();
+    const latest = await client.childHistory!('child', undefined, signal);
+    expect(latest).toMatchObject({ next: 'older', messages: [{ info: { id: 'newest', sessionID: 'child' } }] });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenLastCalledWith({ sessionID: 'child', limit: 120, order: 'desc' }, { signal });
+    expect(await client.childHistory!('child', latest.next, signal)).toMatchObject({
+      messages: [{ info: { id: 'oldest' } }],
+    });
+    expect(list).toHaveBeenLastCalledWith({ sessionID: 'child', limit: 120, cursor: 'older' }, { signal });
+  });
   it.each([
     'get',
     'move',

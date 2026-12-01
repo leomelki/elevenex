@@ -912,7 +912,7 @@ describe('OpenCode runtime lifecycle', () => {
       ]);
       expect(f.client.session.messages).toHaveBeenCalledWith({
         sessionID: 'grandchild',
-      });
+      }, { signal: expect.any(AbortSignal) });
       await expect(
         f.provider.getSubagentHistory(1, 'foreign'),
       ).rejects.toThrow();

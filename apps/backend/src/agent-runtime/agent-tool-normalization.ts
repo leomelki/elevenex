@@ -232,7 +232,8 @@ export function canonicalizeAgentTool(
     };
   }
 
-  if (normalized === 'todowrite' || normalized === 'writetodos') {
+  if (normalized === 'todowrite' || normalized === 'writetodos' ||
+      normalized === 'updateplan' || normalized === 'functions.updateplan') {
     return {
       toolKind: 'todo_write',
       toolDisplayName: 'Todos',

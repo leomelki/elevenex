@@ -1,24 +1,31 @@
-import { claudeAgentMessageContent } from './claude-agent-message.js';
+import { claudeAgentMessage } from './claude-agent-message.js';
 
 const envelope =
   '<agent-message from="af8cdb1911fc5f307">\n[Subagent hand-back] Tests passed.\n\nDetails preserved.\n</agent-message>';
 
 describe('Claude agent message envelopes', () => {
   it.each([envelope, `Another Claude session sent a message:\n${envelope}`])(
-    'formats a hand-back for the shared system message UI',
+    'extracts a hand-back and child identity for the shared chat',
     (text) => {
-      expect(claudeAgentMessageContent(text)).toBe(
-        'Received a final response from af8cdb1911fc5f307.\n\n[Subagent hand-back] Tests passed.\n\nDetails preserved.',
-      );
+      expect(claudeAgentMessage(text)).toMatchObject({
+        senderId: 'af8cdb1911fc5f307', messageType: 'result',
+        body: '[Subagent hand-back] Tests passed.\n\nDetails preserved.',
+      });
     },
   );
 
   it('accepts ordinary messages, CRLF, and additional envelope attributes', () => {
     expect(
-      claudeAgentMessageContent(
+      claudeAgentMessage(
         'Another Claude session sent a message:\r\n<agent-message priority="normal" from=\'reviewer\'>\r\nStill reviewing.\r\n</agent-message>',
       ),
-    ).toBe('Received a message from reviewer.\n\nStill reviewing.');
+    ).toMatchObject({ sender: 'reviewer', messageType: 'message', body: 'Still reviewing.' });
+  });
+
+  it('uses the native peer ID separately from its display name', () => {
+    expect(claudeAgentMessage('Summary', {
+      kind: 'peer', from: 'worker-path', name: 'Reviewer', senderTaskId: 'worker-id',
+    })).toMatchObject({ sender: 'Reviewer', senderId: 'worker-id', messageType: 'message', body: 'Summary' });
   });
 
   it.each([
@@ -35,6 +42,6 @@ describe('Claude agent message envelopes', () => {
     '<agent-message notfrom="reviewer">Invalid attribute</agent-message>',
     'Please continue',
   ])('preserves human prompts and invalid envelopes: %s', (text) => {
-    expect(claudeAgentMessageContent(text)).toBeNull();
+    expect(claudeAgentMessage(text)).toBeUndefined();
   });
 });

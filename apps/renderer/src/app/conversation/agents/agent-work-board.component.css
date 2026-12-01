@@ -48,6 +48,21 @@ ul { margin: 0; padding: 0; list-style: none; }
   max-inline-size: min(24ch, 42%);
   font: var(--text-mono-meta-size)/var(--text-mono-meta-line) var(--font-mono);
 }
+.source {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  color: var(--ink-muted);
+  background: var(--surface-sunken);
+  font-size: var(--text-overline-size);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.source[data-source="session"] { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
 .agent-title, .model, .activity, .activity ex-ease-swap {
   min-inline-size: 0;
   overflow: hidden;
@@ -88,6 +103,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   align-items: center;
   gap: var(--space-1);
 }
+.card-actions .inspect { color: var(--ink-muted); }
 .card-actions .primary-action { color: var(--accent); }
 .card-actions .primary-action:not([aria-disabled="true"]):hover { background: var(--accent-soft); }
 .card-actions .primary-action.decision { color: var(--attention); border-color: var(--attention); }

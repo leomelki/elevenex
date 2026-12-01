@@ -7,11 +7,11 @@ import type {
 export interface WorkFact {
   readonly kind:
     | "failure" | "files" | "tests" | "commands" | "reads"
-    | "edits" | "searches" | "lists" | "web" | "tools" | "questions" | "agents";
+    | "edits" | "searches" | "lists" | "web" | "tools" | "questions" | "agents" | "events";
   readonly label: string;
   readonly icon:
     | "x" | "changes" | "check" | "terminal"
-    | "file" | "search" | "globe" | "plug" | "chat" | "subtask";
+    | "file" | "search" | "globe" | "plug" | "chat" | "subtask" | "bolt";
   readonly tone?: "ok" | "danger";
   readonly diff?: { readonly add: number; readonly del: number };
 }
@@ -20,19 +20,21 @@ export function summarizeWork(
   steps: readonly WorkStep[],
   files: readonly ChangedFile[],
   fileCount = files.length,
-  saved?: Pick<DeferredTurnWork, 'counts' | 'failures'>,
+  saved?: Pick<DeferredTurnWork, 'counts' | 'failures' | 'events'>,
   sharedChanges = false,
   totals?: WorkFact['diff'],
   agents = 0,
 ): readonly WorkFact[] {
   let failures = saved?.failures ?? 0;
   const counts: Partial<Record<WorkStep['kind'], number>> = { ...saved?.counts };
+  let events = saved?.events ?? 0;
   let testResult = "";
   let testFailed = false;
   for (const step of saved ? [] : steps) {
     if (step.status === "failed" && !step.recovered && !step.expected)
       failures++;
-    if (!step.agentBoard) counts[step.kind] = (counts[step.kind] ?? 0) + 1;
+    if (step.marker === "event") events++;
+    else if (!step.agentBoard) counts[step.kind] = (counts[step.kind] ?? 0) + 1;
     if (
       step.kind === "test" &&
       step.result &&
@@ -119,6 +121,8 @@ export function summarizeWork(
       kind: "questions", icon: "chat",
       label: `${questions} ${questions === 1 ? "question" : "questions"}`,
     });
+  if (events)
+    facts.push({ kind: "events", icon: "bolt", label: `${events} ${events === 1 ? "event" : "events"}` });
   return facts.slice(0, 4);
 }
 export function formatDuration(seconds: number): string {

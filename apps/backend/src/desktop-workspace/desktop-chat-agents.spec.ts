@@ -79,6 +79,23 @@ describe('desktop child transcript', () => {
     const older = await readChatAgent(provider, 1, 'child', tail.before!);
     expect(older.items[0]).toMatchObject({ id: 'message-10', receipt: { id: 'message-169', error: true } });
   });
+
+  it('continues provider pages only after consuming all display pages of the current window', async () => {
+    const value = snapshot();
+    const getSubagentHistory = jest.fn(async (_session: number, _agent: string, options?: { page?: string }) =>
+      options?.page === 'older' ? { ...value, history: [{ ...value.history[0], id: 'older-message' }] }
+        : { ...value, nextNativePage: 'older' });
+    const provider = { getSubagentHistory };
+    const tail = await readChatAgent(provider, 1, 'child');
+    const previous = await readChatAgent(provider, 1, 'child', tail.before!);
+    const first = await readChatAgent(provider, 1, 'child', previous.before!);
+    expect(getSubagentHistory).toHaveBeenCalledTimes(3);
+    expect(first.items.at(-1)?.id).toBe('message-9');
+    const older = await readChatAgent(provider, 1, 'child', first.before!);
+    expect(getSubagentHistory).toHaveBeenLastCalledWith(1, 'child', { before: undefined, page: 'older' });
+    expect(older.items.map(item => item.id)).toEqual(['older-message']);
+    expect(older.before).toBeNull();
+  });
   it('rejects invalid identities, cursors and provider identity mismatches', async () => {
     const getSubagentHistory = jest.fn(async () => snapshot());
     await expect(

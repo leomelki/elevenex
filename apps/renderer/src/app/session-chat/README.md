@@ -26,18 +26,52 @@ the composer and in Activity. Opening the request navigates to the child and
 focuses the decision in its transcript. An assignment or returned reply links
 back to the caller. The workspace resolves links outside the current outline by
 scoped session identity and restores the origin when it is present in the
-retained parent window. Native Inspect opens the existing focus-managed modal
-from its card and pins a finished reply above the paged transcript.
+retained parent window.
 
-Claude Code, Codex, Pi and OpenCode share the delegation presentation. The
+Claude Code, Codex, Pi, OpenCode and Antigravity share the delegation presentation. The
 backend projects the harness's actual receipt format and uses native
 inspection only where the harness supports it. OpenCode tasks can become
 inspectable from their running metadata and retain their identity when resumed.
 Its background result notification updates the agent outcome without appearing
 as a human prompt.
 
+Native subagents and delegated sessions share the board and Inspect action.
+"In this turn" identifies harness subagents. "Session" identifies delegated
+conversations, with "other task" when applicable. Session cards also offer
+Open, Open to answer or Open to retry, and Stop while running. Activity offers
+provider-supported controls for stopping or backgrounding native agents.
+Outcome chips open the inspector. A chip awaiting a session decision navigates
+directly to the decision.
+Codex `send_input`/`resume_agent` and `close_agent`/`interrupt_agent` arrive as
+`message`/`stop` operations with `agents` and no `sessions`. A message stays
+in the thread, and a close sets the card to Stopped unless a later message
+resumes the agent. Antigravity launch receipts only confirm dispatch, so the
+card shows the reported lifecycle. System rows can return
+outcomes as `nativeTask` status rows or as `agentMessage` results with
+`senderId`. A typed notice or handback that carries the agent's output stays
+in the expanded timeline beside its card. Status updates also appear on the
+card. Folded turns keep launches first in their bounded agent index, so cards
+keep their identity.
+
+The same `SessionAgent` modal inspects both kinds. A native agent pages its
+history through the agent read. A delegated session reads bounded raw pages
+through the scoped `SessionChatClient.read`. Both reads use the same
+cancellation and target checks. The modal identifies the agent's origin and
+pins a finished reply above the transcript. A session inspector adds Open session,
+and its waiting and failure
+banners offer Open to answer and Open to retry. Each closes the modal and uses
+the existing navigation path. Agent failures are shown separately from
+transcript load errors. When the pinned result is the only row after the
+assignment, the modal says there is no other activity. The "Partial history"
+label comes from `SessionChatAgentPage.history` and requires provider evidence
+of omitted records. ⌥↑/⌥↓ and the footer buttons move between the turn's
+inspectable agents. Escape returns focus to the opening control. If a
+completed turn resumes while an outcome has focus, focus moves into the turn
+before the outcome footer closes.
+
 The preview's connected workspace fixture exercises this flow through
-`scripts/desktop-capture/scenarios/session-delegation.mjs`.
+`scripts/desktop-capture/scenarios/session-delegation.mjs` and, for native
+agents, `scripts/desktop-capture/scenarios/subagent-inspection.mjs`.
 
 The pencil on a saved prompt opens an editor with the original text, the
 impact on later turns, and an indication of any retained context. Escape

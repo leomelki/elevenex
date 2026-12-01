@@ -178,6 +178,35 @@ h2:focus {
   color: var(--danger);
 }
 
+/* Provenance and sibling navigation. */
+.lineage {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: calc(var(--space-1) * -1) var(--space-6) var(--space-2);
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+.lineage ex-icon { flex: none; }
+.banner.danger strong { color: var(--danger); }
+.banner.danger .grow { color: var(--ink); }
+.siblings {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+}
+.siblings .position { font-variant-numeric: tabular-nums; min-width: 6ch; text-align: center; }
+.siblings kbd {
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
+  font: var(--text-mono-meta-size)/var(--text-mono-meta-line) var(--font-mono);
+}
+
 /* Transcript */
 .transcript {
   display: flex;
@@ -330,9 +359,11 @@ footer {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .assignment,
+  .lineage,
   .banner {
     margin-inline: var(--space-3);
   }
+  .siblings kbd { display: none; }
   footer {
     padding-inline: var(--space-3);
   }

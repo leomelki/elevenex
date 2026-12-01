@@ -38,7 +38,7 @@ export default async function* (capture) {
   await display(reviewer);
   await capture.waitFor(() => document.querySelector('[data-work-step="message-review"] .agent-tool')?.textContent.includes('Queued'));
   assert.deepEqual(await capture.evaluate(selector => [...document.querySelectorAll(selector + ' button')].map(
-    button => button.getAttribute('aria-label')), reviewer), ['Stop Review the retry boundary', 'Open session for Review the retry boundary']);
+    button => button.getAttribute('aria-label')), reviewer), ['Stop Review the retry boundary', 'Inspect Review the retry boundary', 'Open session for Review the retry boundary']);
   await capture.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 110 });
   await finish();
   yield { name: 'light-running-board', inspect: [board, reviewer, parentRow + ' .disclosure'] };
@@ -79,7 +79,7 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('ex-agent-work-reply')?.checkVisibility());
   await capture.waitFor(selector => document.activeElement?.matches(selector + '[aria-disabled="true"]'), stop);
   await capture.press('Tab');
-  await capture.waitFor(selector => document.activeElement?.matches(selector + ' .primary-action') &&
+  await capture.waitFor(selector => document.activeElement?.matches(selector + ' .inspect') &&
     !document.querySelector(selector + ' .stop')?.checkVisibility(), reviewer);
   assert.match(await capture.evaluate(() => document.querySelector('ex-agent-work-board .wait-line').textContent), /Review the retry boundary replied/);
   await display('ex-agent-work-reply');
@@ -109,6 +109,30 @@ export default async function* (capture) {
   await capture.press('Escape');
   await capture.waitFor(() => !document.querySelector('.agent-dialog'));
   assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), inspect), true);
+
+  // A delegated session inspects in the same modal, reading the child transcript without leaving the parent.
+  const sessionChip = '.agent-outcomes button[aria-label^="Review the retry boundary"]';
+  await capture.click(sessionChip);
+  await capture.waitFor(() => document.querySelector('.agent-dialog .open-session')?.checkVisibility() &&
+    document.querySelector('.agent-dialog .pinned-result')?.textContent.includes('Both requests can reach the provider'));
+  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .lineage').textContent), /Session started by the main agent/);
+  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .siblings .position').textContent), /1 of 3/);
+  await finish();
+  yield { name: 'dark-session-inspector', inspect: ['.agent-dialog', '.agent-dialog .open-session', '.agent-dialog .siblings'] };
+  // Mixed boards step between session and native targets.
+  await capture.press('ArrowDown', 1);
+  await capture.press('ArrowDown', 1);
+  await capture.waitFor(() => document.querySelector('.agent-dialog h2')?.textContent.includes('Audit the callback paths') &&
+    !document.querySelector('.agent-dialog .open-session'));
+  await finish();
+  yield { name: 'dark-mixed-sibling-native', inspect: ['.agent-dialog', '.agent-dialog .siblings'] };
+  await capture.press('ArrowUp', 1);
+  await capture.press('ArrowUp', 1);
+  await capture.waitFor(() => document.querySelector('.agent-dialog .open-session')?.checkVisibility());
+  await capture.click('.agent-dialog .open-session');
+  await capture.waitFor(() => !document.querySelector('.agent-dialog') && document.querySelector('.delegation-breadcrumb')?.checkVisibility());
+  await capture.click('.delegation-breadcrumb button');
+  await capture.waitFor(() => document.querySelector('.agent-outcomes')?.checkVisibility());
 
   await capture.viewport(850, 860);
   await capture.reducedMotion(true);

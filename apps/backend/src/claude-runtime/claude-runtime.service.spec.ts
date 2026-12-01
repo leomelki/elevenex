@@ -3694,6 +3694,29 @@ describe('ClaudeRuntimeService', () => {
       .mockResolvedValue(records as never);
   };
 
+  it('hydrates provider notices in place without inventing user turns', async () => {
+    const timestamp = '2026-04-24T08:00:00.000Z';
+    const user = (uuid: string, content: string, isMeta = false) => ({
+      type: 'user', uuid, timestamp, isMeta, message: { content },
+    });
+    mockTranscript([
+      user('prompt', 'Run the checks'),
+      user('skill', 'Base directory for this skill: /skills/checks\n\nSkill instructions', true),
+      { type: 'system', subtype: 'compact_boundary', uuid: 'compact', timestamp,
+        compactMetadata: { trigger: 'auto', preTokens: 200, postTokens: 100 } },
+      user('stop', '[Request interrupted by user]'),
+      user('next', 'Continue'),
+    ]);
+    const history = await service.getHistory(7);
+    expect(history.map(item => [item.kind, item.notice?.kind, item.id])).toEqual([
+      ['user', undefined, 'prompt:user:0'],
+      ['system', 'skill', 'skill:user:0'],
+      ['system', 'compaction', 'compact'],
+      ['system', 'interruption', 'stop:user:0'],
+      ['user', undefined, 'next:user:0'],
+    ]);
+  });
+
   it('keeps image attachments, live activity and the completed reply on the same Claude prompt', async () => {
     const timestamp = '2026-11-24T12:00:00.000Z';
     const envelope = { timestamp, session_id: 'claude-session-1', parent_tool_use_id: null };

@@ -14,6 +14,7 @@ import type {
   QuestionRequest,
   PermissionRuleset,
 } from '@opencode-ai/sdk/v2/client';
+import { openCodeError } from './opencode-transcript.js';
 
 export type OpenCodeFormRequest = QuestionRequest & {
   fields?: FormField[];
@@ -118,6 +119,11 @@ export function v2Message(
         url: `data:${file.mime};base64,${file.data}`,
         filename: file.name,
       });
+    for (const [index, skill] of (message.skills ?? []).slice(0, 16).entries())
+      parts.push({
+        id: message.id + ':skill:' + index, sessionID, messageID: message.id, type: 'text',
+        synthetic: true, text: '', metadata: { skillName: skill.name },
+      });
     return { info, parts };
   }
   if (message.type === 'assistant') {
@@ -138,12 +144,7 @@ export function v2Message(
         cache: { read: 0, write: 0 },
       },
       ...(message.error
-        ? {
-            error: {
-              name: 'UnknownError' as const,
-              data: { message: message.error.message },
-            },
-          }
+        ? { error: openCodeError(message.error) }
         : {}),
     };
     const parts: Part[] = message.content.map((content, ordinal) => {
@@ -221,7 +222,8 @@ export function v2Message(
     });
     return { info, parts };
   }
-  if (message.type === 'compaction') {
+  if (message.type === 'compaction' && message.status !== 'running') {
+    const part = { id: message.id + ':compaction', sessionID, messageID: message.id };
     return {
       info: {
         ...base,
@@ -230,17 +232,30 @@ export function v2Message(
         model: { providerID: '', modelID: '' },
       },
       parts: [
-        {
-          id: `${message.id}:compaction`,
-          sessionID,
-          messageID: message.id,
-          type: 'compaction',
-          auto: true,
-        },
+        message.status === 'failed'
+          ? { ...part, type: 'text', synthetic: true, text: message.error.message, metadata: { noticeKind: 'compaction' } }
+          : { ...part, type: 'compaction', auto: message.reason === 'auto' },
       ],
     };
   }
-  if (message.type === 'synthetic' || message.type === 'system') {
+  if (message.type === 'shell') {
+    const time = { start: message.time.created, end: message.time.completed ?? message.time.created };
+    const input = { command: message.command };
+    const output = message.output?.output ?? '';
+    const failed = message.status === 'timeout' || message.status === 'killed';
+    const part: Extract<Part, { type: 'tool' }> = {
+      id: message.id + ':shell', sessionID, messageID: message.id, type: 'tool',
+      tool: 'bash', callID: message.shellID,
+      state: message.status === 'running' ? { status: 'running', input, time } :
+        failed ? { status: 'error', input, time, error: output || (message.status === 'timeout' ? 'Command timed out.' : 'Command stopped.') } :
+          { status: 'completed', input, output, time, title: 'Shell command',
+            metadata: { exitCode: message.exit } },
+    };
+    return { info: { ...base, role: 'user', agent: 'build', model: { providerID: '', modelID: '' } }, parts: [part] };
+  }
+  if (message.type === 'synthetic' || message.type === 'system' || message.type === 'skill' ||
+      (message.type === 'idle' && message.outcome === 'interrupted') ||
+      (message.type === 'model-switched' && message.previous)) {
     return {
       info: {
         ...base,
@@ -254,8 +269,14 @@ export function v2Message(
           sessionID,
           messageID: message.id,
           type: 'text',
-          text: message.text,
+          text: 'text' in message ? message.text : message.type === 'model-switched' ? message.model.id : '',
           synthetic: true,
+          metadata: {
+            ...message.metadata,
+            ...(message.type === 'skill' ? { skillName: message.name } : {}),
+            ...(message.type === 'idle' ? { noticeKind: 'interruption' } : {}),
+            ...(message.type === 'model-switched' ? { noticeKind: 'model' } : {}),
+          },
         },
       ],
     };

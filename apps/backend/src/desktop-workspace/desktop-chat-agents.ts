@@ -9,6 +9,7 @@ interface AgentCursor {
   before?: string;
   nativeBefore?: string;
   nativeThrough?: string;
+  nativePage?: string;
 }
 export async function readChatAgent(
   provider: Pick<AgentRuntimeProvider, 'getSubagentHistory'>,
@@ -28,7 +29,7 @@ export async function readChatAgent(
       if (!value || typeof value !== 'object' || Array.isArray(value))
         throw new Error();
       const entry = record(value);
-      for (const key of ['before', 'nativeBefore', 'nativeThrough'])
+      for (const key of ['before', 'nativeBefore', 'nativeThrough', 'nativePage'])
         if (
           entry[key] !== undefined &&
           (typeof entry[key] !== 'string' || entry[key].length > 500)
@@ -42,6 +43,7 @@ export async function readChatAgent(
         ...(typeof entry.nativeThrough === 'string'
           ? { nativeThrough: entry.nativeThrough }
           : {}),
+        ...(typeof entry.nativePage === 'string' ? { nativePage: entry.nativePage } : {}),
       };
     } catch {
       throw new BadRequestException('Invalid agent history cursor.');
@@ -51,6 +53,7 @@ export async function readChatAgent(
   const result = await provider.getSubagentHistory(sessionId, agentId, {
     before: position.nativeBefore,
     ...(position.nativeThrough ? { through: position.nativeThrough } : {}),
+    ...(position.nativePage ? { page: position.nativePage } : {}),
   });
   const agent = result.subagent;
   if (!agent || agent.agentId !== agentId)
@@ -67,10 +70,10 @@ export async function readChatAgent(
   const nativeThrough = result.nativeWindow
     ? history.find(item => item.id === window.before)?.transcriptMessageId : undefined;
   const next: AgentCursor | null = window.before
-    ? nativeThrough ? { before: window.before, nativeThrough } : { before: window.before, nativeBefore: position.nativeBefore }
-    : result.hasEarlier && history[0]?.transcriptMessageId
-      ? { nativeBefore: history[0].transcriptMessageId }
-      : null;
+    ? nativeThrough ? { before: window.before, nativeThrough }
+      : { before: window.before, nativeBefore: position.nativeBefore, nativePage: position.nativePage }
+    : result.nextNativePage ? { nativePage: result.nextNativePage }
+      : result.hasEarlier && history[0]?.transcriptMessageId ? { nativeBefore: history[0].transcriptMessageId } : null;
   return {
     agentId,
     label: display(agent.displayName || agent.agentType, 240),
@@ -105,5 +108,6 @@ export async function readChatAgent(
             ? 'starting'
             : 'unavailable',
     message: display(result.transcriptError, 1000),
+    ...(result.retention === 'partial' ? { history: 'partial' as const } : {}),
   };
 }

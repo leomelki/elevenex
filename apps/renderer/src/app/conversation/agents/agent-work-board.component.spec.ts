@@ -83,6 +83,9 @@ describe('agent work board', () => {
     action('[data-agent-source="3"] .stop').click();
     inspect.click();
     expect(requested.map(intent => intent.action)).toEqual(['answer', 'message', 'open', 'stop', 'open']);
+    // Delegated sessions also inspect in place; native cards have no separate Inspect beside their primary action.
+    expect(root.querySelectorAll('[data-state="completed"] .inspect')).toHaveLength(0);
+    expect(action('[data-agent-source="3"] .inspect').getAttribute('aria-label')).toBe('Inspect Agent 3');
     expect(requested[0]?.origin).toBe(answer.closest('.agent'));
     expect(requested[4]?.target).toEqual(native);
 
@@ -91,7 +94,8 @@ describe('agent work board', () => {
     expect(open.getAttribute('aria-disabled')).toBe('true');
     open.click();
     inspect.click();
-    expect(requested.slice(5).map(intent => intent.target)).toEqual([native]);
+    action('[data-agent-source="3"] .inspect').click();
+    expect(requested.slice(5).map(intent => [intent.action, intent.target])).toEqual([['open', native], ['inspect', session(3)]]);
   });
 
   it('ticks live elapsed time and keeps the final duration on completion', () => {
@@ -109,5 +113,14 @@ describe('agent work board', () => {
     vi.advanceTimersByTime(2000);
     fixture.detectChanges();
     expect(time()).toBe('5s');
+  });
+
+  it('names where each agent lives without changing its controls', () => {
+    const native: AgentWorkCard = { id: 'native', title: 'Map checkout', status: 'running', detail: '', source: 'native',
+      selection: { provider: 'codex' }, target: { kind: 'native', agentId: 'thread-1' } };
+    const fixture = setup({ agents: [native, { ...card(2, 'completed'), source: 'session', elsewhere: true }] });
+    const root: HTMLElement = fixture.nativeElement;
+    expect([...root.querySelectorAll('.source')].map(node => node.textContent?.trim())).toEqual(['In this turn', 'Session · other task']);
+    expect([...root.querySelectorAll('.primary-action')].map(node => node.textContent?.trim())).toEqual(['Inspect', 'Open']);
   });
 });

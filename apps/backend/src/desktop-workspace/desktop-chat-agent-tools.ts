@@ -42,12 +42,50 @@ function reference(data: Record<string, unknown>, fallback?: number): SessionAge
   } : undefined;
 }
 
+/** Controls Codex actually exposes for an existing agent. Claude Code and OpenCode have no equivalent tool. */
+const nativeControls: Readonly<Record<string, 'message' | 'stop'>> = {
+  sendmessage: 'message',
+  sendinput: 'message',
+  resumeagent: 'message',
+  followuptask: 'message',
+  closeagent: 'stop',
+  interruptagent: 'stop',
+};
+function nativeTarget(input: Record<string, unknown>): string | undefined {
+  const receivers: unknown = input.receiverThreadIds;
+  const agent = line(input.id ?? input.agent_id ?? input.agentId ?? input.target ??
+    (Array.isArray(receivers) && receivers.length === 1 ? receivers[0] : undefined), 256);
+  return agent && /^[\w-]{1,256}$/.test(agent) ? agent : undefined;
+}
+function itemsText(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return;
+  return value.slice(0, 8).flatMap(item => {
+    const text = record(item).text;
+    return typeof text === 'string' ? [text] : [];
+  }).join(' ') || undefined;
+}
+/** Live Codex calls name the spawned thread before any receipt arrives. */
+function spawnedAgent(call: AgentTranscriptItem): string | undefined {
+  const receivers: unknown = record(decode(call.providerToolInput ?? call.toolInput)).receiverThreadIds;
+  return Array.isArray(receivers) && receivers.length === 1 ? nativeTarget({ id: receivers[0] }) : undefined;
+}
+
 function operation(call: AgentTranscriptItem): SessionAgentOperation | undefined {
   const name = call.providerToolName ?? call.toolName ?? '';
   const prefix = /^(?:mcp__elevenex__|elevenex_)(.+)$/.exec(name);
   if (!prefix && call.toolKind !== 'mcp' && call.toolKind !== 'task_agent' && call.toolKind !== 'agent_collaboration') return;
   const input = record(decode(call.toolInput ?? call.providerToolInput));
   const nativeName = name.split('.').at(-1);
+  const collaboration = call.toolKind === 'agent_collaboration' ? nativeName?.toLowerCase().replace(/[_-]/g, '') : undefined;
+  // Codex addresses one existing agent by thread ID; these change its state rather than starting work.
+  if (collaboration && Object.hasOwn(nativeControls, collaboration)) {
+    const agent = nativeTarget(input);
+    const type = nativeControls[collaboration];
+    return agent ? {
+      type, agents: [agent],
+      ...(type === 'message' ? { message: line(input.message ?? input.prompt ?? itemsText(input.items), 400) } : {}),
+    } : undefined;
+  }
   if (call.toolKind === 'agent_collaboration' && (nativeName === 'wait' || nativeName === 'wait_agent' || nativeName === 'waitAgent')) {
     const ids: unknown = input.receiverThreadIds ?? input.ids ?? input.targets;
     return { type: 'native-wait', agents: [...new Set((Array.isArray(ids) ? ids.slice(0, 16) : []).flatMap(
@@ -58,8 +96,12 @@ function operation(call: AgentTranscriptItem): SessionAgentOperation | undefined
     return {
       type: 'native',
       title: line(input.description ?? input.task_name ?? input.name ?? input.prompt, 300),
-      message: line(input.subagent_type ?? input.agent_type, 80),
-      ...(call.nativeTask ? { identity: { provider: call.nativeTask.provider, model: line(call.nativeTask.model, 160) } } : {}),
+      message: line(input.subagent_type ?? input.agent_type ?? input.agent, 80),
+      ...(call.nativeTask ? { identity: {
+        provider: call.nativeTask.provider,
+        model: line(call.nativeTask.model, 160),
+        effort: line(input.reasoningEffort ?? input.reasoning_effort ?? input.effort, 80),
+      } } : {}),
     };
 
   const tool = prefix?.[1] ?? (input.server === 'elevenex' ? (line(input.tool, 80) ?? name) : undefined);
@@ -98,15 +140,21 @@ function envelope(result: AgentTranscriptItem): Record<string, unknown> {
 }
 function status(value: unknown): SessionAgentStatus | undefined {
   switch (value) {
-    case 'requires_action': return 'waiting';
+    case 'requires_action':
+    case 'waiting': return 'waiting';
     case 'queued':
     case 'not_started':
     case 'acceptance_pending':
     case 'created': return 'pending';
+    case 'pending':
+    case 'pending_init':
+    case 'pendingInit': return 'pending';
     case 'accepted':
     case 'active':
     case 'running': return 'running';
-    case 'failed': return 'error';
+    case 'inProgress': return 'running';
+    case 'failed':
+    case 'error': return 'error';
     case 'paused':
     case 'completed':
     case 'stopped': return value;
@@ -114,8 +162,10 @@ function status(value: unknown): SessionAgentStatus | undefined {
   }
 }
 
-function resultFor(op: SessionAgentOperation, row: AgentTranscriptItem, includeReply: boolean): SessionAgentOperationResult {
-  if (op.type === 'native' || op.type === 'native-wait') {
+/** `dispatchOnly`: the receipt acknowledges a background launch and cannot report the worker's outcome. */
+function resultFor(op: SessionAgentOperation, row: AgentTranscriptItem, includeReply: boolean, dispatchOnly = false): SessionAgentOperationResult {
+  const nativeControl = !op.sessions && !!op.agents?.length && (op.type === 'message' || op.type === 'stop');
+  if (op.type === 'native' || op.type === 'native-wait' || nativeControl) {
     if (row.nativeTask) return {
       agentId: row.nativeTask.agentId,
       status: row.isError ? 'error' : row.nativeTask.status,
@@ -125,14 +175,33 @@ function resultFor(op: SessionAgentOperation, row: AgentTranscriptItem, includeR
     const states = record(native.agentsStates ?? native.status);
     const agents = Object.entries(states).slice(0, 16).flatMap(([agentId, value]) => {
       const state = record(value);
-      const phase = state.status ?? (state.completed ? 'completed' : state.errored ? 'failed' : value);
+      const stateStatus = state.status ?? value;
+      const phase = typeof stateStatus === 'string' ? stateStatus :
+        state.status === undefined && state.completed !== undefined ? 'completed' :
+          state.status === undefined && state.errored !== undefined ? 'errored' : Object.keys(record(stateStatus))[0];
       const outcome = status(phase) ?? (phase === 'errored' ? 'error' : phase === 'interrupted' || phase === 'shutdown' ? 'stopped' : undefined);
-      return agentId.length <= 256 && outcome ? [{ agentId, status: outcome, detail: line(state.message ?? state.completed ?? state.errored, 360) }] : [];
+      const outcomeDetail = record(record(stateStatus)[String(phase)]);
+      return agentId.length <= 256 && outcome ? [{ agentId, status: outcome,
+        detail: line(state.message ?? outcomeDetail.message ?? state.completed ?? state.errored, 360) }] : [];
     });
     if (op.type === 'native-wait') return { ...(agents.length ? { agents } : {}) };
+    if (nativeControl) {
+      const agentId = op.agents?.[0];
+      const observed = agents.find(agent => agent.agentId === agentId);
+      const failed = row.isError === true;
+      return {
+        agentId,
+        status: failed ? 'error' : observed?.status ?? (op.type === 'stop' ? 'stopped' : undefined),
+        ...(op.type === 'message' && !failed ? { delivery: 'accepted' as const } : {}),
+        detail: failed ? line(row.content, 360) : observed?.detail,
+        ...(agents.length ? { agents } : {}),
+      };
+    }
     const text = typeof row.content === 'string' ? row.content : '';
-    const agentId = line(native.agentId ?? native.agent_id ?? /\bagentId:\s*([\w-]+)/.exec(text)?.[1], 256);
-    const async = native.isAsync === true || native.status === 'async_launched' || /async agent launched|agent is working in the background/i.test(text);
+    // A spawn receipt that only reports one agent's state names that agent.
+    const agentId = line(native.agentId ?? native.agent_id ?? /\bagentId:\s*([\w-]+)/.exec(text)?.[1], 256) ??
+      (agents.length === 1 ? agents[0].agentId : undefined);
+    const async = dispatchOnly || native.isAsync === true || native.status === 'async_launched' || /async agent launched|agent is working in the background/i.test(text);
     const spawned = typeof native.agent_id === 'string';
     const observed = agents.find(agent => agent.agentId === agentId);
     return {
@@ -187,11 +256,24 @@ function resultFor(op: SessionAgentOperation, row: AgentTranscriptItem, includeR
 /** The call owns the lifecycle. The returned Markdown stays on its receipt in source order. */
 export function chatAgentEntry(raw: AgentTranscriptItem, peer?: AgentTranscriptItem): SessionAgentTurnEntry | undefined {
   if (raw.kind === 'system' && raw.nativeTask?.status && Date.parse(raw.timestamp) >= 0) {
-    const { agentId, status, detail } = raw.nativeTask;
+    const { agentId, status } = raw.nativeTask;
+    // A handback carries the agent's own result; prefer it over a generic status detail.
+    const message = raw.agentMessage;
+    const handback = message?.messageType === 'result' && !message.bodyUnavailable ? message.body : undefined;
     return { id: raw.id, at: raw.timestamp, endedAt: raw.timestamp,
       operation: { type: 'native-wait', agents: [agentId] },
-      result: { agents: [{ agentId, status, detail: line(detail, 360) }] },
+      result: { agents: [{ agentId, status, detail: line(handback ?? raw.nativeTask.detail, 360) }] },
     };
+  }
+  // A native agent's own result arriving as a message hands the outcome back to its card.
+  // Desktop releases accept a row-level agent entry only on system rows, so other kinds stay plain.
+  const handback = raw.agentMessage;
+  if (raw.kind === 'system' && !raw.nativeTask && handback?.messageType === 'result' && handback.senderId && Date.parse(raw.timestamp) >= 0) {
+    const agentId = nativeTarget({ id: handback.senderId });
+    return agentId ? { id: raw.id, at: raw.timestamp, endedAt: raw.timestamp,
+      operation: { type: 'native-wait', agents: [agentId] },
+      result: { agents: [{ agentId, status: 'completed', detail: handback.bodyUnavailable ? undefined : line(handback.body, 360) }] },
+    } : undefined;
   }
   const call = raw.kind === 'tool_use' ? raw : raw.kind === 'tool_result' ? peer : undefined;
   if (!call || call.kind !== 'tool_use' || !call.id || call.id.length > 1000 ||
@@ -199,8 +281,11 @@ export function chatAgentEntry(raw: AgentTranscriptItem, peer?: AgentTranscriptI
   const op = operation(call);
   if (!op) return;
   const result = raw.kind === 'tool_result' ? raw : peer;
-  const outcome = result ? resultFor(op, result, raw.kind === 'tool_result')
-    : call.nativeTask ? { agentId: call.nativeTask.agentId, status: 'running' as const } : undefined;
+  const spawned = op.type === 'native' ? call.nativeTask?.agentId ?? spawnedAgent(call) : undefined;
+  // Antigravity launch receipts confirm dispatch only; its worker outcome arrives separately.
+  const received = result ? resultFor(op, result, raw.kind === 'tool_result', op.type === 'native' && call.nativeTask?.provider === 'antigravity') : undefined;
+  const outcome = received ? (spawned && !received.agentId ? { ...received, agentId: spawned } : received)
+    : spawned ? { agentId: spawned, status: 'running' as const } : undefined;
   const failed = chatItemFailed(call) || (result && (chatItemFailed(result) || outcome?.status === 'error'));
   return {
     id: call.id, toolId: call.toolUseId && call.toolUseId.length <= 1000 ? call.toolUseId : undefined, at: call.timestamp,

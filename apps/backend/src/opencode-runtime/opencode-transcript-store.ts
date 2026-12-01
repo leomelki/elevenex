@@ -1,6 +1,6 @@
 import type { Message, Part } from '@opencode-ai/sdk/v2/client';
 import type { ClaudeTranscriptItem } from '../claude-runtime/claude-runtime.types.js';
-import { openCodePartItems } from './opencode-transcript.js';
+import { openCodeMessageOutcome, openCodePartItems } from './opencode-transcript.js';
 
 export interface OpenCodeTranscriptSnapshot {
   messages: ReadonlyMap<string, Message>;
@@ -140,6 +140,7 @@ export class OpenCodeTranscriptStore {
         parts.push(part);
         partsByMessage.set(part.messageID, parts);
       }
+      let interrupted = false;
       this.cachedHistory = this.orderedMessages().flatMap((message) => {
         const parts = partsByMessage.get(message.id) ?? [];
         const items = parts.flatMap((part) =>
@@ -149,19 +150,15 @@ export class OpenCodeTranscriptStore {
           part.type === 'file' && !/^data:image\/(png|jpeg|gif|webp);base64,/.test(part.url));
         if (unavailableInput)
           for (const item of items) item.editUnsupported = true;
-        if (
-          message.role === 'assistant' &&
-          message.error &&
-          message.error.name !== 'MessageAbortedError'
-        )
-          items.push({
-            id: `${message.id}:error`,
-            kind: 'error',
-            content: JSON.stringify(message.error.data),
-            timestamp: new Date(message.time.created).toISOString(),
-            sourceMessageId: message.id,
-          });
-        return items;
+        const outcome = openCodeMessageOutcome(message);
+        if (outcome) items.push(outcome);
+        if (items.some(item => item.kind === 'user' || item.kind === 'assistant')) interrupted = false;
+        return items.filter(item => {
+          if (item.notice?.kind !== 'interruption') return true;
+          if (interrupted) return false;
+          interrupted = true;
+          return true;
+        });
       });
     }
     return [...this.cachedHistory];

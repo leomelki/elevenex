@@ -93,4 +93,67 @@ describe('session agent turn projection', () => {
     expect(first?.steps.map(row => row.id)).toEqual(['task']);
     expect(next?.steps).toHaveLength(1);
   });
+
+  it('projects Codex native controls onto their card and retains identity in a folded turn', () => {
+    const spawn: SessionAgentTurnEntry = {
+      id: 'spawn', at, operation: { type: 'native', title: 'Map checkout', identity: { provider: 'codex' } },
+      result: { agentId: 'thread-1', status: 'running' },
+    };
+    const message: SessionAgentTurnEntry = {
+      id: 'send', at, endedAt: at, operation: { type: 'message', agents: ['thread-1'], message: 'Also check retries' },
+      result: { agentId: 'thread-1', delivery: 'accepted' },
+    };
+    const stop: SessionAgentTurnEntry = {
+      id: 'close', at: later, endedAt: later, operation: { type: 'stop', agents: ['thread-1'] },
+      result: { agentId: 'thread-1', status: 'stopped' },
+    };
+    const state = { provider: 'codex', nativeAgentInspection: true };
+    const projector = new SessionAgentTurnProjection();
+    const live = projector.project([exchange([step(spawn), step(message), step(stop)])], state)[0]!;
+    expect(live.agentCards).toMatchObject([{ id: 'spawn', source: 'native', status: 'stopped', target: { kind: 'native', agentId: 'thread-1' } }]);
+    expect(live.steps.map(row => row.id)).toEqual(['spawn', 'send']);
+    expect(live.steps[1]?.agentAction).toMatchObject({ label: 'Messaged Map checkout', status: 'Delivered' });
+    // A collapsed turn rebuilds the same card from its compact agent index.
+    const folded = projector.project([{ ...exchange([], 'done'), agentIndex: [spawn, message, stop] }], state)[0]!;
+    expect(folded.agentCards).toMatchObject([{ id: 'spawn', title: 'Map checkout', status: 'stopped', source: 'native' }]);
+  });
+
+  it('does not keep a resumed agent stopped', () => {
+    const spawn: SessionAgentTurnEntry = { id: 'spawn', at, operation: { type: 'native', title: 'Map' }, result: { agentId: 't', status: 'running' } };
+    const stop: SessionAgentTurnEntry = { id: 'stop', at, endedAt: at, operation: { type: 'stop', agents: ['t'] }, result: { status: 'stopped' } };
+    const resume: SessionAgentTurnEntry = { id: 'resume', at: later, endedAt: later, operation: { type: 'message', agents: ['t'], message: 'Continue' }, result: { delivery: 'accepted' } };
+    const card = new SessionAgentTurnProjection().project([exchange([step(spawn), step(stop), step(resume)])], { provider: 'codex' })[0]!.agentCards![0]!;
+    expect(card.status).not.toBe('stopped');
+  });
+
+  it('marks delegated sessions by source and flags another task', () => {
+    const accepted: SessionAgentTurnEntry = { ...launch, endedAt: at, result: { session: { ...child, taskId: 9 }, status: 'running' } };
+    const [turn] = new SessionAgentTurnProjection().project([exchange([step(accepted)])], null, 4);
+    expect(turn?.agentCards).toMatchObject([{ source: 'session', elsewhere: true }]);
+    const [same] = new SessionAgentTurnProjection().project([exchange([step({ ...accepted, result: { session: child } })])], null, 4);
+    expect(same?.agentCards?.[0]?.elsewhere).toBeUndefined();
+  });
+
+  it('keeps a typed native notice heading unless its agent card is mounted', () => {
+    const outcome: SessionAgentTurnEntry = { id: 'notice', at, endedAt: at, operation: { type: 'native-wait', agents: ['elsewhere'] },
+      result: { agents: [{ agentId: 'elsewhere', status: 'completed' }] } };
+    const notice: WorkStep = { id: 'notice', kind: 'tool', verb: 'Agent finished', status: 'done', agentEntry: outcome };
+    const [turn] = new SessionAgentTurnProjection().project([exchange([notice], 'done')], { provider: 'claude' });
+    expect(turn?.steps).toEqual([notice]);
+    const spawn: SessionAgentTurnEntry = { id: 'spawn', at, operation: { type: 'native', title: 'Map' }, result: { agentId: 'elsewhere', status: 'running' } };
+    const [mounted] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice], 'done')], { provider: 'claude', nativeAgentInspection: true });
+    expect(mounted?.steps.map(row => row.id)).toEqual(['spawn']);
+    expect(mounted?.agentCards?.[0]?.status).toBe('completed');
+  });
+
+  it('keeps a native notice that carries the full output beside its mounted card', () => {
+    const spawn: SessionAgentTurnEntry = { id: 'spawn', at, operation: { type: 'native', title: 'Map' }, result: { agentId: 'a', status: 'running' } };
+    const outcome: SessionAgentTurnEntry = { id: 'done', at, endedAt: at, operation: { type: 'native-wait', agents: ['a'] },
+      result: { agents: [{ agentId: 'a', status: 'completed', detail: 'Short excerpt' }] } };
+    const notice: WorkStep = { id: 'done', kind: 'tool', verb: 'Agent finished', status: 'done', output: 'The full handback text.', agentEntry: outcome };
+    const [turn] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice], 'done')], { provider: 'claude', nativeAgentInspection: true });
+    expect(turn?.steps.map(row => row.id)).toEqual(['spawn', 'done']);
+    expect(turn?.steps[1]?.output).toBe('The full handback text.');
+    expect(turn?.agentCards?.[0]?.status).toBe('completed');
+  });
 });

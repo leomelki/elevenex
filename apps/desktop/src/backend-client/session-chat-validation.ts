@@ -3,6 +3,7 @@ import { parseChangeSummary } from "./session-chat-changes";
 import { parseAgentContext, parseAgentEntry, parseAgentSender, parseDelegatedWork } from './session-agent-values';
 import {
   SESSION_CHAT_FULL_TIMELINE_SLOTS,
+  SESSION_CHAT_NOTICE_KINDS,
   SESSION_CHAT_PROMPT_LIMIT,
   SESSION_CHAT_TOOL_CATEGORIES,
   SESSION_CHAT_TURN_FILES_LIMIT,
@@ -23,6 +24,7 @@ import type {
   SessionChatAction,
   SessionChatEvent,
   SessionChatItem,
+  SessionChatNotice,
   SessionChatRecord,
   SessionChatCompletedTurn,
   SessionChatTurnTimelineRow,
@@ -180,6 +182,8 @@ function item(value: unknown): SessionChatRecord {
   if (assistantPhase !== undefined && (kind !== 'assistant' ||
     (assistantPhase !== 'commentary' && assistantPhase !== 'final'))) throw invalid();
   const mentions = raw['mentions'] === undefined ? undefined : sessionMentions(raw['mentions']);
+  const notice = raw['notice'] === undefined ? undefined : parseNotice(raw['notice']);
+  if (notice && kind !== 'system' && kind !== 'error') throw invalid();
   if (mentions && kind !== 'user') throw invalid();
   const editable = raw['editable'];
   if (editable !== undefined && (editable !== true || kind !== 'user')) throw invalid();
@@ -209,10 +213,20 @@ function item(value: unknown): SessionChatRecord {
     ...(mentions === undefined ? {} : { mentions }),
     ...(sender ? { sender } : {}),
     ...(agent ? { agent } : {}),
+    ...(notice ? { notice } : {}),
     ...(raw["media"] !== undefined ? { media: mediaReferences(raw["media"]) } : {}),
     ...(raw["execution"] !== undefined ? { execution: execution(raw["execution"]) } : {}),
     ...(raw["changes"] !== undefined ? { changes: parseChangeSummary(raw["changes"]) } : {}),
   };
+}
+function parseNotice(value: unknown): SessionChatNotice {
+  const raw = chatObject(value);
+  const kind = SESSION_CHAT_NOTICE_KINDS.find(kind => kind === raw['kind']);
+  const tone = raw['tone'];
+  const title = chatText(raw['title'], 240);
+  if (!kind || !title.trim() || (tone !== 'info' && tone !== 'success' && tone !== 'warning' && tone !== 'danger'))
+    throw invalid();
+  return { kind, title, tone };
 }
 function sessionMentions(value: unknown) {
   const mentions = array(value, 8, value => {
@@ -411,6 +425,8 @@ function historyItem(value: unknown, summaryAllowed: boolean, detailsAllowed: bo
   const total = workCount(turn['total']);
   const beforeReply = workCount(turn['beforeReply']);
   const failures = workCount(turn['failures']);
+  if (turn['interrupted'] !== undefined && turn['interrupted'] !== true) throw invalid();
+  const events = turn['events'] === undefined ? 0 : workCount(turn['events']);
   const reply = array(turn['reply'], SESSION_CHAT_TURN_REPLY_LIMIT, item);
   const agents = turn['agents'] === undefined ? undefined : array(turn['agents'], 16, value => parseAgentEntry(value, false));
   if (!row.id || !endId || endId === row.id || !total || beforeReply > total ||
@@ -422,11 +438,13 @@ function historyItem(value: unknown, summaryAllowed: boolean, detailsAllowed: bo
     const value = categoryCounts[category];
     return value === undefined ? [] : [[category, workCount(value)]];
   }));
-  if (Object.values(counts).reduce((sum, count) => sum + count, 0) > total) throw invalid();
+  if (Object.values(counts).reduce((sum, count) => sum + count, 0) + events > total) throw invalid();
   return {
     ...row,
     completedTurn: {
       revision: contentRevision(turn['revision']), endId, total, beforeReply, failures, counts, reply,
+      ...(turn['interrupted'] === true ? { interrupted: true } : {}),
+      ...(events ? { events } : {}),
       ...(agents?.length ? { agents } : {}),
       ...(turn['duration'] === undefined ? {} : { duration: number(turn['duration']) }),
       ...(turn['changes'] === undefined ? {} : { changes: parseChangeSummary(turn['changes'], SESSION_CHAT_TURN_FILES_LIMIT) }),
@@ -474,6 +492,7 @@ export function parseChatAgentPage(value: unknown, agentId: string): SessionChat
     items: array(raw["items"], 80, item), before: nullable(raw["before"], 2000),
     availability: oneOf(raw["availability"], ["available", "starting", "unavailable", "error"] as const),
     message: chatText(raw["message"], 1000),
+    ...(raw["history"] === undefined ? {} : { history: oneOf(raw["history"], ["partial"] as const) }),
   };
 }
 function work(value: unknown, sessionId?: number, taskId?: number): SessionChatWork {

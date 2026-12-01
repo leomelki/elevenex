@@ -138,7 +138,7 @@
     </div>
   }
   <ex-fold [open]="status() !== 'live'"
-    ><footer>
+    ><footer #outcomeRegion>
       @if (agentCards().length) {
         <div class="agent-outcomes" aria-label="Agents in this turn">
           @for (card of agentCards(); track card.id) {
@@ -148,7 +148,7 @@
               <button exButton variant="ghost" size="sm" type="button" class="agent-chip"
                 [attr.aria-label]="card.title + ' · ' + state.label"
                 [exTooltip]="card.title + ' · ' + state.label"
-                [disabled]="agentNavigationDisabled() && target.kind === 'session'"
+                [disabled]="agentNavigationDisabled() && target.kind === 'session' && card.status === 'waiting'"
                 [attr.data-agent-session]="target.kind === 'session' ? target.session.sessionId : null"
                 (click)="openAgent(card, $event)">
                 <ex-status-glyph [status]="state.glyph" [size]="12" />

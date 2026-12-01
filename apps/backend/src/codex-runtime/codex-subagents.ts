@@ -274,6 +274,27 @@ export class CodexSubagentTracker {
   ): void {
     const calls = new Map<string, ClaudeTranscriptItem>();
     for (const item of history) {
+      const task = item.nativeTask;
+      if (task?.provider === 'codex' && task.agentId !== rootId && task.agentId !== senderId) {
+        const old = this.agents.get(task.agentId);
+        if (item.kind === 'tool_use' && !old) {
+          const input = record(item.toolInput);
+          this.upsert(task.agentId, {
+            parentAgentId: senderId === rootId ? undefined : senderId,
+            parentToolUseId: item.toolUseId,
+            agentPath: textValue(input.agent_path),
+            model: task.model,
+            reasoningEffort: textValue(input.reasoning_effort),
+            executionStatus: 'running',
+            startedAt: item.timestamp,
+          }, item.timestamp);
+        } else if (item.kind === 'system' && old && task.status && item.timestamp >= old.timestamp) {
+          this.upsert(task.agentId, {
+            executionStatus: task.status === 'stopped' ? 'interrupted' : task.status,
+            ...(task.detail ? { lastAssistantMessage: task.detail } : {}),
+          }, item.timestamp);
+        }
+      }
       if (item.kind === 'tool_use' && item.toolUseId)
         calls.set(item.toolUseId, item);
       if (item.kind !== 'tool_result' || !item.toolUseId) continue;

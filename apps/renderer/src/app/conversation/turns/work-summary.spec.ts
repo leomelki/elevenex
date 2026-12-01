@@ -109,3 +109,13 @@ describe("work timeline grouping", () => {
     }
   });
 });
+
+describe("provider events in the turn summary", () => {
+  it("counts live and saved events without adding tool calls", () => {
+    const live = summarizeWork([{ id: "a", kind: "tool", marker: "event" }, { id: "b", kind: "tool", marker: "event" }, { id: "c", kind: "tool" }], [])
+      .map(fact => fact.label);
+    expect(live).toEqual(["1 tool call", "2 events"]);
+    expect(summarizeWork([], [], 0, { counts: { tool: 1 }, failures: 0, events: 1 }).map(fact => fact.label))
+      .toEqual(["1 tool call", "1 event"]);
+  });
+});

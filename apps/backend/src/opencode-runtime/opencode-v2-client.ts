@@ -208,6 +208,17 @@ export function createOpenCodeV2Client(
     return result;
   };
   const client: OpenCodeClient = {
+    childHistory: async (sessionID, cursor, signal) => {
+      const page = await native.message.list(
+        { sessionID, limit: 120, ...(cursor ? { cursor } : { order: 'desc' }) },
+        { signal },
+      );
+      const next = page.cursor.next;
+      return {
+        messages: page.data.flatMap(message => v2Message(sessionID, message) ?? []),
+        ...(next ? next !== cursor && next.length <= 500 ? { next } : { partial: true as const } : {}),
+      };
+    },
     global: {
       health: async () => {
         const info = await native.server.info();

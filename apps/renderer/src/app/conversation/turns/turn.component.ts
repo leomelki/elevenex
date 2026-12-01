@@ -118,7 +118,8 @@ export class TurnComponent implements OnChanges {
   protected readonly agentTitle = sessionAgentTitle;
   protected openAgent(card: AgentWorkCard, event: Event): void {
     if (card.target)
-      this.agentRequested.emit({ target: card.target, action: card.status === 'waiting' && card.target.kind === 'session' ? 'answer' : 'open', origin: agentControl(event) });
+      // A settled outcome chip inspects either kind of agent; a decision still navigates to answer it.
+      this.agentRequested.emit({ target: card.target, action: card.status === 'waiting' && card.target.kind === 'session' ? 'answer' : 'inspect', origin: agentControl(event) });
   }
   protected followHandoff(receipt: SessionAgentReturn, event: Event): void {
     this.agentRequested.emit({ target: { kind: 'session', session: receipt.recipient }, action: 'return', origin: agentControl(event) });
@@ -270,6 +271,7 @@ export class TurnComponent implements OnChanges {
     "workRegion",
     { read: ElementRef },
   );
+  private readonly outcomeRegion = viewChild<ElementRef<HTMLElement>>('outcomeRegion');
   constructor() {
     let open = false;
     effect(() => {
@@ -346,10 +348,9 @@ export class TurnComponent implements OnChanges {
     }
     if (changes['deferredWork'] && previous?.error && !work?.error && this.workPanel()?.nativeElement.contains(focused))
       (this.workButton()?.nativeElement ?? this.host.nativeElement).focus({ preventScroll: true });
-    if (
-      !this.showWork() &&
-      this.workRegion()?.nativeElement.contains(focused)
-    ) {
+    const outcomeClosing = changes['status'] && this.status() === 'live' &&
+      this.outcomeRegion()?.nativeElement.contains(focused);
+    if (outcomeClosing || (!this.showWork() && this.workRegion()?.nativeElement.contains(focused))) {
       this.host.nativeElement.focus({ preventScroll: true });
     } else if (
       focused instanceof HTMLElement &&

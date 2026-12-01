@@ -16,6 +16,7 @@ import {
   sessionToolDetailsSource,
   sessionToolKind,
 } from "./session-chat-tools";
+import { hasNotice, interruption, noticeStep } from "./session-chat-notice";
 import { sessionToolHeading, sessionToolIcon, sessionToolResultHeading } from "./session-tool-heading";
 
 export interface PendingChatPrompt {
@@ -319,6 +320,7 @@ function projectExchanges(
           old.running === running && old.renderId === id)
           return [old.step];
         const project = (): WorkStep[] => {
+          if (hasNotice(item)) return [{ ...noticeStep(item, id), agentEntry: item.agent }];
           if (item.kind === "tool_use") {
             const receipt = item.receipt;
             const deferredTool = sessionToolDetailsSource(item, result, turnId);
@@ -420,6 +422,10 @@ function projectExchanges(
         : undefined;
     const answer = records.slice(finalStart, finalEnd)
       .filter(item => item.kind === 'assistant' && !isEmptyAssistant(item)).map(messageText).join("\n\n");
+    const stoppedBy = !live ? interruption(records) : undefined;
+    const savedStop = !live && completed?.interrupted === true;
+    const stopped = stoppedBy?.notice.tone !== 'danger' ? stoppedBy : undefined;
+    const stoppedTurn = !!stopped || savedStop;
     const exchange: ChatExchange = {
       id: group.id,
       prompt: group.prompt,
@@ -439,12 +445,15 @@ function projectExchanges(
         lastActivity?.kind === "assistant",
       status: live
         ? "live"
-        : current && state?.phase === "error"
+        : stoppedTurn
+          ? "stopped"
+          : stoppedBy?.notice.tone === 'danger' || (current && state?.phase === "error")
           ? "failed"
           : "done",
       ...(completed ? { deferredWork: {
         counts: completed.counts,
         failures: completed.failures,
+        events: completed.events,
         busy: !!activity?.busy,
         ready: !!activity?.items,
         error: activity?.error,
@@ -470,7 +479,7 @@ function projectExchanges(
       author,
       harness: state?.provider,
       mark: (state?.provider ?? "EX").slice(0, 2).toUpperCase(),
-      error: current ? (state?.error ?? "") : "",
+      error: stoppedBy?.notice.title ?? (stoppedTurn ? "" : current ? (state?.error ?? "") : ""),
     };
     retained.set(group.id, { source, signature, pending: ownPending, work: activity, exchange });
     return exchange;

@@ -51,6 +51,31 @@ async function collect(
 }
 
 describe('OpenCode native event recovery', () => {
+  it('streams a background handoff at its saved identity and treats a user interruption as an abort', async () => {
+    const adapter = new OpenCodeV2Events({} as NativeClient, '/repo');
+    const events = await collect(adapter, [
+      {
+        id: 'notice', created: 3, type: 'session.inbox.enqueued',
+        durable: { aggregateID: 'parent', seq: 4, version: 1 },
+        data: {
+          sessionID: 'parent', inboxID: 'saved-handoff',
+          item: { type: 'synthetic', delivery: 'steer', payload: {
+            text: 'Ready', metadata: { source: 'subagent', childID: 'ses_child', state: 'completed' },
+          } },
+        },
+      },
+      {
+        id: 'stopped', created: 4, type: 'session.execution.interrupted',
+        durable: { aggregateID: 'parent', seq: 5, version: 1 },
+        data: { sessionID: 'parent', reason: 'user' },
+      },
+    ]);
+    expect(events).toMatchObject([
+      { type: 'message.updated', properties: { info: { id: 'saved-handoff' } } },
+      { type: 'message.part.updated', properties: { part: { id: 'saved-handoff:text', synthetic: true } } },
+      { type: 'session.error', properties: { error: { name: 'MessageAbortedError' } } },
+    ]);
+  });
   it('finishes tools seeded by restored history without another network request', async () => {
     const get = jest.fn();
     const adapter = new OpenCodeV2Events(

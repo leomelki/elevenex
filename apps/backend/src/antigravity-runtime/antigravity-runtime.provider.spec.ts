@@ -919,6 +919,9 @@ describe('interactive Antigravity through ACP stdio', () => {
     expect(paused.pendingPermissionRequest).toBeNull();
     expect(paused.pendingPrompts.map((item) => item.prompt)).toEqual(['next']);
     expect(paused.queuePaused).toBe(true);
+    expect((await provider.getHistory(sessionId)).at(-1)).toMatchObject({
+      kind: 'system', notice: { kind: 'interruption', tone: 'info' },
+    });
     expect(complete).not.toHaveBeenCalled();
     await expect(provider.resumePendingPrompts(sessionId)).rejects.toThrow(
       'directly',

@@ -106,6 +106,7 @@ export interface CodexActiveRunState {
 }
 
 export interface CodexRuntimeState {
+  notices: import('../agent-runtime/transcript-notice.js').TranscriptNoticeTail;
   persistedSelectionLoaded?: boolean;
   latestApiRetry?: import('../claude-runtime/claude-runtime.types.js').ClaudeApiRetry | null;
   activityNotifications?: import('../claude-runtime/claude-runtime.types.js').ClaudeNotification[];

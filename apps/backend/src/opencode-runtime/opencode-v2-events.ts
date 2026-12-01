@@ -11,6 +11,7 @@ import type {
   QuestionAnswer,
 } from '@opencode-ai/sdk/v2/client';
 import type { OpenCodeMessage } from './opencode-transcript-store.js';
+import { openCodeError } from './opencode-transcript.js';
 import {
   v2Form,
   v2Message,
@@ -128,6 +129,24 @@ export class OpenCodeV2Events {
               },
             },
           };
+          break;
+        }
+        case 'session.inbox.enqueued': {
+          const { item, inboxID, sessionID } = event.data;
+          if (item.type !== 'synthetic') break;
+          const message = v2Message(sessionID, {
+            ...item.payload, id: inboxID, time: { created: event.created }, type: 'synthetic',
+          });
+          if (message) yield* this.messageEvents(event.id, event.created, message);
+          break;
+        }
+        case 'session.skill.activated': {
+          const data = event.data;
+          const message = v2Message(data.sessionID, {
+            id: event.id, time: { created: event.created },
+            type: 'skill', skill: data.id, name: data.name, text: data.text,
+          });
+          if (message) yield* this.messageEvents(event.id, event.created, message);
           break;
         }
         case 'session.step.started': {
@@ -290,6 +309,8 @@ export class OpenCodeV2Events {
             start: 'time' in part.state ? part.state.time.start : event.created,
             end: event.created,
           };
+          const { status: _previousStatus, ...knownMetadata } = 'metadata' in part.state ? part.state.metadata ?? {} : {};
+          const metadata = { ...knownMetadata, ...event.data.metadata };
           const updated: ToolPart = {
             ...part,
             state:
@@ -298,6 +319,7 @@ export class OpenCodeV2Events {
                     status: 'error',
                     input: part.state.input,
                     error: event.data.error.message,
+                    metadata,
                     time,
                   }
                 : {
@@ -309,7 +331,7 @@ export class OpenCodeV2Events {
                       )
                       .join('\n'),
                     title: part.tool,
-                    metadata: event.data.metadata ?? {},
+                    metadata,
                     time,
                   },
           };
@@ -335,7 +357,7 @@ export class OpenCodeV2Events {
           if (!part || part.state.status !== 'running') break;
           const updated: ToolPart = {
             ...part,
-            state: { ...part.state, metadata: data.metadata },
+            state: { ...part.state, metadata: { ...part.state.metadata, ...data.metadata } },
           };
           this.tools.set(part.id, updated);
           yield {
@@ -363,10 +385,7 @@ export class OpenCodeV2Events {
             time: { ...info.time, completed: event.created },
             ...(event.type === 'session.step.failed'
               ? {
-                  error: {
-                    name: 'UnknownError' as const,
-                    data: { message: event.data.error.message },
-                  },
+                  error: openCodeError(event.data.error),
                 }
               : {}),
           };
@@ -468,13 +487,25 @@ export class OpenCodeV2Events {
             type: 'session.error',
             properties: {
               sessionID: event.data.sessionID,
-              error: {
-                name: 'UnknownError',
-                data: { message: event.data.error.message },
-              },
+              error: openCodeError(event.data.error),
             },
           };
           break;
+        case 'session.execution.interrupted':
+          yield {
+            id: event.id, type: 'session.error',
+            properties: { sessionID: event.data.sessionID,
+              error: { name: 'MessageAbortedError', data: { message: event.data.reason } } },
+          };
+          break;
+        case 'session.compaction.failed': {
+          const message = v2Message(event.data.sessionID, {
+            id: event.id, time: { created: event.created }, type: 'compaction', status: 'failed',
+            reason: event.data.reason, error: event.data.error,
+          });
+          if (message) yield* this.messageEvents(event.id, event.created, message);
+          break;
+        }
         case 'session.compaction.ended':
           yield {
             id: event.id,
@@ -486,5 +517,12 @@ export class OpenCodeV2Events {
           break;
       }
     }
+  }
+
+  private *messageEvents(id: string, time: number, message: OpenCodeMessage): Generator<Event> {
+    const sessionID = message.info.sessionID;
+    yield { id, type: 'message.updated', properties: { sessionID, info: message.info } };
+    for (const part of message.parts)
+      yield { id, type: 'message.part.updated', properties: { sessionID, part, time } };
   }
 }

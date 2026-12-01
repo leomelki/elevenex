@@ -7,7 +7,8 @@ export type AgentWorkTarget =
 
 export interface AgentWorkIntent {
   readonly target: AgentWorkTarget;
-  readonly action: 'open' | 'answer' | 'message' | 'stop' | 'return';
+  /** `inspect` reads an agent in place; the others navigate or change it. */
+  readonly action: 'open' | 'inspect' | 'answer' | 'message' | 'stop' | 'return';
   readonly itemId?: string;
   readonly origin?: HTMLElement;
 }
@@ -33,6 +34,10 @@ export interface AgentWorkCard {
   readonly endedAt?: number;
   readonly usage?: string;
   readonly target?: AgentWorkTarget;
+  /** Where the agent lives: a harness subagent inside this turn, or a separate Elevenex session. */
+  readonly source?: 'native' | 'session';
+  /** A delegated session that belongs to another task than the parent conversation. */
+  readonly elsewhere?: true;
   readonly ownSession?: true;
   readonly stoppable?: boolean;
   readonly messages?: readonly AgentWorkMessage[];

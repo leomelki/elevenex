@@ -88,15 +88,24 @@ export interface ClaudeTranscriptItem {
   id: string;
   kind: ClaudeTranscriptItemKind;
   assistantPhase?: import('@elevenex/shared').AssistantMessagePhase;
+  notice?: import('@elevenex/shared').SessionChatNotice;
   contentType?: 'message' | 'plan';
   content?: string;
   /** Routing and readable payload of an incoming agent message, not assistant output. */
   agentMessage?: {
     sender: string;
+    senderId?: string;
     recipient?: string;
     messageType: 'message' | 'result';
     body?: string;
     bodyUnavailable: boolean;
+  };
+  /** Claude task notifications can precede their tool receipt or arrive after a turn. */
+  claudeTaskNotice?: {
+    taskId: string;
+    status: 'running' | 'completed' | 'stopped' | 'error';
+    toolUseId?: string;
+    summary?: string;
   };
   images?: ClaudeTranscriptImage[];
   toolUseId?: string;
@@ -113,7 +122,7 @@ export interface ClaudeTranscriptItem {
     readonly agentId: string;
     readonly provider: string;
     readonly model?: string;
-    readonly status?: 'running' | 'completed' | 'error';
+    readonly status?: 'running' | 'completed' | 'error' | 'stopped';
     readonly detail?: string;
   };
   interaction?: ClaudeToolInteractionSummary;
@@ -527,6 +536,7 @@ export interface ClaudeSubagentHistoryPayload {
   transcriptState?: 'starting' | 'available' | 'unavailable' | 'error';
   hasEarlier?: boolean;
   nativeWindow?: true;
+  retention?: 'partial';
   transcriptError?: string;
 }
 
@@ -858,7 +868,7 @@ export type ClaudeRuntimeEvent =
     }
   | {
       type: 'message_start';
-      payload: { sessionId: number; item: ClaudeTranscriptItem };
+      payload: { sessionId: number; item: ClaudeTranscriptItem; historyChanged?: true };
     }
   | {
       type: 'message_delta';
@@ -879,7 +889,7 @@ export type ClaudeRuntimeEvent =
     }
   | {
       type: 'tool_use';
-      payload: { sessionId: number; item: ClaudeTranscriptItem };
+      payload: { sessionId: number; item: ClaudeTranscriptItem; historyChanged?: true };
     }
   | {
       type: 'tool_result';
