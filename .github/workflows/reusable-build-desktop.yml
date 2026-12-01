@@ -35,6 +35,32 @@ env:
   ELEVENEX_RELEASE_TAG: ${{ inputs.release-tag || format('runtime-{0}', inputs.source-sha) }}
 
 jobs:
+  checks:
+    name: Lint and test desktop and renderer
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/elevenex-electron
+          key: electron-ubuntu-22.04-X64-${{ hashFiles('apps/desktop/package.json') }}
+      - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts
+      - run: pnpm desktop:lint
+      - run: xvfb-run -a pnpm desktop:test
+        env:
+          electron_config_cache: ${{ runner.temp }}/elevenex-electron
+
   desktop:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -86,24 +112,43 @@ jobs:
           node-version: 24.22.3
           cache: pnpm
 
+      - name: Configure Electron download caches
+        run: |
+          cache="$RUNNER_TEMP/elevenex-packaging"
+          if [[ "$RUNNER_OS" == Windows ]]; then cache="$(cygpath -m "$cache")"; fi
+          mkdir -p "$cache/electron" "$cache/builder"
+          echo "electron_config_cache=$cache/electron" >> "$GITHUB_ENV"
+          echo "ELECTRON_BUILDER_CACHE=$cache/builder" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.electron_config_cache }}
+            ${{ env.ELECTRON_BUILDER_CACHE }}
+          key: desktop-packaging-${{ matrix.runner }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
+
       - name: Install Linux packaging and display dependencies
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y fakeroot openssh-server libasound2 libgbm1 libgtk-3-0 libnss3 xvfb
+          missing=()
+          for package in fakeroot openssh-server libasound2 libgbm1 libgtk-3-0 libnss3 xvfb; do
+            if [[ "$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" != installed ]]; then
+              missing+=("$package")
+            fi
+          done
+          if ((${#missing[@]})); then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y "${missing[@]}"
+          fi
 
       - name: Initialize macOS disk image subsystem
         if: runner.os == 'macOS'
         run: sudo hdiutil info > /dev/null
 
       - name: Install desktop and renderer dependencies
-        run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile
-
-      - name: Lint and test desktop and renderer
-        if: matrix.target == 'linux-x64'
-        run: |
-          pnpm desktop:lint
-          xvfb-run -a pnpm desktop:test
+        # pnpm 8 can run lifecycle hooks outside the filter. Electron 45
+        # downloads its binary on first use and esbuild ships platform packages.
+        run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts
 
       - name: Package desktop
         env:
@@ -116,7 +161,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
         run: |
-          args=()
+          args=("-c.electronDownload.cache=$electron_config_cache")
           if [[ "$RUNNER_OS" == macOS && "$RELEASE_BUILD" == true ]]; then
             for key in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
               test -n "${!key}" || { echo "Missing required signing credential: $key"; exit 1; }

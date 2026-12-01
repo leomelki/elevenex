@@ -4,6 +4,11 @@ import { dirname, join } from 'node:path';
 // Keep SSH runtime compatibility independent of the developer's Node major.
 // Node 24's official Linux binaries target glibc 2.28 on x64 and arm64.
 export const linuxRuntimeNodeVersion = '24.22.3';
+// Published in https://nodejs.org/dist/v24.22.3/SHASUMS256.txt.
+const nodeArchiveHashes = {
+  arm64: '6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c',
+  x64: '4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb',
+};
 
 /** --linux selects the SSH backend target, never the local Electron platform. */
 export function developmentLinuxArchitecture(args) {
@@ -30,6 +35,7 @@ export async function buildLinuxDevelopmentRuntime(root, version, architecture, 
   try {
     for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) await copy(file, `manifests/${file}`);
     await copy('apps/backend/package.json', 'manifests/apps/backend/package.json');
+    await copy('scripts/install-runtime-ffmpeg.cjs', 'manifests/scripts/install-runtime-ffmpeg.cjs');
     // JS is already bundled on the host. Installing the entire backend again
     // would also download unused agent CLIs and image/ML dependencies.
     const backendManifest = JSON.parse(await readFile(join(root, 'apps/backend/package.json'), 'utf8'));
@@ -79,10 +85,23 @@ export async function buildLinuxDevelopmentRuntime(root, version, architecture, 
       await writeFile(path, script.replaceAll('\r\n', '\n'));
     }
     await copy('scripts/desktop-backend-linux.Dockerfile', 'Dockerfile');
-    console.log(`Building the SSH Linux ${architecture} runtime with Docker (dependencies are cached)…`);
+    const cacheArgs = [];
+    const cacheDirectory = process.env.ELEVENEX_LINUX_BUILDX_CACHE;
+    if (cacheDirectory) {
+      const restored = await readFile(join(cacheDirectory, 'index.json')).then(() => true, error => {
+        if (error.code === 'ENOENT') return false;
+        throw error;
+      });
+      if (restored) cacheArgs.push('--cache-from', `type=local,src=${cacheDirectory}`);
+      else cacheArgs.push('--cache-to', `type=local,dest=${cacheDirectory},mode=max,ignore-error=true`);
+    }
+    console.log(`Building the SSH Linux ${architecture} runtime with Docker…`);
     try {
       await runCommand('docker', ['buildx', 'build', '--progress', 'plain', '--platform', `linux/${architecture === 'x64' ? 'amd64' : architecture}`,
+        ...cacheArgs,
         '--build-arg', `NODE_VERSION=${linuxRuntimeNodeVersion}`,
+        '--build-arg', `NODE_ARCH=${architecture}`,
+        '--build-arg', `NODE_ARCHIVE_SHA256=${nodeArchiveHashes[architecture]}`,
         '--build-arg', `LINUX_BUILD_IMAGE=quay.io/pypa/manylinux_2_28_${architecture === 'x64' ? 'x86_64' : 'aarch64'}`,
         '--build-arg', `PNPM_VERSION=${packageManager.slice(5)}`,
         '--build-arg', `DEVELOPMENT_VERSION=${version}`, '--output', 'type=local,dest=output', '.'], context);

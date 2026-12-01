@@ -35,7 +35,7 @@ async function fixture(t, lineEnding = '\n') {
     'apps/backend/bin/helper', 'apps/frontend/proxy.conf.json',
     'scripts/desktop-backend-runtime.mjs', 'scripts/desktop-backend-smoke.mjs', 'scripts/desktop-backend-compatibility.mjs', 'scripts/desktop-backend-linux.mjs', 'scripts/stage-electron-backend.js',
     'scripts/rebuild-electron-backend-natives.js', 'scripts/archive-electron-backend.js',
-    'scripts/runtime-stage-utils.js', 'scripts/desktop-backend-linux.Dockerfile', ...patchrightLegalFiles,
+    'scripts/runtime-stage-utils.js', 'scripts/desktop-backend-linux.Dockerfile', 'scripts/install-runtime-ffmpeg.cjs', ...patchrightLegalFiles,
     // Neither installed dependencies, unrelated sources nor secrets belong in the context.
     'apps/backend/node_modules/native.node', 'apps/desktop/src/unrelated.ts', '.env',
     'apps/backend/node_modules/@openai/codex-sdk/dist/index.js',
@@ -73,10 +73,13 @@ for (const [architecture, lineEnding] of [['arm64', '\r\n'], ['x64', '\n']]) {
       assert.equal(args[args.indexOf('--platform') + 1], `linux/${architecture === 'x64' ? 'amd64' : 'arm64'}`);
       assert.ok(args.includes('PNPM_VERSION=8.15.4'));
       assert.ok(args.includes(`NODE_VERSION=${linuxRuntimeNodeVersion}`));
+      assert.ok(args.includes(`NODE_ARCH=${architecture}`));
+      assert.match(args.find(arg => arg.startsWith('NODE_ARCHIVE_SHA256=')), /^NODE_ARCHIVE_SHA256=[a-f0-9]{64}$/);
       assert.ok(args.includes(`LINUX_BUILD_IMAGE=quay.io/pypa/manylinux_2_28_${architecture === 'x64' ? 'x86_64' : 'aarch64'}`));
       assert.ok(args.includes(`DEVELOPMENT_VERSION=${version}`));
       assert.equal(await readFile(join(cwd, 'runtime/apps/backend/bundle/main.cjs'), 'utf8'), 'apps/backend/bundle/main.cjs');
       assert.equal(await readFile(join(cwd, 'runtime/apps/backend/bundle/browser-setup.cjs'), 'utf8'), 'apps/backend/bundle/browser-setup.cjs');
+      assert.equal(await readFile(join(cwd, 'manifests/scripts/install-runtime-ffmpeg.cjs'), 'utf8'), 'scripts/install-runtime-ffmpeg.cjs');
       const lockfile = await readFile(join(cwd, 'manifests/pnpm-lock.yaml'), 'utf8');
       assert.ok(lockfile.includes("      'better-sqlite3':\n        specifier: 1.0.0\n        version: 1.2.3\n"));
       assert.ok(!lockfile.includes('unused-agent-cli'));
@@ -121,6 +124,31 @@ test('Docker failure or cancellation removes the build context and never reuses 
   }), /Docker Desktop or OrbStack/);
   assert.deepEqual(await readdir(join(root, 'apps/desktop/.stage')), []);
   assert.equal(await readFile(oldArchive, 'utf8'), 'old build');
+});
+
+test('release builds export a cold Buildx cache and only import a restored cache', async t => {
+  const root = await fixture(t);
+  const cache = join(root, 'buildx-cache');
+  const previous = process.env.ELEVENEX_LINUX_BUILDX_CACHE;
+  process.env.ELEVENEX_LINUX_BUILDX_CACHE = cache;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ELEVENEX_LINUX_BUILDX_CACHE;
+    else process.env.ELEVENEX_LINUX_BUILDX_CACHE = previous;
+  });
+  for (const restored of [false, true]) {
+    await buildLinuxDevelopmentRuntime(root, version, 'x64', async (_command, args, cwd) => {
+      assert.equal(args.includes('--cache-from'), restored);
+      assert.equal(args.includes('--cache-to'), !restored);
+      await mkdir(join(cwd, 'output'));
+      for (const name of ['elevenex-backend-linux-x64.tar.gz', 'elevenex-backend-linux-x64.tar.gz.sha256']) {
+        await writeFile(join(cwd, 'output', name), 'fixture');
+      }
+    });
+    if (!restored) {
+      await mkdir(cache);
+      await writeFile(join(cache, 'index.json'), '{}');
+    }
+  }
 });
 
 test('the shared UI base builds its core runtime without browser dependencies or assets', async t => {

@@ -4,6 +4,7 @@ const {
   removeGitArtifacts,
   restoreDriverLicenses,
 } = require("./runtime-stage-utils");
+const { installRuntimeFfmpeg } = require("./install-runtime-ffmpeg.cjs");
 const {
   cpSync,
   existsSync,
@@ -160,16 +161,12 @@ function shouldBuildNativeDependenciesOnHost(target) {
 }
 
 function buildRuntimePackageJson(target) {
-  const onlyBuiltDependencies = shouldBuildNativeDependenciesOnHost(target)
-    ? ["better-sqlite3", "node-pty", "ffmpeg-static"]
-    : ["ffmpeg-static"];
-
   return {
     name: "elevenex-remote-runtime",
     private: true,
     type: "commonjs",
     pnpm: {
-      onlyBuiltDependencies,
+      onlyBuiltDependencies: shouldBuildNativeDependenciesOnHost(target) ? ["better-sqlite3", "node-pty"] : [],
     },
     dependencies: Object.fromEntries(
       NATIVE_RUNTIME_DEPENDENCIES.map((name) => [
@@ -402,12 +399,9 @@ function prepareNodeGypShim() {
   return shimRoot;
 }
 
-function installRuntimeDependencies(targetRoot, target, nodeVersion) {
-  writeFileSync(
-    path.join(targetRoot, "package.json"),
-    `${JSON.stringify(buildRuntimePackageJson(target), null, 2)}\n`,
-    "utf8",
-  );
+async function installRuntimeDependencies(targetRoot, target, nodeVersion) {
+  const manifest = path.join(targetRoot, "package.json");
+  writeFileSync(manifest, `${JSON.stringify(buildRuntimePackageJson(target), null, 2)}\n`, "utf8");
 
   const nodeGypShimRoot = prepareNodeGypShim();
   const env = buildChildEnv({
@@ -423,15 +417,12 @@ function installRuntimeDependencies(targetRoot, target, nodeVersion) {
     prebuild_install_arch: target.arch,
   });
 
-  runCommand(
-    "pnpm",
-    // pnpm keys cached native build output by the host Node, not npm_config_target.
-    ["install", "--prod", "--ignore-workspace", "--no-lockfile", "--config.side-effects-cache=false"],
-    {
-      cwd: targetRoot,
-      env,
-    },
-  );
+  // pnpm keys cached native build output by the host Node, regardless of npm_config_target.
+  runCommand("pnpm", ["install", "--prod", "--ignore-workspace", "--no-lockfile", "--config.side-effects-cache=false"], {
+    cwd: targetRoot,
+    env,
+  });
+  await installRuntimeFfmpeg(manifest, env);
   restoreDriverLicenses(path.join(targetRoot, "node_modules"));
 }
 
@@ -811,7 +802,7 @@ async function stageTarget(target, commitSha, nodeVersion) {
   );
 
   await stageBundledNodeRuntime(targetRoot, target, nodeVersion);
-  installRuntimeDependencies(targetRoot, target, nodeVersion);
+  await installRuntimeDependencies(targetRoot, target, nodeVersion);
   pruneOnnxRuntimeBinaries(targetRoot, target);
   removeEmbeddedAgentExecutables(targetRoot);
   validateRemoteNativeRuntime(targetRoot, target);

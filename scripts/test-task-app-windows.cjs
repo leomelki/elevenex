@@ -3,11 +3,13 @@ const assert = require('node:assert/strict');
 const { spawn, spawnSync, execFileSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { once } = require('node:events');
-const { mkdtemp, rm } = require('node:fs/promises');
+const { mkdtemp, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { basename, dirname, join, resolve } = require('node:path');
 const { createRequire } = require('node:module');
 const { setTimeout: wait } = require('node:timers/promises');
+
+class FixtureStartupTimeout extends Error {}
 
 async function verifyJob(helper) {
   const cancelled = spawn(helper, ['--verify-job', randomUUID()], { windowsHide:true, stdio:'pipe' });
@@ -67,12 +69,14 @@ async function verifyJobDrain(helper) {
   }
 }
 
-async function interactive(directory) {
+async function interactive(directory, startupTimeout) {
   const {TaskAppHost}=require('../apps/backend/dist/task-apps/task-app-host.js');
   const requireBackend=createRequire(resolve(__dirname,'../apps/backend/package.json'));
   const encoder=requireBackend('ffmpeg-static');
   const app=new TaskAppHost();
   const fixture = `
+$ErrorActionPreference = 'Stop'
+[Console]::WriteLine("loading WinForms")
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $form = New-Object System.Windows.Forms.Form
@@ -97,21 +101,27 @@ $box.Add_TextChanged({
 $form.Add_Shown({ $box.Focus(); [Console]::WriteLine("mapped") })
 [System.Windows.Forms.Application]::Run($form)
 `;
+  const script = join(directory, 'capture-fixture.ps1');
+  await writeFile(script, fixture);
   const state=await app.start({taskId:1,requestId:randomUUID(),name:'WinForms fixture',cwd:directory,mode:'stream',
     executable:join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
-    args:['-NoProfile','-NonInteractive','-STA','-Command',fixture]});
-  const until=async check=>{
-    const deadline=Date.now()+30_000;
-    while(Date.now()<deadline) {
-      if(check())return;
-      const current=app.get(1,state.runId);
-      if(['exited','failed'].includes(current.status)) break;
+    args:['-NoProfile','-NonInteractive','-STA','-ExecutionPolicy','Bypass','-File',script]});
+  const until = async (label, check, timeout = 30_000, TimeoutError = Error) => {
+    const deadline = Date.now() + timeout;
+    while (true) {
+      if (check()) return;
+      const current = app.get(1, state.runId);
+      const stopped = current.status === 'exited' || current.status === 'failed';
+      if (stopped || Date.now() >= deadline) {
+        const details = `${JSON.stringify(current)}\n${app.output(1, state.runId)}`;
+        if (stopped) throw new Error(`Windows fixture stopped while ${label}: ${details}`);
+        throw new TimeoutError(`Windows fixture timed out while ${label}: ${details}`);
+      }
       await wait(40);
     }
-    throw new Error('Windows fixture did not reach expected state: '+ JSON.stringify(app.get(1,state.runId))+' '+app.output(1,state.runId));
   };
   try {
-    await until(()=>app.output(1,state.runId).includes('mapped'));
+    await until('opening its window', () => app.output(1,state.runId).includes('mapped'), startupTimeout, FixtureStartupTimeout);
     let frame, failure, disposition;
     const stop=app.watch(1,state.runId,{frame:f=>{
       if(frame||!f.key)return;
@@ -120,7 +130,7 @@ $form.Add_Shown({ $box.Focus(); [Console]::WriteLine("mapped") })
       if(sample.status===0 && sample.stdout.length===3 && sample.stdout[2] > sample.stdout[0] + 35) frame=f;
     },end:(reason, ended)=>{failure=reason;disposition=ended;}});
     try {
-      await until(() => {
+      await until('waiting for the first decoded frame', () => {
         if (failure) throw new Error(`Capture ended before the first decoded WinForms frame (${disposition ?? 'unknown'}): ${failure}`);
         return !!frame;
       });
@@ -130,12 +140,12 @@ $form.Add_Shown({ $box.Focus(); [Console]::WriteLine("mapped") })
       await app.input(1,state.runId,'fixture',{kind:'up',...point});
       await app.input(1,state.runId,'fixture',{kind:'text',text:'stream-ok'});
       await app.releaseInput(1,state.runId,'fixture');
-      await until(()=>app.output(1,state.runId).includes('Text=stream-ok'));
+      await until('delivering text input', () => app.output(1,state.runId).includes('Text=stream-ok'));
       app.acquireInput(1,state.runId,'fixture');
       await app.input(1,state.runId,'fixture',{kind:'text',text:'!'});
-      await until(()=>!!failure);
+      await until('retiring the resized capture', () => !!failure);
       assert.equal(disposition, 'window-changed', 'Resizing retires the old geometry and input lease.');
-      await until(() => app.output(1, state.runId).includes('resized'));
+      await until('reporting the resize', () => app.output(1, state.runId).includes('resized'));
     } finally {stop();}
     let replacement, replacementFailure;
     const detach=app.watch(1,state.runId,{
@@ -143,7 +153,7 @@ $form.Add_Shown({ $box.Focus(); [Console]::WriteLine("mapped") })
       end: (reason, ended) => { replacementFailure = `Capture ended after reattachment (${ended ?? 'unknown'}): ${reason}`; },
     });
     try {
-      await until(() => {
+      await until('reattaching to the resized window', () => {
         if (replacementFailure) throw new Error(replacementFailure);
         return !!replacement;
       });
@@ -172,7 +182,13 @@ async function main() {
       return;
     }
     assert.equal(state.status,0,'Windows graphics capture preflight failed: '+(state.error||state.stderr));
-    await interactive(directory);
+    try {
+      await interactive(directory, 20_000);
+    } catch (error) {
+      if (!(error instanceof FixtureStartupTimeout)) throw error;
+      console.warn(`${error.message}\nRetrying WinForms startup once with a fresh process.`);
+      await interactive(directory, 35_000);
+    }
     console.log('Verified a decoded WinForms window and text delivery through the packaged Windows helper.');
   } finally {await rm(directory,{recursive:true,force:true,maxRetries:3});}
 }

@@ -48,10 +48,14 @@ function run(entry, args, cwd = root) {
   return completed(launch(entry, args, cwd));
 }
 
-async function compileMain() {
+function compileShared() {
+  return run(tsc, ['-p', join(shared, 'tsconfig.json')]);
+}
+
+async function compileMain(buildShared = true) {
   await generateDesktopIcons(root);
   await run(tsc, ['-p', join(root, 'packages/browser-network/tsconfig.json')]);
-  await run(tsc, ['-p', join(shared, 'tsconfig.json')]);
+  if (buildShared) await compileShared();
   await run(tsc, ['-p', join(root, 'packages/browser-inspection/tsconfig.json')]);
   await run(tsc, ['-p', join(root, 'packages/browser-agent/tsconfig.json')]);
   await run(join(root, 'packages/browser-agent/build-worker.mjs'), []);
@@ -75,9 +79,10 @@ async function syncTokens() {
 }
 
 async function build() {
-  await compileMain();
-  await syncTokens();
-  await run(ng, ['build'], renderer);
+  // Both builds read the shared package's emitted files. Their own outputs
+  // live in separate directories and can be built concurrently once it is ready.
+  await Promise.all([compileShared(), syncTokens()]);
+  await Promise.all([compileMain(false), run(ng, ['build'], renderer)]);
 }
 
 async function stopChildren() {
@@ -228,7 +233,7 @@ try {
       await run(null, ['--test', 'test/preload.test.cjs', 'test/browser.test.cjs', 'test/native-pointer-input.test.cjs', 'test/browser-element-reference.test.cjs', 'test/browser-source.test.cjs', 'test/browser-framework-source.test.cjs', 'test/browser-files.test.cjs', 'test/browser-webauthn.test.cjs', 'test/browser-presentation.test.cjs', 'test/browser-stream.test.cjs', 'test/code-security.test.cjs', 'test/code-transfers.test.cjs', 'test/code-frame-router.test.cjs', 'test/code-html-preview.test.cjs', 'test/code-artifact.test.cjs', 'test/code-save-recovery.test.cjs', 'test/code-compact-layout.test.cjs', 'test/code-files-focus.test.cjs', 'test/security.test.cjs', 'test/machines.test.cjs', 'test/backend-install.test.cjs', 'test/backend-development.test.cjs', 'test/backend-manager.test.cjs', 'test/backend-process.test.cjs', 'test/backend-client.test.cjs', 'test/task-terminal.test.cjs', 'test/terminal-stream.test.cjs', 'test/terminal-forwards.test.cjs', 'test/ipc.test.cjs', 'test/remote.test.cjs', 'test/remote-wire.test.cjs', 'test/remote-audit.test.cjs', 'test/remote-recovery.test.cjs', 'test/remote-install.test.cjs', 'test/remote-development.test.cjs', 'test/remote-update.test.cjs', 'test/remote-windows-session.test.cjs', 'test/task-app-stream.test.cjs', 'test/ssh-native.test.cjs', 'test/ssh-environment.test.cjs', 'test/remote-local-network.test.cjs', 'test/ssh-agent-native.test.cjs'], desktop);
       await run(null, ['--test', 'scripts/desktop-capture/test/options.test.mjs', 'scripts/desktop-capture/test/lifecycle.test.mjs']);
       await run(null, ['--test', 'scripts/desktop-icons.test.mjs']);
-      await run(null, ['--test', 'scripts/desktop-backend-linux.test.mjs']);
+      await run(null, ['--test', 'scripts/desktop-backend-linux.test.mjs', 'scripts/install-runtime-ffmpeg.test.cjs']);
       await run(null, ['--test', 'scripts/desktop-backend-smoke.test.mjs']);
       await run(null, ['--test', 'scripts/desktop-backend-compatibility.test.mjs']);
       await run(null, ['--test', 'test/backend-archive.test.cjs'], desktop);

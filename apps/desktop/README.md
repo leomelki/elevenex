@@ -352,10 +352,12 @@ their checksums before publication.
 
 **Desktop CI** runs on pull requests and can be dispatched manually. It builds
 the installers using the locked Node and pnpm toolchain on each native runner.
-Linux x64 runs the desktop and renderer lint and test suites. Each packaging
-job launches the packaged executable, waits for Machine Home to render over
-`app://`, and exercises the preload bridge. CI installer artifacts use no
-release signing credentials and are available from the workflow run.
+Linux x64 runs desktop and renderer lint and tests in parallel with packaging.
+Each packaging job verifies the bundled backend release metadata, launches
+the packaged executable, waits for Machine Home to render over `app://`,
+and checks that preload IPC reports the local backend is idle on first launch.
+CI installer artifacts use no release signing credentials and are available
+from the workflow run.
 
 **Build and release assets** runs for changes to build inputs on `main`,
 `master`, and `feat/new-ui`. Use **Run workflow** to build a selected branch

@@ -45,7 +45,8 @@ concurrency:
 
 jobs:
   prepare:
-    name: Resolve release commit
+    name: Authorize and resolve PR preview
+    if: inputs.pull_request != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -60,11 +61,6 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.3
-      - name: Test release orchestration and runtime selection
-        run: node --test .github/scripts/*.test.cjs
       - id: plan
         uses: actions/github-script@v7
         env:
@@ -77,11 +73,12 @@ jobs:
 
   build-runtime:
     needs: prepare
+    if: ${{ !cancelled() && (!inputs.pull_request || needs.prepare.result == 'success') }}
     name: Build runtime assets
     uses: ./.github/workflows/reusable-build-runtime.yml
     with:
-      source-sha: ${{ needs.prepare.outputs.sha }}
-      release-signing: ${{ needs.prepare.outputs.tag != '' }}
+      source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
+      release-signing: true
     secrets:
       APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
       APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
@@ -92,11 +89,12 @@ jobs:
 
   build-desktop:
     needs: prepare
+    if: ${{ !cancelled() && (!inputs.pull_request || needs.prepare.result == 'success') }}
     name: Build desktop installers
     uses: ./.github/workflows/reusable-build-desktop.yml
     with:
-      source-sha: ${{ needs.prepare.outputs.sha }}
-      release-tag: ${{ needs.prepare.outputs.tag }}
+      source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
+      release-tag: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
     secrets:
       APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
       APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
@@ -112,12 +110,19 @@ jobs:
       - prepare
       - build-runtime
       - build-desktop
+    if: >-
+      ${{ !cancelled() && needs.build-runtime.result == 'success' && needs.build-desktop.result == 'success'
+          && (!inputs.pull_request || needs.prepare.result == 'success') }}
     permissions:
       contents: write
     runs-on: ubuntu-24.04
     concurrency:
-      group: publish-runtime-${{ needs.prepare.outputs.tag }}
+      group: publish-runtime-${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
       cancel-in-progress: false
+    env:
+      RELEASE_SHA: ${{ needs.prepare.outputs.sha || github.sha }}
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
+      RELEASE_PR: ${{ needs.prepare.outputs.pr }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,6 +131,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24.22.3
+      - name: Test release orchestration and runtime selection
+        run: node --test .github/scripts/*.test.cjs
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -136,33 +143,24 @@ jobs:
         run: ls -lhR artifacts/
 
       - name: Validate assets and write manifest
-        env:
-          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          RELEASE_PR: ${{ needs.prepare.outputs.pr }}
         run: node .github/scripts/write-release-manifest.cjs artifacts
 
       - name: Write release notes
         env:
           RELEASE_REPOSITORY: ${{ github.repository }}
-          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          RELEASE_PR: ${{ needs.prepare.outputs.pr }}
         # Written outside artifacts/ so it is not uploaded as a release asset.
         run: node .github/scripts/write-release-notes.cjs artifacts "$RUNNER_TEMP/release-notes.md"
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          target_commitish: ${{ needs.prepare.outputs.sha }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ env.RELEASE_SHA }}
           make_latest: false
-          name: "${{ needs.prepare.outputs.pr && format('PR #{0} preview', needs.prepare.outputs.pr) || 'Release assets' }} ${{ needs.prepare.outputs.sha }}"
+          name: "${{ env.RELEASE_PR && format('PR #{0} preview', env.RELEASE_PR) || 'Release assets' }} ${{ env.RELEASE_SHA }}"
           prerelease: true
           files: artifacts/*
           fail_on_unmatched_files: true
           body_path: ${{ runner.temp }}/release-notes.md
 
       - name: Link release in workflow summary
-        env:
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: echo "Release downloads — https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"

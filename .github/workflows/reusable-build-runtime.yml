@@ -80,15 +80,35 @@ jobs:
       - name: Install native build toolchain
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y python3 make g++
+          if ! command -v python3 >/dev/null || ! command -v make >/dev/null || ! command -v g++ >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 update
+            sudo apt-get -o Acquire::Retries=3 install -y python3 make g++
+          fi
+
+      # pnpm 8 ships node-gyp 9, which still imports distutils on native rebuilds.
+      - uses: actions/setup-python@v5
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        with:
+          python-version: '3.11'
 
       - name: Set up Docker Buildx for portable Linux backends
         if: runner.os == 'Linux'
         uses: docker/setup-buildx-action@v3
 
+      - uses: actions/cache@v4
+        if: runner.os == 'Linux'
+        with:
+          path: ${{ runner.temp }}/elevenex-buildx
+          key: runtime-buildx-${{ matrix.target }}-${{ hashFiles('pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml', 'apps/backend/package.json', 'scripts/desktop-backend-linux.*', 'scripts/install-runtime-ffmpeg.cjs') }}
+
       - name: Install runtime build dependencies
-        run: pnpm --filter elevenex-backend... install --frozen-lockfile
+        run: pnpm --filter elevenex-backend... install --frozen-lockfile --ignore-scripts
+
+      - name: Prepare native runtime dependencies
+        if: runner.os != 'Linux'
+        run: |
+          pnpm --filter elevenex-backend rebuild better-sqlite3 node-pty
+          node scripts/install-runtime-ffmpeg.cjs
 
       - name: Verify signed macOS app capture helper and H.264 bitstream
         if: runner.os == 'macOS'
@@ -146,6 +166,8 @@ jobs:
           fi
 
       - name: Build backend and portable Node archive
+        env:
+          ELEVENEX_LINUX_BUILDX_CACHE: ${{ runner.temp }}/elevenex-buildx
         run: pnpm desktop:backend
 
       - name: Verify public Mac agent after archive extraction

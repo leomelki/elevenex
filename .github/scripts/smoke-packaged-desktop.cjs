@@ -2,11 +2,29 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { mkdtemp, readFile, rm } = require('node:fs/promises');
+const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
-const { join, resolve } = require('node:path');
+const { dirname, join, resolve } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
+function checkPackagedRelease(executable) {
+  const desktop = createRequire(resolve(__dirname, '../../apps/desktop/package.json'));
+  const builder = createRequire(desktop.resolve('electron-builder/package.json'));
+  const builderLib = createRequire(builder.resolve('app-builder-lib/package.json'));
+  const { extractFile } = builderLib('@electron/asar');
+  const resources = join(dirname(executable), process.platform === 'darwin' ? '../Resources' : 'resources');
+  const release = JSON.parse(extractFile(join(resources, 'app.asar'), 'dist/backend-release.json'));
+  assert.match(release.version, /^[a-f0-9]{40}$/);
+  if (process.env.ELEVENEX_BACKEND_VERSION) {
+    assert.equal(release.version, process.env.ELEVENEX_BACKEND_VERSION, 'Packaged backend revision');
+  }
+  assert.equal(release.tag, process.env.ELEVENEX_RELEASE_TAG ?? `runtime-${release.version}`, 'Packaged backend release tag');
+}
+
 async function smoke(executable) {
+  // The runtime for this revision has not been published yet. Verify the app's
+  // bundled release metadata separately from on-demand backend startup.
+  checkPackagedRelease(executable);
   const profile = await mkdtemp(join(tmpdir(), 'elevenex-package-'));
   const env = { ...process.env, HOME: profile, XDG_CONFIG_HOME: profile, APPDATA: profile, USERPROFILE: profile };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -30,7 +48,7 @@ async function smoke(executable) {
       stream.on('data', chunk => { logs = (logs + chunk).slice(-16384); });
     }
     await Promise.race([closed, checkWindow(profile, signal)]);
-    console.log('Packaged desktop rendered Machine Home over app:// and answered preload IPC.');
+    console.log('Verified the packaged backend revision and Machine Home over app:// with idle backend IPC.');
   } catch (error) {
     throw new Error(`${error.message}\n${logs}`, { cause: error });
   } finally {
@@ -74,7 +92,7 @@ async function checkWindow(profile, signal) {
           expression: `(async () => document.querySelector('ex-machine-home h1') ? {
               platform: window.elevenex.platform,
               version: await window.elevenex.appVersion(),
-              backendVersion: (await window.elevenex.backendStatus()).version,
+              backend: await window.elevenex.backendStatus(),
               requireType: typeof window.require,
             } : null)()`,
           awaitPromise: true, returnByValue: true,
@@ -95,7 +113,7 @@ async function checkWindow(profile, signal) {
     assert.equal(bridge.platform, process.platform);
     assert.match(bridge.version, /^\d+\.\d+\.\d+/);
     assert.equal(bridge.requireType, 'undefined');
-    if (process.env.ELEVENEX_BACKEND_VERSION) assert.equal(bridge.backendVersion, process.env.ELEVENEX_BACKEND_VERSION);
+    assert.deepEqual(bridge.backend, { phase: 'idle', version: null });
   } finally {
     socket.close();
   }
