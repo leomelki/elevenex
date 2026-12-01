@@ -1,15 +1,23 @@
 import { A11yModule } from '@angular/cdk/a11y';
+import type { ListRange } from '@angular/cdk/collections';
 import { OverlayModule } from '@angular/cdk/overlay';
-import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, ElementRef, inject, input, linkedSignal, output, signal, viewChild, viewChildren } from '@angular/core';
-import { ButtonComponent, FoldComponent, IconComponent, IconButtonComponent } from '../ui';
+import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, input, linkedSignal, output, signal, untracked, viewChild, viewChildren } from '@angular/core';
+import { ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, SkeletonComponent } from '../ui';
 import { ChangeListComponent } from './change-list.component';
-import { DiffFileComponent } from './diff-file.component';
-import { ChangeFile, DiffComment, DiffContextRequest, DiffFileContent, DiffFileRequest, DiffGapRequest, ReviewMode, fileName } from './view.models';
+import { DiffFileComponent, type DiffFileBookmark } from './diff-file.component';
+import { DiffStreamLayout, ESTIMATED_DIFF_HEIGHT } from './diff-stream-layout';
+import { ChangeFile, DiffReviewViewport, DiffComment, DiffContextRequest, DiffFileContent, DiffFileRequest, DiffGapRequest, ReviewMode, fileName } from './view.models';
 
 /** The navigator column's CSS width; its divider is an inset shadow. */
 const NAVIGATOR_WIDTH = 264;
 
-interface ReadingAnchor { readonly fileId: string; readonly lineId?: string; readonly offset: number }
+interface ReadingAnchor {
+  readonly index: number;
+  readonly fileId?: string;
+  readonly lineId?: string;
+  readonly offset: number;
+  readonly change?: { readonly id: string; readonly offset: number };
+}
 interface GapAnchor {
   readonly request: DiffGapRequest;
   readonly remaining: number;
@@ -19,17 +27,19 @@ interface GapAnchor {
 
 @Component({
   selector: 'ex-diff-review',
-  imports: [A11yModule, OverlayModule, ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, ChangeListComponent, DiffFileComponent],
+  imports: [A11yModule, OverlayModule, ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, ChangeListComponent, DiffFileComponent, SkeletonComponent],
   templateUrl: './diff-review.component.html',
   styleUrl: './diff-review.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DiffReviewComponent {
-  readonly files = input<readonly ChangeFile[]>([]);
-  readonly fileOffset = input(0);
-  readonly totalFiles = input<number>();
-  readonly filePageRequested = output<-1 | 1>();
-  protected readonly total = computed(() => this.totalFiles() ?? this.files().length);
+  readonly files = input<readonly (ChangeFile | undefined)[]>([]);
+  /** A new comparison or filtered result starts a fresh stream. */
+  readonly comparisonKey = input<object | string>();
+  readonly paged = input(false);
+  readonly viewedTotal = input<number>();
+  readonly viewportChange = output<DiffReviewViewport>();
+  protected readonly total = computed(() => this.files().length);
   readonly contents = input<readonly DiffFileContent[]>([]);
   readonly activeFileId = input<string>();
   readonly mode = input<ReviewMode>('changes');
@@ -91,18 +101,41 @@ export class DiffReviewComponent {
   protected readonly names = fileName;
   protected readonly listOpen = linkedSignal({ source: this.navigator, computation: () => false });
   protected readonly stuckFileId = signal<string | undefined>(undefined);
-  private readonly localSelected = signal<string | undefined>(undefined);
-  protected readonly current = computed(() => this.files().find(file => file.id === (this.activeFileId() ?? this.localSelected())) ?? this.files()[0]);
-  protected readonly selectedIndex = computed(() => Math.max(0, this.files().findIndex(file => file.id === this.current()?.id)));
-  protected readonly pageStart = computed(() => Math.floor(this.selectedIndex() / 12) * 12);
-  protected readonly visibleFiles = computed(() => this.files().slice(this.pageStart(), this.pageStart() + 12));
-  protected readonly viewedCount = computed(() => this.files().filter(file => file.viewed && !file.changedSinceViewed).length);
+  private readonly indexById = computed(() => {
+    const indices = new Map<string, number>();
+    this.files().forEach((file, index) => { if (file) indices.set(file.id, index); });
+    return indices;
+  });
+  private readonly activeIndex = computed(() => this.indexById().get(this.activeFileId() ?? ''));
+  protected readonly selectedIndex = linkedSignal(() => this.activeIndex() ?? 0);
+  protected readonly current = computed(() => this.files()[this.selectedIndex()]);
+  private readonly layout = computed(() => {
+    this.comparisonKey();
+    return new DiffStreamLayout(this.total());
+  });
+  protected readonly bookmarks = computed(() => {
+    this.comparisonKey();
+    return new Map<string, DiffFileBookmark>();
+  });
+  protected readonly window = linkedSignal({
+    source: this.layout,
+    computation: layout => layout.window(layout.offset(untracked(this.selectedIndex), 8), 600, 8),
+    equal: (a, b) => a.start === b.start && a.end === b.end && a.before === b.before && a.after === b.after,
+  });
+  protected readonly visibleFiles = computed(() => {
+    const { start, end } = this.window(), files = this.files();
+    return Array.from({ length: end - start }, (_, offset) => ({ index: start + offset, file: files[start + offset] }));
+  });
+  protected readonly navigatorRange = signal<ListRange | undefined>(undefined);
+  protected readonly placeholderHeight = ESTIMATED_DIFF_HEIGHT;
+  protected readonly viewedCount = computed(() => this.viewedTotal() ?? this.files().reduce((n, file) =>
+    n + (file?.viewed && !file.changedSinceViewed ? 1 : 0), 0));
   protected readonly contentMap = computed(() => {
-    const mode = this.mode();
-    const revisions = new Map(this.files().map(file => [file.id, file.rev]));
+    const files = this.files(), mode = this.mode(), indices = this.indexById();
     const current = new Map<string, DiffFileContent>();
     for (const content of this.contents()) {
-      if (content.mode === mode && revisions.has(content.fileId) && revisions.get(content.fileId) === content.rev) current.set(content.fileId, content);
+      const index = indices.get(content.fileId);
+      if (content.mode === mode && index !== undefined && files[index]?.rev === content.rev) current.set(content.fileId, content);
     }
     return current;
   });
@@ -110,21 +143,28 @@ export class DiffReviewComponent {
   private readonly section = viewChild.required<ElementRef<HTMLElement>>('section');
   protected readonly fileElements = viewChildren<ElementRef<HTMLElement>>('fileCard');
   private readonly jumpButton = viewChild('filesOrigin', { read: ElementRef<HTMLButtonElement> });
-  private readonly requested = new Map<string, string>();
-  private observer?: IntersectionObserver;
-  private observed: readonly HTMLElement[] = [];
-  private targetId?: string;
+  private readonly stream = viewChild.required<ElementRef<HTMLElement>>('stream');
+  private targetIndex?: number;
+  private alignedIndex?: number;
+  private selectAfterRender = false;
+  private waitingSelection?: number;
+  private gap = 8;
+  private inset = 8;
+  private lastLayout?: DiffStreamLayout;
+  private anchorScrollTop?: number;
   private scrollFrame?: number;
   private alignedScrollTop?: number;
   private anchor?: ReadingAnchor;
   private gapAnchor?: GapAnchor;
-  private previousContents?: readonly DiffFileContent[];
-  private previousMode?: ReviewMode;
-  private previousWrap?: boolean;
-  private previousSplit?: boolean;
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.observer?.disconnect());
+    afterRenderEffect(() => {
+      // A placeholder can become a file without changing either viewport range.
+      this.visibleFiles();
+      const stream = this.window();
+      const navigator = (this.navigator() || this.listOpen()) && this.paged() ? this.navigatorRange() : undefined;
+      untracked(() => this.viewportChange.emit({ stream, navigator }));
+    });
     afterRenderEffect(onCleanup => {
       const root = this.scroller()?.nativeElement;
       if (!root) return;
@@ -150,77 +190,93 @@ export class DiffReviewComponent {
     });
     afterRenderEffect(() => {
       const root = this.scroller()?.nativeElement;
-      const elements = this.fileElements().map(reference => reference.nativeElement);
-      const mode = this.mode();
-      const visible = this.visibleFiles();
-      const contents = this.contents();
-      const wrap = this.wrap(), split = this.sideBySide();
-      const ids = new Set(this.files().map(file => file.id));
-      for (const id of this.requested.keys()) if (!ids.has(id) || this.contentMap().has(id)) this.requested.delete(id);
+      const elements = this.fileElements();
+      const layout = this.layout();
+      // These can reflow lines inside a card without changing its identity.
+      this.contents(); this.mode(); this.wrap(); this.sideBySide();
+      this.visibleFiles();
       if (!root) return;
-      if (elements.length !== this.observed.length || elements.some((element, index) => element !== this.observed[index])) {
-        this.observer?.disconnect();
-        this.observed = elements;
-        this.observer = new IntersectionObserver(entries => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            const id = (entry.target as HTMLElement).dataset['fileId'];
-            const file = this.files().find(item => item.id === id);
-            if (file) this.requestVisible(file);
-          }
-        }, { root, rootMargin: '100% 0px' });
-        elements.forEach(element => this.observer?.observe(element));
-      }
-      // Refresh visible requests on a revision or mode change without recreating the observer.
-      const bounds = root.getBoundingClientRect();
-      for (const element of elements) {
-        const rectangle = element.getBoundingClientRect();
-        if (rectangle.top < bounds.bottom + bounds.height && rectangle.bottom > bounds.top - bounds.height) {
-          const file = visible.find(item => item.id === element.dataset['fileId']);
-          if (file) this.requestVisible(file, mode);
+      untracked(() => {
+        if (layout !== this.lastLayout) {
+          this.lastLayout = layout;
+          this.anchor = undefined;
+          this.gapAnchor = undefined;
+          this.waitingSelection = undefined;
+          this.alignedIndex = undefined;
+          this.alignedScrollTop = undefined;
+          this.targetIndex = this.selectedIndex();
+          root.scrollTop = layout.offset(this.targetIndex, this.gap);
         }
-      }
-      if (this.targetId) {
-        const target = elements.find(element => element.dataset['fileId'] === this.targetId);
-        if (target) this.align(target, { preserveSelection: true });
-        this.targetId = undefined;
-      } else if (this.previousContents !== contents || this.previousMode !== mode || this.previousWrap !== wrap || this.previousSplit !== split) {
-        if (!this.restoreGapAnchor(root)) this.restoreAnchor();
-      }
-      this.previousContents = contents;
-      this.previousMode = mode;
-      this.previousWrap = wrap;
-      this.previousSplit = split;
-      this.updateStickyHeader(root);
-      this.captureAnchor();
+        // A short final file may never reach the top. Keep that explicit
+        // target in sight as its neighbors load. Once reading inside the
+        // selected file, its line anchor takes precedence over its header.
+        const index = this.targetIndex ?? (this.keepsAlignment(root) && this.anchor?.index !== this.alignedIndex ? this.alignedIndex : undefined);
+        const target = elements.find(ref => Number(ref.nativeElement.dataset['index']) === index);
+        if (target) {
+          if (index !== 0 || root.scrollTop) this.align(target.nativeElement, { preserveSelection: true });
+          this.targetIndex = undefined;
+        } else if (this.atScrollTop(root, this.anchorScrollTop)) {
+          if (!this.restoreGapAnchor(root)) this.restoreAnchor();
+        }
+        if (this.waitingSelection !== undefined && this.files()[this.waitingSelection]) this.selectIndex(this.waitingSelection);
+        this.updateWindow(root);
+        this.updateStickyHeader(root);
+        const reading = this.captureAnchor();
+        if (reading !== undefined && this.selectAfterRender && !this.keepsAlignment(root)) this.selectIndex(reading);
+        this.selectAfterRender = false;
+      });
     });
   }
 
   /** Public navigation by stable identity, also usable by chips in the owning chat. */
   goTo(fileId: string, closeList = true): void {
-    const file = this.files().find(item => item.id === fileId);
-    if (!file) return;
-    this.targetId = fileId;
-    this.localSelected.set(fileId);
-    this.fileSelected.emit(fileId);
-    if (closeList) this.listOpen.set(false);
-    this.requestVisible(file, this.mode(), 'selected');
-    const existing = this.fileElements().find(element => element.nativeElement.dataset['fileId'] === fileId)?.nativeElement;
-    if (existing) { this.align(existing, { preserveSelection: true }); this.targetId = undefined; }
+    const index = this.indexById().get(fileId);
+    if (index !== undefined) this.goToIndex(index, closeList);
   }
 
-  protected step(direction: 1 | -1): void {
-    const file = this.files()[this.selectedIndex() + direction];
-    if (file) this.goTo(file.id);
-    else if (this.hasAdjacentWindow(direction)) this.filePageRequested.emit(direction);
+  protected goToIndex(index: number, closeList = true): void {
+    if (index < 0 || index >= this.total()) return;
+    this.selectIndex(index, true);
+    this.alignedIndex = index;
+    this.selectAfterRender = false;
+    if (closeList) this.listOpen.set(false);
+    const root = this.scroller()?.nativeElement;
+    if (!root) return;
+    const existing = this.fileElements().find(ref => Number(ref.nativeElement.dataset['index']) === index);
+    if (existing) {
+      this.align(existing.nativeElement, { preserveSelection: true });
+    } else {
+      this.targetIndex = index;
+      root.scrollTop = this.inset + this.layout().offset(index, this.gap);
+      this.alignedScrollTop = root.scrollTop;
+      this.updateWindow(root);
+    }
   }
-  protected setPage(direction: 1 | -1): void {
-    const file = this.files()[this.pageStart() + direction * 12];
-    if (file) this.goTo(file.id);
-    else if (this.hasAdjacentWindow(direction)) this.filePageRequested.emit(direction);
+
+  private selectIndex(index: number, explicit = false): void {
+    const file = this.files()[index], changed = this.selectedIndex() !== index;
+    this.selectedIndex.set(index);
+    if (file && (explicit || changed || this.waitingSelection === index)) this.fileSelected.emit(file.id);
+    this.waitingSelection = file ? undefined : index;
   }
-  protected hasAdjacentWindow(direction: 1 | -1): boolean {
-    return direction < 0 ? this.fileOffset() > 0 : this.fileOffset() + this.files().length < this.total();
+
+  protected step(direction: 1 | -1): void { this.goToIndex(this.selectedIndex() + direction); }
+
+  private updateWindow(root: HTMLElement): void {
+    const layout = this.layout();
+    const style = getComputedStyle(this.stream().nativeElement);
+    this.gap = parseFloat(style.rowGap) || 0;
+    this.inset = parseFloat(style.paddingInlineStart) || 0;
+    for (const { nativeElement } of this.fileElements()) {
+      layout.measure(Number(nativeElement.dataset['index']), nativeElement.getBoundingClientRect().height);
+    }
+    const next = layout.window(root.scrollTop - this.inset, root.clientHeight, this.gap);
+    const focused = document.activeElement?.closest<HTMLElement>('[data-index]');
+    if (focused && root.contains(focused)) {
+      const index = Number(focused.dataset['index']);
+      if (index < next.start || index >= next.end) root.focus({ preventScroll: true });
+    }
+    this.window.set(next);
   }
   protected clearFilter(): void {
     this.filterChange.emit('');
@@ -236,9 +292,10 @@ export class DiffReviewComponent {
       if (list) { event.preventDefault(); list.focus(); }
     }
   }
-  protected setMode(mode: ReviewMode): void { if (mode !== this.mode()) { this.captureAnchor(); this.modeChange.emit(mode); } }
+  protected setMode(mode: ReviewMode): void { if (mode !== this.mode()) { this.captureAnchor(true); this.modeChange.emit(mode); } }
   protected toggleWrap(): void { this.captureAnchor(); this.wrapChange.emit(!this.wrap()); }
   protected requestGap(request: DiffGapRequest): void {
+    this.alignedIndex = undefined;
     this.captureAnchor();
     const root = this.scroller()?.nativeElement;
     const gap = this.findGap(request);
@@ -282,6 +339,7 @@ export class DiffReviewComponent {
     this.viewedChange.emit(event);
   }
   protected prepareCollapse(fileId: string): void {
+    this.alignedIndex = undefined;
     const element = this.fileElements().find(reference => reference.nativeElement.dataset['fileId'] === fileId)?.nativeElement;
     const root = this.scroller()?.nativeElement;
     // Collapse and Viewed share the same alignment while the sticky header is
@@ -298,14 +356,29 @@ export class DiffReviewComponent {
       this.alignedScrollTop = options.preserveSelection ? root.scrollTop : undefined;
     }
   }
-  private captureAnchor(): string | undefined {
+  private atScrollTop(root: HTMLElement, top?: number): boolean {
+    if (top === undefined) return false;
+    const limit = Math.max(0, root.scrollHeight - root.clientHeight);
+    return Math.abs(root.scrollTop - Math.min(limit, top)) < 1;
+  }
+  private keepsAlignment(root: HTMLElement): boolean { return this.atScrollTop(root, this.alignedScrollTop); }
+  private captureAnchor(changingMode = false): number | undefined {
     const root = this.scroller()?.nativeElement;
     if (!root) return;
     const top = root.getBoundingClientRect().top;
     const readingTop = this.readingTop(top);
     const file = this.fileElements().find(reference => reference.nativeElement.getBoundingClientRect().bottom > readingTop)?.nativeElement;
     const fileId = file?.dataset['fileId'];
-    if (!file || !fileId) return;
+    if (!file || (root.clientHeight && file.getBoundingClientRect().top >= top + root.clientHeight)) {
+      this.anchor = undefined;
+      return;
+    }
+    this.anchorScrollTop = root.scrollTop;
+    const index = Number(file.dataset['index']);
+    if (!fileId) {
+      this.anchor = { index, offset: file.getBoundingClientRect().top - top };
+      return index;
+    }
     // Unified rows have a live collection, so scrolling needs no new snapshot.
     const lines = this.sideBySide()
       ? file.querySelectorAll('[data-line-id]')
@@ -317,19 +390,30 @@ export class DiffReviewComponent {
       else high = mid;
     }
     const line = lines.item(low);
-    this.anchor = { fileId, lineId: line?.getAttribute('data-line-id') ?? undefined, offset: (line ?? file).getBoundingClientRect().top - top };
-    return fileId;
+    // Full-file context can disappear on a switch back to Changes. Keep a
+    // surviving changed line at its reading position in that case.
+    const changes = changingMode ? Array.from(file.querySelectorAll<HTMLElement>('[data-kind="add"][data-line-id], [data-kind="del"][data-line-id]')) : [];
+    const change = changes.find(row => row.getBoundingClientRect().bottom > readingTop) ?? changes.at(-1);
+    this.anchor = { index, fileId, lineId: line?.getAttribute('data-line-id') ?? undefined, offset: (line ?? file).getBoundingClientRect().top - top,
+      change: change && { id: change.dataset['lineId']!, offset: change.getBoundingClientRect().top - top } };
+    return index;
   }
   private restoreAnchor(): void {
     const anchor = this.anchor;
     const root = this.scroller()?.nativeElement;
     if (!root || !anchor) return;
-    const file = this.fileElements().find(reference => reference.nativeElement.dataset['fileId'] === anchor.fileId)?.nativeElement;
+    const file = this.fileElements().find(({ nativeElement }) => anchor.fileId ? nativeElement.dataset['fileId'] === anchor.fileId
+      : Number(nativeElement.dataset['index']) === anchor.index)?.nativeElement;
     if (!file) return;
-    const line = anchor.lineId ? file.querySelector<HTMLElement>(`[data-line-id="${CSS.escape(anchor.lineId)}"]`) : undefined;
+    let line = anchor.lineId ? file.querySelector<HTMLElement>(`[data-line-id="${CSS.escape(anchor.lineId)}"]`) : undefined;
+    let inset = anchor.offset;
+    if (!line && anchor.change) {
+      line = file.querySelector<HTMLElement>(`[data-line-id="${CSS.escape(anchor.change.id)}"]`);
+      inset = anchor.change.offset;
+    }
     if (anchor.lineId && !line) return;
     const element = line ?? file;
-    root.scrollTop += element.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.offset;
+    root.scrollTop += element.getBoundingClientRect().top - root.getBoundingClientRect().top - inset;
     if (this.alignedScrollTop !== undefined) this.alignedScrollTop = root.scrollTop;
   }
   private scrolled(): void {
@@ -338,12 +422,15 @@ export class DiffReviewComponent {
       this.scrollFrame = undefined;
       const root = this.scroller()?.nativeElement;
       if (!root) return;
+      this.updateWindow(root);
       this.updateStickyHeader(root);
-      const id = this.captureAnchor();
-      if (this.alignedScrollTop !== undefined && Math.abs(root.scrollTop - this.alignedScrollTop) < 1) return;
+      const index = this.captureAnchor();
+      if (this.keepsAlignment(root)) return;
       this.alignedScrollTop = undefined;
+      this.alignedIndex = undefined;
       if (this.gapAnchor && Math.abs(root.scrollTop - this.gapAnchor.scrollTop) > 1) this.gapAnchor = undefined;
-      if (id && id !== this.current()?.id) { this.localSelected.set(id); this.fileSelected.emit(id); }
+      if (index !== undefined) this.selectIndex(index);
+      else this.selectAfterRender = true;
     });
   }
   private nextChange(backwards: boolean): void {
@@ -382,13 +469,5 @@ export class DiffReviewComponent {
     if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'r') { event.preventDefault(); this.wideChange.emit(!this.wide()); }
   }
 
-  private requestVisible(file: ChangeFile, mode = this.mode(), reason: 'visible' | 'selected' = 'visible'): void {
-    if (file.binary || file.large || file.status === 'D' || (file.viewed && !file.changedSinceViewed) || file.add + file.del > this.largeAt()) return;
-    const content = this.contentMap().get(file.id);
-    if (content && content.mode === mode && content.rev === file.rev) return;
-    const key = JSON.stringify([file.rev, mode]);
-    if (this.requested.get(file.id) === key) return;
-    this.requested.set(file.id, key);
-    this.fileRequested.emit({ fileId: file.id, rev: file.rev, mode, reason });
-  }
+
 }

@@ -1,4 +1,4 @@
-import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, inject, input, linkedSignal, output, signal, viewChild } from '@angular/core';
+import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, inject, input, linkedSignal, OnDestroy, OnInit, output, signal, viewChild } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { TASK_REVIEW_CONTEXT_LINES } from '@elevenex/shared';
 import { SplitDiffComponent } from './split-diff.component';
@@ -7,6 +7,15 @@ import { ChangeFile, DiffComment, DiffContextRequest, DiffFileContent, DiffFileR
 
 interface LineDraft { readonly identity: string; readonly line: DiffLine }
 interface LineNote { readonly identity: string; readonly lineId: string; readonly text: string }
+export interface DiffFileBookmark {
+  readonly collapsed: boolean;
+  readonly expanded: boolean;
+  readonly allowed: boolean;
+  readonly page: number;
+  readonly draft: LineDraft | null;
+  readonly text: string;
+  readonly notes: readonly LineNote[];
+}
 
 @Component({
   selector: 'ex-diff-file',
@@ -15,7 +24,7 @@ interface LineNote { readonly identity: string; readonly lineId: string; readonl
   styleUrls: ['./diff-file.component.css', './diff-text.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class DiffFileComponent {
+export class DiffFileComponent implements OnInit, OnDestroy {
   readonly file = input.required<ChangeFile>();
   readonly content = input<DiffFileContent>();
   readonly mode = input<ReviewMode>('changes');
@@ -25,6 +34,9 @@ export class DiffFileComponent {
   readonly commentsEnabled = input(true);
   readonly openFilesAvailable = input(true);
   readonly largeAt = input(400);
+  /** Shared by the mounted cards of one virtual stream; only user edits are retained. */
+  readonly bookmarks = input<Map<string, DiffFileBookmark>>();
+  readonly loadVisible = input(false);
   readonly split = input(false);
   readonly showLint = input(true);
   readonly viewedChange = output<{ fileId: string; rev?: string | number; viewed: boolean }>();
@@ -89,8 +101,15 @@ export class DiffFileComponent {
   private readonly commentInput = viewChild<ElementRef<HTMLTextAreaElement>>('commentText');
   private focusedComment?: HTMLTextAreaElement;
   private returnFocus?: HTMLElement;
+  private focusDraft = false;
+  private requested?: string;
 
   constructor() {
+    afterRenderEffect(() => {
+      if (!this.loadVisible()) return;
+      if (this.currentContent()) { this.requested = undefined; return; }
+      if (this.open() && this.allowed() && !this.file().binary && this.requested !== this.identity()) this.request('visible');
+    });
     afterRenderEffect(() => {
       const hunks = this.hunks();
       const trigger = this.gapTrigger;
@@ -102,7 +121,8 @@ export class DiffFileComponent {
     });
     afterRenderEffect(() => {
       const input = this.commentInput()?.nativeElement;
-      if (input && input !== this.focusedComment) {
+      if (input && input !== this.focusedComment && this.focusDraft) {
+        this.focusDraft = false;
         if (document.activeElement instanceof HTMLElement) this.returnFocus = document.activeElement;
         input.focus({ preventScroll: true });
       } else if (!input && this.focusedComment && this.returnFocus?.isConnected) {
@@ -111,6 +131,30 @@ export class DiffFileComponent {
       }
       this.focusedComment = input;
     });
+  }
+
+  ngOnInit(): void {
+    const identity = this.identity();
+    const saved = this.bookmarks()?.get(identity);
+    if (!saved) return;
+    this.collapsedIdentity.set(saved.collapsed ? identity : null);
+    this.expandedIdentity.set(saved.expanded && this.viewed() ? identity : null);
+    this.allowedIdentity.set(saved.allowed ? identity : null);
+    this.pageSelection.set({ identity, index: saved.page });
+    this.draft.set(saved.draft);
+    this.draftText.set(saved.text);
+    this.notes.set(saved.notes);
+  }
+
+  ngOnDestroy(): void {
+    const bookmarks = this.bookmarks();
+    if (!bookmarks) return;
+    const identity = this.identity(), collapsed = this.collapsedIdentity() === identity, expanded = this.expandedIdentity() === identity;
+    const allowed = this.allowedIdentity() === identity, page = this.pageSelection(), draft = this.currentDraft(), notes = this.currentNotes();
+    const index = page.identity === identity ? page.index : 0;
+    if (collapsed || expanded || allowed || index || draft || notes.length) {
+      bookmarks.set(identity, { collapsed, expanded, allowed, page: index, draft, text: draft ? this.draftText() : '', notes });
+    } else bookmarks.delete(identity);
   }
 
   protected stepLines(direction: 1 | -1): void {
@@ -129,6 +173,7 @@ export class DiffFileComponent {
     this.viewedChange.emit({ fileId: this.file().id, rev: this.file().rev, viewed: !this.viewed() });
   }
   protected request(reason: DiffFileRequest['reason']): void {
+    this.requested = this.identity();
     if (reason === 'large' || reason === 'deleted') this.allowedIdentity.set(this.identity());
     this.fileRequested.emit({ fileId: this.file().id, rev: this.file().rev, mode: this.mode(), reason });
   }
@@ -144,6 +189,7 @@ export class DiffFileComponent {
     this.contextRequested.emit({ fileId: this.file().id, rev: this.file().rev, mode: this.mode(), hunkId, direction, count: Math.min(20, remaining) });
   }
   protected startComment(line: DiffLine): void {
+    this.focusDraft = true;
     this.draft.set({ identity: this.identity(), line });
     this.draftText.set('');
   }

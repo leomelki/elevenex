@@ -13,14 +13,17 @@ interface FileCursor {
   retry?: number;
 }
 
-/** One metadata page owns its file reads. Keep at most three in flight and sixteen rendered windows. */
+/** A comparison owns its file reads across metadata page boundaries. */
 export class ReviewFileWindows {
   readonly contents = signal<readonly DiffFileContent[]>([]);
   private readonly pending = new Map<string, string>();
+  private readonly speculative = new Set<string>();
   private readonly cursors = new Map<string, FileCursor>();
   private queue: Array<DiffFileRequest | DiffGapRequest> = [];
   private source?: ReviewSource;
   private page?: ReviewPage;
+  private pageFor?: (path: string) => ReviewPage | undefined;
+  private visible = new Set<string>();
   private generation = 0;
 
   constructor(private readonly reader: Pick<ReviewReader, 'file' | 'cancel'>, private readonly reveal: (path: string) => void) {}
@@ -29,6 +32,7 @@ export class ReviewFileWindows {
     this.generation++;
     if (this.source) for (const id of this.pending.values()) this.reader.cancel(this.source, id);
     this.pending.clear();
+    this.speculative.clear();
     this.queue = [];
   }
 
@@ -36,22 +40,40 @@ export class ReviewFileWindows {
     this.stop();
     this.source = undefined;
     this.page = undefined;
+    this.pageFor = undefined;
+    this.visible.clear();
     this.cursors.clear();
     this.contents.set([]);
   }
 
-  open(source: ReviewSource, page: ReviewPage): void {
+  open(source: ReviewSource, page: ReviewPage, pageFor?: (path: string) => ReviewPage | undefined): void {
+    this.reset();
     this.source = source;
     this.page = page;
+    this.pageFor = pageFor ?? (path => page.files.some(file => file.path === path) ? page : undefined);
     if (page.content) {
       this.cursors.set(page.content.path, { offset: 0, next: page.content.nextOffset, previous: [], forced: false });
       this.apply(page.content, page.revision, 0);
     }
   }
 
+  retain(paths: readonly string[]): void {
+    this.visible = new Set(paths);
+    this.queue = this.queue.filter(item => !('reason' in item) || item.reason !== 'visible' || this.visible.has(item.fileId));
+    for (const path of this.speculative) {
+      if (this.visible.has(path)) continue;
+      const id = this.pending.get(path);
+      if (id && this.source) this.reader.cancel(this.source, id);
+      this.pending.delete(path);
+      this.speculative.delete(path);
+      this.contents.update(items => items.filter(item => item.fileId !== path));
+    }
+    this.pump();
+  }
+
   request(request: DiffFileRequest): void {
     if (request.mode !== 'changes' || !this.page || this.page.revision !== request.rev ||
-        !this.page.files.some(file => file.path === request.fileId) || this.pending.has(request.fileId) ||
+        !this.pageFor?.(request.fileId) || this.pending.has(request.fileId) ||
         this.queue.some(item => item.fileId === request.fileId)) return;
     if ((request.reason === 'visible' || request.reason === 'selected') && this.contents().some(item => item.fileId === request.fileId)) return;
     if (request.reason === 'visible') this.queue.push(request);
@@ -76,14 +98,17 @@ export class ReviewFileWindows {
   private pump(): void {
     while (this.queue.length && this.pending.size < 3 && this.page && this.source) {
       const request = this.queue.shift()!;
-      if ('row' in request) void this.readGap(request, this.source, this.page);
-      else void this.read(request, this.source, this.page);
+      const page = this.pageFor?.(request.fileId);
+      if (!page) continue;
+      if ('row' in request) void this.readGap(request, this.source, page);
+      else void this.read(request, this.source, page);
     }
   }
 
   private async read({ fileId, reason }: DiffFileRequest, source: ReviewSource, page: ReviewPage): Promise<void> {
     const generation = this.generation, id = crypto.randomUUID();
     this.pending.set(fileId, id);
+    if (reason === 'visible') this.speculative.add(fileId);
     const cursor: FileCursor = this.cursors.get(fileId) ?? { offset: 0, next: null, previous: [], forced: false };
     this.cursors.set(fileId, cursor);
     cursor.forced ||= reason === 'large' || reason === 'deleted';
@@ -91,7 +116,8 @@ export class ReviewFileWindows {
       : reason === 'retry' ? cursor.retry ?? cursor.offset : cursor.offset;
     this.put({ fileId, rev: page.revision, mode: 'changes', state: 'loading' });
     const result = await this.reader.file(source, id, page, fileId, offset, cursor.forced, cursor.fileRevision);
-    if (generation !== this.generation) return;
+    if (generation !== this.generation || this.pending.get(fileId) !== id) return;
+    this.speculative.delete(fileId);
     this.pending.delete(fileId);
     if (result.ok) {
       if (offset > cursor.offset) cursor.previous.push(cursor.offset);
@@ -153,6 +179,18 @@ export class ReviewFileWindows {
   }
 
   private put(content: DiffFileContent): void {
-    this.contents.update(items => [...items.filter(item => item.fileId !== content.fileId).slice(-15), content]);
+    this.contents.update(items => {
+      const next = [...items.filter(item => item.fileId !== content.fileId), content];
+      // Keep every mounted file on tall displays. Evicting a visible diff would
+      // turn it back into a skeleton and immediately request the same file.
+      while (next.length > 16) {
+        const index = next.findIndex(item => !this.visible.has(item.fileId) && !this.pending.has(item.fileId));
+        if (index < 0) break;
+        const evicted = next.splice(index, 1)[0]!;
+        const cursor = this.cursors.get(evicted.fileId);
+        if (!cursor?.offset && !cursor?.forced && cursor?.retry === undefined) this.cursors.delete(evicted.fileId);
+      }
+      return next;
+    });
   }
 }

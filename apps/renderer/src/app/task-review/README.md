@@ -17,8 +17,9 @@ the selected task. The action under a reply opens its recorded turn. Use
 One header row holds the comparison, its base and head, the file and line totals,
 and actions for diff layout and refresh. The file navigator follows the active diff.
 Its filter searches the full comparison and keeps the current files visible while
-the next page loads; at compact widths the filter is in the file picker. Reviewed marks are local to the open review and reset when its
-revision changes. Unified layout is available at every width. Split layout
+the filter loads. At compact widths the filter is in the file picker. Viewed
+progress counts every matching file, including files outside the viewport.
+Marks are local to the open comparison and reset when its revision changes. Unified layout is available at every width. Split layout
 appears when the diff column has room for both sides.
 
 The expand controls in the hunk heading's gutter reveal unchanged Git context at
@@ -37,14 +38,18 @@ Diff lint flags conflict markers and whitespace issues in displayed added lines,
 inline and as a per-file count. Run project scripts from the task's Terminal.
 Repository comparisons require an engine that advertises the task review capability.
 
-The owner reads at most 100 file entries per request. The view renders at most
-12 file cards at once and loads their diffs as they enter or near the viewport.
-Three file reads can run concurrently, and the renderer retains sixteen content
-windows. The backend reuses a byte-bounded summary snapshot for filtering and
+The scrollbar, navigator and file picker span the entire comparison from the
+first response. Wheel through diffs or jump straight to a file using the
+navigator (Home and End reach either end). The owner reads metadata in windows
+of 100 and keeps up to eight recent pages for the diff stream and navigator.
+Only visible diff cards and a few neighbors are mounted. Up to three content
+reads run concurrently. The cache keeps sixteen diffs, or the mounted files
+if a tall viewport needs more. The backend reuses a byte-bounded summary snapshot for filtering and
 file paging. Each file and continuation read verifies the comparison revision and
 the diff revision, respectively. Refresh starts a new comparison without changing
 the checkout.
 
 Run the standalone component preview at `/review-window`. The native
 `task-review.mjs` capture scenario exercises both themes, split view, filtering,
-turn changes and compact layout.
+turn changes and compact layout. `changes-infinite-scroll.mjs` crosses a metadata
+boundary, jumps to the last file and checks Viewed progress and keyboard focus.

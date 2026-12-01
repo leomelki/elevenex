@@ -1,3 +1,5 @@
+import type { ListRange } from '@angular/cdk/collections';
+
 export interface ViewTab {
   readonly id: string;
   readonly title: string;
@@ -52,6 +54,10 @@ export interface TerminalFailureEvent { readonly tabId: string; readonly failure
 
 export type ChangeStatus = 'M' | 'A' | 'D' | 'R';
 export type ReviewMode = 'changes' | 'full';
+export interface DiffReviewViewport {
+  readonly stream: ListRange;
+  readonly navigator?: ListRange;
+}
 export interface ChangeFile {
   readonly id: string;
   readonly path: string;

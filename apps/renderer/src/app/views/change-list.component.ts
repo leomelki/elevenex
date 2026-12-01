@@ -1,4 +1,5 @@
 import { ScrollingModule, CdkVirtualScrollViewport } from '@angular/cdk/scrolling';
+import type { ListRange } from '@angular/cdk/collections';
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, input, output, viewChild } from '@angular/core';
 import { IconComponent } from '../ui';
 import { ChangeFile, CHANGE_STATUS_LABEL, fileName, folderName } from './view.models';
@@ -15,48 +16,62 @@ type ChangeRow = { readonly id: string; readonly label: string; readonly file?: 
 })
 export class ChangeListComponent {
   private readonly prefix = `changes-${crypto.randomUUID()}`;
-  readonly items = input<readonly ChangeFile[]>([]);
+  readonly items = input<readonly (ChangeFile | undefined)[]>([]);
   readonly active = input<string>();
+  readonly activeIndex = input<number>();
   readonly grouped = input(true);
   readonly label = input('Changed files');
   /** `menu` highlights the current row the way menu items do on a raised popover. */
   readonly appearance = input<'list' | 'menu'>('list');
   readonly selected = output<string>();
   readonly activated = output<string>();
+  readonly indexSelected = output<number>();
+  readonly rangeChange = output<ListRange>();
   protected readonly viewport = viewChild(CdkVirtualScrollViewport);
   protected readonly names = fileName;
   protected readonly folders = folderName;
   protected readonly statuses = CHANGE_STATUS_LABEL;
-  protected readonly rows = computed<readonly ChangeRow[]>(() => {
+  protected readonly rows = computed<readonly (ChangeRow | undefined)[]>(() => {
+    if (!this.grouped()) return this.items().map(file => file && ({ id: file.id, label: file.path, file }));
     const rows: ChangeRow[] = [];
     let previous = '';
     for (const file of this.items()) {
-      const group = [file.repository, this.grouped() ? folderName(file.path) : ''].filter(Boolean).join(' / ');
-      if (this.grouped() && group && group !== previous) rows.push({ id: `folder:${file.id}`, label: group });
+      if (!file) continue;
+      const group = [file.repository, folderName(file.path)].filter(Boolean).join(' / ');
+      if (group && group !== previous) rows.push({ id: `folder:${file.id}`, label: group });
       previous = group;
       rows.push({ id: file.id, label: file.path, file });
     }
     return rows;
   });
-  protected readonly trackRow = (_index: number, row: ChangeRow): string => row.id;
+  protected readonly trackRow = (index: number, row?: ChangeRow): string | number => row?.id ?? index;
+  private readonly activeRow = computed(() => !this.grouped() && this.activeIndex() !== undefined
+    ? this.activeIndex()! : this.rows().findIndex(row => row?.file && row.file.id === this.active()));
   protected rowId(fileId: string): string { return `${this.prefix}-${encodeURIComponent(fileId)}`; }
 
   constructor() {
     afterRenderEffect(() => {
-      const active = this.active();
-      const rows = this.rows();
       const viewport = this.viewport();
-      const index = rows.findIndex(row => row.file?.id === active);
+      const index = this.activeRow();
       if (viewport && index >= 0) {
-        const range = viewport.getRenderedRange();
-        if (index < range.start || index >= range.end) viewport.scrollToIndex(index);
+        const top = viewport.measureScrollOffset('top'), height = viewport.getViewportSize();
+        const rowTop = index * 32;
+        if (rowTop < top) viewport.scrollToIndex(index);
+        else if (rowTop + 32 > top + height) viewport.scrollToOffset(rowTop + 32 - height);
       }
+    });
+    afterRenderEffect(onCleanup => {
+      const viewport = this.viewport();
+      if (this.grouped() || !viewport) return;
+      this.rangeChange.emit(viewport.getRenderedRange());
+      const sub = viewport.renderedRangeStream.subscribe(range => this.rangeChange.emit(range));
+      onCleanup(() => sub.unsubscribe());
     });
   }
   protected keydown(event: KeyboardEvent): void {
     const items = this.items();
     if (!items.length) return;
-    let index = items.findIndex(file => file.id === this.active());
+    let index = this.activeIndex() ?? items.findIndex(file => file?.id === this.active());
     if (event.key === 'Enter' || event.key === ' ') {
       const file = items[index];
       if (file) { event.preventDefault(); event.stopPropagation(); this.activated.emit(file.id); }
@@ -71,6 +86,7 @@ export class ChangeListComponent {
     event.stopPropagation();
     const file = items[index];
     if (file) this.selected.emit(file.id);
+    else this.indexSelected.emit(index);
   }
 
   protected select(fileId: string): void {

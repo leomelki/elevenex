@@ -40,3 +40,29 @@ it('loads consecutive context from either edge, keeps the changed lines, and hid
   windows.gap({ ...address, action: 'hide' });
   expect(gap()).toMatchObject({ remaining: 45, start: [], end: [] });
 });
+
+it('drops queued and in-flight prefetches on a distant jump and ignores their late replies', async () => {
+  const paths = ['a', 'b', 'c', 'd', 'destination'];
+  const page: ReviewPage = { revision: 'r', offset: 0, total: paths.length, nextOffset: null, content: null,
+    files: paths.map(path => ({ path, status: 'M', add: 1, del: 1 })) };
+  const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net', forceLoad: false };
+  const reads: { id: string; path: string; finish: () => void }[] = [];
+  const file = (_source: ReviewSource, id: string, _page: ReviewPage, path: string) =>
+    new Promise<BackendResult<TaskReviewFilePage>>(resolve => reads.push({ id, path, finish: () => resolve({
+      ok: true, value: { taskId: 1, comparison: 'branch', path, revision: 'r', fileRevision: 'f', offset: 0, nextOffset: null, lines: [] },
+    }) }));
+  const reader = { file, cancel: vi.fn() };
+  const windows = new ReviewFileWindows(reader, vi.fn());
+  windows.open(source, page);
+  windows.retain(paths.slice(0, 4));
+  const request = (path: string) => windows.request({ fileId: path, rev: 'r', mode: 'changes', reason: 'visible' });
+  paths.slice(0, 4).forEach(request);
+  expect(reads.map(read => read.path)).toEqual(['a', 'b', 'c']);
+  windows.retain(['destination']);
+  expect(reader.cancel.mock.calls.map(call => call[1])).toEqual(reads.map(read => read.id));
+  request('destination');
+  reads.forEach(read => read.finish());
+  await Promise.resolve();
+  expect(reads.map(read => read.path)).toEqual(['a', 'b', 'c', 'destination']);
+  expect(windows.contents().map(content => [content.fileId, content.state])).toEqual([['destination', 'ready']]);
+});

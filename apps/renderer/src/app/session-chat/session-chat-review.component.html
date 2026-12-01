@@ -50,7 +50,13 @@
         @if (comparison() === 'uncommitted') { <p>The working tree is clean.</p> }
       </div>
     } @else {
-      <ex-diff-review [class.refreshing]="busy()" [attr.aria-busy]="busy()" [files]="files()" [fileOffset]="result.offset" [totalFiles]="result.total" (filePageRequested)="pageFiles($event)"
+      @if (metadata.error(); as failure) {
+        <div class="notice" role="alert">{{ failure.message }}
+          <button exButton variant="ghost" size="sm" [disabled]="!!unreachable()" (click)="failure.refresh ? load() : metadata.retry()">{{ failure.refresh ? 'Refresh changes' : 'Try again' }}</button>
+        </div>
+      }
+      <ex-diff-review [class.refreshing]="busy()" [attr.aria-busy]="busy()" [files]="files()" [comparisonKey]="result"
+        [paged]="result.total > result.files.length" [viewedTotal]="metadata.viewedCount()" (viewportChange)="viewportChanged($event)"
         [contents]="contents()" [activeFileId]="activeFile()" [wide]="wide()" [settledWidth]="settledWidth()" [showWideToggle]="false" [layoutControls]="false"
         [filter]="repositoryAvailable() ? draft() : null" (filterChange)="filter($event)"
         [wrap]="wrap()" [fullFilesAvailable]="false" [splitAvailable]="true" [split]="split()" [commentsEnabled]="false" [openFilesAvailable]="!standalone() && !unreachable()"

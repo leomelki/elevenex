@@ -173,7 +173,7 @@ export default async function* (capture) {
     await capture.press('Enter');
     await capture.waitFor(() => !document.querySelector('.file-menu'));
     await capture.evaluate(() => { document.querySelector('ex-diff-review .scroller').scrollTop = 0; });
-    await capture.waitFor(() => document.querySelector('ex-diff-review .jump small').textContent.trim() === '997 of 1000');
+    await capture.waitFor(() => document.querySelector('ex-diff-review .jump').title === 'src/module-0/file.ts');
     await owner(component => { component.files.set([]); component.contents.set([]); });
     await finish();
     assert.equal(await capture.evaluate(() => document.querySelector('ex-diff-review .jump').disabled), true);

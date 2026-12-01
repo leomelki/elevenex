@@ -3,7 +3,8 @@ import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, Destro
 import { isTaskReviewComparison, type SessionChatChangeSource } from '@elevenex/shared';
 import { OpensWhenBackComponent } from '../machines';
 import { ButtonComponent, DropdownComponent, IconButtonComponent, IconComponent, SegmentedComponent, SkeletonComponent } from '../ui';
-import { DiffReviewComponent, type ChangeFile, type DiffFileRequest, type DiffGapRequest } from '../views';
+import { DiffReviewComponent, type DiffFileRequest, type DiffGapRequest, type DiffReviewViewport } from '../views';
+import { ReviewFilePages } from '../task-review/review-file-pages';
 import { ReviewFileWindows } from '../task-review/review-file-windows';
 import { ReviewReader, type ReviewComparison, type ReviewPage, type ReviewSource, type ReviewTarget } from '../task-review/review-reader';
 
@@ -53,7 +54,6 @@ export class SessionChatReviewComponent {
   ]);
 
   readonly page = signal<ReviewPage | null>(null);
-  readonly files = signal<readonly ChangeFile[]>([]);
   readonly activeFile = signal<string | undefined>(undefined);
   readonly busy = signal(false);
   readonly error = signal('');
@@ -73,6 +73,8 @@ export class SessionChatReviewComponent {
     return { files: page.total, lines, label: lines ? files + ', ' + lines.add + ' additions, ' + lines.del + ' deletions' : files };
   });
   private readonly reader = inject(ReviewReader);
+  protected readonly metadata = new ReviewFilePages(this.reader);
+  readonly files = this.metadata.files;
   protected readonly detachable = !!this.reader.bridge?.taskReviewOpenWindow;
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   protected readonly review = viewChild(DiffReviewComponent);
@@ -86,7 +88,6 @@ export class SessionChatReviewComponent {
   private filterTimer?: ReturnType<typeof setTimeout>;
   private forceLoad = false;
   private viewedRevision?: string;
-  private readonly viewedPaths = new Set<string>();
 
   constructor() {
     effect(() => {
@@ -105,11 +106,11 @@ export class SessionChatReviewComponent {
         this.source.set(evidence);
         this.sources.set([]);
         this.forceLoad = false;
-        this.viewedPaths.clear();
+        this.metadata.clearViewed();
         this.windowError.set('');
         if (available || 'turnId' in target) {
           const path = this.comparison() === 'turn' && 'turnId' in target ? target.path : undefined;
-          void this.load(0, path, this.comparison() === 'turn');
+          void this.load(path, this.comparison() === 'turn');
         } else { this.clearPage(); this.busy.set(false); }
       });
     });
@@ -131,12 +132,13 @@ export class SessionChatReviewComponent {
     clearTimeout(this.filterTimer);
     if (this.pending) this.reader.cancel(this.pending.source, this.pending.id);
     this.pending = undefined;
+    this.metadata.stop();
     this.windows.stop();
   }
 
   private clearPage(): void {
     this.page.set(null);
-    this.files.set([]);
+    this.metadata.reset();
     this.activeFile.set(undefined);
     this.focusPending.set(false);
     this.linePending.set(undefined);
@@ -148,6 +150,7 @@ export class SessionChatReviewComponent {
     if ((!isTaskReviewComparison(value) && value !== 'turn') || value === this.comparison() ||
         !this.comparisons().some(option => option.id === value)) return;
     this.comparison.set(value);
+    this.metadata.clearViewed();
     this.resetFilter();
     this.forceLoad = false;
     this.sources.set([]);
@@ -159,6 +162,7 @@ export class SessionChatReviewComponent {
     if ((source !== 'provider' && source !== 'command' && source !== 'net') ||
         source === this.source() || !this.sourceOptions().some(option => option.id === source)) return;
     this.source.set(source);
+    this.metadata.clearViewed();
     this.resetFilter();
     void this.load();
   }
@@ -171,10 +175,10 @@ export class SessionChatReviewComponent {
     if (value.trim() === this.query()) return;
     const revision = this.page()?.revision;
     // Keep the current files and filter field mounted while the next page loads.
-    this.filterTimer = setTimeout(() => { this.query.set(value.trim()); void this.load(0, undefined, false, revision, false, true); }, 180);
+    this.filterTimer = setTimeout(() => { void this.load(undefined, false, revision, true); }, 180);
   }
 
-  async load(offset = 0, path?: string, focus = false, revision?: string, lastFile = false, keepVisible = false): Promise<void> {
+  async load(path?: string, focus = false, revision?: string, keepVisible = false): Promise<void> {
     if (this.unreachable()) { this.reconnectRequested.emit(); return; }
     this.cancel();
     this.query.set(this.draft().trim());
@@ -184,7 +188,7 @@ export class SessionChatReviewComponent {
     const id = crypto.randomUUID();
     this.pending = { source, id };
     this.busy.set(true);
-    const result = await this.reader.list(source, id, offset, this.query() || undefined, path, revision);
+    const result = await this.reader.list(source, id, 0, this.query() || undefined, path, revision);
     if (generation !== this.generation) return;
     this.pending = undefined;
     this.busy.set(false);
@@ -197,32 +201,32 @@ export class SessionChatReviewComponent {
     this.page.set(page);
     this.sources.set(page.sources ?? []);
     if (page.revision !== this.viewedRevision) {
-      this.viewedPaths.clear();
+      this.metadata.clearViewed();
       this.viewedRevision = page.revision;
     }
-    this.files.set(page.files.map(file => ({ ...file, id: file.path, rev: page.revision, viewed: this.viewedPaths.has(file.path) })));
-    this.activeFile.set(path ?? (lastFile ? page.files.at(-1)?.path : page.files[0]?.path));
-    this.windows.open(source, page);
+    this.metadata.open(source, page, this.query());
+    this.activeFile.set(path ?? page.files[0]?.path);
+    this.windows.open(source, page, path => this.metadata.pageFor(path));
     this.focusPending.set(focus);
   }
 
   protected loadGuarded(): void { this.forceLoad = true; void this.load(); }
-  pageFiles(direction: -1 | 1): void {
-    const page = this.page();
-    if (page) void this.load(direction < 0 ? Math.max(0, page.offset - 100) : page.nextOffset ?? 0, undefined, true, page.revision, direction < 0);
+  protected viewportChanged({ stream, navigator }: DiffReviewViewport): void {
+    if (this.busy() || this.unreachable()) return;
+    this.windows.retain(this.files().slice(stream.start, stream.end).flatMap(file => file ? [file.id] : []));
+    this.metadata.ranges(stream, navigator);
   }
   viewed(intent: { fileId: string; rev?: string | number; viewed: boolean }): void {
-    if (intent.rev !== this.page()?.revision || !this.files().some(file => file.id === intent.fileId)) return;
-    if (intent.viewed) this.viewedPaths.add(intent.fileId);
-    else this.viewedPaths.delete(intent.fileId);
-    this.files.update(files => files.map(file => file.id === intent.fileId ? { ...file, viewed: intent.viewed } : file));
+    if (intent.rev === this.page()?.revision) this.metadata.mark(intent.fileId, intent.viewed);
   }
   protected requestGap(request: DiffGapRequest): void {
+    if (this.busy()) return;
     if (!this.unreachable()) this.windows.gap(request);
     else this.reconnectRequested.emit();
   }
 
   request(request: DiffFileRequest): void {
+    if (this.busy()) return;
     if (!this.unreachable()) this.windows.request(request);
     else if (!['visible', 'selected'].includes(request.reason)) this.reconnectRequested.emit();
   }

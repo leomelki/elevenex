@@ -51,7 +51,7 @@ export default async function* (capture) {
     await capture.click('[data-file-id="src/example-1.ts"] .load button');
     await capture.waitFor(() => document.querySelectorAll('[data-file-id="src/example-1.ts"] [data-kind="add"]').length === 1);
     assert.match(await capture.evaluate(() => document.querySelector('[data-file-id="src/example-1.ts"] [data-kind="add"]').textContent), /value400/);
-    yield { name: theme + '-bounded-next-lines', inspect: ['ex-session-chat-review .pages', '[data-file-id="src/example-1.ts"]'] };
+    yield { name: theme + '-bounded-next-lines', inspect: ['ex-session-chat-review .scroller', '[data-file-id="src/example-1.ts"]'] };
     await capture.click('[data-file-id="src/example-1.ts"] .load button');
     await capture.waitFor(() => document.querySelectorAll('[data-file-id="src/example-1.ts"] [data-kind="add"]').length === 400);
     await capture.viewport(1000, 760);

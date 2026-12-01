@@ -51,7 +51,10 @@ const retryStyles: Example = {
   ],
 };
 const comparisons: Record<TaskReviewComparison, readonly Example[]> = {
-  uncommitted: [retry, receipt, test], 'last-commit': [docs], branch: [retry, receipt, test, docs, retryTemplate, retryStyles],
+  uncommitted: [retry, receipt, test], 'last-commit': [docs],
+  branch: [retry, receipt, test, docs, retryTemplate, retryStyles, ...Array.from({ length: 120 }, (_, index) => ({
+    ...test, path: `tests/payments/cases/retry-${String(index + 1).padStart(3, '0')}.spec.ts`,
+  }))],
 };
 
 function metadata(example: Example): TaskReviewFile {
@@ -60,10 +63,11 @@ function metadata(example: Example): TaskReviewFile {
 }
 export async function reviewList(_scope: string, input: TaskReviewRead): Promise<BackendResult<TaskReviewPage>> {
   const files = comparisons[input.comparison].map(metadata).filter(file => file.path.includes(input.query ?? ''));
+  const end = input.offset + 100;
   return { ok: true, value: {
     taskId: input.taskId, comparison: input.comparison, revision: (input.comparison === 'branch' ? 'b' : 'a').repeat(64),
-    offset: 0, nextOffset: null, branch: 'fix/idempotent-retries', base: 'origin/main', head: 'c'.repeat(40),
-    files, total: files.length, lineTotals: files.reduce((total, file) => ({ add: total.add + file.add, del: total.del + file.del }), { add: 0, del: 0 }),
+    offset: input.offset, nextOffset: end < files.length ? end : null, branch: 'fix/idempotent-retries', base: 'origin/main', head: 'c'.repeat(40),
+    files: files.slice(input.offset, end), total: files.length, lineTotals: files.reduce((total, file) => ({ add: total.add + file.add, del: total.del + file.del }), { add: 0, del: 0 }),
   } };
 }
 export async function reviewFile(_scope: string, input: TaskReviewFileRead): Promise<BackendResult<TaskReviewFilePage>> {
