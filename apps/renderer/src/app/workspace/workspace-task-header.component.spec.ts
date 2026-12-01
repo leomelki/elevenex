@@ -155,8 +155,8 @@ describe('Workspace task header status', () => {
     git.loading.set(false);
     git.summary.set(behind);
     git.state.set({ files: 2, add: 10, del: 3 });
-    const panelToggle = vi.fn();
-    fixture.componentInstance.panelToggle.subscribe(panelToggle);
+    const changesRequested = vi.fn();
+    fixture.componentInstance.changesRequested.subscribe(changesRequested);
     fixture.detectChanges(); await fixture.whenStable();
 
     const pull = root.querySelector<HTMLButtonElement>('button.pull')!;
@@ -170,7 +170,7 @@ describe('Workspace task header status', () => {
     expect(git.perform).not.toHaveBeenCalled();
     expect(root.querySelector<HTMLButtonElement>('ex-git-bar .primary')?.disabled).toBe(true);
     root.querySelector<HTMLButtonElement>('ex-git-bar .stat-slot button')?.click();
-    expect(panelToggle).toHaveBeenCalledOnce();
+    expect(changesRequested).toHaveBeenCalledOnce();
   });
 
   it('explains offline, divergent and conflicted status without sending a pull', async () => {

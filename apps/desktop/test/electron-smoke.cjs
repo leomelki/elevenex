@@ -4,6 +4,7 @@ const terminalMethods = ['taskTerminalAttach', 'taskTerminalDetach', 'taskTermin
 // and app:// handler, rather than Node mocks. Not part of the headless unit suite.
 const { app, BrowserWindow, Menu, nativeTheme, nativeImage, clipboard, ClipboardItem } = require('electron');
 terminalMethods.push('taskTerminalCopyPort');
+const reviewMethods = ['taskReviewList', 'taskReviewFile', 'taskReviewCancel', 'taskReviewOpenWindow', 'taskReviewWindow'];
 const assert = require('node:assert/strict');
 process.on('uncaughtException', error => { console.error('Uncaught smoke error:', error); app.exit(1); });
 const { mkdtempSync } = require('node:fs');
@@ -229,6 +230,15 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
       }
       const responses = {
         '/api/info': { backendSha: revision },
+        '/api/desktop-workspace/tasks/1/review/files': { taskId: 1, comparison: 'last-commit', revision: 'd'.repeat(64), offset: 0,
+          nextOffset: null, branch: 'main', base: null, head: revision, total: 1, lineTotals: { add: 1, del: 0 },
+          files: [{ path: 'example.ts', status: 'A', add: 1, del: 0 }] },
+        '/api/desktop-workspace/tasks/1/review/file': { taskId: 1, comparison: 'last-commit', revision: 'd'.repeat(64), fileRevision: 'f'.repeat(64),
+          path: 'example.ts', offset: 0, nextOffset: null,
+          ...(searchParams.get('edge') === 'end' && searchParams.get('skip') === '0' && searchParams.get('count') === '1' &&
+            searchParams.get('fileRevision') === 'f'.repeat(64)
+            ? { lines: [{ id: 'context:1:1', kind: 'context', oldNumber: 1, newNumber: 1, text: '// Existing line' }] }
+            : { gaps: [{ row: 0, count: 1, placement: 'first' }], lines: [{ id: '1', kind: 'add', newNumber: 2, text: 'const check = true;  ' }] }) },
         '/api/task-apps/1': [testAppRun],
         '/api/desktop-workspace/tasks/1/sessions/2/chat/agent': { agentId: 'child', label: 'Reviewer', status: 'waiting', prompt: '', model: null, context: null, items: [], before: null, availability: 'starting', message: 'Waiting for the first message' },
         '/api/desktop-workspace/tasks/1/sessions/2/chat/media': { itemId: 'image', mediaId: '0', source: 'data:image/png;base64,iVBORw0KGgo=' },
@@ -331,7 +341,7 @@ void (async () => {
     idleBackend: await window.elevenex.backendStatus(),
   }))()`);
   assert.equal(bridge.node, 'undefined');
-  assert.deepEqual(bridge.keys, ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, ...terminalMethods, ...appMethods, ...chatStreamMethods, 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatPromptEdit', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'taskBrowserRead', 'taskBrowserCommand', 'taskBrowserConfigure', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'].sort());
+  assert.deepEqual(bridge.keys, ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, ...terminalMethods, ...appMethods, ...reviewMethods, ...chatStreamMethods, 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatPromptEdit', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'taskBrowserRead', 'taskBrowserCommand', 'taskBrowserConfigure', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'].sort());
   assert.equal(typeof bridge.version, 'string');
   assert.deepEqual(bridge.status, { path: '/mock/workspace', branch: 'main', staged: [], modified: ['README.md'], untracked: [], mock: true });
   assert.equal(bridge.invalidRejected, true);
@@ -460,6 +470,35 @@ void (async () => {
   assert.equal(await window.webContents.executeJavaScript(`window.elevenex.taskAppApprove('${firstScope.scope.id}',1,'${testAppRun.runId}').then(r => r.ok)`), true);
   assert.equal(approvedApps, 1);
   console.log('Task Apps run metadata, stale-scope rejection and explicit launch approval passed through native IPC.');
+  const reviewReady = nextWindow();
+  await window.webContents.executeJavaScript(`window.elevenex.taskReviewOpenWindow('${firstScope.scope.id}', {taskId:1, taskName:'Example task', comparison:'last-commit', repositoryAvailable:true})`);
+  const reviewWindow = await reviewReady;
+  assert.equal(new URL(reviewWindow.webContents.getURL()).pathname, '/review-window');
+  const reviewInfo = await reviewWindow.webContents.executeJavaScript(`(async () => {
+    const until = Date.now() + 10000;
+    while (!document.querySelector('ex-diff-file .lint-note')) {
+      if (Date.now() > until) throw new Error('Standalone review did not load the changed line');
+      await new Promise(done => setTimeout(done, 25));
+    }
+    document.querySelector('.context-action').click();
+    while (!document.querySelector('[data-line-id="context:1:1"]')) {
+      if (Date.now() > until) throw new Error('Review did not expand unchanged context');
+      await new Promise(done => setTimeout(done, 25));
+    }
+    const {scope} = await window.elevenex.backendClientState();
+    const context = await window.elevenex.taskReviewWindow(scope.id);
+    const input = { taskId: 1, requestId: 'native-review', comparison: 'last-commit', offset: 0, revision: 'd'.repeat(64) };
+    const rejectedPath = await window.elevenex.taskReviewFile(scope.id, {...input, path:'../other'}).then(() => false, () => true);
+    const rejectedTask = await window.elevenex.taskReviewList(scope.id, {...input, taskId:2}).then(() => false, () => true);
+    const wrongFile = await window.elevenex.taskReviewFile(scope.id, {...input, path:'different.ts'});
+    return { taskId:context.taskId, scope:scope.id, rejectedPath, rejectedTask, wrongFile:wrongFile.error?.code };
+  })()`);
+  assert.notEqual(reviewInfo.scope, firstScope.scope.id);
+  assert.equal(reviewInfo.taskId, 1);
+  assert.ok(reviewInfo.rejectedPath && reviewInfo.rejectedTask);
+  assert.equal(reviewInfo.wrongFile, 'invalid-response');
+  reviewWindow.destroy();
+  console.log('Standalone Changes review and context expansion passed through app://, scoped IPC, and HTTP.');
   await require('./browser-picker-native.cjs')();
   await require('./browser-order-native.cjs')();
   await require('./browser-machine-native.cjs')();

@@ -206,3 +206,12 @@ function checkTerminals(invoke: import('@elevenex/shared').Invoke) {
   void invoke('task-terminal:copy-port', 'scope', { taskId: 1, terminalId: 2, url: 'https://example.com' });
 }
 void checkTerminals;
+
+function checkReview(invoke: import('@elevenex/shared').Invoke) {
+  void invoke('task-review:list', 'scope', { taskId: 1, comparison: 'last-commit', offset: 0, requestId: 'list' });
+  // @ts-expect-error File windows require the summary revision.
+  void invoke('task-review:file', 'scope', { taskId: 1, comparison: 'branch', path: 'src/main.ts', offset: 0, requestId: 'file' });
+  // @ts-expect-error The backend resolves a task's checkout. The renderer cannot supply a worktree.
+  void invoke('task-review:list', 'scope', { worktreePath: '/tmp', comparison: 'branch', offset: 0, requestId: 'list' });
+}
+void checkReview;

@@ -1,324 +1,241 @@
-import {
-  afterRenderEffect,
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  DestroyRef,
-  effect,
-  ElementRef,
-  inject,
-  input,
-  output,
-  signal,
-  untracked,
-  viewChild,
-} from "@angular/core";
-import type { SessionChatChangesPage, SessionChatChangeSource } from "@elevenex/shared";
-import { SessionChatClient } from "../backend/session-chat-client.service";
+import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef,
+  inject, input, output, signal, untracked, viewChild } from '@angular/core';
+import { isTaskReviewComparison, type SessionChatChangeSource } from '@elevenex/shared';
 import { OpensWhenBackComponent } from '../machines';
-import { ButtonComponent, DropdownComponent } from "../ui";
-import {
-  DiffReviewComponent,
-  type ChangeFile,
-  type DiffFileContent,
-  type DiffFileRequest,
-  type DiffLine,
-} from "../views";
-import type { ChatSelection } from "./session-chat.store";
+import { ButtonComponent, DropdownComponent, IconButtonComponent, IconComponent, SegmentedComponent, SkeletonComponent } from '../ui';
+import { DiffReviewComponent, type ChangeFile, type DiffFileRequest, type DiffGapRequest } from '../views';
+import { ReviewFileWindows } from '../task-review/review-file-windows';
+import { ReviewReader, type ReviewComparison, type ReviewPage, type ReviewSource, type ReviewTarget } from '../task-review/review-reader';
 
-export type ChatReviewTarget = ChatSelection & {
-  readonly turnId: string;
-  readonly path?: string;
-};
+export type { ChatReviewTarget } from '../task-review/review-reader';
 
-/** One selected reply, with bounded file/content windows and owned cancellation. */
+const comparisons = [
+  { id: 'uncommitted', label: 'Uncommitted changes' },
+  { id: 'last-commit', label: 'Last commit' },
+  { id: 'branch', label: 'Branch changes' },
+] as const;
+
+const layouts = [{ id: 'unified', label: 'Unified' }, { id: 'split', label: 'Split' }] as const;
+
 @Component({
-  selector: "ex-session-chat-review",
-  imports: [DiffReviewComponent, ButtonComponent, DropdownComponent, OpensWhenBackComponent],
-  templateUrl: "./session-chat-review.component.html",
-  styleUrl: "./session-chat-review.component.css",
+  selector: 'ex-session-chat-review',
+  providers: [ReviewReader],
+  imports: [DiffReviewComponent, ButtonComponent, DropdownComponent, IconButtonComponent, IconComponent, SegmentedComponent, SkeletonComponent, OpensWhenBackComponent],
+  templateUrl: './session-chat-review.component.html',
+  styleUrl: './session-chat-review.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class SessionChatReviewComponent {
-  readonly target = input.required<ChatReviewTarget>();
+  readonly target = input.required<ReviewTarget>();
+  readonly repositoryAvailable = input(false);
+  readonly taskName = input('');
+  readonly initialComparison = input<ReviewComparison>();
+  readonly initialSource = input<SessionChatChangeSource>('net');
+  readonly standalone = input(false);
   readonly wide = input(false);
   readonly unreachable = input<string>();
   readonly reconnectRequested = output<void>();
   readonly wideChange = output<boolean>();
   readonly exitRequested = output<void>();
   readonly openFileRequested = output<string>();
-  protected readonly source = signal<SessionChatChangeSource>("net");
-  private readonly sources = signal<NonNullable<SessionChatChangesPage["sources"]>>([]);
-  protected readonly sourceOptions = computed(() => [
-    { id: "net", label: "Net changes" },
-    ...this.sources().map(id => ({ id, label: id === "provider" ? "Provider edits" : "Command observations" })),
+  protected readonly comparison = signal<ReviewComparison>('turn');
+  protected readonly source = signal<SessionChatChangeSource>('net');
+  private readonly sources = signal<NonNullable<ReviewPage['sources']>>([]);
+  protected readonly comparisons = computed(() => [
+    ...(this.repositoryAvailable() ? comparisons : []),
+    ...('turnId' in this.target() ? [{ id: 'turn', label: 'Turn changes' }] : []),
   ]);
-  readonly page = signal<SessionChatChangesPage | null>(null);
+  protected readonly sourceOptions = computed(() => [
+    { id: 'net', label: 'Net changes' },
+    ...this.sources().map(id => ({ id, label: id === 'provider' ? 'Provider edits' : 'Command observations' })),
+  ]);
+
+  readonly page = signal<ReviewPage | null>(null);
   readonly files = signal<readonly ChangeFile[]>([]);
-  readonly contents = signal<readonly DiffFileContent[]>([]);
   readonly activeFile = signal<string | undefined>(undefined);
   readonly busy = signal(false);
-  readonly error = signal("");
+  readonly error = signal('');
   readonly wrap = signal(true);
-  readonly offsets = signal<ReadonlyMap<string, number>>(new Map());
-  private readonly client = inject(SessionChatClient);
-  private readonly root =
-    inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  protected readonly split = signal(false);
+  protected readonly layouts = layouts;
+  protected readonly draft = signal('');
+  protected readonly query = signal('');
+  protected readonly opening = signal(false);
+  protected readonly windowError = signal('');
+  protected readonly summary = computed(() => {
+    const page = this.page();
+    if (!page || page.guard || !page.total) return null;
+    const lines = page.lineTotals ?? (page.total === page.files.length ? page.files.reduce((sum, file) =>
+      ({ add: sum.add + file.add, del: sum.del + file.del }), { add: 0, del: 0 }) : null);
+    const files = page.total + (page.total === 1 ? ' file changed' : ' files changed');
+    return { files: page.total, lines, label: lines ? files + ', ' + lines.add + ' additions, ' + lines.del + ' deletions' : files };
+  });
+  private readonly reader = inject(ReviewReader);
+  protected readonly detachable = !!this.reader.bridge?.taskReviewOpenWindow;
+  private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  protected readonly review = viewChild(DiffReviewComponent);
   private readonly focusPending = signal(false);
   private readonly linePending = signal<string | undefined>(undefined);
-  private readonly review = viewChild(DiffReviewComponent);
+  private readonly windows = new ReviewFileWindows(this.reader, path => this.linePending.set(path));
+  readonly contents = this.windows.contents.asReadonly();
   private generation = 0;
-  private readonly requests = new Map<
-    string,
-    {
-      readonly scope: string;
-      readonly requestId: string;
-      readonly fileId?: string;
-    }
-  >();
-  private queue: DiffFileRequest[] = [];
-  private readonly nextLines = new Map<string, number>();
-  private readonly previousOffsets = new Map<string, number[]>();
+  private lastTarget?: ReviewTarget;
+  private pending?: { source: ReviewSource; id: string };
+  private filterTimer?: ReturnType<typeof setTimeout>;
+  private forceLoad = false;
+  private viewedRevision?: string;
+  private readonly viewedPaths = new Set<string>();
 
   constructor() {
     effect(() => {
-      const target = this.target();
-      if (this.unreachable()) { this.cancel(); this.busy.set(false); }
-      else untracked(() => {
-        this.source.set("net");
+      const target = this.target(), initial = this.initialComparison(), evidence = this.initialSource();
+      const offline = this.unreachable(), available = this.repositoryAvailable();
+      untracked(() => {
+        this.cancel();
+        if (offline) {
+          if (target !== this.lastTarget) this.clearPage();
+          this.busy.set(false);
+          return;
+        }
+        this.lastTarget = target;
+        this.resetFilter();
+        this.comparison.set(initial ?? ('turnId' in target ? 'turn' : 'uncommitted'));
+        this.source.set(evidence);
         this.sources.set([]);
-        void this.load(target, 0, target.path);
+        this.forceLoad = false;
+        this.viewedPaths.clear();
+        this.windowError.set('');
+        if (available || 'turnId' in target) {
+          const path = this.comparison() === 'turn' && 'turnId' in target ? target.path : undefined;
+          void this.load(0, path, this.comparison() === 'turn');
+        } else { this.clearPage(); this.busy.set(false); }
       });
     });
     afterRenderEffect(() => {
       const fileId = this.linePending();
-      if (fileId) {
-        this.linePending.set(undefined);
-        this.review()?.goTo(fileId);
-      }
+      if (fileId) { this.linePending.set(undefined); this.review()?.goTo(fileId); }
       if (!this.busy() && this.page() && this.focusPending()) {
         this.focusPending.set(false);
-        const path = this.target().path;
+        const path = this.activeFile();
         if (path) this.review()?.goTo(path);
-        this.root
-          .querySelector<HTMLElement>("ex-diff-review .review")
-          ?.focus({ preventScroll: true });
+        this.root.querySelector<HTMLElement>('ex-diff-review .review')?.focus({ preventScroll: true });
       }
     });
     inject(DestroyRef).onDestroy(() => this.cancel());
   }
+
   private cancel(): void {
     this.generation++;
-    for (const request of this.requests.values())
-      this.client.cancel(request.scope, request.requestId);
-    this.requests.clear();
-    this.queue = [];
-  }
-  protected selectSource(source: string): void {
-    if ((source !== "provider" && source !== "command" && source !== "net") ||
-        source === this.source() || !this.sourceOptions().some(option => option.id === source)) return;
-    this.source.set(source);
-    void this.load(this.target(), 0, undefined, false);
+    clearTimeout(this.filterTimer);
+    if (this.pending) this.reader.cancel(this.pending.source, this.pending.id);
+    this.pending = undefined;
+    this.windows.stop();
   }
 
-  async load(target = this.target(), offset = 0, path?: string, focus = true): Promise<void> {
-    if (this.unreachable()) { this.reconnectRequested.emit(); return; }
-    this.cancel();
-    const generation = this.generation,
-      requestId = crypto.randomUUID();
-    this.focusPending.set(false);
-    this.busy.set(true);
-    this.error.set("");
+  private clearPage(): void {
     this.page.set(null);
     this.files.set([]);
-    this.contents.set([]);
-    this.offsets.set(new Map());
-    this.nextLines.clear();
-    this.previousOffsets.clear();
-    this.requests.set(requestId, { scope: target.scopeId, requestId });
-    const result = await this.client.changes(target.scopeId, {
-      ...target,
-      requestId,
-      offset,
-      path,
-      source: this.source(),
-    });
+    this.activeFile.set(undefined);
+    this.focusPending.set(false);
+    this.linePending.set(undefined);
+    this.windows.reset();
+    this.error.set('');
+  }
+
+  protected selectComparison(value: string): void {
+    if ((!isTaskReviewComparison(value) && value !== 'turn') || value === this.comparison() ||
+        !this.comparisons().some(option => option.id === value)) return;
+    this.comparison.set(value);
+    this.resetFilter();
+    this.forceLoad = false;
+    this.sources.set([]);
+    this.source.set('net');
+    void this.load();
+  }
+
+  protected selectSource(source: string): void {
+    if ((source !== 'provider' && source !== 'command' && source !== 'net') ||
+        source === this.source() || !this.sourceOptions().some(option => option.id === source)) return;
+    this.source.set(source);
+    this.resetFilter();
+    void this.load();
+  }
+
+  private resetFilter(): void { clearTimeout(this.filterTimer); this.draft.set(''); this.query.set(''); }
+
+  protected filter(value: string): void {
+    this.draft.set(value);
+    clearTimeout(this.filterTimer);
+    if (value.trim() === this.query()) return;
+    const revision = this.page()?.revision;
+    // Keep the current files and filter field mounted while the next page loads.
+    this.filterTimer = setTimeout(() => { this.query.set(value.trim()); void this.load(0, undefined, false, revision, false, true); }, 180);
+  }
+
+  async load(offset = 0, path?: string, focus = false, revision?: string, lastFile = false, keepVisible = false): Promise<void> {
+    if (this.unreachable()) { this.reconnectRequested.emit(); return; }
+    this.cancel();
+    this.query.set(this.draft().trim());
+    if (!keepVisible || !this.page()) this.clearPage();
+    const generation = this.generation;
+    const source: ReviewSource = { target: this.target(), comparison: this.comparison(), evidence: this.source(), forceLoad: this.forceLoad };
+    const id = crypto.randomUUID();
+    this.pending = { source, id };
+    this.busy.set(true);
+    const result = await this.reader.list(source, id, offset, this.query() || undefined, path, revision);
     if (generation !== this.generation) return;
-    this.requests.delete(requestId);
+    this.pending = undefined;
     this.busy.set(false);
     if (!result.ok) {
-      this.error.set(result.error.message);
+      this.clearPage();
+      this.error.set(result.error.status === 409 ? 'These changes moved while you were reviewing. Refresh to see the latest files.' : result.error.message);
       return;
     }
     const page = result.value;
     this.page.set(page);
     this.sources.set(page.sources ?? []);
-    this.files.set(
-      page.files.map((file) => ({
-        ...file,
-        id: file.path,
-        rev: page.revision,
-      })),
-    );
-    this.activeFile.set(path ?? page.files[0]?.path);
-    if (page.content) this.applyContent(page, 0);
+    if (page.revision !== this.viewedRevision) {
+      this.viewedPaths.clear();
+      this.viewedRevision = page.revision;
+    }
+    this.files.set(page.files.map(file => ({ ...file, id: file.path, rev: page.revision, viewed: this.viewedPaths.has(file.path) })));
+    this.activeFile.set(path ?? (lastFile ? page.files.at(-1)?.path : page.files[0]?.path));
+    this.windows.open(source, page);
     this.focusPending.set(focus);
   }
+
+  protected loadGuarded(): void { this.forceLoad = true; void this.load(); }
   pageFiles(direction: -1 | 1): void {
     const page = this.page();
-    if (page)
-      void this.load(
-        this.target(),
-        direction < 0
-          ? Math.max(0, page.offset - 100)
-          : (page.nextOffset ?? page.offset),
-      );
+    if (page) void this.load(direction < 0 ? Math.max(0, page.offset - 100) : page.nextOffset ?? 0, undefined, true, page.revision, direction < 0);
   }
-  viewed(intent: {
-    fileId: string;
-    rev?: string | number;
-    viewed: boolean;
-  }): void {
-    this.files.update((files) =>
-      files.map((file) =>
-        file.id === intent.fileId && file.rev === intent.rev
-          ? { ...file, viewed: intent.viewed }
-          : file,
-      ),
-    );
+  viewed(intent: { fileId: string; rev?: string | number; viewed: boolean }): void {
+    if (intent.rev !== this.page()?.revision || !this.files().some(file => file.id === intent.fileId)) return;
+    if (intent.viewed) this.viewedPaths.add(intent.fileId);
+    else this.viewedPaths.delete(intent.fileId);
+    this.files.update(files => files.map(file => file.id === intent.fileId ? { ...file, viewed: intent.viewed } : file));
   }
+  protected requestGap(request: DiffGapRequest): void {
+    if (!this.unreachable()) this.windows.gap(request);
+    else this.reconnectRequested.emit();
+  }
+
   request(request: DiffFileRequest): void {
-    if (this.unreachable()) { if (request.reason === 'retry' || request.reason === 'more' || request.reason === 'previous') this.reconnectRequested.emit(); return; }
-    if (
-      request.mode !== "changes" ||
-      request.rev !== this.page()?.revision ||
-      !this.files().some((file) => file.id === request.fileId)
-    )
-      return;
-    if (
-      this.queue.some((item) => item.fileId === request.fileId) ||
-      [...this.requests.values()].some((item) => item.fileId === request.fileId)
-    )
-      return;
-    if (
-      request.reason !== "more" &&
-      request.reason !== "previous" &&
-      request.reason !== "retry" &&
-      this.contents().some(
-        (content) =>
-          content.fileId === request.fileId && content.state === "ready",
-      )
-    )
-      return;
-    this.queue.push(request);
-    this.pump();
+    if (!this.unreachable()) this.windows.request(request);
+    else if (!['visible', 'selected'].includes(request.reason)) this.reconnectRequested.emit();
   }
-  private pump(): void {
-    while (this.requests.size < 3 && this.queue.length) {
-      const request = this.queue.shift();
-      if (request) void this.readFile(request);
-    }
-  }
-  private async readFile(request: DiffFileRequest): Promise<void> {
-    const target = this.target(),
-      page = this.page();
-    if (!page) return;
-    const generation = this.generation,
-      requestId = crypto.randomUUID();
-    const key = requestId + ":" + request.fileId;
-    const lineOffset =
-      request.reason === "previous"
-        ? (this.previousOffsets.get(request.fileId)?.pop() ?? 0)
-        : request.reason === "more"
-          ? (this.nextLines.get(request.fileId) ?? 0)
-          : (this.offsets().get(request.fileId) ?? 0);
-    this.requests.set(key, {
-      scope: target.scopeId,
-      requestId,
-      fileId: request.fileId,
-    });
-    this.putContent({
-      fileId: request.fileId,
-      rev: request.rev,
-      mode: "changes",
-      state: "loading",
-    });
-    const result = await this.client.changes(target.scopeId, {
-      ...target,
-      requestId,
-      offset: page.offset,
-      path: request.fileId,
-      lineOffset,
-      revision: page.revision,
-      source: page.source,
-    });
-    if (generation !== this.generation) return;
-    this.requests.delete(key);
-    if (result.ok && result.value.revision === page.revision)
-      this.applyContent(
-        result.value,
-        lineOffset,
-        request.reason === "more" || request.reason === "previous",
-      );
-    else
-      this.putContent({
-        fileId: request.fileId,
-        rev: page.revision,
-        mode: "changes",
-        state: "error",
-        error: result.ok
-          ? "These changes were updated. Reopen the review."
-          : result.error.message,
-      });
-    this.pump();
-  }
-  private putContent(content: DiffFileContent): void {
-    this.contents.update((contents) => [
-      ...contents.filter((item) => item.fileId !== content.fileId).slice(-99),
-      content,
-    ]);
-  }
-  private applyContent(
-    page: SessionChatChangesPage,
-    offset: number,
-    anchor = false,
-  ): void {
-    const content = page.content;
-    if (!content) return;
-    const previous = this.offsets().get(content.path) ?? 0;
-    if (offset > previous)
-      this.previousOffsets.set(
-        content.path,
-        [...(this.previousOffsets.get(content.path) ?? []), previous].slice(
-          -100,
-        ),
-      );
-    this.offsets.update((offsets) =>
-      new Map(offsets).set(content.path, offset),
-    );
-    if (content.nextOffset !== null)
-      this.nextLines.set(content.path, content.nextOffset);
-    else this.nextLines.delete(content.path);
-    const hunks: Array<{ id: string; heading: string; lines: DiffLine[] }> = [];
-    for (const line of content.lines) {
-      const heading = line.evidence ?? (offset ? `Changes · lines after ${offset}` : "Changes in this reply");
-      let hunk = hunks.at(-1);
-      if (hunk?.heading !== heading) {
-        hunk = { id: `${content.path}:${line.id}`, heading, lines: [] };
-        hunks.push(hunk);
-      }
-      hunk.lines.push(line);
-    }
-    this.putContent({
-      fileId: content.path,
-      rev: page.revision,
-      mode: "changes",
-      state: content.error ? "error" : "ready",
-      error: content.error,
-      hunks,
-      hasMoreLines: content.nextOffset !== null,
-      hasPreviousLines: offset > 0,
-    });
-    if (anchor) this.linePending.set(content.path);
+
+  protected async openWindow(): Promise<void> {
+    const open = this.reader.bridge?.taskReviewOpenWindow;
+    if (!open || this.opening() || this.unreachable()) return;
+    const target = this.target();
+    this.opening.set(true);
+    this.windowError.set('');
+    try {
+      await open(target.scopeId, { taskId: target.taskId, taskName: this.taskName(), comparison: this.comparison(),
+        repositoryAvailable: this.repositoryAvailable(), ...('turnId' in target ? { turn: { sessionId: target.sessionId,
+          turnId: target.turnId, source: this.source(), path: this.comparison() === 'turn' ? this.activeFile() : target.path } } : {}) });
+    } catch { if (this.target() === target) this.windowError.set('Could not open the review window. Try again.'); }
+    finally { this.opening.set(false); }
   }
 }

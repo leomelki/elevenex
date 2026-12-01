@@ -20,6 +20,7 @@ export class WorkspaceTaskHeaderComponent {
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   readonly panelOpen = input(false);
   readonly panelToggle = output<void>();
+  readonly changesRequested = output<void>();
   readonly closeRecovery = input<WorkspaceTask>();
   protected readonly copied = signal(false);
   protected readonly closing = signal(false);

@@ -1,15 +1,18 @@
-import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, input, linkedSignal, output, signal, viewChild } from '@angular/core';
+import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, inject, input, linkedSignal, output, signal, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { TASK_REVIEW_CONTEXT_LINES } from '@elevenex/shared';
+import { SplitDiffComponent } from './split-diff.component';
 import { ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, SkeletonComponent } from '../ui';
-import { ChangeFile, DiffComment, DiffContextRequest, DiffFileContent, DiffFileRequest, DiffHunk, DiffLine, ReviewMode, CHANGE_STATUS_LABEL, fileName, folderName } from './view.models';
+import { ChangeFile, DiffComment, DiffContextRequest, DiffFileContent, DiffFileRequest, DiffHunk, DiffContextGap, DiffGapRequest, MAX_EXPANDED_CONTEXT_LINES, DiffLine, ReviewMode, CHANGE_STATUS_LABEL, fileName, folderName } from './view.models';
 
 interface LineDraft { readonly identity: string; readonly line: DiffLine }
 interface LineNote { readonly identity: string; readonly lineId: string; readonly text: string }
 
 @Component({
   selector: 'ex-diff-file',
-  imports: [ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, SkeletonComponent],
+  imports: [NgTemplateOutlet, SplitDiffComponent, ButtonComponent, FoldComponent, IconComponent, IconButtonComponent, SkeletonComponent],
   templateUrl: './diff-file.component.html',
-  styleUrl: './diff-file.component.css',
+  styleUrls: ['./diff-file.component.css', './diff-text.css'],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DiffFileComponent {
@@ -22,9 +25,12 @@ export class DiffFileComponent {
   readonly commentsEnabled = input(true);
   readonly openFilesAvailable = input(true);
   readonly largeAt = input(400);
+  readonly split = input(false);
+  readonly showLint = input(true);
   readonly viewedChange = output<{ fileId: string; rev?: string | number; viewed: boolean }>();
   readonly fileRequested = output<DiffFileRequest>();
   readonly contextRequested = output<DiffContextRequest>();
+  readonly gapRequested = output<DiffGapRequest>();
   readonly commented = output<DiffComment>();
   readonly openRequested = output<string>();
   readonly collapsing = output<void>();
@@ -41,12 +47,15 @@ export class DiffFileComponent {
   protected readonly identity = computed(() => JSON.stringify([this.file().id, this.file().rev, this.mode()]));
   protected readonly viewed = computed(() => !!this.file().viewed && !this.file().changedSinceViewed);
   protected readonly open = computed(() => this.collapsedIdentity() !== this.identity() && (!this.viewed() || this.expandedIdentity() === this.identity()));
-  protected readonly allowed = computed(() => (this.file().status !== 'D' && this.file().add + this.file().del <= this.largeAt()) || this.allowedIdentity() === this.identity());
+  protected readonly allowed = computed(() => (this.file().status !== 'D' && !this.file().large && this.file().add + this.file().del <= this.largeAt()) || this.allowedIdentity() === this.identity());
   protected readonly currentContent = computed(() => {
     const content = this.content();
     return content && content.fileId === this.file().id && content.rev === this.file().rev && content.mode === this.mode() ? content : undefined;
   });
   protected readonly totalLines = computed(() => this.currentContent()?.hunks?.reduce((sum, hunk) => sum + hunk.lines.length, 0) ?? 0);
+  protected readonly lintCount = computed(() => this.hunks().reduce((sum, hunk) => sum + hunk.lines.filter(line => line.lint).length, 0));
+  protected readonly contextBudget = computed(() => MAX_EXPANDED_CONTEXT_LINES - (this.currentContent()?.hunks?.reduce((sum, hunk) =>
+    sum + (hunk.gap ? hunk.gap.start.length + hunk.gap.end.length : 0), 0) ?? 0));
   protected readonly linePages = computed(() => Math.max(1, Math.ceil(this.totalLines() / 400)));
   protected readonly page = computed(() => this.pageSelection().identity === this.identity() ? Math.min(this.pageSelection().index, this.linePages() - 1) : 0);
   protected readonly hunks = computed<readonly DiffHunk[]>(() => {
@@ -54,6 +63,10 @@ export class DiffFileComponent {
     const start = Math.min(this.page(), this.linePages() - 1) * 400;
     const end = start + 400;
     return (this.currentContent()?.hunks ?? []).flatMap(hunk => {
+      if (hunk.gap) {
+        const last = this.page() === this.linePages() - 1;
+        return skipped >= start && (skipped < end || (last && skipped === end)) ? [hunk] : [];
+      }
       const from = Math.max(0, start - skipped);
       const until = Math.min(hunk.lines.length, end - skipped);
       skipped += hunk.lines.length;
@@ -62,17 +75,31 @@ export class DiffFileComponent {
   });
   protected readonly lineNumberWidth = computed(() => {
     let largest = 0;
-    for (const hunk of this.hunks()) for (const line of hunk.lines) largest = Math.max(largest, line.oldNumber ?? 0, line.newNumber ?? 0);
+    for (const hunk of this.hunks()) {
+      const lines = hunk.gap ? [...hunk.gap.start, ...hunk.gap.end] : hunk.lines;
+      for (const line of lines) largest = Math.max(largest, line.oldNumber ?? 0, line.newNumber ?? 0);
+    }
     return `calc(${String(largest).length}ch + var(--space-2))`;
   });
   protected readonly currentDraft = computed(() => this.draft()?.identity === this.identity() ? this.draft() : null);
   protected readonly currentNotes = computed(() => this.notes().filter(note => note.identity === this.identity()));
   protected readonly skeletonRows = computed(() => Math.max(3, Math.min(12, this.file().add + this.file().del)));
+  private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private gapTrigger?: { row: number; button: HTMLElement };
   private readonly commentInput = viewChild<ElementRef<HTMLTextAreaElement>>('commentText');
   private focusedComment?: HTMLTextAreaElement;
   private returnFocus?: HTMLElement;
 
   constructor() {
+    afterRenderEffect(() => {
+      const hunks = this.hunks();
+      const trigger = this.gapTrigger;
+      if (trigger && !trigger.button.isConnected) {
+        if (document.activeElement === document.body && hunks.some(hunk => hunk.gap?.row === trigger.row))
+          this.root.querySelector<HTMLButtonElement>('[data-gap-row="' + trigger.row + '"] button')?.focus({ preventScroll: true });
+        this.gapTrigger = undefined;
+      }
+    });
     afterRenderEffect(() => {
       const input = this.commentInput()?.nativeElement;
       if (input && input !== this.focusedComment) {
@@ -104,6 +131,14 @@ export class DiffFileComponent {
   protected request(reason: DiffFileRequest['reason']): void {
     if (reason === 'large' || reason === 'deleted') this.allowedIdentity.set(this.identity());
     this.fileRequested.emit({ fileId: this.file().id, rev: this.file().rev, mode: this.mode(), reason });
+  }
+  protected gapCount(gap: DiffContextGap): number {
+    return Math.min(gap.remaining, TASK_REVIEW_CONTEXT_LINES, Math.max(0, this.contextBudget()));
+  }
+  protected activateGap(gap: DiffContextGap, action: DiffGapRequest['action'], event: MouseEvent): void {
+    if (gap.pending || (action !== 'hide' && !this.gapCount(gap))) return;
+    if (event.currentTarget instanceof HTMLElement) this.gapTrigger = { row: gap.row, button: event.currentTarget };
+    this.gapRequested.emit({ fileId: this.file().id, rev: this.file().rev, row: gap.row, action });
   }
   protected context(hunkId: string, direction: 'before' | 'after', remaining: number): void {
     this.contextRequested.emit({ fileId: this.file().id, rev: this.file().rev, mode: this.mode(), hunkId, direction, count: Math.min(20, remaining) });

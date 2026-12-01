@@ -301,6 +301,7 @@ export function preparedChangesPage(
   lineOffset = 0,
   expectedRevision?: string,
   source: SessionChatChangeSource = 'net',
+  query?: string,
 ) {
   const { turnId, details } = prepared;
   const revision = source === 'net' ? prepared.revision
@@ -317,6 +318,8 @@ export function preparedChangesPage(
   }
   const shared = source === 'net' ? prepared.shared : files.some(file => file.attribution === 'shared');
   const metadata = details ? evidenceMetadata(details) : {};
+  const search = query?.trim().toLowerCase();
+  if (search) files = files.filter(file => file.path.toLowerCase().includes(search));
   const notice = [
     source === 'command' ? 'These edits were observed while tools ran and may include other writers.'
       : source === 'net' && details?.evidence && files.some(file => file.attribution === 'observed' || file.attribution === 'shared')
@@ -359,6 +362,11 @@ export function preparedChangesPage(
     offset: pageOffset,
     files: files.slice(pageOffset, pageOffset + 100).map(changedFile),
     total: files.length,
+    ...(files.length > 100 && !selected ? { lineTotals: files.reduce((totals, file) => {
+      totals.add += file.additions;
+      totals.del += file.deletions;
+      return totals;
+    }, { add: 0, del: 0 }) } : {}),
     ...(shared ? { shared: true as const } : {}),
     ...(source !== 'net' ? { source } : {}),
     ...(metadata.sources ? { sources: metadata.sources } : {}),

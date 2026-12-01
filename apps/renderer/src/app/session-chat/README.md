@@ -817,12 +817,13 @@ reply per feed, invalidated by transcript revisions, so scrolling does not rerea
 the complete provider history for each file. Saved captures load a compact
 summary in transcript reads and fetch patches only when Review opens. Each
 source has its own review revision. Content pages contain at most 400 lines / 128 KiB,
-with bounded line text and explicit next/previous controls. The owner caches at
-most one file page and one content page per file (100 maximum). Captured patches
+with bounded line text and explicit next/previous controls. The owner retains one
+file page and up to sixteen file-content windows. Captured patches
 are decoded linearly in the backend; native fallback computation is limited to
 320 completed calls / 256 KiB, with individual inputs capped at 32,000 characters.
-Full-file browsing, Code opening and comments stay hidden because recorded turn
-diffs do not supply those platform operations.
+The panel can open a file in task Code. Use the same review in a standalone
+window or switch to a Git comparison from the source selector. See the
+[task changes review guide](../task-review/README.md).
 
 `session-changes.mjs` verifies creation, exact file selection, Review via keyboard,
 wide/compact panels, 1,001-file summaries, line pagination, errors and narrow

@@ -42,7 +42,7 @@ export class DesktopWorkspaceGitService {
     private readonly settings: SettingsService,
     @Optional() private readonly activity?: DesktopWorkspaceActivityService,
   ) {}
-  private async readyTask(id: number) {
+  async readyTask(id: number) {
     const task = await this.tasks.record(id);
     if (
       task.taskState !== 'ready' ||

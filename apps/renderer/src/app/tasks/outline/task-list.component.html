@@ -57,6 +57,7 @@
               [allowAdd]="!disabled()"
               [allowAddSubtask]="!disabled()"
               (moreSessionsRequested)="moreSessionsRequested.emit($event)"
+              (reviewRequested)="reviewRequested.emit($event)"
               (emptyTaskRequested)="emptyTaskRequested.emit($event)"
               (selectSession)="
                 selectSession.emit({ taskId: row.task.id, sessionId: $event })

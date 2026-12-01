@@ -149,7 +149,16 @@ viewport, and explicit retry/large/more requests from `DiffFile`. The loader sho
 limit concurrent requests (normally three), cancel them with its task/window,
 and supply bounded pages. `contextRequested` asks for at most 20 lines at a time.
 
-The file list uses CDK virtualization. To keep repositories with thousands of
+The file list uses CDK virtualization. For server-paged comparisons, supply
+`fileOffset` and `totalFiles` and handle `filePageRequested`. Enable
+`splitAvailable` and control `split` through `splitChange` for a side-by-side
+view when the code column is wide enough; `canSplit()` reports whether it fits.
+Supply a `DiffContextGap` on a hunk entry to show incremental context controls.
+Context controls sit in the line-number gutter of the following hunk's heading row,
+so each hunk uses one header row. `gapRequested` carries the
+file revision, original patch row, chosen edge or hide action. The owner updates
+that same gap while preserving changed line identities. `showLint` controls annotations supplied
+as `DiffLine.lint`. To keep repositories with thousands of
 files responsive, the review renders 12 files per page and 400 lines per file
 page. Every file is reachable through the virtualized jump list and public
 `goTo(fileId)`; explicit Previous/Next controls expose every page. `remainingLines`
@@ -157,15 +166,23 @@ supports upstream content pagination. This bounds DOM size even for a giant
 generated change. It deliberately replaces the reference's unbounded all-file
 stream with bounded pages while preserving a continuous review within each page.
 
-At compact widths, navigation and review tools occupy separate toolbar rows so
+In `wide` mode with room for it, the file navigator sidebar replaces the jump
+toolbar; keyboard navigation remains. Supply `filter` (a string; `null` hides
+the field) and handle `filterChange` to place a server-side file filter at the top
+of that sidebar, or inside the jump dialog at compact widths. With no matching files,
+the review shows a no-match state; the compact layout adds a Clear filter action.
+Set `layoutControls=false` when the owner renders split/wrap controls in its own
+header; the review then omits its toolbar whenever the sidebar is shown. At compact
+widths, navigation and review tools occupy separate toolbar rows so
 filenames remain readable. `ChangeList.selected` follows arrow/Home/End navigation;
 `activated` confirms with Enter, Space or a click. The jump dialog stays open while
 browsing and restores focus to its trigger when confirmed or dismissed. Explicit
 file jumps retain their selection at the bottom of the scroll until the user
 scrolls, even when a short last file cannot align to the top.
 
-File headers use one `row-height` row, with inline folder context and independent
-counts/actions. Hover highlights the collapse chevron rather than the entire
+File headers use one `row-height` row: the muted folder precedes the file name,
+which stays readable as the folder truncates first. The change status is part of
+the accessible name rather than a visible badge. Hover highlights the collapse chevron rather than the entire
 filename region. Updates use a labelled glyph instead of an extra banner row.
 The review owns pinned-header presentation, using its existing bounded scroll
 pass and a cleaned-up layout observer. Header height is measured for reading

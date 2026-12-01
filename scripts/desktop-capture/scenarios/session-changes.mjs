@@ -51,7 +51,7 @@ export default async function* (capture) {
     await capture.click('[data-file-id="src/example-1.ts"] .load button');
     await capture.waitFor(() => document.querySelectorAll('[data-file-id="src/example-1.ts"] [data-kind="add"]').length === 1);
     assert.match(await capture.evaluate(() => document.querySelector('[data-file-id="src/example-1.ts"] [data-kind="add"]').textContent), /value400/);
-    yield { name: theme + '-bounded-next-lines', inspect: ['ex-session-chat-review nav.pages', '[data-file-id="src/example-1.ts"]'] };
+    yield { name: theme + '-bounded-next-lines', inspect: ['ex-session-chat-review .pages', '[data-file-id="src/example-1.ts"]'] };
     await capture.click('[data-file-id="src/example-1.ts"] .load button');
     await capture.waitFor(() => document.querySelectorAll('[data-file-id="src/example-1.ts"] [data-kind="add"]').length === 400);
     await capture.viewport(1000, 760);
@@ -71,8 +71,8 @@ export default async function* (capture) {
     await capture.waitFor(() => document.querySelector('ex-turn footer > button')?.textContent.includes('Review'));
     assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-file-chip').length), 0);
     await capture.click('ex-turn footer > button');
-    await capture.waitFor(() => document.querySelector('ex-session-chat-review .empty'));
-    yield { name: theme + '-net-zero-review', inspect: ['ex-session-chat-review .review-source', 'ex-session-chat-review .empty'] };
+    await capture.waitFor(() => document.querySelector('ex-session-chat-review .feedback'));
+    yield { name: theme + '-net-zero-review', inspect: ['ex-session-chat-review .bar', 'ex-session-chat-review .feedback'] };
     const choose = async (current, next) => {
       const trigger = `ex-session-chat-review [aria-label="Change source: ${current}"]`;
       await capture.evaluate(selector => document.querySelector(selector).focus(), trigger);
@@ -86,11 +86,11 @@ export default async function* (capture) {
     };
     await choose('Net changes', 'Provider edits');
     await capture.waitFor(() => document.querySelector('ex-session-chat-review [data-kind="add"]')?.textContent.includes('Provider patch line'));
-    yield { name: theme + '-provider-edits', inspect: ['ex-session-chat-review .review-source', 'ex-diff-file .hunk', ':focus'] };
+    yield { name: theme + '-provider-edits', inspect: ['ex-session-chat-review .bar', 'ex-diff-file .hunk', ':focus'] };
     await capture.viewport(1000, 760);
     await choose('Provider edits', 'Command observations');
     await capture.waitFor(() => document.querySelector('ex-session-chat-review [data-kind="add"]')?.textContent.includes('Observed command line'));
-    yield { name: theme + '-command-observations', inspect: ['ex-session-chat-review .review-source', 'ex-session-chat-review .shared-changes', 'ex-diff-file'] };
+    yield { name: theme + '-command-observations', inspect: ['ex-session-chat-review .bar', 'ex-session-chat-review .notice', 'ex-diff-file'] };
     await capture.click('[aria-label="Close side panel"]');
     await finish();
   }

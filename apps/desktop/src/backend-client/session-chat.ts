@@ -220,6 +220,7 @@ export function registerSessionChatIpc(
         lineOffset: String(lineOffset),
       });
       if (filePath !== undefined) query.set("path", filePath);
+      if (raw["query"] !== undefined) query.set("query", chatText(raw["query"], 200));
       if (source !== "net") query.set("source", source);
       if (revision !== undefined) query.set("revision", revision);
       return client.execute(

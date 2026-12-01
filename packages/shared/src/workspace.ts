@@ -282,6 +282,7 @@ export interface WorkspaceRevision {
   readonly sessionArchive?: true;
   readonly sessionArchiveChildren?: true;
   readonly sessionArchiveHistory?: true;
+  readonly taskReview?: true;
   readonly taskRequests?: true;
   readonly commitPanel?: true;
   readonly projectImages?: true;

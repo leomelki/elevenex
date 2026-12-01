@@ -78,6 +78,7 @@ export class WorkspaceStore {
   private resumeNavigationCancelled = false;
   readonly taskRequestsAvailable = signal(false);
   readonly commitPanelAvailable = signal(false);
+  readonly taskReviewAvailable = signal(false);
   readonly projectImagesAvailable = signal(false);
   private readonly chatStreamScope = signal<string | null>(null);
   readonly chatStreamAvailable = computed(() => !!this.chosen() && this.chosen()?.scopeId === this.chatStreamScope());
@@ -202,6 +203,7 @@ export class WorkspaceStore {
   readonly tasks = computed<readonly TaskOutline[]>(() => this.taskRecords().map(task => ({
     id: String(task.id), title: task.name, stage: workspaceTaskStage(task),
     temporary: task.temporary,
+    canReview: task.state === 'ready' && !this.offline() && this.taskReviewAvailable() && !!this.bridge.taskReviewOpenWindow,
     ...(this.closed() ? {} : { workspace: workspaceTaskSignal(task) ?? undefined }),
     ...(this.sessionArchiveHistoryAvailable() && !this.closed() && task.state === 'ready' && this.hasArchivedSessions(task.id) ? { archive: {
       sessions: (this.archives.pages().get(task.id)?.sessions ?? []).map(session => ({ ...workspaceAgentRow(session), id: String(session.id), canDelete: session.canDelete, mentionScope: this.scopeId() ?? undefined, title: session.name, status: workspaceSessionStatus(session) })),
@@ -753,6 +755,15 @@ export class WorkspaceStore {
       void this.loadSessionChildren({ taskId: String(taskId), sessionId: String(parentId) });
     return selected;
   }
+  async openTaskReview(id: string): Promise<void> {
+    const scope = this.scopeId(), task = this.taskRecords().find(item => String(item.id) === id);
+    if (!scope || !task || task.state !== 'ready' || this.offline() || !this.taskReviewAvailable()) return;
+    try {
+      await this.bridge.taskReviewOpenWindow?.(scope, { taskId: task.id, taskName: task.name,
+        comparison: 'uncommitted', repositoryAvailable: true });
+    } catch { if (this.scopeId() === scope) this.error.set('Could not open the review window. Try again.'); }
+  }
+
   openEmptyTask(id: string): void {
     const task = this.taskRecords().find(task => String(task.id) === id), scope = this.scopeId();
     if (!task || !scope || this.busy()) return;
@@ -1451,6 +1462,7 @@ export class WorkspaceStore {
     this.chatStreamScope.set(capability?.chatStream ? scope : null);
     this.taskRequestsAvailable.set(capability?.taskRequests === true);
     this.commitPanelAvailable.set(capability?.commitPanel === true);
+    this.taskReviewAvailable.set(capability?.taskReview === true);
     this.projectImagesAvailable.set(capability?.projectImages === true);
     this.taskAppsAvailable.set(capability?.taskApps === true);
     this.sessionPriorityAvailable.set(capability?.sessionPriority === true);
@@ -1477,6 +1489,7 @@ export class WorkspaceStore {
     this.projectCompletion = null; this.projectCreated.set(null); this.dialogFrom.set(null);
     this.sessionDisclosures.set(new Map());
     this.capable = false; this.archives.reset(); this.sessionArchiveHistoryAvailable.set(false); this.taskRequestsAvailable.set(false); this.commitPanelAvailable.set(false); this.sessionArchiveAvailable.set(false); this.sessionArchiveUndo.set(null); this.closeUndo.set(null);
+    this.taskReviewAvailable.set(false);
     this.observer?.dispose(); this.observer = undefined; this.projectPage.set(false); this.currentTaskCursor = undefined; this.currentProjectCursor = undefined;
     this.stopPreparation();
     this.archiveUndo.set(null);

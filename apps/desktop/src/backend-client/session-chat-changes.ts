@@ -3,6 +3,7 @@ import type {
   SessionChatChangeSource,
   SessionChatChangeSummary,
   SessionChatChangedFile,
+  SessionChatChangeLine,
 } from "@elevenex/shared";
 import { chatObject, chatText, invalid } from "./session-chat-values";
 
@@ -12,6 +13,19 @@ const count = (value: unknown): number => {
   return value;
 };
 const next = (value: unknown) => (value === null ? null : count(value));
+export function parseReviewLines(value: unknown): readonly SessionChatChangeLine[] {
+  if (!Array.isArray(value) || value.length > 400) throw invalid();
+  return value.map(value => {
+    const line = chatObject(value), kind = line["kind"];
+    if (kind !== "add" && kind !== "del" && kind !== "context") throw invalid();
+    return {
+      id: chatText(line["id"]), kind, text: chatText(line["text"], 4000),
+      ...(line["evidence"] !== undefined ? { evidence: chatText(line["evidence"], 300) } : {}),
+      ...(line["oldNumber"] !== undefined ? { oldNumber: count(line["oldNumber"]) } : {}),
+      ...(line["newNumber"] !== undefined ? { newNumber: count(line["newNumber"]) } : {}),
+    };
+  });
+}
 export function parseChangeSummary(
   value: unknown,
   max = 200,
@@ -77,36 +91,14 @@ export function parseChangesPage(
   let content: SessionChatChangesPage["content"] = null;
   if (raw["content"] !== null) {
     const data = chatObject(raw["content"]);
-    if (
-      data["path"] !== path ||
-      !Array.isArray(data["lines"]) ||
-      data["lines"].length > 400
-    )
-      throw invalid();
+    if (data["path"] !== path) throw invalid();
     content = {
       path: chatText(data["path"]),
       nextOffset: next(data["nextOffset"]),
       ...(data["error"] !== undefined
         ? { error: chatText(data["error"], 4000) }
         : {}),
-      lines: data["lines"].map((value) => {
-        const line = chatObject(value),
-          kind = line["kind"];
-        if (kind !== "add" && kind !== "del" && kind !== "context")
-          throw invalid();
-        return {
-          id: chatText(line["id"]),
-          kind,
-          text: chatText(line["text"], 4000),
-          ...(line["evidence"] !== undefined ? { evidence: chatText(line["evidence"], 300) } : {}),
-          ...(line["oldNumber"] !== undefined
-            ? { oldNumber: count(line["oldNumber"]) }
-            : {}),
-          ...(line["newNumber"] !== undefined
-            ? { newNumber: count(line["newNumber"]) }
-            : {}),
-        };
-      }),
+      lines: parseReviewLines(data["lines"]),
     };
   } else if (path !== undefined) throw invalid();
   return { turnId, revision, offset, nextOffset, ...summary, ...(source !== "net" ? { source } : {}), content };

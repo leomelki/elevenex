@@ -79,12 +79,16 @@ export class MachineWorkspaceComponent {
   private agentScope: string | null = null;
   readonly codeFile = signal<CodeFileIntent | null>(null);
   readonly codeTarget = computed<CodeTarget | null>(() => { const selected = this.store.taskSelection(); return selected ? { scopeId: selected.scopeId, taskId: selected.taskId } : null; }, { equal: (a, b) => a?.scopeId === b?.scopeId && a?.taskId === b?.taskId });
-  readonly reviewTarget = signal<ChatReviewTarget | null>(null);
+  readonly reviewTarget = signal<ChatReviewTarget | CodeTarget | null>(null);
   readonly selectedReview = computed(() => {
     const target = this.reviewTarget(), selected = this.store.selected();
-    return target && selected && target.scopeId === selected.scopeId && target.taskId === selected.taskId && target.sessionId === selected.sessionId ? target : null;
+    const task = this.codeTarget();
+    if (target && 'turnId' in target && selected && target.scopeId === selected.scopeId &&
+        target.taskId === selected.taskId && target.sessionId === selected.sessionId) return target;
+    if (!this.store.taskReviewAvailable() || !task || this.store.selectedTask()?.state !== 'ready') return null;
+    return target && !('turnId' in target) && target.taskId === task.taskId && target.scopeId === task.scopeId ? target : task;
   });
-  openCode(review: ChatReviewTarget, path: string): void {
+  openCode(review: CodeTarget, path: string): void {
     const target = this.codeTarget();
     if (!target || this.selectedReview() !== review || !this.panelOpen() || this.panel() !== 'changes' ||
         this.store.offline() || review.scopeId !== target.scopeId || review.taskId !== target.taskId) return;
@@ -100,6 +104,13 @@ export class MachineWorkspaceComponent {
         target.scopeId !== intent.scopeId || target.taskId !== intent.taskId) return;
     this.codeFile.set({ ...target, file: { path: intent.path, fromChat: true } });
     this.store.selectPanel('code');
+    this.panelOpen.set(true);
+  }
+  reviewWorkingTree(): void {
+    const target = this.codeTarget();
+    if (!target) return;
+    this.reviewTarget.set({ ...target });
+    this.store.selectPanel('changes');
     this.panelOpen.set(true);
   }
   review(target: ChatReviewTarget): void {
@@ -208,7 +219,7 @@ export class MachineWorkspaceComponent {
     });
     effect(() => {
       const selected = this.store.selected(), target = this.reviewTarget();
-      if (selected && target && selected.taskId === target.taskId && selected.sessionId === target.sessionId && selected.scopeId !== target.scopeId && !this.store.offline() && !this.store.restoring()) this.reviewTarget.set({ ...target, scopeId: selected.scopeId });
+      if (selected && target && 'turnId' in target && selected.taskId === target.taskId && selected.sessionId === target.sessionId && selected.scopeId !== target.scopeId && !this.store.offline() && !this.store.restoring()) this.reviewTarget.set({ ...target, scopeId: selected.scopeId });
     });
     effect(() => this.store.connect(this.machine(), this.active() || this.preparing(), this.active()));
     let creationOrigin: string | null = null;

@@ -144,6 +144,53 @@ describe('Changes review usability', () => {
     expect(root.textContent).toContain('No changes to review');
   });
 
+  it('keeps the file filter with the file list and lets the owner render layout controls', () => {
+    const fixture = TestBed.createComponent(DiffReviewComponent);
+    fixture.componentRef.setInput('files', files);
+    fixture.componentRef.setInput('wide', true);
+    fixture.componentRef.setInput('layoutControls', false);
+    fixture.componentRef.setInput('filter', '');
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('.toolbar')).toBeNull();
+    expect(root.querySelector('[aria-label="Wrap lines"]')).toBeNull();
+    const changed = vi.fn();
+    fixture.componentInstance.filterChange.subscribe(changed);
+    const field = root.querySelector<HTMLInputElement>('aside input[type="search"]')!;
+    field.value = 'second';
+    field.dispatchEvent(new Event('input'));
+    expect(changed).toHaveBeenCalledExactlyOnceWith('second');
+    fixture.componentRef.setInput('files', []);
+    fixture.componentRef.setInput('filter', 'missing');
+    fixture.detectChanges();
+    expect(root.querySelector('.empty')?.textContent).toContain('No files match “missing”');
+    // The sidebar field already clears itself; only the compact layout needs a separate action.
+    expect(root.querySelector('.empty button')).toBeNull();
+    fixture.componentRef.setInput('wide', false);
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLButtonElement>('.jump')?.disabled).toBe(false);
+    root.querySelector<HTMLButtonElement>('.empty button')!.click();
+    expect(changed).toHaveBeenLastCalledWith('');
+  });
+
+  it('shows the next hunk heading on its context expander instead of a separate row', () => {
+    const fixture = TestBed.createComponent(DiffFileComponent);
+    const line = (id: string, number: number) => ({ id, kind: 'add' as const, newNumber: number, text: id });
+    fixture.componentRef.setInput('file', files[0]);
+    fixture.componentRef.setInput('content', { fileId: 'first', mode: 'changes', state: 'ready', hunks: [
+      { id: 'gap-0', heading: '', lines: [], gap: { row: 0, remaining: 30, placement: 'first', start: [], end: [] } },
+      { id: 'one', heading: '@@ -31 +31 @@ function first', lines: [line('a', 31)] },
+      { id: 'gap-1', heading: '', lines: [], gap: { row: 1, remaining: 50, placement: 'between', start: [], end: [] } },
+      { id: 'two', heading: '@@ -90 +90 @@ function second', lines: [line('b', 90)] },
+    ] } satisfies DiffFileContent);
+    fixture.detectChanges();
+    const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('.expander')];
+    expect(rows.map(row => row.querySelector('.heading')?.textContent)).toEqual(['@@ -31 +31 @@ function first', '@@ -90 +90 @@ function second']);
+    expect(rows[0]!.querySelectorAll('.context-action')).toHaveLength(1);
+    expect([...rows[1]!.querySelectorAll('.context-action')].map(button => button.getAttribute('aria-label')))
+      .toEqual(['Show 20 lines below the previous change', 'Show 20 lines above the next change']);
+  });
+
   it('does not leave an empty file list in the keyboard tab order', () => {
     const fixture = TestBed.createComponent(ChangeListComponent);
     fixture.detectChanges();
