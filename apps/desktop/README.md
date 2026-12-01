@@ -365,6 +365,10 @@ on demand. Collaborators with write access can request a signed preview of a
 same-repository PR using the `release-preview` label. Preview dispatch rejects
 a PR head that changed after the label request.
 
+Branch releases start builds directly from the triggering commit. PR previews
+resolve and authorize the requested head before starting signed builds. Both
+paths validate the full set of assets before publishing.
+
 | Target | Installer |
 | --- | --- |
 | macOS ARM64 (Apple Silicon) | DMG, signed and notarized |

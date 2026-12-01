@@ -48,7 +48,8 @@
     "installerHeaderIcon": "assets/icons/icon.ico"
   },
   "dmg": {
-    "icon": "assets/icons/icon.icns"
+    "icon": "assets/icons/icon.icns",
+    "format": "ULFO"
   },
   "linux": {
     "artifactName": "elevenex-new-desktop-linux-${arch}.${ext}",

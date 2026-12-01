@@ -30,6 +30,10 @@ const stageBaseRoot = path.join(repoRoot, "apps", "electron", ".stage");
 const remoteRuntimeRoot = path.join(stageBaseRoot, "remote-runtime");
 const tempRoot = path.join(stageBaseRoot, "remote-runtime-tmp");
 const backendPackageJson = require(path.join(backendRoot, "package.json"));
+// Git for Windows can put GNU tar first, which cannot read ZIP files.
+const windowsTar = process.platform === "win32"
+  ? path.join(process.env.SystemRoot, "System32", "tar.exe")
+  : null;
 const NODE_MAJOR = 22;
 // Exit code the backend uses to ask its launcher for a restart (see
 // apps/backend/src/runtime-control/runtime-control.service.ts). The launchers
@@ -343,7 +347,9 @@ async function stageBundledNodeRuntime(targetRoot, target, nodeVersion) {
 
   rmSync(extractRoot, { recursive: true, force: true });
   ensureDir(extractRoot);
-  if (isZipArchive) {
+  if (isZipArchive && windowsTar) {
+    runCommand(windowsTar, ["-xf", archivePath, "-C", extractRoot]);
+  } else if (isZipArchive) {
     runCommand("powershell", [
       "-NoProfile",
       "-NonInteractive",
@@ -748,10 +754,20 @@ function writeLauncher(targetRoot, target) {
   chmodSync(launcherPath, 0o755);
 }
 
+function archiveWindowsRuntime(targetRoot, archivePath) {
+  // Dereference pnpm's junctions so the remote host can extract regular files
+  // with Expand-Archive and load dependencies without recreating links.
+  runCommand(windowsTar, ["-cL", "--format", "zip", "--options", "zip:compression-level=6", "-f", archivePath, "-C", targetRoot, "."]);
+}
+
 function archiveTarget(targetRoot, target) {
   if (target.archiveExtension === "zip") {
     const archivePath = path.join(remoteRuntimeRoot, `${target.key}.zip`);
     rmSync(archivePath, { force: true });
+    if (windowsTar) {
+      archiveWindowsRuntime(targetRoot, archivePath);
+      return;
+    }
     runCommand("powershell", [
       "-NoProfile",
       "-NonInteractive",
@@ -913,4 +929,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { removeEmbeddedAgentExecutables, pruneOnnxRuntimeBinaries };
+module.exports = { archiveWindowsRuntime, removeEmbeddedAgentExecutables, pruneOnnxRuntimeBinaries };
