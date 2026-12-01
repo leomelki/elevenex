@@ -199,6 +199,12 @@ export class ConversationDemoComponent {
     },
     { path: "docs/refunds.md", add: 12, status: "A" as const },
   ];
+  /** Provider tool fallbacks can report absolute Windows paths. */
+  readonly absoluteFiles = [
+    { path: "C:\\Users\\dev\\git\\.worktrees\\elevenex\\elevenex-1\\apps\\backend\\src\\codex-runtime\\codex-runtime.service.ts", add: 17, del: 8 },
+    { path: "C:\\Users\\dev\\git\\.worktrees\\elevenex\\elevenex-1\\apps\\backend\\src\\desktop-workspace\\desktop-chat-work.ts", add: 4, del: 3 },
+    { path: "C:\\Users\\dev\\git\\.worktrees\\elevenex\\elevenex-1\\apps\\backend\\src\\codex-runtime\\codex-runtime.service.spec.ts", add: 37, status: "A" as const },
+  ];
   readonly steps: readonly WorkStep[] = [
     {
       id: "say",

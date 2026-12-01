@@ -32,7 +32,7 @@ export default async function* (capture) {
     await finish();
     await capture.click('[aria-label="Close side panel"]');
     await finish();
-    await capture.evaluate(() => document.querySelector('ex-turn footer > button').focus());
+    await capture.evaluate(() => document.querySelector('ex-turn footer ex-outcome-bar button.action').focus());
     await capture.press('Enter');
     await capture.waitFor(() => document.querySelector('ex-session-chat-review [data-kind="add"]'));
     await finish();
@@ -61,7 +61,7 @@ export default async function* (capture) {
     await capture.click('[aria-label="Close side panel"]');
     await scenario('failed');
     await capture.waitFor(() => document.querySelectorAll('ex-file-chip').length === 1);
-    await capture.click('ex-turn footer > button');
+    await capture.click('ex-turn footer ex-outcome-bar button.action');
     await capture.waitFor(() => document.querySelector('ex-session-chat-review [role="alert"]'));
     yield { name: theme + '-review-error', inspect: ['ex-session-chat-review [role="alert"]'] };
     await capture.reducedMotion(false);

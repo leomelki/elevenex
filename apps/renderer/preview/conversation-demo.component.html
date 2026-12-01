@@ -132,7 +132,9 @@
   </section>
   <section>
     <h2>Outcome and files</h2>
-    <ex-outcome-bar [files]="files" /><ex-file-chip [file]="files[0]!" />
+    <ex-outcome-bar [files]="files" />
+    <ex-outcome-bar [files]="absoluteFiles" [filesTotal]="4" [diff]="{ add: 61, del: 11 }" />
+    <ex-file-chip [file]="files[0]!" />
   </section>
   <section>
     <h2>Turn states</h2>

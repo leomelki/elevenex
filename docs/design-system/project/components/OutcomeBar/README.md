@@ -1,10 +1,9 @@
 # OutcomeBar
 
-A turn draws its own footer with the same chips (plus side chat · fork · copy and Review); `OutcomeBar` is the standalone strip for other surfaces, such as a session summary.
+What a finished turn left behind, under its answer: one quiet card. Its header says how much changed (“3 files changed +122 −10”) and holds the one next action, usually Review. Under it, the files as aligned rows (`FileChip` rows: status letter, name first, leaf folders muted, line counts at the end), at most three, then “N more files”. Each row opens the Changes review (`DiffReview`) at its file; Review and “N more files” open it at the first file not yet viewed. A turn's own footer uses the same card, with side chat · fork · copy beside it on hover.
 
-What a finished turn left behind, under its answer: the files it changed as `FileChip`s (name first, folder muted, diff), at most three then “+N more”, and one next action (usually Review changes). Chips pop in one after another when the turn finishes; each opens the Changes review (`DiffReview`) at its file. Review opens it at the first file not yet viewed.
-
-**Provide:** `files` (`[{ path, add, del, status }]`), optional `action`, `actionIcon`, `max`.
+**Provide:** `files` (`[{ path, add, del, status }]`), optional `filesTotal`, `diff` (line totals when `files` is partial), `action`, `actionIcon`, `max`.
 
 - Do list files in the order they matter (most changed first), not alphabetically.
+- Do show workspace-relative paths; absolute ones are shortened to their last folders, with the full path on hover.
 - Don't show an outcome bar for turns that changed nothing.

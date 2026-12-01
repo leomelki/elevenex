@@ -1,0 +1,82 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+.card {
+  max-inline-size: 40rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  font: var(--text-caption-size)/var(--text-caption-line) var(--font-sans);
+}
+/* Header text starts at the rows' status column: card inset + row padding. */
+header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+}
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 500;
+}
+.totals {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  font: var(--text-mono-meta-size)/var(--text-mono-meta-line) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.add {
+  color: var(--diff-add);
+}
+.del {
+  color: var(--diff-del);
+}
+.action {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--ink-muted);
+}
+.action:hover {
+  color: var(--ink);
+}
+.files {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-1);
+  border-top: 1px solid var(--line);
+}
+/* Aligned with the file names: row padding + status column + gap. */
+.more {
+  height: 28px;
+  padding: 0 var(--space-2) 0 calc(var(--space-2) + 14px + var(--space-2));
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.more:hover {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.more:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+@media (prefers-reduced-motion: reduce) {
+  .more {
+    transition: none;
+  }
+}

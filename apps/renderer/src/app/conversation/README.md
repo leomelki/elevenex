@@ -585,9 +585,19 @@ Harness changes clear transient usage metadata; each harness owns its account an
 context. Closing surfaces retain the prior snapshot until exit completes.
 
 
+`OutcomeBar` is one card under the answer: the file count, line totals and the
+Review action in its header, then the first `max` files as aligned
+`FileChip appearance="row"` rows (status letter, name, leaf folders, counts) and
+an "N more files" row that opens the review. A turn only renders its standalone
+Review button when review evidence exists without a file list. `FileChip`
+normalizes `\` separators and elides absolute or deep folders to their last
+three folders (`…/backend/src/codex-runtime`); the tooltip and accessible name
+keep the full path, and the intent still emits the original path.
+
 `ChatExchange.filesTotal` (and `Turn`/`OutcomeBar.filesTotal`) can carry the full
 count when `files` is a bounded metadata window. Overflow uses that total;
-work facts omit partial aggregate line counts. `Chat.fileReview` carries
+work facts and the outcome header omit partial aggregate line counts unless the
+owner supplies `filesDiff` (`OutcomeBar.diff`). `Chat.fileReview` carries
 `{ id, path }` for outcome file chips, so Changes opens the correct reply even
 when several replies edit the same file. `Chat.fileLink` sends Markdown file
 links and file intents from the timeline to Code. `Chat.openFile` carries the
