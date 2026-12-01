@@ -425,6 +425,27 @@ describe('ClaudeRuntimeService', () => {
       expect(read).toHaveBeenCalledTimes(1);
     });
 
+    it('backs off repeated failures of the optional subscription usage read', async () => {
+      const { read } = attachRuntime();
+      read.mockRejectedValue(new Error('Usage unavailable'));
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(120_000);
+      try {
+        await service.getRuntimeState(7);
+        await settle();
+        clock.mockReturnValue(180_000);
+        await service.getRuntimeState(7);
+        await settle();
+        clock.mockReturnValue(240_000);
+        await service.getRuntimeState(7);
+        expect(read).toHaveBeenCalledTimes(2);
+        clock.mockReturnValue(300_000);
+        await service.getRuntimeState(7);
+        expect(read).toHaveBeenCalledTimes(3);
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
     it.each(['replacement', 'cleanup', 'stream', 'shutdown'] as const)(
       'discards late usage after %s',
       async (change) => {

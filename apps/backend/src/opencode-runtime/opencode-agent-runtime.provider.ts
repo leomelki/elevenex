@@ -248,7 +248,7 @@ export class OpenCodeAgentRuntimeProvider
   async getRuntimeState(sessionId: number, options?: { initialize?: boolean }) {
     const state = await this.state(sessionId);
     const [auth, catalog] = await Promise.all([
-      this.catalog.getAuthStatus(),
+      this.catalog.getAuthStatus('chat'),
       this.catalog.getModelCatalog(),
     ]);
     state.authStatus = auth;

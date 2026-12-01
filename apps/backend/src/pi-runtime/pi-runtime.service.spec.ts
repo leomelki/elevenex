@@ -348,6 +348,7 @@ describe('PiRuntimeService lifecycle', () => {
     const { service } = createService();
     mockSpawn.mockReturnValue(createPiProcess('/tmp/pi-thinking-cleanup.jsonl') as never);
     await service.submitPrompt(1, 'Hello');
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_001);
     const models = createDeferred<{ models: unknown[] }>();
     const send = jest.spyOn(PiSessionRuntime.prototype, 'send')
       .mockResolvedValueOnce(undefined)
@@ -364,8 +365,22 @@ describe('PiRuntimeService lifecycle', () => {
     } finally {
       models.resolve({ models: [] });
       send.mockRestore();
+      clock.mockRestore();
       await service.onModuleDestroy();
     }
+  });
+  it('reuses the running CLI model catalog across turns', async () => {
+    const { service } = createService();
+    const child = createPiProcess('/tmp/pi-model-cache.jsonl');
+    mockSpawn.mockReturnValue(child as never);
+    try {
+      await service.submitPrompt(1, 'First prompt');
+      await service.submitPrompt(1, 'Second prompt');
+      const commands = child.stdin.writes.map(line => JSON.parse(line).type);
+      expect(commands.filter(type => type === 'get_available_models')).toHaveLength(1);
+      expect(commands.filter(type => type === 'get_available_thinking_levels')).toHaveLength(1);
+      expect(commands.filter(type => type === 'prompt')).toHaveLength(2);
+    } finally { await service.onModuleDestroy(); }
   });
   it('sends element prose and actual image data together through native Pi RPC', async () => {
     const { service } = createService();

@@ -360,6 +360,16 @@ Older engines keep five-second revision polling. Disconnects back off, and faile
 reconciliation retains its cursor for retry. Session pages supply authoritative
 activity for the visible window; live rows update before unrelated archive reads.
 
+Harness metadata reads use provider-owned caches. Codex shares pushed quota
+snapshots across OAuth sessions and coalesces fallback reads. Claude keeps
+subscription reads scoped to its native process because project credentials can
+differ. Optional Claude and Codex quota reads back off on failures. Pi reuses
+its live CLI's model list and selected-model capabilities across turns.
+OpenCode chat reads reuse the global catalog between refreshes, while dedicated
+authentication reads can check sooner. Antigravity keeps its last model options
+visible during discovery failures and backs off automatic probes. Explicit
+model reloads still request fresh discovery.
+
 Activity normalization covers Claude (native and terminal), Codex, Pi and both
 OpenCode versions. Explicit decisions take precedence over work, errors over a
 stale interrupt flag, and independent background work remains running. Terminal

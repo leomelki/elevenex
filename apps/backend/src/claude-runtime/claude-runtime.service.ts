@@ -592,9 +592,11 @@ const MAX_IDLE_CLAUDE_RUNTIMES = 2;
 const CLAUDE_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
 const CLAUDE_MODELS_BACKGROUND_REFRESH_MS = 10 * 60 * 1000;
 const CLAUDE_PLAN_USAGE_TTL_MS = 60_000;
+const CLAUDE_PLAN_USAGE_MAX_BACKOFF_MS = 15 * 60_000;
 
 interface PlanUsageRead {
-  at: number;
+  nextReadAt: number;
+  failures: number;
   pending: Promise<void> | null;
 }
 
@@ -5321,21 +5323,25 @@ export class ClaudeRuntimeService
     if (
       !runtime ||
       !state ||
+      !allowsClaudePlanUsage(state.sessionMetadata?.apiKeySource) ||
       this.modelsRefreshDestroyed ||
       this.invalidatedSessions.has(sessionId)
     )
       return Promise.resolve();
     const previous = this.planUsageReads.get(runtime);
     if (previous?.pending) return previous.pending;
-    if (previous && Date.now() - previous.at < CLAUDE_PLAN_USAGE_TTL_MS)
+    if (previous && Date.now() < previous.nextReadAt)
       return Promise.resolve();
 
     const usageAtStart = state.planUsage;
-    const read: PlanUsageRead = { at: Date.now(), pending: null };
+    const read: PlanUsageRead = {
+      nextReadAt: 0, failures: previous?.failures ?? 0, pending: null,
+    };
     this.planUsageReads.set(runtime, read);
     read.pending = (async () => {
       try {
         const usage = await runtime.getUsage();
+        read.failures = usage === undefined ? read.failures + 1 : 0;
         if (
           usage === undefined ||
           this.modelsRefreshDestroyed ||
@@ -5360,10 +5366,14 @@ export class ClaudeRuntimeService
           payload: { sessionId, planUsage },
         });
       } catch {
-        // Optional UI: old CLIs and transient usage failures must not block
-        // chat or erase the last provider fact. Throttle failures as well.
+        // Optional telemetry may be unsupported on this CLI.
+        read.failures++;
       } finally {
-        read.at = Date.now();
+        read.failures = Math.min(read.failures, 5);
+        read.nextReadAt = Date.now() + Math.min(
+          CLAUDE_PLAN_USAGE_MAX_BACKOFF_MS,
+          CLAUDE_PLAN_USAGE_TTL_MS * 2 ** Math.max(0, read.failures - 1),
+        );
         read.pending = null;
       }
     })();

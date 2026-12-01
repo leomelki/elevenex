@@ -194,6 +194,21 @@ describe('OpenCode catalogs and authentication', () => {
       f.service.onModuleDestroy();
     }
   });
+  it('keeps chat reads on the catalog cadence and refreshes explicitly requested auth sooner', async () => {
+    const f = fixture();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(100_000);
+    try {
+      await f.service.refreshNow();
+      clock.mockReturnValue(131_000);
+      await Promise.all([f.service.getAuthStatus('chat'), f.service.getModelCatalog()]);
+      expect(f.client.provider.list).toHaveBeenCalledTimes(1);
+      await Promise.all([f.service.getAuthStatus(), f.service.getAuthStatus()]);
+      expect(f.client.provider.list).toHaveBeenCalledTimes(2);
+    } finally {
+      clock.mockRestore();
+      f.service.onModuleDestroy();
+    }
+  });
   it('stores keys through OpenCode and reloads locations before reporting success', async () => {
     const f = fixture();
     try {

@@ -30,11 +30,10 @@ export class AntigravityCatalog {
   ) {}
   private cached?: { value: Catalog; expiresAt: number };
   private pending?: Promise<void>;
+  private failures = 0;
 
   current() {
-    return this.cached && this.cached.expiresAt > Date.now()
-      ? this.cached.value
-      : undefined;
+    return this.cached?.value;
   }
 
   /** Keep the last advertised choices visible after the discovery TTL elapses. */
@@ -48,8 +47,8 @@ export class AntigravityCatalog {
 
   async load(refresh: boolean): Promise<Catalog | undefined> {
     if (this.lifetime.signal.aborted) return undefined;
-    const cached = this.current();
-    if (!refresh && cached) return cached;
+    const cached = this.cached;
+    if (!refresh && cached && cached.expiresAt > Date.now()) return cached.value;
     this.pending ??= this.probe().finally(() => {
       this.pending = undefined;
     });
@@ -63,9 +62,14 @@ export class AntigravityCatalog {
   }
 
   private cache(value: Catalog): void {
+    this.failures = value.unavailableReason ? Math.min(this.failures + 1, 5) : 0;
     this.cached = {
-      value,
-      expiresAt: Date.now() + (value.unavailableReason ? 10_000 : 5 * 60_000),
+      value: value.unavailableReason && this.cached?.value.options.model
+        ? { ...value, options: this.cached.value.options }
+        : value,
+      expiresAt: Date.now() + (this.failures
+        ? Math.min(120_000, 10_000 * 2 ** (this.failures - 1))
+        : 5 * 60_000),
     };
   }
 

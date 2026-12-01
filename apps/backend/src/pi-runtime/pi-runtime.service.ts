@@ -94,6 +94,9 @@ interface PiRuntimeEntry {
   idleTimer: NodeJS.Timeout | null;
   lastIdleAt: number;
   agentConfigDir?: string;
+  modelsReadAt?: number;
+  modelsRead?: Promise<void>;
+  thinkingCapabilities?: { model: string };
 }
 
 @Injectable()
@@ -232,7 +235,7 @@ export class PiRuntimeService
         }
 
         try {
-          await this.refreshModels(sessionId);
+          await this.refreshModels(sessionId, true);
           this.emitRunState(sessionId);
         } catch (error) {
           this.logger.warn(
@@ -1319,13 +1322,24 @@ export class PiRuntimeService
     if (this.runtimes.get(sessionId) !== entry) return;
     this.emitSessionMetadata(sessionId);
     await this.refreshModels(sessionId);
-    if (this.runtimes.get(sessionId) !== entry) return;
+    if (
+      this.runtimes.get(sessionId) !== entry ||
+      !model ||
+      state.selectedModel !== model ||
+      entry.thinkingCapabilities?.model === model
+    ) return;
+    const capabilities = { model };
+    entry.thinkingCapabilities = capabilities;
     // Older Pi CLIs may not implement this read. Retain model metadata then.
     const thinking = await runtime
       .send<{ levels?: unknown }>({ type: 'get_available_thinking_levels' })
       .catch(() => null);
-    if (this.runtimes.get(sessionId) !== entry) return;
-    if (model && Array.isArray(thinking?.levels)) {
+    if (
+      this.runtimes.get(sessionId) !== entry ||
+      entry.thinkingCapabilities !== capabilities ||
+      state.selectedModel !== model
+    ) return;
+    if (Array.isArray(thinking?.levels)) {
       const levels = thinking.levels.filter(
         (level): level is string =>
           typeof level === 'string' && level.length > 0,
@@ -1379,19 +1393,32 @@ export class PiRuntimeService
     }
   }
 
-  private async refreshModels(sessionId: number): Promise<void> {
+  private refreshModels(sessionId: number, force = false): Promise<void> {
     const entry = this.runtimes.get(sessionId);
-    const runtime = entry?.runtime;
-    if (!runtime) return;
+    if (!entry) return Promise.resolve();
+    if (entry.modelsRead) return entry.modelsRead;
+    if (!force && Date.now() - (entry.modelsReadAt ?? -Infinity) < MODELS_CACHE_TTL_MS)
+      return Promise.resolve();
+    entry.modelsRead = this.readRuntimeModels(entry).finally(() => {
+      entry.modelsReadAt = Date.now();
+      entry.modelsRead = undefined;
+    });
+    return entry.modelsRead;
+  }
+
+  private async readRuntimeModels(entry: PiRuntimeEntry): Promise<void> {
+    const { sessionId, runtime } = entry;
     const state = this.ensureRuntimeState(sessionId);
     try {
       const response = await runtime.send<{ models?: unknown[] }>({
         type: 'get_available_models',
       });
       if (this.runtimes.get(sessionId) !== entry) return;
-      const models = (Array.isArray(response?.models) ? response.models : [])
+      if (!Array.isArray(response?.models)) return;
+      const models = response.models
         .map((model) => this.toModelOption(model))
         .filter((model): model is ClaudeModelOption => Boolean(model));
+      entry.thinkingCapabilities = undefined;
       state.availableModels = models;
       // A warm process can seed a cold cache. Once a current CLI probe has
       // succeeded, older/project-specific processes must not replace it.
@@ -1401,7 +1428,8 @@ export class PiRuntimeService
       }
     } catch {
       if (this.runtimes.get(sessionId) !== entry) return;
-      state.availableModels = this.modelsCache ? [...this.modelsCache] : [];
+      if (!state.availableModels.length && this.modelsCache)
+        state.availableModels = [...this.modelsCache];
     }
   }
 
