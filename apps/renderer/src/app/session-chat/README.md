@@ -43,8 +43,9 @@ conversations, with "other task" when applicable. Session cards also offer
 Open, Open to answer or Open to retry. Both kinds offer Stop when the selected
 runtime reports that the child can be stopped. Activity also offers backgrounding
 where the harness supports it.
-Outcome chips open the inspector. A chip awaiting a session decision navigates
-directly to the decision.
+Outcome chips open the inspector. A waiting session's chip shows **Answer**
+and opens the session at its pending decision. Folded activity counts each
+agent on the board separately from ordinary tool calls.
 Codex `send_input`/`resume_agent` and `close_agent`/`interrupt_agent` arrive as
 `message`/`stop` operations with `agents` and no `sessions`. A message stays
 in the thread, and a close sets the card to Stopped unless a later message

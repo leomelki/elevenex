@@ -2,7 +2,7 @@ import type { WorkStep } from "../conversation.models";
 import { isProse } from "./work-summary";
 
 interface SectionFact {
-  readonly kind: WorkStep["kind"] | "failure" | "event";
+  readonly kind: WorkStep["kind"] | "failure" | "event" | "agents";
   readonly count: number;
   readonly noun: string;
   readonly icon: string;
@@ -92,11 +92,13 @@ function sectionSummary(steps: readonly WorkStep[]): readonly SectionFact[] {
   const counts = new Map<WorkStep["kind"], number>();
   let failures = 0;
   let events = 0;
+  let agents = 0;
   for (const step of steps) {
-    if (step.marker === "event") events++;
+    if (step.agentBoard) agents += step.agentBoard.agents.length;
+    else if (step.marker === "event") events++;
     else {
-    const count = step.kind === "media" ? step.media?.length ?? 0 : 1;
-    counts.set(step.kind, (counts.get(step.kind) ?? 0) + count);
+      const count = step.kind === "media" ? step.media?.length ?? 0 : 1;
+      counts.set(step.kind, (counts.get(step.kind) ?? 0) + count);
     }
     if (step.status === "failed" && !step.recovered && !step.expected)
       failures++;
@@ -110,6 +112,8 @@ function sectionSummary(steps: readonly WorkStep[]): readonly SectionFact[] {
       icon: "x",
       danger: true,
     });
+  if (agents)
+    facts.push({ kind: "agents", count: agents, noun: agents === 1 ? "agent" : "agents", icon: "subtask" });
   const add = (
     kind: WorkStep["kind"],
     icon: string,

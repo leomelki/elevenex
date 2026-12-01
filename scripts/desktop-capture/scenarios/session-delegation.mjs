@@ -115,7 +115,7 @@ export default async function* (capture) {
   await capture.click(sessionChip);
   await capture.waitFor(() => document.querySelector('.agent-dialog .open-session')?.checkVisibility() &&
     document.querySelector('.agent-dialog .pinned-result')?.textContent.includes('Both requests can reach the provider'));
-  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .lineage').textContent), /Session started by the main agent/);
+  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .lineage').textContent), /Codex session started by the parent agent/);
   assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .siblings .position').textContent), /1 of 3/);
   await finish();
   yield { name: 'dark-session-inspector', inspect: ['.agent-dialog', '.agent-dialog .open-session', '.agent-dialog .siblings'] };

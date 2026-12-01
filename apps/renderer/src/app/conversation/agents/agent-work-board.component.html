@@ -70,7 +70,7 @@
                 [attr.aria-label]="primaryLabel + ' for ' + agent.title"
                 (click)="request(agent, decision ? 'answer' : retry ? 'message' : 'open', $event)">
                 {{ primaryLabel === 'Open session' ? 'Open' : primaryLabel }}
-                <ex-icon [name]="decision ? 'hand' : 'forward'" [size]="13" />
+                @if (sessionId !== null) { <ex-icon [name]="decision ? 'hand' : 'forward'" [size]="13" /> }
               </button>
             </div>
           }

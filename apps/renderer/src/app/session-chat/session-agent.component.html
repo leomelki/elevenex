@@ -33,8 +33,8 @@
             @if (agentRole()) {
               <span class="fact">{{ agentRole() }}</span>
             }
-            @if (page.model) {
-              <span class="fact">{{ page.model }}</span>
+            @if (modelLabel(); as model) {
+              <span class="fact">{{ model }}</span>
             }
             @if (usage()) {
               <span class="fact">{{ usage() }}</span>

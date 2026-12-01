@@ -312,6 +312,8 @@ footer ex-turn-acts {
 }
 .agent-chip span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .agent-chip ex-agent-mark { --agent-mark-size: 14px; }
+.agent-chip.needs-answer { color: var(--attention); background: var(--attention-soft); }
+.agent-chip .answer-label { flex: none; }
 .handoff {
   display: flex; align-items: center; gap: var(--space-2); min-width: 0;
   margin-block: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);

@@ -617,7 +617,8 @@
     <!-- Keyed by conversation only: stepping between a turn's agents keeps the dialog and its focus. -->
     @for (key of [identity()]; track key) {
       <ex-session-agent [selection]="selected" [agentId]="id" [work]="agentWork()" [unreachable]="store.offline()"
-        [siblings]="agentSiblings()" [titleHint]="inspectedCard()?.title ?? ''" [detailHint]="inspectedCard()?.detail ?? ''" (stepped)="inspect($event)"
+        [siblings]="agentSiblings()" [titleHint]="inspectedCard()?.title ?? ''" [selectionHint]="inspectedCard()?.selection"
+        [detailHint]="inspectedCard()?.detail ?? ''" (stepped)="inspect($event)"
         [session]="inspectedSession()" [parentTaskId]="selected.taskId" (navigated)="inspectorNavigated($event)"
         [origin]="agentOrigin()" [provider]="inspectedSession()?.selection?.provider ?? store.state()?.provider" [statusHint]="inspectedStatus()"
         [copiedCode]="copiedCode()" (copyRequested)="copy($event, true)" (linkRequested)="openLink($event)" (fileLinkRequested)="closeInspector(); openFileLink($event)"

@@ -79,7 +79,7 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
   const batch = scene === 'antigravity';
   const parent = { sessionId: 101, taskId: 11, title: 'Coordinate the retry fix',
     selection: batch ? { provider: 'antigravity', model: 'Gemini' } : { provider: 'claude', model: 'Opus', effort: 'high' } };
-  chat.agentPages.set('native-inspect', { title: nativeTitle, ...(batch ? {
+  chat.agentPages.set('native-inspect', { title: nativeTitle, model: 'Sonnet', ...(batch ? {
     model: null, status: 'unavailable', history: 'partial', before: null, context: null, prompt: 'Audit the callback paths.',
     items: [record('batch-update', 'assistant', 'The callback preserves the original retry key.')],
   } : {}) });

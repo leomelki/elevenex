@@ -388,7 +388,7 @@ it("inspects a delegated session through bounded scoped reads, rejects another t
   expect(request["summarizeCompleted"]).toBeUndefined();
   const dialog = document.querySelector<HTMLElement>(".agent-dialog")!;
   expect(dialog.querySelector("h2")?.textContent).toContain("Review the retry boundary");
-  expect(dialog.querySelector(".lineage")?.textContent).toContain("Session started by the main agent");
+  expect(dialog.querySelector(".lineage")?.textContent).toContain("Codex session started by the parent agent");
   expect(dialog.querySelector(".pinned-result")?.textContent).toContain("Both requests share the claim.");
   expect(dialog.querySelector(".assignment")?.textContent).toContain("Review the retry boundary.");
   expect(dialog.querySelector(".empty h3")?.textContent).toContain("No other activity");

@@ -131,8 +131,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 @container (max-width: 420px) {
   .agent {
     grid-template-areas: "avatar identity identity" ". activity activity" ". status actions";
-    row-gap: var(--space-1);
+    padding-block: var(--space-1);
+    row-gap: 0;
   }
+  .agent:not(:has(.activity)) { grid-template-areas: "avatar identity identity" ". status actions"; }
   .status { justify-self: start; }
   .model {
     position: absolute;
@@ -144,7 +146,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 @container (max-width: 320px) {
   .agent { padding-inline: var(--space-2); }
   .agent[data-state="waiting"] { padding-inline-start: calc(var(--space-2) - 2px); }
-  .status { flex-direction: column; align-items: start; gap: 0; }
+  .status { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .board-head-in { animation: none; }

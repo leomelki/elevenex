@@ -16,6 +16,7 @@ import {
 import type {
   BackendResult,
   SessionAgentReference,
+  SessionAgentSelection,
   SessionChatAgentPage,
   SessionChatBackgroundWork,
   SessionChatItem,
@@ -123,6 +124,7 @@ export class SessionAgentComponent {
   /** The outcome detail the turn already shows for this agent, such as its failure reason. */
   readonly detailHint = input("");
   readonly titleHint = input("");
+  readonly selectionHint = input<SessionAgentSelection>();
   /** A delegated session to read through the scoped transcript API instead of native agent history. */
   readonly session = input<SessionAgentReference | null>(null);
   /** The parent conversation's task; another task marks the session as living elsewhere. */
@@ -166,6 +168,14 @@ export class SessionAgentComponent {
     const work = this.work();
     return work ? formatUsage(work) : "";
   });
+  protected readonly modelLabel = computed(() => {
+    const hint = this.session()?.selection ?? this.selectionHint();
+    const model = this.page()?.model || this.work()?.model || hint?.model;
+    if (!model) return "";
+    const matches = hint?.model?.toLowerCase() === model.toLowerCase();
+    return agentIdentity({ provider: hint?.provider ?? "", model: matches ? hint!.model : model,
+      effort: this.work()?.effort ?? (matches ? hint?.effort : undefined) });
+  });
   protected readonly status = computed(() => this.work()?.status ?? this.statusHint() ?? this.page()?.status);
   private readonly latestResult = signal<{ id?: string; text: string; truncated: boolean; reported?: true } | undefined>(undefined);
   protected readonly result = computed(() => LIVE.has(this.status() ?? '') ? undefined : this.latestResult());
@@ -179,10 +189,11 @@ export class SessionAgentComponent {
     return taskId !== undefined && parent !== undefined && taskId !== parent;
   });
   protected readonly lineage = computed(() => {
-    if (this.session())
-      return "Session started by the main agent" + (this.elsewhere() ? " · in another task" : " · shares this task’s workspace");
-    const provider = this.provider();
+    const provider = this.session()?.selection?.provider ?? this.provider();
     const harness = provider ? agentIdentity({ provider }, true) : "";
+    if (this.session())
+      return (harness ? harness + " session" : "Session") + " started by the parent agent" +
+        (this.elsewhere() ? " · in another task" : " · shares this task’s workspace");
     return "Started by the parent agent" + (harness ? " · " + harness + " subagent" : "");
   });
   protected messageSource(item: SessionChatItem): string {

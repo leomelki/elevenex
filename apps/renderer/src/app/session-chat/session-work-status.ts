@@ -13,7 +13,7 @@ const states: Readonly<
   stopped: { label: "Stopped", tone: "done" },
   error: { label: "Failed", tone: "failed" },
   closed: { label: "Closed", tone: "done" },
-  unavailable: { label: "Unavailable", tone: "attention" },
+  unavailable: { label: "Status unavailable", tone: "queued" },
 };
 export const sessionWorkStatus = (status: SessionChatWorkStatus = "running") =>
   states[status];

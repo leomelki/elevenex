@@ -16,6 +16,20 @@ class ReplyHostComponent {
 }
 
 describe("turn work disclosure", () => {
+  it('labels a waiting session chip with the action it performs', () => {
+    const fixture = TestBed.createComponent(TurnComponent);
+    fixture.componentRef.setInput('agentCards', [{
+      id: 'check', title: 'Review retries', status: 'waiting', detail: '', target: { kind: 'session', session: { sessionId: 7 } },
+    }]);
+    const request = vi.fn();
+    fixture.componentInstance.agentRequested.subscribe(request);
+    fixture.detectChanges();
+    const chip = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.agent-chip')!;
+    expect(chip.getAttribute('aria-label')).toContain('Open to answer');
+    expect(chip.textContent).toContain('Answer');
+    chip.click();
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ action: 'answer' }));
+  });
   it('moves focus into the turn before reopening work hides its focused outcome', () => {
     const fixture = TestBed.createComponent(TurnComponent);
     fixture.componentRef.setInput('agentCards', [{
