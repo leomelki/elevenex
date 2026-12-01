@@ -1,0 +1,22 @@
+<button exButton size="sm" variant="ghost" type="button" aria-haspopup="dialog" [disabled]="disabled()" (click)="inspect()"><ex-icon name="terminal" [size]="13" />Project lint</button>
+<ex-modal-layer [open]="open()" (closeRequested)="dismiss()">
+  <section class="lint-panel" role="dialog" aria-modal="true" aria-label="Project lint" [attr.inert]="!open() ? '' : null">
+    <header><ex-icon name="terminal" /><h2>Project lint</h2></header>
+    <p>Run a package script against the current working tree. Its output also stays in the task’s Terminal.</p>
+    @if (loading()) { <p role="status">Finding lint scripts…</p> }
+    @else if (options().length) {
+      <div class="launch">
+        <ex-dropdown label="Lint script" [options]="options()" [value]="choice()" [mono]="true" [active]="open()"
+          [disabled]="starting() || !!terminal()?.alive" (changed)="choice.set($event)" />
+        <button exButton variant="primary" type="button" [disabled]="!choice() || starting() || reading() || !!terminal()?.alive || uncertain()" (click)="run()"><ex-icon name="play" [size]="13" />Run lint</button>
+      </div>
+    } @else if (!error()) { <p role="status">No lint script was found in the task’s root package.json.</p> }
+    @if (status(); as status) {
+      <strong class="status" role="status" [class.passed]="status === 'Passed'" [class.failed]="terminal()?.status === 'failed'">{{ status }}</strong>
+    }
+    @if (output()) { <pre tabindex="0" aria-label="Recent lint output">{{ output() }}</pre> }
+    @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+    @if (uncertain()) { <button exButton size="sm" (click)="acknowledge()">I checked Terminal</button> }
+    <footer><button exButton variant="secondary" type="button" (click)="dismiss()">Close</button></footer>
+  </section>
+</ex-modal-layer>

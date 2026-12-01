@@ -61,6 +61,7 @@ export interface ChangeFile {
   readonly del: number;
   readonly oldPath?: string;
   readonly binary?: boolean;
+  readonly large?: boolean;
   readonly viewed?: boolean;
   readonly changedSinceViewed?: boolean;
   readonly rev?: string | number;
@@ -77,11 +78,30 @@ export interface DiffLine {
   readonly newNumber?: number;
   readonly text: string;
   readonly spans?: readonly CodeSpan[];
+  readonly lint?: string;
+}
+export const MAX_EXPANDED_CONTEXT_LINES = 120;
+
+export interface DiffContextGap {
+  readonly row: number;
+  readonly remaining: number;
+  readonly placement: 'first' | 'between' | 'last';
+  readonly start: readonly DiffLine[];
+  readonly end: readonly DiffLine[];
+  readonly pending?: 'start' | 'end';
+  readonly error?: string;
+}
+export interface DiffGapRequest {
+  readonly fileId: string;
+  readonly rev?: string | number;
+  readonly row: number;
+  readonly action: 'start' | 'end' | 'hide';
 }
 export interface DiffHunk {
   readonly id: string;
   readonly heading: string;
   readonly lines: readonly DiffLine[];
+  readonly gap?: DiffContextGap;
   readonly before?: number;
   readonly after?: number;
 }
@@ -92,6 +112,7 @@ export interface DiffFileContent {
   readonly mode: ReviewMode;
   readonly state: 'loading' | 'ready' | 'error';
   readonly hunks?: readonly DiffHunk[];
+  readonly notice?: string;
   readonly error?: string;
   /** When a full file was paginated, ask its owner for the next bounded page. */
   readonly remainingLines?: number;

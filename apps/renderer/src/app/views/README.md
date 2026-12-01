@@ -149,7 +149,14 @@ viewport, and explicit retry/large/more requests from `DiffFile`. The loader sho
 limit concurrent requests (normally three), cancel them with its task/window,
 and supply bounded pages. `contextRequested` asks for at most 20 lines at a time.
 
-The file list uses CDK virtualization. To keep repositories with thousands of
+The file list uses CDK virtualization. For server-paged comparisons, supply
+`fileOffset` and `totalFiles` and handle `filePageRequested`. Enable
+`splitAvailable` and control `split` through `splitChange` for a side-by-side
+view when the code column is wide enough. Supply a `DiffContextGap` on a
+hunk entry to show incremental context controls. `gapRequested` carries the
+file revision, original patch row, chosen edge or hide action. The owner updates
+that same gap while preserving changed line identities. `showLint` controls annotations supplied
+as `DiffLine.lint`. To keep repositories with thousands of
 files responsive, the review renders 12 files per page and 400 lines per file
 page. Every file is reachable through the virtualized jump list and public
 `goTo(fileId)`; explicit Previous/Next controls expose every page. `remainingLines`

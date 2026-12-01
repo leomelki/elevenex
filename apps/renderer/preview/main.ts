@@ -10,6 +10,7 @@ void bootstrapApplication(PreviewComponent, {
       [
         { path: 'browser-agent', loadComponent: () => import('./browser-demo.component').then(module => module.BrowserDemoComponent) },
         { path: 'element-mentions', loadComponent: () => import('./element-mentions-demo.component').then(module => module.ElementMentionsDemoComponent) },
+        { path: 'review-window', loadComponent: () => import('./review-window-demo.component').then(module => module.ReviewWindowDemoComponent) },
         { path: 'browser-window', loadComponent: () => import('./browser-window-demo.component').then(module => module.BrowserWindowDemoComponent) },
         { path: 'remote-tabs', loadComponent: () => import('./task-browser-demo.component').then(module => module.RemoteTabsDemoComponent) },
         { path: 'task-apps', loadComponent: () => import('./task-apps-demo.component').then(module => module.TaskAppsDemoComponent) },

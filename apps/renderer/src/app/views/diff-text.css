@@ -1,0 +1,10 @@
+.changed-word { border-radius: var(--radius-xs); background: var(--diff-add-strong); }
+[data-kind="del"] .changed-word { background: var(--diff-del-strong); }
+[data-token="keyword"] { color: var(--code-keyword); }
+[data-token="string"] { color: var(--code-string); }
+[data-token="number"] { color: var(--code-number); }
+[data-token="function"] { color: var(--code-function); }
+[data-token="comment"] { color: var(--code-comment); }
+.lint-note { display: flex; align-items: center; gap: var(--space-2); color: var(--attention); font: var(--text-caption-size)/var(--text-ui-line) var(--font-sans); }
+.lint-note { padding: var(--space-1) var(--space-3); background: var(--attention-soft); border-inline-start: 2px solid var(--attention); }
+.lint-note b { margin-inline-end: var(--space-1); }

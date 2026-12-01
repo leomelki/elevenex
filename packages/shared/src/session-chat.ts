@@ -687,6 +687,7 @@ export interface SessionChatChangeSummary {
   readonly notice?: string;
 }
 export interface SessionChatChangesRead extends SessionChatTarget {
+  readonly query?: string;
   readonly requestId: string;
   readonly turnId: string;
   readonly offset: number;

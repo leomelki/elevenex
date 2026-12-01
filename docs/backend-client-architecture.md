@@ -60,6 +60,24 @@ cache ownership. The backend feed reuses emitted cursor offsets and prompt spans
 within a history revision, and skips transcript projection on idle heartbeats.
 The provider still supplies the complete source snapshot for history reads.
 
+### Task changes review
+
+Engines advertising `taskReview` serve task-scoped file lists and diff pages
+through the named `taskReviewList` and `taskReviewFile` operations. The engine
+resolves the worktree from a ready task and shares its existing Git scheduler
+and comparison caches. The detached window receives a main-owned task context
+and uses a separate backend scope on the same machine configuration. Git
+queries use the selected comparison, a revision and bounded cursors. File
+continuations also carry the patch revision so concurrent edits cannot mix
+line windows. The file reply can include hidden ranges. Expanding one sends
+its original patch row, edge and cursor through the same file operation.
+The engine checks both revisions and returns up to 20 unchanged lines from
+its cached file contents. Filter and pagination reads reuse a bounded in-memory summary.
+The existing turn endpoint remains usable with older engines. An optional
+path filter searches all files for engines that advertise task review.
+Project lint uses the existing task-terminal operations for the user-selected
+package script and reads output only while the lint dialog is open.
+
 ### Sidebar priority sessions
 
 Engines advertising `sessionPriority` accept `state=priority` on the existing

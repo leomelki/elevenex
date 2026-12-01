@@ -68,14 +68,15 @@ describe("selected reply review ownership", () => {
     TestBed.configureTestingModule({ providers: [{ provide: SessionChatClient, useValue: client }] });
     const fixture = TestBed.createComponent(SessionChatReviewComponent);
     fixture.componentRef.setInput('target', { scopeId: 'scope', taskId: 1, sessionId: 2, turnId: 'reply', path: 'test.txt' });
-    fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    fixture.detectChanges(); await vi.waitFor(() => expect(fixture.componentInstance.contents()[0]?.state).toBe('ready')); fixture.detectChanges();
     fixture.componentInstance.request({ fileId: 'test.txt', rev: 'a'.repeat(64), mode: 'changes', reason: 'more' });
     await fixture.whenStable(); fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.contents()[0]?.hasPreviousLines).toBe(true)); fixture.detectChanges();
     const previous = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('ex-diff-file .load button');
     expect(previous?.textContent).toContain('Previous lines');
     previous!.click(); await fixture.whenStable(); fixture.detectChanges();
     expect(client.changes.mock.calls.at(-1)?.[1].lineOffset).toBe(0);
-    expect(fixture.componentInstance.contents()[0]?.hasPreviousLines).toBe(false);
+    await vi.waitFor(() => expect(fixture.componentInstance.contents()[0]?.hasPreviousLines).toBe(false));
   });
 
   it("cancels exact request IDs on navigation, ignores stale replies and releases reads on destruction", async () => {
@@ -121,7 +122,8 @@ describe("selected reply review ownership", () => {
     pending[1]!.resolve({ ok: true, value: reply(pending[1]!.input) });
     await fixture.whenStable();
     fixture.detectChanges();
-    expect(fixture.componentInstance.page()?.turnId).toBe("current");
+    await vi.waitFor(() => expect(fixture.componentInstance.page()?.turnId).toBe("current"));
+    fixture.detectChanges();
     expect(
       (fixture.nativeElement as HTMLElement).querySelector("script"),
     ).toBeNull();
@@ -156,6 +158,8 @@ describe("selected reply review ownership", () => {
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
+    await vi.waitFor(() => expect(fixture.componentInstance.page()).not.toBeNull());
+    fixture.detectChanges();
     const host: HTMLElement = fixture.nativeElement;
     const overlay = TestBed.inject(OverlayContainer).getContainerElement();
     expect(changes.mock.calls[0]?.[1].source).toBe('net');
@@ -177,6 +181,7 @@ describe("selected reply review ownership", () => {
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
+      await vi.waitFor(() => expect(fixture.componentInstance.page()?.source).toBe(source)); fixture.detectChanges();
       expect(changes.mock.calls.at(-1)?.[1]).toMatchObject({ source, offset: 0 });
       expect(document.activeElement).toBe(trigger);
 
@@ -185,6 +190,7 @@ describe("selected reply review ownership", () => {
       await fixture.whenStable();
       fixture.detectChanges();
       expect(changes.mock.calls.at(-1)?.[1]).toMatchObject({ source, path: 'same.txt', lineOffset: 0 });
+      await vi.waitFor(() => expect(fixture.componentInstance.contents()[0]?.state).toBe('ready')); fixture.detectChanges();
       expect(host.textContent).toContain(heading);
       expect(host.textContent).toContain(line);
     }

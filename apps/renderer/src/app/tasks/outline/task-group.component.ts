@@ -121,6 +121,7 @@ export class TaskGroupComponent implements OnChanges {
   readonly selectSession = output<string>();
   readonly addSession = output<string>();
   readonly moreSessionsRequested = output<TaskSessionHistoryRequest>();
+  readonly reviewRequested = output<string>();
   readonly emptyTaskRequested = output<string>();
   readonly addSubtaskSession = output<string>();
   protected readonly collapsedValue = signal<boolean | null>(null);

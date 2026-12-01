@@ -3,6 +3,7 @@ import { SettingsModule } from '../settings/settings.module.js';
 import { TurnChangesModule } from '../agent-runtime/turn-changes.module.js';
 import { AgentRuntimeModule } from '../agent-runtime/agent-runtime.module.js';
 import { DesktopChatController } from './desktop-chat.controller.js';
+import { DesktopReviewController } from './desktop-review.controller.js';
 import { DesktopChatService } from './desktop-chat.service.js';
 import { ClaudeHooksModule } from '../claude-hooks/claude-hooks.module.js';
 import { DesktopWorkspaceActivityService } from './desktop-workspace-activity.service.js';
@@ -33,7 +34,7 @@ import { DesktopProjectDeletionService } from './desktop-project-deletion.servic
     SessionsModule,
     BranchesModule,
   ],
-  controllers: [DesktopWorkspaceController, DesktopChatController],
+  controllers: [DesktopWorkspaceController, DesktopChatController, DesktopReviewController],
   providers: [
     DesktopChatAttachments,
     DesktopChatService,

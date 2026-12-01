@@ -3,7 +3,7 @@
     <button class="fold" type="button" [attr.aria-expanded]="open()" [title]="file().path"
       [attr.aria-label]="(open() ? 'Collapse ' : 'Expand ') + file().path" (click)="toggle()">
       <span class="chevron" [class.open]="open()"><ex-icon name="chevron-right" [size]="13" /></span>
-      <span class="status" [title]="statusLabels[file().status]">{{ file().status }}</span>
+      <span class="status" [attr.data-status]="file().status" [title]="statusLabels[file().status]">{{ file().status }}</span>
       <span class="path"><b>{{ names(file().path) }}</b>@if (folders(file().path)) { <small>{{ folders(file().path) }}</small> }</span>
     </button>
     @if (file().changedSinceViewed) {
@@ -11,6 +11,7 @@
         <ex-icon name="refresh" [size]="12" /><span class="visually-hidden">Changed since viewed</span>
       </span>
     }
+    @if (showLint() && lintCount()) { <span class="lint-count" [title]="lintCount() + ' lint findings in these lines'" [attr.aria-label]="lintCount() + ' lint findings in these lines'"><ex-icon name="bug" [size]="12" />{{ lintCount() }}</span> }
     <span class="counts"><span>+{{ file().add }}</span><span>−{{ file().del }}</span></span>
     <button class="viewed" type="button" [attr.aria-pressed]="viewed()"
       [attr.aria-label]="(viewed() ? 'Mark as not viewed: ' : 'Mark as viewed: ') + file().path"
@@ -29,18 +30,64 @@
     @else if (currentContent()?.state !== 'ready') { <div class="loading" role="status" aria-label="Loading file"><ex-skeleton [count]="skeletonRows()" variant="rows" /></div> }
     @else {
       @if (currentContent()?.hasPreviousLines) { <div class="load"><button exButton size="sm" variant="secondary" (click)="request('previous')">Previous lines</button></div> }
-      @if (!totalLines()) { <p class="notice">{{ file().status === 'D' ? 'File deleted' : 'No text changes' }}</p> }
+      @if (currentContent()?.notice; as notice) { <p class="notice">{{ notice }}</p> }
+      @else if (!hunks().length) { <p class="notice">{{ file().status === 'D' ? 'File deleted' : 'No text changes' }}</p> }
       @if (linePages() > 1) { <div class="line-pages"><button exButton variant="ghost" size="sm" [disabled]="page() === 0" (click)="stepLines(-1)">Previous lines</button><span>Page {{ page() + 1 }} of {{ linePages() }}</span><button exButton variant="ghost" size="sm" [disabled]="page() >= linePages() - 1" (click)="stepLines(1)">Next lines</button></div> }
       @for (hunk of hunks(); track hunk.id) {
-        <div class="hunk"><code>{{ hunk.heading }}</code>@if (hunk.before) { <button exButton variant="ghost" size="sm" [attr.aria-label]="'Show ' + (hunk.before < 20 ? hunk.before : 20) + ' lines above'" (click)="context(hunk.id, 'before', hunk.before)"><ex-icon name="expand-up" [size]="13" />{{ hunk.before < 20 ? hunk.before : 20 }} above</button> }</div>
-        <div class="lines">@for (line of hunk.lines; track line.id) {
-          <div class="line" [attr.data-kind]="line.kind" [attr.data-line-id]="line.id"><span class="old-number">{{ line.oldNumber }}</span><span class="new-number">{{ line.kind === 'del' && !wide() ? line.oldNumber : line.newNumber }}</span><span class="sign">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ' }}</span><code class="code">@if (line.spans; as spans) { @for (span of spans; track $index) { <span [attr.data-token]="span.token" [class.changed-word]="span.changed">{{ span.text }}</span> } } @else {<span>{{ line.text }}</span>}</code>@if (commentsEnabled() && (line.oldNumber !== undefined || line.newNumber !== undefined)) { <button class="comment" type="button" [attr.aria-label]="'Ask about line ' + (line.newNumber ?? line.oldNumber)" (click)="startComment(line)"><ex-icon name="plus" [size]="12" /></button> }</div>
-          @if (currentDraft()?.line?.id === line.id) { <form class="comment-form" (submit)="$event.preventDefault(); sendComment()"><textarea #commentText rows="2" aria-label="Ask about this line" placeholder="Ask about this line…" [value]="draftText()" (input)="draftText.set(commentText.value)" (keydown)="commentKeydown($event)"></textarea><footer><button exButton size="sm" variant="ghost" type="button" (click)="draft.set(null)">Cancel</button><button exButton size="sm" variant="primary" type="submit" [disabled]="!draftText().trim()">Ask</button></footer></form> }
-          @for (note of currentNotes(); track $index) { @if (note.lineId === line.id) { <p class="note">{{ note.text }}</p> } }
-        }</div>
+        @if (!hunk.gap) { <div class="hunk"><code>{{ hunk.heading }}</code>@if (hunk.before) { <button exButton variant="ghost" size="sm" [attr.aria-label]="'Show ' + (hunk.before < 20 ? hunk.before : 20) + ' lines above'" (click)="context(hunk.id, 'before', hunk.before)"><ex-icon name="expand-up" [size]="13" />{{ hunk.before < 20 ? hunk.before : 20 }} above</button> }</div> }
+        @if (hunk.gap; as gap) {
+          <ng-container [ngTemplateOutlet]="codeRows" [ngTemplateOutletContext]="{ $implicit: gap.start }" />
+          <div class="context-gap" [attr.data-gap-row]="gap.row" role="group" aria-label="Unchanged lines" [attr.aria-busy]="!!gap.pending">
+            @if (gap.remaining) {
+              @let count = gapCount(gap);
+              @let middle = gap.placement === 'between' && gap.remaining > count && count > 0;
+              @let edge = gap.placement === 'first' ? 'end' : 'start';
+              <div class="context-controls">
+                <button exButton variant="ghost" size="sm" type="button" class="context-action"
+                  [attr.aria-label]="count ? (middle ? 'Show ' + count + ' more lines below the previous hunk' : 'Show ' + count + ' more unchanged lines') : 'Context limit reached'"
+                  [attr.aria-disabled]="!!gap.pending || !count"
+                  (click)="activateGap(gap, edge, $event)">
+                  <ex-icon [name]="edge === 'start' ? 'expand-down' : 'expand-up'" [size]="13" />
+                  {{ gap.pending === edge ? 'Loading…' : count ? middle ? 'Show ' + count + ' below' : 'Show ' + count + ' more ' + (count === 1 ? 'line' : 'lines') : 'Context limit reached' }}
+                </button>
+                @if (middle) {
+                  <button exButton variant="ghost" size="sm" type="button" class="context-action"
+                    [attr.aria-label]="'Show ' + count + ' more lines above the next hunk'" [attr.aria-disabled]="!!gap.pending"
+                    (click)="activateGap(gap, 'end', $event)">
+                    <ex-icon name="expand-up" [size]="13" />{{ gap.pending === 'end' ? 'Loading…' : 'Show ' + count + ' above' }}
+                  </button>
+                }
+                @if (gap.remaining > count) { <span class="hidden-lines" role="status">{{ gap.remaining }} hidden</span> }
+              </div>
+            } @else {
+              <span class="hidden-lines" role="status">{{ gap.start.length + gap.end.length }} unchanged {{ gap.start.length + gap.end.length === 1 ? 'line' : 'lines' }}</span>
+            }
+            @if (gap.start.length || gap.end.length) {
+              <button exButton variant="ghost" size="sm" type="button" class="hide-context"
+                [attr.aria-disabled]="!!gap.pending" (click)="activateGap(gap, 'hide', $event)">
+                <ex-icon name="unfold" [size]="12" />Hide context
+              </button>
+            }
+            @if (gap.error) { <p class="context-error" role="alert">{{ gap.error }}</p> }
+          </div>
+          <ng-container [ngTemplateOutlet]="codeRows" [ngTemplateOutletContext]="{ $implicit: gap.end }" />
+        } @else {
+          <ng-container [ngTemplateOutlet]="codeRows" [ngTemplateOutletContext]="{ $implicit: hunk.lines }" />
+        }
         @if (hunk.after) { <div class="hunk"><button exButton variant="ghost" size="sm" [attr.aria-label]="'Show ' + (hunk.after < 20 ? hunk.after : 20) + ' lines below'" (click)="context(hunk.id, 'after', hunk.after)"><ex-icon name="expand-down" [size]="13" />{{ hunk.after < 20 ? hunk.after : 20 }} below</button></div> }
       }
-      @if (currentContent()?.remainingLines || currentContent()?.hasMoreLines) { <div class="load"><p>{{ currentContent()?.remainingLines ? currentContent()?.remainingLines + ' more lines' : 'More lines available' }}</p><button exButton size="sm" variant="secondary" (click)="request('more')">Load more lines</button></div> }
+      @if (currentContent()?.remainingLines || currentContent()?.hasMoreLines) { <div class="load more-lines"><button exButton size="sm" variant="ghost" (click)="request('more')"><ex-icon name="expand-down" [size]="13" />Show more diff lines</button>@if (currentContent()?.remainingLines; as remaining) { <span>{{ remaining }} remaining</span> }</div> }
     }
   </div></ex-fold>
 </article>
+
+<ng-template #codeRows let-lines>
+        @if (split()) {
+          <ex-split-diff [lines]="lines" [showLint]="showLint()" [wrap]="wrap()" />
+        } @else { <div class="lines">@for (line of lines; track line.id) {
+          <div class="line" [attr.data-kind]="line.kind" [attr.data-line-id]="line.id"><span class="old-number">{{ line.oldNumber }}</span><span class="new-number">{{ line.kind === 'del' && !wide() ? line.oldNumber : line.newNumber }}</span><span class="sign">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ' }}</span><code class="code">@if (line.spans; as spans) { @for (span of spans; track $index) { <span [attr.data-token]="span.token" [class.changed-word]="span.changed">{{ span.text }}</span> } } @else {<span>{{ line.text }}</span>}</code>@if (commentsEnabled() && (line.oldNumber !== undefined || line.newNumber !== undefined)) { <button class="comment" type="button" [attr.aria-label]="'Ask about line ' + (line.newNumber ?? line.oldNumber)" (click)="startComment(line)"><ex-icon name="plus" [size]="12" /></button> }</div>
+          @if (showLint() && line.lint) { <div class="lint-note" role="note"><ex-icon name="bug" [size]="13" /><span><b>Diff lint</b> {{ line.lint }}</span></div> }
+          @if (currentDraft()?.line?.id === line.id) { <form class="comment-form" (submit)="$event.preventDefault(); sendComment()"><textarea #commentText rows="2" aria-label="Ask about this line" placeholder="Ask about this line…" [value]="draftText()" (input)="draftText.set(commentText.value)" (keydown)="commentKeydown($event)"></textarea><footer><button exButton size="sm" variant="ghost" type="button" (click)="draft.set(null)">Cancel</button><button exButton size="sm" variant="primary" type="submit" [disabled]="!draftText().trim()">Ask</button></footer></form> }
+          @for (note of currentNotes(); track $index) { @if (note.lineId === line.id) { <p class="note">{{ note.text }}</p> } }
+        }</div> }
+</ng-template>

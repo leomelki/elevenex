@@ -1,0 +1,47 @@
+# Task changes review
+
+Use the task sidebar's Changes action to open a standalone review without
+opening a session. The Changes panel opens the working-tree comparison for
+the selected task. The action under a reply opens its recorded turn. Use
+**Open changes in a new window** to continue reviewing that comparison separately.
+
+- **Uncommitted changes** compares the working tree with HEAD and includes
+  staged, unstaged and untracked files.
+- **Last commit** compares HEAD with its first parent, or with the empty tree
+  for a root commit.
+- **Branch changes** compares the working tree with the merge base of the
+  detected upstream base. Local repositories can use the task's starting commit.
+- **Turn changes** uses the saved reply's diff. Provider edits and command
+  observations appear as separate sources where the capture supports them.
+
+The file navigator follows the active diff, and the filter searches the full
+comparison. Reviewed marks are local to the open review and reset when its
+revision changes. Unified layout is available at every width. Split layout
+appears when the diff column has room for both sides.
+
+**Show more lines** reveals unchanged Git context at the start, between hunks,
+and at the end of a file. Between hunks you can expand from either edge. Each
+click loads up to 20 lines in place and keeps the expanded edge in view.
+**Hide context** folds the lines again. A
+file window holds up to 120 expanded lines. Recorded turns provide the context
+saved with their patch and **Show more diff lines** when another page is available.
+
+**Diff lint** flags conflict markers and whitespace issues in displayed added
+lines. **Project lint** in the uncommitted comparison discovers scripts from the
+task's root package manifest using the terminal service. **Run lint** starts the
+selected script in a task terminal on its machine. Review shows the exit status
+and recent output. Closing lint output stops the viewer's reads, and the run
+remains available in Terminal. Repository comparisons and project lint require
+an engine that advertises the task review capability.
+
+The owner reads at most 100 file entries per request. The view renders at most
+12 file cards at once and loads their diffs as they enter or near the viewport.
+Three file reads can run concurrently, and the renderer retains sixteen content
+windows. The backend reuses a byte-bounded summary snapshot for filtering and
+file paging. Each file and continuation read verifies the comparison revision and
+the diff revision, respectively. Refresh starts a new comparison without changing
+the checkout.
+
+Run the standalone component preview at `/review-window`. The native
+`task-review.mjs` capture scenario exercises both themes, split view, filtering,
+turn changes, project lint and compact layout.

@@ -974,9 +974,11 @@ export class DesktopChatService implements OnModuleDestroy {
     lineOffset = 0,
     revision?: string,
     source: unknown = 'net',
+    query?: string,
   ) {
     if (
       (source !== 'net' && source !== 'provider' && source !== 'command') ||
+      (query !== undefined && (typeof query !== 'string' || query.length > 200)) ||
       !turnId ||
       turnId.length > 1000 ||
       !Number.isSafeInteger(offset) ||
@@ -1032,6 +1034,7 @@ export class DesktopChatService implements OnModuleDestroy {
       lineOffset,
       revision,
       source,
+      query,
     );
   }
 

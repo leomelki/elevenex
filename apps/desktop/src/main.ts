@@ -1,4 +1,4 @@
-import type { TaskAppWindowContext } from '@elevenex/shared';
+import { registerTaskReview } from './backend-client/task-review';
 import { registerTaskApps } from './task-apps/ipc';
 import { CodeSurfaces } from './code/surfaces';
 import { registerCodeIpc } from './code/ipc';
@@ -114,10 +114,11 @@ function openExternal(url: string): void {
   if (isExternalUrl(url)) void shell.openExternal(url).catch(console.error);
 }
 
-function createWindow(launchSelection?: EnvironmentSelection | null, editorContext?: CodeWindowContext, editorConfiguration?: string, browserOnly = false, appContext?: TaskAppWindowContext): BrowserWindow {
+function createWindow(launchSelection?: EnvironmentSelection | null, editorContext?: CodeWindowContext, editorConfiguration?: string, companion?: 'apps' | 'browser' | 'review'): BrowserWindow {
+  const browserOnly = companion === 'browser';
   const window = new BrowserWindow({
-    ...(browserOnly || appContext ? { width: 1120, height: 800, minWidth: 400, minHeight: 320 } : state.options()),
-    title: editorContext ? 'Code · ' + (editorContext.state.taskName ?? 'Task') : appContext ? 'Apps · Elevenex' : 'Elevenex',
+    ...(companion ? { width: 1120, height: 800, minWidth: 400, minHeight: 320 } : state.options()),
+    title: editorContext ? 'Code · ' + (editorContext.state.taskName ?? 'Task') : companion === 'apps' ? 'Apps · Elevenex' : companion === 'review' ? 'Changes · Elevenex' : 'Elevenex',
     icon: applicationIcon,
     show: false,
     frame: false,
@@ -132,7 +133,7 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
       sandbox: true,
       webSecurity: true,
       allowRunningInsecureContent: false,
-      webviewTag: true,
+      webviewTag: companion !== 'review',
       devTools: !app.isPackaged,
     },
   });
@@ -142,7 +143,7 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
       sendToWindow(contents.id, 'window:title-bar-pressed', undefined);
     }
   });
-  if (!browserOnly && !appContext) state.attach(window);
+  if (!companion) state.attach(window);
   const stopCodeFrames = code.attachWindow(window.webContents, devUrl);
   window.once('closed', stopCodeFrames);
   // Home is passive on launch. Restore domain context when a machine is chosen,
@@ -200,7 +201,8 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
   contents.on('will-attach-webview', (event, _preferences, params) => { if (contents.isDestroyed() || !taskBrowser?.permitsGuest(windowId, params)) event.preventDefault(); });
   const rendererUrl = new URL(devUrl ?? `${APP_ORIGIN}/`);
   if (editorContext) rendererUrl.pathname = '/code-window';
-  if (appContext) rendererUrl.pathname = '/app-window';
+  if (companion === 'apps') rendererUrl.pathname = '/app-window';
+  if (companion === 'review') rendererUrl.pathname = '/review-window';
   if (browserOnly) rendererUrl.pathname = '/browser-window';
   void window.loadURL(rendererUrl.href).catch((error: unknown) => {
     console.error('Could not load the renderer:', error);
@@ -271,11 +273,14 @@ void app.whenReady().then(async () => {
   const unsubscribeBackend = registerBackendIpc(backend, trusted);
   app.once('will-quit', unsubscribeBackend);
   const unregisterApps = registerTaskApps(backendClient.client, trusted,
-    (selection, context, configuration) => createWindow(selection, undefined, configuration, false, context));
+    (selection, _context, configuration) => createWindow(selection, undefined, configuration, 'apps'));
   app.once('will-quit', unregisterApps);
   const unregisterCode = registerCodeIpc(code, trusted);
   app.once('will-quit', unregisterCode);
-  taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, true));
+  const unregisterReview = registerTaskReview(backendClient.client, trusted,
+    (selection, configuration) => createWindow(selection, undefined, configuration, 'review'));
+  app.once('will-quit', unregisterReview);
+  taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, 'browser'));
   const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, {
     get owner() { return terminals.owner; },
     track: (endpoint, engine) => terminals.track(endpoint, engine),

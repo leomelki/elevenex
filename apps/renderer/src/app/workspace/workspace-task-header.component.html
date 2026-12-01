@@ -25,7 +25,7 @@
     (branchCopy)="copy($event)"
     (branchRename)="openGitDialog()"
     (gitAction)="gitAction($event)"
-    (changesRequested)="panelToggle.emit()">
+    (changesRequested)="changesRequested.emit()">
     <ng-container gitStatus>
       @if (git.pullError(); as error) {
         <div class="git-status pull-failure">

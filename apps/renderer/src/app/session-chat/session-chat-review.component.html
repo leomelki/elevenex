@@ -1,67 +1,66 @@
-@if (unreachable() && !page()) { <ex-opens-when-back [machine]="unreachable()!" what="These changes" [compact]="true" (tryRequested)="reconnectRequested.emit()" /> } @else {
-@if (sourceOptions().length > 1) {
-  <div class="review-source">
-    <ex-dropdown label="Change source" [value]="source()" [options]="sourceOptions()" (changed)="selectSource($event)" />
-  </div>
-}
-@if (busy()) {
-  <p class="feedback" role="status">Loading changes…</p>
-} @else if (error()) {
-  <div class="feedback" role="alert">
-    <p>{{ error() }}</p>
-    <button exButton variant="secondary" (click)="load()">Retry</button>
-  </div>
-} @else if (page(); as page) {
-  @if (page.notice || page.shared) {
-    <p class="shared-changes">{{ page.notice || 'This worktree was shared during the turn. Changes may include edits from other sessions.' }}</p>
-  }
-  @if (page.total > 100) {
-    <nav class="pages" aria-label="Reply changes pages">
-      @if (page.total > 100) {
-        <button
-          exButton
-          variant="ghost"
-          size="sm"
-          [disabled]="page.offset === 0"
-          (click)="pageFiles(-1)"
-        >
-          Previous files
-        </button>
-        <span
-          >{{ page.offset + 1 }}–{{ page.offset + page.files.length }} of
-          {{ page.total }}</span
-        >
-        <button
-          exButton
-          variant="ghost"
-          size="sm"
-          [disabled]="page.nextOffset === null"
-          (click)="pageFiles(1)"
-        >
-          Next files
-        </button>
+@if (unreachable() && !page()) {
+  <ex-opens-when-back [machine]="unreachable()!" what="These changes" [compact]="true" (tryRequested)="reconnectRequested.emit()" />
+} @else {
+  <header class="overview">
+    <div class="summary">
+      <h2>Files changed @if (page(); as result) { <span class="file-count">{{ result.guard?.count ?? result.total }}</span> }</h2>
+      @if (totals(); as stats) {
+        <div class="stats" [attr.aria-label]="stats.add + ' additions, ' + stats.del + ' deletions'">
+          <span class="add">+{{ stats.add }}</span><span class="del">−{{ stats.del }}</span>
+          @if (stats.add + stats.del) {
+            <span class="diffstat" aria-hidden="true"><i [style.width.%]="100 * stats.add / (stats.add + stats.del)"></i></span>
+          }
+        </div>
       }
-
-    </nav>
+      <span class="spacer"></span>
+      @if (repositoryAvailable() && comparison() === 'uncommitted') {
+        <ex-project-lint [target]="target()" [disabled]="!!unreachable()" />
+      }
+      <ex-icon-button icon="refresh" label="Refresh changes" size="sm" [disabled]="busy() || !!unreachable()" (pressed)="load()" />
+      @if (detachable && !standalone()) {
+        <ex-icon-button icon="window" label="Open changes in a new window" size="sm" [disabled]="opening() || !!unreachable()" (pressed)="openWindow()" />
+      }
+    </div>
+    <div class="comparison-bar">
+      @if (comparisons().length > 1) {
+        <ex-dropdown label="Comparison" appearance="subtle" [icon]="comparison() === 'turn' ? 'chat' : comparison() === 'last-commit' ? 'commit' : 'branch'"
+          [options]="comparisons()" [value]="comparison()" [disabled]="!!unreachable()" (changed)="selectComparison($event)" />
+      } @else if (comparison() === 'turn') { <span class="turn-label"><ex-icon name="chat" [size]="14" />Turn changes</span> }
+      @if (comparison() === 'turn' && sourceOptions().length > 1) {
+        <ex-dropdown label="Change source" appearance="quiet" [value]="source()" [options]="sourceOptions()" [disabled]="!!unreachable()" (changed)="selectSource($event)" />
+      } @else if (page()?.description; as description) {
+        <span class="description" [title]="description">{{ description }}</span>
+      }
+      @if (repositoryAvailable()) {
+        <label class="filter"><ex-icon name="search" [size]="14" /><input #search type="search" maxlength="200" aria-label="Filter changed files" placeholder="Filter files…" [value]="draft()" [disabled]="!!unreachable()" (input)="filter(search.value)" /></label>
+      }
+    </div>
+  </header>
+  @if (windowError()) { <p class="notice" role="alert">{{ windowError() }}</p> }
+  @if (busy()) {
+    <div class="loading" role="status" aria-label="Loading changed files"><ex-skeleton variant="rows" [count]="4" /></div>
+  } @else if (error()) {
+    <div class="feedback" role="alert"><ex-icon name="changes" [size]="24" /><p>{{ error() }}</p><button exButton variant="secondary" (click)="load()">Refresh changes</button></div>
+  } @else if (page(); as result) {
+    @if (result.notice || result.shared) { <p class="notice">{{ result.notice || 'This worktree was shared during the turn. Changes may include edits from other sessions.' }}</p> }
+    @if (result.guard; as guard) {
+      <div class="feedback" role="status"><ex-icon name="layers" [size]="24" /><h3>Large comparison</h3>
+        <p>{{ guard.count }} files changed. {{ guard.canLoad ? 'Load the file list to start reviewing.' : 'Narrow the change set to load this comparison.' }}</p>
+        @if (guard.canLoad) { <button exButton [disabled]="!!unreachable()" (click)="loadGuarded()">Load files</button> }
+      </div>
+    } @else if (!result.total) {
+      <div class="feedback" role="status"><ex-icon [name]="query() ? 'search' : 'check'" [size]="24" />
+        <h3>{{ query() ? 'No matching files' : 'No changes to review' }}</h3>
+        @if (query()) { <button exButton size="sm" variant="secondary" (click)="filter(''); searchFocus()">Clear filter</button> }
+        @else if (comparison() === 'uncommitted') { <p>The working tree is clean.</p> }
+      </div>
+    } @else {
+      <ex-diff-review [files]="files()" [fileOffset]="result.offset" [totalFiles]="result.total" (filePageRequested)="pageFiles($event)" [contents]="contents()" [activeFileId]="activeFile()" [wide]="wide()" [showWideToggle]="false"
+        [wrap]="wrap()" [fullFilesAvailable]="false" [splitAvailable]="true" [split]="split()" (splitChange)="split.set($event)" [commentsEnabled]="false" [showLint]="showLint()" [openFilesAvailable]="!standalone() && !unreachable()"
+        (openFileRequested)="openFileRequested.emit($event)" (fileSelected)="activeFile.set($event)" (fileRequested)="request($event)" (gapRequested)="requestGap($event)" (viewedChange)="viewed($event)"
+        (wrapChange)="wrap.set($event)" (wideChange)="wideChange.emit($event)" (exitRequested)="exitRequested.emit()">
+        <button reviewToolbarEnd type="button" class="lint-toggle" [attr.aria-pressed]="showLint()" title="Show inline lint for conflict markers and whitespace in added lines" (click)="showLint.set(!showLint())"><ex-icon name="shield" [size]="13" />Diff lint</button>
+      </ex-diff-review>
+    }
   }
-  <ex-diff-review
-    [files]="files()"
-    [contents]="contents()"
-    [activeFileId]="activeFile()"
-    [wide]="wide()"
-    [showWideToggle]="false"
-    [wrap]="wrap()"
-    [fullFilesAvailable]="false"
-    [commentsEnabled]="false"
-    [openFilesAvailable]="!unreachable()"
-    (openFileRequested)="openFileRequested.emit($event)"
-    (fileSelected)="activeFile.set($event)"
-    (fileRequested)="request($event)"
-    (viewedChange)="viewed($event)"
-    (wrapChange)="wrap.set($event)"
-    (wideChange)="wideChange.emit($event)"
-    (exitRequested)="exitRequested.emit()"
-  />
-}
-
 }

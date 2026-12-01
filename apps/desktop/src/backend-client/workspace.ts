@@ -98,7 +98,7 @@ function parseRevision(value: unknown): WorkspaceRevision {
       throw invalidResponse();
     return { runId, revision: eventRevision, taskId: id(row['taskId']), sessionId: id(row['sessionId']) };
   }) : undefined;
-  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'projectImages']) {
+  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'taskReview', 'projectImages']) {
     if (response[capability] !== undefined && response[capability] !== true) throw invalidResponse();
   }
   return {
@@ -111,6 +111,7 @@ function parseRevision(value: unknown): WorkspaceRevision {
     ...(response['sessionNesting'] === true ? { sessionNesting: true } : {}),
     ...(response['sessionNestingOrder'] === true ? { sessionNestingOrder: true } : {}),
     ...(response['sessionArchiveHistory'] === true ? { sessionArchiveHistory: true } : {}),
+    ...(response['taskReview'] === true ? { taskReview: true } : {}),
     ...(response['sessionArchive'] === true ? { sessionArchive: true } : {}),
     ...(response['sessionArchiveChildren'] === true ? { sessionArchiveChildren: true } : {}),
     ...(response['taskRequests'] === true ? { taskRequests: true } : {}),

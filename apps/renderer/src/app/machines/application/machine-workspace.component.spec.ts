@@ -9,10 +9,10 @@ async function settle(fixture: ComponentFixture<MachineWorkspaceComponent>): Pro
   for (let pass = 0; pass < 40; pass++) { await Promise.resolve(); fixture.detectChanges(); }
   await fixture.whenStable();
 }
-function setup(terminalOpen?: ElevenexBridge['taskTerminalOpenPort'], terminalCopy?: ElevenexBridge['taskTerminalCopyPort']) {
+function setup(terminalOpen?: ElevenexBridge['taskTerminalOpenPort'], terminalCopy?: ElevenexBridge['taskTerminalCopyPort'], openReview?: ElevenexBridge['taskReviewOpenWindow']) {
   TestBed.configureTestingModule({ providers: [ConnectedWorkspaceFixture, BackendClientService, {
     provide: ELEVENEX_BRIDGE, useFactory: (platform: ConnectedWorkspaceFixture) => Object.assign(platform,
-      terminalOpen ? { taskTerminalOpenPort: terminalOpen } : {}, terminalCopy ? { taskTerminalCopyPort: terminalCopy } : {}),
+      terminalOpen ? { taskTerminalOpenPort: terminalOpen } : {}, terminalCopy ? { taskTerminalCopyPort: terminalCopy } : {}, openReview ? { taskReviewOpenWindow: openReview } : {}),
     deps: [ConnectedWorkspaceFixture],
   }] });
   const fixture = TestBed.createComponent(MachineWorkspaceComponent);
@@ -29,6 +29,20 @@ describe('Connected workspace composition', () => {
     vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
   });
   afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('opens a task’s working tree in a separate review without selecting a session', async () => {
+    const open = vi.fn(async () => undefined);
+    const { fixture, component, root } = setup(undefined, undefined, open);
+    await settle(fixture);
+    expect(component.store.selected()).toBeNull();
+    const action = root.querySelector<HTMLButtonElement>('[data-task-id="11"] button[aria-label^="Review changes in"]');
+    expect(action).not.toBeNull();
+    action!.click();
+    expect(open).toHaveBeenCalledExactlyOnceWith(component.store.scopeId(), expect.objectContaining({
+      taskId: 11, comparison: 'uncommitted',
+    }));
+    expect(component.store.selected()).toBeNull();
+  });
 
   it('retains the selected Changes review through an inert closing slide, then disposes it', async () => {
     const {fixture,component,root}=setup(); await settle(fixture);

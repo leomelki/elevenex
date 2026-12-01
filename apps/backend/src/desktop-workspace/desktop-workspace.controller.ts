@@ -71,6 +71,7 @@ export class DesktopWorkspaceController {
       sessionNestingOrder: true,
       taskRequests: true,
       commitPanel: true,
+      taskReview: true,
       projectImages: true,
       sessionArchive: true,
       sessionArchiveChildren: true,

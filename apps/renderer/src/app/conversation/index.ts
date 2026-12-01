@@ -8,6 +8,7 @@ export * from "./turns/work-summary";
 export * from "./turns/stream-text.component";
 export * from "./turns/tool-step.component";
 export * from "./turns/tool-content.component";
+export { parseTerminalOutput } from "./turns/shell-output";
 export type * from "./tool-presentation";
 export * from "./turns/thinking-block.component";
 export * from "./turns/now-line.component";

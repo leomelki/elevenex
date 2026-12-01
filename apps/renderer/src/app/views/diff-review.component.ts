@@ -4,9 +4,15 @@ import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, Destro
 import { ButtonComponent, IconComponent, IconButtonComponent } from '../ui';
 import { ChangeListComponent } from './change-list.component';
 import { DiffFileComponent } from './diff-file.component';
-import { ChangeFile, DiffComment, DiffContextRequest, DiffFileContent, DiffFileRequest, ReviewMode, fileName } from './view.models';
+import { ChangeFile, DiffComment, DiffContextRequest, DiffFileContent, DiffFileRequest, DiffGapRequest, ReviewMode, fileName } from './view.models';
 
 interface ReadingAnchor { readonly fileId: string; readonly lineId?: string; readonly offset: number }
+interface GapAnchor {
+  readonly request: DiffGapRequest;
+  readonly remaining: number;
+  readonly inset: number;
+  readonly scrollTop: number;
+}
 
 @Component({
   selector: 'ex-diff-review',
@@ -17,6 +23,10 @@ interface ReadingAnchor { readonly fileId: string; readonly lineId?: string; rea
 })
 export class DiffReviewComponent {
   readonly files = input<readonly ChangeFile[]>([]);
+  readonly fileOffset = input(0);
+  readonly totalFiles = input<number>();
+  readonly filePageRequested = output<-1 | 1>();
+  protected readonly total = computed(() => this.totalFiles() ?? this.files().length);
   readonly contents = input<readonly DiffFileContent[]>([]);
   readonly activeFileId = input<string>();
   readonly mode = input<ReviewMode>('changes');
@@ -27,6 +37,10 @@ export class DiffReviewComponent {
   readonly commentsEnabled = input(true);
   readonly openFilesAvailable = input(true);
   readonly largeAt = input(400);
+  readonly splitAvailable = input(false);
+  readonly split = input(false);
+  readonly splitChange = output<boolean>();
+  readonly showLint = input(true);
   readonly fileSelected = output<string>();
   readonly modeChange = output<ReviewMode>();
   readonly wrapChange = output<boolean>();
@@ -34,9 +48,13 @@ export class DiffReviewComponent {
   readonly viewedChange = output<{ fileId: string; rev?: string | number; viewed: boolean }>();
   readonly fileRequested = output<DiffFileRequest>();
   readonly contextRequested = output<DiffContextRequest>();
+  readonly gapRequested = output<DiffGapRequest>();
   readonly commented = output<DiffComment>();
   readonly openFileRequested = output<string>();
   readonly exitRequested = output<void>();
+  private readonly contentWidth = signal(0);
+  protected readonly canSplit = computed(() => this.splitAvailable() && !this.commentsEnabled() && this.contentWidth() >= 560);
+  protected readonly sideBySide = computed(() => this.canSplit() && this.split());
   protected readonly names = fileName;
   protected readonly listOpen = signal(false);
   protected readonly stuckFileId = signal<string | undefined>(undefined);
@@ -65,9 +83,11 @@ export class DiffReviewComponent {
   private scrollFrame?: number;
   private alignedScrollTop?: number;
   private anchor?: ReadingAnchor;
+  private gapAnchor?: GapAnchor;
   private previousContents?: readonly DiffFileContent[];
   private previousMode?: ReviewMode;
   private previousWrap?: boolean;
+  private previousSplit?: boolean;
 
   constructor() {
     inject(DestroyRef).onDestroy(() => { this.observer?.disconnect(); this.layoutObserver?.disconnect(); if (this.scrollFrame !== undefined) cancelAnimationFrame(this.scrollFrame); });
@@ -77,12 +97,12 @@ export class DiffReviewComponent {
       const mode = this.mode();
       const visible = this.visibleFiles();
       const contents = this.contents();
-      const wrap = this.wrap();
+      const wrap = this.wrap(), split = this.sideBySide();
       const ids = new Set(this.files().map(file => file.id));
-      for (const id of this.requested.keys()) if (!ids.has(id)) this.requested.delete(id);
+      for (const id of this.requested.keys()) if (!ids.has(id) || this.contentMap().has(id)) this.requested.delete(id);
       if (!root) return;
       if (!this.layoutObserver && typeof ResizeObserver !== 'undefined') {
-        this.layoutObserver = new ResizeObserver(() => this.scrolled());
+        this.layoutObserver = new ResizeObserver(() => { this.contentWidth.set(root.clientWidth); this.scrolled(); });
         this.layoutObserver.observe(root);
         const stream = root.querySelector('.stream');
         if (stream) this.layoutObserver.observe(stream);
@@ -101,9 +121,9 @@ export class DiffReviewComponent {
         elements.forEach(element => this.observer?.observe(element));
       }
       // Refresh visible requests on a revision or mode change without recreating the observer.
+      const bounds = root.getBoundingClientRect();
       for (const element of elements) {
         const rectangle = element.getBoundingClientRect();
-        const bounds = root.getBoundingClientRect();
         if (rectangle.top < bounds.bottom + bounds.height && rectangle.bottom > bounds.top - bounds.height) {
           const file = visible.find(item => item.id === element.dataset['fileId']);
           if (file) this.requestVisible(file, mode);
@@ -113,12 +133,13 @@ export class DiffReviewComponent {
         const target = elements.find(element => element.dataset['fileId'] === this.targetId);
         if (target) this.align(target, { preserveSelection: true });
         this.targetId = undefined;
-      } else if (this.previousContents !== contents || this.previousMode !== mode || this.previousWrap !== wrap) {
-        this.restoreAnchor();
+      } else if (this.previousContents !== contents || this.previousMode !== mode || this.previousWrap !== wrap || this.previousSplit !== split) {
+        if (!this.restoreGapAnchor(root)) this.restoreAnchor();
       }
       this.previousContents = contents;
       this.previousMode = mode;
       this.previousWrap = wrap;
+      this.previousSplit = split;
       this.updateStickyHeader(root);
       this.captureAnchor();
     });
@@ -140,13 +161,54 @@ export class DiffReviewComponent {
   protected step(direction: 1 | -1): void {
     const file = this.files()[this.selectedIndex() + direction];
     if (file) this.goTo(file.id);
+    else if (this.hasAdjacentWindow(direction)) this.filePageRequested.emit(direction);
   }
   protected setPage(direction: 1 | -1): void {
     const file = this.files()[this.pageStart() + direction * 12];
     if (file) this.goTo(file.id);
+    else if (this.hasAdjacentWindow(direction)) this.filePageRequested.emit(direction);
+  }
+  protected hasAdjacentWindow(direction: 1 | -1): boolean {
+    return direction < 0 ? this.fileOffset() > 0 : this.fileOffset() + this.files().length < this.total();
   }
   protected setMode(mode: ReviewMode): void { if (mode !== this.mode()) { this.captureAnchor(); this.modeChange.emit(mode); } }
   protected toggleWrap(): void { this.captureAnchor(); this.wrapChange.emit(!this.wrap()); }
+  protected requestGap(request: DiffGapRequest): void {
+    this.captureAnchor();
+    const root = this.scroller()?.nativeElement;
+    const gap = this.findGap(request);
+    if (root && gap?.model && gap.marker) {
+      this.gapAnchor = { request, remaining: gap.model.remaining, scrollTop: root.scrollTop,
+        inset: gap.marker.getBoundingClientRect().top - root.getBoundingClientRect().top };
+    }
+    this.gapRequested.emit(request);
+  }
+
+  private findGap({ fileId, row, rev }: DiffGapRequest) {
+    const content = this.contentMap().get(fileId);
+    if (content?.rev !== rev) return;
+    const model = content?.hunks?.find(hunk => hunk.gap?.row === row)?.gap;
+    const file = this.fileElements().find(ref => ref.nativeElement.dataset['fileId'] === fileId)?.nativeElement;
+    const marker = file?.querySelector<HTMLElement>('[data-gap-row="' + row + '"]');
+    return { model, marker };
+  }
+
+  private restoreGapAnchor(root: HTMLElement): boolean {
+    const anchor = this.gapAnchor;
+    if (!anchor) return false;
+    const gap = this.findGap(anchor.request);
+    if (!gap?.model || !gap.marker || gap.model.error) { this.gapAnchor = undefined; return false; }
+    if (gap.model.remaining === anchor.remaining) return false;
+    this.gapAnchor = undefined;
+    // Keep the control and the newly revealed edge in view, even when the
+    // browser would otherwise anchor to the old first changed line.
+    const bottom = root.clientHeight - gap.marker.offsetHeight - 8;
+    const top = this.readingTop(root) - root.getBoundingClientRect().top;
+    const inset = anchor.request.action === 'start' ? bottom
+      : Math.min(anchor.inset, anchor.request.action === 'end' ? bottom - 80 : bottom);
+    this.align(gap.marker, { inset: Math.max(top, inset), preserveSelection: true });
+    return true;
+  }
   protected requestContext(request: DiffContextRequest): void { this.captureAnchor(); this.contextRequested.emit(request); }
   protected viewFile(event: { fileId: string; rev?: string | number; viewed: boolean }): void {
     if (event.viewed) this.prepareCollapse(event.fileId);
@@ -178,7 +240,14 @@ export class DiffReviewComponent {
     const file = this.fileElements().find(reference => reference.nativeElement.getBoundingClientRect().bottom > readingTop)?.nativeElement;
     const fileId = file?.dataset['fileId'];
     if (!file || !fileId) return;
-    const line = Array.from(file.querySelectorAll<HTMLElement>('[data-line-id]')).find(element => element.getBoundingClientRect().bottom > readingTop);
+    const lines = file.querySelectorAll<HTMLElement>('[data-line-id]');
+    let low = 0, high = lines.length;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (lines[middle]!.getBoundingClientRect().bottom > readingTop) high = middle;
+      else low = middle + 1;
+    }
+    const line = lines[low];
     this.anchor = { fileId, lineId: line?.dataset['lineId'], offset: (line ?? file).getBoundingClientRect().top - top };
   }
   private restoreAnchor(): void {
@@ -205,6 +274,7 @@ export class DiffReviewComponent {
         return;
       }
       this.alignedScrollTop = undefined;
+      if (this.gapAnchor && Math.abs(root.scrollTop - this.gapAnchor.scrollTop) > 1) this.gapAnchor = undefined;
       const top = this.readingTop(root);
       const element = this.fileElements().find(reference => reference.nativeElement.getBoundingClientRect().bottom > top)?.nativeElement;
       const id = element?.dataset['fileId'];
@@ -248,7 +318,7 @@ export class DiffReviewComponent {
   }
 
   private requestVisible(file: ChangeFile, mode = this.mode(), reason: 'visible' | 'selected' = 'visible'): void {
-    if (file.binary || file.status === 'D' || (file.viewed && !file.changedSinceViewed) || file.add + file.del > this.largeAt()) return;
+    if (file.binary || file.large || file.status === 'D' || (file.viewed && !file.changedSinceViewed) || file.add + file.del > this.largeAt()) return;
     const content = this.contentMap().get(file.id);
     if (content && content.mode === mode && content.rev === file.rev) return;
     const key = JSON.stringify([file.rev, mode]);

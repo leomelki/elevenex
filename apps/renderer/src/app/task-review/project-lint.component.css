@@ -1,0 +1,11 @@
+:host { display: inline-flex; }
+.lint-panel { box-sizing: border-box; width: min(520px, calc(100vw - var(--space-8))); max-height: 80dvh; overflow-y: auto; padding: var(--space-6); border-radius: var(--radius-lg); color: var(--ink); background: var(--surface-raised); box-shadow: var(--shadow-pop); }
+header, .launch, footer { display: flex; align-items: center; gap: var(--space-2); }
+h2 { margin: 0; font: var(--text-title-weight) var(--text-title-size)/var(--text-title-line) var(--font-sans); }
+p { margin: var(--space-3) 0; color: var(--ink-muted); font: var(--text-ui-size)/var(--text-ui-line) var(--font-sans); }
+.launch { flex-wrap: wrap; }
+.status { display: block; margin-top: var(--space-3); font-size: var(--text-ui-size); }
+.passed { color: var(--diff-add); }
+.failed, .error { color: var(--danger); }
+pre { overflow: auto; max-height: 38dvh; padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-sunken); font: var(--text-code-size)/var(--text-code-line) var(--font-mono); }
+footer { justify-content: flex-end; margin-top: var(--space-4); }
