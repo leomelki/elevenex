@@ -7,6 +7,16 @@ only visible bounded pages. It advances the revision after successful reads so
 changes during hydration and transient failures cannot be lost. Live session
 rows publish as each task page arrives, independently of archived-history reads.
 
+The project rail uses the activity counts returned with its project page. Each
+tile covers running agent turns and sessions needing attention across the
+project's active tasks, including nested conversations. **All projects** also
+includes projects outside the page. Switching projects, paging tasks or viewing
+Closed leaves those counts live. Focus mode still mutes other tiles, and
+attention takes precedence over the running ring. The sidebar status filter
+continues to count its own loaded sessions.
+
+Older engines omit the summary and the rail uses its loaded session rows.
+
 Background revision, Git status and archived-history checks revalidate visible
 windows in place. They retain the last successful data while pending or
 temporarily unavailable, without navigation loading states or transient error
@@ -146,9 +156,9 @@ Both paths to Close task check live work and running resources before closing.
   child can receive a focused status update without changing its nesting order.
 - The initial `workspaceRevision` probe verifies protocol version 1 before
   dispatching a workspace snapshot. Unsupported older runtimes receive an update
-  message. `WorkspaceNavigationObserver` owns a five-second revision probe; only
-  a changed revision reloads the visible resource windows. Probes pause while
-  hidden, busy or preparing a task, and resume on visibility/focus. The store
+  message. `WorkspaceNavigationObserver` reloads the visible windows on a
+  changed revision. It pauses while hidden and defers reads during navigation
+  or writes. Activity stays live while a task setup card is open. The store
   disposes the observer on scope replacement and destruction.
 - Status summary counts describe visible sessions rather than unbounded global
   totals. Focus mode mutes the other loaded project tiles. Task list identity

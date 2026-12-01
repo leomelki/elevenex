@@ -114,6 +114,15 @@ describe('bounded workspace sidebar activity', () => {
     hooks.emit('status-changed', { sessionId: 3 });
     expect(service.priorityCandidateIds()).toEqual([]);
   });
+  it('keeps a hook-only running agent discoverable when other sessions send idle hooks', () => {
+    snapshots.set(1, { activityStatus: 'running', actionKind: null, actionLabel: null, backgroundActive: false });
+    hooks.emit('status-changed', { sessionId: 1 });
+    for (let id = 2; id <= 5000; id++) hooks.emit('status-changed', { sessionId: id });
+    expect(service.priorityCandidateIds()).toEqual([1]);
+    snapshots.delete(1);
+    hooks.emit('status-changed', { sessionId: 1 });
+    expect(service.priorityCandidateIds()).toEqual([]);
+  });
   describe('detached commands', () => {
     const shell = (id: string) => ({ id: `task:${id}`, kind: 'task', label: 'npm run dev' });
     const agent = { id: 'subagent:a', kind: 'subagent', label: 'reviewer' };

@@ -83,6 +83,17 @@ its cached file contents. Filter and pagination reads reuse a bounded in-memory 
 The existing turn endpoint remains usable with older engines. An optional
 path filter searches all files for engines that advertise task review.
 
+### Project rail activity
+
+Main requests `activity=true` on the existing project page. Each row then
+includes `activity: { running, attention }`. The page's `totalActivity` spans
+all nonhidden, unarchived projects. The engine looks up only live candidate
+session IDs from runtime and hook events, joins their task and project ownership,
+and applies the sidebar's agent turn status. Waiting and failed turns count
+toward attention. Detached commands alone do not count as running agents.
+An empty candidate set skips the activity query. Existing navigation revisions
+refresh the counts. Omitting the option preserves the original response.
+
 ### Sidebar priority sessions
 
 Engines advertising `sessionPriority` accept `state=priority` on the existing

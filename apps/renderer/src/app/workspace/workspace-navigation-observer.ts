@@ -26,7 +26,7 @@ export class WorkspaceNavigationObserver {
     private readonly document: Document,
     private readonly read: () => Promise<BackendResult<WorkspaceRevision>>,
     private readonly canRefresh: () => boolean,
-    private readonly changed: () => Promise<void>,
+    private readonly changed: () => Promise<void | false>,
     private readonly failed: (message: string) => void,
     private readonly waiter?: RevisionWaiter,
     private readonly nativeHidden: () => boolean = () => false,
@@ -70,7 +70,8 @@ export class WorkspaceNavigationObserver {
       if (result.ok && result.value.version === 1) {
         this.supportsWait = result.value.revisionWait === true && !!this.waiter;
         const changed = this.revision === undefined || result.value.revision !== this.revision;
-        if (changed) await this.changed();
+        // A superseded project page still needs this revision in the new view.
+        if (changed && await this.changed() === false) return;
         // Advance only after successful reconciliation. Changes during reads
         // remain newer than this cursor and immediately wake the next wait.
         this.revision = result.value.revision;

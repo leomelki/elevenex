@@ -1,13 +1,13 @@
 import type {
   BackendResult, ElevenexBridge, EnvironmentContext, WorkspacePage,
-  WorkspaceProject, WorkspaceSession, WorkspaceTask,
+  WorkspaceProjectPage, WorkspaceSession, WorkspaceTask,
 } from '@elevenex/shared';
 import { workspaceTaskStage } from './workspace.models';
 
 type RestorationReads = Pick<ElevenexBridge, 'workspaceProjects' | 'workspaceTasks' | 'workspaceTask' | 'workspaceSessions'>;
 
 export interface RestoredProjectWindow {
-  readonly page: WorkspacePage<WorkspaceProject>;
+  readonly page: WorkspaceProjectPage;
   readonly cursor: string | undefined;
 }
 
@@ -54,7 +54,7 @@ export class WorkspaceRestoration {
     let cursor = saved.workspace?.projectCursor ?? undefined;
     let result = await this.read(current, () => this.bridge.workspaceProjects(scope, { limit: 50, ...(cursor ? { cursor } : {}) }));
     if (!result.ok) return result;
-    const containsProject = (page: WorkspacePage<WorkspaceProject>) => saved.projectId === null || page.items.some(project => project.id === saved.projectId);
+    const containsProject = (page: WorkspaceProjectPage) => saved.projectId === null || page.items.some(project => project.id === saved.projectId);
     if (!containsProject(result.value) && saved.projectId !== null) {
       cursor = projectWindowCursor(saved.projectId);
       result = await this.read(current, () => this.bridge.workspaceProjects(scope, { limit: 50, ...(cursor ? { cursor } : {}) }));

@@ -25,7 +25,7 @@ function setup(history = false) {
     saveEnvironmentContext: vi.fn(async (context: import('@elevenex/shared').EnvironmentContext, selection: import('@elevenex/shared').EnvironmentSelection) => ({ selection, context, connection: null, challenge: null, forwards: [] })),
     backendClientState: vi.fn(async () => ({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' as const } } })),
     onBackendClientChanged: vi.fn((fn: (state: BackendClientState) => void) => { listener = fn; return vi.fn(); }),
-    workspaceProjects: vi.fn(async (scope: string, query: import('@elevenex/shared').WorkspacePageQuery) => { void scope; void query; return ok(page([project])); }),
+    workspaceProjects: vi.fn<ElevenexBridge['workspaceProjects']>(async () => ok(page([project]))),
     workspaceProjectNameAvailability: vi.fn(async (scope: string, name: string) => { void scope; void name; return ok({ available: true }); }),
     workspaceTasks: vi.fn(async (scope: string, query: import('@elevenex/shared').WorkspaceTaskQuery) => { void scope; void query; return ok(page([task])); }),
     workspaceSessions: vi.fn<(scope: string, query: WorkspaceSessionQuery) => Promise<BackendResult<WorkspaceSessionPage>>>(async (_scope, query) => ok(page(query.state === 'archived' ? [] : [session]))),
@@ -503,7 +503,7 @@ describe('WorkspaceStore', () => {
     expect(store.error()).toBe('Keep action feedback');
   });
 
-  it('discards a background project reply after explicit navigation', async () => {
+  it('discards a superseded project reply and reconciles that same revision in the new view', async () => {
     vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     const { store, bridge, start } = setup(); await start();
     bridge.workspaceRevision.mockResolvedValue(ok({ revision: 2, version: 1, sessionArchive: true }));
@@ -516,6 +516,10 @@ describe('WorkspaceStore', () => {
     expect(store.activeProject()).toBe('1');
     expect(store.projects()).toHaveLength(1);
     expect(bridge.workspaceTasks).toHaveBeenCalledTimes(calls);
+    const activity = { running: 1, attention: 0 };
+    bridge.workspaceProjects.mockResolvedValue(ok({ items: [{ ...project, activity }], nextCursor: null, totalActivity: activity }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.projects()[0]?.running).toBe(1);
   });
 
   it('retains the selected archive if a replacement background task window fails', async () => {
@@ -1057,6 +1061,8 @@ describe('WorkspaceStore', () => {
     bridge.workspaceSessions.mockResolvedValue(ok(page([{ ...session, status: 'running' }, { ...session, id: 6, name: 'Another session' }])));
     await store.loadTasks();
     expect(store.counts().running).toBe(1);
+    expect(store.projects()[0]?.running).toBe(1);
+    expect(store.allProjectActivity().running).toBe(1);
     store.selectSession({ taskId: '3', sessionId: '6' });
     bridge.workspaceSessions.mockResolvedValue(ok(page([{ ...session, status: 'done' }, { ...session, id: 6, status: 'attention' }])));
     bridge.workspaceTasks.mockClear(); bridge.workspaceSessions.mockClear();
@@ -1064,6 +1070,47 @@ describe('WorkspaceStore', () => {
     expect(store.tasks()[0]?.sessions.find(item => item.id === '5')?.status).toBe('done');
     expect(store.counts()).toMatchObject({ running: 0, done: 1, attention: 1 });
     expect(bridge.workspaceTasks).toHaveBeenCalledTimes(1); expect(bridge.workspaceSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps off-project activity live in active, Closed and setup views without fetching other task trees', async () => {
+    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const { store, bridge, start } = setup();
+    const idle = { running: 0, attention: 0 };
+    const projects = (running: number) => ({
+      items: [{ ...project, activity: idle }, { ...project, id: 2, name: 'Other', activity: { running, attention: 0 } }],
+      nextCursor: '2', totalActivity: { running: running + 1, attention: 0 },
+    });
+    bridge.workspaceProjects.mockResolvedValue(ok(projects(2)));
+    bridge.workspaceTasks.mockImplementation(async (_scope, query) => ok(page(query.state === 'finished' ? [] : [task])));
+    await start();
+    await store.selectProject('1');
+    const tiles = store.projects();
+    expect(tiles.map(tile => tile.running)).toEqual([0, 2]);
+    expect(store.counts().running).toBe(0);
+    expect(store.allProjectActivity().running).toBe(3);
+    await store.showClosed(true);
+    expect(store.projects()).toBe(tiles);
+    store.focused.set(true);
+    expect(store.projects()[1]).toMatchObject({ muted: true, running: 2 });
+    store.focused.set(false);
+
+    bridge.workspaceProjects.mockResolvedValue(ok(projects(0)));
+    bridge.workspaceRevision.mockResolvedValue(ok({ revision: 2, version: 1, sessionArchive: true }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.projects()[1]?.running).toBe(0);
+    expect(store.allProjectActivity().running).toBe(1);
+    expect(store.closed()).toBe(true);
+
+    bridge.workspaceTasks.mockResolvedValue(ok(page([{ ...task, state: 'failed' }])));
+    await store.showClosed(false);
+    store.openEmptyTask(String(task.id));
+    bridge.workspaceProjects.mockResolvedValue(ok(projects(1)));
+    bridge.workspaceRevision.mockResolvedValue(ok({ revision: 3, version: 1, sessionArchive: true }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.pendingTask()?.id).toBe(task.id);
+    expect(store.projects()[1]?.running).toBe(1);
+    expect(bridge.workspaceTasks.mock.calls.every(([, query]) => query.projectId !== 2)).toBe(true);
+    expect(bridge.workspaceSessions.mock.calls.every(([, query]) => query.taskId === task.id)).toBe(true);
   });
 });
 

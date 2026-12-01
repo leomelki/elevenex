@@ -15,6 +15,15 @@ export interface WorkspaceProject {
   readonly agentInstructions: string | null;
   readonly appearance?: WorkspaceAppearance;
 }
+export interface WorkspaceProjectActivity {
+  readonly running: number;
+  readonly attention: number;
+}
+export interface WorkspaceProjectPage extends WorkspacePage<WorkspaceProject & { readonly activity?: WorkspaceProjectActivity }> {
+  /** Across all nonhidden, unarchived projects, including those outside this page.
+   * Older engines omit both the total and the per-project counts. */
+  readonly totalActivity?: WorkspaceProjectActivity;
+}
 export interface WorkspaceRepository {
   readonly id: number;
   readonly projectId: number;

@@ -545,7 +545,7 @@ test('workspace branch IPC preserves exact refs and accepts legacy branch replie
   assert.equal((await search(event, scope, input)).error.code, 'stale-scope');
 });
 
-test('project name availability IPC validates names, replies, scope and sender', async context => {
+test('project reads validate names, activity summaries, scope and sender', async context => {
   const { URLSearchParams } = require('node:url');
   const { readFile } = require('node:fs/promises');
   const vm = require('node:vm');
@@ -572,9 +572,33 @@ test('project name availability IPC validates names, replies, scope and sender',
   assert.throws(() => check(event, scope, 'Other', 'extra'));
   reply = { available: 'yes' };
   assert.equal((await check(event, scope, 'Invalid reply')).error.code, 'invalid-response');
+  assert.equal(requests.length, 2);
+  const list = () => handlers.get('workspace:projects')(event, scope, { limit: 1 });
+  await context.test('requests activity with the page and accepts engines without summaries', async () => {
+    const project = { id: 1, name: 'One', agentInstructions: null };
+    const legacy = { items: [project], nextCursor: '1' };
+    reply = legacy;
+    assert.deepEqual(JSON.parse(JSON.stringify((await list()).value)), legacy);
+    assert.equal(new URL(requests.at(-1), url).searchParams.get('activity'), 'true');
+    const activity = { running: 2, attention: 0 }, totalActivity = { running: 3, attention: 1 };
+    const page = { items: [{ ...project, activity }], nextCursor: '1', totalActivity };
+    reply = page;
+    assert.deepEqual(JSON.parse(JSON.stringify((await list()).value)), page);
+    for (const invalid of [null, {}, { running: -1, attention: 0 }, { running: 1, attention: 1.5 },
+      { running: Number.MAX_SAFE_INTEGER + 1, attention: 0 }, { running: 0, attention: '0' }]) {
+      reply = { ...page, totalActivity: invalid };
+      assert.equal((await list()).error.code, 'invalid-response');
+      reply = { ...page, items: [{ ...project, activity: invalid }] };
+      assert.equal((await list()).error.code, 'invalid-response');
+    }
+    reply = { ...legacy, totalActivity };
+    assert.equal((await list()).error.code, 'invalid-response');
+  });
+  const reads = requests.length;
   client.reset(42);
   assert.equal((await check(event, scope, 'Stale')).error.code, 'stale-scope');
-  assert.equal(requests.length, 2);
+  assert.equal((await list()).error.code, 'stale-scope');
+  assert.equal(requests.length, reads);
 });
 
 test('task recovery IPC preserves default retries and sends only named consent through scoped HTTP', async context => {

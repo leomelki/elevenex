@@ -6,6 +6,7 @@ import { moveSession, sessionChildCount } from '../sessions/session-hierarchy.js
 import { sidebarPriorityPage, type SidebarSessionRow } from './sidebar-priority-page.js';
 import { desktopTaskSetupIssue, desktopTaskSetupStep } from './desktop-task-setup.js';
 import { DesktopWorkspaceActivityService } from './desktop-workspace-activity.service.js';
+import { readProjectActivity } from './desktop-project-activity.js';
 import { DesktopSessionDelegates } from './desktop-session-delegates.js';
 import { sessionAgentReference } from '../sessions/session-agent-message.js';
 import { inactiveSessionStatus } from './desktop-session-status.js';
@@ -46,6 +47,7 @@ import {
   WORKSPACE_BRANCH_REF_LIMIT,
   WORKSPACE_ARCHIVE_AGENT_LIMIT,
   type WorkspaceAppearance,
+  type WorkspaceProjectPage,
   type WorkspaceSessionPage,
 } from '@elevenex/shared';
 import { taskBranchWindow, type TaskBranchChoice } from './desktop-task-branches.js';
@@ -61,6 +63,10 @@ type Stage = 'planned' | 'active' | 'waiting';
 export interface PageQuery {
   limit?: string;
   cursor?: string;
+}
+export interface ProjectPageQuery extends PageQuery {
+  images?: string;
+  activity?: string;
 }
 export function workspaceBody(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -126,6 +132,23 @@ function appearance(input: unknown): Appearance {
   return result;
 }
 
+function parseMetadata(stored: string | null): Record<string, unknown> {
+  if (!stored) return {};
+  try {
+    const value: unknown = JSON.parse(stored);
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function projectAppearance(meta: Record<string, unknown>, includeImage: boolean) {
+  const image = includeImage && isWorkspaceProjectImage(meta.projectImage) ? meta.projectImage : undefined;
+  return meta.appearance || image
+    ? { appearance: { ...meta.appearance as WorkspaceAppearance, ...(image ? { image } : {}) } } : {};
+}
+
 @Injectable()
 export class DesktopWorkspaceService {
   constructor(
@@ -155,15 +178,7 @@ export class DesktopWorkspaceService {
           ),
         )
     )[0];
-    if (!row) return {};
-    try {
-      const value: unknown = JSON.parse(row.value);
-      return value && typeof value === 'object' && !Array.isArray(value)
-        ? (value as Record<string, unknown>)
-        : {};
-    } catch {
-      return {};
-    }
+    return parseMetadata(row?.value ?? null);
   }
   private async saveMetadata(
     kind: 'project' | 'task',
@@ -195,14 +210,13 @@ export class DesktopWorkspaceService {
         },
       });
   }
-  private async projectView(row: typeof schema.projects.$inferSelect, includeImage = true) {
+  private async projectView(row: typeof schema.projects.$inferSelect) {
     const meta = await this.metadata('project', row.id);
-    const image = includeImage && isWorkspaceProjectImage(meta.projectImage) ? meta.projectImage : undefined;
     return {
       id: row.id,
       name: row.name,
       agentInstructions: row.agentInstructions,
-      ...(meta.appearance || image ? { appearance: { ...meta.appearance as WorkspaceAppearance, ...(image ? { image } : {}) } } : {}),
+      ...projectAppearance(meta, true),
     };
   }
   private async taskView(
@@ -269,11 +283,13 @@ export class DesktopWorkspaceService {
       parentSessionId: row.parentSessionId,
     };
   }
-  async listProjects(query: PageQuery & { images?: string }) {
+  async listProjects(query: ProjectPageQuery): Promise<WorkspaceProjectPage> {
     const { limit, cursor } = bounds(query);
+    const metadata = schema.desktopWorkspaceMetadata;
     const rows = await this.db
-      .select()
+      .select({ id: schema.projects.id, name: schema.projects.name, metadata: metadata.value })
       .from(schema.projects)
+      .leftJoin(metadata, and(eq(metadata.kind, 'project'), eq(metadata.resourceId, schema.projects.id)))
       .where(
         and(
           eq(schema.projects.hidden, false),
@@ -283,15 +299,17 @@ export class DesktopWorkspaceService {
       )
       .orderBy(asc(schema.projects.id))
       .limit(limit + 1);
-    return page(
-      await Promise.all(
-        rows.map(async (row) => ({
-          ...(await this.projectView(row, query.images === 'true')),
-          agentInstructions: null,
-        })),
-      ),
-      limit,
-    );
+    const window = page(rows, limit);
+    const activity = query.activity === 'true' && this.activity ? await readProjectActivity(this.db, this.activity) : undefined;
+    return {
+      items: window.items.map(row => ({
+        id: row.id, name: row.name, agentInstructions: null,
+        ...projectAppearance(parseMetadata(row.metadata), query.images === 'true'),
+        ...(activity ? { activity: activity.byProject.get(row.id) ?? { running: 0, attention: 0 } } : {}),
+      })),
+      nextCursor: window.nextCursor,
+      ...(activity ? { totalActivity: activity.total } : {}),
+    };
   }
   async project(id: number) {
     const project = await this.projects.findOne(id);

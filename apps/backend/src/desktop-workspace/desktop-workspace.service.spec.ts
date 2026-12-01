@@ -346,6 +346,47 @@ describe('DesktopWorkspaceService', () => {
       BadRequestException,
     );
   });
+  it('counts live agent turns across project pages without reading task or session windows', async () => {
+    const db = database.db;
+    const other = db.insert(schema.projects).values({ name: 'Other' }).returning().get();
+    const otherRepo = db.insert(schema.repos).values({ projectId: other.id, name: 'Other repo', path: '/other' }).returning().get();
+    const otherTask = db.insert(schema.workspaces).values({ repoId: otherRepo.id, name: 'Other task', path: '/other/task' }).returning().get();
+    const add = (values: Partial<typeof schema.sessions.$inferInsert> = {}) => db.insert(schema.sessions).values({
+      repoId, workspaceId: taskId, branchName: 'build', worktreePath: '/repo/task', ...values,
+    }).returning().get();
+    const parent = add();
+    const nested = add({ parentSessionId: parent.id });
+    const waiting = add();
+    const failed = add();
+    const remote = add({ workspaceId: otherTask.id, repoId: otherRepo.id });
+    const historical = add({ status: 'active' });
+    for (const row of [nested, remote, add({ isTemporary: true }), add({ surface: 'terminal' }),
+      add({ status: 'archived' }), add({ status: 'stopped' }), add({ workspaceId: null })]) {
+      liveStatuses.set(row.id, 'running');
+    }
+    liveStatuses.set(waiting.id, 'attention');
+    liveStatuses.set(failed.id, 'failed');
+    candidateIds.mockReturnValue([...liveStatuses.keys(), historical.id]);
+    // Older clients never pay for the optional lookup.
+    const legacy = await service.listProjects({});
+    expect(legacy.totalActivity).toBeUndefined();
+    expect(legacy.items[0].activity).toBeUndefined();
+    expect(candidateIds).not.toHaveBeenCalled();
+
+    const first = await service.listProjects({ limit: '1', activity: 'true' });
+    expect(first).toMatchObject({
+      items: [{ id: projectId, activity: { running: 1, attention: 2 } }],
+      nextCursor: String(projectId), totalActivity: { running: 2, attention: 2 },
+    });
+    const next = await service.listProjects({ cursor: first.nextCursor!, limit: '1', activity: 'true' });
+    expect(next).toMatchObject({ items: [{ id: other.id, activity: { running: 1, attention: 0 } }], totalActivity: first.totalActivity });
+
+    liveStatuses.delete(nested.id);
+    db.update(schema.projects).set({ hidden: true }).where(eq(schema.projects.id, other.id)).run();
+    expect((await service.listProjects({ activity: 'true' })).totalActivity).toEqual({ running: 0, attention: 2 });
+    db.update(schema.workspaces).set({ archivedAt: '2026-01-01' }).where(eq(schema.workspaces.id, taskId)).run();
+    expect((await service.listProjects({ activity: 'true' })).totalActivity).toEqual({ running: 0, attention: 0 });
+  });
   it('persists presentation stages without changing legacy lifecycle and excludes default workspaces', async () => {
     await database.db.insert(schema.workspaces).values({
       repoId,
@@ -553,8 +594,8 @@ describe('DesktopWorkspaceService', () => {
       appearance: { look: 'letters', hue: 'ocean' },
     });
     expect(created.repositories.items.map((repo) => repo.path)).toEqual([
-      '/one',
-      '/two',
+      resolve('/one'),
+      resolve('/two'),
     ]);
     expect(created.project.appearance).toEqual({
       look: 'letters',

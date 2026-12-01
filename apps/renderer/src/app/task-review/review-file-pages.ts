@@ -86,12 +86,12 @@ export class ReviewFilePages {
     const first = this.first();
     if (!this.source || !first) return;
     const wanted = new Set<number>();
-    const cached = [...this.pages().values()].sort((a, b) => a.offset - b.offset);
+    const cached = [...this.pages().values()].sort((a, b) => b.offset - a.offset);
     for (const range of [stream, navigator]) {
       if (!range) continue;
       let index = range.start;
       while (index < Math.min(range.end, first.total)) {
-        const page = cached.findLast(page => page.offset <= index);
+        const page = cached.find(page => page.offset <= index);
         const end = page ? page.offset + page.files.length : 0;
         if (page && index < end) {
           wanted.add(page.offset);

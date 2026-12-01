@@ -34,7 +34,7 @@ import type { TaskReviewRead, TaskReviewPage, TaskReviewFileRead, TaskReviewFile
 export type * from './task-review';
 export { isTaskReviewComparison, isTaskReviewPath, TASK_REVIEW_CONTEXT_LINES } from './task-review';
 import type { WorkspaceCommitPreview, WorkspaceCommitQuery } from './workspace-commit';
-import type { WorkspaceRevision, WorkspaceRevisionWait, WorkspaceMoveSession, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceClosePreview, WorkspaceGitSummary, WorkspaceGitAction, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceFolder, WorkspaceFolderQuery, WorkspacePage, WorkspacePageQuery, WorkspaceProject, WorkspaceProjectDetail, WorkspaceRenameTask, WorkspaceSession, WorkspaceSessionPage, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskRecovery, WorkspaceTaskQuery, WorkspaceUpdateProject } from './workspace';
+import type { WorkspaceRevision, WorkspaceRevisionWait, WorkspaceMoveSession, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceClosePreview, WorkspaceGitSummary, WorkspaceGitAction, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceFolder, WorkspaceFolderQuery, WorkspacePage, WorkspacePageQuery, WorkspaceProjectPage, WorkspaceProjectDetail, WorkspaceRenameTask, WorkspaceSession, WorkspaceSessionPage, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskRecovery, WorkspaceTaskQuery, WorkspaceUpdateProject } from './workspace';
 export type * from './workspace';
 export { isWorkspacePriorityStatus, WORKSPACE_ARCHIVE_AGENT_LIMIT, WORKSPACE_BRANCH_NAME_LIMIT, WORKSPACE_BRANCH_REF_LIMIT } from './workspace';
 export * from './workspace-project-image';
@@ -176,7 +176,7 @@ export interface InvokeContracts {
   'workspace:wait': { args: [scopeId: string, input: WorkspaceRevisionWait]; result: BackendResult<WorkspaceRevision> };
   'workspace:cancel-wait': { args: [scopeId: string, requestId: string]; result: void };
   'workspace:revision': { args: [scopeId: string]; result: BackendResult<WorkspaceRevision> };
-  'workspace:projects': { args: [scopeId: string, input: WorkspacePageQuery]; result: BackendResult<WorkspacePage<WorkspaceProject>> };
+  'workspace:projects': { args: [scopeId: string, input: WorkspacePageQuery]; result: BackendResult<WorkspaceProjectPage> };
   'workspace:project-name-availability': { args: [scopeId: string, name: string]; result: BackendResult<{ readonly available: boolean }> };
   'workspace:project': { args: [scopeId: string, input: number]; result: BackendResult<WorkspaceProjectDetail> };
   'workspace:tasks': { args: [scopeId: string, input: WorkspaceTaskQuery]; result: BackendResult<WorkspacePage<WorkspaceTask>> };
@@ -385,7 +385,7 @@ export interface ElevenexBridge {
   workspaceWait(scopeId: string, input: WorkspaceRevisionWait): Promise<BackendResult<WorkspaceRevision>>;
   workspaceCancelWait(scopeId: string, requestId: string): Promise<void>;
   workspaceRevision(scopeId: string): Promise<BackendResult<WorkspaceRevision>>;
-  workspaceProjects(scopeId: string, input: WorkspacePageQuery): Promise<BackendResult<WorkspacePage<WorkspaceProject>>>;
+  workspaceProjects(scopeId: string, input: WorkspacePageQuery): Promise<BackendResult<WorkspaceProjectPage>>;
   workspaceProjectNameAvailability(scopeId: string, name: string): Promise<BackendResult<{ readonly available: boolean }>>;
   workspaceProject(scopeId: string, input: number): Promise<BackendResult<WorkspaceProjectDetail>>;
   workspaceTasks(scopeId: string, input: WorkspaceTaskQuery): Promise<BackendResult<WorkspacePage<WorkspaceTask>>>;

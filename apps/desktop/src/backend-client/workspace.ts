@@ -7,6 +7,8 @@ import type {
   WorkspaceRevision,
   WorkspacePage,
   WorkspaceProject,
+  WorkspaceProjectActivity,
+  WorkspaceProjectPage,
   WorkspaceProjectDetail,
   WorkspaceRepository,
   WorkspaceRepositorySetup,
@@ -129,6 +131,18 @@ function project(value: unknown): WorkspaceProject {
     ...(raw['appearance'] === undefined
       ? {}
       : { appearance: appearance(raw['appearance']) }),
+  };
+}
+function projectActivity(value: unknown): WorkspaceProjectActivity {
+  const raw = object(value);
+  return { running: count(raw['running']), attention: count(raw['attention']) };
+}
+function parseWorkspaceProjectPage(value: unknown): WorkspaceProjectPage {
+  const raw = object(value);
+  if (raw['totalActivity'] === undefined) return parseWorkspacePage(raw, project);
+  return {
+    ...parseWorkspacePage(raw, item => ({ ...project(item), activity: projectActivity(object(item)['activity']) })),
+    totalActivity: projectActivity(raw['totalActivity']),
   };
 }
 function repository(value: unknown): WorkspaceRepository {
@@ -585,8 +599,8 @@ export function registerWorkspaceIpc(
     return read(
       window,
       scope,
-      `${base}/projects?${queryString({ ...page, images: true })}`,
-      (value) => parseWorkspacePage(value, project),
+      `${base}/projects?${queryString({ ...page, images: true, activity: true })}`,
+      parseWorkspaceProjectPage,
       768 * 1024 + page.limit * WORKSPACE_PROJECT_IMAGE_LIMIT,
     );
   });

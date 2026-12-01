@@ -4,6 +4,7 @@ import { DestroyRef, Injectable, inject } from '@angular/core';
 import type { BackendResult, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary, WorkspacePage, WorkspaceProject, WorkspaceProjectDetail, WorkspaceSession, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskQuery, WorkspaceTaskRecovery, WorkspaceUpdateProject } from '@elevenex/shared';
 import { MachineStartupFixture } from './machine-startup-fixture';
 import { SessionChatFixture } from './session-chat-fixture';
+import { workspaceSessionStatus } from '../src/app/workspace/workspace.models';
 import { seedDelegation, type DelegationScene } from './session-delegation-fixture';
 
 const stamp = '2026-10-26T12:30:00.000Z';
@@ -185,9 +186,24 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   failure(): void { this.failReads = true; this.ready(); }
   recoverWorkspace(): void { this.failReads = false; this.ready(); }
   override workspaceRevision = async () => success({ revision: this.navigationRevision, version: 1 as const, ...(this.revisionWaitEnabled ? { revisionWait: true as const } : {}), taskRequests: true as const, commitPanel: true as const, taskReview: true as const, projectImages: true as const, sessionArchive: true as const, sessionArchiveHistory: true as const, sessionPriority: true as const, sessionArchiveChildren: true as const, sessionNesting: true as const, sessionNestingOrder: true as const });
-  override workspaceProjects = async () => this.failReads
-    ? { ok: false as const, error: { code: 'transport' as const, message: 'The workspace could not be loaded.' } }
-    : success(page(this.projectRows));
+  override workspaceProjects = async () => {
+    if (this.failReads) return { ok: false as const, error: { code: 'transport' as const, message: 'The workspace could not be loaded.' } };
+    const totalActivity = { running: 0, attention: 0 };
+    const items = this.projectRows.map(project => ({ ...project, activity: { running: 0, attention: 0 } }));
+    const projects = new Map(items.map(project => [project.id, project.activity]));
+    const tasks = new Map(this.taskRows.filter(task => !task.archivedAt && task.state !== 'finished').map(task => [task.id, task.projectId]));
+    for (const row of this.sessionRows) {
+      const projectId = tasks.get(row.taskId);
+      const counts = projectId === undefined ? undefined : projects.get(projectId);
+      const turn = workspaceSessionStatus(row);
+      const status = turn === 'failed' ? 'attention' : turn;
+      if (counts && (status === 'running' || status === 'attention')) {
+        counts[status]++;
+        totalActivity[status]++;
+      }
+    }
+    return success({ ...page(items), totalActivity });
+  };
   workspaceProject = async (_scope: string, id: number) => success(this.detail(id));
   override workspaceProjectNameAvailability = async (_scope: string, name: string) => success({ available: !this.projectRows.some(project => project.name === name) && name !== 'Archived project' });
   override workspaceTasks = async (_scope: string, query: WorkspaceTaskQuery) => {

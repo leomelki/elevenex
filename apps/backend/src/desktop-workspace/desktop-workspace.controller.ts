@@ -22,6 +22,7 @@ import {
   resourceId,
   workspaceBody,
   type PageQuery,
+  type ProjectPageQuery,
 } from './desktop-workspace.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { ProjectsService } from '../projects/projects.service.js';
@@ -109,7 +110,7 @@ export class DesktopWorkspaceController {
     await this.changed(this.projectDeletion.delete(resourceId(id)));
     return { accepted: true };
   }
-  @Get('projects') listProjects(@Query() query: PageQuery & { images?: string }) {
+  @Get('projects') listProjects(@Query() query: ProjectPageQuery) {
     return this.workspace.listProjects(query);
   }
   @Get('projects/name-availability') projectNameAvailability(

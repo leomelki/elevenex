@@ -152,14 +152,20 @@ export class DesktopWorkspaceActivityService
         return;
       this.hookSignatures.delete(event.sessionId);
       this.hookSignatures.set(event.sessionId, signature);
+      this.hookActive.delete(event.sessionId);
       if (snapshot.activityStatus !== 'idle' || snapshot.backgroundActive || snapshot.failed)
         this.hookActive.add(event.sessionId);
-      else this.hookActive.delete(event.sessionId);
       while (this.hookSignatures.size > capacity) {
         const [oldest] = this.hookSignatures.keys();
         if (oldest === undefined) break;
         this.hookSignatures.delete(oldest);
+      }
+      // Quiet hook signatures can expire without removing a running session
+      // from project and sidebar discovery. Bound live candidates separately.
+      if (this.hookActive.size > capacity) {
+        const [oldest] = this.hookActive;
         this.hookActive.delete(oldest);
+        this.hookSignatures.delete(oldest);
       }
       this.navigation.invalidate();
       this.delegation.change(event.sessionId);
