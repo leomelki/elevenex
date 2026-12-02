@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterNextRender, computed, inject, input, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { APP_INPUT_GUIDANCE, APP_SHARING_STOPPED, APP_VIDEO_MAX_AXIS, APP_VIDEO_MAX_BYTES, APP_VIDEO_MAX_PIXELS, type BackendClientError, type TaskAppFrame } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { H264Decoder } from '../media/h264-decoder';
 import { ButtonComponent, KbdComponent } from '../ui';
 import { AppInputQueue, appPoint } from './app-input';
@@ -42,6 +43,7 @@ export class AppStreamComponent {
     ? streamProblem(this.refusal() ?? this.error(), this.name(), this.place()) : null);
   readonly notice = computed(() => this.state() === 'live' && this.error() ? inputNotice(this.error(), this.place()) : null);
   readonly controlling = signal(false);
+  private readonly visibility = inject(WindowVisibilityService);
   private width = 0;
   private height = 0;
   private watchId?: string;
@@ -80,33 +82,33 @@ export class AppStreamComponent {
       if (this.watchId !== event.watchId || this.scopeId() !== event.scopeId) return;
       this.interrupt(event.reason, RETRYABLE_INTERRUPTION.has(event.reason));
     });
-    const visibility = () => {
-      if (this.error() === APP_SHARING_STOPPED) return;
-      if (document.hidden) this.disconnect();
-      else void this.start();
-    };
+    afterRenderEffect(() => {
+      const hidden = this.visibility.hidden();
+      untracked(() => {
+        if (this.error() === APP_SHARING_STOPPED) return;
+        if (hidden) this.disconnect();
+        else void this.start();
+      });
+    });
     const blur = () => this.release();
-    document.addEventListener('visibilitychange', visibility);
     window.addEventListener('blur', blur);
-    afterNextRender(() => void this.start());
     inject(DestroyRef).onDestroy(() => {
       this.disposed = true;
       frames?.(); closed?.();
-      document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('blur', blur);
       this.disconnect();
     });
   }
 
   async start(): Promise<void> {
-    if (this.disposed || document.hidden || this.watchId) return;
+    if (this.disposed || this.visibility.hidden() || this.watchId) return;
     this.cancelRetry();
     this.retryAttempt = 0;
     await this.connect();
   }
 
   private async connect(): Promise<void> {
-    if (this.disposed || document.hidden || this.watchId) return;
+    if (this.disposed || this.visibility.hidden() || this.watchId) return;
     const id = crypto.randomUUID();
     this.watchId = id;
     this.sequence = 0;
@@ -209,7 +211,7 @@ export class AppStreamComponent {
     // previously working stream with bounded fresh, read-only attachments.
     const delay = RETRY_DELAYS[this.retryAttempt];
     if (retry && delay !== undefined && (wasLive || this.retryAttempt > 0 ||
-        message === 'App window changed. Reopen the stream.') && !this.disposed && !document.hidden) {
+        message === 'App window changed. Reopen the stream.') && !this.disposed && !this.visibility.hidden()) {
       this.retryAttempt++;
       this.recovering.set(true);
       this.retryTimer = setTimeout(() => {
@@ -229,7 +231,7 @@ export class AppStreamComponent {
 
   private disconnect(): void {
     this.cancelRetry();
-    this.release(!this.disposed && !document.hidden && this.controlling() && this.keyboard().nativeElement === document.activeElement);
+    this.release(!this.disposed && !this.visibility.hidden() && this.controlling() && this.keyboard().nativeElement === document.activeElement);
     const id = this.watchId;
     this.watchId = undefined;
     this.receipt = undefined;

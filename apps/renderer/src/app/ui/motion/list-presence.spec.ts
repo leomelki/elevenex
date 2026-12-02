@@ -1,11 +1,26 @@
-import { describe, expect, it } from 'vitest';
-import { retainListRows } from './list-presence';
+import { Component, DestroyRef, ElementRef, inject, signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ListPresence, retainListRows } from './list-presence';
 
 interface Item { readonly id: string; readonly label: string }
 const keyOf = (item: Item): string => item.id;
 const original: readonly Item[] = Array.from({ length: 10 }, (_, index) => ({ id: `task-${index + 1}`, label: `Task ${index + 1}` }));
 
 describe('retained list identities', () => {
+  it('reuses unchanged rows on repeated snapshots and during unrelated additions and exits', () => {
+    const initial = retainListRows(original, [], keyOf, false);
+    expect(retainListRows([...original], initial, keyOf, true)).toBe(initial);
+    const renamed = { ...original[1]!, label: 'New name' };
+    const next = retainListRows([original[0]!, renamed, ...original.slice(3)], initial, keyOf, true);
+    expect(next[0]).toBe(initial[0]);
+    expect(next[1]?.value).toBe(renamed);
+    expect(next[2]?.present).toBe(false);
+    expect(next[3]).toBe(initial[3]);
+    const extended = retainListRows([...next.filter(row => row.present).map(row => row.value), { id: 'later', label: 'Added' }], next, keyOf, true);
+    expect(extended[2]).toBe(next[2]);
+  });
+
   it('shows initial history immediately and marks only later additions as entering', () => {
     const initial = retainListRows(original, [], keyOf, false);
     expect(initial.every(row => row.present && !row.entering)).toBe(true);
@@ -62,5 +77,48 @@ describe('retained list identities', () => {
     const settled = retainListRows([replacement], moving, keyOf, false);
     expect(settled).toEqual([{ key: replacement.id, value: replacement, present: true, entering: false }]);
     expect(retainListRows([], moving, keyOf, false)).toEqual([]);
+  });
+});
+
+@Component({
+  template: `@for (row of presence.rows(); track row.key) {
+    <div [attr.data-id]="row.key" (transitionend)="presence.settled(row.key, $event)"></div>
+  }`,
+})
+class PresenceHost {
+  readonly items = signal(original);
+  readonly presence = new ListPresence(this.items, keyOf, inject(ElementRef<HTMLElement>).nativeElement, inject(DestroyRef));
+}
+
+describe('fold transition batches', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('ignores present rows, removes a batch together and preserves a row revived before cleanup', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const fixture = TestBed.createComponent(PresenceHost);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const { presence, items } = fixture.componentInstance;
+    const folds = [...(fixture.nativeElement as HTMLElement).querySelectorAll('[data-id]')];
+    const transitionEnded = (fold: Element) => fold.dispatchEvent(
+      Object.assign(new Event('transitionend'), { propertyName: 'grid-template-rows' }),
+    );
+    const initial = presence.rows();
+    folds.forEach(transitionEnded);
+    expect(presence.rows()).toBe(initial);
+
+    items.set([]);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const leaving = presence.rows();
+    expect(leaving.every(row => !row.present)).toBe(true);
+    folds.forEach(transitionEnded);
+    expect(presence.rows()).toBe(leaving);
+    items.set([original[2]!]);
+    fixture.detectChanges();
+    await vi.waitFor(() => expect(presence.rows().map(row => row.value)).toEqual([original[2]]));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-id]')).toBe(folds[2]);
+    fixture.destroy();
   });
 });

@@ -18,6 +18,12 @@ tasks cancels a pending opening before startup. New shell, script launch, interr
 rerun and process close remain user actions. There are no agent terminal tools or
 chat-output mirrors. Existing agent approval flows are unchanged.
 
+Minimizing the window detaches the visible terminal, releases its WebGL
+renderer and pauses legacy metadata polling. Restoring it resumes from the
+retained output cursor. The backend shell keeps running independently.
+`scripts/desktop-capture/scenarios/terminal-visibility.mjs` checks this with
+a real native minimize and restore, including typing into the same terminal.
+
 The `/terminal-stream?closed` preview starts with the terminal inactive so capture
 scenarios can hold the initial list and startup replies before opening it.
 

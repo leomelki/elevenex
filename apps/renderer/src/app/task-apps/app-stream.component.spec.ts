@@ -1,7 +1,9 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { APP_SHARING_STOPPED, type BackendResult, type TaskAppFrame } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { H264Decoder } from '../media/h264-decoder';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { AppStreamComponent } from './app-stream.component';
 
 describe('App stream presentation', () => {
@@ -9,6 +11,35 @@ describe('App stream presentation', () => {
     TestBed.resetTestingModule();
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('releases the watch on minimize, ignores late pictures and resumes with a fresh watch', async () => {
+    const hidden = signal(false);
+    let receive!: (frame: TaskAppFrame) => void;
+    const watch = vi.fn<(scope: string, task: number, run: string, watch: string) => Promise<{ ok: true }>>()
+      .mockResolvedValue({ ok: true });
+    const unwatch = vi.fn(async () => undefined);
+    const decode = vi.spyOn(H264Decoder.prototype, 'decode');
+    TestBed.configureTestingModule({ providers: [
+      { provide: WindowVisibilityService, useValue: { hidden } },
+      { provide: ELEVENEX_BRIDGE, useValue: {
+        taskAppWatch: watch, taskAppUnwatch: unwatch,
+        onTaskAppFrame: (listener: typeof receive) => { receive = listener; },
+      } },
+    ] });
+    const fixture = TestBed.createComponent(AppStreamComponent);
+    for (const [key, value] of Object.entries({ scopeId: 'scope', taskId: 2, runId: 'app', name: 'Viewer' }))
+      fixture.componentRef.setInput(key, value);
+    fixture.detectChanges(); await fixture.whenStable();
+    const id = watch.mock.calls[0]![3];
+    hidden.set(true); fixture.detectChanges(); await fixture.whenStable();
+    expect(unwatch).toHaveBeenCalledExactlyOnceWith('scope', id);
+    receive({ scopeId: 'scope', taskId: 2, runId: 'app', watchId: id, sequence: 1, timestamp: 0,
+      width: 1, height: 1, codec: 'avc1.42E02A', key: true, data: Uint8Array.of(1) });
+    expect(decode).not.toHaveBeenCalled();
+    hidden.set(false); fixture.detectChanges(); await fixture.whenStable();
+    expect(watch).toHaveBeenCalledTimes(2);
+    expect(watch.mock.calls[1]![3]).not.toBe(id);
   });
 
   it('submits through decoder buffering, coalesces a paint burst and keeps logical display size', async () => {

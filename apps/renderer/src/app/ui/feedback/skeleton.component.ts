@@ -25,7 +25,10 @@ import {
       display: flex;
       flex-direction: column;
       gap: var(--space-1);
-      animation: reveal 1ms linear 150ms both;
+      /* Keep the rounded shapes together on one composited opacity animation. */
+      opacity: 0;
+      animation: shimmer 1.4s var(--ease-in-out) 150ms infinite;
+      animation-play-state: var(--ex-window-play-state, running);
     }
     .row {
       display: flex;
@@ -51,8 +54,6 @@ import {
         var(--skeleton-highlight, var(--line)) 50%,
         var(--skeleton-fill, var(--surface-sunken)) 65%
       );
-      background-size: 250% 100%;
-      animation: shimmer 1.4s linear infinite;
     }
     :host(.message) .row {
       height: var(--space-4);
@@ -66,13 +67,13 @@ import {
       }
     }
     @keyframes shimmer {
-      to {
-        background-position: -250% 0;
-      }
+      from, to { opacity: 1; }
+      50% { opacity: .68; }
     }
     @media (prefers-reduced-motion: reduce) {
-      i {
-        animation: none;
+      :host {
+        opacity: 1;
+        animation: reveal 1ms linear 150ms backwards;
       }
     }
   `,

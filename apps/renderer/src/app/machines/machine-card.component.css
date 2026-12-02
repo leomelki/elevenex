@@ -32,7 +32,7 @@
 .presence.live, .presence.busy { background: var(--running); border: 0; }
 .presence.failed { background: var(--attention); border: 0; }
 .presence.update { background: var(--review); border: 0; }
-.presence.busy { animation: breathe 1.4s ease-in-out infinite; }
+.presence.busy { animation: breathe 1.4s ease-in-out infinite var(--ex-window-play-state, running); }
 .presence.settled { animation: settle var(--dur-slow) var(--ease-spring) both; }
 .spacer { flex: 1; }
 .tag { flex: none; padding: 0 7px; border-radius: 9px; background: var(--surface-sunken); color: var(--ink-muted); font-size: var(--text-overline-size); line-height: var(--text-ui-line); font-weight: 600; white-space: nowrap; }

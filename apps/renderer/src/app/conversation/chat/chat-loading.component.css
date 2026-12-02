@@ -113,6 +113,7 @@
   }
   .exchanges {
     animation: breathe calc(3 * var(--dur-deliberate)) var(--ease-in-out) infinite alternate;
+    animation-play-state: var(--ex-window-play-state, running);
   }
   @keyframes breathe {
     from { opacity: 0.68; }

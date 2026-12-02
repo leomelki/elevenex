@@ -6,10 +6,9 @@ import { WindowVisibilityService } from "./shell/window-visibility.service";
   selector: "ex-root",
   imports: [RouterOutlet],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { "[class.ex-window-hidden]": "visibility.nativeHidden()" },
   template: `<router-outlet />`,
 })
 export class AppComponent {
   private readonly theme = inject(ThemeService);
-  protected readonly visibility = inject(WindowVisibilityService);
+  private readonly visibility = inject(WindowVisibilityService);
 }

@@ -38,6 +38,7 @@ import {
     }
     :host(.indeterminate) span {
       animation: glide 1.3s var(--ease-in-out) infinite;
+      animation-play-state: var(--ex-window-play-state, running);
     }
     @keyframes glide {
       from {

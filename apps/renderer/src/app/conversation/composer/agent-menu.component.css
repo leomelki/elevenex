@@ -308,6 +308,7 @@ header {
 }
 .refresh[aria-busy="true"] ex-icon {
   animation: refresh-turn 720ms linear 150ms infinite;
+  animation-play-state: var(--ex-window-play-state, running);
 }
 @keyframes refresh-turn {
   to { transform: rotate(1turn); }

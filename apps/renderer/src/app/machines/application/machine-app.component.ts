@@ -9,7 +9,8 @@ import { engineSteps, remoteEngineSteps } from './machine-presentation';
 import { RemoteChallengeDialogComponent } from './remote-challenge-dialog.component';
 import { MachineActionsService } from './machine-actions.service';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
-import { machineReach } from './machine-reach';
+import { FRESH_PROMPT_MS, LONG_OUTAGE_MS, machineReach } from './machine-reach';
+import { WindowVisibilityService } from '../../shell/window-visibility.service';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 
 type WaitingUpdate = NonNullable<RemoteConnectionStatus['updateWaiting']> & { readonly hostId: string; readonly name: string };
@@ -82,6 +83,7 @@ export class MachineAppComponent {
     computation: (challenge, previous) => challenge ?? previous?.value ?? null,
   });
   private readonly now = signal(Date.now());
+  private readonly visibility = inject(WindowVisibilityService);
   readonly islandMachine = computed(() => {
     const id = this.launcher.open() ? this.launcher.currentId() : this.launcher.pendingId() ?? this.launcher.selectedId();
     return this.launcher.machines().find(machine => machine.id === id) ?? this.launcher.machines()[0] ?? null;
@@ -145,11 +147,22 @@ export class MachineAppComponent {
   });
 
   constructor() {
+    const countdownEnd = computed(() => {
+      const since = this.outageSince();
+      return since === null ? null : Math.max(since + LONG_OUTAGE_MS, (this.askSince() ?? since) + FRESH_PROMPT_MS,
+        this.connection.state()?.environment.connection?.retryAt ?? 0);
+    });
     effect(onCleanup => {
-      if (!this.unreachable()) return;
-      this.now.set(Date.now());
-      const timer = setInterval(() => this.now.set(Date.now()), 1000);
-      onCleanup(() => clearInterval(timer));
+      const end = countdownEnd();
+      if (end === null || this.visibility.hidden()) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const tick = () => {
+        const now = Date.now();
+        this.now.set(now);
+        if (now < end) timer = setTimeout(tick, Math.min(1000, end - now));
+      };
+      tick();
+      onCleanup(() => clearTimeout(timer));
     });
     effect(() => { this.challenge(); this.challengeBusy.set(false); this.challengeError.set(''); this.reviewTrust.set(false); });
     let wasOffline = false;

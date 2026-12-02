@@ -3,6 +3,7 @@ import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import type { BackendResult, TaskTerminal, TaskTerminalList } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { TaskTerminalComponent } from './task-terminal.component';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 
 const terminal = (taskId: number, id = 1): TaskTerminal => ({
   id, taskId, title: 'zsh', cwd: '/task', branch: 'work', generation: 'generation',
@@ -15,6 +16,7 @@ async function settle(fixture: ComponentFixture<TaskTerminalComponent>): Promise
 }
 
 function setup(initial: readonly TaskTerminal[] = [], renderView = false) {
+  const hidden = signal(false);
   const rows = new Map<number, readonly TaskTerminal[]>([[1, initial]]);
   const page = (taskId: number): BackendResult<TaskTerminalList> => ({
     ok: true, value: { taskId, terminals: rows.get(taskId) ?? [], scripts: [], limit: 16 },
@@ -33,6 +35,7 @@ function setup(initial: readonly TaskTerminal[] = [], renderView = false) {
     taskTerminalRead: vi.fn(() => new Promise(() => {})),
   };
   TestBed.configureTestingModule({ providers: [
+    { provide: WindowVisibilityService, useValue: { hidden } },
     { provide: BackendClientService, useValue: { state: signal({ revision: 1, scope: { id: 'scope' } }) } },
     { provide: ELEVENEX_BRIDGE, useValue: bridge },
   ] });
@@ -42,7 +45,7 @@ function setup(initial: readonly TaskTerminal[] = [], renderView = false) {
   fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1 });
   const component = fixture.componentInstance;
   const lastClosed = vi.fn(); component.lastClosed.subscribe(lastClosed);
-  return { fixture, component, bridge, rows, page, lastClosed };
+  return { fixture, component, bridge, rows, page, lastClosed, hidden };
 }
 
 describe('Task terminal panel lifecycle', () => {
@@ -108,6 +111,33 @@ describe('Task terminal panel lifecycle', () => {
     fixture.componentRef.setInput('visible', false); await settle(fixture);
     fixture.componentRef.setInput('visible', true); await settle(fixture);
     expect(bridge.taskTerminalCreate).toHaveBeenCalledTimes(2);
+  });
+
+  it('suspends legacy metadata polling when minimized and resumes without starting another shell', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { fixture, bridge, rows, hidden } = setup([terminal(1)]);
+    fixture.componentRef.setInput('visible', true); await settle(fixture);
+    hidden.set(true); await settle(fixture);
+    bridge.taskTerminalList.mockClear();
+    rows.set(1, []);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bridge.taskTerminalList).not.toHaveBeenCalled();
+    hidden.set(false); await settle(fixture);
+    expect(bridge.taskTerminalList).toHaveBeenCalledTimes(1);
+    expect(bridge.taskTerminalCreate).not.toHaveBeenCalled();
+  });
+
+  it('waits for the first visible opening before reading or creating a terminal', async () => {
+    const { fixture, bridge, hidden } = setup();
+    hidden.set(true);
+    fixture.componentRef.setInput('visible', true); await settle(fixture);
+    expect(bridge.taskTerminalList).not.toHaveBeenCalled();
+    expect(bridge.taskTerminalCreate).not.toHaveBeenCalled();
+    hidden.set(false); await settle(fixture);
+    expect(bridge.taskTerminalCreate).toHaveBeenCalledExactlyOnceWith('scope', { taskId: 1 });
+    hidden.set(true); await settle(fixture);
+    hidden.set(false); await settle(fixture);
+    expect(bridge.taskTerminalCreate).toHaveBeenCalledTimes(1);
   });
 
   it('shows observed directories while keeping older engines compatible', async () => {

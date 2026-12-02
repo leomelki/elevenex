@@ -114,6 +114,7 @@ section:not(.open) .head[aria-expanded="true"] {
 .head.pending .verb,
 .head.pending .disclosure {
   animation: tool-pending calc(2 * var(--dur-deliberate)) var(--ease-in-out) infinite alternate;
+  animation-play-state: var(--ex-live-play-state, running);
 }
 @keyframes tool-pending {
   to {

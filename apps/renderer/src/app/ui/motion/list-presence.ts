@@ -10,22 +10,27 @@ export interface ListRow<T> {
 /** Keep removed identities in their old gaps until Fold closes. A key that
  * returns during its exit revives the same component and its local state. */
 export function retainListRows<T>(values: readonly T[], previous: readonly ListRow<T>[], keyOf: (value: T) => string, animate: boolean): readonly ListRow<T>[] {
-  const previousByKey = new Map(previous.map(row => [row.key, row]));
+  if (previous.length === values.length && previous.every((row, index) =>
+    row.present && row.value === values[index] && row.key === keyOf(row.value) && (animate || !row.entering))) return previous;
+  if (!animate) return values.map(value => ({ key: keyOf(value), value, present: true, entering: false }));
+
+  const removed = new Map(previous.map(row => [row.key, row]));
   const current = values.map(value => {
     const key = keyOf(value);
-    const before = previousByKey.get(key);
-    return { key, value, present: true, entering: before?.entering ?? (animate && !before) };
+    const row = removed.get(key);
+    removed.delete(key);
+    if (row?.present && row.value === value) return row;
+    return { key, value, present: true, entering: row ? row.entering : true };
   });
-  if (!animate) return current.map(row => ({ ...row, entering: false }));
-  const keys = new Set(current.map(row => row.key));
+  if (!removed.size) return current;
   const before = new Map<string, ListRow<T>[]>();
   let next = '';
   for (let index = previous.length - 1; index >= 0; index--) {
     const row = previous[index]!;
-    if (keys.has(row.key)) next = row.key;
+    if (!removed.has(row.key)) next = row.key;
     else {
       const group = before.get(next) ?? [];
-      group.push({ ...row, present: false, entering: false });
+      group.push(row.present ? { ...row, present: false, entering: false } : row);
       before.set(next, group);
     }
   }
@@ -40,7 +45,7 @@ export class ListPresence<T> {
   private readonly media = matchMedia('(prefers-reduced-motion: reduce)');
   private frame?: number;
   private cleanup?: ReturnType<typeof setTimeout>;
-  private exits = '';
+  private cleanupAt = Infinity;
   private readonly deadlines = new Map<string, number>();
 
   constructor(source: () => readonly T[], keyOf: (value: T) => string, host: HTMLElement, destroy: DestroyRef) {
@@ -52,7 +57,7 @@ export class ListPresence<T> {
       if (!this.media.matches) return;
       if (this.frame !== undefined) cancelAnimationFrame(this.frame);
       this.frame = undefined;
-      clearTimeout(this.cleanup);
+      this.scheduleCleanup(Infinity);
       this.deadlines.clear();
       this.rows.update(rows => rows.filter(row => row.present).map(row => ({ ...row, entering: false })));
     };
@@ -67,18 +72,23 @@ export class ListPresence<T> {
           this.rows.update(current => current.map(row => row.entering ? { ...row, entering: false } : row));
         });
       }
-      const exits = JSON.stringify(rows.filter(row => !row.present).map(row => row.key));
-      if (exits === this.exits) return;
-      this.exits = exits;
-      clearTimeout(this.cleanup);
-      const leaving = new Set(rows.filter(row => !row.present).map(row => row.key));
-      for (const key of this.deadlines.keys()) if (!leaving.has(key)) this.deadlines.delete(key);
-      if (!leaving.size) return;
-      // Hidden/zero-height rows may not emit transitionend. The fallback allows
-      // the next paint to start the transition before discarding closed rows.
-      const duration = parseFloat(getComputedStyle(host).getPropertyValue('--dur-base')) || 200;
-      for (const key of leaving) if (!this.deadlines.has(key)) this.deadlines.set(key, performance.now() + duration + 64);
-      this.scheduleCleanup();
+      let next = Infinity;
+      let fallback: number | undefined;
+      for (const row of rows) {
+        if (row.present) {
+          this.deadlines.delete(row.key);
+          continue;
+        }
+        let deadline = this.deadlines.get(row.key);
+        if (deadline === undefined) {
+          // Hidden and zero-height rows can finish without a transition event.
+          fallback ??= performance.now() + (parseFloat(getComputedStyle(host).getPropertyValue('--dur-base')) || 200) + 64;
+          deadline = fallback;
+          this.deadlines.set(row.key, deadline);
+        }
+        next = Math.min(next, deadline);
+      }
+      this.scheduleCleanup(next);
     });
     destroy.onDestroy(() => {
       if (this.frame !== undefined) cancelAnimationFrame(this.frame);
@@ -88,21 +98,32 @@ export class ListPresence<T> {
   }
 
   settled(key: string, event: TransitionEvent): void {
-    if (event.target !== event.currentTarget || event.propertyName !== 'grid-template-rows') return;
-    this.rows.update(rows => rows.filter(row => row.key !== key || row.present));
+    if (event.target !== event.currentTarget || event.propertyName !== 'grid-template-rows' || !this.deadlines.has(key)) return;
+    // Chromium dispatches one transitionend per fold. Share one removal pass
+    // across the batch and ignore ordinary opens/closes of rows still present.
+    this.deadlines.set(key, 0);
+    this.scheduleCleanup(0);
   }
 
-  private scheduleCleanup(): void {
-    let next = Infinity;
-    for (const deadline of this.deadlines.values()) next = Math.min(next, deadline);
+  private scheduleCleanup(next: number): void {
+    if (this.cleanupAt === next) return;
+    clearTimeout(this.cleanup);
+    this.cleanupAt = next;
     if (!Number.isFinite(next)) return;
     this.cleanup = setTimeout(() => {
+      this.cleanupAt = Infinity;
       const now = performance.now();
-      const expired = new Set([...this.deadlines].filter(([, deadline]) => deadline <= now).map(([key]) => key));
-      for (const key of expired) this.deadlines.delete(key);
-      this.rows.update(rows => rows.filter(row => row.present || !expired.has(row.key)));
-      // A stream of later changes must not postpone earlier exits indefinitely.
-      this.scheduleCleanup();
+      let remaining = Infinity;
+      const expired = new Set<string>();
+      for (const [key, deadline] of this.deadlines) {
+        if (deadline > now) remaining = Math.min(remaining, deadline);
+        else {
+          this.deadlines.delete(key);
+          expired.add(key);
+        }
+      }
+      if (expired.size) this.rows.update(rows => rows.filter(row => row.present || !expired.has(row.key)));
+      this.scheduleCleanup(remaining);
     }, Math.max(0, next - performance.now()));
   }
 }

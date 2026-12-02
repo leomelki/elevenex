@@ -21,6 +21,28 @@ class CountActionHost {
   readonly count = signal(9);
 }
 
+function observeLabelWidths() {
+  let observed: Element | undefined;
+  let deliver: (width: number) => void = () => { throw new Error('No observed label'); };
+  const disconnect = vi.fn(() => { observed = undefined; });
+  vi.stubGlobal('ResizeObserver', class implements ResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      deliver = width => {
+        if (!observed) throw new Error('No observed label');
+        callback([{
+          target: observed, contentRect: new DOMRect(0, 0, width, 18),
+          borderBoxSize: [{ inlineSize: width, blockSize: 18 }],
+          contentBoxSize: [], devicePixelContentBoxSize: [],
+        }], this);
+      };
+    }
+    observe(target: Element): void { observed = target; }
+    unobserve(target: Element): void { if (observed === target) observed = undefined; }
+    disconnect = disconnect;
+  });
+  return { deliver: (width: number) => deliver(width), observed: () => observed, disconnect };
+}
+
 describe("inline action swaps", () => {
   const animateDescriptor = Object.getOwnPropertyDescriptor(
     HTMLElement.prototype,
@@ -68,48 +90,24 @@ describe("inline action swaps", () => {
     fixture.destroy();
   });
   it('keeps the first attached portal label at natural width', async () => {
-    let resized: (() => void) | undefined;
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(callback: () => void) { resized = callback; }
-      observe(): void { /* driven after portal attachment */ }
-      disconnect(): void { /* no external resource in this fake */ }
-    });
+    const observer = observeLabelWidths();
     vi.stubGlobal('matchMedia', undefined);
-    const readStyle = getComputedStyle;
-    vi.stubGlobal('getComputedStyle', (element: Element) => {
-      const style = readStyle(element);
-      Object.defineProperty(style, 'width', { value: `${(element.textContent?.length ?? 0) * 10}px` });
-      return style;
-    });
     const fixture = TestBed.createComponent(ActionHost);
     const parent = fixture.nativeElement.parentElement as HTMLElement;
     fixture.nativeElement.remove(); fixture.detectChanges(); await fixture.whenStable();
     const host = fixture.nativeElement.querySelector('ex-ease-swap') as HTMLElement;
     const animate = vi.fn(() => ({ cancel: vi.fn(), onfinish: null }));
     Object.defineProperty(host, 'animate', { value: animate });
-    parent.appendChild(fixture.nativeElement); resized?.();
+    observer.deliver(0);
+    parent.appendChild(fixture.nativeElement); observer.deliver(40);
     expect(animate).not.toHaveBeenCalled();
-    fixture.componentInstance.label.set('Create task'); fixture.detectChanges(); await fixture.whenStable(); resized?.();
+    fixture.componentInstance.label.set('Create task'); fixture.detectChanges(); await fixture.whenStable(); observer.deliver(110);
     expect(animate).toHaveBeenCalledWith([{ width: '40px' }, { width: '110px' }], expect.anything());
     fixture.destroy();
   });
   it("keeps the native action mounted, retargets the painted width and settles reduced motion", async () => {
-    let resize: () => void = () => undefined;
     let reduced: () => void = () => undefined;
-    const disconnected = vi.fn(),
-      removed = vi.fn();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(callback: () => void) {
-          resize = callback;
-        }
-        observe() {
-          /* card text only */
-        }
-        disconnect = disconnected;
-      },
-    );
+    const observer = observeLabelWidths(), removed = vi.fn();
     const media = {
       matches: false,
       addEventListener: (_event: string, callback: () => void) => {
@@ -158,11 +156,14 @@ describe("inline action swaps", () => {
     const button = fixture.nativeElement.querySelector(
       "button",
     ) as HTMLButtonElement;
+    expect(observer.observed(), 'Measure the label without observing every animated frame of its host').toBe(button.querySelector('ex-ease-swap span'));
+    observer.deliver(40);
     expect(animate).not.toHaveBeenCalled();
     fixture.componentInstance.label.set("Create task");
     fixture.detectChanges();
     await fixture.whenStable();
-    resize();
+    expect(observer.observed()?.textContent?.trim()).toBe('Create task');
+    observer.deliver(110);
     expect(fixture.nativeElement.querySelector("button")).toBe(button);
     const widthCalls = () =>
       animate.mock.calls.filter(
@@ -176,7 +177,7 @@ describe("inline action swaps", () => {
     fixture.componentInstance.label.set("Next");
     fixture.detectChanges();
     await fixture.whenStable();
-    resize();
+    observer.deliver(40);
     expect(widthCalls().at(-1)?.[0]).toEqual([
       { width: "72px" },
       { width: "40px" },
@@ -187,7 +188,7 @@ describe("inline action swaps", () => {
       animations.every((animation) => animation.cancel.mock.calls.length > 0),
     ).toBe(true);
     fixture.destroy();
-    expect(disconnected).toHaveBeenCalledOnce();
+    expect(observer.observed()).toBeUndefined();
     expect(removed).toHaveBeenCalledWith("change", expect.any(Function));
   });
 });

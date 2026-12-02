@@ -6,6 +6,7 @@ import {
   type TemplateRef,
   type AnimationCallbackEvent,
   afterNextRender,
+  afterRenderEffect,
   computed,
   inject,
   input,
@@ -38,7 +39,6 @@ export class EaseSwapComponent<T = unknown> {
     typeof matchMedia === "function"
       ? matchMedia("(prefers-reduced-motion: reduce)")
       : undefined;
-  private observer?: ResizeObserver;
   private widthAnimation?: Animation;
   private readonly leaving = new Map<Animation, () => void>();
   private destroyed = false;
@@ -55,16 +55,23 @@ export class EaseSwapComponent<T = unknown> {
       this.leaving.clear();
     };
     this.motion?.addEventListener("change", settle);
-    afterNextRender(() => {
-      this.ready.set(true);
-      if (typeof ResizeObserver === "undefined") return;
-      // Layout sizes stay stable while an ancestor dialog or launch scales.
-      // Painted rectangles would feed that outer scale back into our width.
-      let width = this.element.isConnected ? parseFloat(getComputedStyle(this.element).width) || 0 : undefined;
-      this.observer = new ResizeObserver(() => {
-        if (this.destroyed || !this.element.isConnected) return;
-        const text = this.text()?.nativeElement;
-        const next = text ? parseFloat(getComputedStyle(text).width) || 0 : width ?? 0;
+    afterNextRender(() => this.ready.set(true));
+    if (typeof ResizeObserver !== "undefined") {
+      let width: number | undefined;
+      const observer = new ResizeObserver(entries => {
+        if (this.destroyed) return;
+        const label = this.text()?.nativeElement;
+        const entry = entries.find(entry => entry.target === label);
+        if (!entry) return;
+        if (!this.element.isConnected) {
+          width = undefined;
+          this.widthAnimation?.cancel();
+          this.widthAnimation = undefined;
+          return;
+        }
+        // The label's natural width is independent of the animated host and
+        // ancestor transforms. Only an interrupted glide needs the host width.
+        const next = entry.borderBoxSize[0]?.inlineSize ?? entry.contentRect.width;
         if (next === width) return;
         const previous = this.widthAnimation
           ? parseFloat(getComputedStyle(this.element).width) || 0
@@ -88,11 +95,15 @@ export class EaseSwapComponent<T = unknown> {
             this.widthAnimation = undefined;
         };
       });
-      this.observer.observe(this.element);
-    });
+      afterRenderEffect(onCleanup => {
+        const label = this.text()?.nativeElement;
+        if (!label) return;
+        observer.observe(label, { box: "border-box" });
+        onCleanup(() => observer.disconnect());
+      });
+    }
     inject(DestroyRef).onDestroy(() => {
       this.destroyed = true;
-      this.observer?.disconnect();
       this.widthAnimation?.cancel();
       this.motion?.removeEventListener("change", settle);
       for (const [animation, done] of this.leaving) {

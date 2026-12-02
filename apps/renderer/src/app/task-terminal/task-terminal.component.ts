@@ -10,6 +10,7 @@ import {
   inject,
   input,
   isDevMode,
+  linkedSignal,
   output,
   signal,
   untracked,
@@ -17,6 +18,7 @@ import {
 } from "@angular/core";
 import type { TaskTerminal, TerminalBrowserIntent, TaskTerminalPreferences } from "@elevenex/shared";
 import { TerminalViewComponent, type TerminalTab } from "../views";
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { ButtonComponent, ToastComponent } from "../ui";
 import {
   TaskTerminalStore,
@@ -73,6 +75,8 @@ export class TaskTerminalComponent {
   private readonly started = signal(false);
   readonly selection = input<TerminalSelection | null>(null);
   readonly visible = input(false);
+  private readonly visibility = inject(WindowVisibilityService);
+  private readonly presenting = computed(() => this.visible() && !this.visibility.hidden());
   readonly available = input(true);
   readonly askAvailable = input(false);
   /** External-browser handoff feedback belongs to the selected task/terminal. */
@@ -85,6 +89,7 @@ export class TaskTerminalComponent {
   private readonly styles = inject(TerminalStylePolicy);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private focusOnAttach = false;
+  private minimizedFocusKey?: string;
   private readonly host = viewChild<ElementRef<HTMLElement>>("surface");
   private readonly resumeButton = viewChild<unknown, ElementRef<HTMLButtonElement>>('resumeButton', { read: ElementRef });
   private readonly surfaces = new Map<string, SurfaceEntry>();
@@ -191,14 +196,20 @@ export class TaskTerminalComponent {
           this.tabTask = key;
           this.animateTabs.set(false);
         }
-        this.store.select(selected, this.visible());
+        this.store.select(selected, this.presenting());
       }
     });
+    // A logical opening starts the first time this task is actually shown.
+    // Minimizing during that opening must neither cancel nor replay a create.
+    const openedTask = linkedSignal<{ key: string; presenting: boolean }, string>({
+      source: () => {
+        const target = this.store.selection();
+        return { key: this.visible() && target ? `${this.machineId()}:${target.taskId}` : '', presenting: this.presenting() };
+      },
+      computation: ({ key, presenting }, previous) => presenting || previous?.value === key ? key : '',
+    });
     afterRenderEffect((onCleanup) => {
-      const target = this.store.selection();
-      const key = this.visible() && target
-        ? `${this.machineId()}:${target.taskId}`
-        : "";
+      const key = openedTask();
       const available = this.available() && this.store.connected();
       if (key !== this.openingTask) {
         this.openingTask = key;
@@ -220,16 +231,18 @@ export class TaskTerminalComponent {
     afterRenderEffect(() => {
       const selection = this.store.selection(),
         id = this.store.active(),
-        visible = this.visible(),
+        presenting = this.presenting(),
         host = this.host()?.nativeElement,
         terminal = this.current();
-      const key = id && selection && terminal && visible && host
+      const surfaceKey = id && selection && terminal && this.visible() && host
         ? JSON.stringify([this.machineId(), selection.scopeId, selection.taskId, id,
           terminal.generation, this.protocolVersion(), this.store.connected(), this.available()])
         : '';
+      const key = presenting ? surfaceKey : '';
       // Attachment work reads/writes metadata and seen cursors. Those are not
       // lifetime dependencies: tracking them creates a detach/attach feedback loop.
       untracked(() => {
+        if (this.minimizedFocusKey !== surfaceKey) this.minimizedFocusKey = undefined;
         if (key === this.attachmentKey && host === this.attachmentHost) {
           if (this.attached && terminal) {
             this.attached.terminal = terminal;
@@ -238,6 +251,8 @@ export class TaskTerminalComponent {
           }
           return;
         }
+        if (!presenting && surfaceKey && this.attachmentKey === surfaceKey &&
+            this.attached?.surface.terminal.textarea === document.activeElement) this.minimizedFocusKey = surfaceKey;
         this.stopAttachment();
         this.attachmentKey = key;
         this.attachmentHost = host;
@@ -398,7 +413,9 @@ export class TaskTerminalComponent {
     entry.surface.attach(host, this.canType(entry), true);
     entry.surface.terminal.options.windowsPty = terminal.windowsPty;
     entry.surface.localEcho.setEnabled(this.prediction());
-    if (this.focusOnAttach && this.available()) {
+    const restoreFocus = this.minimizedFocusKey === this.attachmentKey && document.activeElement === document.body;
+    this.minimizedFocusKey = undefined;
+    if ((this.focusOnAttach || restoreFocus) && this.available()) {
       this.focusOnAttach = false;
       entry.surface.focus();
     }

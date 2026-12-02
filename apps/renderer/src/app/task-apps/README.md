@@ -63,6 +63,8 @@ selects each viewer attachment. Readers reject obsolete replies and frames.
 Blur releases input. Hiding or destroying the surface drops the watch and
 clears its pixels. Reconnecting a stream requests a new keyframe. The open
 workspace side panel polls bounded run metadata while its window is visible.
+Minimizing the native window suspends both the watch and metadata polling,
+including on desktops where the document still reports itself visible.
 Video and log polling require the Apps view. Reads stop on a transport error.
 A stop with an unknown
 outcome refreshes metadata before the user can choose another action.

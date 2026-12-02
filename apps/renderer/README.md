@@ -185,6 +185,10 @@ preview-only backend adapter. Its fixture never enters the production build.
 - Observers, subscriptions, timers, scheduled frames and WAAPI animations are
   disposed by their owning component/directive. Reduced motion disables movement
   and loops. Motion never gates user input.
+- A loading skeleton shares one opacity animation across its rows. Looping
+  indicators pause when the document is hidden or the native window is
+  minimized, including in CDK overlays. Connection and loading indicators
+  can still animate during visible recovery.
 - Running status indicators rotate their HTML host so Chromium can composite
   them without repeated SVG layout. A separate inner surface owns one-shot
   status changes; changing reduced motion cancels those effects immediately.

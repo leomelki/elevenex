@@ -9,7 +9,7 @@
   pointer-events: none;
   transition: opacity var(--dur-base) var(--ease-out);
 }
-:host(.hidden) { visibility: hidden; }
+:host(.hidden) { visibility: hidden; --ex-live-play-state: paused; }
 :host(.leaving) { opacity: 0; }
 
 /* The hovered group extends downward: the group above draws the top half of
@@ -22,7 +22,7 @@
   transform-origin: top;
   animation: session-dock-reach var(--dur-base) var(--ease-out) both;
 }
-.extension-fill { position: absolute; inset: 0; border-radius: inherit; background: var(--dock-fill); animation: session-dock-breathe-extension var(--breath) var(--ease-in-out) infinite; }
+.extension-fill { position: absolute; inset: 0; border-radius: inherit; background: var(--dock-fill); animation: session-dock-breathe-extension var(--breath) var(--ease-in-out) infinite var(--ex-live-play-state, running); }
 /* The tree guide continues into the slot. */
 .extension::before { content: ''; position: absolute; z-index: 1; left: var(--space-4); top: 0; height: 30px; border-left: 1px dashed var(--accent); }
 /* Hidden children: a stacked edge says the slot comes after them. */
@@ -60,8 +60,8 @@
   box-shadow: var(--shadow-raised);
   opacity: 1;
 }
-.chip.docked .fill { animation: session-dock-breathe-fill var(--breath) var(--ease-in-out) infinite; }
-.chip.docked .content { animation: session-dock-breathe-content var(--breath) var(--ease-in-out) infinite; }
+.chip.docked .fill { animation: session-dock-breathe-fill var(--breath) var(--ease-in-out) infinite var(--ex-live-play-state, running); }
+.chip.docked .content { animation: session-dock-breathe-content var(--breath) var(--ease-in-out) infinite var(--ex-live-play-state, running); }
 /* Committed: hold a steady ghost until the confirmed row replaces it. */
 :host(.landing) .chip .fill, :host(.landing) .chip .content { animation: none; }
 

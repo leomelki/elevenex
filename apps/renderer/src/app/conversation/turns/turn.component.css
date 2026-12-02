@@ -10,8 +10,26 @@
   box-shadow: var(--focus-ring);
 }
 /* ReplyMark owns the tile; the turn owns its entry and live ring. */
-:host.live .mark {
-  animation: breathe calc(var(--dur-deliberate) * 4) var(--ease-in-out) infinite;
+@media (prefers-reduced-motion: no-preference) {
+  :host.live .mark {
+    position: relative;
+    isolation: isolate;
+  }
+  :host.live .mark::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    border-radius: inherit;
+    box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 40%, transparent);
+    opacity: 0;
+    /* A 32px ring scaled down to the 28px tile starts flush with its edge.
+       Keep the shadow behind the tile and composite its spread and opacity. */
+    transform: scale(0.875);
+    animation: breathe calc(var(--dur-deliberate) * 4) var(--ease-in-out) infinite;
+    animation-play-state: var(--ex-live-play-state, running);
+  }
 }
 :host.arriving {
   /* Follow the 380ms bubble flight by one small beat; reserve layout from frame one. */
@@ -19,11 +37,6 @@
 }
 :host.arriving .mark {
   animation: turn-mark-arrive var(--dur-glide) var(--ease-spring) var(--dur-instant) both;
-}
-:host.arriving.live .mark {
-  animation:
-    turn-mark-arrive var(--dur-glide) var(--ease-spring) var(--dur-instant) both,
-    breathe calc(var(--dur-deliberate) * 4) var(--ease-in-out) infinite;
 }
 @keyframes turn-arrive {
   from {
@@ -207,6 +220,7 @@ footer {
 :host.pending .work-label,
 :host.pending .chevron {
   animation: work-pending calc(2 * var(--dur-deliberate)) var(--ease-in-out) infinite alternate;
+  animation-play-state: var(--ex-live-play-state, running);
 }
 @keyframes work-pending {
   to {
@@ -262,7 +276,8 @@ footer ex-turn-acts {
 }
 @keyframes breathe {
   50% {
-    box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 40%, transparent);
+    opacity: 1;
+    transform: scale(1);
   }
 }
 @media (hover: none) {
@@ -278,9 +293,7 @@ footer ex-turn-acts {
     /* This opacity-only fade is the exception to the global reduced-motion reset. */
     animation-duration: 160ms !important;
   }
-  :host.live .mark,
-  :host.arriving .mark,
-  :host.arriving.live .mark {
+  :host.arriving .mark {
     animation: none;
   }
   .chevron ex-icon,
@@ -299,9 +312,6 @@ footer ex-turn-acts {
 
 .reach-line { color: var(--ink-muted); font-size: var(--text-caption-size); line-height: var(--text-ui-line); padding: var(--space-2) 0; }
 .reach-line b { font-weight: 500; color: var(--attention); }
-
-:host(.live) .mark { animation-play-state: var(--ex-live-play-state, running); }
-:host(.live.arriving) .mark { animation-play-state: running, var(--ex-live-play-state, running); }
 
 .agent-outcomes { display: flex; flex-wrap: wrap; gap: var(--space-1); flex: 1 0 100%; min-width: 0; }
 .agent-chip {
