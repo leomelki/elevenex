@@ -115,8 +115,7 @@ button {
 button:hover {
   color: var(--ink);
 }
-button:focus-visible,
-.table-scroll:focus-visible {
+button:focus-visible {
   outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }

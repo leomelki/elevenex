@@ -3,11 +3,11 @@
   grid-template-columns: 28px minmax(0, 1fr);
   gap: 10px;
   max-width: var(--chat-max);
-  outline: none;
 }
+/* Visibility follows the global container focus policy in styles.css. */
 :host:focus-visible {
   border-radius: var(--radius-sm);
-  box-shadow: var(--focus-ring);
+  outline-offset: var(--space-1);
 }
 /* ReplyMark owns the tile; the turn owns its entry and live ring. */
 @media (prefers-reduced-motion: no-preference) {

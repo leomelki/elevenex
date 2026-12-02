@@ -201,6 +201,14 @@ preview-only backend adapter. Its fixture never enters the production build.
 - Menus/popovers use CDK overlay/focus facilities. Native buttons retain native
   disabled, keyboard and form semantics. The button primitive is used as
   `<button exButton variant="primary">…</button>`; icon actions require a label.
+- Focus indicators: controls (buttons, links, roles such as `option`/`tab`) draw
+  `--focus-ring` on `:focus-visible`; text fields turn their border accent.
+  Non-control focus targets — scroll regions, panes, transcript turns and
+  `tabindex="-1"` dialog/heading targets — never paint a ring after a click or a
+  script-driven `focus()`. `styles.css` shows a 1px accent edge on `tabindex="0"`
+  containers only while `FocusNavigationService` reports Tab/F6 navigation. A
+  container component may shape that edge (`outline-offset`, `border-radius`,
+  `outline-color`) but must not set its own ring, `box-shadow` or `outline: none`.
 
 Use the shared [dropdown components](src/app/ui/dropdown/README.md) for ordinary
 single-choice controls and action menus. Task stages, workspace selection,

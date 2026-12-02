@@ -8,7 +8,8 @@
   line-height: var(--text-ui-line);
 }
 .panel { display: flex; flex-direction: column; gap: var(--space-2); padding: 10px; white-space: normal; }
-.panel:focus-visible { outline: 2px solid color-mix(in oklab, var(--accent) 60%, var(--ink-inverse)); outline-offset: -4px; border-radius: 18px; }
+/* Longhands only: the global container focus policy decides whether the edge shows. */
+.panel:focus-visible { outline-width: 2px; outline-color: color-mix(in oklab, var(--accent) 60%, var(--ink-inverse)); outline-offset: -4px; border-radius: 18px; }
 header, .row { display: flex; align-items: center; }
 header { gap: 10px; padding: 2px 2px 0; }
 .machine-icon {

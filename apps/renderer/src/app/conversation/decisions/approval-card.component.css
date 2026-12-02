@@ -1,11 +1,11 @@
 :host {
   display: block;
   max-width: var(--chat-max);
-  outline: none;
 }
+/* Visibility follows the global container focus policy in styles.css. */
 :host:focus-visible {
   border-radius: var(--radius-md);
-  box-shadow: var(--focus-ring);
+  outline-offset: var(--space-1);
 }
 section {
   padding: var(--space-3);

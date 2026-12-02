@@ -23,7 +23,17 @@ button:disabled { cursor: default; }
 a { color: var(--accent); }
 button, input, textarea, select, a, [tabindex] { outline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--accent); }
+/* Containers (scroll regions, panes, transcript turns, dialog focus targets) take
+   focus to hold a position or allow keyboard scrolling. They are not controls, so
+   they never frame themselves after a click or a script-driven focus move; a quiet
+   inset edge appears only during Tab navigation (see FocusNavigationService).
+   Zero-specificity groups let component rules override either state. */
+:where([tabindex]:not(button, a[href], input, select, textarea, summary, [contenteditable="true"], [contenteditable=""], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="treeitem"], [role="slider"], [role="separator"], [role="spinbutton"], [role="combobox"], [role="gridcell"], [role="row"])):focus-visible { outline: none; }
+:where(.ex-keyboard-nav) :where([tabindex="0"]:not(button, a[href], input, select, textarea, summary, [contenteditable="true"], [contenteditable=""], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="treeitem"], [role="slider"], [role="separator"], [role="spinbutton"], [role="combobox"], [role="gridcell"], [role="row"])):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 input, textarea, select { background: var(--surface-raised); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+/* Text fields match :focus-visible on every click. Their border takes the accent
+   instead of an offset ring; borderless fields inside a styled wrapper opt out. */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"], [type="button"], [type="submit"], [type="reset"]), textarea, select):focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 textarea { resize: vertical; }
 ::selection { background: var(--accent-soft); color: var(--ink); }
 /* xterm paints selection in its renderer. Keep its accessibility mirror invisible. */

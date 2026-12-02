@@ -6,11 +6,11 @@
   color: var(--ink);
   font-size: var(--text-body-size);
   line-height: var(--text-body-line);
-  outline: none;
 }
+/* Visibility follows the global container focus policy in styles.css. */
 :host:focus-visible {
   border-radius: var(--radius-sm);
-  box-shadow: var(--focus-ring);
+  outline-offset: var(--space-1);
 }
 :host.user {
   transform-origin: bottom right;
