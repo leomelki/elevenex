@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-/** Parent-to-child and native inspector flows through the production connected workspace. */
+/** Delegated sessions and native agent conversations through the connected workspace. */
 export default async function* (capture) {
   await capture.evaluate(() => { if (location.pathname !== '/connected-workspace') location.href = '/connected-workspace'; });
   await capture.waitFor(() => !!document.querySelector('ex-workspace-navigation ex-task-list'));
@@ -103,12 +103,11 @@ export default async function* (capture) {
   yield { name: 'dark-settled-turn', inspect: ['.agent-outcomes', 'ex-turn footer'] };
   const inspect = '.agent-outcomes button[aria-label^="Audit the callback paths"]';
   await capture.click(inspect);
-  await capture.waitFor(() => document.querySelector('.agent-dialog .pinned-result')?.checkVisibility());
+  await capture.waitFor(() => document.querySelector('.agent-conversation .pinned-result')?.checkVisibility());
   await finish();
-  yield { name: 'dark-native-agent-result', inspect: ['.agent-dialog', '.pinned-result', '.agent-dialog .assignment'] };
-  await capture.press('Escape');
-  await capture.waitFor(() => !document.querySelector('.agent-dialog'));
-  assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), inspect), true);
+  yield { name: 'dark-native-agent-result', inspect: ['.agent-conversation', '.pinned-result', '.agent-conversation .assignment'] };
+  await capture.click('.agent-conversation .agent-breadcrumb button');
+  await capture.waitFor(() => !document.querySelector('.agent-conversation'));
 
   // A delegated session inspects in the same modal, reading the child transcript without leaving the parent.
   const sessionChip = '.agent-outcomes button[aria-label^="Review the retry boundary"]';
@@ -116,17 +115,15 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('.agent-dialog .open-session')?.checkVisibility() &&
     document.querySelector('.agent-dialog .pinned-result')?.textContent.includes('Both requests can reach the provider'));
   assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .lineage').textContent), /Codex session started by the parent agent/);
-  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .siblings .position').textContent), /1 of 3/);
+  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .siblings .position').textContent), /1 of 2/);
   await finish();
   yield { name: 'dark-session-inspector', inspect: ['.agent-dialog', '.agent-dialog .open-session', '.agent-dialog .siblings'] };
-  // Mixed boards step between session and native targets.
+  // The dialog stays within delegated sessions. Native agents open in the workspace.
   await capture.press('ArrowDown', 1);
-  await capture.press('ArrowDown', 1);
-  await capture.waitFor(() => document.querySelector('.agent-dialog h2')?.textContent.includes('Audit the callback paths') &&
-    !document.querySelector('.agent-dialog .open-session'));
+  await capture.waitFor(() => document.querySelector('.agent-dialog h2')?.textContent.includes('Write regression tests') &&
+    document.querySelector('.agent-dialog .open-session'));
   await finish();
-  yield { name: 'dark-mixed-sibling-native', inspect: ['.agent-dialog', '.agent-dialog .siblings'] };
-  await capture.press('ArrowUp', 1);
+  yield { name: 'dark-delegated-sibling', inspect: ['.agent-dialog', '.agent-dialog .siblings'] };
   await capture.press('ArrowUp', 1);
   await capture.waitFor(() => document.querySelector('.agent-dialog .open-session')?.checkVisibility());
   await capture.click('.agent-dialog .open-session');

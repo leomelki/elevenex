@@ -86,8 +86,8 @@ export default async function* (capture) {
   assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .stop')?.checkVisibility(), batch), false);
   await capture.evaluate(selector => document.querySelector(selector + ' .primary-action').focus(), batch);
   await capture.press('Enter');
-  await capture.waitFor(() => document.querySelector('.agent-dialog .lineage')?.textContent.includes('Antigravity subagent'));
-  await capture.waitFor(() => document.querySelector('.agent-dialog .banner')?.textContent.includes('Partial history.'));
-  yield { name: 'dark-antigravity-batch', inspect: ['.agent-dialog', '.agent-dialog .transcript'] };
-  await capture.press('Escape');
+  await capture.waitFor(() => document.querySelector('.agent-conversation .lineage')?.textContent.includes('Antigravity subagent'));
+  await capture.waitFor(() => document.querySelector('.agent-conversation .banner')?.textContent.includes('Partial history.'));
+  yield { name: 'dark-antigravity-batch', inspect: ['.agent-conversation', '.agent-conversation .transcript'] };
+  await capture.click('.agent-conversation .agent-breadcrumb button');
 }

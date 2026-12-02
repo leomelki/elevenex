@@ -40,6 +40,18 @@ describe('Claude transcript notices', () => {
     expect(claudeUserDisplay('Compressed context', { isCompactSummary: true })).toBeNull();
     expect(claudeUserDisplay('Can you check this?\n' + stop, {})).toMatchObject({ kind: 'user' });
   });
+  it('links a named peer handback to its native child and keeps the report Markdown', () => {
+    const handback = '<agent-message from="reviewer">\n[Subagent hand-back] Final report. The report follows:\n' +
+      '  **Ready**.\n  \n  - First check passed.\n</agent-message>';
+    const rows = linkClaudeTaskNotices([
+      item('start', 1, { kind: 'tool_use', toolKind: 'task_agent', toolName: 'Agent', toolUseId: 'call', toolInput: { name: 'reviewer' } }),
+      item('launch', 2, { kind: 'tool_result', toolUseId: 'call', providerToolResult: { agentId: 'child' } }),
+      item('return', 3, claudeUserDisplay(handback, {}) ?? {}),
+    ]);
+    expect(rows[2].content).toBe('Received a final response from reviewer\n\n**Ready**.\n\n- First check passed.');
+    expect(chatAgentEntry(rows[2])?.result?.agents).toMatchObject([{ agentId: 'child', status: 'completed' }]);
+    expect(claudeUserDisplay(handback, { origin: { kind: 'human' } })).toEqual({ kind: 'user', content: handback });
+  });
 
   it('deduplicates task event and transcript echo and uses the verified child tool', () => {
     const echo = claudeUserDisplay(

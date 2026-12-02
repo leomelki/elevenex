@@ -22,7 +22,7 @@
         </span>
       </ng-template>
     }
-    @if (allowNesting() && !session().local) {
+    @if (allowNesting() && !session().local && session().kind !== 'native-agent') {
       <button class="move-menu" type="button" [attr.aria-label]="'Move ' + session().title" exTooltip="Move session" [cdkMenuTriggerFor]="moves"><ex-icon name="more" [size]="14" /></button>
       <ng-template #moves>
         <ex-dropdown-menu label="Move session">
@@ -39,7 +39,7 @@
   <ex-fold [open]="(expanded() && !!childCount()) || !!priorityChildren().length">
     <div class="children" [class.selected-family]="containsSelection() || selected() === session().id">
       @for (row of presence.rows(); track row.key) {
-        <ex-fold [open]="row.present && !row.entering && (expanded() || isPriority(row.value.status))" (transitionend)="presence.settled(row.key, $event)">
+        <ex-fold [open]="row.present && !row.entering && (expanded() || isPriorityChild(row.value))" (transitionend)="presence.settled(row.key, $event)">
           <ex-session-branch [session]="row.value" [sessions]="sessions()" [selected]="selected()"
             [allowArchive]="allowArchive()" [allowNesting]="allowNesting()"
             [class.child-arrived]="row.entering && row.value.kind === 'delegated'"

@@ -97,6 +97,7 @@ export interface ClaudeTranscriptItem {
     senderId?: string;
     recipient?: string;
     messageType: 'message' | 'result';
+    resultStatus?: 'error' | 'stopped' | 'unavailable';
     body?: string;
     bodyUnavailable: boolean;
   };

@@ -31,10 +31,17 @@ export class SessionBranchComponent {
   readonly moveRequested = output<SessionMoveIntent>();
   readonly childrenRequested = output<{ readonly sessionId: string; readonly earlier?: boolean }>();
   protected readonly drag = inject(SessionNestingDragDirective, { optional: true });
-  protected readonly children = computed(() => this.session().parentId ? noChildren :
-    this.sessions().filter(row => row.parentId === this.session().id));
-  protected readonly isPriority = isWorkspacePriorityStatus;
-  protected readonly priorityChildren = computed(() => this.children().filter(child => this.isPriority(child.status)));
+  protected readonly children = computed(() => {
+    const root = this.session();
+    return root.kind === 'native-agent' ? noChildren : this.sessions().filter(row =>
+      row.parentId === root.id && (!root.parentId || row.kind === 'native-agent'));
+  });
+  private readonly nativePriorityParents = computed(() => new Set(this.sessions().filter(row =>
+    row.kind === 'native-agent' && isWorkspacePriorityStatus(row.status)).map(row => row.parentId)));
+  protected isPriorityChild(row: TaskSession): boolean {
+    return isWorkspacePriorityStatus(row.status) || this.nativePriorityParents().has(row.id);
+  }
+  protected readonly priorityChildren = computed(() => this.children().filter(child => this.isPriorityChild(child)));
   protected readonly canExpand = computed(() => this.childCount() > this.priorityChildren().length ||
     this.session().moreChildren || this.session().earlierChildren);
   protected readonly disclosureLabel = computed(() => {
@@ -43,9 +50,13 @@ export class SessionBranchComponent {
       : (this.expanded() ? 'Collapse children of ' : 'Expand children of ');
     return prefix + this.session().title;
   });
-  protected readonly containsSelection = computed(() => this.children().some(row => row.id === this.selected()));
+  protected readonly containsSelection = computed(() => {
+    const selected = this.selected();
+    const parent = this.sessions().find(row => row.id === selected && row.kind === 'native-agent')?.parentId;
+    return this.children().some(row => row.id === selected || row.id === parent);
+  });
   protected readonly expanded = linkedSignal<{ id: string; selected: boolean }, boolean>({ source: () => ({ id: this.session().id, selected: this.containsSelection() || this.drag?.droppedParent() === this.session().id }), computation: (value, previous) => value.selected || (previous?.source.id === value.id && previous.value) || false });
-  protected readonly targets = computed(() => this.sessions().filter(row => !row.parentId && !row.local && row.id !== this.session().id).slice(0, 20));
+  protected readonly targets = computed(() => this.sessions().filter(row => !row.parentId && !row.local && row.kind !== 'native-agent' && row.id !== this.session().id).slice(0, 20));
   protected readonly dropActive = computed(() => this.drag?.target()?.id === this.session().id);
   /** The count includes a session that is docked here or landing here. */
   protected readonly pending = computed(() => this.dropActive() || this.drag?.landing()?.parentId === this.session().id);
@@ -59,11 +70,15 @@ export class SessionBranchComponent {
     const root = session.parentId ? this.sessions().find(row => row.id === session.parentId) : session;
     return !!root && !drag.accepts(root);
   });
-  protected readonly childCount = computed(() => this.session().childCount ?? this.children().length);
+  private readonly nativeChildCount = computed(() => this.children().filter(child => child.kind === 'native-agent').length);
+  protected readonly childCount = computed(() => {
+    const durable = this.session().childCount;
+    return durable === undefined ? this.children().length : durable + this.nativeChildCount();
+  });
   protected readonly summary = computed(() => !this.expanded() && !this.pending() ? this.session().childSummary : undefined);
   protected readonly rollupLabel = computed(() => {
     const summary = this.summary(), count = this.childCount();
-    if (!summary) return count + (count === 1 ? ' child session' : ' child sessions');
+    if (!summary) return count + (this.nativeChildCount() ? ' child conversation' : ' child session') + (count === 1 ? '' : 's');
     const state = { attention: 'need you', failed: 'failed', running: 'running', done: 'finished' }[summary.status];
     return summary.count + ' of ' + count + ' ' + (summary.status === 'attention' && summary.count === 1 ? 'needs you' : state);
   });
@@ -76,7 +91,8 @@ export class SessionBranchComponent {
   private readonly compactChildren = computed(() => {
     const children = this.children(), selected = this.selected();
     const required = new Set(this.priorityChildren());
-    const selectedChild = children.find(child => child.id === selected);
+    const parent = this.sessions().find(row => row.id === selected && row.kind === 'native-agent')?.parentId;
+    const selectedChild = children.find(child => child.id === selected || child.id === parent);
     if (selectedChild) required.add(selectedChild);
     const recent = new Set(children.filter(child => !required.has(child)).slice(-Math.max(1, compactChildLimit - required.size)));
     return children.filter(child => required.has(child) || recent.has(child));

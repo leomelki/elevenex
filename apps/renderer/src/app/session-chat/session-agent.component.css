@@ -15,6 +15,34 @@
 .agent-dialog:focus {
   outline: none;
 }
+.agent-conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: min(100%, calc(var(--chat-max) + 2 * var(--space-6)));
+  min-width: 0;
+  min-height: 0;
+  margin-inline: auto;
+  overflow: auto;
+  color: var(--ink);
+}
+.agent-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) var(--space-6) 0;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+}
+.agent-breadcrumb button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-breadcrumb span { flex: none; }
+.agent-conversation > .transcript { min-height: min(132px, 30vh); }
 
 /* Header: identity, live facts and window actions. */
 header {

@@ -14,7 +14,7 @@
         @let sessionId = destination?.kind === 'session' ? destination.session.sessionId : null;
         @let decision = sessionId !== null && agent.status === 'waiting';
         @let retry = sessionId !== null && agent.status === 'error';
-        @let primaryLabel = decision ? 'Open to answer' : retry ? 'Open to retry' : sessionId !== null ? 'Open session' : 'Inspect';
+        @let primaryLabel = decision ? 'Open to answer' : retry ? 'Open to retry' : sessionId !== null ? 'Open session' : 'Open agent';
         @let sessionDisabled = sessionId !== null && controlsDisabled();
         <li class="agent" [attr.data-state]="agent.status" [attr.data-agent-source]="sessionId">
           <span class="avatar" [attr.data-flip]="agent.id" data-agent-mark>
@@ -69,8 +69,8 @@
                 [attr.data-agent-session]="sessionId" [attr.aria-disabled]="sessionDisabled || !active() ? true : null"
                 [attr.aria-label]="primaryLabel + ' for ' + agent.title"
                 (click)="request(agent, decision ? 'answer' : retry ? 'message' : 'open', $event)">
-                {{ primaryLabel === 'Open session' ? 'Open' : primaryLabel }}
-                @if (sessionId !== null) { <ex-icon [name]="decision ? 'hand' : 'forward'" [size]="13" /> }
+                {{ decision || retry ? primaryLabel : 'Open' }}
+                <ex-icon [name]="decision ? 'hand' : 'forward'" [size]="13" />
               </button>
             </div>
           }

@@ -39,19 +39,25 @@ the parent first went idle.
 Pi uses Elevenex sessions for delegation. Antigravity shows native workers as
 read-only batches under the interactive parent conversation.
 
-Native subagents and delegated sessions share the board and Inspect action.
+Native subagents and delegated sessions share the board and Open action.
 "In this turn" identifies harness subagents. "Session" identifies delegated
 conversations, with "other task" when applicable. Session cards also offer
 Open, Open to answer or Open to retry. Both kinds offer Stop when the selected
 runtime reports that the child can be stopped. Activity also offers backgrounding
 where the harness supports it.
-Outcome chips open the inspector. A waiting session's chip shows **Answer**
+Native outcome chips open the agent conversation. Delegated outcomes can
+open a quick inspector. A waiting session's chip shows **Answer**
 and opens the session at its pending decision. Folded activity counts each
 agent on the board separately from ordinary tool calls.
 For a forked Codex worker, the native history-start ordinal identifies where
 the child's own transcript begins. A spawn call and its matching lifecycle
 record share one card. Assignments whose saved bodies are encrypted keep
 their sender and recipient; the inspector explains why the text is unavailable.
+Codex collaboration messages show the child name and readable payload as a
+separate activity row. Provider failure and stop envelopes set the card's
+outcome, and a duplicate saved record with an encrypted body cannot overwrite
+a readable copy. Claude peer handbacks show the report without its transport
+marker and link to a child when the runtime can resolve its ID or launch name.
 Claude Code cards use the child’s resolved model and returned text when the
 receipt supplies them. A successful Claude session turn records a durable
 completion, so an asynchronously delegated child can wake its parent. The chat
@@ -71,26 +77,22 @@ card. Folded turns retain up to sixteen agents and fold evicted wait and stop
 receipts into their launch cards. Claude Code messages and stops addressed to a
 verified child ID or unique launch name update the same timeline.
 
-The same `SessionAgent` modal inspects both kinds. A native agent pages its
-history through the agent read. A delegated session reads bounded raw pages
-through the scoped `SessionChatClient.read`. Both reads use the same
-cancellation and target checks. The modal identifies the agent's origin and
-pins a finished reply above the transcript. When the harness retains just a
-reported message, the inspector labels it separately and identifies excerpts.
-The visible inspector refreshes a live child's newest page every five seconds.
-Reading scrollback, disconnecting, or closing the inspector pauses these reads.
-A session inspector adds Open session,
-and its waiting and failure
-banners offer Open to answer and Open to retry. Each closes the modal and uses
-the existing navigation path. Agent failures are shown separately from
-transcript load errors. When the pinned result is the only row after the
-assignment, the modal says there is no other activity. The "Partial history"
-label comes from `SessionChatAgentPage.history` and requires provider evidence
-of omitted records. ⌥↑/⌥↓ and the footer buttons move between the turn's
-inspectable agents on the board that was opened, including when another turn
-resumed the same worker. Escape returns focus to the opening control. If a
-completed turn resumes while an outcome has focus, focus moves into the turn
-before the outcome footer closes.
+Native agents open in the main conversation area, with a breadcrumb back to
+the parent and a Native subagent label. The workspace adds them beneath the
+owning session as its live activity or saved turns are loaded. It keeps a
+bounded list for previously opened parents within the current backend scope.
+Native rows are read-only conversation targets. Session mentions, drag,
+archive and restore use durable Elevenex session IDs.
+
+`SessionAgent` pages a native transcript through the scoped agent read. The
+same reader UI can inspect a delegated session in a modal through the bounded
+`SessionChatClient.read`. A visible transcript refreshes the newest page of a
+live child every five seconds. Reading scrollback, disconnecting, or leaving
+the transcript pauses these reads. The native view links back to a pending
+decision in its parent. The delegated inspector offers Open session, Open to
+answer and Open to retry. Its sibling shortcuts and Escape work within the
+dialog. Both views label excerpts and partial provider history, and show
+agent failure separately from transcript load errors.
 
 The preview's connected workspace fixture exercises this flow through
 `scripts/desktop-capture/scenarios/session-delegation.mjs` and, for native

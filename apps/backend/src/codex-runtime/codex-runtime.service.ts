@@ -97,7 +97,7 @@ import {
   textValue,
 } from './codex-subagents.js';
 import { CodexSubagentMetadataLoader } from './codex-subagent-metadata.js';
-import { codexAgentMessage, codexAgentPaths, codexAssistantPhase, linkCodexMessage } from './codex-agent-message.js';
+import { codexAgentMessage, codexAgentPaths, codexAssistantPhase, hasReadableCodexAgentMessage, isCodexAgentMessage, linkCodexMessage } from './codex-agent-message.js';
 import { codexInterruption, codexModelReroute, codexPlanUpdate, codexSubagentActivity } from './codex-transcript-notices.js';
 import { TranscriptNoticeTail, transcriptNotice } from '../agent-runtime/transcript-notice.js';
 import type {
@@ -998,6 +998,10 @@ export class CodexRuntimeService
     notification: CodexAppServerNotification,
   ): void {
     const params = record(notification.params);
+    const raw = record(params.item);
+    const rawResponse = notification.method === 'rawResponseItem/completed';
+    const collaborationMessage = isCodexAgentMessage(raw);
+    if (rawResponse && !collaborationMessage) return;
     const thread = record(params.thread);
     const threadId = textValue(params.threadId ?? thread.id);
     if (notification.method === 'elevenex:app-server-down')
@@ -1063,13 +1067,19 @@ export class CodexRuntimeService
       }
       if (!threadId || (threadId !== rootId && !tracker.agents.has(threadId)))
         continue;
-      const raw = record(params.item);
-      if (threadId === rootId && notification.method === 'item/completed' && !this.activeRuns.has(sessionId) &&
-          (raw.type === 'agent_message' || (raw.type === 'agentMessage' && raw.author))) {
+      if ((notification.method === 'item/completed' || rawResponse) && collaborationMessage) {
         const incoming = codexAgentMessage(raw);
         const id = textValue(raw.id);
-        if (incoming && id)
-          this.publishTranscriptNotice(sessionId, { ...incoming, id, timestamp, receivedAt: timestamp }, false);
+        if (incoming && id) {
+          const item = { ...incoming, id, timestamp, receivedAt: timestamp };
+          if (threadId !== rootId) {
+            const previous = tracker.liveItems.get(threadId)?.get(id);
+            if (!previous || !hasReadableCodexAgentMessage(previous, item))
+              tracker.storeItem(threadId, linkCodexMessage(item, codexAgentPaths(tracker.agents.values())));
+          } else if (!this.activeRuns.has(sessionId))
+            this.publishTranscriptNotice(sessionId, item, false);
+        }
+        continue;
       }
       if (
         notification.method === 'turn/completed' ||
@@ -1303,7 +1313,8 @@ export class CodexRuntimeService
       } else if (
         notification.method === 'item/agentMessage/delta' &&
         typeof params.itemId === 'string' &&
-        typeof params.delta === 'string'
+        typeof params.delta === 'string' &&
+        !items.get(params.itemId)?.agentMessage
       ) {
         storeItem({
           id: params.itemId,
@@ -3245,7 +3256,7 @@ export class CodexRuntimeService
       pendingPrompts: [],
       queuePaused: false,
       liveItems: [],
-      notices: new TranscriptNoticeTail(),
+      notices: new TranscriptNoticeTail(undefined, hasReadableCodexAgentMessage),
       pendingPermissionRequest: null,
       pendingUserInputRequest: null,
       asyncUserInputRequests: new Map(),
@@ -3416,6 +3427,13 @@ export class CodexRuntimeService
     if (!existing) {
       this.pushItem(sessionId, item, eventType);
       return;
+    }
+    if (existing.agentMessage && item.agentMessage) {
+      if (hasReadableCodexAgentMessage(existing, item)) return;
+      const before = existing.agentMessage, after = item.agentMessage;
+      if (existing.content === item.content && before.sender === after.sender &&
+          before.senderId === after.senderId && before.recipient === after.recipient &&
+          before.messageType === after.messageType && before.resultStatus === after.resultStatus) return;
     }
     item = { ...existing, ...item, timestamp: existing.timestamp, receivedAt: existing.receivedAt,
       ...(!item.content && existing.content ? { content: existing.content } : {}) };
@@ -4016,6 +4034,7 @@ export class CodexRuntimeService
     const reasoningText = new Map<string, string>();
     const planText = new Map<string, string>();
     const completedItems = new Set<string>();
+    const collaborationItems = new Set<string>();
     let contextModel =
       state.selectedModel ?? this.codexDefaultModel ?? 'unknown';
     let lastUsage: Usage = {
@@ -4062,9 +4081,11 @@ export class CodexRuntimeService
         this.handleSubagentNotification(notification);
       const params = notification.params as any;
       if (signal.aborted || endStream) return;
+      if (notification.method === 'rawResponseItem/completed' && !isCodexAgentMessage(record(params?.item))) return;
       const turnScoped =
         notification.method.startsWith('turn/') ||
         notification.method.startsWith('item/') ||
+        notification.method === 'rawResponseItem/completed' ||
         notification.method === 'thread/tokenUsage/updated' ||
         notification.method === 'serverRequest/resolved' ||
         notification.method === 'model/rerouted' ||
@@ -4188,7 +4209,10 @@ export class CodexRuntimeService
             planText,
           );
           if (item?.assistantPhase) messagePhases.set(item.id, item.assistantPhase);
-          if (item) push({ type: 'item.started', item });
+          if (item) {
+            if (isCodexAgentMessage(record(params?.item))) collaborationItems.add(item.id);
+            push({ type: 'item.started', item });
+          }
           return;
         }
         case 'item/completed': {
@@ -4239,11 +4263,21 @@ export class CodexRuntimeService
           if (item?.type === 'agent_message') messagePhases.delete(item.id);
           return;
         }
+        case 'rawResponseItem/completed': {
+          const raw = record(params?.item);
+          if (!isCodexAgentMessage(raw)) return;
+          const item = this.translateAppServerItem(raw, messageText, reasoningText, planText, { isFinal: true });
+          if (item) {
+            collaborationItems.add(item.id);
+            push({ type: 'item.completed', item });
+          }
+          return;
+        }
         case 'item/agentMessage/delta': {
           if (!matchesThread(params)) return;
           const id = params?.itemId;
           const delta = params?.delta;
-          if (typeof id !== 'string' || typeof delta !== 'string' || completedItems.has(id)) return;
+          if (typeof id !== 'string' || typeof delta !== 'string' || completedItems.has(id) || collaborationItems.has(id)) return;
           const next = (messageText.get(id) ?? '') + delta;
           messageText.set(id, next);
           push({
@@ -5136,8 +5170,9 @@ export class CodexRuntimeService
     const status = normalizeStatus(raw.status);
 
     switch (raw.type) {
+      case 'AgentMessage':
       case 'agent_message': {
-        const message = codexAgentMessage(raw);
+        const message = isCodexAgentMessage(raw) ? codexAgentMessage(raw) : null;
         return message
           ? ({
               id,
@@ -5152,7 +5187,7 @@ export class CodexRuntimeService
           type: 'collab_agent_tool_call',
         } as unknown as ThreadItem;
       case 'agentMessage': {
-        if (raw.author) {
+        if (isCodexAgentMessage(raw)) {
           const message = codexAgentMessage(raw);
           return message
             ? ({

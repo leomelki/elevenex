@@ -13,7 +13,7 @@ import { randomUUID } from 'crypto';
 import { codexWebSearchInput } from './codex-web-search.js';
 import { codexHistoryTools } from './codex-history-tools.js';
 import { orderCodexHistory } from './codex-history-order.js';
-import { codexAgentMessage, codexAssistantPhase, linkCodexAgentHistory } from './codex-agent-message.js';
+import { codexAgentMessage, codexAssistantPhase, isCodexAgentMessage, linkCodexAgentHistory } from './codex-agent-message.js';
 import { codexInterruption, codexModelReroute, codexSubagentActivity } from './codex-transcript-notices.js';
 import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 import { promises as fs } from 'fs';
@@ -666,7 +666,7 @@ export class CodexHistoryService {
             items.push({ ...activity, transcriptMessageId: anchor });
             continue;
           }
-          if ((completed.type === 'AgentMessage' || completed.type === 'agentMessage') && completed.author) {
+          if (isCodexAgentMessage(completed)) {
             const message = codexAgentMessage(completed);
             if (message) items.push({
               ...message, id: textValue(completed.id) ?? anchor, timestamp, transcriptMessageId: anchor,
@@ -818,7 +818,7 @@ export class CodexHistoryService {
     const type = stringValue(item.type);
     const id =
       stringValue(item.id) ?? `codex-history:${index}:${type ?? 'item'}`;
-    if (type === 'agent_message') {
+    if (isCodexAgentMessage(item)) {
       const message = codexAgentMessage(item);
       const content =
         message?.content ?? readableText(this.contentToText(item.content));

@@ -85,8 +85,13 @@ describe('CodexHistoryService', () => {
           agent_thread_id: 'child', agent_path: '/root/reviewer', model: 'reviewer' } }),
         event({ type: 'item_completed', item: { type: 'SubAgentActivity', id: 'end', kind: 'completed',
           agent_thread_id: 'child' } }),
-        event({ type: 'item_completed', item: { type: 'AgentMessage', id: 'result', author: '/root/reviewer',
-          message_type: 'result', content: [{ text: 'Checks passed' }] } }),
+        event({ type: 'item_completed', item: { type: 'agent_message', id: 'result', author: '/root/reviewer',
+          content: [{ type: 'input_text', text: 'Message Type: FINAL ANSWER\nTask name: /root\nSender: /root/reviewer\nPayload:\nChecks passed' }] } }),
+        { type: 'response_item', timestamp, payload: { type: 'agent_message', id: 'result', author: '/root/reviewer',
+          content: [
+            { type: 'input_text', text: 'Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/reviewer\nPayload:' },
+            { type: 'encrypted_content', encrypted_content: 'encrypted' },
+          ] } },
         event({ type: 'turn_aborted', turn_id: 'turn1', reason: 'interrupted' }),
       ].map(entry => JSON.stringify(entry)).join('\n') + '\n');
       const snapshot = await new CodexHistoryService(root).getSubagentSnapshot('lifecycle');
@@ -98,7 +103,8 @@ describe('CodexHistoryService', () => {
         { id: 'prompt', kind: 'user' },
         { id: 'launch:tool_use', kind: 'tool_use', nativeTask: { agentId: 'child' } },
         { id: 'end', kind: 'system', nativeTask: { agentId: 'child', status: 'completed' } },
-        { id: 'result', kind: 'system', agentMessage: { senderId: 'child', body: 'Checks passed' } },
+        { id: 'result', kind: 'system', notice: { title: 'Received a final response from reviewer' },
+          agentMessage: { senderId: 'child', body: 'Checks passed' } },
         { id: 'codex-interruption:turn1', kind: 'system', notice: { kind: 'interruption' } },
       ]);
     } finally {

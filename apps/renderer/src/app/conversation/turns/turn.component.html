@@ -146,7 +146,7 @@
             @let target = card.target;
             @if (target) {
                 @let answer = target.kind === 'session' && card.status === 'waiting';
-                @let actionLabel = card.title + ' · ' + (answer ? 'Open to answer' : 'Inspect · ' + state.label);
+                @let actionLabel = card.title + ' · ' + (answer ? 'Open to answer' : (card.target?.kind === 'native' ? 'Open · ' : 'Inspect · ') + state.label);
               <button exButton variant="ghost" size="sm" type="button" class="agent-chip"
                   [class.needs-answer]="answer" [attr.aria-label]="actionLabel"
                   [exTooltip]="actionLabel"

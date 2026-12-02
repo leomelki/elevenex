@@ -6,7 +6,7 @@ import {
 import { contextPercentage } from '../agent-runtime/context-usage.js';
 import { TranscriptFileCache } from '../agent-runtime/transcript-file-cache.js';
 import { TranscriptNoticeTail, transcriptNotice } from '../agent-runtime/transcript-notice.js';
-import { claudeNoticeAlias, claudeTaskNotice, claudeSystemDisplay, claudeUserDisplay, linkClaudeTaskNotices } from './claude-transcript-notices.js';
+import { claudeAgentMessageDisplay, claudeNoticeAlias, claudeTaskNotice, claudeSystemDisplay, claudeUserDisplay, linkClaudeTaskNotices } from './claude-transcript-notices.js';
 import { TurnChangesService, type TurnChangeCapture } from '../agent-runtime/turn-changes.service.js';
 import {
   BadRequestException,
@@ -4482,6 +4482,14 @@ export class ClaudeRuntimeService
           timestamp: authoredAt,
           authoredAt,
         };
+        if (item.agentMessage?.senderId) {
+          const message = item.agentMessage;
+          const agents = this.ensureRuntimeState(sessionId).subagents;
+          const byId = agents.find(agent => agent.agentId === message.senderId);
+          const byName = byId ? [] : agents.filter(agent => agent.displayName === message.senderId);
+          const sender = byId ?? (byName.length === 1 ? byName[0] : undefined);
+          if (sender) Object.assign(item, claudeAgentMessageDisplay({ ...message, senderId: sender.agentId }, sender.displayName));
+        }
         if (item.claudeTaskNotice) {
           const task = this.ensureRuntimeState(sessionId).subagents.find(agent => agent.agentId === item.claudeTaskNotice?.taskId ||
             (!!agent.parentToolUseId && agent.parentToolUseId === item.claudeTaskNotice?.toolUseId));

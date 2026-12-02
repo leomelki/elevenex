@@ -4,6 +4,7 @@ import type {
   ClaudeTranscriptItem,
 } from './claude-runtime.types.js';
 import { asRecord } from '../agent-runtime/agent-tool-normalization.js';
+import { claudeHandbackBody } from './claude-agent-message.js';
 
 export const MAX_SETTLED_CLAUDE_TASKS = 200;
 export const isLiveClaudeTask = (
@@ -28,12 +29,7 @@ export function claudeAgentReceipt(raw: unknown, content: string, failed = false
     }).join('\n\n').trim() : '';
     detail = report || content.replace(/\s*<usage>[^<]*<\/usage>\s*$/i, '')
       .replace(/(?:^|\n)agentId:[^\n]*\s*$/i, '').trim();
-    // Older saved receipts may retain only the model-facing mirror. Unwrap
-    // its complete frame, leaving ordinary mentions of a hand-back untouched.
-    if (!report && detail.startsWith('[Subagent hand-back]')) {
-      const frame = /^\[Subagent hand-back\] [^\n]* The report follows:\r?\n(?=  )/.exec(detail);
-      if (frame) detail = detail.slice(frame[0].length).replace(/^  /gm, '').trimEnd();
-    }
+    if (!report) detail = claudeHandbackBody(detail) ?? detail;
   }
   return {
     agentId: id, provider: 'claude', status,

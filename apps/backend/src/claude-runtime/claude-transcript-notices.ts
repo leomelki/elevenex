@@ -17,6 +17,14 @@ const text = (value: unknown) => typeof value === 'string' ? value : '';
 const tag = (body: string, name: string) =>
   new RegExp('<' + name + '>([\\s\\S]*?)</' + name + '>').exec(body)?.[1]?.trim();
 
+export function claudeAgentMessageDisplay(agentMessage: NonNullable<ClaudeTranscriptItem['agentMessage']>, name?: string): UserDisplay {
+  const action = agentMessage.messageType === 'result' ? 'a final response' : 'a message';
+  const sender = name || (/^[a-f0-9]{12,}$/i.test(agentMessage.sender) ? 'an agent' : agentMessage.sender);
+  const notice = transcriptNotice('agent', 'Received ' + action + ' from ' + sender);
+  return { ...notice, agentMessage,
+    content: notice.content + '\n\n' + (agentMessage.body ?? 'The message body is unavailable.') };
+}
+
 export function claudeTaskNotice(
   raw: unknown, taskLabel?: string, agentId?: string,
 ): SystemDisplay | undefined {
@@ -53,13 +61,7 @@ export function claudeUserDisplay(content: string, context: UserMessageContext):
     return transcriptNotice('interruption', 'Stopped by user');
 
   const agentMessage = claudeAgentMessage(value, context.origin);
-  if (agentMessage) {
-    const action = agentMessage.messageType === 'result' ? 'a final response' : 'a message';
-    const notice = transcriptNotice('agent', 'Received ' + action + ' from ' + agentMessage.sender + '.');
-    // The desktop paginates long message bodies independently.
-    return { ...notice, agentMessage,
-      content: notice.content + '\n\n' + (agentMessage.body ?? 'The message body is unavailable.') };
-  }
+  if (agentMessage) return claudeAgentMessageDisplay(agentMessage);
 
   const task = /^<task-notification>([\s\S]*?)<\/task-notification>(?:\s*<tools-used-before-summary>[^<]*<\/tools-used-before-summary>)?$/.exec(value);
   if (task) {
@@ -177,6 +179,7 @@ export function linkClaudeTaskNotices(items: ClaudeTranscriptItem[]): ClaudeTran
   const launches = new Map<string, ClaudeTranscriptItem>();
   const receipts = new Map<string, NonNullable<ClaudeTranscriptItem['nativeTask']>>();
   const names = new Map<string, string | undefined>();
+  const labels = new Map<string, string>();
   for (const item of items) {
     if (!item.toolUseId) continue;
     if (item.kind === 'tool_use' && item.toolKind === 'task_agent') launches.set(item.toolUseId, item);
@@ -185,8 +188,10 @@ export function linkClaudeTaskNotices(items: ClaudeTranscriptItem[]): ClaudeTran
     if (receipt) {
       const id = receipt.agentId;
       receipts.set(item.toolUseId, receipt);
-      const name = asRecord(launches.get(item.toolUseId)?.toolInput).name;
+      const { name, description } = asRecord(launches.get(item.toolUseId)?.toolInput);
       if (typeof name === 'string') names.set(name, names.has(name) && names.get(name) !== id ? undefined : id);
+      const label = text(name) || text(description);
+      if (label) labels.set(id, label);
     }
   }
   const ids = new Set([...receipts.values()].map(receipt => receipt.agentId));
@@ -195,6 +200,13 @@ export function linkClaudeTaskNotices(items: ClaudeTranscriptItem[]): ClaudeTran
   for (const item of items) {
     const task = item.claudeTaskNotice;
     if (!task) {
+      const message = item.agentMessage;
+      const senderId = message?.senderId;
+      const owner = senderId && (ids.has(senderId) ? senderId : names.get(senderId));
+      if (message && owner) {
+        rows.push({ ...item, ...claudeAgentMessageDisplay({ ...message, senderId: owner }, labels.get(owner)) });
+        continue;
+      }
       const receipt = item.toolUseId ? receipts.get(item.toolUseId) : undefined;
       const target = claudeControlTarget(item);
       const addressed = target && (ids.has(target) ? target : names.get(target));

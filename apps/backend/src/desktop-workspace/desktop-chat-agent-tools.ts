@@ -286,7 +286,7 @@ export function chatAgentEntry(raw: AgentTranscriptItem, peer?: AgentTranscriptI
     const agentId = nativeTarget({ id: handback.senderId });
     return agentId ? { id: raw.id, at: raw.timestamp, endedAt: raw.timestamp,
       operation: { type: 'native-wait', agents: [agentId] },
-      result: { agents: [{ agentId, status: 'completed', detail: handback.bodyUnavailable ? undefined : line(handback.body, 360) }] },
+      result: { agents: [{ agentId, status: handback.resultStatus ?? 'completed', detail: handback.bodyUnavailable ? undefined : line(handback.body, 360) }] },
     } : undefined;
   }
   const call = raw.kind === 'tool_use' ? raw : raw.kind === 'tool_result' ? peer : undefined;

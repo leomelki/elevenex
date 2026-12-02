@@ -128,9 +128,13 @@ describe("session activity rows", () => {
     fixture.componentInstance.inspectRequested.subscribe((id) => inspected.push(id));
     trigger()!.click();
     fixture.detectChanges();
-    const panel = overlay()!;
-    panel.querySelector<HTMLButtonElement>('button[aria-label="Inspect Reviewer"]')!.click();
+    overlay()!.querySelector<HTMLButtonElement>('button[aria-label="Open Reviewer"]')!.click();
     expect(inspected).toEqual(["a"]);
+    fixture.detectChanges();
+    expect(overlay()).toBeNull();
+    trigger()!.click();
+    fixture.detectChanges();
+    const panel = overlay()!;
     const output = panel.querySelector<HTMLElement>(".event pre")!;
     const more = panel.querySelector<HTMLButtonElement>(".event .more")!;
     expect(output.classList).toContain("clamped");

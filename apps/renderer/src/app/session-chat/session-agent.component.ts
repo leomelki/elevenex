@@ -3,6 +3,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   afterRenderEffect,
   computed,
   effect,
@@ -113,6 +114,14 @@ const LIVE_REFRESH_MS = 5000;
 export class SessionAgentComponent {
   readonly selection = input.required<ChatSelection>();
   readonly agentId = input.required<string>();
+  readonly inline = input(false);
+  readonly parentTitle = input('');
+  readonly canStop = input(false);
+  readonly stopDisabled = input(false);
+  readonly canAnswer = input(false);
+  readonly backRequested = output<void>();
+  readonly stopRequested = output<void>();
+  readonly answerRequested = output<void>();
   readonly origin = input<HTMLElement | null>(null);
   readonly provider = input<string>();
   readonly statusHint = input<SessionChatWorkStatus>();
@@ -178,7 +187,10 @@ export class SessionAgentComponent {
     return agentIdentity({ provider: hint?.provider ?? "", model: matches ? hint!.model : model,
       effort: this.work()?.effort ?? (matches ? hint?.effort : undefined) });
   });
-  protected readonly status = computed(() => this.work()?.status ?? this.statusHint() ?? this.page()?.status);
+  protected readonly status = computed(() => {
+    const hint = this.statusHint();
+    return this.work()?.status ?? (hint === 'unavailable' ? this.page()?.status ?? hint : hint ?? this.page()?.status);
+  });
   private readonly latestResult = signal<{ id?: string; text: string; truncated: boolean; reported?: true } | undefined>(undefined);
   protected readonly result = computed(() => LIVE.has(this.status() ?? '') ? undefined : this.latestResult());
   protected readonly resultOpen = signal(false);
@@ -252,6 +264,7 @@ export class SessionAgentComponent {
     const items = page?.items ?? [];
     const prompt = page?.prompt.trim() ?? "";
     const live = LIVE.has(this.status() ?? "");
+    const displayedFailure = this.inline() ? this.failure()?.trim() : undefined;
     const calls = new Set(
       items
         .filter((item) => item.kind === "tool_use")
@@ -268,6 +281,7 @@ export class SessionAgentComponent {
         .filter(
           (item, index) => !(index === 0 && page?.before === null && item.kind === "user" && item.text.trim() === prompt) &&
             item.id !== this.result()?.id &&
+            !(displayedFailure && item.kind === "error" && item.text.trim() === displayedFailure) &&
             !(item.kind === "assistant" && !item.text.trim()),
         )
         .filter(
@@ -309,6 +323,7 @@ export class SessionAgentComponent {
   private readonly client = inject(SessionChatClient);
   private readonly transcript =
     viewChild<ChatScrollComponent>("transcript");
+  private readonly transcriptHeading = viewChild<ElementRef<HTMLElement>>('transcriptHeading');
   private request: { scope: string; id: string; direction?: "before" | "following" | "tail" } | undefined;
   private targetKey = "";
   /** Refresh alone resets position; adjacent pages preserve the visible row. */
@@ -349,6 +364,17 @@ export class SessionAgentComponent {
       if (this.resetScroll && this.page()) {
         this.transcript()?.scrollToEnd("instant");
         this.resetScroll = false;
+      }
+    });
+    let focused = '';
+    afterRenderEffect(() => {
+      if (!this.inline()) return;
+      const selection = this.selection();
+      const key = `${selection.scopeId}:${selection.sessionId}:${this.agentId()}`;
+      const heading = this.transcriptHeading()?.nativeElement;
+      if (heading && key !== focused) {
+        focused = key;
+        heading.focus({ preventScroll: true });
       }
     });
     inject(DestroyRef).onDestroy(() => this.cancel());

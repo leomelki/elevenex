@@ -3577,7 +3577,7 @@ describe('ClaudeRuntimeService', () => {
           id: 'agent-message-1:user:0',
           kind: 'system',
           content:
-            'Received a final response from af8cdb1911fc5f307.\n\n[Subagent hand-back] All checks passed.',
+            'Received a final response from an agent\n\nAll checks passed.',
           parentToolUseId: 'parent-tool',
           sourceMessageId: 'agent-message-1',
           transcriptMessageId: 'agent-message-1',

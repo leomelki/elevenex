@@ -74,7 +74,7 @@ export class ChatCompletedTurns {
       item.toolDisplayName, item.providerToolName, item.toolName, item.isError,
       item.content, item.toolInput, item.providerToolResult, item.nativeTask, item.notice,
       item.agentMessage?.sender, item.agentMessage?.senderId, item.agentMessage?.recipient,
-      item.agentMessage?.messageType, item.agentMessage?.bodyUnavailable, item.agentMessage?.body,
+      item.agentMessage?.messageType, item.agentMessage?.resultStatus, item.agentMessage?.bodyUnavailable, item.agentMessage?.body,
       changeSummary(item.turnChanges),
     ]) {
       const encoded = typeof value === 'string' ? value : JSON.stringify(value ?? null);

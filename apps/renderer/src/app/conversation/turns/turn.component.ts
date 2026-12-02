@@ -118,8 +118,7 @@ export class TurnComponent implements OnChanges {
   protected readonly agentTitle = sessionAgentTitle;
   protected openAgent(card: AgentWorkCard, event: Event): void {
     if (card.target)
-      // A settled outcome chip inspects either kind of agent; a decision still navigates to answer it.
-      this.agentRequested.emit({ target: card.target, action: card.status === 'waiting' && card.target.kind === 'session' ? 'answer' : 'inspect', origin: agentControl(event) });
+      this.agentRequested.emit({ target: card.target, action: card.target.kind === 'native' ? 'open' : card.status === 'waiting' ? 'answer' : 'inspect', origin: agentControl(event) });
   }
   protected followHandoff(receipt: SessionAgentReturn, event: Event): void {
     this.agentRequested.emit({ target: { kind: 'session', session: receipt.recipient }, action: 'return', origin: agentControl(event) });

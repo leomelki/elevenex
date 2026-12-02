@@ -24,16 +24,19 @@ routine tool receipts or successful hooks from the conversation.
   useful step and elapsed wall time. Answer is offered only while the
   conversation holds the approval or question to focus; Activity never answers
   for the conversation.
-- Model, reported usage and context occupancy appear in the agent inspector.
+- Model, reported usage and context occupancy appear above the agent transcript.
   Codex rows lead with their delegated task name, with the agent nickname secondary.
   A missing or generic task path uses the first assignment line instead. Progress
-  never replaces the title; completed work and saved inspectors retain it.
+  never replaces the title; completed work and saved transcripts retain it.
   Missing counts remain unknown; context occupancy is distinct from cumulative
   token consumption. Engines may report `title` and `role` separately; `label`
   keeps the joined form for older desktops, and the desktop never parses it.
-- Inspect opens a retained modal with assignment, model, context and a bounded
-  child transcript. History is fetched only on opening, explicit refresh, paging and reachability recovery. Navigation/closing cancels requests and rejects stale replies. Errors,
-  unavailable transcripts and first-message waits have distinct recovery UI.
+- Open shows a native subagent in the main conversation. The sidebar lists
+  the agents discovered in the parent's loaded turns and activity. A separate
+  Elevenex session retains its Open and Inspect actions. The native view shows
+  a bounded transcript with the assignment, model and context. Leaving it
+  cancels requests and rejects stale replies. Errors, unavailable transcripts
+  and first-message waits have distinct recovery UI.
 - Stop and Run in background appear only for an implemented provider operation
   and a currently eligible item. Main validates IDs and replies; the backend
   rechecks ownership and live eligibility immediately before dispatch. Archived,
@@ -104,14 +107,14 @@ Pi event mapping follows the [native JSON/RPC event reference](https://github.co
 The child reader checks the selected task/session and known child identity before
 calling the provider. It does not attach an archived session or create a cold
 OpenCode conversation merely to inspect an arbitrary ID. Provider adapters retain
-their own second ownership check. Codex/OpenCode still use their existing internal
-history readers; the desktop bounds the returned window and does not poll it.
-Native pagination inside those provider readers and live inspector cursors remain
-future improvements. No synthetic follow-up prompt or unsupported action is sent.
+their own second ownership check. The desktop bounds the returned window and
+refreshes only the visible tail of a live child. Scrollback and leaving the
+agent view pause refresh. No synthetic follow-up prompt or unsupported action
+is sent.
 
 Child transcript pages use provider record IDs. Claude cursors pin the underlying
 record so a busy transcript can keep growing while its earlier blocks remain
 pageable. Codex combines rollout and observed rows in their recorded order.
 OpenCode projects owned child messages through its transcript store. The
-inspector cancels abandoned page requests, keeps loaded rows through a failed
+transcript view cancels abandoned page requests, keeps loaded rows through a failed
 refresh, and preserves follow-ups that repeat the opening assignment.

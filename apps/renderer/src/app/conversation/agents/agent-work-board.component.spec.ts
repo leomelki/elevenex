@@ -52,7 +52,7 @@ describe('agent work board', () => {
     expect(root.querySelector('[data-agent-source="2"] .activity')).toBeNull();
   });
 
-  it('routes decision, retry, open, stop and native inspection to their existing intents', () => {
+  it('routes decisions, retries, stops and native conversations', () => {
     const native = { kind: 'native' as const, agentId: 'native-agent' };
     const fixture = setup({ agents: [
       card(1, 'waiting'), card(2, 'error'), { ...card(3, 'running'), stoppable: true },
@@ -74,7 +74,8 @@ describe('agent work board', () => {
     expect(root.querySelector('[data-state="completed"] .status-label .visually-hidden')?.textContent).toBe('Done');
     expect(root.querySelector('[data-state="waiting"] .status-label .visually-hidden')).toBeNull();
     expect(root.querySelector('[data-state="error"] .status-label .visually-hidden')).toBeNull();
-    expect(inspect.textContent).toContain('Inspect');
+    expect(inspect.textContent?.trim()).toBe('Open');
+    expect(inspect.getAttribute('aria-label')).toBe('Open agent for Agent 4');
     expect(root.querySelector('[data-state="unavailable"] button')).toBeNull();
 
     answer.click();
@@ -121,6 +122,6 @@ describe('agent work board', () => {
     const fixture = setup({ agents: [native, { ...card(2, 'completed'), source: 'session', elsewhere: true }] });
     const root: HTMLElement = fixture.nativeElement;
     expect([...root.querySelectorAll('.source')].map(node => node.textContent?.trim())).toEqual(['In this turn', 'Session · other task']);
-    expect([...root.querySelectorAll('.primary-action')].map(node => node.textContent?.trim())).toEqual(['Inspect', 'Open']);
+    expect([...root.querySelectorAll('.primary-action')].map(node => node.textContent?.trim())).toEqual(['Open', 'Open']);
   });
 });

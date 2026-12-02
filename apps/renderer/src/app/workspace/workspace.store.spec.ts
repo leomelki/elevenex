@@ -59,6 +59,50 @@ function setup(history = false) {
 
 afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+it('opens a native sidebar row under its owner without exposing a session reference', async () => {
+  const { store, bridge, start } = setup();
+  await start();
+  store.selectSession({ taskId: '3', sessionId: '5' });
+  const source = store.selected()!;
+  const agent = { agentId: 'worker', title: 'Review retries', status: 'running' as const, selection: { provider: 'claude' } };
+  store.observeNativeAgents({ source: { ...source, scopeId: 'other' }, agents: [agent], history: 'claude:' });
+  expect(store.tasks()[0]?.sessions).toHaveLength(1);
+  store.observeNativeAgents({ source, agents: [agent], history: 'claude:' });
+  const rowId = 'native:5:worker';
+  const row = store.tasks()[0]?.sessions.find(row => row.kind === 'native-agent');
+  expect(row).toMatchObject({ id: rowId, parentId: '5', status: 'running', title: 'Review retries' });
+  expect(store.sessionMentionItems().map(item => item.id)).toEqual(['5']);
+  const reads = bridge.workspaceSessions.mock.calls.length;
+  store.selectSession({ taskId: '3', sessionId: rowId });
+  expect(store.selectedNativeAgent()).toEqual(agent);
+  expect(store.selected()).toBe(source);
+  expect(store.selectedSessionId()).toBe(rowId);
+  expect(bridge.workspaceSessions.mock.calls).toHaveLength(reads);
+  store.observeNativeAgents({ source, agents: [{ ...agent, status: 'completed' }], history: 'claude:' });
+  expect(store.selectedNativeAgent()?.status).toBe('completed');
+  store.observeNativeAgents({ source, agents: [], history: 'claude:rewound' });
+  expect(store.selectedNativeAgent()).toBeNull();
+  expect(store.selectedSessionId()).toBe('5');
+  expect(store.tasks()[0]?.sessions).toHaveLength(1);
+});
+
+it('keeps identical provider agent IDs scoped to their respective parent conversations', async () => {
+  const { store, bridge, start } = setup();
+  bridge.workspaceSessions.mockResolvedValue(ok(page([session, { ...session, id: 6 }])));
+  await start();
+  for (const id of ['5', '6']) {
+    store.selectSession({ taskId: '3', sessionId: id });
+    store.observeNativeAgents({ source: store.selected()!, history: 'claude:',
+      agents: [{ agentId: 'worker', title: 'Review ' + id, status: 'completed' }] });
+  }
+  store.selectSession({ taskId: '3', sessionId: 'native:5:worker' });
+  expect(store.selected()?.sessionId).toBe(5);
+  expect(store.selectedNativeAgent()?.title).toBe('Review 5');
+  store.selectSession({ taskId: '3', sessionId: 'native:6:worker' });
+  expect(store.selected()?.sessionId).toBe(6);
+  expect(store.selectedNativeAgent()?.title).toBe('Review 6');
+});
+
 describe('Workspace resume', () => {
   const activeView: WorkspaceViewState = { panel: 'terminal', panelOpen: true, wideReview: false, closed: false, focused: true, filter: 'review', projectCursor: null, taskCursor: null };
   const savedClosedView: WorkspaceViewState = { ...activeView, closed: true, taskCursor: '2' };

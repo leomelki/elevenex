@@ -201,6 +201,7 @@ export class SessionActivityComponent {
     this.open.set(false);
   }
   inspect(agentId: string): void {
+    this.close();
     this.inspectRequested.emit(agentId);
   }
   protected openSession(intent: AgentWorkIntent): void {

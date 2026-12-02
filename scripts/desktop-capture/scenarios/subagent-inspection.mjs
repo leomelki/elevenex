@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-/** Codex native agents on the unified board: source labels, controls, inspector states and sibling navigation. */
+/** Codex native agents on the unified board and in their parent's sidebar branch. */
 export default async function* (capture) {
   await capture.evaluate(() => { if (location.pathname !== '/connected-workspace') location.href = '/connected-workspace'; });
   await capture.waitFor(() => !!document.querySelector('ex-workspace-navigation ex-task-list'));
@@ -11,7 +11,13 @@ export default async function* (capture) {
   const card = title => capture.evaluate(title => [...document.querySelectorAll('ex-agent-work-board .agent')]
     .findIndex(row => row.querySelector('.agent-title')?.textContent.trim() === title), title);
   const inspect = index => `${board} .agent:nth-child(${index + 1}) .primary-action`;
-  const dialog = '.agent-dialog';
+  const transcript = '.agent-conversation';
+  const row = title => capture.evaluate(title => {
+    const row = [...document.querySelectorAll('ex-workspace-navigation [data-native-agent]')]
+      .find(row => row.querySelector('.title')?.textContent.trim() === title);
+    return row && '[data-session-id="' + row.getAttribute('data-session-id') + '"] > .select';
+  }, title);
+  const back = transcript + ' .agent-breadcrumb button';
 
   await capture.viewport(1360, 920);
   await capture.reducedMotion(false);
@@ -37,32 +43,33 @@ export default async function* (capture) {
   const failed = await card('Scan CI logs');
   await capture.evaluate(selector => document.querySelector(selector).focus(), inspect(failed));
   await capture.press('Enter');
-  await capture.waitFor(() => document.querySelector('.agent-dialog .banner.danger')?.checkVisibility());
-  await capture.waitFor(() => document.querySelector('.agent-dialog')?.textContent.includes('Partial history.'));
-  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .lineage').textContent), /Codex subagent/);
-  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .siblings .position').textContent), /2 of 3/);
+  await capture.waitFor(() => document.querySelector('.agent-conversation .banner.danger')?.checkVisibility());
+  await capture.waitFor(() => document.querySelector('.agent-conversation')?.textContent.includes('Partial history.'));
+  assert.match(await capture.evaluate(() => document.querySelector('.agent-conversation .lineage').textContent), /Codex subagent/);
+  assert.equal(await capture.evaluate(() => !!document.querySelector('.agent-dialog')), false);
+  assert.equal(await capture.evaluate(selector => document.querySelector(selector)?.getAttribute('aria-current'), await row('Scan CI logs')), 'true');
+  assert.equal(await capture.evaluate(selector => document.querySelector(selector)?.draggable, await row('Scan CI logs')), false);
+  assert.equal(await capture.evaluate(() => document.querySelector('.parent-conversation').inert), true);
   await finish();
-  yield { name: 'light-failed-partial', inspect: [dialog, '.agent-dialog .banner.danger', '.agent-dialog .siblings'] };
+  yield { name: 'light-failed-partial', inspect: [transcript, '.agent-conversation .banner.danger', await row('Scan CI logs')] };
 
   await capture.theme('dark');
-  await capture.press('ArrowDown', 1);
-  await capture.waitFor(() => document.querySelector('.agent-dialog h2')?.textContent.includes('Check flaky history'));
-  await capture.waitFor(() => document.querySelector('.agent-dialog .empty h3')?.textContent.includes('No other activity'));
-  assert.equal(await capture.evaluate(() => !!document.querySelector('.agent-dialog .pinned-result')), true);
+  await capture.click(await row('Check flaky history'));
+  await capture.waitFor(() => document.querySelector('.agent-conversation h2')?.textContent.includes('Check flaky history'));
+  await capture.waitFor(() => document.querySelector('.agent-conversation .empty h3')?.textContent.includes('No other activity'));
+  assert.equal(await capture.evaluate(() => !!document.querySelector('.agent-conversation .pinned-result')), true);
   await finish();
-  yield { name: 'dark-result-only', inspect: [dialog, '.agent-dialog .pinned-result', '.agent-dialog .empty'] };
+  yield { name: 'dark-result-only', inspect: [transcript, '.agent-conversation .pinned-result', await row('Check flaky history')] };
 
-  await capture.press('ArrowUp', 1);
-  await capture.press('ArrowUp', 1);
-  await capture.waitFor(() => document.querySelector('.agent-dialog h2')?.textContent.includes('Map checkout sessions'));
-  await capture.waitFor(() => document.querySelector('.agent-dialog ex-tool-step')?.checkVisibility());
+  await capture.click(await row('Map checkout sessions'));
+  await capture.waitFor(() => document.querySelector('.agent-conversation h2')?.textContent.includes('Map checkout sessions'));
+  await capture.waitFor(() => document.querySelector('.agent-conversation ex-tool-step')?.checkVisibility());
   await finish();
-  yield { name: 'dark-running-agent', inspect: [dialog, '.agent-dialog .transcript', '.agent-dialog .siblings'] };
+  yield { name: 'dark-running-agent', inspect: [transcript, '.agent-conversation .transcript', await row('Map checkout sessions')] };
 
-  await capture.press('Escape');
-  await capture.waitFor(() => !document.querySelector('.agent-dialog'));
-  // Focus returns to the control that opened the inspector, even after stepping between agents.
-  assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), inspect(failed)), true);
+  await capture.click(back);
+  await capture.waitFor(() => !document.querySelector('.agent-conversation'));
+  assert.equal(await capture.evaluate(() => document.activeElement === document.querySelector('[data-session-id="101"] > .select')), true);
 
   await capture.viewport(760, 860);
   await capture.reducedMotion(true);
@@ -72,11 +79,11 @@ export default async function* (capture) {
   assert.equal(await capture.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   yield { name: 'light-narrow-reduced-motion', inspect: [board] };
   await capture.click(inspect(await card('Map checkout sessions')));
-  await capture.waitFor(() => document.querySelector('.agent-dialog .siblings')?.checkVisibility());
+  await capture.waitFor(() => document.querySelector('.agent-conversation .agent-breadcrumb')?.checkVisibility());
   await finish();
-  yield { name: 'light-narrow-inspector', inspect: [dialog, '.agent-dialog .siblings'] };
-  await capture.press('Escape');
-  await capture.waitFor(() => !document.querySelector('.agent-dialog'));
+  yield { name: 'light-narrow-agent-conversation', inspect: [transcript, '.agent-conversation .agent-breadcrumb'] };
+  await capture.click(back);
+  await capture.waitFor(() => !document.querySelector('.agent-conversation'));
 
   await capture.click('ex-agent-work-board .stop[aria-label="Stop Map checkout sessions"]');
   await capture.waitFor(() => document.querySelector('ex-agent-work-board .agent')?.dataset.state === 'stopped');

@@ -7,7 +7,7 @@
       #eventTitle
       type="button"
       class="inspect"
-      [attr.aria-label]="(view().session ? 'Open ' : 'Inspect ') + view().event.title"
+      [attr.aria-label]="'Open ' + view().event.title"
       [disabled]="!!view().session && sessionsDisabled()" (click)="inspect(eventTitle)"
     >
       <ex-agent-mark [harness]="view().session?.selection?.provider ?? harness()" mark="A" />

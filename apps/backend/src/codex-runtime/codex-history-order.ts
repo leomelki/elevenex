@@ -1,5 +1,6 @@
 import type { ClaudeTranscriptItem } from '../claude-runtime/claude-runtime.types.js';
 import { record, textValue } from './codex-subagents.js';
+import { hasReadableCodexAgentMessage } from './codex-agent-message.js';
 
 /** Codex writes native items when they complete. The start times describe
  * where their prose and tool calls appeared, including before a later steer
@@ -31,6 +32,7 @@ export function orderCodexHistory(
   const unique = new Map<string, { item: ClaudeTranscriptItem; turn: number; at: number }>();
   for (const item of items) {
     const previous = unique.get(item.id);
+    if (previous && hasReadableCodexAgentMessage(previous.item, item)) continue;
     const index = Number(item.transcriptMessageId?.slice('codex-record:'.length)) - recordOffset;
     const start = item.kind === 'tool_result' ? undefined : starts.get(item.sourceMessageId ?? item.id);
     unique.set(item.id, {

@@ -9,7 +9,7 @@ describe('Claude agent message envelopes', () => {
     (text) => {
       expect(claudeAgentMessage(text)).toMatchObject({
         senderId: 'af8cdb1911fc5f307', messageType: 'result',
-        body: '[Subagent hand-back] Tests passed.\n\nDetails preserved.',
+        body: 'Tests passed.\n\nDetails preserved.',
       });
     },
   );
@@ -26,6 +26,9 @@ describe('Claude agent message envelopes', () => {
     expect(claudeAgentMessage('Summary', {
       kind: 'peer', from: 'worker-path', name: 'Reviewer', senderTaskId: 'worker-id',
     })).toMatchObject({ sender: 'Reviewer', senderId: 'worker-id', messageType: 'message', body: 'Summary' });
+    expect(claudeAgentMessage('Summary', {
+      kind: 'peer', from: 'worker-path', name: 'Reviewer',
+    })).toMatchObject({ sender: 'Reviewer', senderId: 'worker-path' });
   });
 
   it.each([

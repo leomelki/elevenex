@@ -73,6 +73,7 @@ import { nextUsageChange, sessionModelLimits, sessionModelPlan, sessionPlanUsage
 import { presentSessionTool } from './session-chat-tools';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionAgentTurnProjection } from './session-agent-turns';
+import { MAX_NATIVE_AGENTS_PER_CONVERSATION, type NativeAgentNavigation } from './native-agent-navigation';
 
 export interface AgentChatFocus {
   readonly selection: ChatSelection;
@@ -165,6 +166,11 @@ export class SessionChatComponent {
   readonly agentNavigationBusy = input(false);
   readonly agentNavigationError = input('');
   readonly agentSessionRequested = output<{ readonly source: ChatSelection; readonly intent: AgentWorkIntent & { readonly target: { readonly kind: 'session'; readonly session: SessionAgentReference } } }>();
+  readonly nativeSidebar = input(false);
+  readonly nativeAgent = input<NativeAgentNavigation | null>(null);
+  readonly nativeAgentsObserved = output<{ readonly source: ChatSelection; readonly agents: readonly NativeAgentNavigation[]; readonly history: string }>();
+  readonly nativeAgentRequested = output<{ readonly source: ChatSelection; readonly agent: NativeAgentNavigation }>();
+  readonly nativeAgentClosed = output<void>();
   /** Without a tab, the browser picks on its current page. */
   readonly browserPickRequested = output<ChatSelection & { readonly tabId?: string }>();
   pickBrowserElement(tabId?: string): void {
@@ -278,7 +284,7 @@ export class SessionChatComponent {
     for (let index = exchanges.length - 1; index >= 0; index--) {
       const exchange = exchanges[index]!;
       if (turn && exchange.id !== turn) continue;
-      const agents = (exchange.agentCards ?? []).flatMap(card => !card.target ? [] : [{
+      const agents = (exchange.agentCards ?? []).flatMap(card => !card.target || (this.nativeSidebar() && card.target.kind === 'native') ? [] : [{
         card, agentId: card.target.kind === 'native' ? card.target.agentId : sessionInspectionKey(card.target.session),
         title: card.title, session: card.target.kind === 'session' ? card.target.session : undefined,
       }]);
@@ -328,6 +334,40 @@ export class SessionChatComponent {
       null
     );
   });
+  protected readonly nativeAgentWork = computed(() => {
+    const source = this.selection(), agent = this.nativeAgent();
+    return source && agent && this.store.ownsSelection(source)
+      ? this.store.state()?.work?.running.find(item => item.agentId === agent.agentId) ?? null : null;
+  });
+  private readonly nativeHistory = computed(() => {
+    const state = this.store.state();
+    return state ? state.provider + ':' + (state.historyRewrite ?? '') : null;
+  });
+  private readonly nativeAgents = computed<readonly NativeAgentNavigation[]>(() => {
+    const state = this.store.state();
+    if (!state) return [];
+    const entries = new Map<string, NativeAgentNavigation>();
+    for (const exchange of this.exchanges()) {
+      for (const card of exchange.agentCards ?? []) {
+        if (card.target?.kind !== 'native') continue;
+        const agentId = card.target.agentId;
+        entries.set(agentId, { agentId, title: card.title, status: card.status, detail: card.detail, selection: card.selection });
+      }
+    }
+    for (const item of [...(state.work?.recent ?? [])].reverse()) {
+      if (!item.agentId || !item.agentStatus || entries.has(item.agentId)) continue;
+      entries.set(item.agentId, { agentId: item.agentId,
+        title: item.title.replace(/ (?:finished|failed|interrupted|stopped|closed|unavailable)$/, ''),
+        status: item.agentStatus, detail: item.detail, selection: { provider: state.provider, model: item.model, effort: item.effort } });
+    }
+    for (const item of state.work?.running ?? []) {
+      if (!item.agentId || !item.inspectable) continue;
+      const saved = entries.get(item.agentId);
+      entries.set(item.agentId, { agentId: item.agentId, title: item.title || saved?.title || item.label,
+        status: item.status ?? 'running', detail: item.detail, selection: { provider: state.provider, model: item.model ?? saved?.selection?.model, effort: item.effort ?? saved?.selection?.effort } });
+    }
+    return [...entries.values()].slice(-MAX_NATIVE_AGENTS_PER_CONVERSATION);
+  }, { equal: equalViewData });
   readonly contentId = signal<string | null>(null);
   readonly editingPrompt = signal<string | null>(null);
   readonly identity = computed(
@@ -673,6 +713,14 @@ export class SessionChatComponent {
       untracked(() => this.media.update(selection, items));
     });
     effect(() => {
+      const source = this.selection();
+      if (!this.nativeSidebar() || !source || this.creation() || !this.store.ownsSelection(source)) return;
+      const history = this.nativeHistory();
+      if (history === null) return;
+      const agents = this.nativeAgents();
+      untracked(() => this.nativeAgentsObserved.emit({ source, agents, history }));
+    });
+    effect(() => {
       this.identity();
       this.presetFlow.reset();
       this.editingPrompt.set(null);
@@ -749,7 +797,7 @@ export class SessionChatComponent {
       const at = this.store.state()?.unseenCompletionAt;
       const ready = !this.store.loading() && !this.store.historical() && !this.store.next();
       const atEnd = this.chat()?.scroll()?.atEnd();
-      if (at && ready && atEnd && this.active() && this.foreground() && !this.element.closest('[inert], [hidden]'))
+      if (at && ready && atEnd && !this.nativeAgent() && this.active() && this.foreground() && !this.element.closest('[inert], [hidden]'))
         untracked(() => { void this.store.markSeen(); });
     });
     effect((cleanup) => {
@@ -798,7 +846,7 @@ export class SessionChatComponent {
           void this.store.perform({ type: 'stop-background', id: work.id });
         return;
       }
-      this.inspect({ agentId: intent.target.agentId, title: '' }, intent.origin ?? null, intent.turnId);
+      this.openNativeAgent(intent.target.agentId, intent.origin, intent.turnId);
       return;
     }
     if (intent.action === 'inspect') {
@@ -813,6 +861,27 @@ export class SessionChatComponent {
       return;
     }
     this.agentSessionRequested.emit({ source, intent: { ...intent, target: intent.target } });
+  }
+  protected openNativeAgent(agentId: string, origin?: HTMLElement, turnId?: string): void {
+    if (!this.nativeSidebar()) {
+      this.inspect({ agentId, title: '' }, origin ?? null, turnId);
+      return;
+    }
+    const source = this.selection();
+    const card = turnId && this.exchanges().find(turn => turn.id === turnId)?.agentCards?.find(card =>
+      card.target?.kind === 'native' && card.target.agentId === agentId);
+    const agent = this.nativeAgents().find(agent => agent.agentId === agentId) || (card ? {
+      agentId, title: card.title, status: card.status, detail: card.detail, selection: card.selection,
+    } : undefined);
+    if (source && agent && this.store.ownsSelection(source)) this.nativeAgentRequested.emit({ source, agent });
+  }
+  protected stopNativeAgent(): void {
+    const agent = this.nativeAgent();
+    if (agent) this.agentIntent({ target: { kind: 'native', agentId: agent.agentId }, action: 'stop' });
+  }
+  protected answerNativeAgent(): void {
+    this.nativeAgentClosed.emit();
+    afterNextRender(() => this.focusDecision(), { injector: this.injector });
   }
   private async stopDelegate(source: ChatSelection, session: SessionAgentReference): Promise<void> {
     const id = session.sessionId;

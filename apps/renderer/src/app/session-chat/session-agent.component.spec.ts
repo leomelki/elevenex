@@ -36,6 +36,31 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('opens a native conversation in place and uses its reported status when the parent has no outcome', async () => {
+  const agent = vi.fn(async () => ({ ok: true, value: {
+    ...page('worker'), status: 'completed', availability: 'available',
+    reportedMessage: { text: 'Checks passed.', truncated: false },
+  } } satisfies BackendResult<SessionChatAgentPage>));
+  TestBed.configureTestingModule({ providers: [{ provide: SessionChatClient, useValue: { agent, cancel: vi.fn() } }] });
+  const fixture = TestBed.createComponent(SessionAgentComponent);
+  fixture.componentRef.setInput('inline', true);
+  fixture.componentRef.setInput('parentTitle', 'Review the queue');
+  fixture.componentRef.setInput('agentId', 'worker');
+  fixture.componentRef.setInput('statusHint', 'unavailable');
+  fixture.componentRef.setInput('selection', { scopeId: 'scope', taskId: 1, sessionId: 2 });
+  const back = vi.fn();
+  fixture.componentInstance.backRequested.subscribe(back);
+  fixture.detectChanges();
+  await fixture.whenStable();
+  fixture.detectChanges();
+  const host: HTMLElement = fixture.nativeElement;
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(host.querySelector('.agent-conversation .facts')?.textContent).toContain('Finished');
+  expect(host.querySelector('.pinned-result')?.textContent).toContain('Checks passed.');
+  host.querySelector<HTMLButtonElement>('[aria-label="Back to Review the queue"]')!.click();
+  expect(back).toHaveBeenCalledOnce();
+});
+
 it('follows a visible live child without overlapping reads or polling after close', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   const visible = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
@@ -226,7 +251,7 @@ it("shows the assignment once, pairs tool results with their calls and says wher
   expect(entries[3]!.querySelector("ex-tool-step section.failed")).not.toBeNull();
   expect(entries[0]!.querySelector("ex-tool-step")?.textContent).toContain("a.ts");
   expect(dialog.querySelector(".assignment")?.textContent).toContain("Check the retry boundary.");
-  expect(dialog.textContent).toContain("Answer it in the main conversation.");
+  expect(dialog.textContent).toContain("waiting on a decision in the parent conversation.");
   expect(dialog.querySelector("footer button")).toBeNull();
 });
 

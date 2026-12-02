@@ -42,7 +42,9 @@ export class TranscriptNoticeTail {
   ) {}
 
   remember(item: AgentTranscriptItem): void {
-    const observedAt = this.rows.get(item.id)?.timestamp;
+    const previous = this.rows.get(item.id);
+    if (previous && this.preferRetained(previous, item)) return;
+    const observedAt = previous?.timestamp;
     this.remove(item.id);
     const characters = retainedCharacters(item);
     if (characters > RETAINED_CONTENT_CHARS) return;

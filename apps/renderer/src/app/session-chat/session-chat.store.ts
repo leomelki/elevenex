@@ -449,6 +449,10 @@ export class SessionChatStore {
     this.viewRevision.update(value => value + 1);
   }
 
+  ownsSelection(selection: ChatSelection): boolean {
+    return this.selectedScope() === selection.scopeId && this.selectedTarget() === `${selection.taskId}/${selection.sessionId}`;
+  }
+
   open(selection: ChatSelection, readOnly: boolean, streamAvailable = false): void {
     if (
       this.selection?.scopeId === selection.scopeId &&

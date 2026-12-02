@@ -1,3 +1,4 @@
+<div class="parent-conversation" [hidden]="!!nativeAgent()" [attr.inert]="nativeAgent() ? '' : null">
 @for (view of chatViews(); track view.revision) {
   <ex-chat-loading [pending]="opening()" [class.hydrated]="!!store.state()" label="Loading conversation…" />
   @if (store.state() || store.starting() || (selection() && store.offline() && !archived())) {
@@ -512,7 +513,7 @@
               [disabledReason]="activityDisabledReason()"
               [backgrounding]="store.busy() === 'background-agent'"
               (backgroundRequested)="store.perform({ type: 'background-agent', id: $event })"
-              (inspectRequested)="agentId.set($event)"
+              (inspectRequested)="openNativeAgent($event)"
               [stopDisabled]="blocked() || store.offline()"
               [stopping]="store.busy() === 'stop-background'"
               (stopRequested)="store.perform({ type: 'stop-background', id: $event })"
@@ -537,6 +538,19 @@
         </div>
       }
     </div>
+  }
+}
+</div>
+@if (nativeAgent(); as agent) {
+  @if (selection(); as selected) {
+    <ex-session-agent class="native-conversation" [inline]="true" [parentTitle]="sessionTitle()"
+      [selection]="selected" [agentId]="agent.agentId" [work]="nativeAgentWork()" [unreachable]="store.offline() || !active()"
+      [titleHint]="agent.title" [selectionHint]="agent.selection" [detailHint]="agent.detail ?? ''"
+      [provider]="agent.selection?.provider ?? store.state()?.provider" [statusHint]="agent.status"
+      [canStop]="!!nativeAgentWork()?.stoppable && !archived()" [stopDisabled]="blocked() || store.offline()"
+      [canAnswer]="!!store.state()?.question || !!store.state()?.permission"
+      [copiedCode]="copiedCode()" (copyRequested)="copy($event, true)" (linkRequested)="openLink($event)" (fileLinkRequested)="openFileLink($event)"
+      (backRequested)="nativeAgentClosed.emit()" (stopRequested)="stopNativeAgent()" (answerRequested)="answerNativeAgent()" />
   }
 }
 @if (contentId() && selection(); as selected) {
@@ -615,7 +629,7 @@
 }
 
 @if (selection(); as selected) {
-  @if (agentId(); as id) {
+  @if (nativeAgent() ? null : agentId(); as id) {
     <!-- Keyed by conversation only: stepping between a turn's agents keeps the dialog and its focus. -->
     @for (key of [identity()]; track key) {
       <ex-session-agent [selection]="selected" [agentId]="id" [work]="agentWork()" [unreachable]="store.offline()"

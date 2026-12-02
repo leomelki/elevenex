@@ -1,12 +1,12 @@
-<div [attr.data-session-id]="session().id" class="row" [class.has-archive]="!session().local && (allowArchive() || allowRestore())" [class.confirming]="confirming()">
+<div [attr.data-session-id]="session().id" [attr.data-native-agent]="session().kind === 'native-agent' ? '' : null" class="row" [class.has-archive]="session().kind !== 'native-agent' && !session().local && (allowArchive() || allowRestore())" [class.confirming]="confirming()">
 <button
   class="select"
   type="button"
-  [draggable]="!confirming() && !session().local"
+  [draggable]="!confirming() && !session().local && session().kind !== 'native-agent'"
   [class.dragging]="dragging()"
   [class.emphasis]="emphasis()"
   [class.receded]="receded()"
-  [attr.aria-description]="session().local ? 'Local draft. Session creation is not yet confirmed.' : 'Drag onto another session to move under it, or into a message to mention it. Use Move session for keyboard moves.'"
+  [attr.aria-description]="description()"
   (dragstart)="startDrag($event)"
   (dragend)="dragging.set(false)"
   [exTooltip]="tooltip()"
@@ -20,8 +20,8 @@
   [style.padding-left.px]="8 + depth() * 16"
   (click)="activated.emit(session().id)"
 >
-  @if (archived()) { <ex-icon name="archive" [size]="14" /> } @else { <ex-status-glyph [status]="session().status" [size]="14" [exTooltip]="session().status === 'review' ? 'New reply · open chat to view' : ''" /> }
-  @if (session().kind === 'delegated') {
+  @if (archived()) { <ex-icon name="archive" [size]="14" /> } @else { <ex-status-glyph [status]="session().status" [size]="14" [attr.aria-hidden]="session().nativeStatus ? 'true' : null" [exTooltip]="session().status === 'review' ? 'New reply · open chat to view' : ''" /> }
+  @if (session().kind === 'delegated' || session().kind === 'native-agent') {
     <ex-agent-mark class="kind" [harness]="session().agentSelection?.provider" mark="A" />
   } @else if (kindIcon(); as icon) {
     <span
@@ -75,7 +75,7 @@
   }
 </button>
 
-@if (allowArchive() && !archived() && !session().local) {
+@if (allowArchive() && !archived() && !session().local && session().kind !== 'native-agent') {
   <button class="archive" type="button"
     [attr.aria-label]="confirming() ? archiveLabel() + ' ' + session().title + ', press again to confirm' : (session().canDelete ? 'Delete ' : 'Archive ') + session().title"
     [exTooltip]="confirming() ? '' : session().canDelete ? 'Delete session' : 'Archive session'"
