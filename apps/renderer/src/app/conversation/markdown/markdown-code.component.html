@@ -9,5 +9,5 @@
       {{ copied() ? "✓ Copied" : "Copy" }}
     </button>
   </div>
-  <pre><code>@for (token of tokens(); track $index) {<span [attr.data-token]="token.kind">{{ token.text }}</span>}</code>@if (streaming()) { <span class="caret" aria-hidden="true"></span> }</pre>
+  <pre><code>@if (streaming()) {<span>{{ text() }}</span>} @else {@for (token of tokens(); track $index) {<span [attr.data-token]="token.kind">{{ token.text }}</span>}}</code>@if (streaming()) { <span class="caret" aria-hidden="true"></span> }</pre>
 </div>

@@ -180,29 +180,29 @@ interface MarkdownCheckpoint {
 export class StreamingMarkdownParser {
   private previous?: {
     source: string;
+    streaming: boolean;
     blocks: readonly MarkdownBlock[];
     offset: number;
     blockCount: number;
   };
 
   parse(source: string, streaming: boolean): readonly MarkdownBlock[] {
-    if (!streaming) {
-      this.previous = undefined;
-      return parseMarkdown(source);
-    }
-
     const last = this.previous;
-    const retained = last && last.offset > 0 && source.startsWith(last.source) ? last : undefined;
+    // Tools can take over the active indicator while earlier prose still
+    // receives appends. Reuse its prefix in either mode, rebuilding on mode
+    // changes because streaming applies different embed rules.
+    const retained = last && last.streaming === streaming && last.offset > 0 &&
+      source.startsWith(last.source) ? last : undefined;
     let offset = retained?.offset ?? 0;
     const lines = source.slice(offset).split(/\r\n?|\n/);
     const blocks = retained?.blocks.slice(0, retained.blockCount) ?? [];
     const checkpoint = { line: 0, blockCount: blocks.length };
-    parseLines(lines, true, 0, blocks, checkpoint);
+    parseLines(lines, streaming, 0, blocks, checkpoint);
     for (let i = 0; i < checkpoint.line; i++) {
       offset += lines[i]!.length;
       offset += source.startsWith("\r\n", offset) ? 2 : 1;
     }
-    this.previous = { source, blocks, offset, blockCount: checkpoint.blockCount };
+    this.previous = { source, streaming, blocks, offset, blockCount: checkpoint.blockCount };
     return blocks;
   }
 }

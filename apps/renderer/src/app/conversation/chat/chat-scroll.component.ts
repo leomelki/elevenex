@@ -341,32 +341,35 @@ export class ChatScrollComponent {
       resize.observe(content);
       resize.observe(viewport);
       const mutations = new MutationObserver((records) => {
-        // Timeline changes only invalidate their owning turn. Keep the ordered
-        // exchange index through streamed text and disclosure renders.
+        // The size observer handles growth inside a row. A new Markdown span
+        // or tool detail leaves the ordered scroll anchors valid.
+        let structureChanged = false;
+        let promptsChanged = false;
         for (const record of records) {
-          const turn = record.target instanceof Element && record.target.closest('[data-chat-anchor]');
-          if (turn) this.rows.delete(turn);
-          else this.anchors = undefined;
+          const target = record.target;
+          if (!(target instanceof Element) || target.closest('[data-chat-row]')) continue;
+          const turn = target.closest('[data-chat-anchor]');
+          for (const nodes of [record.addedNodes, record.removedNodes]) {
+            for (const node of nodes) {
+              if (!(node instanceof Element)) continue;
+              if (turn) {
+                if (node.matches('[data-chat-row]') || node.querySelector('[data-chat-row]')) {
+                  this.rows.delete(turn);
+                  structureChanged = true;
+                }
+                continue;
+              }
+              if (node.matches('[data-chat-anchor]') || node.querySelector('[data-chat-anchor]')) {
+                this.anchors = undefined;
+                structureChanged = true;
+              }
+              if (node.matches('[data-user-message]') || node.querySelector('[data-user-message]'))
+                promptsChanged = true;
+            }
+          }
         }
-        if (
-          records.some(
-            (record) =>
-              Array.from(record.addedNodes).some(
-                (node) =>
-                  node instanceof HTMLElement &&
-                  (node.matches("[data-user-message]") ||
-                    node.querySelector("[data-user-message]")),
-              ) ||
-              Array.from(record.removedNodes).some(
-                (node) =>
-                  node instanceof HTMLElement &&
-                  (node.matches("[data-user-message]") ||
-                    node.querySelector("[data-user-message]")),
-              ),
-          )
-        )
-          this.refreshMessages();
-        this.scheduleMeasure();
+        if (promptsChanged) this.refreshMessages();
+        if (structureChanged || promptsChanged) this.scheduleMeasure();
       });
       mutations.observe(content, { childList: true, subtree: true });
       // These high-frequency events update signals only at actual UI boundaries.

@@ -145,7 +145,7 @@ th {
   margin-left: var(--space-1);
   vertical-align: text-bottom;
   background: var(--accent);
-  animation: blink calc(var(--dur-deliberate) * 2) step-end infinite;
+  animation: blink calc(var(--dur-deliberate) * 2) step-end;
 }
 @keyframes blink {
   50% {

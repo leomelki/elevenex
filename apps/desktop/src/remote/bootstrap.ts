@@ -249,17 +249,21 @@ async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'win
             socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n'); return;
           }
           socket.setTimeout(0);
+          const requestLine = lines[0] ?? '';
           const upgrade = lines.some(line => /^upgrade:/i.test(line));
           const forwarded = lines.filter(line => !/^(?:authorization|x-elevenex-app-access):/i.test(line) && (upgrade || !/^connection:/i.test(line)));
           // Only managed app endpoints receive the instance-scoped secret.
           // In particular, never forward it to a proxied development service.
-          if (hello.appViewerAccess && /^(?:GET|POST) \/api\/(?:task-apps\/[1-9]\d*(?:\/[a-f0-9-]{36}\/(?:approve|stop|output|stream|watch|setup-settings|setup-helper))?|desktop-workspace\/revision(?:\?after=\d+)?) HTTP\/1\.[01]$/i.test(lines[0] ?? ''))
+          if (hello.appViewerAccess && /^(?:GET|POST) \/api\/(?:task-apps\/[1-9]\d*(?:\/[a-f0-9-]{36}\/(?:approve|stop|output|stream|watch|setup-settings|setup-helper))?|desktop-workspace\/revision(?:\?after=\d+)?) HTTP\/1\.[01]$/i.test(requestLine))
             forwarded.push('X-Elevenex-App-Access: ' + hello.appViewerAccess);
           if (!upgrade) forwarded.push('Connection: close');
           const request = Buffer.concat([Buffer.from(forwarded.join('\r\n') + '\r\n\r\n', 'latin1'), header.subarray(end + 4)]);
-          const mediaStream = upgrade && hello.appBinary === true &&
-            /^GET \/api\/(?:task-apps\/[1-9]\d*\/[a-f0-9-]{36}|desktop-browser\/runtime\/tasks\/[1-9]\d*)\/stream HTTP\/1\.[01]$/.test(lines[0] ?? '');
-          socket.unshift(request); channels.open(socket, remotePort, undefined, undefined, mediaStream);
+          // Both ends already support binary framing on authenticated private
+          // channels. Chat can skip base64 and a second JSON layer on each SSE chunk.
+          const binaryStream = hello.appBinary === true && (upgrade
+            ? /^GET \/api\/(?:task-apps\/[1-9]\d*\/[a-f0-9-]{36}|desktop-browser\/runtime\/tasks\/[1-9]\d*)\/stream HTTP\/1\.[01]$/.test(requestLine)
+            : /^GET \/api\/desktop-workspace\/tasks\/[1-9]\d*\/sessions\/[1-9]\d*\/chat\/events(?:\?[^ ]*)? HTTP\/1\.[01]$/.test(requestLine));
+          socket.unshift(request); channels.open(socket, remotePort, undefined, undefined, binaryStream);
         };
         socket.on('data', authenticate);
       });

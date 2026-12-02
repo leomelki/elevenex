@@ -151,9 +151,12 @@ export function sessionToolKind(item: Pick<SessionChatItem, 'toolKind'>): StepKi
 export function imageViewCallIds(items: readonly SessionChatItem[]): ReadonlySet<string> {
   const ids = new Set<string>();
   for (const item of items) {
-    if (item.kind === 'tool_use' && isImageView(item)) ids.add(item.toolId ?? item.id);
+    if (isImageViewCall(item)) ids.add(item.toolId ?? item.id);
   }
   return ids;
+}
+export function isImageViewCall(item: SessionChatItem): boolean {
+  return item.kind === 'tool_use' && isImageView(item);
 }
 function isImageView(item: SessionChatItem): boolean {
   const kind = item.invocation?.toolKind ?? item.toolKind;

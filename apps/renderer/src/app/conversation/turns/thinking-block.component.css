@@ -33,7 +33,7 @@ button > span:last-child {
   line-height: var(--text-code-line);
 }
 .active {
-  animation: breathe calc(var(--dur-deliberate) * 4) var(--ease-in-out) infinite;
+  animation: breathe calc(var(--dur-deliberate) * 4) var(--ease-in-out);
 }
 @keyframes breathe {
   50% {

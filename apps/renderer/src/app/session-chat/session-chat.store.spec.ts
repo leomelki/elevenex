@@ -291,6 +291,34 @@ it('applies live pages once, preserves replies during reconnect, and rejects del
   expect(bridge.sessionChatRead).not.toHaveBeenCalled();
 });
 
+it('applies ordered tail chunks without replacing history and still handles mixed and earlier deltas', () => {
+  const { store, bridge, receive } = setup({ stream: true });
+  const earlier = item('earlier', 'assistant', 'A');
+  const tail = item('reply', 'assistant', 'B');
+  const items = [item('first', 'user', 'Previous prompt'), earlier, item('prompt', 'user', 'Current prompt'), tail];
+  receive(0, { type: 'page', delivery: 1, page: page(2, { items, next: null }) });
+  const fresh = store.fresh();
+  const history = store.exchanges()[0];
+
+  receive(0, { type: 'page', delivery: 2, page: page(2, { reset: false, next: null, events: [
+    { type: 'delta', id: tail.id, text: '1' },
+    { type: 'delta', id: tail.id, text: '2' },
+  ] }) });
+  expect(store.items().at(-1)?.text).toBe('B12');
+  expect(store.items()[1]).toBe(earlier);
+  expect(store.exchanges()[0]).toBe(history);
+  expect(store.fresh()).toBe(fresh);
+
+  receive(0, { type: 'page', delivery: 3, page: page(2, { reset: false, next: null, events: [
+    { type: 'delta', id: earlier.id, text: '+' },
+    { type: 'item', item: { ...tail, text: 'Replacement' } },
+    { type: 'delta', id: tail.id, text: '!' },
+    { type: 'delta', id: 'missing', text: 'Ignore' },
+  ] }) });
+  expect(store.exchanges().map(exchange => exchange.answer)).toEqual(['A+', 'Replacement!']);
+  expect(bridge.sessionChatAcknowledge).toHaveBeenLastCalledWith('scope', expect.any(String), 3);
+});
+
 it.each(['stream', 'poll'] as const)('opens a split turn atomically through %s and keeps its start as tools arrive', async transport => {
   const prompt = item('prompt', 'user', 'Check the workspace');
   const intro = item('intro', 'assistant', 'I will check the workspace.');

@@ -116,6 +116,57 @@ test('chat stream rejects mismatched cursors, wrong-session replies and oversize
   await assert.rejects(frames.next(), invalid);
 });
 
+test('chat IPC applies receipts against the live scoped lease and closes it on scope rotation', { timeout: 5000 }, async context => {
+  const { readFile } = require('node:fs/promises');
+  const vm = require('node:vm');
+  const { setTimeout: delay } = require('node:timers/promises');
+  const handlers = new Map(), packets = [];
+  const frame = {}, sender = { id: 1 }, event = { senderFrame: frame, sender };
+  const ipc = {}, stream = {};
+  const window = { isDestroyed: () => false, webContents: {
+    id: sender.id, isDestroyed: () => false, send: (_channel, packet) => packets.push(packet),
+  } };
+  const ipcMain = { handle: (name, handler) => handlers.set(name, handler), removeHandler: name => handlers.delete(name) };
+  vm.runInNewContext(await readFile(require.resolve('../dist/ipc'), 'utf8'), {
+    exports: ipc, require: () => ({ ipcMain, BrowserWindow: { getAllWindows: () => [window] } }),
+  });
+  vm.runInNewContext(await readFile(require.resolve('../dist/backend-client/session-chat-stream-ipc'), 'utf8'), {
+    exports: stream, require: name => name === '../ipc' ? ipc : requireWorkspace(name),
+  });
+  let didClose;
+  const closed = new Promise(resolve => { didClose = resolve; });
+  const url = await server(context, (_request, response) => {
+    response.once('close', didClose);
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.write(sseChatFrame(null, chatPacket(1)));
+    response.write(sseChatFrame(chatCursor(1), chatPacket(2, { state: undefined, events: [{ type: 'delta', id: 'item', text: 'continued' }] })));
+  });
+  let resolves = 0;
+  const client = new BackendClient(() => { resolves++; return local(url); }, () => {});
+  client.attach(sender.id);
+  const stop = stream.registerSessionChatStreamIpc(client, (candidate, contents) => candidate === frame && contents === sender);
+  context.after(() => { stop(); client.dispose(); });
+  const scope = client.state(sender.id).scope.id;
+  const watchId = 'c'.repeat(36);
+  assert.equal(handlers.get('session-chat:watch')(event, scope, { taskId: 1, sessionId: 2, watchId, loadingMode: 'progressive' }).ok, true);
+  const watchResolves = resolves;
+  const ack = handlers.get('session-chat:acknowledge');
+  const deadline = AbortSignal.timeout(3500);
+  const waitFor = async count => { while (packets.length < count) await delay(5, undefined, { signal: deadline }); };
+  await waitFor(1);
+  assert.throws(() => ack({ senderFrame: {}, sender }, scope, watchId, 1), /Untrusted/);
+  ack(event, scope, watchId, 1);
+  await waitFor(2);
+  assert.equal(packets[1].page.cursor, chatCursor(2));
+  assert.equal(resolves, watchResolves, 'delivery and acknowledgement reuse the scoped lease');
+  client.reset(sender.id);
+  await closed;
+  const resetResolves = resolves;
+  ack(event, scope, watchId, 2);
+  assert.equal(resolves, resetResolves, 'a stale receipt does not re-open the old backend');
+  assert.equal(packets.length, 2);
+});
+
 test('conditional chat validates negotiated ranges, changed text and bounded, content-free proofs across the wire', async () => {
   const { createHash } = require('node:crypto');
   const { createChatCacheProof, conditionalChatRows, parseChatCacheProof } = require('@elevenex/shared');

@@ -375,6 +375,51 @@ describe("turn work disclosure", () => {
 });
 
 describe("turn evidence", () => {
+  it("keeps an open code fence readable and highlights it when the fence closes", () => {
+    const fixture = TestBed.createComponent(TurnComponent);
+    const host: HTMLElement = fixture.nativeElement;
+    const text = "const value = transform(42);\n";
+    fixture.componentRef.setInput("status", "live");
+    fixture.componentRef.setInput("streaming", true);
+    fixture.componentRef.setInput("answer", "```ts\n" + text);
+    fixture.detectChanges();
+    const block = host.querySelector("ex-markdown-code");
+    const code = block?.querySelector("code");
+    expect(code?.textContent).toBe(text);
+    expect(code?.querySelector("[data-token]")).toBeNull();
+    expect(block?.querySelector(".caret")).not.toBeNull();
+
+    fixture.componentRef.setInput("answer", "```ts\n" + text + "```");
+    fixture.detectChanges();
+    expect(host.querySelector("ex-markdown-code")).toBe(block);
+    expect(code?.textContent).toBe(text.trimEnd());
+    expect(code?.querySelector('[data-token="keyword"]')?.textContent).toBe("const");
+    expect(block?.querySelector(".caret")).toBeNull();
+    fixture.destroy();
+  });
+
+  it("bounds the live reasoning preview while retaining all settled evidence", () => {
+    const fixture = TestBed.createComponent(TurnComponent);
+    const host: HTMLElement = fixture.nativeElement;
+    const text = Array.from({ length: 250 }, (_, index) => `Reasoning line ${index}.\n`).join('');
+    const step = { id: "thinking", kind: "think", status: "running", text } as const;
+    fixture.componentRef.setInput("status", "live");
+    fixture.componentRef.setInput("open", true);
+    fixture.componentRef.setInput("steps", [step]);
+    fixture.detectChanges();
+    const preview = host.querySelector("ex-now-line ex-stream-text")?.textContent ?? "";
+    expect(preview).not.toContain("Reasoning line 0.");
+    expect(preview.endsWith("Reasoning line 249.")).toBe(true);
+    expect(preview.length).toBeLessThanOrEqual(4096);
+
+    fixture.componentRef.setInput("steps", [{ ...step, status: "done" }]);
+    fixture.detectChanges();
+    host.querySelector<HTMLButtonElement>("ex-tool-step button")?.click();
+    fixture.detectChanges();
+    expect(host.querySelector("ex-tool-step")?.textContent).toContain(text.trimEnd());
+    fixture.destroy();
+  });
+
   it("keeps the live thinking preview anchored to the last visible text", () => {
     const fixture = TestBed.createComponent(TurnComponent);
     const host: HTMLElement = fixture.nativeElement;

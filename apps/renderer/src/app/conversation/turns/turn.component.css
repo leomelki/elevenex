@@ -10,24 +10,23 @@
   outline-offset: var(--space-1);
 }
 /* ReplyMark owns the tile; the turn owns its entry and live ring. */
+:host.live .mark {
+  position: relative;
+  isolation: isolate;
+}
+:host.live .mark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 40%, transparent);
+  opacity: 0.65;
+}
 @media (prefers-reduced-motion: no-preference) {
-  :host.live .mark {
-    position: relative;
-    isolation: isolate;
-  }
   :host.live .mark::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    pointer-events: none;
-    border-radius: inherit;
-    box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 40%, transparent);
-    opacity: 0;
-    /* A 32px ring scaled down to the 28px tile starts flush with its edge.
-       Keep the shadow behind the tile and composite its spread and opacity. */
-    transform: scale(0.875);
-    animation: breathe calc(var(--dur-deliberate) * 4) var(--ease-in-out) infinite;
+    animation: breathe calc(var(--dur-deliberate) * 4) var(--ease-in-out);
     animation-play-state: var(--ex-live-play-state, running);
   }
 }
@@ -219,11 +218,11 @@ footer {
    pulses in place, so a fast read never flashes and nothing shifts. */
 :host.pending .work-label,
 :host.pending .chevron {
-  animation: work-pending calc(2 * var(--dur-deliberate)) var(--ease-in-out) infinite alternate;
+  animation: work-pending calc(2 * var(--dur-deliberate)) var(--ease-in-out);
   animation-play-state: var(--ex-live-play-state, running);
 }
 @keyframes work-pending {
-  to {
+  50% {
     opacity: 0.45;
   }
 }
@@ -275,10 +274,15 @@ footer ex-turn-acts {
   color: var(--danger);
 }
 @keyframes breathe {
+  from {
+    /* A 32px ring scaled to the 28px tile starts flush with its edge. */
+    opacity: 0;
+    transform: scale(0.875);
+  }
   50% {
     opacity: 1;
-    transform: scale(1);
   }
+  50%, to { transform: scale(1); }
 }
 @media (hover: none) {
   footer ex-turn-acts,

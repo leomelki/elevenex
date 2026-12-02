@@ -132,6 +132,20 @@ describe("streamed Markdown", () => {
     expect(parser.parse(corrected, false)).toEqual(parseMarkdown(corrected));
     expect(parser.parse("New reply", true)).toEqual(parseMarkdown("New reply", true));
   });
+
+  it("reuses completed blocks when prose grows while the streaming cursor is off", () => {
+    const parser = new StreamingMarkdownParser();
+    const first = "# Title\n\n> ![Nested media](shot.png)\n\nMore text\nSecond line\n";
+    const live = parser.parse(first, true);
+    const settled = parser.parse(first, false);
+    expect(settled).toEqual(parseMarkdown(first));
+    expect(settled[1]).not.toBe(live[1]);
+    const next = first + "Another update";
+    const appended = parser.parse(next, false);
+    expect(appended).toEqual(parseMarkdown(next));
+    expect(appended[0]).toBe(settled[0]);
+    expect(appended[1]).toBe(settled[1]);
+  });
 });
 
 describe("adjacent media", () => {

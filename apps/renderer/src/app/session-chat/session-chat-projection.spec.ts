@@ -92,6 +92,30 @@ describe('incremental transcript projection', () => {
     expect(fourth).toEqual(chatExchanges(streamed, state, fresh));
   });
 
+  it('reuses compact history through live text updates and refreshes it when mounted work changes', () => {
+    const projection = new ChatTranscriptProjection();
+    const revision = 'a'.repeat(64);
+    const answer = item('saved-answer', 'assistant', 'Saved reply');
+    const compact = item('saved', 'user', 'Earlier request', { completedTurn: {
+      revision, endId: answer.id, reply: [answer], beforeReply: 1, total: 2,
+      counts: {}, failures: 0,
+    } });
+    const active = item('active', 'user', 'Current request');
+    const reply = item('live-answer', 'assistant', 'Live reply');
+    const before = projection.project([compact, active, reply], state, fresh);
+    const streamed = [compact, active, { ...reply, text: 'Live reply continued' }];
+    const after = projection.project(streamed, state, fresh);
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]?.answer).toBe('Live reply continued');
+
+    const work = new Map([[compact.id, {
+      revision, toolIds: [], items: [item('saved-thought', 'thinking', 'Earlier analysis')],
+    }]]);
+    const revealed = projection.project(streamed, state, fresh, undefined, work);
+    expect(revealed[0]?.steps).toMatchObject([{ id: 'saved-thought', text: 'Earlier analysis' }]);
+    expect(revealed[1]).toBe(after[1]);
+  });
+
   it('preserves the visible message boundary when a paired result moves between reply blocks', () => {
     const projection = new ChatTranscriptProjection();
     const prompt = item('prompt', 'user');

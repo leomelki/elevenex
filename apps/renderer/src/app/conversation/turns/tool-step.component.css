@@ -113,11 +113,11 @@ section:not(.open) .head[aria-expanded="true"] {
 /* An opened read outlasting an instant response pulses its heading in place. */
 .head.pending .verb,
 .head.pending .disclosure {
-  animation: tool-pending calc(2 * var(--dur-deliberate)) var(--ease-in-out) infinite alternate;
+  animation: tool-pending calc(2 * var(--dur-deliberate)) var(--ease-in-out);
   animation-play-state: var(--ex-live-play-state, running);
 }
 @keyframes tool-pending {
-  to {
+  50% {
     opacity: 0.45;
   }
 }

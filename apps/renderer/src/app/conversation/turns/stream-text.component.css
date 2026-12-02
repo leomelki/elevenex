@@ -13,12 +13,11 @@
   margin-left: var(--space-1);
   background: var(--accent);
   vertical-align: text-bottom;
-  animation: blink calc(var(--dur-deliberate) * 2) step-end infinite;
+  animation: blink calc(var(--dur-deliberate) * 2) step-end;
 }
 @keyframes ink {
   from {
     opacity: 0.3;
-    filter: blur(2px);
   }
 }
 @keyframes blink {

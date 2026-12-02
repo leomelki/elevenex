@@ -93,11 +93,11 @@
               />
             } @else if (prose(step)) {
               @let latest = step === replyStep();
+              <!-- Commentary can still grow while a tool owns the active indicator. -->
               <div
                 [class.answer]="step.id === replyId()"
                 [class.has-text]="latest ? answerHasText() : !!step.text?.trim()"
                 [class.prose]="step.id !== replyId()"
-                [exAutoHeight]="live()"
               >
                 <div class="prose-content">
                   @if (
@@ -127,9 +127,7 @@
                 @if (
                   step.kind === "think" && step.status === "running" && live()
                 ) {
-                  <div exAutoHeight>
-                    <ex-now-line [step]="step" />
-                  </div>
+                  <ex-now-line [step]="step" />
                 } @else if (step.kind !== "media") {
                   <div [class.agent-tool]="!!step.agentAction">
                     <ex-tool-step

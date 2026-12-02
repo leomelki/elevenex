@@ -315,6 +315,29 @@ describe("ChatScroll return to bottom", () => {
     expect(scrollTo).toHaveBeenCalledOnce();
   });
 
+  it('measures structural anchors without scheduling a frame for unchanged inline geometry', async () => {
+    const { fixture, viewport } = await setup();
+    const reply = document.createElement('div');
+    reply.setAttribute('data-chat-anchor', 'reply');
+    fixture.componentInstance.content().nativeElement.append(reply);
+    await Promise.resolve();
+    await new Promise(requestAnimationFrame);
+
+    const measure = vi.spyOn(viewport, 'getBoundingClientRect');
+    const row = document.createElement('div');
+    row.setAttribute('data-chat-row', 'reply-text');
+    reply.append(row);
+    await Promise.resolve();
+    await new Promise(requestAnimationFrame);
+    expect(measure).toHaveBeenCalled();
+
+    measure.mockClear();
+    row.append(document.createElement('span'));
+    await Promise.resolve();
+    await new Promise(requestAnimationFrame);
+    expect(measure).not.toHaveBeenCalled();
+  });
+
   it('only pages in the scroll direction and cancels an older read on reversal', async () => {
     const { fixture, viewport, dimensions, moveTo } = await setup();
     const chat = fixture.componentInstance;

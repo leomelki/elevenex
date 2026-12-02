@@ -62,24 +62,25 @@ export default async function* (capture) {
     await capture.component('ex-connected-workspace-demo', component => component.fixture.sidebarState('many'));
     await capture.component('ex-machine-workspace', component => component.store.refresh());
     await capture.waitFor(() => document.querySelector('[data-task-id="30"]'));
-    await capture.motion.finish(); await capture.settle();
-    assert.equal(await capture.evaluate(selector => document.querySelector(selector).getAnimations().some(animation => animation.playState === 'running'), runningCounter), true);
-
-    const running = await capture.evaluate(() => {
-      const animations = document.getAnimations().filter(animation =>
-        animation.playState === 'running' && animation.effect?.getTiming().iterations === Infinity && animation.effect.target?.closest('ex-status-glyph'));
-      return { count: animations.length, htmlSurfaces: animations.every(animation => animation.effect.target instanceof window.HTMLElement) };
-    });
-    assert.ok(running.count > 1, 'Visible running task and session indicators still animate');
-    assert.equal(running.htmlSurfaces, true, 'Continuous status rotation must avoid SVG layout');
-    // An rAF probe would itself request main-thread frames throughout this idle
-    // interval. Let compositor-only indicators run without that measurement work.
+    const running = await capture.evaluate(selector => {
+      const glyph = document.querySelector(selector);
+      return {
+        count: document.querySelectorAll('ex-status-glyph.spin svg[data-status="running"]').length,
+        iterations: getComputedStyle(glyph).animationIterationCount,
+        indefinite: document.getAnimations().some(animation =>
+          animation.effect?.getTiming().iterations === Infinity && animation.effect.target?.closest('ex-status-glyph')),
+      };
+    }, runningCounter);
+    assert.ok(running.count > 1, 'Visible tasks and sessions keep their Running marks');
+    assert.equal(running.iterations, '1', 'A Running mark rotates once');
+    assert.equal(running.indefinite, false, 'Running marks have no continuous animations');
+    await capture.waitFor(() => document.getAnimations().every(animation =>
+      animation.playState !== 'running' || !animation.effect?.target?.closest('ex-status-glyph')));
+    // Sample the settled sidebar without an rAF probe driving Chromium frames.
     const beforeIdle = await capture.cdp('Performance.getMetrics');
     await capture.evaluate(() => new Promise(resolve => setTimeout(resolve, 1000)));
     const idle = { metrics: metricsDelta(beforeIdle, await capture.cdp('Performance.getMetrics')) };
-    // Counts test rendering work, not a hardware-dependent frame-rate promise.
-    // A few initial viewport/font observations are allowed; per-frame SVG layout is not.
-    assert.ok(idle.metrics.LayoutCount <= 2, `Idle status indicators triggered ${idle.metrics.LayoutCount} layouts`);
+    assert.ok(idle.metrics.LayoutCount <= 2, `Settled status indicators triggered ${idle.metrics.LayoutCount} layouts`);
     yield { name: `${theme}-busy-sidebar-idle`, metadata: { running, idle }, inspect: ['ex-workspace-navigation'] };
 
     for (const phase of ['first', 'warm']) {
@@ -95,7 +96,7 @@ export default async function* (capture) {
 
     await capture.reducedMotion(true); await capture.viewport(480, 760); await capture.settle();
     assert.equal(await capture.evaluate(() => document.getAnimations().some(animation =>
-      animation.effect?.getTiming().iterations === Infinity && animation.effect.target?.closest('ex-status-glyph'))), false);
+      animation.effect?.target?.closest('ex-status-glyph'))), false);
     yield { name: `${theme}-reduced-narrow`, inspect: ['ex-workspace-navigation'] };
     await capture.component('ex-connected-workspace-demo', component => component.fixture.empty());
     await capture.waitFor(() => document.querySelector('ex-workspace-onboarding'));

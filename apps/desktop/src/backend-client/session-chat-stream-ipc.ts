@@ -15,7 +15,8 @@ function scopeId(value: unknown): string {
 export function registerSessionChatStreamIpc(client: BackendClient, trusted: TrustedSender): () => void {
   const streams = new Map<number, SessionChatConnection>();
   const find = (window: number, scope: string, watchId: string) => {
-    if (client.state(window).scope?.id !== scope) return undefined;
+    // The scoped client aborts the lease on scope or document changes, which
+    // synchronously removes the stream. Receipts reuse that active lease.
     const stream = streams.get(window);
     return stream?.scopeId === scope && stream.watch.watchId === watchId ? stream : undefined;
   };
@@ -37,7 +38,7 @@ export function registerSessionChatStreamIpc(client: BackendClient, trusted: Tru
         watchId: requestId(raw['watchId']), loadingMode, after, opening, known: chatCacheProof(raw['known'], opening),
       };
       const existing = find(window, scope, watch.watchId);
-      if (existing) {
+      if (existing && client.state(window).scope?.id === scope) {
         if (existing.watch.taskId !== watch.taskId || existing.watch.sessionId !== watch.sessionId ||
             existing.watch.loadingMode !== watch.loadingMode || existing.watch.after !== watch.after ||
             existing.watch.opening !== watch.opening || existing.watch.known !== watch.known)
@@ -48,7 +49,7 @@ export function registerSessionChatStreamIpc(client: BackendClient, trusted: Tru
       if (!lease.ok) return lease;
       streams.get(window)?.close();
       const connection = new SessionChatConnection(scope, watch, lease.value, packet => {
-        if (find(window, scope, watch.watchId) === connection)
+        if (streams.get(window) === connection)
           sendToWindow(window, 'session-chat:stream', { ...packet, scopeId: scope, watchId: watch.watchId, taskId: watch.taskId, sessionId: watch.sessionId });
       }, () => {
         if (streams.get(window) === connection) streams.delete(window);

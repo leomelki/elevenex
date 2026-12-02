@@ -73,6 +73,7 @@ import { SessionChatClient } from "../backend/session-chat-client.service";
 import { nextUsageChange, sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
 import { presentSessionTool } from './session-chat-tools';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { sameBackendData } from '../backend/same-backend-data';
 import { SessionAgentTurnProjection } from './session-agent-turns';
 
 export interface AgentChatFocus {
@@ -86,9 +87,7 @@ const copyFailureMessage = 'Could not copy. Select the text and copy it manually
 
 // These bounded, serializable view models can arrive with new IPC identities.
 // Activity/token updates must not invalidate unchanged composer configuration.
-function equalViewData<T>(left: T, right: T): boolean {
-  return left === right || JSON.stringify(left) === JSON.stringify(right);
-}
+const equalViewData = sameBackendData;
 function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: AgentPlanLimit } {
   const limit = limits.find((item) => item.id === model);
   return limit ? { limit } : {};
@@ -615,7 +614,7 @@ export class SessionChatComponent {
     });
     effect(() => {
       const selection = this.creation() ? null : this.selection();
-      const items = this.store.presentedItems();
+      const items = this.store.presentedMediaItems();
       untracked(() => this.media.update(selection, items));
     });
     effect(() => {

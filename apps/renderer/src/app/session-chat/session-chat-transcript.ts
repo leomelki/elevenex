@@ -32,6 +32,7 @@ export interface PendingChatPrompt {
 interface ProjectedTurn {
   readonly source: readonly SessionChatItem[];
   readonly signature: string;
+  readonly renderIds?: readonly string[];
   readonly pending?: PendingChatPrompt;
   readonly work?: OpenTurnWork;
   readonly exchange: ChatExchange;
@@ -109,7 +110,8 @@ function epoch(timestamp: string): number | undefined {
 }
 /** Inline media belongs to the message that produced it. */
 function messageText(item: SessionChatItem): string {
-  const images = item.error ? [] : (item.media ?? []).filter(media =>
+  if (item.error || !item.media?.length) return item.text;
+  const images = item.media.filter(media =>
     media.inline && !item.text.includes(`](${media.path})`) && !item.text.includes(`](<${media.path}>)`));
   return [item.text, ...images.map(media => `![${media.caption.replace(/[[\]\r\n]/g, " ")}](${media.path})`)]
     .filter(Boolean).join("\n\n");
@@ -123,14 +125,16 @@ function inlineToolPreview(media: NonNullable<SessionChatItem['media']>[number])
   return media.inline && media.kind !== 'file';
 }
 
-function transcriptToolLinks(items: readonly SessionChatItem[]) {
-  const calls = new Map<string, SessionChatItem>();
-  const results = new Map<string, SessionChatItem>();
-  for (const item of items) {
-    if (item.kind === 'tool_use') calls.set(item.toolId ?? item.id, item);
-    else if (item.kind === 'tool_result' && item.toolId) results.set(item.toolId, item);
+class TranscriptToolLinks {
+  readonly calls = new Map<string, SessionChatItem>();
+  readonly results = new Map<string, SessionChatItem>();
+
+  add(items: readonly SessionChatItem[]): void {
+    for (const item of items) {
+      if (item.kind === 'tool_use') this.calls.set(item.toolId ?? item.id, item);
+      else if (item.kind === 'tool_result' && item.toolId) this.results.set(item.toolId, item);
+    }
   }
-  return { calls, results };
 }
 /** Preserve chronology, tool/result identities and commentary; a later success never erases a failure. */
 export function chatExchanges(
@@ -165,6 +169,7 @@ function projectExchanges(
   const reconciled = reconcileClaudeBlocks(pending ? withPendingPrompt(items, pending) : items);
   const renderId = (item: SessionChatItem) =>
     cache?.claudeRenderIds.get(item.id) ?? reconciled.renderIds.get(item.id) ?? item.id;
+  const hasAliases = !!(cache?.claudeRenderIds.size || reconciled.renderIds.size);
   let savedThrough = -1;
   let savedTurn: SessionChatItem['completedTurn'];
   for (const [position, item] of reconciled.items.entries()) {
@@ -220,22 +225,41 @@ function projectExchanges(
   }
   // A steer can introduce a user row before an existing call receives its
   // result. The call still owns the receipt even across that prompt boundary.
-  const liveLinks = transcriptToolLinks(groups.flatMap(group => group.items));
+  const liveLinks = new TranscriptToolLinks();
+  for (const group of groups) liveLinks.add(group.items);
   const retained = new Map<string, ProjectedTurn>();
+  const author = state?.providers?.find(provider => provider.id === state.provider)?.label ?? state?.provider ?? 'Agent';
   const exchanges = groups.map((group, index): ChatExchange => {
     const completed = group.promptItem?.completedTurn;
     const entry = work?.get(group.id);
     const activity = completed && entry?.revision === completed.revision ? entry : undefined;
-    const replyStart = completed && activity?.items ? activity.replyOffset ?? completed.beforeReply : 0;
-    const turnId = activity?.replyOffset === undefined ? undefined : group.id;
-    const records = completed ? completedTurnRecords(completed, activity) : group.items;
     const current = atLiveTail && index === groups.length - 1;
     const live = !completed &&
       (state?.phase === "running" || state?.phase === "waiting") &&
       (state.activePromptId ? group.id === state.activePromptId : current);
     // A history slice can belong to the active turn without receiving live rows.
     const liveUpdates = live && atLiveTail;
-    const localLinks = transcriptToolLinks(records);
+    const signature = JSON.stringify([
+      current || live ? state?.phase : 'idle',
+      current ? state?.error : '',
+      live, liveUpdates, live && !!state?.permission, live && !!state?.question,
+      state?.provider, author, fresh.has(group.id),
+    ]);
+    const previous = cache?.turns.get(group.id);
+    const ownPending = group.id === pending?.id ? pending : undefined;
+    const sameTurn = previous?.signature === signature && previous.pending === ownPending && previous.work === activity;
+    // Compact history owns its reply and work records. Only raw turns can
+    // acquire a tool receipt across a later prompt, so skip rebuilding sealed
+    // turns before walking any of their nested records.
+    if (completed && sameTurn && previous.source[0] === group.promptItem && !hasAliases && !previous.renderIds) {
+      retained.set(group.id, previous);
+      return previous.exchange;
+    }
+    const replyStart = completed && activity?.items ? activity.replyOffset ?? completed.beforeReply : 0;
+    const turnId = activity?.replyOffset === undefined ? undefined : group.id;
+    const records = completed ? completedTurnRecords(completed, activity) : group.items;
+    const localLinks = new TranscriptToolLinks();
+    localLinks.add(records);
     const links = completed ? localLinks : liveLinks;
     const external: SessionChatItem[] = [];
     if (!completed) {
@@ -247,17 +271,11 @@ function projectExchanges(
       }
     }
     const source = [...(group.promptItem ? [group.promptItem] : []), ...records, ...external];
-    const author = state?.providers?.find(provider => provider.id === state.provider)?.label ?? state?.provider ?? 'Agent';
-    const signature = JSON.stringify([
-      current || live ? state?.phase : 'idle',
-      current ? state?.error : '',
-      live, liveUpdates, live && !!state?.permission, live && !!state?.question,
-      state?.provider, author, fresh.has(group.id), records.map(renderId),
-    ]);
-    const previous = cache?.turns.get(group.id);
-    const ownPending = group.id === pending?.id ? pending : undefined;
-    if (previous?.signature === signature && previous.pending === ownPending && previous.work === activity &&
-        previous.source.length === source.length && source.every((item, i) => item === previous.source[i])) {
+    const renderIds = hasAliases ? records.map(renderId) : undefined;
+    if (sameTurn && previous.source.length === source.length &&
+        source.every((item, i) => item === previous.source[i]) &&
+        ((!renderIds && !previous.renderIds) || records.every((item, i) =>
+          (renderIds?.[i] ?? item.id) === (previous.renderIds?.[i] ?? item.id)))) {
       retained.set(group.id, previous);
       return previous.exchange;
     }
@@ -298,9 +316,7 @@ function projectExchanges(
       if (item.kind === 'assistant' && item.assistantPhase === replyPhase) finalStart = index;
       else if (!isTextReceipt(item)) break;
     }
-    const followingIds = new Set(
-      records.slice(finalEnd).map(renderId),
-    );
+    const followingIds = finalEnd > finalStart ? new Set(records.slice(finalEnd).map(renderId)) : undefined;
     const steps: WorkStep[] = records
       .filter((_item, index) => index < finalStart || index >= finalEnd)
       .flatMap((item): WorkStep[] => {
@@ -410,7 +426,7 @@ function projectExchanges(
     }
     const files = captured?.files ?? [...reported.values()];
     const filesTotal = captured?.total ?? files.length;
-    const endedAt = completed ? undefined : records.reduce<number | undefined>((latest, item) => {
+    const endedAt = completed || live ? undefined : records.reduce<number | undefined>((latest, item) => {
       const at = epoch(item.timestamp);
       return at === undefined || (latest !== undefined && latest >= at) ? latest : at;
     }, undefined);
@@ -460,7 +476,7 @@ function projectExchanges(
       filesDiff: captured?.lineTotals,
       sharedChanges,
       answerBeforeStepId:
-        finalEnd > finalStart
+        followingIds?.size
           ? steps.find((step) => followingIds.has(step.id))?.id
           : undefined,
       answerId: finalEnd > finalStart ? renderId(records[finalStart]!) : undefined,
@@ -472,7 +488,7 @@ function projectExchanges(
       mark: (state?.provider ?? "EX").slice(0, 2).toUpperCase(),
       error: current ? (state?.error ?? "") : "",
     };
-    retained.set(group.id, { source, signature, pending: ownPending, work: activity, exchange });
+    retained.set(group.id, { source, signature, renderIds, pending: ownPending, work: activity, exchange });
     return exchange;
   });
   if (!cache) return exchanges;

@@ -50,7 +50,7 @@ Separate with layers and gutters first, `line` hairlines second, and never with 
 | State | Token | Glyph | Means |
 | --- | --- | --- | --- |
 | Needs you | `attention` | diamond with a bang | blocked on a question, a permission or a decision |
-| Running | `running` (= `accent`) | spinning ring | an agent is working |
+| Running | `running` (= `accent`) | ring with a brief spin | an agent is working |
 | New reply | `accent` | small solid dot | finished a turn you have not viewed; clears when the latest chat is visible |
 | Done | `done` (= `ink-muted`) | check circle | finished, latest reply viewed |
 | Failed | `danger` | filled cross | stopped on an error |
@@ -249,10 +249,10 @@ Motion explains change and never makes you wait. Timings and curves are tokens (
 
 - **Never wait on motion.** Input is never blocked and every animation can be interrupted. Exits run at about two thirds of the entry time. Nothing a person waits on runs longer than `dur-slow`.
 - **Small and close, a little playful.** Moves of 4–8px and a 0.94–0.97 scale; menus open from their anchor on the glide spring; presses go down instantly and spring back. Marks (counts, pips, checks, glyphs) may bounce; surfaces (cards, panels, dialogs) never do.
-- **Alive while working, still when done.** Running work moves calmly (spinning ring, a light sweep across a running step, the blinking caret of streaming text, the thinking shimmer); finished things stop moving and a check draws itself once.
+- **Alive while working, still between updates.** A brief spin or pulse marks the start of work. The ring, active step and streaming caret remain visible when the cue settles. New text and completed steps carry subsequent changes. A check draws itself once when work finishes.
 - **Only what changed.** History and first paint never animate. Lists put `ex-live` on their container after first paint, so rows, glyphs and messages that arrive later reveal; expanding a task staggers its sessions 24ms apart (six at most).
 - **Things glide instead of jumping.** Segmented thumbs, side-view tabs and the project rail indicator spring to the new choice; when a tab's label opens, the other tabs slide aside (FLIP) and the label un-blurs in; the rail bar stretches as it travels; the keyboard highlight in pickers glides from row to row (only when the selection moves: when the list itself changes size, as a step opens, the highlight stays fitted to its row); counts and diff numbers roll; the context ring and progress lines ease to their new value.
-- **Changes of state are felt, once.** A status glyph plays its change: finishing bursts a ring and draws the check, needing you nudges, failing shakes. Something you just created flashes once in its list. Your sent message springs up from the composer; streamed words un-blur in.
+- **Changes of state are felt, once.** A status glyph plays its change: finishing bursts a ring and draws the check, needing you nudges, failing shakes. Something you just created flashes once in its list. Your sent message springs up from the composer. Newly streamed reasoning fades in.
 - **Nothing pops, nothing jumps.** Content never appears or disappears in a single frame, and nothing below it is shoved. Four tools cover every case:
   - `Fold` for anything that opens and closes in place (a thread, a step's output, a thought's reasoning, a task's sessions, a new-task step, a turn's footer, the now line): height eases between 0 and auto, with the content kept mounted. Closing is quicker than opening (`dur-base` vs `dur-slow`): the content lifts 4px and fades on `ease-in` first, then the box closes, so you never watch text being sliced by the bottom edge. Opening, the content settles from −4px and fades in 40ms after the box starts. It clips only while moving or closed, so focus rings and hover fills spill out once it has settled, and closed content can't be tabbed into.
   - `MotionList` for lists that change while you watch (the live thread): new rows grow in (height first, then ink), removed rows fade then collapse; rows are keyed by their first step, so a read that becomes “Read 3 files” updates in place.
@@ -289,7 +289,7 @@ The calls we made, and why, so the next person doesn't relitigate them.
 - **Animate a tab's label by its width, or by moving the others?** Move the others (FLIP). Animating width re-lays out the row every frame and makes the thumb chase a moving target; with FLIP the layout changes once, everything slides from where it was, and the label un-blurs in 40ms later.
 - **A highlight that follows the pointer across lists?** No, only the keyboard highlight glides. A pointer is faster than any animation, so a following highlight always lags; ↑↓ is where a glide helps you track the selection.
 - **Celebrate when an agent finishes?** Only at the glyph: a ring burst and a drawn check, once. No confetti, no sound, no toast: finishing is frequent, and the sidebar already tells you.
-- **Stream text letter by letter?** No. Text arrives in chunks and each chunk un-blurs in; a fake typewriter would slow reading down to the animation's pace.
+- **Stream text letter by letter?** Text appears in chunks as it arrives, so readers can keep pace with the agent.
 - **Animate history and first paint?** Never. Opening a session with 200 messages should be instant; motion is for what changes while you watch.
 - **Animate height, or just fade?** Height, with `grid-template-rows` (0fr ↔ 1fr) for folds and lists and a measured height for swaps. A fade alone leaves the content below jumping when the space appears or goes, and a jump is what people notice. Cost: layout runs during the move, which is fine for the few elements that move at once.
 - **Ease or spring for heights?** Ease (`ease-in-out` for folds, `ease-out` for content that grows). A surface that overshoots its height bounces the text below it.

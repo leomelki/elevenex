@@ -125,6 +125,9 @@ One SSH stdio channel runs an uploaded Node bridge. It multiplexes bounded TCP
 streams, so initialization does not depend on SSH TCP forwarding permissions,
 SOCKS, ControlMaster, tmux, a remote login Node installation, or remote internet
 access. Managed forwards bind **127.0.0.1 only** and target remote loopback only.
+Authenticated conversation event streams use the bridge's existing binary frame
+capability when advertised. The HTTP stream and SSH byte credits are unchanged;
+bridges without the capability still use JSON with base64 payloads.
 For generic forwards, port 0 requests an OS-allocated local port. Both an occupied local port and an
 unreachable remote service have distinct status. A remote-service probe verifies
 TCP acceptance, not the arbitrary service's application protocol. Retry forward

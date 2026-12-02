@@ -27,7 +27,7 @@ import { CHAT_TURN_TOO_LARGE, chatTailContext, completeChatTail, promptBefore, r
 import { SessionChatLoadingPolicy, SESSION_CHAT_SLOW_OPEN_MS } from './session-chat-loading';
 import { SessionChatEarlierHistory, type EarlierChatRead } from './session-chat-earlier-history';
 import { restoreChatOpening, type ChatOpeningBase } from './session-chat-conditional';
-import { completedTurnRecords, SessionChatTurnWork, SessionChatWorkCache } from './session-chat-turn-work';
+import { completedTurnRecords, SessionChatTurnWork, SessionChatWorkCache, type OpenTurnWork } from './session-chat-turn-work';
 import { SessionChatToolCache, SessionChatToolDetails } from './session-chat-tool-details';
 import { SessionChatClient } from "../backend/session-chat-client.service";
 import { SessionChatMessageBodies } from './session-chat-message-bodies';
@@ -40,6 +40,7 @@ import {
   type PendingChatPrompt,
 } from "./session-chat-transcript";
 import { queuedDelivery, reconcileQueuedDeliveries, type QueuedDelivery } from './session-chat-queue-delivery';
+import { isImageViewCall } from './session-chat-tools';
 
 interface PendingSubmission extends PendingChatPrompt {
   readonly sendOrigin?: MessageSendOrigin;
@@ -51,6 +52,14 @@ interface TurnArrival {
   readonly renderId: string;
   readonly revealOnArrival?: boolean;
   readonly sendOrigin?: MessageSendOrigin;
+}
+
+function sameChatRows(left: readonly SessionChatItem[], right: readonly SessionChatItem[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = left.length - 1; index >= 0; index--)
+    if (left[index] !== right[index]) return false;
+  return true;
 }
 
 export interface ChatSelection extends SessionChatTarget {
@@ -112,7 +121,7 @@ export class SessionChatStore {
   private readonly commands = new Map<string, string>();
   // Preserve unchanged inputs when a page or a stream update crosses IPC.
   readonly state = signal<SessionChatState | null>(null, { equal: sameBackendData });
-  readonly items = signal<readonly SessionChatItem[]>([], { equal: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]) });
+  readonly items = signal<readonly SessionChatItem[]>([], { equal: sameChatRows });
   readonly leadingPrompt = signal<SessionChatItem | null>(null);
   private readonly trailingContext = signal<readonly SessionChatItem[]>([]);
   readonly fresh = signal<ReadonlySet<string>>(new Set(), { equal: (a, b) => a.size === b.size && [...a].every(id => b.has(id)) });
@@ -249,16 +258,23 @@ export class SessionChatStore {
     const trailing = context.filter(item => !ids.has(item.id));
     return [...leading, ...items, ...trailing];
   });
+  private readonly completedPrompts = computed(() => this.visibleItems().filter(item => item.completedTurn),
+    { equal: sameChatRows });
   /** Include the mounted reply and inspected work for media and original-content resolution. */
   readonly presentedItems = computed<readonly SessionChatItem[]>(() => {
     const work = this.work.open();
-    return this.visibleItems().flatMap(item => {
-      if (!item.completedTurn) return [item];
+    const records: SessionChatItem[] = [];
+    for (const item of this.visibleItems()) {
+      records.push(item);
+      if (!item.completedTurn) continue;
       const entry = work.get(item.id);
       const details = entry?.revision === item.completedTurn.revision ? entry : undefined;
-      return [item, ...completedTurnRecords(item.completedTurn, details)];
-    });
-  }, { equal: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]) });
+      for (const record of completedTurnRecords(item.completedTurn, details)) records.push(record);
+    }
+    return records;
+  }, { equal: sameChatRows });
+  readonly presentedMediaItems = computed(() => this.presentedItems().filter(item => item.media?.length || isImageViewCall(item)),
+    { equal: sameChatRows });
   readonly exchanges = computed<readonly ChatExchange[]>(() => {
     const pending = this.pending();
     let items = this.visibleItems();
@@ -282,11 +298,15 @@ export class SessionChatStore {
     }
     // A distant history window may no longer contain the send boundary.
     const showPending = pending && (!this.historical() || pendingPromptStart(items, pending) > 0);
-    const work = new Map(this.work.open());
-    for (const [id, entry] of work) {
+    const openWork = this.work.open();
+    let hydratedWork: Map<string, OpenTurnWork> | undefined;
+    for (const [id, entry] of openWork) {
       if (!entry.items) continue;
       const hydrated = this.bodies.items(entry.items);
-      if (hydrated !== entry.items) work.set(id, { ...entry, items: hydrated });
+      if (hydrated !== entry.items) {
+        hydratedWork ??= new Map(openWork);
+        hydratedWork.set(id, { ...entry, items: hydrated });
+      }
     }
     const hydrated = items.map(item => {
       const record = this.bodies.text(item);
@@ -304,7 +324,7 @@ export class SessionChatStore {
       state,
       fresh,
       showPending ? pending : undefined,
-      work,
+      hydratedWork ?? openWork,
       !this.historical() && !(this.confirmingLiveState() && this.running()),
     );
     if (!pending && !this.turnArrivals().size && !localDeliveryIds.size) return exchanges;
@@ -388,7 +408,7 @@ export class SessionChatStore {
       });
     });
     effect(() => {
-      const items = this.visibleItems();
+      const items = this.completedPrompts();
       // A verified rebind can preserve both the visible items and online state.
       const available = !!this.selectedTarget() && !!this.selectedScope() &&
         this.active() && !this.offline() && !this.visibility.hidden();
@@ -915,26 +935,40 @@ export class SessionChatStore {
       : replacesTail ? page.items : previous;
     if (replacesTail && page.state.provider === 'claude' && this.state()?.provider === 'claude')
       this.transcript.reconcileSavedBlocks(previous, base);
-    // Reset/paging replies cross IPC with fresh identities. Reuse equal records
-    // so overlapping windows and refreshed history preserve their OnPush inputs.
-    const known = direction || replacesTail ? new Map(previous.map(item => [item.id, item])) : undefined;
-    const next = new Map(base.map(item => {
-      const old = known?.get(item.id);
-      return [item.id, old && sameBackendData(old, item) ? old : item];
-    }));
-    for (const event of page.events) {
-      if (event.type === "item") {
-        const old = next.get(event.item.id);
-        if (!old || !sameBackendData(old, event.item))
-          next.set(event.item.id, event.item);
+    const tail = previous.at(-1);
+    // Streaming text usually appends to the last record. Keep the same ordered
+    // window and avoid rebuilding its ID index for each chunk.
+    const appendsToTail = !direction && !replacesTail && tail &&
+      (tail.kind === 'assistant' || tail.kind === 'thinking') &&
+      page.events.every(event => event.type === 'delta' && event.id === tail.id);
+    let records: readonly SessionChatItem[];
+    if (appendsToTail) {
+      let text = tail.text;
+      for (const event of page.events) if (event.type === 'delta') text += event.text;
+      const appended = previous.slice();
+      appended[appended.length - 1] = { ...tail, text };
+      records = appended;
+    } else {
+      // Reuse equal records crossing IPC so overlapping windows and refreshed
+      // history preserve their OnPush inputs.
+      const known = direction || replacesTail ? new Map(previous.map(item => [item.id, item])) : undefined;
+      const next = new Map<string, SessionChatItem>();
+      for (const item of base) {
+        const old = known?.get(item.id);
+        next.set(item.id, old && sameBackendData(old, item) ? old : item);
       }
-      else if (event.type === "delta") {
-        const old = next.get(event.id);
-        if (old) next.set(event.id, { ...old, text: old.text + event.text });
+      for (const event of page.events) {
+        if (event.type === 'item') {
+          const old = next.get(event.item.id);
+          if (!old || !sameBackendData(old, event.item)) next.set(event.item.id, event.item);
+        } else if (event.type === 'delta') {
+          const old = next.get(event.id);
+          if (old) next.set(event.id, { ...old, text: old.text + event.text });
+        }
       }
+      records = [...next.values()];
     }
     const pending = this.pending();
-    const records = [...next.values()];
     const receiptIndex = (submission: PendingSubmission | null, start: number) =>
       submission && !older && (!direction || !page.next || start > 0)
         ? records.findIndex((item, index) => index >= start && item.kind === "user" && !item.sender && item.text === submission.text)
@@ -979,7 +1013,8 @@ export class SessionChatStore {
         });
       }
     }
-    if (delivered || queueArrivals.size || this.turnArrivals().size) {
+    const changedMembership = !appendsToTail || evicted || all !== records;
+    if (delivered || queueArrivals.size || (changedMembership && this.turnArrivals().size)) {
       // Receipts can arrive with completion. Keep Angular's mounted turn key
       // through that handoff while actions/reviews keep using the durable ID.
       const arrivals = new Map(this.turnArrivals());
@@ -992,15 +1027,16 @@ export class SessionChatStore {
         if (!retained.has(id)) arrivals.delete(id);
       this.turnArrivals.set(arrivals);
     }
-    if (!direction && wasLoaded && (!page.reset || this.fresh().size)) {
+    if (!direction && wasLoaded && (!page.reset || this.fresh().size) && changedMembership) {
       const known = new Set(previous.map((item) => item.id));
+      const fresh = this.fresh();
       this.fresh.set(
         new Set(
           items
             .filter(
               (item) =>
                 (!page.reset && !known.has(item.id)) ||
-                this.fresh().has(item.id),
+                fresh.has(item.id),
             )
             .map((item) => item.id),
         ),

@@ -68,9 +68,14 @@ export class SessionChatMessageBodies {
   sync(records: readonly SessionChatRecord[], available: boolean, live = false): void {
     if (!available && this.available) this.pause();
     this.available = available;
-    this.desired = new Map(records.filter(record =>
-      isMessage(record) && (record.textSource || legacyPrefix(record) !== undefined))
-      .map(record => [record.id, record]));
+    let desired: Map<string, SessionChatRecord> | undefined;
+    for (const record of records) {
+      if (!isMessage(record) || (!record.textSource && legacyPrefix(record) === undefined)) continue;
+      desired ??= new Map();
+      desired.set(record.id, record);
+    }
+    if (!desired && !this.desired.size) return;
+    this.desired = desired ?? new Map();
     for (const [id, read] of this.reads) {
       const current = this.desired.get(id);
       if (!current || !this.compatible(read.source, current)) this.cancel(id);
@@ -108,12 +113,20 @@ export class SessionChatMessageBodies {
   }
 
   items(records: readonly SessionChatRecord[]): readonly SessionChatRecord[] {
-    const projected = records.map(record => this.text(record));
-    return projected.some((record, index) => record !== records[index]) ? projected : records;
+    let projected: SessionChatRecord[] | undefined;
+    for (let index = 0; index < records.length; index++) {
+      const record = records[index]!;
+      const text = this.text(record);
+      if (text === record) continue;
+      projected ??= records.slice();
+      projected[index] = text;
+    }
+    return projected ?? records;
   }
 
   reply(record: SessionChatRecord, reply: readonly SessionChatRecord[]): readonly SessionChatRecord[] {
     const projected = this.items(reply);
+    if (projected === reply) return reply;
     const existing = this.turns.get(record);
     if (existing?.length === projected.length && projected.every((row, index) => row === existing[index])) return existing;
     this.turns.set(record, projected);

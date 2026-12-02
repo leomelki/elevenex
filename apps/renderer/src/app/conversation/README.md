@@ -23,13 +23,13 @@ These standalone OnPush components consume renderer view models and emit typed i
   IDs of previously visible expanded tools. The owner supplies pending, ready
   or error state and publishes the chronological steps together. Activity
   rejected for size shows a status message in the disclosure. A read still
-  busy after 120 ms pulses the Worked heading in place (a static
-  dim with reduced motion); faster reads never show it. Preserve `answerId` and set
+  busy after 120 ms pulses the Worked heading once (a steady dim with reduced
+  motion). Faster reads skip the cue. Preserve `answerId` and set
   `answerBeforeStepId` when evidence follows the answer. Worked keeps keyboard
   focus and leaves the reply and file chips available while the activity loads.
   `filesTotal` and `filesDiff` preserve complete work facts with a bounded file
   preview. Loaded and deferred turns share the same heading and fact priority.
-- `ChatExchange.harness`, `Turn.harness` and agent `Message.harness` accept an exact harness ID for the shared bundled `AgentMark` logo. Keep `author` as the accessible name/tooltip and `mark` as the monogram fallback for missing or unknown harnesses. The internal `ReplyMark` (`turns/reply-mark.component.ts`) renders a 28px tinted tile with `role="img"` named by `author`. Claude uses peach, Codex uses a periwinkle tile with a gradient glyph, and Antigravity uses the full-color logo on a neutral tile. OpenCode, Pi and monograms also use neutral tiles. Supply the harness display name as `author`. The turn owns the tile's entry and live ring animations.
+- `ChatExchange.harness`, `Turn.harness` and agent `Message.harness` accept an exact harness ID for the shared bundled `AgentMark` logo. Keep `author` as the accessible name/tooltip and `mark` as the monogram fallback for missing or unknown harnesses. The internal `ReplyMark` (`turns/reply-mark.component.ts`) renders a 28px tinted tile with `role="img"` named by `author`. Claude uses peach, Codex uses a periwinkle tile with a gradient glyph, and Antigravity uses the full-color logo on a neutral tile. OpenCode, Pi and monograms also use neutral tiles. Supply the harness display name as `author`. The turn owns tile entry. The live ring expands once, then stays visible while Working.
 - `WorkTimeline` groups tool activity between messages using flat, keyed rows, so grouping never reparents a tool. Each completed section has its own expandable activity summary. The active section retains the latest five steps and summarizes older work as soon as one completed step falls outside that window. Summaries use category icons with short counts and an explicit failure marker. Failed calls fold into the section; running/unknown tools, commentary and inspected work stay visible while the turn is live or Worked is expanded. It never infers that an unrelated later success fixed an earlier failure; set `recovered` explicitly.
   An open section stays open when an older page extends it. `Chat` sets `Turn.keepWorkOnCompletion` for the turn being read away from the end, so finishing that turn leaves its activity open until the reader closes Worked.
   Focusing a link, code control or other content in the latest reply leaves Worked as it is. If a new reply turns that focused block into commentary, the timeline keeps it visible until focus leaves.
@@ -155,7 +155,7 @@ stop, with focus retained on the viewport while virtual rows change. Resize and
 range subscriptions are released with the rail. The `/conversation` preview has
 1/9/1,000/10,000-message controls for this behavior.
 
-`ChatScroll` follows growth only while at the bottom, retains browser scroll anchoring while reading history, and shows a way back down. User messages expose `data-user-message` through `messageId`. The scroll owner checks the previous frame’s neighboring prompts and uses binary search when the reading position crosses that boundary. The turn marker and reminder share this lookup. Observations coalesce into animation frames, and message changes refresh the prompt index. Resize/mutation observers, scheduled frames and highlight animations are cleaned up on destruction. All message content remains readable in full; the reminder is the only clamped copy.
+`ChatScroll` follows growth only while at the bottom, retains browser scroll anchoring while reading history, and shows a way back down. User messages expose `data-user-message` through `messageId`. The scroll owner checks the previous frame’s neighboring prompts and uses binary search when the reading position crosses that boundary. The turn marker and reminder share this lookup. Resize and structural observations coalesce into animation frames. Inline changes within a row use size observation. Adding or removing exchanges or timeline rows invalidates the corresponding anchor index. Resize/mutation observers, scheduled frames and highlight animations are cleaned up on destruction. The reminder clamps a copy of the user's message while the original stays readable in full.
 
 In `Chat`, the transcript and its native scrollbar extend to the composer’s
 top edge. A short fade ends at that edge and leaves the scrollbar and scroll
@@ -173,9 +173,9 @@ positions the updated transcript before paint. A different
 session gets fresh scroll/disclosure ownership; same-session refresh and verified
 same-machine recovery retain the mounted view and reading position. Local session
 creation keeps its immediate editable welcome through the durable receipt.
-Reply and commentary wrappers contain Markdown's block margins inside the
-AutoHeight observation. In particular, a trailing image's margin remains part of
-the measured reply height, avoiding a shrink-and-snap on initial observation.
+Live text and thinking previews use natural height as chunks arrive. Fold
+still animates discrete row changes. Reply and commentary wrappers contain
+Markdown's block margins when AutoHeight observes other live size changes.
 Automatic older-page prefetch retains end following for short tails, including
 when an older prompt replaces the first partial turn. A reader scrolling during
 that request keeps ownership of their reading position.
@@ -399,8 +399,12 @@ blocks submissions and disables its native answer fieldset while a reply is pend
 `ChatExchange.streaming` can control the reply cursor independently of a turn's
 live tool activity; omitted values retain the status-based default for existing
 consumers. Markdown gives the cursor to the current unfinished code block or to
-prose, including nested lists/quotes. `NowLine` shows only its status row until
-nonblank reasoning arrives, and its preview ends at the last nonblank character.
+prose, including nested lists/quotes. A streaming cursor blinks once, then
+stays visible until the stream ends. An unfinished fence renders as plain code
+while it streams. Syntax highlighting takes effect when the fence closes or the
+stream ends. `NowLine` shows its status row until nonblank reasoning arrives.
+The two-line preview lays out up to 4,096 trailing characters and ends at the
+last nonblank character. The settled reasoning disclosure retains the full text.
 `NowLine.streaming=false` keeps a held thinking line visible without keeping
 its cursor alive during the handoff to assistant text.
 
@@ -412,9 +416,11 @@ instance as earlier commentary. File/link/page/copy intents work in both places.
 `Turn` still supports projected answer content for existing standalone callers.
 
 Appending to a live reply keeps its tool sections and completed Markdown blocks
-in place. The parser restarts at a top-level block boundary with enough complete
-lines to resolve tables and list continuations. Replacing the reply or ending
-the stream reparses the source, including embeds on its last line.
+in place. Prose grows at its natural height, including when a tool follows it
+while text is still arriving. The parser restarts at a top-level block boundary
+with enough complete lines to resolve tables and list continuations. Replacing
+the reply or changing the streaming cursor mode reparses the source, including
+embeds on its last line.
 The live turn and agent elapsed clocks suspend while the window or document is
 hidden and read wall time immediately when it becomes visible.
 

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { createServer, connect } = require('node:net');
 const { PassThrough } = require('node:stream');
 const { once } = require('node:events');
+const { setImmediate } = require('node:timers');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Wire, SocketChannels } = require('../dist/remote/wire');
 
@@ -244,6 +245,70 @@ test('app media packets preserve arbitrary bytes across partial headers and adja
   let closed = false; wire.once('closed', () => { closed = true; });
   const oversized = Buffer.alloc(9); oversized.writeUInt32BE(3, 1); oversized.writeUInt32BE(65537, 5);
   input.write(oversized); assert.ok(closed);
+});
+
+test('authenticated chat events use binary SSH frames when the remote bridge advertises support', { timeout: 5000 }, async t => {
+  const { connectRemote } = require('../dist/remote/bootstrap');
+  const { backendRelease } = require('../dist/backend/release');
+  const version = 'b'.repeat(40);
+  const eventPath = '/api/desktop-workspace/tasks/1/sessions/2/chat/events?loadingMode=progressive&opening=1';
+  const responseBody = ': connected\n\ndata: example \u2665\n\n';
+  const credentials = [];
+  const service = require('node:http').createServer((request, response) => {
+    credentials.push([request.headers.authorization, request.headers['x-elevenex-app-access']]);
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    response.end(responseBody);
+  });
+  const port = await listen(service);
+  t.after(() => new Promise(resolve => { service.close(resolve); service.closeAllConnections(); }));
+  let nonce;
+  t.mock.method(require('../dist/remote/runtime-install'), 'bootstrapScript', async (_release, currentNonce) => {
+    nonce = currentNonce;
+    return { command: '', payload: Buffer.from('fixture') };
+  });
+
+  for (const appBinary of [true, undefined]) {
+    const opens = [], forwarded = [];
+    const transport = await connectRemote({
+      host: { id: 'fixture', name: 'Fixture', host: 'fixture' }, root: '', helper: '', interactive: false,
+      release: backendRelease({ version, tag: `runtime-${version}` }, process.platform, process.arch),
+      signal: AbortSignal.timeout(3000), ask: async () => null, progress: () => undefined,
+      spawn: async () => {
+        const stdin = new PassThrough(), stdout = new PassThrough();
+        const stop = async () => { peer?.close(); stdin.destroy(); stdout.destroy(); };
+        let peer;
+        stdin.once('data', () => setImmediate(() => {
+          peer = new Wire(stdin, stdout);
+          const channels = new SocketChannels(peer);
+          stdout.write(`EX11:${nonce}:runtime:start\n`);
+          peer.send({ type: 'hello', version, instance: 'fixture', ready: true, agentForwarding: false, appViewerAccess: 'c'.repeat(64), appBinary });
+          peer.on('message', frame => {
+            if (frame.type === 'probe') peer.send({ type: 'probed', id: frame.id, available: true });
+            if (frame.type === 'open') {
+              opens.push(frame);
+              channels.accept(frame.id, port, '', undefined, undefined, frame.appBinary === true);
+            }
+            if (frame.type === 'data') forwarded.push(frame);
+          });
+        }));
+        return { child: { stdin, stdout, exitCode: null }, exited: new Promise(() => {}), diagnostics: () => '', stop };
+      },
+    });
+    t.after(() => transport.close());
+    const forward = await transport.forward(0, 0);
+    const url = `http://127.0.0.1:${forward.port}`;
+    assert.equal((await fetch(url + eventPath)).status, 403);
+    assert.equal(opens.length, 0);
+    for (const path of [eventPath, '/api/info']) {
+      const reply = await fetch(url + path, { headers: { Authorization: forward.authorization, 'X-Elevenex-App-Access': 'forged' } });
+      assert.equal(reply.status, 200);
+      assert.equal(await reply.text(), responseBody);
+    }
+    assert.deepEqual(opens.map(frame => frame.appBinary), [appBinary, undefined]);
+    assert.ok(forwarded.some(frame => frame.id === opens[0].id));
+    assert.ok(forwarded.every(frame => Buffer.isBuffer(frame.data) === (frame.id === opens[0].id && appBinary === true)));
+  }
+  assert.deepEqual(credentials, Array.from({ length: 4 }, () => [undefined, undefined]));
 });
 
 test('a blocked media channel yields the next SSH drain to another ready socket', () => {

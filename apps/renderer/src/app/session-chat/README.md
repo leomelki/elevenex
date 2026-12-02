@@ -107,6 +107,11 @@ Older engines omit the capability and retain their original send contract.
   their original backend, and their replies apply only to their original
   conversation. Reconnect and refresh issue reads only.
   Heartbeats stay in main. Live updates retain unchanged conversation inputs.
+  Text appends to the latest reply or thought reuse the ordered record window
+  and still apply the normal retention limits. Compact turns retain their
+  rendered projection while their immutable records, disclosure and status
+  are unchanged. Media and saved work disclosures follow their relevant
+  records independently of ordinary text updates.
   Backend resets reconcile the authoritative suffix, including rewinds while
   a session was cached. An overlapping first row lets both background resets
   and explicit refreshes retain the loaded prefix when the prompt context
