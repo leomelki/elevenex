@@ -1,4 +1,4 @@
-<article class="file" [class.open]="open()" [class.wide]="wide()" [class.split]="split()" [class.nowrap]="!wrap()" [style.--line-number-width]="lineNumberWidth()">
+<article class="file" [class.open]="open()" [class.wide]="wide()" [class.split]="split()" [class.nowrap]="!wrap()">
   <header [class.stuck]="stuck()">
     <button class="fold" type="button" [attr.aria-expanded]="open()" [title]="file().path"
       [attr.aria-label]="(open() ? 'Collapse ' : 'Expand ') + file().path + ', ' + statusLabels[file().status]" (click)="toggle()">
@@ -21,7 +21,7 @@
     <ex-icon-button icon="code" [label]="'Open ' + file().path + ' in Code'" size="sm" (pressed)="openRequested.emit(file().id)" />
     }
   </header>
-  <ex-fold [open]="open()"><div class="body">
+  <ex-fold #bodyFold [open]="open()">@if (bodyPresent()) { <div class="body" [style.--line-number-width]="lineNumberWidth()">
     @if (file().oldPath) { <p class="notice">Renamed from <code>{{ file().oldPath }}</code></p> }
     @if (file().binary) { <p class="notice">Binary file · preview unavailable</p> }
     @else if (!allowed()) { <div class="load"><p>{{ file().status === 'D' ? 'File deleted · ' : '' }}{{ file().add + file().del }} changed lines</p><button exButton variant="secondary" size="sm" (click)="request(file().status === 'D' ? 'deleted' : 'large')">{{ file().status === 'D' ? 'Show deleted lines' : 'Load the diff' }}</button></div> }
@@ -91,7 +91,7 @@
       }
       @if (currentContent()?.remainingLines || currentContent()?.hasMoreLines) { <div class="load more-lines"><button exButton size="sm" variant="ghost" (click)="request('more')"><ex-icon name="expand-down" [size]="13" />Show more diff lines</button>@if (currentContent()?.remainingLines; as remaining) { <span>{{ remaining }} remaining</span> }</div> }
     }
-  </div></ex-fold>
+  </div> }</ex-fold>
 </article>
 
 <ng-template #codeRows let-lines>

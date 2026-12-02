@@ -167,7 +167,9 @@ that same gap while preserving changed line identities. `showLint` controls anno
 as `DiffLine.lint`. The diff stream mounts the visible variable-height cards
 plus up to three neighbors on either side. Measurements replace estimates as
 files load or fold. File jumps, scrollbar drags, and ordinary scrolling all
-use the same stream. A file can display up to 400 lines per line page;
+use the same stream. Collapsed files retain their header, page and comment
+draft. Their code rows unmount after the closing animation and are recreated
+from current content on reopening. A file can display up to 400 lines per line page;
 `remainingLines` supports upstream content pagination.
 
 In `wide` mode with room for it, the file navigator sidebar replaces the jump

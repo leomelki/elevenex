@@ -2,7 +2,8 @@
   @for (pair of pairs(); track pair.id) {
     @for (cell of pair.cells; track $index; let old = $first) {
       @if (cell) {
-        <div class="cell" [attr.data-kind]="cell.kind" [attr.data-line-id]="!old && cell.kind === 'context' ? null : cell.id">
+        @let anchor = old || cell.kind !== 'context';
+        <div class="cell" [class.anchor-cell]="anchor" [attr.data-kind]="cell.kind" [attr.data-line-id]="anchor ? cell.id : null">
           <div class="line"><span class="number">{{ old ? cell.oldNumber : cell.newNumber }}</span>
             <span class="sign">{{ cell.kind === 'add' ? '+' : cell.kind === 'del' ? '−' : '' }}</span>
             <code>@if (cell.spans; as spans) { @for (span of spans; track $index) { <span [attr.data-token]="span.token" [class.changed-word]="span.changed">{{ span.text }}</span> } } @else {<span>{{ cell.text }}</span>}</code>

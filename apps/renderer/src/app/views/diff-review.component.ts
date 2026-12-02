@@ -153,6 +153,7 @@ export class DiffReviewComponent {
   private lastLayout?: DiffStreamLayout;
   private anchorScrollTop?: number;
   private scrollFrame?: number;
+  private measurementsDirty = false;
   private alignedScrollTop?: number;
   private anchor?: ReadingAnchor;
   private gapAnchor?: GapAnchor;
@@ -172,6 +173,7 @@ export class DiffReviewComponent {
       root.addEventListener('scroll', schedule, { passive: true });
       const section = this.section().nativeElement;
       const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
+        this.measurementsDirty = true;
         this.contentWidth.set(root.clientWidth);
         this.reviewWidth.set(section.clientWidth);
         this.scrollbarWidth.set(root.offsetWidth - root.clientWidth);
@@ -207,10 +209,10 @@ export class DiffReviewComponent {
           this.targetIndex = this.selectedIndex();
           root.scrollTop = layout.offset(this.targetIndex, this.gap);
         }
-        // A short final file may never reach the top. Keep that explicit
-        // target in sight as its neighbors load. Once reading inside the
-        // selected file, its line anchor takes precedence over its header.
-        const index = this.targetIndex ?? (this.keepsAlignment(root) && this.anchor?.index !== this.alignedIndex ? this.alignedIndex : undefined);
+        // An explicit jump owns the file header until the user actually
+        // scrolls. Alternating between its header and a measured line while
+        // neighboring placeholders mount can oscillate the virtual range.
+        const index = this.targetIndex ?? (this.keepsAlignment(root) ? this.alignedIndex : undefined);
         const target = elements.find(ref => Number(ref.nativeElement.dataset['index']) === index);
         if (target) {
           if (index !== 0 || root.scrollTop) this.align(target.nativeElement, { preserveSelection: true });
@@ -219,6 +221,7 @@ export class DiffReviewComponent {
           if (!this.restoreGapAnchor(root)) this.restoreAnchor();
         }
         if (this.waitingSelection !== undefined && this.files()[this.waitingSelection]) this.selectIndex(this.waitingSelection);
+        this.measureCards();
         this.updateWindow(root);
         this.updateStickyHeader(root);
         const reading = this.captureAnchor();
@@ -262,7 +265,8 @@ export class DiffReviewComponent {
 
   protected step(direction: 1 | -1): void { this.goToIndex(this.selectedIndex() + direction); }
 
-  private updateWindow(root: HTMLElement): void {
+  private measureCards(): void {
+    this.measurementsDirty = false;
     const layout = this.layout();
     const style = getComputedStyle(this.stream().nativeElement);
     this.gap = parseFloat(style.rowGap) || 0;
@@ -270,7 +274,9 @@ export class DiffReviewComponent {
     for (const { nativeElement } of this.fileElements()) {
       layout.measure(Number(nativeElement.dataset['index']), nativeElement.getBoundingClientRect().height);
     }
-    const next = layout.window(root.scrollTop - this.inset, root.clientHeight, this.gap);
+  }
+  private updateWindow(root: HTMLElement): void {
+    const next = this.layout().window(root.scrollTop - this.inset, root.clientHeight, this.gap);
     const focused = document.activeElement?.closest<HTMLElement>('[data-index]');
     if (focused && root.contains(focused)) {
       const index = Number(focused.dataset['index']);
@@ -379,10 +385,9 @@ export class DiffReviewComponent {
       this.anchor = { index, offset: file.getBoundingClientRect().top - top };
       return index;
     }
-    // Unified rows have a live collection, so scrolling needs no new snapshot.
-    const lines = this.sideBySide()
-      ? file.querySelectorAll('[data-line-id]')
-      : file.getElementsByClassName('line');
+    // Both layouts expose a live collection in reading order. Scrolling does
+    // not need a selector snapshot of every syntax-highlighted row.
+    const lines = file.getElementsByClassName(this.sideBySide() ? 'anchor-cell' : 'line');
     let low = 0, high = lines.length;
     while (low < high) {
       const mid = Math.floor((low + high) / 2);
@@ -422,6 +427,7 @@ export class DiffReviewComponent {
       this.scrollFrame = undefined;
       const root = this.scroller()?.nativeElement;
       if (!root) return;
+      if (this.measurementsDirty) this.measureCards();
       this.updateWindow(root);
       this.updateStickyHeader(root);
       const index = this.captureAnchor();

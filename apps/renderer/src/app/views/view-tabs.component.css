@@ -34,7 +34,7 @@ button[role="tab"] { max-width: 160px; }
 .announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .agent { display: grid; place-items: center; width: var(--space-4); height: var(--space-4); border-radius: var(--radius-xs); color: var(--accent); background: var(--accent-soft); font-size: 8px; font-weight: 600; flex: none; }
 .agent.driving { position: relative; }
-.agent.driving::after { content: ''; position: absolute; inset: -3px; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--accent); animation: agent-breathe calc(var(--dur-base) * 8) var(--ease-in-out) infinite; }
+.agent.driving::after { content: ''; position: absolute; inset: -3px; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--accent); animation: agent-breathe calc(var(--dur-base) * 8) var(--ease-in-out) infinite var(--ex-live-play-state, running); }
 @keyframes agent-breathe { 50% { opacity: .25; } }
 .serving, .unread { width: 5px; height: 5px; flex: none; border-radius: var(--radius-full); background: var(--accent); }
 .unread { background: var(--code-function); }

@@ -55,6 +55,25 @@ describe('Changes review usability', () => {
     expect(root.querySelector('.fold')?.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('mounts viewed file bodies on demand and keeps a comment draft through collapse', () => {
+    const fixture = TestBed.createComponent(DiffFileComponent);
+    fixture.componentRef.setInput('file', { ...files[0], viewed: true });
+    fixture.componentRef.setInput('content', content);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const fold = root.querySelector<HTMLButtonElement>('.fold')!;
+    expect(root.querySelector('[data-line-id]')).toBeNull();
+    fold.click(); fixture.detectChanges();
+    root.querySelector<HTMLButtonElement>('.comment')!.click(); fixture.detectChanges();
+    const text = root.querySelector('textarea')!;
+    text.value = 'Keep this draft';
+    text.dispatchEvent(new Event('input'));
+    fold.click(); fixture.detectChanges(); fixture.detectChanges();
+    expect(root.querySelector('[data-line-id]')).toBeNull();
+    fold.click(); fixture.detectChanges();
+    expect(root.querySelector('textarea')?.value).toBe('Keep this draft');
+  });
+
   it('folds a reopened file when Viewed changes through either the header or review keyboard action', () => {
     const fixture = TestBed.createComponent(DiffFileComponent);
     fixture.componentRef.setInput('file', files[0]);

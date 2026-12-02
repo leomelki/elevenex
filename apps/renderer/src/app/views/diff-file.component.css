@@ -35,7 +35,7 @@ header { position: sticky; top: 0; z-index: 1; display: flex; align-items: cente
 .context-action:hover:not([aria-disabled="true"]), .hide-context:hover:not([aria-disabled="true"]) { color: var(--on-accent); background: var(--review); }
 .context-action:focus-visible, .hide-context:focus-visible { position: relative; z-index: 1; outline: none; box-shadow: var(--focus-ring); }
 .context-action[aria-disabled="true"], .hide-context[aria-disabled="true"] { cursor: default; }
-.context-action[aria-busy="true"] ex-icon { animation: context-pending var(--dur-slow) var(--ease-in-out) infinite alternate; }
+.context-action[aria-busy="true"] ex-icon { animation: context-pending var(--dur-slow) var(--ease-in-out) infinite alternate var(--ex-live-play-state, running); }
 .hide-context { flex: none; width: var(--space-8); margin-inline-start: auto; color: var(--ink-muted); background: transparent; }
 .heading { flex: 1; min-width: 0; align-self: center; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-overline-size)/var(--text-code-line) var(--font-mono); }
 .limit { align-self: center; padding-inline: var(--space-2); font-size: var(--text-overline-size); white-space: nowrap; }

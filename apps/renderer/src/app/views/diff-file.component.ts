@@ -59,6 +59,11 @@ export class DiffFileComponent implements OnInit, OnDestroy {
   protected readonly identity = computed(() => JSON.stringify([this.file().id, this.file().rev, this.mode()]));
   protected readonly viewed = computed(() => !!this.file().viewed && !this.file().changedSinceViewed);
   protected readonly open = computed(() => this.collapsedIdentity() !== this.identity() && (!this.viewed() || this.expandedIdentity() === this.identity()));
+  // Keep the outgoing rows only while the fold still needs their height.
+  protected readonly bodyPresent = linkedSignal<boolean, boolean>({
+    source: this.open, computation: (open, previous) => open || previous?.value === true,
+  });
+  private readonly bodyFold = viewChild.required<FoldComponent, ElementRef<HTMLElement>>('bodyFold', { read: ElementRef });
   protected readonly allowed = computed(() => (this.file().status !== 'D' && !this.file().large && this.file().add + this.file().del <= this.largeAt()) || this.allowedIdentity() === this.identity());
   protected readonly currentContent = computed(() => {
     const content = this.content();
@@ -105,12 +110,23 @@ export class DiffFileComponent implements OnInit, OnDestroy {
   private requested?: string;
 
   constructor() {
+    afterRenderEffect(cleanup => {
+      if (this.open() || !this.bodyPresent()) return;
+      const animations = this.bodyFold().nativeElement.getAnimations?.() ?? [];
+      if (!animations.length) { this.bodyPresent.set(false); return; }
+      let closing = true;
+      void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+        if (closing && !this.open()) this.bodyPresent.set(false);
+      });
+      cleanup(() => { closing = false; });
+    });
     afterRenderEffect(() => {
       if (!this.loadVisible()) return;
       if (this.currentContent()) { this.requested = undefined; return; }
       if (this.open() && this.allowed() && !this.file().binary && this.requested !== this.identity()) this.request('visible');
     });
     afterRenderEffect(() => {
+      if (!this.bodyPresent()) { this.gapTrigger = undefined; return; }
       const hunks = this.hunks();
       const trigger = this.gapTrigger;
       if (trigger && !trigger.button.isConnected) {
