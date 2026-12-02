@@ -4,7 +4,6 @@
   width: var(--rail-width);
   border-radius: var(--radius-lg);
   background: var(--glass);
-  backdrop-filter: blur(var(--blur-glass)) saturate(1.4);
   box-shadow: var(--shadow-glass);
 }
 nav {

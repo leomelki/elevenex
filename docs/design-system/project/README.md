@@ -31,7 +31,7 @@ Elevenex is an agent-first workspace: people start tasks, agents work in them, a
 ### Layers (the glass stack)
 
 1. `canvas` fills the window. Regions float on it with `space-2` gutters; no full-bleed dividers.
-2. `glass` for chrome that frames the work: the project rail and the sidebar. Always `backdrop-filter: blur(var(--blur-glass))` and `shadow-glass`, corners `radius-lg`.
+2. `glass` for chrome that frames the work: the project rail and the sidebar. Use the glass tint, `shadow-glass`, and `radius-lg` on the solid canvas. Reserve backdrop blur for overlays over visible content.
 3. `surface` for where the work happens: the main chat and the side panel, also `shadow-glass` and `radius-lg`.
 4. `surface-raised` for things you act on inside a surface: the composer, the person's messages, the selected row, menus (`shadow-raised` or `shadow-pop`).
 5. `surface-sunken` for wells: terminal, code, tool steps, hovered rows, tab tracks.
