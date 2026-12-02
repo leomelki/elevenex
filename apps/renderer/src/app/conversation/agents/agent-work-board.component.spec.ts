@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { WindowVisibilityService } from '../../shell/window-visibility.service';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentWorkBoardComponent } from './agent-work-board.component';
 import type { AgentWorkBoard, AgentWorkCard, AgentWorkIntent } from './agent-work.models';
@@ -96,6 +98,8 @@ describe('agent work board', () => {
 
   it('ticks live elapsed time and keeps the final duration on completion', () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const hidden = signal(false);
+    TestBed.configureTestingModule({ providers: [{ provide: WindowVisibilityService, useValue: { hidden } }] });
     const agent = { ...card(1, 'running'), startedAt: Date.now() - 4000 };
     const fixture = setup({ agents: [agent] });
     const root: HTMLElement = fixture.nativeElement;
@@ -104,10 +108,17 @@ describe('agent work board', () => {
     vi.advanceTimersByTime(1000);
     fixture.detectChanges();
     expect(time()).toBe('5s');
+    hidden.set(true);
+    fixture.detectChanges();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(7000);
+    hidden.set(false);
+    fixture.detectChanges();
+    expect(time()).toBe('12s');
     fixture.componentRef.setInput('board', { agents: [{ ...agent, status: 'completed', endedAt: Date.now() }] });
     fixture.detectChanges();
     vi.advanceTimersByTime(2000);
     fixture.detectChanges();
-    expect(time()).toBe('5s');
+    expect(time()).toBe('12s');
   });
 });

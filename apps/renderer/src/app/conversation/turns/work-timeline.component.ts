@@ -9,6 +9,7 @@ import {
   ElementRef,
   Injector,
   type OnChanges,
+  type SimpleChanges,
   type TemplateRef,
   afterNextRender,
   computed,
@@ -39,6 +40,10 @@ import {
   type WorkTimelineRow,
 } from "./work-timeline-layout";
 import { formatDuration, isProse, stepIcon, stepVerb } from "./work-summary";
+
+// Short inline turns can keep their folds ready. Restoring a long running or
+// legacy turn should not create a tool component for every folded receipt.
+const EAGER_INLINE_ROWS = 32;
 
 @Component({
   selector: "ex-work-timeline",
@@ -109,45 +114,67 @@ export class WorkTimelineComponent implements OnChanges {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
   protected readonly replyId = computed(() => this.answerId() ?? "$answer");
+  protected readonly answerHasText = computed(() => /\S/.test(this.answer() ?? ''));
+  // Only the first nonblank text creates a section boundary. The body keeps
+  // streaming into its existing Markdown view independently of that boundary.
+  protected readonly replyStep = computed<WorkStep>(() => ({ id: this.replyId(), kind: 'say' }));
+  private readonly replyPosition = computed(() => {
+    if (!this.answerHasText() && !this.answerTemplate()) return -1;
+    const before = this.answerBeforeStepId();
+    const index = before === undefined ? -1 : this.steps().findIndex(step => step.id === before);
+    return index < 0 ? this.steps().length : index;
+  });
   private readonly ordered = computed<readonly WorkStep[]>(() => {
-    if (!this.answer()?.trim() && !this.answerTemplate()) return this.steps();
-    const index = this.steps().findIndex(
-      (step) => step.id === this.answerBeforeStepId(),
-    );
-    const boundary = index < 0 ? this.steps().length : index;
+    const boundary = this.replyPosition();
+    if (boundary < 0) return this.steps();
     return [
       ...this.steps().slice(0, boundary),
-      { id: this.replyId(), kind: "say", text: this.answer() ?? "" },
+      this.replyStep(),
       ...this.steps().slice(boundary),
     ];
   });
-  readonly rows = computed(() =>
+  private readonly layout = computed(() =>
     workTimelineRows(
       this.ordered(),
       this.live(),
       this.maxVisible(),
       this.expanded(),
       this.settledVisible(),
+      this.answerHasText() ? this.replyStep() : undefined,
     ),
   );
-  protected readonly mountedWorkRows = linkedSignal({
-    source: () => this.revealWork() ? this.rows() : undefined,
+  /** Published rows include the latest reply text as well as its section. */
+  readonly rows = computed(() => {
+    const rows = this.layout(), index = this.replyPosition();
+    if (index < 0) return rows;
+    const current = rows.slice();
+    current[index] = { step: { ...this.replyStep(), text: this.answer() ?? '' } };
+    return current;
+  });
+  protected readonly deferWorkRows = computed(() => this.revealWork() || this.steps().length > EAGER_INLINE_ROWS);
+  private readonly mountedWorkRows = linkedSignal({
+    source: () => this.layout(),
     computation: (rows, previous): ReadonlySet<string> => {
+      const eager = !this.deferWorkRows();
+      const inline = !this.revealWork();
       const retained = previous?.value;
-      return new Set(rows?.filter(row => !isProse(row.step) &&
-        (retained?.has(row.step.id) || this.visible(row))).map(row => row.step.id));
+      // Inline receipts can retain a loaded player while surrounding history
+      // is compacted. Its keyed row must survive even before Worked opens.
+      return new Set(rows.filter(row => !isProse(row.step) &&
+        (eager || retained?.has(row.step.id) || (inline && row.step.media?.length) || this.visible(row)))
+        .map(row => row.step.id));
     },
   });
   protected readonly renderedRows = computed(() => {
     type RenderedRow = { key: string; row: WorkTimelineRow; summary?: WorkSection };
-    const mounted = this.revealWork() ? this.mountedWorkRows() : undefined;
+    const mounted = this.mountedWorkRows();
     const rendered: RenderedRow[] = [];
-    for (const row of this.rows()) {
+    for (const row of this.layout()) {
       // A window can trim the first tool while the reader is still using its
       // summary. Give the summary its own keyed row and scroll anchor.
       if (row.section?.items[0] === row.step)
         rendered.push({ key: 'section:' + row.section.id, row, summary: row.section });
-      if (!mounted || mounted.has(row.step.id) || isProse(row.step))
+      if (mounted.has(row.step.id) || isProse(row.step))
         rendered.push({ key: 'step:' + row.step.id, row });
     }
     return rendered;
@@ -157,8 +184,9 @@ export class WorkTimelineComponent implements OnChanges {
     for (let index = steps.length - 1; index >= 0; index--) {
       const step = steps[index]!;
       if (step.kind === "say" && (
-        step.text?.trim() ||
-        (step.id === this.replyId() && this.answer() === undefined && this.answerTemplate())
+        step === this.replyStep()
+          ? this.answerHasText() || (this.answer() === undefined && this.answerTemplate())
+          : step.text?.trim()
       ))
         return step.id;
     }
@@ -177,7 +205,11 @@ export class WorkTimelineComponent implements OnChanges {
     stepVerb(step, step.status === "running");
   readonly duration = formatDuration;
 
-  ngOnChanges(): void {
+  ngOnChanges(changes: SimpleChanges<WorkTimelineComponent>): void {
+    const answer = changes.answer;
+    if (answer && !answer.firstChange && Object.keys(changes).length === 1 &&
+        /\S/.test(answer.previousValue ?? '') === this.answerHasText() &&
+        (answer.previousValue === undefined) === (answer.currentValue === undefined)) return;
     const steps = this.ordered();
     this.keepSettledTools(steps);
     const previousLastIndex = steps.findIndex(
@@ -185,7 +217,7 @@ export class WorkTimelineComponent implements OnChanges {
     );
     const ids = new Set(steps.map((step) => step.id));
     if (this.revealWork() && this.expanded() && this.previousIds) {
-      this.hydrated.set(new Set(this.rows()
+      this.hydrated.set(new Set(this.layout()
         .filter(row => !this.previousIds?.has(row.step.id) &&
           (this.visible(row) || (row.section?.items[0] === row.step && this.groupVisible(row.section))))
         .map(row => row.step.id)));
@@ -219,7 +251,7 @@ export class WorkTimelineComponent implements OnChanges {
     this.inspected.update(retain);
     const sections = new Map<string, WorkSection>();
     const byStep = new Map<string, WorkSection>();
-    for (const { step, section } of this.rows()) {
+    for (const { step, section } of this.layout()) {
       if (!section) continue;
       sections.set(section.id, section);
       byStep.set(step.id, section);
@@ -253,7 +285,7 @@ export class WorkTimelineComponent implements OnChanges {
     let latestMessage: string | undefined;
     for (let index = steps.length - 1; index >= 0; index--) {
       const step = steps[index]!;
-      if (isProse(step) && step.text?.trim()) {
+      if (isProse(step) && (step === this.replyStep() ? this.answerHasText() : step.text?.trim())) {
         latestMessage = step.id;
         break;
       }
@@ -275,7 +307,7 @@ export class WorkTimelineComponent implements OnChanges {
   }
   activeToolIds(): readonly string[] {
     const tools = this.openTools();
-    return tools.size ? this.rows().filter(row => row.step.deferredTool && tools.has(row.step.id) && this.visible(row))
+    return tools.size ? this.layout().filter(row => row.step.deferredTool && tools.has(row.step.id) && this.visible(row))
       .map(row => row.step.id) : [];
   }
   private restoreGroupFocus(previous: Element | null, id: string): void {
@@ -291,7 +323,7 @@ export class WorkTimelineComponent implements OnChanges {
     // The outer disclosure owns settled activity, including messages and
     // unfinished receipts. Inner tool and section disclosures stay independent.
     if (!this.live() && !this.expanded())
-      return row.step.id === (this.answer()?.trim() ? this.replyId() : this.lastMessageId());
+      return row.step.id === (this.answerHasText() ? this.replyId() : this.lastMessageId());
     if (!this.expanded() && !isProse(row.step) && !isUnfinishedWork(row.step))
       return false;
     if (
@@ -313,7 +345,7 @@ export class WorkTimelineComponent implements OnChanges {
     return !!row.section && this.openGroups().has(row.section.id);
   }
   toggleGroup(id: string, control: HTMLButtonElement): void {
-    const section = this.rows().find((row) => row.section?.id === id)?.section;
+    const section = this.layout().find((row) => row.section?.id === id)?.section;
     if (!section) return;
     this.layoutChanging.emit(control);
     const wasOpen = this.openGroups().has(id);

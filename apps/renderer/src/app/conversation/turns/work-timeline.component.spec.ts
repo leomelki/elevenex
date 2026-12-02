@@ -2,6 +2,7 @@ import { TestBed, type ComponentFixture } from "@angular/core/testing";
 import { signal } from "@angular/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatComponent } from "../chat/chat.component";
+import { WorkTimelineComponent } from "./work-timeline.component";
 import type { ChatExchange, WorkStep } from "../conversation.models";
 import type { ToolDetailsProvider, ToolDetailsState } from "../tool-presentation";
 
@@ -69,6 +70,61 @@ afterEach(() => {
 });
 
 describe("message-delimited work sections", () => {
+  it("keeps activity sections intact as a reply streams, and regroups on the first or last nonblank text", () => {
+    const fixture = TestBed.createComponent(WorkTimelineComponent);
+    const host: HTMLElement = fixture.nativeElement;
+    fixture.componentRef.setInput('steps', [tool('command')]);
+    fixture.componentRef.setInput('live', true);
+    fixture.componentRef.setInput('answerId', 'reply');
+    const update = (text: string) => {
+      fixture.componentRef.setInput('answer', text);
+      fixture.detectChanges();
+      return fixture.componentInstance.rows();
+    };
+    expect(update(' ')[0]?.section?.folded.size).toBe(0);
+    const first = update('Reading');
+    expect(first[0]?.section?.folded.has('command')).toBe(true);
+    const markdown = host.querySelector('.answer ex-markdown');
+    const next = update('Reading **the output**.');
+    expect(next[0]).toBe(first[0]);
+    expect(next[1]?.step.text).toBe('Reading **the output**.');
+    expect(host.querySelector('.answer ex-markdown')).toBe(markdown);
+    expect(markdown?.querySelector('strong')?.textContent?.trim()).toBe('the output');
+    expect(update('\n')[0]?.section?.folded.size).toBe(0);
+    expect(host.querySelector('.answer')).toBeNull();
+    fixture.destroy();
+  });
+
+  it('mounts the visible tools on restoring a long live turn and retains them through group disclosure', async () => {
+    const steps = Array.from({ length: 160 }, (_, index) => tool('cmd-' + index));
+    const { host, fixture } = setup(exchange(steps));
+    expect(host.querySelectorAll('ex-tool-step')).toHaveLength(5);
+    const latest = head(host, 'cmd-159');
+    const earlier = group(host, 'cmd-0')!;
+    expect(earlier.getAttribute('aria-label')).toContain('155 commands');
+    earlier.click();
+    await settle(fixture);
+    expect(host.querySelectorAll('ex-tool-step')).toHaveLength(160);
+    expect(head(host, 'cmd-159')).toBe(latest);
+    earlier.click();
+    await settle(fixture);
+    expect(visible(host, 'cmd-0')).toBe(false);
+    expect(visible(host, 'cmd-159')).toBe(true);
+    expect(head(host, 'cmd-159')).toBe(latest);
+  });
+
+  it('retains an inline media receipt when closed work is compacted out of a long turn', () => {
+    const receipt = tool('recording', { media: [{ path: '/clip.webm', caption: 'Recording' }] });
+    const earlier = Array.from({ length: 64 }, (_, index) => tool('cmd-' + index));
+    const done = { status: 'done' as const, answer: 'Recorded.' };
+    const { host, update } = setup(exchange([...earlier, receipt], done));
+    const player = host.querySelector('[data-work-step="recording"] ex-markdown-media');
+    expect(player).not.toBeNull();
+    expect(host.querySelectorAll('ex-tool-step')).toHaveLength(1);
+    update(exchange([receipt], done));
+    expect(host.querySelector('[data-work-step="recording"] ex-markdown-media')).toBe(player);
+  });
+
   it("restores saved sections and only requests details for tools whose bodies were open", async () => {
     const source = (id: string) => ({ item: { id, revision: 'a'.repeat(64) } });
     const loaded = [say('intro'), tool('opened', { deferredTool: source('opened') }),

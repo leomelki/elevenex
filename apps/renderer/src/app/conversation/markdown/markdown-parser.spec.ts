@@ -4,6 +4,7 @@ import {
   parseMarkdown,
   safeMarkdownTarget,
   safeMediaSource,
+  StreamingMarkdownParser,
 } from "./markdown-parser";
 
 describe("safe Markdown rendering model", () => {
@@ -26,6 +27,21 @@ describe("safe Markdown rendering model", () => {
     ])
       expect(safeMarkdownTarget(target)).toBeNull();
   });
+  it("passes the exact file path from an angle-bracketed link to the opener", () => {
+    for (const path of ["C:/Users/test/Documents/Fliks-v7.4.0-audit-2026-12-01.md", "docs/Release notes (final).md:12:3"]) {
+      expect(parseInline(`[Read the audit](<${path}>)`)).toEqual([
+        { kind: "link", target: path, external: false, children: [{ kind: "text", text: "Read the audit" }] },
+      ]);
+    }
+  });
+  it("classifies bracketed destinations before making them clickable", () => {
+    expect(parseInline('[Docs](<https://example.com/a(b)> "Read more")')).toMatchObject([
+      { kind: "link", target: "https://example.com/a(b)", external: true },
+    ]);
+    for (const source of ["[Run](<javascript:alert(1)>)", "[Share](<//server/share>)", "[Incomplete](<report.md)"]) {
+      expect(parseInline(source)).toEqual([{ kind: "text", text: source }]);
+    }
+  });
   it("only resolves media compatible with the confined asset policy", () => {
     expect(safeMediaSource("/assets/report.png")).toBe("/assets/report.png");
     expect(safeMediaSource("app://elevenex/assets/report.png")).toBe(
@@ -38,11 +54,14 @@ describe("safe Markdown rendering model", () => {
       "https://tracker.example/pixel",
       "//example.com",
       "/\n/example.com",
+      "/report\u007f.png",
+      "data:image/png;base64,aGVs\nbG8=",
       "/\\example.com",
       "data:image/svg+xml;base64,PHN2Zz4=",
       "javascript:alert(1)",
     ])
       expect(safeMediaSource(source)).toBe("");
+    expect(safeMediaSource("/résumé-📷.png")).toBe("/résumé-📷.png");
   });
   it("parses nested lists, readonly tasks, callouts and tables", () => {
     const blocks = parseMarkdown(
@@ -75,6 +94,43 @@ describe("safe Markdown rendering model", () => {
         complete: false,
       },
     ]);
+  });
+});
+
+describe("streamed Markdown", () => {
+  it("matches a fresh parse at every character, including lookahead and split CRLFs", () => {
+    const body = [
+      "# Heading", "",
+      "A paragraph with **emphasis** and [a file](src/file.ts).", "Next line", "",
+      "- A list item", "", "  continued", "  - Nested", "- [ ] Next",
+      "> [!TIP]", "> ![Nested media](shot.png)", "",
+      "Text above", "| Header | Other |", "| --- | --- |", "| A | B |", "",
+      "![First](one.png)", "![Second](two.png)", "",
+      "```ts", "const value = 'safe';", "", "# still code", "```", "",
+      "A final [link](https://example.com).",
+    ];
+    for (const newline of ["\n", "\r", "\r\n"]) {
+      const source = body.join(newline);
+      const parser = new StreamingMarkdownParser();
+      for (let end = 0; end <= source.length; end++) {
+        const partial = source.slice(0, end);
+        expect(parser.parse(partial, true)).toEqual(parseMarkdown(partial, true));
+      }
+      expect(parser.parse(source, false)).toEqual(parseMarkdown(source));
+    }
+  });
+
+  it("reuses completed blocks across appends and discards them after a correction or a restart", () => {
+    const parser = new StreamingMarkdownParser();
+    const first = "# Title\n\nRead [the file](file.ts).\n\nMore text\nSecond line\n";
+    const initial = parser.parse(first, true);
+    const appended = parser.parse(first + "and another", true);
+    expect(appended[0]).toBe(initial[0]);
+    expect(appended[1]).toBe(initial[1]);
+    const corrected = first.replace("Title", "Other") + "![Capture](shot.png)";
+    expect(parser.parse(corrected, true)).toEqual(parseMarkdown(corrected, true));
+    expect(parser.parse(corrected, false)).toEqual(parseMarkdown(corrected));
+    expect(parser.parse("New reply", true)).toEqual(parseMarkdown("New reply", true));
   });
 });
 

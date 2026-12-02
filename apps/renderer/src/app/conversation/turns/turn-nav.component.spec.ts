@@ -1,6 +1,8 @@
 import { TestBed } from "@angular/core/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TurnNavComponent } from "./turn-nav.component";
+import { ChatComponent } from "../chat/chat.component";
+import type { ChatExchange } from "../conversation.models";
 
 function turns(count: number) {
   return Array.from({ length: count }, (_, index) => ({
@@ -93,6 +95,25 @@ describe("TurnNav", () => {
     };
     return { fixture, host, viewport, key };
   }
+
+  it('keeps chat markers across streamed text and refreshes changed prompts, status and order', () => {
+    const fixture = TestBed.createComponent(ChatComponent);
+    const first: ChatExchange = { id: 'one', prompt: 'First', status: 'done', steps: [], answer: 'Done.' };
+    const live: ChatExchange = { id: 'two', prompt: 'Second', status: 'live', steps: [], answer: 'I' };
+    const update = (exchanges: readonly ChatExchange[]) => {
+      fixture.componentRef.setInput('exchanges', exchanges);
+      return fixture.componentInstance.navigation();
+    };
+    const initial = update([first, live]);
+    expect(update([first, { ...live, answer: 'I checked.' }])).toBe(initial);
+    expect(update([first, { ...live, status: 'failed' }])[1]?.state).toBe('attention');
+    const edited = { ...live, prompt: 'Edited', status: 'done' as const, files: [{ path: 'file', add: 1, del: 0 }] };
+    expect(update([edited, first])).toEqual([
+      { id: 'two', label: 'Edited', state: 'changes' }, { id: 'one', label: 'First', state: undefined },
+    ]);
+    expect(update([])).toHaveLength(0);
+    fixture.destroy();
+  });
 
   it.each([1, 2, 4, 5, 9])(
     "shows short sessions with %i targets",

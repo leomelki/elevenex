@@ -11,7 +11,7 @@ import { MarkdownCodeComponent } from "./markdown-code.component";
 import { MarkdownMediaGroupComponent } from "./markdown-media-group.component";
 import { MarkdownMediaComponent } from "./markdown-media.component";
 import {
-  parseMarkdown,
+  StreamingMarkdownParser,
   type MarkdownAssetResolver,
   type MarkdownBlock,
 } from "./markdown-parser";
@@ -43,8 +43,9 @@ export class MarkdownComponent {
   readonly active = input(true);
   readonly copiedCode = input<string | null>(null);
   readonly resolve = input<MarkdownAssetResolver>();
+  private readonly parser = new StreamingMarkdownParser();
   readonly blocks = computed(() =>
-    parseMarkdown(this.source(), this.streaming()),
+    this.parser.parse(this.source(), this.streaming()),
   );
   readonly streamingCode = computed(() => {
     const last = finalBlock(this.blocks());

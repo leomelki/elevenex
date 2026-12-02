@@ -3,6 +3,7 @@ import { TestBed } from "@angular/core/testing";
 import { describe, expect, it, vi } from "vitest";
 import type { TurnStatus, WorkStep } from "../conversation.models";
 import { TurnComponent, WORK_PENDING_CUE_MS } from "./turn.component";
+import { WindowVisibilityService } from "../../shell/window-visibility.service";
 
 @Component({
   imports: [TurnComponent],
@@ -16,6 +17,26 @@ class ReplyHostComponent {
 }
 
 describe("turn work disclosure", () => {
+  it('suspends the live clock while hidden and restores the wall-clock duration immediately', () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const hidden = signal(true);
+    TestBed.configureTestingModule({ providers: [{ provide: WindowVisibilityService, useValue: { hidden } }] });
+    const fixture = TestBed.createComponent(TurnComponent);
+    try {
+      fixture.componentRef.setInput('status', 'live');
+      fixture.componentRef.setInput('startedAt', Date.now() - 3000);
+      fixture.detectChanges();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(7000);
+      hidden.set(false);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.work-time').textContent).toContain('10s');
+      expect(vi.getTimerCount()).toBe(1);
+      hidden.set(true);
+      fixture.detectChanges();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { fixture.destroy(); vi.useRealTimers(); }
+  });
   it('keeps a dwell across the reply and Worked, and retains independent keyboard focus', () => {
     vi.useFakeTimers();
     const fixture = TestBed.createComponent(TurnComponent);

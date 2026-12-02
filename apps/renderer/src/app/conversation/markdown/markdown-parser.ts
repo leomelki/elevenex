@@ -83,6 +83,8 @@ export type MarkdownAsset =
 export type MarkdownAssetResolver = (
   path: string,
 ) => MarkdownAsset | null | undefined;
+// Scan in place: a preview can be a multi-megabyte data URL.
+const containsC0Control = /[^\u0020-\uffff]/;
 /** Internal task-local app links never become hrefs or platform navigation. */
 export function taskAppLinkId(target: string): string | null {
   return /^elevenex-app:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(target)?.[1]?.toLowerCase() ?? null;
@@ -97,7 +99,7 @@ export function safeMarkdownTarget(target: string): "web" | "file" | "app" | nul
       return null;
     }
   }
-  if (!target || Array.from(target).some(character => character.charCodeAt(0) < 32) || /^[\\/]{2}/.test(target)) return null;
+  if (!target || containsC0Control.test(target) || /^[\\/]{2}/.test(target)) return null;
   if (/^file:/i.test(target)) {
     try {
       const url = new URL(target);
@@ -116,14 +118,15 @@ export function parseInline(
   if (depth > 12) return [{ kind: "text", text: source }];
   const result: MarkdownInline[] = [];
   const pattern =
-    /(`+)([\s\S]*?)\1|\[([^\]]+)\]\(([^\s)]+)(?:\s+"[^"]*")?\)|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_/g;
+    /(`+)([\s\S]*?)\1|\[([^\]]+)\]\((<[^<>\r\n]+>|(?!<)[^\s)]+)(?:\s+"[^"]*")?\)|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*|_([^_]+)_/g;
   let offset = 0;
   for (const match of source.matchAll(pattern)) {
     if (match.index > offset)
       result.push({ kind: "text", text: source.slice(offset, match.index) });
     if (match[1]) result.push({ kind: "code", text: match[2] ?? "" });
     else if (match[3]) {
-      const target = match[4] ?? "";
+      const destination = match[4] ?? "";
+      const target = destination.startsWith("<") ? destination.slice(1, -1) : destination;
       const safe = safeMarkdownTarget(target);
       result.push(
         safe
@@ -164,14 +167,66 @@ export function parseMarkdown(
   depth = 0,
 ): readonly MarkdownBlock[] {
   if (depth > 12) return [{ kind: "paragraph", content: parseInline(source) }];
-  const lines = source.replace(/\r\n?/g, "\n").split("\n");
-  const result: MarkdownBlock[] = [];
+  return parseLines(source.split(/\r\n?|\n/), streaming, depth, []);
+}
+
+interface MarkdownCheckpoint {
+  line: number;
+  blockCount: number;
+}
+
+/** Keeps completed blocks for a single live reply. Replacements and completion
+ * use a fresh parse, including the final-line handling for nested media. */
+export class StreamingMarkdownParser {
+  private previous?: {
+    source: string;
+    blocks: readonly MarkdownBlock[];
+    offset: number;
+    blockCount: number;
+  };
+
+  parse(source: string, streaming: boolean): readonly MarkdownBlock[] {
+    if (!streaming) {
+      this.previous = undefined;
+      return parseMarkdown(source);
+    }
+
+    const last = this.previous;
+    const retained = last && last.offset > 0 && source.startsWith(last.source) ? last : undefined;
+    let offset = retained?.offset ?? 0;
+    const lines = source.slice(offset).split(/\r\n?|\n/);
+    const blocks = retained?.blocks.slice(0, retained.blockCount) ?? [];
+    const checkpoint = { line: 0, blockCount: blocks.length };
+    parseLines(lines, true, 0, blocks, checkpoint);
+    for (let i = 0; i < checkpoint.line; i++) {
+      offset += lines[i]!.length;
+      offset += source.startsWith("\r\n", offset) ? 2 : 1;
+    }
+    this.previous = { source, blocks, offset, blockCount: checkpoint.blockCount };
+    return blocks;
+  }
+}
+
+function parseLines(
+  lines: readonly string[],
+  streaming: boolean,
+  depth: number,
+  result: MarkdownBlock[],
+  checkpoint?: MarkdownCheckpoint,
+): readonly MarkdownBlock[] {
   let index = 0;
   const beginsBlock = (line: string): boolean =>
     /^(?:\s*```|\s*~~~|#{1,6}\s|>\s?|\s*[-+*]\s|\s*\d+[.)]\s|\s*(?:---+|\*\*\*+)\s*$)/.test(
       line,
     );
   while (index < lines.length) {
+    // At a top-level block boundary, the parser may have looked ahead one
+    // line for a table delimiter or an indented continuation of a list item.
+    // Both lines must already be terminated before this prefix can be reused.
+    if (checkpoint && index + 2 < lines.length) {
+      checkpoint.line = index;
+      checkpoint.blockCount = result.length;
+    }
     const line = lines[index] ?? "";
     if (!line.trim()) {
       index++;
@@ -334,13 +389,7 @@ export function parseMarkdown(
 }
 /** Matches the desktop's restrictive media policy. External files need an app asset adapter. */
 export function safeMediaSource(source: string): string {
-  if (
-    Array.from(source).some(
-      (character) =>
-        character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127,
-    )
-  )
-    return "";
+  if (containsC0Control.test(source) || source.includes("\u007f")) return "";
   if (
     /^data:(?:image\/(?:png|jpeg|webp|gif|avif)|video\/(?:mp4|webm|ogg));base64,[a-z\d+/=\s]+$/i.test(
       source,

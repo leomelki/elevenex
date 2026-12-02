@@ -7,6 +7,7 @@ import {
   StatusGlyphComponent, TickerComponent, TooltipDirective,
 } from '../../ui';
 import { AgentMarkComponent } from '../composer/agent-mark.component';
+import { WindowVisibilityService } from '../../shell/window-visibility.service';
 import { agentControl, agentIdentity, agentWorkLive, agentWorkState, type AgentWorkBoard, type AgentWorkCard, type AgentWorkIntent } from './agent-work.models';
 
 @Component({
@@ -31,10 +32,11 @@ export class AgentWorkBoardComponent {
   protected readonly state = agentWorkState;
 
   constructor() {
+    const visibility = inject(WindowVisibilityService);
     const ticks = computed(() => this.active() && this.board().agents.some(agent =>
       agent.startedAt !== undefined && agent.endedAt === undefined && agentWorkLive(agent.status) && agent.status !== 'paused'));
     effect(cleanup => {
-      if (!ticks()) return;
+      if (!ticks() || visibility.hidden()) return;
       this.now.set(Date.now());
       const timer = setInterval(() => this.now.set(Date.now()), 1000);
       cleanup(() => clearInterval(timer));

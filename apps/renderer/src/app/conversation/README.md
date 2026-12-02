@@ -259,6 +259,8 @@ content and viewport also reconciles the control after layout changes.
 
 Markdown becomes a typed AST rendered as text nodes and semantic Angular templates. Raw HTML is always inert text. Active link schemes and credential-bearing URLs are rejected. File and web links emit separate intents; copying code emits `copyCode`. Mermaid fences remain code until a future trusted diagram adapter is supplied.
 
+Use angle brackets around a link destination that contains spaces or parentheses, for example `[Read the audit](<docs/Release audit (final).md>)`. The file opener receives the path inside the brackets.
+
 Raster thumbnails follow their intrinsic aspect ratio up to the available
 width and a 380px height cap (148px in compact attachment cards). Their controls
 end at the image edges, and their transparent pixels show the surrounding
@@ -409,6 +411,13 @@ passes `answer`, `streaming`, `copiedCode` and `resolve` to the same Markdown
 instance as earlier commentary. File/link/page/copy intents work in both places.
 `Turn` still supports projected answer content for existing standalone callers.
 
+Appending to a live reply keeps its tool sections and completed Markdown blocks
+in place. The parser restarts at a top-level block boundary with enough complete
+lines to resolve tables and list continuations. Replacing the reply or ending
+the stream reparses the source, including embeds on its last line.
+The live turn and agent elapsed clocks suspend while the window or document is
+hidden and read wall time immediately when it becomes visible.
+
 The timeline keys mounted steps by ID and retains their component instances. Nonempty
 messages delimit activity sections; empty streaming replies do not close work.
 A new message or completion folds settled work in the preceding section into a
@@ -441,8 +450,10 @@ does not open it. Commentary stays visible even when the turn’s work is closed
 starts as soon as a completed step falls outside that window. That
 partial summary leads with “Earlier” (accessible name “Show earlier activity: …”)
 so the visible recent window is not mistaken for its contents. A new
-message starts a fresh budget. The first expansion of a saved group mounts its
-tool rows and gives their folds the same opening transition as later expansions.
+message starts a fresh budget. Saved groups mount tool rows on demand. A
+restored inline turn with more than 32 steps initially mounts visible tools
+and inline media receipts, preserving loaded players through history paging.
+Opening a group mounts its remaining rows on the normal fold transition.
 Closed folds are inert immediately and retain disclosure state through exit and
 reopening. Initial history stays still. Appended rows grow before their ink
 appears. When a message closes a section, the step

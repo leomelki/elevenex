@@ -37,6 +37,7 @@ export function workTimelineRows(
   maxVisible = 5,
   expanded = true,
   settledVisible?: ReadonlySet<string>,
+  replyWithText?: WorkStep,
 ): readonly WorkTimelineRow[] {
   const rows: WorkTimelineRow[] = [];
   const limit = Number.isFinite(maxVisible)
@@ -74,7 +75,7 @@ export function workTimelineRows(
     pending = [];
   };
   for (const step of steps) {
-    if (isProse(step) && step.text?.trim()) {
+    if (isProse(step) && (step === replyWithText || step.text?.trim())) {
       flush(true);
       rows.push({ step });
       sectionId = "after:" + step.id;

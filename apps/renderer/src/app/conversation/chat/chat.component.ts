@@ -6,8 +6,8 @@ import { agentControl, sessionAgentTitle, type AgentWorkIntent } from '../agents
 import {
   ChangeDetectionStrategy,
   Component,
-  computed,
   input,
+  linkedSignal,
   output,
   signal,
   viewChild,
@@ -30,6 +30,13 @@ import { AttachmentsComponent } from "./attachments.component";
 import { ButtonComponent } from '../../ui';
 import { MentionComponent } from '../composer/mention.component';
 import { ElementProseComponent } from '../element/element-prose.component';
+
+function navigationState(exchange: ChatExchange): TurnNavigationItem['state'] {
+  if (exchange.status === 'live') return 'live';
+  if (exchange.status === 'failed') return 'attention';
+  return exchange.files?.length ? 'changes' : undefined;
+}
+
 @Component({
   selector: "ex-chat",
   imports: [
@@ -93,20 +100,18 @@ export class ChatComponent {
   readonly retry = output<string>();
   readonly active = signal("");
   readonly scroll = viewChild(ChatScrollComponent);
-  readonly navigation = computed<readonly TurnNavigationItem[]>(() =>
-    this.exchanges().map((exchange) => ({
-      id: exchange.id,
-      label: exchange.prompt,
-      state:
-        exchange.status === "live"
-          ? "live"
-          : exchange.status === "failed"
-            ? "attention"
-            : exchange.files?.length
-              ? "changes"
-              : undefined,
-    })),
-  );
+  readonly navigation = linkedSignal<readonly ChatExchange[], readonly TurnNavigationItem[]>({
+    source: this.exchanges,
+    computation: (exchanges, previous) => {
+      // Answer chunks update the exchange without changing any CDK marker.
+      if (previous && exchanges.length === previous.value.length && exchanges.every((exchange, index) => {
+        if (exchange === previous.source[index]) return true;
+        const marker = previous.value[index]!;
+        return marker.id === exchange.id && marker.label === exchange.prompt && marker.state === navigationState(exchange);
+      })) return previous.value;
+      return exchanges.map(exchange => ({ id: exchange.id, label: exchange.prompt, state: navigationState(exchange) }));
+    },
+  }).asReadonly();
   focusLastMessage(): void {
     const id = this.exchanges().at(-1)?.id;
     if (id) this.scroll()?.scrollToMessage(id);

@@ -37,6 +37,7 @@ import { formatDuration, isProse, summarizeWork } from "./work-summary";
 import type { MarkdownAssetResolver } from "../markdown/markdown-parser";
 import type { ToolContentRequest, ToolDetailsProvider, ToolImageProvider } from "../tool-presentation";
 import { ReplyMarkComponent } from "./reply-mark.component";
+import { WindowVisibilityService } from "../../shell/window-visibility.service";
 import { TurnWorkPanelComponent } from './turn-work-panel.component';
 
 // Intent tiers for warming saved activity. Resting over the reply is a weak
@@ -321,9 +322,9 @@ export class TurnComponent implements OnChanges {
       observer.observe(element);
       onCleanup(() => observer.disconnect());
     });
-    // Only a live turn with a known start ticks; settled turns stay still.
+    const visibility = inject(WindowVisibilityService);
     effect((onCleanup) => {
-      if (this.status() !== "live" || this.startedAt() === undefined) return;
+      if (this.status() !== "live" || this.startedAt() === undefined || visibility.hidden()) return;
       this.now.set(Date.now());
       const timer = setInterval(() => this.now.set(Date.now()), 1000);
       onCleanup(() => clearInterval(timer));
