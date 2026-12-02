@@ -44,7 +44,7 @@ export class ArtefactFrames {
   handle(request: Request, url: URL): Response {
     const frame = this.frame(url);
     if (!frame || request.method !== 'GET') return new Response(null, { status: 403 });
-    return frame.snapshot.respond(url, frame.shellOrigin, frame.url.pathname, 'filtered-https');
+    return frame.snapshot.respond(url, frame.shellOrigin, frame.url.pathname);
   }
 
   allowsRequest(details: OnBeforeRequestListenerDetails, destination: URL, devUrl?: string): boolean {

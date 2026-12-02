@@ -106,15 +106,14 @@ export function formatArtefactFullTime(iso: string): string {
   return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
+const htmlOrigin = /^https:\/\/elevenex-artefact-[0-9a-f]{32}\.invalid$/;
 /** Only a unique-origin artefact lease may be framed; the trusted shell script lives there. */
-export function safeArtefactFrameUrl(value: string, previewDomain = 'invalid'): string | null {
+export function safeArtefactFrameUrl(value: string): string | null {
   try {
     const url = new URL(value);
     const page = url.pathname.slice(1);
     const validPath = !page || isTaskArtefactFilePath(page) && taskArtefactFileType(page) === 'text/html';
-    const [lease, ...domain] = url.hostname.split('.');
-    return url.protocol === 'https:' && /^elevenex-artefact-[0-9a-f]{32}$/.test(lease ?? '') &&
-      domain.join('.') === previewDomain && url.href === `${url.origin}${url.pathname}` && validPath && !url.username && !url.password && !url.port
+    return htmlOrigin.test(url.origin) && url.href === `${url.origin}${url.pathname}` && validPath && !url.username && !url.password && !url.port
       ? url.href : null;
   } catch {
     return null;

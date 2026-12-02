@@ -4,7 +4,7 @@ import { artefactFrameDocument } from './frame-document';
 
 type SnapshotFile = { type: string; base64: string } | { type: string; body: string | Blob };
 
-/** Both hosts serve an already validated, bounded publication. Asset bytes are
+/** Serves an already validated, bounded publication. Asset bytes are
  * decoded on first use and retained only for the lifetime of the snapshot. */
 export class ArtefactSnapshot {
   readonly entryPath: string;
@@ -23,7 +23,7 @@ export class ArtefactSnapshot {
     return this.files.get(path)?.type;
   }
 
-  respond(url: URL, shellOrigin: string, initialPage: string, network: 'bundle' | 'filtered-https'): Response {
+  respond(url: URL, shellOrigin: string, initialPage: string): Response {
     let file = this.files.get(url.pathname);
     if (!file) return new Response(null, { status: 403, headers: { 'Cache-Control': 'no-store' } });
     if ('base64' in file) {
@@ -32,12 +32,11 @@ export class ArtefactSnapshot {
       this.files.set(url.pathname, file);
     }
     if (typeof file.body === 'string') {
-      return artefactFrameDocument(file.body, shellOrigin, network, this.entryPath === '/' ? undefined : { url, entry: initialPage });
+      return artefactFrameDocument(file.body, shellOrigin, this.entryPath === '/' ? undefined : { url, entry: initialPage });
     }
     return new Response(file.body, { headers: {
       'Content-Type': file.type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'",
-      ...(network === 'bundle' ? { 'Cross-Origin-Resource-Policy': 'same-origin' } : {}),
     } });
   }
 }

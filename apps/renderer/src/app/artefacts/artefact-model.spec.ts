@@ -51,17 +51,10 @@ describe('Artefact model', () => {
       `https://elevenex-artefact-${'a1'.repeat(16)}.invalid:8443/`,
       `http://elevenex-artefact-${'a1'.repeat(16)}.invalid/`,
       `https://elevenex-artefact-${'A1'.repeat(16)}x.invalid/`,
+      `https://elevenex-artefact-${'a1'.repeat(16)}.previews.example.net/index.html`,
       'https://example.com/',
       'javascript:alert(1)',
     ]) expect(safeArtefactFrameUrl(url)).toBeNull();
-  });
-
-  it('accepts hosted leases only in the domain configured by the shell', () => {
-    const lease = `https://elevenex-artefact-${'ab'.repeat(16)}.preview.example/page.html`;
-    expect(safeArtefactFrameUrl(lease)).toBeNull();
-    expect(safeArtefactFrameUrl(lease, 'preview.example')).toBe(lease);
-    expect(safeArtefactFrameUrl(lease.replace('preview.example', 'preview.example.other'), 'preview.example')).toBeNull();
-    expect(safeArtefactFrameUrl('https://preview.example/page.html', 'preview.example')).toBeNull();
   });
 
   it('shows only strict base64 raster data images', () => {

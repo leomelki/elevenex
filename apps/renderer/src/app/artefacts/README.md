@@ -6,6 +6,9 @@ pages, documents, text, images and charts in task-scoped virtual folders. Import
 (`artefact-store.ts`) owns paging, leases, cancellation and stale-reply checks;
 these components only show supplied data and emit intent.
 
+The store uses `ARTEFACT_CLIENT` for catalogue reads, version reads, opening
+documents and releasing them. Desktop supplies these operations through preload.
+
 ## `ex-artefacts`
 
 | Input | Meaning |
@@ -53,15 +56,6 @@ these components only show supplied data and emit intent.
   opening another artefact or revision clears it.
 
 ## Formats
-
-For a web deployment, provide `ARTEFACT_PREVIEW_DOMAIN` at application
-bootstrap with the trusted preview host suffix. Desktop uses the built-in
-`invalid` suffix. Both hosts supply the same `TaskArtefactView` to the panel.
-The store accepts an `ARTEFACT_CLIENT` provider with four named operations
-for catalogue pages, version pages, document opens and releases. Desktop uses
-the preload bridge by default. A web shell can bind those operations to its
-authenticated application server and reuse the store's stale-reply handling.
-See the [host and lease contract](../../../../../docs/task-artefacts.md#hosted-html-previews).
 
 - **html**: `ArtefactFrame` hosts a sandboxed browser document at a private,
   unique HTTPS origin. Author scripts and bundled frames run at that origin.

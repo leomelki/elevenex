@@ -13,9 +13,6 @@ importers:
 
   apps/backend:
     dependencies:
-      '@elevenex/artefact-preview':
-        specifier: workspace:*
-        version: link:../../packages/artefact-preview
       '@elevenex/browser-agent':
         specifier: workspace:*
         version: link:../../packages/browser-agent

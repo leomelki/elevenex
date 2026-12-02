@@ -14,7 +14,6 @@ import {
 } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
 import { ThemeService } from '../shell/theme.service';
-import { ARTEFACT_PREVIEW_DOMAIN } from './preview-domain';
 import { readArtefactFrameMessage, safeArtefactFrameUrl, type ArtefactReference } from './artefact-model';
 
 export type ArtefactFrameStatus = 'opening' | 'ready' | 'failed';
@@ -79,8 +78,7 @@ export class ArtefactFrameComponent {
   private lastPart: string | null = null;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  private readonly previewDomain = inject(ARTEFACT_PREVIEW_DOMAIN);
-  readonly safeUrl = computed(() => safeArtefactFrameUrl(this.url(), this.previewDomain));
+  readonly safeUrl = computed(() => safeArtefactFrameUrl(this.url()));
   protected readonly source = computed(() => {
     const url = this.safeUrl();
     return url ? this.sanitizer.bypassSecurityTrustResourceUrl(url) : null;

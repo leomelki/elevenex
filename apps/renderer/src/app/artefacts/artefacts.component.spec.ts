@@ -4,7 +4,6 @@ import type { TaskArtefact, TaskArtefactAddress, TaskArtefactView } from '@eleve
 import { ArtefactsComponent } from './artefacts.component';
 import { ArtefactFrameComponent } from './artefact-frame.component';
 import { ArtefactChartComponent } from './artefact-chart.component';
-import { ARTEFACT_PREVIEW_DOMAIN } from './preview-domain';
 
 const lease = `https://elevenex-artefact-${'0f'.repeat(16)}.invalid/`;
 
@@ -54,16 +53,6 @@ describe('Artefacts panel', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   });
   afterEach(() => vi.unstubAllGlobals());
-
-  it('opens a published HTML view through the configured web preview host', () => {
-    TestBed.configureTestingModule({ providers: [{ provide: ARTEFACT_PREVIEW_DOMAIN, useValue: 'previews.example.net' }] });
-    const report = artefact('report', { format: 'html' });
-    const url = lease.replace('.invalid/', '.previews.example.net/index.html');
-    const fixture = render({ items: [report], selected: report, document: { artefact: report, payload: { kind: 'html', url } } });
-    const frame = element(fixture).querySelector('iframe');
-    expect(frame?.src).toBe(url);
-    expect(frame?.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin');
-  });
 
   it('explains an empty task without inventing an action', () => {
     const fixture = render({ items: [] });

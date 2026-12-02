@@ -1,7 +1,6 @@
-import { BadRequestException, Controller, Delete, ForbiddenException, Get, Header, HttpCode, Param, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Controller, ForbiddenException, Get, Param, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
-import { isTaskArtefactFilePath, isTaskArtefactId } from '@elevenex/shared';
-import { ArtefactPreviewHost } from './preview-host.js';
+import { isTaskArtefactId } from '@elevenex/shared';
 import { hasDesktopAccess } from '../config/desktop-access.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { TaskArtefactsService } from './task-artefacts.service.js';
@@ -14,25 +13,7 @@ function positive(value: unknown): number {
 
 @Controller('desktop-workspace/tasks/:taskId/artefacts')
 export class TaskArtefactsController {
-  constructor(private readonly artefacts: TaskArtefactsService, private readonly tasks: TasksService, private readonly previews: ArtefactPreviewHost) {}
-
-  @Post(':id/previews')
-  @Header('Cache-Control', 'no-store')
-  async openPreview(@Req() request: Request, @Param('taskId') taskId: string, @Param('id') id: string,
-    @Query('revision') revision: unknown, @Query('page') page: unknown) {
-    if (!hasDesktopAccess(request)) throw new ForbiddenException();
-    if (!isTaskArtefactId(id) || (page !== undefined && !isTaskArtefactFilePath(page))) throw new BadRequestException('Invalid preview address.');
-    const task = await this.tasks.record(positive(taskId));
-    return this.previews.open({ taskId: task.id, id, revision: revision === undefined ? undefined : positive(revision), page });
-  }
-
-  @Delete(':id/previews/:lease')
-  @HttpCode(204)
-  releasePreview(@Req() request: Request, @Param('taskId') taskId: string, @Param('id') id: string, @Param('lease') lease: string) {
-    if (!hasDesktopAccess(request)) throw new ForbiddenException();
-    if (!isTaskArtefactId(id) || !/^[0-9a-f]{32}$/.test(lease)) throw new BadRequestException('Invalid preview lease.');
-    this.previews.release(positive(taskId), id, lease);
-  }
+  constructor(private readonly artefacts: TaskArtefactsService, private readonly tasks: TasksService) {}
 
   @Get()
   async list(@Req() request: Request, @Param('taskId') id: string, @Query('after') after: unknown) {

@@ -72,7 +72,7 @@ function presentArtefact(shellOrigin: string, bundle?: BundleNavigation): void {
   }, { once: true });
 }
 
-export function artefactFrameDocument(content: string, shellOrigin: string, network: 'bundle' | 'filtered-https', bundle?: {
+export function artefactFrameDocument(content: string, shellOrigin: string, bundle?: {
   readonly url: URL; readonly entry: string;
 }): Response {
   const bridge = `<script>(${presentArtefact.toString()})(${JSON.stringify(shellOrigin)},${JSON.stringify(bundle && { origin: bundle.url.origin, page: bundle.url.pathname, entry: bundle.entry }) ?? 'undefined'});</script>`;
@@ -80,12 +80,11 @@ export function artefactFrameDocument(content: string, shellOrigin: string, netw
   const doctypeEnd = /^(?:\uFEFF)?\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(content)?.[0].length ??
     (content.startsWith('\uFEFF') ? 1 : 0);
   const body = content.slice(0, doctypeEnd) + bridge + content.slice(doctypeEnd);
-  // Only hosts which intercept and filter public HTTPS requests may enable them.
-  const sources = network === 'filtered-https' ? "'self' https:" : "'self'";
+  // The desktop frame router filters public HTTPS requests before transport.
   const csp = [
-    `default-src ${sources} data: blob:`, `script-src ${sources} 'unsafe-inline' data: blob:`,
-    `style-src ${sources} 'unsafe-inline' data: blob:`, `connect-src ${sources}`,
-    `frame-src ${sources} about: data: blob:`, "worker-src 'none'", "object-src 'none'",
+    "default-src 'self' https: data: blob:", "script-src 'self' https: 'unsafe-inline' data: blob:",
+    "style-src 'self' https: 'unsafe-inline' data: blob:", "connect-src 'self' https:",
+    "frame-src 'self' https: about: data: blob:", "worker-src 'none'", "object-src 'none'",
     "base-uri 'self'", "form-action 'none'", `frame-ancestors ${shellOrigin} ${bundle ? bundle.url.origin : "'self'"}`,
     "webrtc 'block'", 'sandbox allow-scripts allow-same-origin',
   ].join('; ');
