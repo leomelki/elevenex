@@ -19,19 +19,69 @@ const assistant = (id: string): SessionMessageInfo => ({
 
 describe('OpenCode v2 protocol adapter', () => {
   it('reads one bounded child page at a time without hydrating unrelated sessions', async () => {
-    const list = jest.fn()
-      .mockResolvedValueOnce({ data: [assistant('newest')], cursor: { next: 'older' } })
-      .mockResolvedValueOnce({ data: [assistant('oldest')], cursor: { next: null } });
-    const client = createOpenCodeV2Client({ message: { list } } as unknown as NativeClient, '/repo');
+    const full = Array.from({ length: 119 }, (_, index) =>
+      assistant('m' + index),
+    );
+    const list = jest
+      .fn()
+      .mockResolvedValueOnce({
+        data: [assistant('newest'), ...full],
+        cursor: { next: 'older' },
+      })
+      // OpenCode 2.4 still reports a cursor with the short final page; nothing follows it.
+      .mockResolvedValueOnce({
+        data: [assistant('oldest')],
+        cursor: { next: 'past-oldest' },
+      })
+      .mockResolvedValueOnce({ data: [], cursor: {} });
+    const client = createOpenCodeV2Client(
+      { message: { list } } as unknown as NativeClient,
+      '/repo',
+    );
     const { signal } = new AbortController();
     const latest = await client.childHistory!('child', undefined, signal);
-    expect(latest).toMatchObject({ next: 'older', messages: [{ info: { id: 'newest', sessionID: 'child' } }] });
-    expect(list).toHaveBeenCalledTimes(1);
-    expect(list).toHaveBeenLastCalledWith({ sessionID: 'child', limit: 120, order: 'desc' }, { signal });
-    expect(await client.childHistory!('child', latest.next, signal)).toMatchObject({
-      messages: [{ info: { id: 'oldest' } }],
+    expect(latest).toMatchObject({ next: 'older' });
+    expect(latest.messages).toHaveLength(120);
+    expect(latest.messages[0]).toMatchObject({
+      info: { id: 'newest', sessionID: 'child' },
     });
-    expect(list).toHaveBeenLastCalledWith({ sessionID: 'child', limit: 120, cursor: 'older' }, { signal });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenLastCalledWith(
+      { sessionID: 'child', limit: 120, order: 'desc' },
+      { signal },
+    );
+    const oldest = await client.childHistory!('child', latest.next, signal);
+    expect(oldest).toMatchObject({ messages: [{ info: { id: 'oldest' } }] });
+    expect(oldest).not.toHaveProperty('next');
+    expect(oldest).not.toHaveProperty('partial');
+    expect(list.mock.calls.slice(1)).toEqual([
+      [{ sessionID: 'child', limit: 120, cursor: 'older' }, { signal }],
+      [{ sessionID: 'child', limit: 1, cursor: 'past-oldest' }, { signal }],
+    ]);
+  });
+  it('keeps the cursor of a short page that is not the last one', async () => {
+    const list = jest
+      .fn()
+      .mockResolvedValueOnce({
+        data: [assistant('newest')],
+        cursor: { next: 'older' },
+      })
+      .mockResolvedValueOnce({
+        data: [assistant('older')],
+        cursor: { next: 'oldest' },
+      });
+    const client = createOpenCodeV2Client(
+      { message: { list } } as unknown as NativeClient,
+      '/repo',
+    );
+    const { signal } = new AbortController();
+    await expect(
+      client.childHistory!('child', undefined, signal),
+    ).resolves.toMatchObject({ next: 'older' });
+    expect(list).toHaveBeenLastCalledWith(
+      { sessionID: 'child', limit: 1, cursor: 'older' },
+      { signal },
+    );
   });
   it.each([
     'get',

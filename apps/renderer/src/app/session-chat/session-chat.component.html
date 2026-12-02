@@ -286,7 +286,9 @@
       </div>
       }
     }
-    @if (message() && !store.offline()) {
+    @if (message() && !store.offline() && turnShowsError()) {
+      <span class="visually-hidden" role="alert">{{ message() }}</span>
+    } @else if (message() && !store.offline()) {
       <div class="feedback error" role="alert">
         <span>{{ message() }}</span
         ><button

@@ -185,7 +185,10 @@ function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], r
     const received = later && Date.parse(later.at) >= (startedAt ?? 0) ? later : undefined;
     const receipt = result?.status;
     const reported = receipt === 'running' && !live ? 'unavailable' : receipt;
-    const recentFirst = !!recent?.agentStatus && (!received || (timestamp(recent.at) ?? 0) > Date.parse(received.at));
+    // On reconnect a harness can confirm the same status with a new observation
+    // time and no output. Keep the actual handback and its completion time.
+    const sameHandback = received?.status === recent?.agentStatus && !!received?.detail && !recent?.detail;
+    const recentFirst = !!recent?.agentStatus && !sameHandback && (!received || (timestamp(recent.at) ?? 0) > Date.parse(received.at));
     const status = work?.status ?? (recentFirst ? recent?.agentStatus : received?.status) ?? recent?.agentStatus ??
       (failed ? 'error' : reported ?? (live ? 'pending' : 'unavailable'));
     return {
@@ -213,7 +216,7 @@ function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], r
   const terminal = related.filter(op => !op.failed && (
     (op.operation.type === 'wait' && (op.result?.status === 'completed' || op.result?.status === 'error')) ||
     (op.operation.type === 'stop' && op.result?.status === 'stopped')
-  )).at(-1);
+  )).at(-1) ?? (entry.endedAt && result?.session && (result.event === 'completed' || result.event === 'failed') ? entry : undefined);
   const lastTouch = timestamp(terminal?.endedAt);
   const latestMessage = related.filter(op => op.operation.type === 'message' && !op.failed).at(-1);
   const superseded = latestMessage && (timestamp(latestMessage.at) ?? 0) > (lastTouch ?? Infinity);
@@ -262,8 +265,10 @@ function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | n
   const returnedTo = returns?.filter(receipt => exchange.replyIds?.includes(receipt.itemId));
   const sender = exchange.sender;
   const parent = state?.delegation?.parent;
-  const upgradedSender = sender && !sender.session.title && parent?.sessionId === sender.session.sessionId
-    ? { ...sender, session: parent } : sender;
+  const knownSender = sender && (runtime.sessions.get(sender.session.sessionId)?.session ??
+    runtime.references.get(sender.session.sessionId) ?? (parent?.sessionId === sender.session.sessionId ? parent : undefined));
+  const upgradedSender = sender && !sender.session.title && knownSender?.title
+    ? { ...sender, session: { ...sender.session, ...knownSender } } : sender;
   if (!exchange.agentIndex?.length && !exchange.steps.some(step => step.agentEntry)) {
     return returnedTo?.length || upgradedSender !== sender ? { ...exchange, sender: upgradedSender, returnedTo } : exchange;
   }
@@ -285,7 +290,10 @@ function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | n
   const ownSessions = new Set(cards.flatMap(card => card.target?.kind === 'session' ? [card.target.session.sessionId] : []));
   const native = new Set(cards.flatMap(card => card.target?.kind === 'native' ? [card.target.agentId] : []));
   const first = groups[0]?.key;
-  const waiting = operations.filter(entry => (entry.operation.type === 'wait' || entry.operation.type === 'native-wait') && !entry.failed).at(-1);
+  // An unsolicited child handback updates its card; it does not mean the
+  // parent issued a wait. Only a native tool call owns a settled wait line.
+  const waiting = operations.filter(entry => !entry.failed && (entry.operation.type === 'wait' ||
+    (entry.operation.type === 'native-wait' && (entry.toolId || !entry.endedAt)))).at(-1);
   const coversNative = (entry: SessionAgentTurnEntry) => !!entry.operation.agents?.length && entry.operation.agents.every(id => native.has(id));
   const attachedWait = waiting && ((!!waiting.operation.sessions?.length && waiting.operation.sessions.every(id => ownSessions.has(id))) || coversNative(waiting));
   const wait = attachedWait && live
@@ -308,7 +316,7 @@ function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | n
     const entry = calls.get(source.id) ?? source;
     // A returned outcome or typed notice keeps its own heading unless a mounted card already shows it.
     // A notice carrying the agent's full output stays: the card holds only a bounded excerpt.
-    if (source.operation.type === 'native-wait' && (step.kind === 'note' || step.verb))
+    if (source.operation.type === 'native-wait' && (step.kind === 'note' || step.marker === 'event' || (!source.toolId && step.verb)))
       return coversNative(source) && !step.output ? [] : [step];
     if (step.id === first && cards.length)
       return [{ ...step, agentBoard: { agents: cards, wait, waiting: !!wait && !waiting?.endedAt }, status: live ? 'running' : 'done' }];

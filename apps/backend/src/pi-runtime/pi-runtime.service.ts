@@ -22,6 +22,7 @@ import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { piSessionBefore, piSessionBranch } from './pi-session-branch.js';
+import { readablePiProviderError } from './pi-provider-error.js';
 import { savedPromptImage } from '../agent-runtime/prompt-image.js';
 import { buildMetaAgentPrompt } from '../elevenex-agent/meta-agent-prompt.js';
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
@@ -75,6 +76,8 @@ interface PiActiveRun {
   interruptRequested: boolean;
   promptAccepted: boolean;
   agentEnded: boolean;
+  waitForSettled: boolean;
+  assistantError?: string;
   agentEventVersion: number;
   steeringSends: number;
   userInputRequests: Map<
@@ -85,6 +88,19 @@ interface PiActiveRun {
       method: string;
     }
   >;
+}
+
+/** Pi 0.80.4 introduced the RPC settlement event after retries and follow-ups. */
+function supportsAgentSettled(version?: string | null): boolean {
+  const parts = version?.match(/^(\d+)\.(\d+)\.(\d+)/);
+  return !!parts && (Number(parts[1]) > 0 || Number(parts[2]) > 80 ||
+    (Number(parts[2]) === 80 && Number(parts[3]) >= 4));
+}
+
+function assistantFailure(message: Record<string, unknown>): string | undefined {
+  if (message.stopReason !== 'error') return;
+  return typeof message.errorMessage === 'string' && message.errorMessage.trim()
+    ? readablePiProviderError(message.errorMessage) : 'Pi could not complete the request.';
 }
 
 interface PiRuntimeEntry {
@@ -740,6 +756,7 @@ export class PiRuntimeService
         interruptRequested: false,
         promptAccepted: false,
         agentEnded: false,
+        waitForSettled: supportsAgentSettled(state.authStatus?.version),
         agentEventVersion: 0,
         steeringSends: 0,
         userInputRequests: new Map(),
@@ -783,6 +800,7 @@ export class PiRuntimeService
         await completionPromise;
         if (!ownsSession() || this.activeRuns.get(sessionId) !== run) return;
         if (run.interruptRequested) { this.finalizeInterruptedRun(sessionId); return; }
+        if (run.assistantError) throw new Error(run.assistantError);
         this.finishRun(sessionId);
         completed = !state.lastError;
       } catch (error) {
@@ -793,6 +811,7 @@ export class PiRuntimeService
         }
         const message = error instanceof Error ? error.message : String(error);
         state.lastError = message;
+        if (state.pendingPrompts.length) state.queuePaused = true;
         state.runPhase = 'error';
         state.sessionState = 'idle';
         state.canInterrupt = false;
@@ -1545,10 +1564,23 @@ export class PiRuntimeService
         state.activity.retry = null;
         return;
       }
-      case 'agent_end':
-        if (event.willRetry === true) return;
+      case 'agent_end': {
+        const run = this.activeRuns.get(sessionId);
+        if (run && Array.isArray(event.messages)) {
+          const assistant = event.messages.findLast(message => message?.role === 'assistant');
+          if (assistant) run.assistantError = assistantFailure(assistant);
+        }
+        if (!run || run.waitForSettled || event.willRetry === true) return;
         this.resolveActiveRun(sessionId);
         return;
+      }
+      case 'agent_settled': {
+        const run = this.activeRuns.get(sessionId);
+        if (!run) return;
+        if (event.aborted === true) run.interruptRequested = true;
+        this.resolveActiveRun(sessionId);
+        return;
+      }
       case 'message_start':
       case 'message_end':
         this.handleMessageEvent(sessionId, event);
@@ -1633,8 +1665,18 @@ export class PiRuntimeService
     event: PiSessionRuntimeEvent,
   ): void {
     const message = event.message as Record<string, unknown> | undefined;
-    if (!message || event.type !== 'message_end') return;
+    if (!message) return;
     const state = this.ensureRuntimeState(sessionId);
+    if (event.type === 'message_start') {
+      // Pi's RPC/JSON mode strips `message` from `message_update` (Pi 1.x
+      // toJsonEvent), so the assistant `message_start` partial is the only
+      // streamed event carrying the native timestamp the saved session uses.
+      // Key the stream here so live and saved items share one identity.
+      if (message.role === 'assistant' && !state.streamingAssistantMessageId)
+        state.streamingAssistantMessageId = this.liveMessageId(state, message);
+      return;
+    }
+    if (event.type !== 'message_end') return;
     // Reuse the streamed identity when publishing the final message.
     const id = message.role === 'assistant' && state.streamingAssistantMessageId
       ? state.streamingAssistantMessageId : this.liveMessageId(state, message);
@@ -1649,7 +1691,11 @@ export class PiRuntimeService
               : 'message_start';
       this.pushItem(sessionId, item, type);
     }
-    if (message.role === 'assistant') state.streamingAssistantMessageId = null;
+    if (message.role === 'assistant') {
+      state.streamingAssistantMessageId = null;
+      const run = this.activeRuns.get(sessionId);
+      if (run) run.assistantError = assistantFailure(message);
+    }
   }
 
   private handleMessageUpdate(
@@ -2497,10 +2543,10 @@ export class PiRuntimeService
         id: id + ':interrupted', timestamp, sourceMessageId: id, transcriptMessageId,
         ...transcriptNotice('interruption', 'Pi stopped'),
       });
-      if (message.stopReason === 'error') items.push({
+      const error = assistantFailure(message);
+      if (error) items.push({
         id: id + ':error', timestamp, sourceMessageId: id, transcriptMessageId, kind: 'error', isError: true,
-        content: typeof message.errorMessage === 'string' && message.errorMessage.trim()
-          ? message.errorMessage : 'Pi could not complete the request.',
+        content: error,
       });
       return items;
     }

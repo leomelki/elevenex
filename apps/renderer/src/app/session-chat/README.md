@@ -33,7 +33,9 @@ backend projects the harness's actual receipt format and uses native
 inspection only where the harness supports it. OpenCode tasks can become
 inspectable from their running metadata and retain their identity when resumed.
 Its background result notification updates the agent outcome without appearing
-as a human prompt.
+as a human prompt. The parent sees the returned text when OpenCode delivers
+the notification, including when that delivery starts a follow-up turn after
+the parent first went idle.
 Pi uses Elevenex sessions for delegation. Antigravity shows native workers as
 read-only batches under the interactive parent conversation.
 
@@ -46,6 +48,17 @@ where the harness supports it.
 Outcome chips open the inspector. A waiting session's chip shows **Answer**
 and opens the session at its pending decision. Folded activity counts each
 agent on the board separately from ordinary tool calls.
+For a forked Codex worker, the native history-start ordinal identifies where
+the child's own transcript begins. A spawn call and its matching lifecycle
+record share one card. Assignments whose saved bodies are encrypted keep
+their sender and recipient; the inspector explains why the text is unavailable.
+Claude Code cards use the child’s resolved model and returned text when the
+receipt supplies them. A successful Claude session turn records a durable
+completion, so an asynchronously delegated child can wake its parent. The chat
+shows the child’s status and reply excerpt from that notification.
+Pi keeps one identity for streamed and saved assistant messages. On versions
+that report settlement after retries, Elevenex waits for settlement before
+reporting the outcome. A provider rejection appears as a failed turn.
 Codex `send_input`/`resume_agent` and `close_agent`/`interrupt_agent` arrive as
 `message`/`stop` operations with `agents` and no `sessions`. A message stays
 in the thread, and a close sets the card to Stopped unless a later message

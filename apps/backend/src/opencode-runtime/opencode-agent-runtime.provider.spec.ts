@@ -36,7 +36,7 @@ function fixture(nativeSessionId = '-1', changes?: Pick<TurnChangesService, 'beg
   let savedId = nativeSessionId;
   const turn = deferred<{ data: undefined }>();
   const client = {
-    childHistory: jest.fn(async (_id: string, _cursor?: string, _signal?: AbortSignal) => ({ messages, next: 'older' })),
+    childHistory: jest.fn(async (_id: string, _cursor?: string, _signal?: AbortSignal): Promise<{ messages: typeof messages; next?: string }> => ({ messages, next: 'older' })),
     event: {
       subscribe: jest.fn(
         async (_input: unknown, options: { signal: AbortSignal }) => ({
@@ -923,6 +923,150 @@ describe('OpenCode runtime lifecycle', () => {
       await expect(
         f.provider.getSubagentHistory(1, 'foreign'),
       ).rejects.toThrow();
+    } finally {
+      f.provider.onModuleDestroy();
+    }
+  });
+  it('omits the generated child opening only from paged reads that reach it', async () => {
+    const f = fixture();
+    Object.assign(f.client.session, {
+      get: jest.fn(async ({ sessionID }: { sessionID: string }) => ({
+        data: {
+          id: sessionID,
+          parentID: sessionID === 'ses_child' ? 's' : undefined,
+          title: sessionID,
+          time: { created: 1 },
+        },
+      })),
+    });
+    try {
+      await f.provider.submitPrompt(1, 'delegate');
+      await tick();
+      // The child becomes known from its own activity; the parent's call supplies its assignment.
+      f.send({
+        id: 'child-created',
+        type: 'session.created',
+        properties: {
+          sessionID: 'ses_child',
+          info: {
+            id: 'ses_child',
+            parentID: 's',
+            title: 'Sum',
+            projectID: 'p',
+            slug: 'sum',
+            directory: '/repo',
+            version: '2',
+            time: { created: 1, updated: 1 },
+          },
+        },
+      });
+      const parentStep: Message = {
+        id: 'parent-step',
+        sessionID: 's',
+        role: 'assistant',
+        parentID: '',
+        modelID: 'model',
+        providerID: 'test',
+        agent: 'build',
+        mode: 'build',
+        path: { cwd: '/repo', root: '/repo' },
+        cost: 0,
+        time: { created: 2 },
+        tokens: {
+          input: 0,
+          output: 0,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
+        },
+      };
+      f.send({
+        id: 'parent-step',
+        type: 'message.updated',
+        properties: { sessionID: 's', info: parentStep },
+      });
+      f.send({
+        id: 'delegate',
+        type: 'message.part.updated',
+        properties: {
+          sessionID: 's',
+          time: 2,
+          part: {
+            id: 'delegate',
+            sessionID: 's',
+            messageID: 'parent-step',
+            type: 'tool',
+            tool: 'subagent',
+            callID: 'delegate',
+            state: {
+              status: 'running',
+              input: {
+                agent: 'general',
+                description: 'Sum',
+                prompt: 'Add 17 and 26.',
+              },
+              metadata: { sessionID: 'ses_child' },
+              time: { start: 2 },
+            },
+          },
+        },
+      });
+      await tick();
+      expect((await f.provider.getRuntimeState(1)).subagents).toMatchObject([
+        { agentId: 'ses_child', prompt: 'Add 17 and 26.' },
+      ]);
+      const info: Message = {
+        id: 'opening',
+        sessionID: 'ses_child',
+        role: 'user',
+        agent: 'general',
+        model: { providerID: 'test', modelID: 'model' },
+        time: { created: 3 },
+      };
+      f.messages.push(
+        {
+          info,
+          parts: [
+            {
+              id: 'opening:text',
+              sessionID: 'ses_child',
+              messageID: 'opening',
+              type: 'text',
+              text: 'You are a subagent spawned by another session.\nAdd 17 and 26.',
+            },
+          ],
+        },
+        {
+          info: {
+            ...parentStep,
+            id: 'answer',
+            sessionID: 'ses_child',
+            time: { created: 4 },
+          },
+          parts: [
+            {
+              id: 'answer:text',
+              sessionID: 'ses_child',
+              messageID: 'answer',
+              type: 'text',
+              text: '43',
+            },
+          ],
+        },
+      );
+      const ids = async (options?: { paged: true }) =>
+        (
+          await f.provider.getSubagentHistory(1, 'ses_child', options)
+        ).history.map((item) => item.id);
+      f.client.childHistory.mockResolvedValueOnce({ messages: f.messages });
+      const latest = await f.provider.getSubagentHistory(1, 'ses_child', { paged: true });
+      expect(latest.history.map(item => item.id)).toEqual(['answer:text']);
+      expect(latest.subagent.model).toBe('test/model');
+      // A page with older history pending does not hold the opening; complete snapshots stay verbatim.
+      await expect(ids({ paged: true })).resolves.toEqual([
+        'opening:text',
+        'answer:text',
+      ]);
+      await expect(ids()).resolves.toEqual(['opening:text', 'answer:text']);
     } finally {
       f.provider.onModuleDestroy();
     }

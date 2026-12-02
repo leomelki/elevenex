@@ -1,5 +1,5 @@
 import type { ClaudeSubagentState, ClaudeTranscriptItem } from '../claude-runtime/claude-runtime.types.js';
-import { collaborationTool, readableText, record, textValue } from './codex-subagents.js';
+import { collaborationTool, indexCodexAgentPath, readableText, record, textValue } from './codex-subagents.js';
 import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 
 export function codexAssistantPhase(value: unknown): ClaudeTranscriptItem['assistantPhase'] {
@@ -28,11 +28,8 @@ export function linkCodexAgentHistory(history: ClaudeTranscriptItem[], agents: I
   if (!children.length) return history;
   const paths = codexAgentPaths(children);
   const launches = new Map(children.map(child => [child.parentToolUseId, child]));
-  const aliases = new Map(paths);
-  for (const [path, id] of paths) {
-    const short = path.split('/').at(-1);
-    if (short && short !== path) aliases.set(short, aliases.has(short) && aliases.get(short) !== id ? undefined : id);
-  }
+  const aliases = new Map<string, string | undefined>();
+  for (const child of children) indexCodexAgentPath(aliases, child.agentPath, child.agentId);
   return history.map(item => {
     if (item.agentMessage) return linkCodexMessage(item, paths);
     if (item.kind !== 'tool_use' || !item.toolUseId) return item;
@@ -69,7 +66,7 @@ export function codexAgentMessage(
   const envelope = content
     .trim()
     .match(
-      /^Message Type: (MESSAGE|FINAL_ANSWER)\s*\r?\nTask name: ([^\r\n]+)\s*\r?\nSender: ([^\r\n]+)\s*\r?\nPayload:?\s*(?:\r?\n([\s\S]*))?$/,
+      /^Message Type: (MESSAGE|FINAL_ANSWER|NEW_TASK)\s*\r?\nTask name: ([^\r\n]+)\s*\r?\nSender: ([^\r\n]+)\s*\r?\nPayload:?\s*(?:\r?\n([\s\S]*))?$/,
     );
   const sender = textValue(raw.author) ?? envelope?.[3]?.trim();
   if (!sender) return null;
@@ -78,7 +75,7 @@ export function codexAgentMessage(
   const senderId = textValue(raw.senderThreadId ?? raw.sender_thread_id ?? raw.authorThreadId ?? raw.author_thread_id) ??
     (/^[a-f0-9-]{36}$/i.test(sender) ? sender : undefined);
   const body = readableText(envelope ? envelope[4]?.trim() : content.trim());
-  const action = messageType === 'result' ? 'a final response' : 'a message';
+  const action = messageType === 'result' ? 'a final response' : envelope?.[1] === 'NEW_TASK' ? 'an assignment' : 'a message';
   const notice = transcriptNotice('agent', 'Received ' + action + ' from ' + sender);
   return {
     ...notice,

@@ -2385,7 +2385,7 @@ export class ClaudeRuntimeService
       this.logger.warn(
         `Claude background run lost its runtime session=${sessionId} run=${backgroundRun.runId}`,
       );
-      this.finishRun(sessionId);
+      this.finishRun(sessionId, false);
     }
     this.updateRuntimeWarmState(sessionId, state, runtime, 'cold');
     this.drainPendingPrompts(sessionId);
@@ -4436,11 +4436,15 @@ export class ClaudeRuntimeService
           part.tool_use_id,
         );
         const normalizedResult = normalizeToolResultContent(part.content);
+        const assignment = typeof part.tool_use_id === 'string'
+          ? this.ensureRuntimeState(sessionId).agentAssignments.get(part.tool_use_id) : undefined;
+        const receipt = assignment ? claudeAgentReceipt(message.tool_use_result, normalizedResult.content ?? '', Boolean(part.is_error)) : undefined;
         const item: ClaudeTranscriptItem = {
           id: `${message.uuid ?? randomUUID()}:tool_result:${part.tool_use_id ?? partIndex}`,
           kind: 'tool_result',
           agentId: message.agent_id,
           providerToolResult: message.tool_use_result,
+          ...(receipt ? { nativeTask: receipt } : {}),
           toolUseId: part.tool_use_id,
           parentToolUseId: message.parent_tool_use_id ?? undefined,
           content: normalizedResult.content,
@@ -4453,15 +4457,7 @@ export class ClaudeRuntimeService
           authoredAt,
         };
         this.pushItem(sessionId, item, 'tool_result');
-        if (typeof part.tool_use_id === 'string')
-          this.reconcileAgentResult(
-            sessionId,
-            part.tool_use_id,
-            message.tool_use_result,
-            normalizedResult.content ?? '',
-            Boolean(part.is_error),
-            authoredAt,
-          );
+        if (assignment && receipt) this.reconcileAgentResult(sessionId, part.tool_use_id, assignment, receipt, authoredAt);
       } else if (
         part.type === 'text' &&
         typeof part.text === 'string' &&
@@ -4504,16 +4500,12 @@ export class ClaudeRuntimeService
   private reconcileAgentResult(
     sessionId: number,
     toolUseId: string,
-    raw: unknown,
-    text: string,
-    failed: boolean,
+    assignment: Record<string, unknown>,
+    receipt: NonNullable<ClaudeTranscriptItem['nativeTask']>,
     timestamp: string,
   ): void {
     const state = this.ensureRuntimeState(sessionId);
-    const assignment = state.agentAssignments.get(toolUseId);
-    if (!assignment) return;
-    const { id, asynchronous: asyncLaunch } = claudeAgentReceipt(raw, text);
-    if (!id) return;
+    const id = receipt.agentId, asyncLaunch = receipt.status === 'running', failed = receipt.status === 'error';
     const task = state.tasks.find((item) => item.toolUseId === toolUseId);
     const existing = state.subagents.find((item) => item.agentId === id);
     if (
@@ -4526,10 +4518,10 @@ export class ClaudeRuntimeService
         taskId: task.taskId,
         runId: task.runId,
         status: failed ? 'failed' : 'completed',
-        summary: text,
+        summary: receipt.detail,
         updatedAt: timestamp,
       });
-      this.syncTaskBackgroundWork(sessionId, ended);
+      this.syncTaskBackgroundWork(sessionId, ended, receipt.model);
       this.emitEvent({
         type: 'task_updated',
         payload: { sessionId, task: ended },
@@ -4563,13 +4555,11 @@ export class ClaudeRuntimeService
               : ('completed' as const),
           timestamp,
         };
-    // An async launch receipt reports no result. A task's terminal event owns its outcome.
-    if (!task && !asyncLaunch)
-      result.lastAssistantMessage = text
-        .replace(/<usage>[\s\S]*?<\/usage>\s*$/i, '')
-        .replace(/\n*agentId:[^\n]*\s*$/i, '')
-        .trim();
-    this.publishSubagent(sessionId, result);
+    this.publishSubagent(sessionId, {
+      ...result,
+      ...(receipt.model ? { model: receipt.model } : {}),
+      ...(receipt.detail ? { lastAssistantMessage: receipt.detail } : {}),
+    });
   }
 
   private reconcileResolvedPermissionFromToolResult(
@@ -4671,7 +4661,7 @@ export class ClaudeRuntimeService
     }
 
     state.sessionState = 'idle';
-    this.finishRun(sessionId);
+    this.finishRun(sessionId, !stopped && !message.is_error);
   }
 
   private handleSystemMessage(
@@ -4869,7 +4859,7 @@ export class ClaudeRuntimeService
       this.logger.log(
         `Claude background run closed by session state session=${sessionId} run=${run.runId}`,
       );
-      this.finishRun(sessionId);
+      this.finishRun(sessionId, true);
       return;
     }
 
@@ -5071,6 +5061,7 @@ export class ClaudeRuntimeService
   private syncTaskBackgroundWork(
     sessionId: number,
     task: ClaudeTaskState,
+    resolvedModel?: string,
   ): void {
     const state = this.ensureRuntimeState(sessionId);
     const assignment = task.toolUseId
@@ -5093,6 +5084,7 @@ export class ClaudeRuntimeService
         )
       )
         subagent.executionStatus = 'waiting';
+      if (resolvedModel) subagent.model = resolvedModel;
       this.publishSubagent(sessionId, subagent);
       state.backgroundWork = state.backgroundWork.filter(
         (item) => item.id !== `subagent:${task.taskId}`,
@@ -5828,7 +5820,8 @@ export class ClaudeRuntimeService
     });
   }
 
-  private finishRun(sessionId: number): void {
+  /** `completed` is true only when the turn produced a successful, unaborted result. */
+  private finishRun(sessionId: number, completed: boolean): void {
     if (this.invalidatedSessions.has(sessionId)) {
       this.activeRuns.delete(sessionId);
       return;
@@ -5887,7 +5880,17 @@ export class ClaudeRuntimeService
     }
     this.emitRunState(sessionId);
     this.emitEvent({ type: 'complete', payload: { sessionId } });
-    void this.claudeHooksService.updateStatus(sessionId, 'idle');
+    if (state.surface === 'session') {
+      // Session chats publish authoritative runtime activity, which replaces the
+      // hook status entry that the terminal completion mark depends on. Only
+      // the runtime knows this turn's outcome, so it records success itself.
+      void this.claudeHooksService.updateStatus(sessionId, 'idle', { markCompletion: false });
+      if (completed && run && !run.interruptRequested && !state.lastError)
+        void this.sessionsService.markCompletionUnreviewed(sessionId, 'completed').catch((error: unknown) =>
+          this.logger.warn(`Failed to record Claude completion for session ${sessionId}: ${String(error)}`));
+    } else {
+      void this.claudeHooksService.updateStatus(sessionId, 'idle');
+    }
     void this.refreshRuntimeMetadata(sessionId, {
       force: true,
       reason: 'finish_run',

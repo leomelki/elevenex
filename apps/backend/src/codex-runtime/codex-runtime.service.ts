@@ -89,6 +89,7 @@ import {
   CodexSubagentTracker,
   codexAgentTaskTitle,
   collaborationTool,
+  readableCollaborationInput,
   executionStatus,
   isAgentActive,
   record,
@@ -2832,13 +2833,13 @@ export class CodexRuntimeService
     const collab = record(item);
     if (collab.type === 'collab_agent_tool_call') {
       const name = collaborationTool(collab.tool) ?? 'agent';
-      const providerToolInput = {
+      const providerToolInput = readableCollaborationInput({
         ...collab,
         description: collab.prompt,
         prompt: collab.prompt,
         subagent_type: 'agent',
         receiverThreadIds: collab.receiverThreadIds,
-      };
+      });
       return {
         id: `${item.id}:tool_use`,
         kind: 'tool_use',

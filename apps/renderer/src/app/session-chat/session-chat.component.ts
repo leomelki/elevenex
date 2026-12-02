@@ -256,6 +256,11 @@ export class SessionChatComponent {
   readonly message = computed(
     () => this.store.error() || this.store.streamError() || this.store.state()?.error || "",
   );
+  protected readonly turnShowsError = computed(() => {
+    if (this.store.error() || this.store.streamError() || !this.chat()?.scroll()?.atEnd()) return false;
+    const last = this.exchanges().at(-1);
+    return last?.status === 'failed' && !!last.error && last.error === this.store.state()?.error;
+  });
   protected readonly opening = computed(() => !!this.selection() && this.active() && this.store.loading() &&
     !this.store.state() && !this.store.starting() && !this.store.offline() && !this.message());
   readonly copiedCode = signal<string | null>(null);
@@ -284,8 +289,15 @@ export class SessionChatComponent {
   readonly inspectedCard = computed(() => this.agentSiblings().find(agent => agent.agentId === this.agentId())?.card);
   readonly inspectedStatus = computed(() => {
     const session = this.inspectedSession();
-    if (session) return this.store.state()?.work?.sessions?.find(item => item.session.sessionId === session.sessionId)?.status ??
-      this.inspectedCard()?.status;
+    if (session) {
+      const card = this.inspectedCard();
+      const progress = this.store.state()?.work?.sessions?.find(item => item.session.sessionId === session.sessionId);
+      // The durable wait or blocking launch can arrive before Activity settles.
+      // A newer run in the same child is still visible when inspecting its current transcript.
+      const activityAt = Math.max(Date.parse(progress?.startedAt ?? '') || 0, Date.parse(progress?.endedAt ?? '') || 0);
+      if (card?.endedAt !== undefined && card.endedAt >= activityAt) return card.status;
+      return progress?.status ?? card?.status;
+    }
     const recorded = this.inspectedCard()?.status;
     return this.store.state()?.work?.recent.find(item => item.agentId === this.agentId())?.agentStatus ??
       (recorded === 'unavailable' ? undefined : recorded);

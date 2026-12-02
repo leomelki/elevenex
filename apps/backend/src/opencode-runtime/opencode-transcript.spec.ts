@@ -4,7 +4,10 @@ import {
   openCodePartItems,
   openCodePermissionRules,
   openCodeQuestion,
+  openCodeChildAssignment,
+  withoutChildAssignmentEcho,
 } from './opencode-transcript.js';
+import type { ClaudeTranscriptItem } from '../claude-runtime/claude-runtime.types.js';
 import { v2Message, v2Permissions } from './opencode-v2-mapping.js';
 import type { Message, Part } from '@opencode-ai/sdk/v2/client';
 
@@ -165,6 +168,190 @@ describe('OpenCode protocol normalization', () => {
         .flatMap((part) => openCodePartItems(part, mapped.info))
         .map((item) => item.kind),
     ).toEqual(['thinking', 'assistant']);
+  });
+
+  it('unwraps OpenCode 2.4 background-result handoffs for their owning child only', () => {
+    // Exact persisted shape recorded from OpenCode 2.4.3 (session_message type "synthetic").
+    const receipt = (
+      text: string,
+      childID = 'ses_dcbfbb759ffeNsOvIBWsfI8vDD',
+    ) =>
+      v2Message('ses_parent', {
+        id: 'msg_receipt',
+        time: { created: 1 },
+        type: 'synthetic',
+        metadata: {
+          source: 'subagent',
+          childID,
+          agent: 'General',
+          state: 'completed',
+        },
+        text,
+        description: 'Check a small sum',
+      })!;
+    const envelope = (body: string, id = 'ses_dcbfbb759ffeNsOvIBWsfI8vDD') =>
+      `<background-result kind="subagent" sessionID="${id}" state="completed" description="Check a small sum">\n${body}\n</background-result>`;
+    const items = (message: ReturnType<typeof receipt>) =>
+      openCodePartItems(message.parts[0], message.info);
+
+    expect(items(receipt(envelope('43 — ORCHID')))).toEqual([
+      expect.objectContaining({
+        kind: 'system',
+        content: 'Agent finished\n\n43 — ORCHID',
+        notice: { kind: 'agent', title: 'Agent finished', tone: 'success' },
+        nativeTask: {
+          agentId: 'ses_dcbfbb759ffeNsOvIBWsfI8vDD',
+          provider: 'opencode',
+          status: 'completed',
+          detail: '43 — ORCHID',
+        },
+      }),
+    ]);
+
+    // Child output keeps its own markup, including a literal closing tag of the envelope.
+    const markup =
+      'Found `</background-result>` in docs.\n<task_result>quoted</task_result>';
+    expect(items(receipt(envelope(markup)))[0].nativeTask?.detail).toBe(markup);
+
+    // An envelope naming a different session is not stripped or attributed to it.
+    const foreign = envelope('Not mine', 'ses_other');
+    expect(items(receipt(foreign))[0].nativeTask).toEqual({
+      agentId: 'ses_dcbfbb759ffeNsOvIBWsfI8vDD',
+      provider: 'opencode',
+      status: 'completed',
+      detail: foreign,
+    });
+
+    // Literal user and assistant text with the same markup stays verbatim.
+    const typed = {
+      id: 'typed',
+      sessionID: 'ses_parent',
+      messageID: 'u',
+      type: 'text',
+      text: envelope('typed'),
+    } satisfies Part;
+    expect(
+      openCodePartItems(typed, {
+        id: 'u',
+        sessionID: 'ses_parent',
+        role: 'user',
+        time: { created: 1 },
+      } as Message)[0],
+    ).toMatchObject({ kind: 'user', content: envelope('typed') });
+    expect(
+      openCodePartItems({ ...typed, messageID: 'a' }, {
+        id: 'a',
+        sessionID: 'ses_parent',
+        role: 'assistant',
+        time: { created: 1 },
+      } as Message)[0],
+    ).toMatchObject({ kind: 'assistant', content: envelope('typed') });
+  });
+
+  it('recovers a child assignment from the first saved parent call that opened it', () => {
+    const call = (
+      id: string,
+      agentId: string,
+      prompt: unknown,
+    ): ClaudeTranscriptItem => ({
+      id,
+      kind: 'tool_use',
+      timestamp: new Date(1).toISOString(),
+      providerToolInput: { prompt },
+      nativeTask: { agentId, provider: 'opencode', status: 'running' },
+    });
+    const history = [
+      call('other', 'ses_other', 'Unrelated'),
+      call('open', 'ses_child', 'Add 17 and 26.'),
+      {
+        ...call('result', 'ses_child', 'Add 17 and 26.'),
+        kind: 'tool_result' as const,
+      },
+      call('follow-up', 'ses_child', 'Now add 1.'),
+    ];
+    expect(openCodeChildAssignment(history, 'ses_child')).toBe(
+      'Add 17 and 26.',
+    );
+    expect(openCodeChildAssignment(history, 'ses_missing')).toBeUndefined();
+    expect(
+      openCodeChildAssignment(
+        [call('open', 'ses_child', { text: 'not a prompt' })],
+        'ses_child',
+      ),
+    ).toBeUndefined();
+  });
+  it('drops only the generated child opening that repeats the known assignment', () => {
+    const assignment =
+      'Calculate 17 + 26 and reply with the result and reference ORCHID. Use no tools.';
+    const generated =
+      'You are a subagent spawned by another session.\n' + assignment;
+    const opening = {
+      id: 'open',
+      sessionID: 'ses_child',
+      role: 'user',
+      time: { created: 1 },
+    } as Message;
+    const row = (
+      id: string,
+      kind: 'user' | 'assistant',
+      content: string,
+      message = 'open',
+    ): ClaudeTranscriptItem => ({
+      id,
+      kind,
+      content,
+      transcriptMessageId: message,
+      timestamp: new Date(1).toISOString(),
+    });
+    const reply = row('reply', 'assistant', '43 — ORCHID', 'answer');
+    const followUp = row('follow', 'user', generated, 'later');
+
+    expect(
+      withoutChildAssignmentEcho(
+        [row('open:text', 'user', generated), reply, followUp],
+        opening,
+        assignment,
+      ),
+    ).toEqual([reply, followUp]);
+    // Anything other than the exact generated text is user-visible content.
+    for (const text of [
+      assignment,
+      generated + '\nAlso check 18 + 26.',
+      'You are a subagent spawned by another session.\nOther work',
+    ])
+      expect(
+        withoutChildAssignmentEcho(
+          [row('open:text', 'user', text), reply],
+          opening,
+          assignment,
+        ),
+      ).toHaveLength(2);
+    expect(
+      withoutChildAssignmentEcho(
+        [row('open:text', 'user', generated), reply],
+        opening,
+        undefined,
+      ),
+    ).toHaveLength(2);
+    expect(
+      withoutChildAssignmentEcho(
+        [row('open:text', 'user', generated), reply],
+        { ...opening, role: 'assistant' } as Message,
+        assignment,
+      ),
+    ).toHaveLength(2);
+    // An opening message with an attachment keeps every row.
+    const image: ClaudeTranscriptItem = {
+      ...row('open:image', 'user', ''),
+      images: [{ mediaType: 'image/png', data: 'AA==' }],
+    };
+    expect(
+      withoutChildAssignmentEcho(
+        [row('open:text', 'user', generated), image, reply],
+        opening,
+        assignment,
+      ),
+    ).toHaveLength(3);
   });
 
   it('normalizes native V2 skills, background handoffs and interrupted steps from saved messages', () => {

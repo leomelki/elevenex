@@ -17,6 +17,7 @@ export class OpenCodeTranscriptStore {
   private partMap = new Map<string, Part>();
   private readonly awaitingMessage = new Map<string, Set<string>>();
   private cachedHistory: ClaudeTranscriptItem[] | null = null;
+  private historyRevision = 0;
 
   get messages(): ReadonlyMap<string, Message> {
     return this.messageMap;
@@ -26,7 +27,7 @@ export class OpenCodeTranscriptStore {
   }
   putMessage(message: Message): Part[] {
     this.messageMap.set(message.id, message);
-    this.cachedHistory = null;
+    this.invalidate();
     const waiting = this.awaitingMessage.get(message.id);
     this.awaitingMessage.delete(message.id);
     return waiting ? [...waiting].flatMap(id => this.partMap.get(id) ?? []) : [];
@@ -38,7 +39,7 @@ export class OpenCodeTranscriptStore {
       waiting.add(part.id);
       this.awaitingMessage.set(part.messageID, waiting);
     }
-    this.cachedHistory = null;
+    this.invalidate();
   }
   appendDelta(id: string, delta: string): Part | undefined {
     const part = this.partMap.get(id);
@@ -111,7 +112,7 @@ export class OpenCodeTranscriptStore {
     for (const [id, part] of this.partMap)
       if (!ordered.has(id)) ordered.set(id, part);
     this.partMap = ordered;
-    this.cachedHistory = null;
+    this.invalidate();
   }
   orderedMessages(): Message[] {
     return [...this.messageMap.values()].sort(
@@ -125,14 +126,26 @@ export class OpenCodeTranscriptStore {
     }
     for (const [id, part] of this.partMap)
       if (!this.messageMap.has(part.messageID)) this.partMap.delete(id);
-    this.cachedHistory = null;
+    this.invalidate();
   }
   partItems(part: Part): ClaudeTranscriptItem[] {
     const message = this.messageMap.get(part.messageID);
     // Until the message metadata arrives this part could be a user prompt.
     return message ? openCodePartItems(part, message) : [];
   }
+  /** Increments whenever the projected history can change. */
+  get revision(): number {
+    return this.historyRevision;
+  }
+  private invalidate(): void {
+    this.cachedHistory = null;
+    this.historyRevision++;
+  }
   history(): ClaudeTranscriptItem[] {
+    return [...this.historyView()];
+  }
+  /** The cached projection without a copy, for read-only lookups. */
+  historyView(): readonly ClaudeTranscriptItem[] {
     if (!this.cachedHistory) {
       const partsByMessage = new Map<string, Part[]>();
       for (const part of this.partMap.values()) {
@@ -161,7 +174,7 @@ export class OpenCodeTranscriptStore {
         });
       });
     }
-    return [...this.cachedHistory];
+    return this.cachedHistory;
   }
   refreshLiveItems(live: ClaudeTranscriptItem[]): ClaudeTranscriptItem[] {
     const current = new Map(this.history().map((item) => [item.id, item]));

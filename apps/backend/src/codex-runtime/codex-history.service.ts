@@ -32,6 +32,9 @@ import {
   CodexSubagentTracker,
   collaborationTool,
   delegatedTaskNames,
+  mergeCodexSpawnActivities,
+  indexCodexAgentPath,
+  readableCollaborationInput,
   record,
   readableText,
   textValue,
@@ -81,6 +84,7 @@ export class CodexHistoryService {
     bytes: number;
     history: ClaudeTranscriptItem[];
     records: JsonRecord[];
+    hasChildBoundary: boolean;
     displayName?: string;
     agentType?: string;
     agentPath?: string;
@@ -128,12 +132,18 @@ export class CodexHistoryService {
           record(record(meta.source).subagent ?? record(meta.source).subAgent)
             .thread_spawn,
         );
-        const normalized = this.normalizeRecords(records);
-        const childStartedAt = textValue(spawn.parent_thread_id)
+        // A paginated fork can replay its parent's records with new timestamps.
+        // Codex records the absolute boundary, including the inherited metadata.
+        const ordinal = meta.subagent_history_start_ordinal;
+        const hasBoundary = !!textValue(spawn.parent_thread_id) && typeof ordinal === 'number' && Number.isSafeInteger(ordinal) && ordinal >= 0;
+        const offset = hasBoundary ? Math.min(ordinal, records.length) : 0;
+        const retained = offset ? records.slice(offset) : records;
+        const normalized = this.normalizeRecords(retained, offset, !!textValue(spawn.parent_thread_id));
+        const childStartedAt = !hasBoundary && textValue(spawn.parent_thread_id)
           ? textValue(metaRecord?.timestamp)
           : undefined;
         const context = record(
-          [...records]
+          [...retained]
             .reverse()
             .find(
               (entry) =>
@@ -149,7 +159,7 @@ export class CodexHistoryService {
           ? records.filter(
               (entry) => (textValue(entry.timestamp) ?? '') >= childStartedAt,
             )
-          : records;
+          : retained;
         let usageModel: string | null = null;
         let contextUsage: ClaudeSubagentState['contextUsage'];
         let contextUsageUpdatedAt: string | undefined;
@@ -172,6 +182,7 @@ export class CodexHistoryService {
           bytes,
           history,
           records: ownRecords,
+          hasChildBoundary: hasBoundary,
           displayName: textValue(meta.agent_nickname ?? spawn.agent_nickname),
           agentType: textValue(meta.agent_role ?? spawn.agent_role),
           agentPath: textValue(meta.agent_path ?? spawn.agent_path),
@@ -186,7 +197,7 @@ export class CodexHistoryService {
       (snapshot) => snapshot.bytes,
     );
     // A forked child can inherit its parent's conversation. Start at its own assignment.
-    const ownPromptIndex = prompt
+    const ownPromptIndex = prompt && !snapshot.hasChildBoundary
       ? snapshot.history.findIndex(
           (item) =>
             item.kind === 'user' && item.content?.trim() === prompt.trim(),
@@ -296,9 +307,7 @@ export class CodexHistoryService {
                 name = textValue(spawn.agent_path);
               if (!parent || !id || !name) return;
               const aliases = index.get(parent) ?? new Map<string, string | undefined>();
-              for (const alias of [name, name.split('/').at(-1)!]) {
-                aliases.set(alias, aliases.has(alias) && aliases.get(alias) !== id ? undefined : id);
-              }
+              indexCodexAgentPath(aliases, name, id);
               index.set(parent, aliases);
               if (this.sessionPaths.size >= 512)
                 this.sessionPaths.delete(
@@ -549,10 +558,10 @@ export class CodexHistoryService {
     };
   }
 
-  private normalizeRecords(records: JsonRecord[]): ClaudeTranscriptItem[] {
+  private normalizeRecords(records: JsonRecord[], recordOffset = 0, child = false): ClaudeTranscriptItem[] {
     const items: ClaudeTranscriptItem[] = [];
     const editable = this.editablePromptBoundaries(records);
-    const { native, nativeToolIds, wrappers } = codexHistoryTools(records);
+    const { native, nativeToolIds, wrappers } = codexHistoryTools(records, recordOffset);
     const asyncQuestions = new Map<string, ClaudeTranscriptItem>();
     const answeredQuestions = new Map<string, ClaudeTranscriptItem>();
     let activeTurnId: string | undefined;
@@ -566,7 +575,8 @@ export class CodexHistoryService {
           : [];
       }),
     );
-    for (const [index, record] of records.entries()) {
+    for (const [position, record] of records.entries()) {
+      const index = position + recordOffset;
       const timestamp =
         stringValue(record.timestamp) ?? new Date().toISOString();
       const event = asRecord(record.payload);
@@ -581,7 +591,7 @@ export class CodexHistoryService {
         });
         continue;
       }
-      const nativeTools = native.get(index);
+      const nativeTools = native.get(position);
       if (nativeTools) {
         items.push(...nativeTools);
         continue;
@@ -626,7 +636,7 @@ export class CodexHistoryService {
             kind: 'user',
             content,
             ...(images.length ? { images } : {}),
-            ...(!editable.has(index) || unsupported ? { editUnsupported: true as const } : {}),
+            ...(!editable.has(position) || unsupported ? { editUnsupported: true as const } : {}),
             sourceMessageId: this.recordAnchorId(index),
             transcriptMessageId: this.recordAnchorId(index),
             timestamp,
@@ -642,7 +652,7 @@ export class CodexHistoryService {
         const anchor = this.recordAnchorId(index);
         if (payload?.type === 'turn_aborted') {
           items.push({ ...codexInterruption(textValue(payload.turn_id ?? payload.turnId) ?? activeTurnId ?? anchor,
-            timestamp, payload.reason), transcriptMessageId: anchor });
+            timestamp, payload.reason, child), transcriptMessageId: anchor });
           continue;
         }
         if (payload?.type === 'model_reroute' || payload?.type === 'model_rerouted') {
@@ -790,13 +800,13 @@ export class CodexHistoryService {
       }
     }
     // Replace the delivery acknowledgement with the actual answer receipt.
-    return orderCodexHistory(records, items.filter(
+    return orderCodexHistory(records, mergeCodexSpawnActivities(items).filter(
       (item) =>
         item.kind !== 'tool_result' ||
         !item.toolUseId ||
         !answeredQuestions.has(item.toolUseId) ||
         answeredQuestions.get(item.toolUseId) === item,
-    ));
+    ), recordOffset);
   }
 
   private normalizeResponseItem(
@@ -1075,15 +1085,16 @@ export class CodexHistoryService {
   private normalizeToolInput(toolName: string, value: unknown): unknown {
     const parsed = this.parseToolArguments(value);
     const args = asRecord(parsed);
-    if (collaborationTool(toolName) === 'spawn_agent')
+    const tool = collaborationTool(toolName);
+    if (tool) {
+      const input = readableCollaborationInput(args ?? {});
+      if (tool !== 'spawn_agent') return input;
+      const prompt = readableText(input.message) ?? readableText(input.prompt);
       return {
-        ...args,
-        message: readableText(args?.message ?? args?.prompt),
-        description:
-          readableText(args?.message ?? args?.prompt) ?? args?.task_name,
-        prompt: readableText(args?.message ?? args?.prompt),
-        subagent_type: args?.agent_type ?? args?.subagent_type ?? 'agent',
+        ...input, message: prompt, description: prompt ?? input.task_name, prompt,
+        subagent_type: input.agent_type ?? input.subagent_type ?? 'agent',
       };
+    }
     if (toolName === 'shell_command' || toolName === 'exec_command') {
       const commandActions =
         arrayValue(args?.commandActions) ?? arrayValue(args?.command_actions);

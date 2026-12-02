@@ -5,7 +5,7 @@ import { record, textValue } from './codex-subagents.js';
  * where their prose and tool calls appeared, including before a later steer
  * or commentary. Keep file order between turns and on equal timestamps. */
 export function orderCodexHistory(
-  records: readonly Record<string, unknown>[], items: readonly ClaudeTranscriptItem[],
+  records: readonly Record<string, unknown>[], items: readonly ClaudeTranscriptItem[], recordOffset = 0,
 ): ClaudeTranscriptItem[] {
   const starts = new Map<string, number>();
   const timedTurns = new Set<number>();
@@ -31,7 +31,7 @@ export function orderCodexHistory(
   const unique = new Map<string, { item: ClaudeTranscriptItem; turn: number; at: number }>();
   for (const item of items) {
     const previous = unique.get(item.id);
-    const index = Number(item.transcriptMessageId?.slice('codex-record:'.length));
+    const index = Number(item.transcriptMessageId?.slice('codex-record:'.length)) - recordOffset;
     const start = item.kind === 'tool_result' ? undefined : starts.get(item.sourceMessageId ?? item.id);
     unique.set(item.id, {
       item, turn: previous?.turn ?? turns[index] ?? 0, at: previous?.at ?? start ?? Date.parse(item.timestamp),

@@ -159,11 +159,13 @@ export class SessionAgentComponent {
       ? (work.agentName ?? work.role ?? "")
       : (this.page()?.agentName ?? "");
   });
-  protected readonly agentRole = computed(() =>
-    this.work()?.agentName || this.page()?.agentName
-      ? (this.work()?.role ?? this.page()?.role ?? "")
-      : "",
-  );
+  protected readonly agentRole = computed(() => {
+    if (!this.work()?.agentName && !this.page()?.agentName) return "";
+    const role = this.work()?.role ?? this.page()?.role ?? "";
+    // Older harnesses use the task path's final segment as their fallback role.
+    const words = role.replace(/[_-]+/g, ' ').toLowerCase();
+    return words === this.heading().toLowerCase() ? "" : role;
+  });
   protected readonly usage = computed(() => {
     const work = this.work();
     return work ? formatUsage(work) : "";

@@ -94,6 +94,7 @@ describe('ClaudeRuntimeService', () => {
     updateClaudeSessionId: jest.Mock;
     replaceEditedConversation: jest.Mock;
     updateClaudeModelSelection: jest.Mock;
+    markCompletionUnreviewed: jest.Mock;
     renameFromGeneratedTitle: jest.Mock;
   };
   let hooksService: EventEmitter & {
@@ -226,6 +227,7 @@ describe('ClaudeRuntimeService', () => {
       updateClaudeSessionId: jest.fn(),
       replaceEditedConversation: jest.fn(),
       updateClaudeModelSelection: jest.fn().mockResolvedValue(undefined),
+      markCompletionUnreviewed: jest.fn().mockResolvedValue(undefined),
       renameFromGeneratedTitle: jest.fn(),
     };
 
@@ -3444,6 +3446,47 @@ describe('ClaudeRuntimeService', () => {
       await completion;
       await service.cleanupSession(7);
     }
+  });
+
+  describe('turn completion records', () => {
+    const finishTurn = async (result: Record<string, unknown>, surface?: string) => {
+      const markCompletionUnreviewed = jest.fn().mockResolvedValue(undefined);
+      Object.assign(sessionsService, { markCompletionUnreviewed });
+      sessionsService.findOne.mockResolvedValue({ id: 7, worktreePath: '/tmp/project', claudeSessionId: 'claude-session-1', ...(surface ? { surface } : {}) });
+      jest.mocked(query).mockReturnValue({
+        supportedModels: jest.fn().mockResolvedValue([]),
+        getContextUsage: jest.fn().mockResolvedValue({ model: 'sonnet', totalTokens: 0, maxTokens: 0, percentage: 0 }),
+        close: jest.fn(),
+        async *[Symbol.asyncIterator]() { yield result; },
+      });
+      await service.submitPrompt(7, 'Reply once');
+      await service['activeRuns'].get(7)?.completionPromise;
+      await new Promise(resolve => setImmediate(resolve));
+      const idle = hooksService.updateStatus.mock.calls.filter(([, status]) => status === 'idle');
+      await service.cleanupSession(7);
+      return { markCompletionUnreviewed, idle };
+    };
+
+    it('records one completion for a successful session-chat turn without a hook-derived mark', async () => {
+      const { markCompletionUnreviewed, idle } = await finishTurn(successfulResultMessage());
+      expect(markCompletionUnreviewed).toHaveBeenCalledTimes(1);
+      expect(markCompletionUnreviewed).toHaveBeenCalledWith(7, 'completed');
+      expect(idle).toEqual([[7, 'idle', { markCompletion: false }]]);
+    });
+
+    it.each([
+      ['failed', { is_error: true, subtype: 'error_during_execution', errors: ['Provider rejected'] }],
+      ['aborted', { terminal_reason: 'aborted_streaming' }],
+    ])('does not record a %s session-chat turn as completed', async (_label, outcome) => {
+      const { markCompletionUnreviewed } = await finishTurn({ ...successfulResultMessage(), ...outcome });
+      expect(markCompletionUnreviewed).not.toHaveBeenCalled();
+    });
+
+    it('keeps the hook-derived completion mark for non-session surfaces', async () => {
+      const { markCompletionUnreviewed, idle } = await finishTurn(successfulResultMessage(), 'embedded_review_chat');
+      expect(markCompletionUnreviewed).not.toHaveBeenCalled();
+      expect(idle).toEqual([[7, 'idle']]);
+    });
   });
 
   it('reports a missing configured Claude CLI without falling back to the SDK executable', async () => {

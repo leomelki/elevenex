@@ -175,33 +175,36 @@ export function claudeSystemDisplay(value: unknown): SystemDisplay | undefined {
 export function linkClaudeTaskNotices(items: ClaudeTranscriptItem[]): ClaudeTranscriptItem[] {
   if (!items.some(item => item.claudeTaskNotice || item.toolKind === 'task_agent')) return items;
   const launches = new Map<string, ClaudeTranscriptItem>();
-  const childIds = new Map<string, string>();
+  const receipts = new Map<string, NonNullable<ClaudeTranscriptItem['nativeTask']>>();
   const names = new Map<string, string | undefined>();
   for (const item of items) {
     if (!item.toolUseId) continue;
     if (item.kind === 'tool_use' && item.toolKind === 'task_agent') launches.set(item.toolUseId, item);
     if (item.kind !== 'tool_result' || !launches.has(item.toolUseId)) continue;
-    const { id } = claudeAgentReceipt(item.providerToolResult, item.content ?? '');
-    if (id) {
-      childIds.set(item.toolUseId, id);
+    const receipt = claudeAgentReceipt(item.providerToolResult, item.content ?? '', item.isError);
+    if (receipt) {
+      const id = receipt.agentId;
+      receipts.set(item.toolUseId, receipt);
       const name = asRecord(launches.get(item.toolUseId)?.toolInput).name;
       if (typeof name === 'string') names.set(name, names.has(name) && names.get(name) !== id ? undefined : id);
     }
   }
-  const ids = new Set(childIds.values());
+  const ids = new Set([...receipts.values()].map(receipt => receipt.agentId));
   const recent = new Map<string, number>();
   const rows: ClaudeTranscriptItem[] = [];
   for (const item of items) {
     const task = item.claudeTaskNotice;
     if (!task) {
-      const child = item.kind === 'tool_use' && item.toolKind === 'task_agent' && item.toolUseId ? childIds.get(item.toolUseId) : undefined;
+      const receipt = item.toolUseId ? receipts.get(item.toolUseId) : undefined;
       const target = claudeControlTarget(item);
       const addressed = target && (ids.has(target) ? target : names.get(target));
-      rows.push(child ? { ...item, nativeTask: { agentId: child, provider: 'claude' } } :
+      rows.push(receipt && item.kind === 'tool_result' ? { ...item, nativeTask: receipt } :
+        receipt && item.kind === 'tool_use' && item.toolKind === 'task_agent'
+          ? { ...item, nativeTask: { agentId: receipt.agentId, provider: 'claude', model: receipt.model } } :
         addressed ? linkClaudeControl(item, addressed) : item);
       continue;
     }
-    const agentId = (task.toolUseId && childIds.get(task.toolUseId)) || item.nativeTask?.agentId ||
+    const agentId = (task.toolUseId && receipts.get(task.toolUseId)?.agentId) || item.nativeTask?.agentId ||
       (ids.has(task.taskId) || (task.toolUseId && launches.has(task.toolUseId)) ? task.taskId : undefined);
     const linked = agentId && item.nativeTask?.agentId !== agentId ? {
       ...item, ...claudeTaskNotice({

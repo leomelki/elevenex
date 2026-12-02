@@ -62,6 +62,8 @@ import {
   openCodePermission,
   openCodeQuestion,
   openCodePermissionRules,
+  openCodeChildAssignment,
+  withoutChildAssignmentEcho,
 } from './opencode-transcript.js';
 
 interface RuntimeEntry {
@@ -74,6 +76,8 @@ interface RuntimeEntry {
   transcript: OpenCodeTranscriptStore;
   tree: OpenCodeSessionTree;
   historyLoaded: boolean;
+  /** First-call assignments by child, with the parent transcript revision last searched. */
+  childAssignments: Map<string, { revision: number; assignment?: string }>;
   permissions: PermissionRequest[];
   questions: QuestionRequest[];
   run: Promise<void> | null;
@@ -333,6 +337,7 @@ export class OpenCodeAgentRuntimeProvider
       transcript: new OpenCodeTranscriptStore(),
       tree: new OpenCodeSessionTree(),
       historyLoaded: false,
+      childAssignments: new Map(),
       permissions: [],
       questions: [],
       run: null,
@@ -1736,8 +1741,37 @@ export class OpenCodeAgentRuntimeProvider
       for (const part of parts)
         if (part.sessionID === agentId && part.messageID === info.id) transcript.putPart(part);
     }
-    const history = transcript.history();
-    const prompt = subagent.prompt ?? (!page?.next && !page?.partial ? history.find(item => item.kind === 'user')?.content : undefined);
+    const saved = transcript.history();
+    const ordered = transcript.orderedMessages();
+    if (!subagent.model && !options?.page) {
+      // On a cold engine the live model event is gone. The child's own latest
+      // assistant message identifies the model that actually produced its reply.
+      const last = ordered.findLast(message => message.role === 'assistant');
+      if (last?.role === 'assistant' && last.providerID && last.modelID)
+        subagent.model = last.providerID + '/' + last.modelID;
+    }
+    const reachesStart = !page?.next && !page?.partial;
+    // The parent's first call opened this child. After a restart its saved input is the only
+    // record of the assignment; later calls to the same child carry follow-up instructions.
+    const assignment = entry.historyLoaded
+      ? this.childAssignment(entry, agentId)
+      : undefined;
+    const prompt =
+      subagent.prompt ??
+      assignment ??
+      (reachesStart
+        ? saved.find((item) => item.kind === 'user')?.content
+        : undefined);
+    // Paged reads serve the desktop inspector, which shows the assignment separately.
+    // Complete snapshots stay verbatim for existing API consumers.
+    const history =
+      page && reachesStart
+        ? withoutChildAssignmentEcho(
+            saved,
+            ordered[0],
+            assignment ?? subagent.prompt,
+          )
+        : saved;
     return {
       subagent: { ...subagent, prompt },
       history,
@@ -1745,6 +1779,29 @@ export class OpenCodeAgentRuntimeProvider
       ...(page?.next ? { nextNativePage: page.next } : {}),
       ...(page?.partial ? { retention: 'partial' as const } : {}),
     };
+  }
+  /**
+   * Child polls repeat while the parent is unchanged. A found assignment belongs to the call
+   * that opened the child and is kept; a missing one is searched again only after the parent
+   * transcript changes. The lookup reads the cached projection without copying it.
+   */
+  private childAssignment(
+    entry: RuntimeEntry,
+    agentId: string,
+  ): string | undefined {
+    const revision = entry.transcript.revision;
+    const cached = entry.childAssignments.get(agentId);
+    if (
+      cached &&
+      (cached.assignment !== undefined || cached.revision === revision)
+    )
+      return cached.assignment;
+    const assignment = openCodeChildAssignment(
+      entry.transcript.historyView(),
+      agentId,
+    );
+    entry.childAssignments.set(agentId, { revision, assignment });
+    return assignment;
   }
   async forkConversation(request: AgentForkConversationRequest) {
     const entry = await this.ensure(request.parentSessionId);

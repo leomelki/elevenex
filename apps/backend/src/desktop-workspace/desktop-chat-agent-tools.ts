@@ -76,12 +76,13 @@ function spawnedAgent(call: AgentTranscriptItem): string | undefined {
   return Array.isArray(receivers) && receivers.length === 1 ? nativeTarget({ id: receivers[0] }) : undefined;
 }
 
-function operation(call: AgentTranscriptItem): SessionAgentOperation | undefined {
+function operation(call: AgentTranscriptItem, receipt?: AgentTranscriptItem): SessionAgentOperation | undefined {
   const name = call.providerToolName ?? call.toolName ?? '';
   const prefix = /^(?:mcp__elevenex__|elevenex_)(.+)$/.exec(name);
   if (!prefix && call.toolKind !== 'mcp' && call.toolKind !== 'task_agent' && call.toolKind !== 'agent_collaboration') return;
   const input = record(decode(call.toolInput ?? call.providerToolInput));
   const nativeName = name.split('.').at(-1);
+  const nativeTask = call.nativeTask ?? receipt?.nativeTask;
   const collaboration = call.toolKind === 'agent_collaboration' ? nativeName?.toLowerCase().replace(/[_-]/g, '') : undefined;
   // Codex addresses one existing agent by thread ID; these change its state rather than starting work.
   if (collaboration && Object.hasOwn(nativeControls, collaboration)) {
@@ -103,9 +104,9 @@ function operation(call: AgentTranscriptItem): SessionAgentOperation | undefined
       type: 'native',
       title: line(input.description ?? input.task_name ?? input.name ?? input.prompt, 300),
       message: line(input.subagent_type ?? input.agent_type ?? input.agent, 80),
-      ...(call.nativeTask || collaboration ? { identity: {
-        provider: call.nativeTask?.provider ?? 'codex',
-        model: line(call.nativeTask?.model ?? input.model, 160),
+      ...(nativeTask || collaboration ? { identity: {
+        provider: nativeTask?.provider ?? 'codex',
+        model: line(receipt?.nativeTask?.model ?? nativeTask?.model ?? input.model, 160),
         effort: line(input.reasoningEffort ?? input.reasoning_effort ?? input.effort, 80),
       } } : {}),
     };
@@ -291,21 +292,26 @@ export function chatAgentEntry(raw: AgentTranscriptItem, peer?: AgentTranscriptI
   const call = raw.kind === 'tool_use' ? raw : raw.kind === 'tool_result' ? peer : undefined;
   if (!call || call.kind !== 'tool_use' || !call.id || call.id.length > 1000 ||
       !Number.isFinite(Date.parse(call.timestamp))) return;
-  const op = operation(call);
-  if (!op) return;
   const result = raw.kind === 'tool_result' ? raw : peer;
+  const op = operation(call, result);
+  if (!op) return;
   const spawned = op.type === 'native' ? call.nativeTask?.agentId ?? spawnedAgent(call) : undefined;
   // Antigravity launch receipts confirm dispatch only; its worker outcome arrives separately.
   const received = result ? resultFor(op, result, raw.kind === 'tool_result', op.type === 'native' && call.nativeTask?.provider === 'antigravity') : undefined;
   const outcome: SessionAgentOperationResult | undefined = received ? (spawned && !received.agentId ? { ...received, agentId: spawned } : received)
     : spawned ? { agentId: spawned, status: 'running' as const } : undefined;
   const failed = chatItemFailed(call) || (result && (chatItemFailed(result) || outcome?.status === 'error'));
+  // A Codex follow-up starts another turn in the child. An ordinary message
+  // only acknowledges delivery and leaves the worker's lifecycle untouched.
+  const resumed = call.toolKind === 'agent_collaboration' &&
+    /(?:^|\.)(?:followup_task|followupTask)$/.test(call.providerToolName ?? call.toolName ?? '') &&
+    outcome?.delivery === 'accepted' && !outcome.status && !failed;
   return {
     id: call.id, toolId: call.toolUseId && call.toolUseId.length <= 1000 ? call.toolUseId : undefined, at: call.timestamp,
     operation: op.type === 'native-wait' && !op.agents?.length && outcome?.agents?.length
       ? { ...op, agents: outcome.agents.map(agent => agent.agentId) } : op,
     ...(result ? { endedAt: Number.isFinite(Date.parse(result.timestamp)) ? result.timestamp : call.timestamp } : {}),
-    ...(outcome ? { result: outcome } : {}),
+    ...(outcome ? { result: resumed ? { ...outcome, status: 'running' as const } : outcome } : {}),
     ...(failed ? { failed: true as const } : {}),
   };
 }

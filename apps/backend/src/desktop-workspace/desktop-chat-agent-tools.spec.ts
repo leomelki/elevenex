@@ -1,5 +1,5 @@
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
-import { sessionAgentPrompt, splitSessionAgentPrompt } from '../sessions/session-agent-message.js';
+import { DELEGATION_UPDATE_GUIDANCE, DELEGATION_UPDATE_HEADER, sessionAgentPrompt, splitSessionAgentPrompt } from '../sessions/session-agent-message.js';
 import { chatAgentEntry } from './desktop-chat-agent-tools.js';
 import { chatItem, chatState } from './desktop-chat-projection.js';
 import { ChatCompletedTurns } from './desktop-chat-turns.js';
@@ -11,6 +11,15 @@ const row = (id: string, kind: AgentTranscriptItem['kind'], extra: Partial<Agent
   ({ id, kind, timestamp: at, ...extra });
 
 describe('projecting delegation into chat', () => {
+  it('displays the outbox result without model instructions and preserves ordinary agent messages', () => {
+    const body = 'Session #7: completed. Assignment #1.\nChild reply excerpt:\nResult\n\n' + DELEGATION_UPDATE_GUIDANCE;
+    const update = [DELEGATION_UPDATE_HEADER, body, DELEGATION_UPDATE_GUIDANCE].join('\n\n');
+    const child = { sessionId: 7 };
+    const projected = (text: string) => chatItem(row('notice', 'user', { content: text }));
+    expect(projected(sessionAgentPrompt(update, child, 'message'))).toMatchObject({ text: body, sender: { session: child } });
+    expect(projected(sessionAgentPrompt(update, child, 'message', '00000000-0000-4000-8000-000000000001')).text).toBe(update);
+    expect(projected(update).text).toBe(update);
+  });
   it('projects Antigravity ACP invocations into session and native cards through its real turn adapter', () => {
     const turn = new AntigravityTurn('turn');
     turn.update({ sessionUpdate: 'tool_call', title: 'Run mcp_elevenex_create_session?', kind: 'other',

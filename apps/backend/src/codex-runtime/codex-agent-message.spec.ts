@@ -41,6 +41,15 @@ describe('incoming Codex agent messages', () => {
       });
     },
   );
+  it('recognizes child assignments even when the saved prompt body is encrypted', () => {
+    const assigned = codexAgentMessage({ author: '/root', content: [
+      { type: 'input_text', text: 'Message Type: NEW_TASK\nTask name: /root/check\nSender: /root\nPayload:\n' },
+      { type: 'encrypted_content', encrypted_content: 'hidden' },
+    ] });
+    expect(assigned?.notice?.title).toBe('Received an assignment from /root');
+    expect(assigned?.agentMessage).toMatchObject({ recipient: '/root/check', bodyUnavailable: true });
+    expect(assigned?.content).not.toContain('Payload:');
+  });
   it('keeps ordinary authored messages and does not invent authors', () => {
     expect(
       codexAgentMessage({ author: '/root/reviewer', text: 'Review ready.' })

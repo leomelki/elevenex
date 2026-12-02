@@ -148,19 +148,41 @@ export function openCodePartItems(
   return [];
 }
 
+// OpenCode 2.4 wraps child handoffs as
+// `<background-result kind="subagent" sessionID=… state=… description=…>\nBODY\n</background-result>`.
+// Only the outer envelope is removed: the body is child output and may itself contain markup,
+// including a literal closing tag, so the match is anchored to the start and the final closing tag.
+const BACKGROUND_RESULT =
+  /^<background-result kind="subagent" sessionID="(ses_[\w-]{1,252})" state="(running|completed|error|failed|stopped|interrupted)"(?: description="[^"\r\n]*")?>\r?\n(?:([\s\S]*?)\r?\n)?<\/background-result>\s*$/;
+const SUBAGENT_RESULT =
+  /^<subagent sessionID="(ses_[\w-]{1,252})" state="(running|completed|error|failed|stopped|interrupted)"(?: description="[^"\r\n]*")?>\r?\n([\s\S]*?)\r?\n<\/subagent>\s*$/;
+
 function openCodeTaskOutput(output: string, metadata?: Record<string, unknown>): ClaudeTranscriptItem['nativeTask'] {
   const task = /^<task id="(ses_[\w-]{1,252})" state="(running|completed|error|stopped)">\r?\n/.exec(output);
-  const agent = /^<subagent sessionID="(ses_[\w-]{1,252})" state="(running|completed|error|failed|stopped|interrupted)"(?: description="[^"\r\n]*")?>\r?\n([\s\S]*?)\r?\n<\/subagent>\s*$/.exec(output);
-  const agentId = agent?.[1] ?? task?.[1] ?? (metadata?.source === 'subagent' ? metadata.childID : undefined);
+  const envelope =
+    BACKGROUND_RESULT.exec(output) ?? SUBAGENT_RESULT.exec(output);
+  // OpenCode's synthetic-part metadata names the owning child; an envelope for another session is
+  // not treated as this child's handoff.
+  const owner = metadata?.source === 'subagent' ? metadata.childID : undefined;
+  const agent =
+    envelope && (owner === undefined || owner === envelope[1])
+      ? envelope
+      : null;
+  const agentId = agent?.[1] ?? task?.[1] ?? owner;
   const state = agent?.[2] ?? task?.[2] ?? metadata?.state;
   if (typeof agentId !== 'string' || !/^ses_[\w-]{1,252}$/.test(agentId)) return;
   const status = state === 'error' || state === 'failed' ? 'error' :
     state === 'stopped' || state === 'interrupted' ? 'stopped' :
     state === 'completed' ? 'completed' : state === 'running' ? 'running' : undefined;
   if (!status) return;
-  const detail = status === 'running' ? undefined : agent?.[3] ??
-    /<task_(?:result|error)>\s*([\s\S]*?)\s*<\/task_(?:result|error)>/.exec(output)?.[1] ??
-    (metadata?.source === 'subagent' ? output : undefined);
+  const detail =
+    status === 'running'
+      ? undefined
+      : agent
+        ? agent[3] || undefined
+        : (/<task_(?:result|error)>\s*([\s\S]*?)\s*<\/task_(?:result|error)>/.exec(
+            output,
+          )?.[1] ?? (metadata?.source === 'subagent' ? output : undefined));
   return { agentId, provider: 'opencode', status, detail: detail?.trim().slice(0, 4000) };
 }
 
@@ -185,6 +207,46 @@ function openCodeTask(state: Extract<Part, { type: 'tool' }>['state']): ClaudeTr
     agentId, provider: 'opencode', status, detail,
     ...(typeof providerID === 'string' && typeof modelID === 'string' ? { model: providerID + '/' + modelID } : {}),
   };
+}
+
+/** The assignment from the parent's first call that opened `agentId`, from saved parent history. */
+export function openCodeChildAssignment(
+  parentHistory: readonly ClaudeTranscriptItem[],
+  agentId: string,
+): string | undefined {
+  const call = parentHistory.find(
+    (item) => item.kind === 'tool_use' && item.nativeTask?.agentId === agentId,
+  );
+  const prompt = asRecord(call?.providerToolInput).prompt;
+  return typeof prompt === 'string' ? prompt : undefined;
+}
+
+/** OpenCode opens every child session with this line followed by the parent's assignment. */
+const CHILD_PREAMBLE = 'You are a subagent spawned by another session.\n';
+
+/**
+ * The child inspector pins the assignment separately, so the generated opening prompt only
+ * repeats it. Remove that row when it is exactly the preamble plus the known assignment; any
+ * other opening text, attachments or later prompts are user-visible content and are kept.
+ */
+export function withoutChildAssignmentEcho(
+  history: ClaudeTranscriptItem[],
+  opening: Message | undefined,
+  assignment: string | undefined,
+): ClaudeTranscriptItem[] {
+  if (opening?.role !== 'user' || !assignment) return history;
+  const rows = history.filter(
+    (item) => item.transcriptMessageId === opening.id,
+  );
+  const [row] = rows;
+  if (
+    rows.length !== 1 ||
+    row.kind !== 'user' ||
+    row.images?.length ||
+    row.content !== CHILD_PREAMBLE + assignment
+  )
+    return history;
+  return history.filter((item) => item !== row);
 }
 
 export function openCodePermission(

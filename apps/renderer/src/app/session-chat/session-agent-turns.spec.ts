@@ -12,6 +12,26 @@ const exchange = (steps: readonly WorkStep[], status: ChatExchange['status'] = '
   ({ id: 'turn', prompt: 'Review', status, steps, answer: '' });
 
 describe('session agent turn projection', () => {
+  it('keeps the native handback when cold discovery observes the same completion without its text', () => {
+    const spawn: SessionAgentTurnEntry = { id: 'launch', at, operation: { type: 'native', title: 'Check the sum' },
+      result: { status: 'running', agentId: 'w' } };
+    const done: SessionAgentTurnEntry = { id: 'handback', at, endedAt: at, operation: { type: 'native-wait', agents: ['w'] },
+      result: { agents: [{ agentId: 'w', status: 'completed', detail: '43 — ORCHID' }] } };
+    const [turn] = new SessionAgentTurnProjection().project([exchange([step(spawn), step(done)], 'done')], {
+      provider: 'opencode', work: { running: [], recent: [{ id: 'finished-w', kind: 'finished', agentId: 'w',
+        agentStatus: 'completed', at: later, title: 'Worker finished', detail: '', tone: 'success' }] },
+    });
+    expect(turn?.agentCards?.[0]).toMatchObject({ status: 'completed', detail: '43 — ORCHID', endedAt: Date.parse(at) });
+  });
+  it('uses the known child title for an automatic handback routed with only a session ID', () => {
+    const notice = { ...exchange([], 'done'), sender: { purpose: 'message' as const, session: { sessionId: child.sessionId } } };
+    const [turn] = new SessionAgentTurnProjection().project([notice], {
+      provider: 'pi', work: { running: [], recent: [], sessions: [
+        { session: child, status: 'completed', detail: '', startedAt: at, endedAt: later },
+      ] },
+    });
+    expect(turn?.sender?.session).toEqual(child);
+  });
   it('retains the first card through a launch retry, mixes in native work and keeps reply chronology', () => {
     const accepted = { ...launch, id: 'retry', endedAt: at, result: { session: child, status: 'running' as const } };
     const native = { id: 'native', at, endedAt: at, operation: { type: 'native' as const, title: 'Search earlier decisions' },
@@ -171,6 +191,14 @@ describe('session agent turn projection', () => {
     const [mounted] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice], 'done')], { provider: 'claude', nativeAgentInspection: true });
     expect(mounted?.steps.map(row => row.id)).toEqual(['spawn']);
     expect(mounted?.agentCards?.[0]?.status).toBe('completed');
+    const [active] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice])], { provider: 'claude', nativeAgentInspection: true });
+    expect(active?.steps[0]?.agentBoard?.wait).toBeUndefined();
+  });
+
+  it('distinguishes an implicit Codex wait tool from a completion notice with a display verb', () => {
+    const wait: SessionAgentTurnEntry = { id: 'wait', toolId: 'native-call', at, endedAt: later, operation: { type: 'native-wait', agents: [] } };
+    const [turn] = new SessionAgentTurnProjection().project([exchange([{ ...step(wait), verb: 'Coordinate agents' }], 'done')], { provider: 'codex' });
+    expect(turn?.steps[0]?.agentAction?.label).toBe('Wait ended for agents');
   });
 
   it('keeps a native notice that carries the full output beside its mounted card', () => {

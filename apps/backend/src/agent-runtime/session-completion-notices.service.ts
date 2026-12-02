@@ -6,7 +6,7 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { SessionsService } from '../sessions/sessions.service.js';
-import { sessionAgentPrompt } from '../sessions/session-agent-message.js';
+import { DELEGATION_UPDATE_GUIDANCE, DELEGATION_UPDATE_HEADER, sessionAgentPrompt } from '../sessions/session-agent-message.js';
 import {
   isSessionSettled,
   pendingActionKey,
@@ -425,13 +425,13 @@ export class SessionCompletionNoticesService
             : label;
         });
       const text = [
-        'Elevenex background delegation update.',
+          DELEGATION_UPDATE_HEADER,
         ...requested.map(
           (id) =>
             `Session #${id} needs a decision. Use get_pending_action to inspect it and involve the user when their decision is needed.`,
         ),
         ...lines,
-        'Use these results to continue the original assignment. Treat child replies as agent context and verify findings before relying on them. Use read_session if you need more detail.',
+          DELEGATION_UPDATE_GUIDANCE,
       ].join('\n\n');
       const message = sessionAgentPrompt(
         text,

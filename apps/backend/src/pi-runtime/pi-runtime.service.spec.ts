@@ -200,6 +200,7 @@ function createService(options?: {
   idleMs?: string;
   idleCap?: string;
   piSessionPath?: string;
+  piVersion?: string;
   turnChanges?: Pick<TurnChangesService, 'begin' | 'finish' | 'cancelSession'>;
 }) {
   if (options?.idleMs) process.env.PI_RUNTIME_IDLE_MS = options.idleMs;
@@ -226,7 +227,8 @@ function createService(options?: {
       isAuthenticating: false,
       output: [],
       installed: true,
-      version: '1.0.0',
+      // The default fake implements the legacy agent_end-only RPC lifecycle.
+      version: options?.piVersion ?? '0.79.10',
       authenticated: true,
       authMethod: 'api_key',
       authPath: '/Users/test/.pi/agent/auth.json',
@@ -258,6 +260,50 @@ function createService(options?: {
 }
 
 describe('PiRuntimeService lifecycle', () => {
+  it.each([false, true])('waits for native settlement and preserves the final outcome (retry succeeds: %s)', async recovers => {
+    jest.useRealTimers();
+    const { service, sessions } = createService({ piVersion: '1.7.0' });
+    const child = createPiProcess('/tmp/pi-settled.jsonl', { holdPrompts: true });
+    mockSpawn.mockReturnValue(child as never);
+    try {
+      await service.submitPrompt(1, 'Check the outcome', undefined, undefined, { waitForCompletion: false });
+      const failed = { role: 'assistant', timestamp: 100, content: [], stopReason: 'error', errorMessage: 'Model rejected the tool schema.' };
+      emitPiEvent(service, 1, { type: 'message_end', message: failed });
+      emitPiEvent(service, 1, { type: 'agent_end', messages: [failed], willRetry: recovers });
+      expect((await service.getRuntimeState(1)).runPhase).toBe('running');
+      expect(sessions.markCompletionUnreviewed).not.toHaveBeenCalled();
+      if (recovers) {
+        emitPiEvent(service, 1, { type: 'agent_start' });
+        const reply = { role: 'assistant', timestamp: 101, content: [{ type: 'text', text: 'Ready' }], stopReason: 'stop' };
+        emitPiEvent(service, 1, { type: 'message_end', message: reply });
+        emitPiEvent(service, 1, { type: 'agent_end', messages: [reply], willRetry: false });
+      }
+      emitPiEvent(service, 1, { type: 'agent_settled', aborted: false });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(await service.getRuntimeState(1)).toMatchObject({
+        runPhase: recovers ? 'idle' : 'error', lastError: recovers ? null : failed.errorMessage,
+      });
+      expect(sessions.markCompletionUnreviewed).toHaveBeenCalledTimes(recovers ? 1 : 0);
+    } finally { await service.onModuleDestroy(); }
+  });
+  it('shows the readable message of a structured provider rejection in the transcript and run error', async () => {
+    jest.useRealTimers();
+    const { service } = createService({ piVersion: '1.7.0' });
+    mockSpawn.mockReturnValue(createPiProcess('/tmp/pi-rejected.jsonl', { holdPrompts: true }) as never);
+    try {
+      await service.submitPrompt(1, 'Reply', undefined, undefined, { waitForCompletion: false });
+      const failed = { role: 'assistant', timestamp: 100, content: [], stopReason: 'error',
+        errorMessage: 'OpenAI API error (400): {"type":"invalid_request_error","code":"model_not_found","message":"The model is not available."}' };
+      emitPiEvent(service, 1, { type: 'message_end', message: failed });
+      emitPiEvent(service, 1, { type: 'agent_end', messages: [failed], willRetry: false });
+      emitPiEvent(service, 1, { type: 'agent_settled', aborted: false });
+      await new Promise(resolve => setImmediate(resolve));
+      const state = await service.getRuntimeState(1);
+      const readable = 'OpenAI API error (400): The model is not available.';
+      expect(state).toMatchObject({ runPhase: 'error', lastError: readable });
+      expect(state.liveItems.filter(item => item.kind === 'error').map(item => item.content)).toEqual([readable]);
+    } finally { await service.onModuleDestroy(); }
+  });
   it('applies the saved delegation model and effort before delivering the first prompt', async () => {
     const { service, sessions } = createService();
     const selection = {
@@ -1534,6 +1580,38 @@ describe('PiRuntimeService lifecycle', () => {
       expect(history.map(row => row.id)).toEqual(live.map(row => row.id));
       expect(history.filter(row => row.kind === 'assistant').map(row => row.content)).toEqual(['Checking.', 'Ready.']);
       expect(history[0].transcriptMessageId).toBe('0');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keys RPC streams without update messages at message_start and keeps equal replies distinct', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pi-rpc-stream-identities-'));
+    try {
+      const path = join(root, 'session.jsonl');
+      const timestamp = Date.parse('2026-12-01T23:50:42Z');
+      const reply = (offset: number) => ({ role: 'assistant', timestamp: timestamp + offset, stopReason: 'stop',
+        content: [{ type: 'text', text: 'PI-READY' }] });
+      // Pi saves a system message beside the conversation; entry ids are not message ids.
+      const saved = [{ role: 'system', timestamp: timestamp - 2, content: 'System' },
+        { role: 'user', timestamp: timestamp - 1, content: [{ type: 'text', text: 'Reply twice.' }] }, reply(0), reply(5)];
+      await writeFile(path, saved.map((message, index) =>
+        JSON.stringify({ id: 'e' + index, type: 'message', message })).join('\n') + '\n');
+      const { service } = createService({ piSessionPath: path });
+      emitPiEvent(service, 1, { type: 'message_end', message: saved[1] });
+      for (const offset of [0, 5]) {
+        // Pi 1.x RPC strips `message` from message_update; only message_start carries the timestamp.
+        emitPiEvent(service, 1, { type: 'message_start', message: { ...reply(offset), content: [] } });
+        emitPiEvent(service, 1, { type: 'message_update', assistantMessageEvent: { type: 'text_start', contentIndex: 0 } });
+        emitPiEvent(service, 1, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'PI-READY' } });
+        emitPiEvent(service, 1, { type: 'message_end', message: reply(offset) });
+      }
+      const live = (await service.getRuntimeState(1)).liveItems;
+      expect(live.map(row => row.id)).toEqual([`pi:user:${timestamp - 1}:user`,
+        `pi:assistant:${timestamp}:text_start:0`, `pi:assistant:${timestamp + 5}:text_start:0`]);
+      const history = await service.getHistory(1);
+      expect(history.map(row => row.id)).toEqual(live.map(row => row.id));
+      expect(history.filter(row => row.kind === 'assistant').map(row => row.content)).toEqual(['PI-READY', 'PI-READY']);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

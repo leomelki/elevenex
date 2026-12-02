@@ -7,7 +7,8 @@ const host = () =>
     .trim()
     .min(1)
     .max(253)
-    .regex(/^[a-zA-Z0-9._:[\]-]+$/)
+    // Both brackets and the hyphen are literals across JSON Schema regex dialects.
+    .regex(/^[a-zA-Z0-9._:\[\]\-]+$/)
     .refine(
       (value) => !value.startsWith('-'),
       'Hosts cannot start with an SSH option.',

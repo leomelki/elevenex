@@ -8,6 +8,26 @@ const item = (id: string, offset: number, fields: Partial<ClaudeTranscriptItem> 
   ({ id, kind: 'system', timestamp: timestamp(offset), ...fields });
 
 describe('Claude transcript notices', () => {
+  it('projects the structured Agent handback and resolved model, retaining its raw tool evidence', () => {
+    const report = 'Receipt marker: ORCHID\n\nTotal: 67 (41 + 26)';
+    const mirror = '[Subagent hand-back] The text below is the final report of a subagent this session delegated to. The report follows:\n  ' +
+      report.replace(/\n/g, '\n  ') + '\nagentId: worker\n<usage>subagent_tokens: 864\ntool_uses: 0</usage>';
+    const original = item('launch', 1, { kind: 'tool_use', toolKind: 'task_agent', toolName: 'Agent', toolUseId: 'call',
+      toolInput: { description: 'Check receipt arithmetic', model: 'sonnet' } });
+    const [launch, receipt] = linkClaudeTaskNotices([original, item('receipt', 2, {
+      kind: 'tool_result', toolUseId: 'call', content: mirror, providerToolResult: {
+        status: 'completed', agentId: 'worker', resolvedModel: 'claude-sonnet-5-5',
+        content: [{ type: 'text', text: report }],
+      },
+    })]);
+    for (const call of [launch, original]) expect(chatAgentEntry(call, receipt)).toMatchObject({
+      operation: { type: 'native', identity: { provider: 'claude', model: 'claude-sonnet-5-5' } },
+      result: { agentId: 'worker', status: 'completed', detail: 'Receipt marker: ORCHID Total: 67 (41 + 26)' },
+    });
+    expect(receipt.content).toBe(mirror);
+    const fallback = linkClaudeTaskNotices([original, { ...receipt, nativeTask: undefined, providerToolResult: undefined }])[1];
+    expect(fallback.nativeTask?.detail).toBe(report);
+  });
   it('distinguishes actual human text from provider interruption and skill messages', () => {
     const stop = '[Request interrupted by user for tool use]';
     const skill = 'Base directory for this skill: C:\\skills\\checks\n\nPrivate instructions';

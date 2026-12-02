@@ -10,13 +10,35 @@ export const isLiveClaudeTask = (
   task: Pick<ClaudeTaskState, 'status'>,
 ): boolean => ['pending', 'running', 'paused'].includes(task.status);
 
-export function claudeAgentReceipt(raw: unknown, content: string) {
+/** Claude keeps the actual child reply in the structured receipt. The text
+ * mirror sent to the parent can wrap it in routing instructions and usage. */
+export function claudeAgentReceipt(raw: unknown, content: string, failed = false): ClaudeTranscriptItem['nativeTask'] {
   const data = asRecord(raw);
   const id = data.agentId ?? data.agent_id ?? /\bagentId:\s*([\w-]+)/.exec(content)?.[1];
+  if (typeof id !== 'string' || !/^[\w-]{1,256}$/.test(id)) return;
+  const asynchronous = data.status !== 'completed' && (data.isAsync === true || data.status === 'async_launched' ||
+    (!content.startsWith('[Subagent hand-back]') && /async agent|(?:working|running) in (?:the )?background|still running/i.test(content)));
+  const status = failed ? 'error' : asynchronous ? 'running' : 'completed';
+  const model = typeof data.resolvedModel === 'string' ? data.resolvedModel.trim() : '';
+  let detail: string | undefined;
+  if (status !== 'running') {
+    const report = Array.isArray(data.content) ? data.content.flatMap(block => {
+      const part = asRecord(block);
+      return part.type === 'text' && typeof part.text === 'string' ? [part.text] : [];
+    }).join('\n\n').trim() : '';
+    detail = report || content.replace(/\s*<usage>[^<]*<\/usage>\s*$/i, '')
+      .replace(/(?:^|\n)agentId:[^\n]*\s*$/i, '').trim();
+    // Older saved receipts may retain only the model-facing mirror. Unwrap
+    // its complete frame, leaving ordinary mentions of a hand-back untouched.
+    if (!report && detail.startsWith('[Subagent hand-back]')) {
+      const frame = /^\[Subagent hand-back\] [^\n]* The report follows:\r?\n(?=  )/.exec(detail);
+      if (frame) detail = detail.slice(frame[0].length).replace(/^  /gm, '').trimEnd();
+    }
+  }
   return {
-    id: typeof id === 'string' && /^[\w-]{1,256}$/.test(id) ? id : undefined,
-    asynchronous: data.isAsync === true || data.status === 'async_launched' ||
-      /async agent|(?:working|running) in (?:the )?background|still running/i.test(content),
+    agentId: id, provider: 'claude', status,
+    ...(model && model.length <= 160 ? { model } : {}),
+    ...(detail ? { detail } : {}),
   };
 }
 
@@ -53,17 +75,19 @@ export function savedClaudeSubagents(ids: readonly string[], history: readonly C
     if (item.kind !== 'tool_result') continue;
     const call = calls.get(item.toolUseId);
     if (!call) continue;
-    const { id, asynchronous } = claudeAgentReceipt(item.providerToolResult, item.content ?? '');
-    if (!id || !children.has(id)) continue;
+    const receipt = item.nativeTask ?? claudeAgentReceipt(item.providerToolResult, item.content ?? '', item.isError);
+    if (!receipt || !children.has(receipt.agentId)) continue;
+    const id = receipt.agentId;
     const input = asRecord(call.providerToolInput ?? call.toolInput);
     const name = input.name ?? input.description;
     children.set(id, {
       agentId: id, agentType: typeof input.subagent_type === 'string' ? input.subagent_type : 'agent',
       displayName: typeof name === 'string' ? name : undefined,
       prompt: typeof input.prompt === 'string' ? input.prompt : undefined,
-      model: typeof input.model === 'string' ? input.model : undefined,
+      model: receipt.model ?? (typeof input.model === 'string' ? input.model : undefined),
       parentToolUseId: item.toolUseId, startedAt: call.timestamp, timestamp: item.timestamp,
-      status: 'stopped', executionStatus: item.isError ? 'error' : asynchronous ? 'unavailable' : 'completed',
+      status: 'stopped', executionStatus: item.isError ? 'error' : receipt.status === 'running' ? 'unavailable' : 'completed',
+      lastAssistantMessage: receipt.detail,
     });
   }
   for (const [id, row] of outcomes) {
@@ -71,7 +95,9 @@ export function savedClaudeSubagents(ids: readonly string[], history: readonly C
     if (child.startedAt && Date.parse(row.timestamp) < Date.parse(child.startedAt)) continue;
     const status = row.nativeTask?.status;
     child.executionStatus = status === 'stopped' ? 'interrupted' : status ?? 'completed';
-    child.lastAssistantMessage = row.claudeTaskNotice?.result ?? row.agentMessage?.body ?? row.nativeTask?.detail;
+    child.lastAssistantMessage = row.claudeTaskNotice?.result ?? row.agentMessage?.body ??
+      (row.nativeTask?.status === 'completed' ? child.lastAssistantMessage : undefined) ??
+      row.nativeTask?.detail ?? child.lastAssistantMessage;
     child.completedAt = row.timestamp;
     child.timestamp = row.timestamp;
   }
@@ -176,7 +202,7 @@ export function taskSubagent(
     parentAgentId:
       task.parentTaskId ?? text('parentAgentId') ?? existing?.parentAgentId,
     prompt: task.prompt ?? text('prompt') ?? existing?.prompt,
-    model: text('model') ?? existing?.model,
+    model: existing?.model ?? text('model'),
     reasoningEffort: text('effort') ?? existing?.reasoningEffort,
     isBackgrounded: task.isBackgrounded,
     status: live ? 'started' : 'stopped',

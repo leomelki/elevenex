@@ -161,6 +161,41 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
   };
 }
 
+describe('delegated result inspection', () => {
+  it('shows a provider failure once at the live tail and retains an accessible announcement', async () => {
+    const error = 'This account cannot use the selected model.';
+    const {fixture, root} = setup([item('p', 'user', 'Check the queue'), item('e', 'error', error)], { ...state, error, phase: 'error' });
+    await settle(fixture);
+    expect(root.querySelector('ex-turn .error')?.textContent).toContain(error);
+    expect(root.querySelector('.feedback.error')).toBeNull();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain(error);
+  });
+  it('pins the finished child reply when the parent activity snapshot still reports a pending launch', async () => {
+    const child = { sessionId: 7, taskId: 1, title: 'Review retries' };
+    const start = '2026-10-28T12:00:00Z', end = '2026-10-28T12:01:00Z';
+    const parentState = { ...state, work: { running: [], recent: [], sessions: [{
+      session: child, status: 'pending' as const, detail: '', startedAt: null, endedAt: null,
+    }] } };
+    const { fixture, root, bridge } = setup([
+      item('prompt', 'user', 'Check the queue'),
+      { ...item('launch', 'tool_use', ''), toolId: 'launch', agent: { id: 'launch', at: start, endedAt: start,
+        operation: { type: 'launch', title: child.title }, result: { status: 'running', session: child } } },
+      { ...item('wait', 'tool_use', ''), toolId: 'wait', agent: { id: 'wait', at: start, endedAt: end,
+        operation: { type: 'wait', sessions: [7] }, result: { status: 'completed', session: child, event: 'completed' } } },
+      item('final', 'assistant', 'Received the result'),
+    ], parentState);
+    await settle(fixture);
+    bridge.sessionChatRead.mockResolvedValue({ ok: true, value: {
+      taskId: 1, sessionId: 7, cursor: 'child', reset: true, before: null, events: [], state,
+      items: [item('child-final', 'assistant', 'Verified the queue')],
+    } });
+    root.querySelector<HTMLButtonElement>('.agent-outcomes button')!.click();
+    await settle(fixture);
+    expect(document.querySelector('.agent-dialog .pinned-result')?.textContent).toContain('Verified the queue');
+    expect(document.querySelector('.agent-dialog .facts')?.textContent).toContain('Finished');
+  });
+});
+
 describe('one-shot elicitation confirmations', () => {
   const question: NonNullable<SessionChatState['question']> = {
     id: 'app-access', message: 'Allow Computer Use to use "Google Chrome"?',

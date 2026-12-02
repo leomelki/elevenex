@@ -21,15 +21,17 @@ export function codexSubagentActivity(raw: Record<string, unknown>, timestamp: s
     raw.kind === 'failed' ? 'error' : undefined;
   if (!status) return;
   const detail = textValue(raw.message)?.slice(0, 4000);
+  const action = status === 'completed' ? 'finished' : status === 'error' ? 'failed' : 'stopped';
   return {
     id, timestamp, nativeTask: { agentId, provider: 'codex', model, status, detail },
-    ...transcriptNotice('agent', status === 'completed' ? 'Agent finished' : status === 'error' ? 'Agent failed' : 'Agent stopped',
-      detail ?? name, status === 'completed' ? 'success' : status === 'error' ? 'danger' : 'info'),
+    ...transcriptNotice('agent', (name || 'Agent') + ' ' + action, detail,
+      status === 'completed' ? 'success' : status === 'error' ? 'danger' : 'info'),
   };
 }
 
-export function codexInterruption(id: string, timestamp: string, reason?: unknown): ClaudeTranscriptItem {
-  const title = reason === 'replaced' ? 'Turn superseded' : reason === 'interrupted' ? 'Stopped by user' : 'Codex stopped';
+export function codexInterruption(id: string, timestamp: string, reason?: unknown, child = false): ClaudeTranscriptItem {
+  const title = reason === 'replaced' ? 'Turn superseded' : reason === 'interrupted'
+    ? child ? 'Agent interrupted' : 'Stopped by user' : 'Codex stopped';
   return { id: 'codex-interruption:' + id, timestamp, ...transcriptNotice('interruption', title) };
 }
 

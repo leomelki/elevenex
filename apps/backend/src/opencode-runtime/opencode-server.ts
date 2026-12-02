@@ -1,4 +1,5 @@
 import { openCodeMajorVersion, resolveOpenCodeBinary } from './opencode-version.js';
+import { stopOpenCodeProcess } from './opencode-process.js';
 import { mergeOpenCodeConfig } from './opencode-config.js';
 import { createOpenCodeV2Client } from './opencode-v2-client.js';
 import type { OpenCodeClient } from './opencode-client.js';
@@ -98,6 +99,7 @@ export class OpenCodeServer extends EventEmitter {
         },
         stdio: ['ignore', 'pipe', 'pipe'],
         shell: command.shell,
+        windowsHide: true,
       },
     );
     this.child = child;
@@ -193,12 +195,6 @@ export class OpenCodeServer extends EventEmitter {
     this.client = null;
     const child = this.child;
     this.child = null;
-    if (!child || child.exitCode !== null) return;
-    child.kill('SIGTERM');
-    const timer = setTimeout(() => {
-      if (child.exitCode === null) child.kill('SIGKILL');
-    }, 3_000);
-    timer.unref();
-    child.once('exit', () => clearTimeout(timer));
+    if (child) stopOpenCodeProcess(child);
   }
 }

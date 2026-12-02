@@ -169,7 +169,7 @@ function resultText(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value ?? '');
 }
 
-export function codexHistoryTools(records: readonly Record<string, unknown>[]) {
+export function codexHistoryTools(records: readonly Record<string, unknown>[], recordOffset = 0) {
   const native = new Map<number, ClaudeTranscriptItem[]>();
   const nativeToolIds = new Set<string>();
   const wrappers = new Set<string>();
@@ -186,6 +186,7 @@ export function codexHistoryTools(records: readonly Record<string, unknown>[]) {
         activeWrappers.delete(callId);
     }
     if (entry.type !== 'event_msg') continue;
+    const anchor = `codex-record:${recordOffset + index}`;
     if (payload.type === 'task_started' || payload.type === 'task_complete' || payload.type === 'turn_aborted')
       activeWrappers.clear();
     // Older rollouts record collaboration as standalone events. Give them the
@@ -194,17 +195,17 @@ export function codexHistoryTools(records: readonly Record<string, unknown>[]) {
     if (payload.type === 'collab_agent_spawn_end') {
       const receiver = text(payload.new_thread_id ?? payload.receiver_thread_id);
       if (!receiver) continue;
-      completed = { ...payload, id: payload.call_id ?? `codex-record:${index}`, type: 'CollabAgentToolCall',
+      completed = { ...payload, id: payload.call_id ?? anchor, type: 'CollabAgentToolCall',
         tool: 'spawn_agent', receiverThreadIds: [receiver], agentsStates: { [receiver]: { status: payload.status } } };
     } else if (payload.type === 'collab_waiting_end') {
       const statuses = record(payload.statuses);
-      completed = { id: payload.call_id ?? `codex-record:${index}`, type: 'CollabAgentToolCall',
+      completed = { id: payload.call_id ?? anchor, type: 'CollabAgentToolCall',
         tool: 'wait', receiverThreadIds: Object.keys(statuses), agentsStates: statuses };
     } else if (payload.type !== 'item_completed') continue;
     const items = codexHistoryTool(
       completed,
       text(entry.timestamp) || new Date().toISOString(),
-      `codex-record:${index}`,
+      anchor,
     );
     if (!items.length) continue;
     native.set(index, items);

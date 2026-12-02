@@ -19,6 +19,13 @@ import {
   v2Session,
 } from './opencode-v2-mapping.js';
 
+type SyntheticInboxPayload = Extract<
+  Extract<V2Event, { type: 'session.inbox.enqueued' }>['data']['item'],
+  { type: 'synthetic' }
+>['payload'];
+// Inbox items are released on delivery or cancellation; the bound only guards missed events.
+const MAX_PENDING_INBOX = 256;
+
 /** Normalizes native live events and seeds in-flight blocks when recovering a snapshot. */
 export class OpenCodeV2Events {
   readonly forms = new Map<string, FormInfo>();
@@ -28,6 +35,15 @@ export class OpenCodeV2Events {
     Message & { role: 'assistant' }
   >();
   private readonly tools = new Map<string, ToolPart>();
+  /** Block keys of steps in progress, in native start order; removed when the step ends. */
+  private readonly blocks = new Map<
+    string,
+    { sessionID: string; keys: string[] }
+  >();
+  private readonly pendingInbox = new Map<
+    string,
+    { sessionID: string; payload: SyntheticInboxPayload }
+  >();
 
   constructor(
     private readonly native: NativeClient,
@@ -37,9 +53,24 @@ export class OpenCodeV2Events {
   hydrate(messages: OpenCodeMessage[]): void {
     for (const { info, parts } of messages) {
       if (info.role === 'assistant') {
-        if (info.time.completed) this.assistants.delete(info.id);
-        else if (!this.assistants.has(info.id))
-          this.assistants.set(info.id, info);
+        if (info.time.completed) {
+          this.assistants.delete(info.id);
+          this.blocks.delete(info.id);
+        } else {
+          if (!this.assistants.has(info.id)) this.assistants.set(info.id, info);
+          // Continue a step in progress with the saved block positions.
+          if (!this.blocks.has(info.id)) {
+            const counts = { text: 0, reasoning: 0 };
+            this.blocks.set(info.id, {
+              sessionID: info.sessionID,
+              keys: parts.map((part) =>
+                part.type === 'text' || part.type === 'reasoning'
+                  ? `${part.type}:${counts[part.type]++}`
+                  : `${part.type}:${part.id}`,
+              ),
+            });
+          }
+        }
       }
       for (const part of parts)
         if (
@@ -134,12 +165,23 @@ export class OpenCodeV2Events {
         case 'session.inbox.enqueued': {
           const { item, inboxID, sessionID } = event.data;
           if (item.type !== 'synthetic') break;
-          const message = v2Message(sessionID, {
-            ...item.payload, id: inboxID, time: { created: event.created }, type: 'synthetic',
-          });
+          // OpenCode adds an inbox item to the transcript when it is delivered, which can be after
+          // the parent's current step. Emitting it at enqueue time would place it before that
+          // step's prose in the live overlay, contrary to the saved order.
+          const oldest = this.pendingInbox.keys().next();
+          if (this.pendingInbox.size >= MAX_PENDING_INBOX && !oldest.done)
+            this.pendingInbox.delete(oldest.value);
+          this.pendingInbox.set(inboxID, { sessionID, payload: item.payload });
+          break;
+        }
+        case 'session.inbox.delivered': {
+          const message = this.deliverInbox(event.data.inboxID, event.created);
           if (message) yield* this.messageEvents(event.id, event.created, message);
           break;
         }
+        case 'session.inbox.cancelled':
+          this.pendingInbox.delete(event.data.inboxID);
+          break;
         case 'session.skill.activated': {
           const data = event.data;
           const message = v2Message(data.sessionID, {
@@ -182,7 +224,7 @@ export class OpenCodeV2Events {
         case 'session.reasoning.started': {
           const data = event.data;
           const base = {
-            id: `${data.assistantMessageID}:${data.ordinal}`,
+            id: this.blockPartID(event.type, data),
             sessionID: data.sessionID,
             messageID: data.assistantMessageID,
             text: '',
@@ -211,7 +253,7 @@ export class OpenCodeV2Events {
             properties: {
               sessionID: data.sessionID,
               messageID: data.assistantMessageID,
-              partID: `${data.assistantMessageID}:${data.ordinal}`,
+              partID: this.blockPartID(event.type, data),
               field: 'text',
               delta: data.delta,
             },
@@ -222,7 +264,7 @@ export class OpenCodeV2Events {
         case 'session.reasoning.ended': {
           const data = event.data;
           const base = {
-            id: `${data.assistantMessageID}:${data.ordinal}`,
+            id: this.blockPartID(event.type, data),
             sessionID: data.sessionID,
             messageID: data.assistantMessageID,
             text: data.text,
@@ -258,6 +300,11 @@ export class OpenCodeV2Events {
             state: { status: 'pending', input: {}, raw: '' },
           };
           this.tools.set(part.id, part);
+          this.blockIndex(
+            data.sessionID,
+            data.assistantMessageID,
+            `tool:${data.id}`,
+          );
           yield {
             id: event.id,
             type: 'message.part.updated',
@@ -276,6 +323,11 @@ export class OpenCodeV2Events {
             event.data.id,
           );
           if (!part) break;
+          this.blockIndex(
+            event.data.sessionID,
+            event.data.assistantMessageID,
+            `tool:${event.data.id}`,
+          );
           const updated: ToolPart = {
             ...part,
             state: {
@@ -373,6 +425,7 @@ export class OpenCodeV2Events {
         }
         case 'session.step.failed':
         case 'session.step.ended': {
+          this.blocks.delete(event.data.assistantMessageID);
           const info = await this.assistant(
             event.data.sessionID,
             event.data.assistantMessageID,
@@ -472,6 +525,15 @@ export class OpenCodeV2Events {
               this.assistants.delete(id);
           for (const [id, part] of this.tools)
             if (part.sessionID === event.data.sessionID) this.tools.delete(id);
+          for (const [id, step] of this.blocks)
+            if (step.sessionID === event.data.sessionID) this.blocks.delete(id);
+          // Servers that do not report delivery still append held items once the session is idle.
+          for (const [id, pending] of this.pendingInbox)
+            if (pending.sessionID === event.data.sessionID) {
+              const message = this.deliverInbox(id, event.created);
+              if (message)
+                yield* this.messageEvents(event.id, event.created, message);
+            }
           yield {
             id: event.id,
             type: 'session.status',
@@ -517,6 +579,50 @@ export class OpenCodeV2Events {
           break;
       }
     }
+  }
+
+  /** Releases a held synthetic item at its delivery time, using its saved message identity. */
+  private deliverInbox(
+    inboxID: string,
+    delivered: number,
+  ): OpenCodeMessage | null {
+    const pending = this.pendingInbox.get(inboxID);
+    if (!pending) return null;
+    this.pendingInbox.delete(inboxID);
+    return v2Message(pending.sessionID, {
+      ...pending.payload,
+      id: inboxID,
+      time: { created: delivered },
+      type: 'synthetic',
+    });
+  }
+
+  /**
+   * Live text and reasoning events number their blocks per kind (OpenCode 2.4.3 sends a
+   * reasoning block and the following text block both as ordinal 0). Saved messages number all
+   * blocks of a step in one sequence, which `v2Message` uses for part IDs. Assign each live block
+   * its position in that sequence, in the order the blocks start, so both paths share one ID.
+   */
+  private blockPartID(
+    type: string,
+    data: { sessionID: string; assistantMessageID: string; ordinal: number },
+  ): string {
+    const kind = type.startsWith('session.reasoning.') ? 'reasoning' : 'text';
+    return `${data.assistantMessageID}:${this.blockIndex(data.sessionID, data.assistantMessageID, `${kind}:${data.ordinal}`)}`;
+  }
+
+  private blockIndex(
+    sessionID: string,
+    messageID: string,
+    key: string,
+  ): number {
+    let step = this.blocks.get(messageID);
+    if (!step) {
+      step = { sessionID, keys: [] };
+      this.blocks.set(messageID, step);
+    }
+    const index = step.keys.indexOf(key);
+    return index < 0 ? step.keys.push(key) - 1 : index;
   }
 
   private *messageEvents(id: string, time: number, message: OpenCodeMessage): Generator<Event> {
