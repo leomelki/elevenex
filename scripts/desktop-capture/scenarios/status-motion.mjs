@@ -62,25 +62,30 @@ export default async function* (capture) {
     await capture.component('ex-connected-workspace-demo', component => component.fixture.sidebarState('many'));
     await capture.component('ex-machine-workspace', component => component.store.refresh());
     await capture.waitFor(() => document.querySelector('[data-task-id="30"]'));
+    await capture.motion.finish();
     const running = await capture.evaluate(selector => {
       const glyph = document.querySelector(selector);
       return {
         count: document.querySelectorAll('ex-status-glyph.spin svg[data-status="running"]').length,
         iterations: getComputedStyle(glyph).animationIterationCount,
-        indefinite: document.getAnimations().some(animation =>
-          animation.effect?.getTiming().iterations === Infinity && animation.effect.target?.closest('ex-status-glyph')),
+        timing: getComputedStyle(glyph).animationTimingFunction,
+        pose: getComputedStyle(glyph).transform,
+        rotating: glyph.getAnimations().some(animation =>
+          animation.playState === 'running' && animation.effect?.target === glyph),
       };
     }, runningCounter);
     assert.ok(running.count > 1, 'Visible tasks and sessions keep their Running marks');
-    assert.equal(running.iterations, '1', 'A Running mark rotates once');
-    assert.equal(running.indefinite, false, 'Running marks have no continuous animations');
-    await capture.waitFor(() => document.getAnimations().every(animation =>
-      animation.playState !== 'running' || !animation.effect?.target?.closest('ex-status-glyph')));
-    // Sample the settled sidebar without an rAF probe driving Chromium frames.
+    assert.equal(running.iterations, 'infinite', 'A Running mark keeps rotating');
+    assert.equal(running.timing, 'steps(40)', 'The spinner holds each pose between updates');
+    assert.equal(running.rotating, true, 'Rotation targets the HTML surface');
+    await capture.waitFor(({ selector, pose }) =>
+      getComputedStyle(document.querySelector(selector)).transform !== pose,
+    { selector: runningCounter, pose: running.pose });
+    // Sample the rotating sidebar without an rAF probe driving extra frames.
     const beforeIdle = await capture.cdp('Performance.getMetrics');
     await capture.evaluate(() => new Promise(resolve => setTimeout(resolve, 1000)));
     const idle = { metrics: metricsDelta(beforeIdle, await capture.cdp('Performance.getMetrics')) };
-    assert.ok(idle.metrics.LayoutCount <= 2, `Settled status indicators triggered ${idle.metrics.LayoutCount} layouts`);
+    assert.ok(idle.metrics.LayoutCount <= 2, `Status indicators triggered ${idle.metrics.LayoutCount} layouts`);
     yield { name: `${theme}-busy-sidebar-idle`, metadata: { running, idle }, inspect: ['ex-workspace-navigation'] };
 
     for (const phase of ['first', 'warm']) {

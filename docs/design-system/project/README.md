@@ -50,7 +50,7 @@ Separate with layers and gutters first, `line` hairlines second, and never with 
 | State | Token | Glyph | Means |
 | --- | --- | --- | --- |
 | Needs you | `attention` | diamond with a bang | blocked on a question, a permission or a decision |
-| Running | `running` (= `accent`) | ring with a brief spin | an agent is working |
+| Running | `running` (= `accent`) | spinning ring | an agent is working |
 | New reply | `accent` | small solid dot | finished a turn you have not viewed; clears when the latest chat is visible |
 | Done | `done` (= `ink-muted`) | check circle | finished, latest reply viewed |
 | Failed | `danger` | filled cross | stopped on an error |
@@ -249,7 +249,7 @@ Motion explains change and never makes you wait. Timings and curves are tokens (
 
 - **Never wait on motion.** Input is never blocked and every animation can be interrupted. Exits run at about two thirds of the entry time. Nothing a person waits on runs longer than `dur-slow`.
 - **Small and close, a little playful.** Moves of 4–8px and a 0.94–0.97 scale; menus open from their anchor on the glide spring; presses go down instantly and spring back. Marks (counts, pips, checks, glyphs) may bounce; surfaces (cards, panels, dialogs) never do.
-- **Alive while working, still between updates.** A brief spin or pulse marks the start of work. The ring, active step and streaming caret remain visible when the cue settles. New text and completed steps carry subsequent changes. A check draws itself once when work finishes.
+- **Alive while working.** The Running glyph rotates in discrete steps so Chromium can reuse each pose between updates. Chat pulses and the streaming caret settle after a brief cue. Reduced motion keeps the Running glyph still. A check draws itself once when work finishes.
 - **Only what changed.** History and first paint never animate. Lists put `ex-live` on their container after first paint, so rows, glyphs and messages that arrive later reveal; expanding a task staggers its sessions 24ms apart (six at most).
 - **Things glide instead of jumping.** Segmented thumbs, side-view tabs and the project rail indicator spring to the new choice; when a tab's label opens, the other tabs slide aside (FLIP) and the label un-blurs in; the rail bar stretches as it travels; the keyboard highlight in pickers glides from row to row (only when the selection moves: when the list itself changes size, as a step opens, the highlight stays fitted to its row); counts and diff numbers roll; the context ring and progress lines ease to their new value.
 - **Changes of state are felt, once.** A status glyph plays its change: finishing bursts a ring and draws the check, needing you nudges, failing shakes. Something you just created flashes once in its list. Your sent message springs up from the composer. Newly streamed reasoning fades in.
