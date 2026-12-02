@@ -8,6 +8,26 @@ to the opening snapshot. Reconnects, live events and adjacent pages keep their
 existing bounds. Older engines ignore the query option and page normally.
 The renderer fills earlier history in the background while live updates continue.
 
+An engine that returns `cacheVersion: 1` on an opening supports a conditional
+reopen. The reader sends `known`, a bounded validator for its exact cached
+display rows, on the next cursorless opening. The engine samples saved history
+and the live overlay in the usual order and compares the resulting window. It
+returns the current runtime state, history edges and fresh replay cursor. The
+reset represents matching rows as ranges into the supplied cache and sends
+the other rows in authoritative order. A continuing tip can carry just a text
+append or an updated full-text reference. A finished turn can replace its raw
+activity with its saved summary, including when another turn has already begun.
+
+The shared cache codec groups rows at recent prompt and tip boundaries and
+caps the request at 48 blocks and 4 KiB. Each SHA-256 digest covers complete
+canonical JSON values, including IDs, order, tool receipts, media references
+and change metadata. An ID hash only locates candidate rows. The engine checks
+the fresh projection even after feed eviction or restart. Unmatched blocks
+travel as ordinary rows. Main validates reuse ranges against the negotiated
+request. The renderer applies them atomically to the same immutable snapshot
+before acknowledging the stream. An unusable conditional opening can retry
+once with an ordinary read. Subsequent updates continue from the new live cursor.
+
 Window mode caps latest reads at 320 records / 2 MiB. Ordinary progressive
 reads and adjacent pages in both modes use 80 records / 512 KiB. Main validates
 the requested profile and the reply, with a 4 MiB transport limit. With the

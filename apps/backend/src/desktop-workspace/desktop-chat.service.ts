@@ -22,7 +22,7 @@ import {
   PayloadTooLargeException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type {
   AgentRuntimeEvent,
@@ -47,6 +47,7 @@ import {
 } from './desktop-chat-projection.js';
 import { ChatHistoryIndex, chatWindow } from './desktop-chat-window.js';
 import { ChatHistoryHandoff } from './desktop-chat-source.js';
+import { conditionalChatRows, parseChatCacheProof, type SessionChatCacheBlock } from '@elevenex/shared';
 import { mergeTranscriptRows } from '../agent-runtime/transcript-order.js';
 import { DesktopChatReplay } from './desktop-chat-replay.js';
 import { waitForChatStreamWork } from './desktop-chat-stream.js';
@@ -117,6 +118,15 @@ function chatRunning(state: SessionChatState): boolean {
 function chatReadCursor(feed: ChatFeed, opening: boolean): string {
   return `${opening ? feed.openingReadId : feed.id}:${feed.revision}:${feed.historyRevision}`;
 }
+
+function openingCacheProof(known: unknown, opening?: string) {
+  if (known === undefined) return;
+  const blocks = opening === '1' && parseChatCacheProof(known);
+  if (!blocks) throw new BadRequestException('Invalid conversation cache validator.');
+  return blocks;
+}
+
+const cacheDigest = (json: string) => createHash('sha256').update(json).digest('hex');
 
 /** Only selected conversations are observed. Idle feeds expire and never hydrate sidebar sessions. */
 @Injectable()
@@ -432,7 +442,7 @@ export class DesktopChatService implements OnModuleDestroy {
     });
   }
 
-  async openStream(taskId: number, sessionId: number, loadingMode: unknown, after: unknown, signal: AbortSignal, opening?: string) {
+  async openStream(taskId: number, sessionId: number, loadingMode: unknown, after: unknown, signal: AbortSignal, opening?: string, known?: string) {
     if (loadingMode !== 'window' && loadingMode !== 'progressive')
       throw new BadRequestException('Invalid conversation loading mode.');
     if (opening !== undefined && (opening !== '1' || after !== undefined || loadingMode !== 'progressive'))
@@ -445,12 +455,12 @@ export class DesktopChatService implements OnModuleDestroy {
       throw new GoneException('This conversation was archived.');
     if ((this.feeds.get(sessionId)?.observers ?? 0) >= 8)
       throw new HttpException('Too many conversation observers.', 429);
-    return this.streamPages(taskId, sessionId, loadingMode, after, lifetime, opening === '1');
+    return this.streamPages(taskId, sessionId, loadingMode, after, lifetime, opening === '1', openingCacheProof(known, opening));
   }
 
   private async *streamPages(
     taskId: number, sessionId: number, loadingMode: SessionChatWatch['loadingMode'],
-    after: string | undefined, signal: AbortSignal, opening: boolean,
+    after: string | undefined, signal: AbortSignal, opening: boolean, known?: readonly SessionChatCacheBlock[],
   ): AsyncGenerator<SessionChatStreamPage> {
     let observed: ChatFeed | undefined;
     let previousState: string | undefined;
@@ -532,9 +542,12 @@ export class DesktopChatService implements OnModuleDestroy {
               settling: feed.handoff.carry(saved ?? []),
               keepTurnId: state.activePromptId ?? (after ? feed.livePrompt : undefined),
             })!;
+            const encoded = opening && !after ? await conditionalChatRows(window.items, known, cacheDigest) : undefined;
+            if (!current()) continue;
             const cursor = replay.remember(replay.describe(historyRevision, liveSource(live), projectedLive, prior, window.items));
             yield { after: after ?? null, page: {
               taskId, sessionId, cursor, reset: true, ...window, events: [], state,
+              ...encoded,
             } };
             after = cursor;
           }
@@ -564,6 +577,7 @@ export class DesktopChatService implements OnModuleDestroy {
     deferToolDetails?: string,
     summarizeRecent?: string,
     opening?: string,
+    known?: string,
   ) {
     let session = await this.target(taskId, sessionId);
     if (loadingMode !== undefined && loadingMode !== 'window' && loadingMode !== 'progressive')
@@ -582,6 +596,7 @@ export class DesktopChatService implements OnModuleDestroy {
     const paging = !!(before || following);
     if (opening !== undefined && (opening !== '1' || paging || after !== undefined || !summarizeCompleted || deferToolDetails !== '1'))
       throw new BadRequestException('Invalid conversation opening.');
+    const cache = openingCacheProof(known, opening);
     const archived = () => session.status === 'archived' || !!session.workspaceArchivedAt;
     const mode: SessionChatWatch['loadingMode'] = loadingMode ?? 'progressive';
     const deferDetails = toolDetailsRequested(deferToolDetails);
@@ -611,6 +626,7 @@ export class DesktopChatService implements OnModuleDestroy {
         cursor: randomUUID() + ':0:0',
         reset: true,
         ...window,
+        ...(opening ? await conditionalChatRows(window.items, cache, cacheDigest) : {}),
         events: [],
         state: this.state(session, {}),
       };
@@ -703,11 +719,17 @@ export class DesktopChatService implements OnModuleDestroy {
         keepTurnId: state.activePromptId ?? (paging || after?.startsWith((openingReplay ? feed.openingReadId : feed.id) + ':') ? feed.livePrompt : undefined),
       });
       if (!window) throw new BadRequestException('History cursor expired. Return to latest messages.');
+      const encoded = opening ? await conditionalChatRows(window.items, cache, cacheDigest) : undefined;
+      if (!current()) {
+        if (this.feeds.get(sessionId) !== feed) return;
+        continue;
+      }
       if (!paging) {
         replay.remember(replay.describe(historyRevision, liveSource(live), projectedLive, prior, window.items), revision);
         if (revision === chatReadCursor(feed, openingReplay)) feed.latestBounds.set(view, { revision, before: window.before });
       }
-      return { taskId, sessionId, cursor: revision, reset: !paging, ...window, events: [], state };
+      return { taskId, sessionId, cursor: revision, reset: !paging, ...window, events: [], state,
+        ...encoded };
     }
   }
 

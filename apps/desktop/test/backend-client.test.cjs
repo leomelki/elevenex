@@ -41,7 +41,7 @@ test('chat stream gates IPC delivery on acknowledgements and resumes a broken co
   let remoteClosed;
   const closed = new Promise(resolve => { remoteClosed = resolve; });
   const url = await server(context, (request, response) => {
-    assert.equal(request.url, '/api/desktop-workspace/tasks/1/sessions/2/chat/events?loadingMode=progressive' + (requests ? '' : '&opening=1'));
+    assert.equal(request.url, '/api/desktop-workspace/tasks/1/sessions/2/chat/events?loadingMode=progressive' + (requests ? '' : '&opening=1&known=' + proof));
     assert.equal(request.headers.accept, 'text/event-stream');
     assert.equal(request.headers.authorization, 'private test credential');
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -65,7 +65,8 @@ test('chat stream gates IPC delivery on acknowledgements and resumes a broken co
   const lifetime = new AbortController();
   let released = 0;
   const endpoint = { ...local(url), headers: { Authorization: 'private test credential' } };
-  const stream = new SessionChatConnection('scope', { taskId: 1, sessionId: 2, watchId: 'reader', loadingMode: 'progressive', opening: true }, {
+  const proof = '1_1.0.' + 'a'.repeat(64);
+  const stream = new SessionChatConnection('scope', { taskId: 1, sessionId: 2, watchId: 'reader', loadingMode: 'progressive', opening: true, known: proof }, {
     endpoint, signal: lifetime.signal, release: () => { lifetime.abort(); released++; },
   }, packet => delivered.push(packet), () => undefined);
   context.after(() => stream.close());
@@ -113,6 +114,46 @@ test('chat stream rejects mismatched cursors, wrong-session replies and oversize
   const { SESSION_CHAT_STREAM_FRAME_BYTES } = require('@elevenex/shared');
   const frames = readChatEventFrames(new globalThis.Response(Buffer.alloc(SESSION_CHAT_STREAM_FRAME_BYTES + 1, 65)).body, () => undefined);
   await assert.rejects(frames.next(), invalid);
+});
+
+test('conditional chat validates negotiated ranges, changed text and bounded, content-free proofs across the wire', async () => {
+  const { createHash } = require('node:crypto');
+  const { createChatCacheProof, conditionalChatRows, parseChatCacheProof } = require('@elevenex/shared');
+  const { parseChatPage } = require('../dist/backend-client/session-chat-validation');
+  const { parseChatStreamPage } = require('../dist/backend-client/session-chat-stream-reader');
+  const digest = json => createHash('sha256').update(json).digest('hex');
+  const record = { text: 'private chat text', id: 'private-id', kind: 'assistant', timestamp: '',
+    toolId: null, toolName: null, toolKind: null, input: '', error: false, truncated: false };
+  const original = Array.from({ length: 820 }, (_, i) => ({ ...record, id: record.id + i }));
+  const last = original.at(-1);
+  last.text = 'x'.repeat(16000);
+  last.truncated = true;
+  last.textSource = { revision: 'a'.repeat(64), total: 24000 };
+  const opening = chatPacket(1, { items: original, cacheVersion: 1 });
+  const cached = parseChatPage(opening, 1, 2, 'progressive', true, true, true);
+  const proof = await createChatCacheProof(cached.items, digest);
+  assert.ok(proof.length <= 4096);
+  assert.doesNotMatch(proof, /private|chat text/);
+  const blocks = parseChatCacheProof(proof);
+  const current = [...original.slice(0, -1), { ...last, textSource: { total: 24005, revision: 'b'.repeat(64) } }];
+  const encoded = await conditionalChatRows(current, blocks, digest);
+  assert.deepEqual(encoded.items, []);
+  assert.deepEqual(encoded.reuse, [{ at: 0, from: 0, count: 819 }, { at: 819, from: 819, count: 1, textSource: current.at(-1).textSource }]);
+  const response = { ...opening, ...encoded };
+  const decode = (page, known = proof) => parseChatPage(page, 1, 2, 'progressive', true, true, true, known);
+  assert.deepEqual(decode(response).reuse, encoded.reuse);
+  const watch = { taskId: 1, sessionId: 2, loadingMode: 'progressive', opening: true, known: proof };
+  assert.deepEqual(parseChatStreamPage({ id: response.cursor, json: JSON.stringify({ after: null, page: response }) }, watch).reuse, encoded.reuse);
+  assert.throws(() => parseChatPage(response, 1, 2, 'progressive', true, true, true));
+  for (const bad of [
+    { reuse: [{ at: 1, from: 0, count: 820 }] }, { reuse: [{ at: 0, from: 0, count: 821 }] },
+    { reuse: [{ at: 0, from: 0, count: 2 }] }, { reuse: [{ at: 0, from: 0, count: 819, append: 'more' }] },
+    { reuse: [{ at: 0, from: 819, count: 1 }, { at: 1, from: 819, count: 1 }] },
+    { reset: false }, { events: [{ type: 'delta', id: 'private-id', text: 'more' }] },
+    { reuse: [{ at: 0, from: 819, count: 1, textSource: { revision: 'bad', total: 7 } }] },
+  ]) assert.throws(() => decode({ ...response, ...bad }));
+  for (const malformed of [proof + '\n', '1_' + '0'.repeat(4096), '2_' + proof.slice(2), '1_2049.0.' + 'a'.repeat(64)])
+    assert.equal(parseChatCacheProof(malformed), undefined);
 });
 
 test('chat request diagnostics are opt-in, correlate HTTP outcomes and keep transcript data private', async () => {
@@ -1538,6 +1579,11 @@ test('completed activity and tool details validate opted-in, scoped and bounded 
   const opening = { ...recent, opening: true, deferToolDetails: true };
   assert.equal((await chatRead(opening)).ok, true);
   assert.match(requests.at(-1), /&opening=1$/);
+  const proof = '1_1.0.' + 'a'.repeat(64);
+  assert.equal((await chatRead({ ...opening, known: proof })).ok, true);
+  assert.equal(new URL(requests.at(-1), 'http://localhost').searchParams.get('known'), proof);
+  assert.throws(() => chatRead({ ...recent, known: proof }));
+  assert.throws(() => chatRead({ ...opening, known: 'invalid' }));
   for (const invalid of [{ opening: false }, { before: 'edge' }, { following: 'edge' }, { after: 'cursor' }, { deferToolDetails: undefined }])
     assert.throws(() => chatRead({ ...opening, ...invalid }));
 

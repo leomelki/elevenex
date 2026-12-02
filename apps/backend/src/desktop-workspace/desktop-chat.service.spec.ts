@@ -1,4 +1,6 @@
 import { TurnChangesService } from '../agent-runtime/turn-changes.service.js';
+import { createHash } from 'node:crypto';
+import { createChatCacheProof, type SessionChatItem, type SessionChatStreamUpdate } from '@elevenex/shared';
 import { SESSION_CHAT_TURN_WORK_MAX_LIMIT, serializeBrowserElements, type SessionChatStreamPage } from '@elevenex/shared';
 import { DesktopChatAttachments } from './desktop-chat-attachments.js';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -236,6 +238,73 @@ describe('selected session chat', () => {
       expect(legacyUpdate.events).toEqual(update.events);
       expect(runtime.getHistory).toHaveBeenCalledTimes(historyReads);
     } finally { abort.abort(); await stream?.return(undefined); }
+  });
+
+  it.each(['stream', 'poll'] as const)('conditionally reopens the current saved and live history through %s', async transport => {
+    let phase = 'running';
+    runtime.getRuntimeState.mockImplementation(async () => ({ sessionId: 2, runPhase: phase, canInterrupt: phase === 'running', liveItems: live }));
+    const prompt = (id: string) => ({ ...item(id), kind: 'user' as const });
+    const old = [prompt('first'), { ...item('work'), kind: 'thinking' as const }, item('answer', 'Earlier saved answer')];
+    const active = [prompt('active'), { ...item('review'), kind: 'thinking' as const }, item('reply', 'Checking')];
+    history = [...old, ...active];
+    live = active;
+    const open = async (proof?: string): Promise<SessionChatStreamUpdate> => {
+      const abort = new AbortController();
+      if (transport === 'poll') return (await chat.read(1, 2, undefined, undefined, abort.signal, undefined, 'progressive', '1', '1', '1', '1', proof))!;
+      const stream = await chat.openStream(1, 2, 'progressive', undefined, abort.signal, '1', proof);
+      try { return ((await stream.next()).value as SessionChatStreamPage).page; }
+      finally { abort.abort(); await stream.return(undefined); }
+    };
+    let base = (await open()).items;
+    const reopen = async () => {
+      const proof = await createChatCacheProof(base, json => createHash('sha256').update(json).digest('hex'));
+      const update = await open(proof);
+      // Reconstruct against the *last* applied version. A separate ordinary
+      // opening is the oracle for order, summary metadata and runtime state.
+      const rows: SessionChatItem[] = [...update.items];
+      for (const range of update.reuse ?? []) {
+        const kept = base.slice(range.from, range.from + range.count);
+        if (range.append) kept[0] = { ...kept[0], text: kept[0].text + range.append };
+        rows.splice(range.at, 0, ...kept);
+      }
+      const full = await open();
+      expect(rows).toEqual(full.items);
+      expect(update.state).toEqual(full.state);
+      expect(update.before).toBe(full.before);
+      base = rows;
+      return update;
+    };
+
+    expect(await reopen()).toMatchObject({ items: [], reuse: [{ at: 0, from: 0, count: base.length }] });
+    live = [...active.slice(0, -1), item('reply', 'Checking both files')];
+    history = [...old, ...live];
+    const growing = await reopen();
+    const stillRunning = base;
+    expect(growing.items).toEqual([]);
+    expect(growing.reuse?.at(-1)?.append).toBe(' both files');
+
+    phase = 'idle'; live = [];
+    history = [...history.slice(0, -1), item('reply', 'Both files passed')];
+    const finished = await reopen();
+    expect(finished.items.map(row => row.id)).toEqual(['active']);
+    expect(finished.items[0].completedTurn?.reply[0].text).toBe('Both files passed');
+    expect(finished.state?.phase).toBe('idle');
+
+    phase = 'running'; live = [prompt('next'), item('new-reply')];
+    history = [...history, ...live];
+    const started = await reopen();
+    expect(started.items.map(row => row.id)).toEqual(['next', 'new-reply']);
+    expect(started.state?.activePromptId).toBe('next');
+    // A second reader stayed away through both completion and the next send.
+    base = stillRunning;
+    const twoTransitions = await reopen();
+    expect(twoTransitions.items.map(row => row.id)).toEqual(['active', 'next', 'new-reply']);
+
+    // Rewrite the same ID and remove a completed turn without a runtime event.
+    history = [prompt('first'), old[1], item('answer', 'Corrected saved answer'), ...live];
+    const rewritten = await reopen();
+    expect(rewritten.items.map(row => row.id)).toEqual(['first']);
+    expect(base.map(row => row.id)).toEqual(['first', 'next', 'new-reply']);
   });
 
   it('bounds a large opening and keeps the adjacent cursor on the ordinary page contract', async () => {

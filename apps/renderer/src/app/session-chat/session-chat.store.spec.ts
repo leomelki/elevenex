@@ -1,4 +1,6 @@
 import { parseBrowserElements } from '@elevenex/shared';
+import { conditionalChatRows, parseChatCacheProof } from '@elevenex/shared';
+import { chatCacheDigest } from './session-chat-conditional';
 import { TestBed } from "@angular/core/testing";
 import { signal } from "@angular/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -416,6 +418,52 @@ it('cancels a background history read on navigation and reconciles a cached runn
   receive(2, { type: 'page', delivery: 1, page: page(2, { state: { ...state, historyRewrite: 'new' }, items: [earlier] }) });
   expect(store.confirmingLiveState()).toBe(false);
   expect(store.items()).toEqual([earlier]);
+});
+
+it('revalidates the last applied live text, keeps old row identities and resumes streaming after a cached opening', async () => {
+  vi.useRealTimers();
+  const { store, bridge, receive } = setup({ stream: true });
+  const selection = { scopeId: 'scope', taskId: 1, sessionId: 2 };
+  const prompt = item('prompt', 'user', 'Check this');
+  const text = item('reply', 'assistant', 'Checking');
+  const running = { ...state, phase: 'running' as const, activePromptId: 'prompt' };
+  receive(0, { type: 'page', delivery: 1, page: page(2, { cacheVersion: 1, next: null, items: [prompt, text], state: running }) });
+  receive(0, { type: 'page', delivery: 2, page: page(2, { reset: false, state: running,
+    events: [{ type: 'delta', id: 'reply', text: ' both' }] }) });
+  store.open({ ...selection, sessionId: 3 }, false, true);
+  store.open(selection, false, true);
+  expect(store.exchanges()[0]?.answer).toBe('Checking both');
+  expect(store.confirmingLiveState()).toBe(true);
+  await vi.waitFor(() => expect(bridge.sessionChatWatch).toHaveBeenCalledTimes(3));
+  const request = bridge.sessionChatWatch.mock.calls[2]![1];
+  const encoded = await conditionalChatRows([prompt, { ...text, text: 'Checking both files' }], parseChatCacheProof(request.known), chatCacheDigest);
+  expect(encoded.items).toEqual([]);
+  expect(encoded.reuse?.at(-1)?.append).toBe(' files');
+  receive(2, { type: 'page', delivery: 1, page: page(2, { ...encoded, state: running, next: null }) });
+  expect(store.items()[0]).toBe(prompt);
+  expect(store.confirmingLiveState()).toBe(false);
+  receive(2, { type: 'page', delivery: 2, page: page(2, { reset: false, state: running,
+    events: [{ type: 'delta', id: 'reply', text: '.' }] }) });
+  expect(store.exchanges()[0]?.answer).toBe('Checking both files.');
+});
+
+it('abandons late cache verification on navigation and retries an inapplicable conditional response once', async () => {
+  vi.useRealTimers();
+  const { store, bridge, receive } = setup({ stream: true });
+  const target = { scopeId: 'scope', taskId: 1, sessionId: 2 };
+  const elsewhere = { ...target, sessionId: 3 };
+  receive(0, { type: 'page', delivery: 1, page: page(2, { cacheVersion: 1, items: [item('old', 'user', 'Cached')] }) });
+  store.open(elsewhere, false, true);
+  store.open(target, false, true);
+  store.open(elsewhere, false, true);
+  store.open(target, false, true);
+  await vi.waitFor(() => expect(bridge.sessionChatWatch).toHaveBeenCalledTimes(4));
+  expect(bridge.sessionChatWatch.mock.calls[3]![1].known).toBeTruthy();
+  receive(3, { type: 'page', delivery: 1, page: page(2, { cacheVersion: 1, reuse: [{ at: 0, from: 6, count: 1 }] }) });
+  expect(bridge.sessionChatWatch).toHaveBeenCalledTimes(5);
+  expect(bridge.sessionChatWatch.mock.calls[4]![1].known).toBeUndefined();
+  receive(4, { type: 'page', delivery: 1, page: page(2, { cacheVersion: 1, items: [item('replacement', 'user', 'Rewritten')] }) });
+  expect(store.items().map(row => row.id)).toEqual(['replacement']);
 });
 
 it('shares the adjacent read with a reader who reaches the opening limit', async () => {

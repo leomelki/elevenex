@@ -1,4 +1,5 @@
 import type { DelegatedSessionWork, SessionAgentContext, SessionAgentSender, SessionAgentTurnEntry } from './session-agents';
+import type { SessionChatReuse } from './session-chat-cache';
 
 /** Bounded, provider-neutral conversation contracts. Raw provider payloads stay in main/backend. */
 export interface SessionChatTarget {
@@ -11,6 +12,8 @@ export interface SessionChatRead extends SessionChatTarget {
   readonly loadingMode?: 'window' | 'progressive';
   /** Request a larger compact snapshot on a cursorless progressive open. */
   readonly opening?: true;
+  /** Versioned fingerprints for a cached opening. Valid only with opening. */
+  readonly known?: string;
   /** Older engines can ignore this option and return ordinary transcript items. */
   readonly summarizeCompleted?: true;
   /** Include small recent saved turns in the completed view. */
@@ -27,6 +30,7 @@ export interface SessionChatWatch extends SessionChatTarget {
   readonly watchId: string;
   readonly loadingMode: 'window' | 'progressive';
   readonly opening?: true;
+  readonly known?: string;
   /** The last applied live cursor for this session and view. */
   readonly after?: string;
 }
@@ -483,6 +487,10 @@ export type SessionChatEvent =
   | { readonly type: "delta"; readonly id: string; readonly text: string }
   | { readonly type: "reset" };
 export interface SessionChatPage extends SessionChatTarget {
+  /** This engine supports conditional openings against saved and live history. */
+  readonly cacheVersion?: 1;
+  /** In a conditional reset, items contains only the rows outside these ranges. */
+  readonly reuse?: readonly SessionChatReuse[];
   readonly cursor: string;
   /** A reset replaces the visible tail after reconnect, log expiry or transcript rewrite. */
   readonly reset: boolean;

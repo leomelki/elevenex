@@ -5,6 +5,7 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('ex-root router-outlet'));
   const select = id => capture.component('ex-machine-workspace', (owner, id) =>
     owner.store.selectSession({ taskId: '11', sessionId: id }), id);
+  const transfer = () => capture.component('ex-connected-workspace-demo', owner => owner.fixture.chat.lastOpening);
   const snapshot = () => capture.evaluate(() => {
     const owner = window.ng.getComponent(document.querySelector('ex-session-chat'));
     const viewport = document.querySelector('ex-chat-scroll .viewport');
@@ -13,6 +14,7 @@ export default async function* (capture) {
       records: owner.store.items().length, before: owner.store.before(), running: owner.store.running(),
       gap: Math.abs(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop),
       confirming: owner.store.confirmingLiveState(),
+      answer: owner.store.exchanges().at(-1)?.answer,
     };
   });
   for (const theme of ['light', 'dark']) {
@@ -65,6 +67,65 @@ export default async function* (capture) {
     await capture.component('ex-connected-workspace-demo', owner => owner.fixture.chat.holdReads(false));
     await capture.waitFor(() => !window.ng.getComponent(document.querySelector('ex-session-chat')).store.confirmingLiveState());
     assert.ok(await capture.evaluate(() => document.querySelector('ex-chat-scroll .viewport').scrollTop <= 1));
-    yield { name: theme + '-cached-start', inspect: [viewport, '[data-user-message="prompt-0"]'], metadata: cached };
+    const unchanged = await transfer();
+    assert.ok(unchanged.validatorBytes > 0 && unchanged.validatorBytes <= 4096);
+    assert.deepEqual([unchanged.rows, unchanged.reused, unchanged.appended], [0, 820, 0]);
+    yield { name: theme + '-cached-start', inspect: [viewport, '[data-user-message="prompt-0"]'], metadata: { cached, unchanged } };
+
+    for (const transition of ['continued', 'finished', 'started']) {
+      await select('102');
+      await capture.component('ex-connected-workspace-demo', async (owner, transition) => {
+        const fixture = owner.fixture.chat;
+        const source = await fixture.read({ taskId: 11, sessionId: 101, requestId: window.crypto.randomUUID(), opening: true });
+        const rows = [...source.value.items];
+        const state = { ...source.value.state };
+        const last = rows.at(-1);
+        if (transition === 'continued') rows[rows.length - 1] = { ...last, text: last.text + ' Almost done.' };
+        if (transition === 'finished') {
+          const index = rows.findIndex(row => row.id === 'prompt-5');
+          rows.splice(index, rows.length - index, { ...rows[index], completedTurn: { endId: last.id, revision: 'a'.repeat(64),
+            beforeReply: 432, total: 432, counts: { read: 216 }, failures: 0, reply: [{ ...last, text: 'Both changes passed.' }] } });
+          state.phase = 'idle'; state.canInterrupt = false; delete state.activePromptId;
+        }
+        if (transition === 'started') {
+          const user = { ...rows[0], id: 'next-prompt', text: 'Check the next change.' };
+          rows.push(user, { ...user, kind: 'assistant', id: 'next-reply', text: 'Checking the next change.' });
+          state.phase = 'running'; state.canInterrupt = true; state.activePromptId = user.id;
+        }
+        fixture.seed(101, { items: rows, state }); fixture.holdReads(true);
+      }, transition);
+      await select('101');
+      await capture.waitFor(() => window.ng.getComponent(document.querySelector('ex-session-chat')).store.confirmingLiveState());
+      if (transition === 'continued') await capture.fill('ex-composer textarea', 'Keep my draft while the reply continues');
+      const after = await capture.component('ex-connected-workspace-demo', async (owner, transition) => {
+        const root = document.querySelector('ex-session-chat');
+        const reader = root.querySelector('ex-chat-scroll .viewport'), anchor = root.querySelector('[data-user-message="prompt-2"]');
+        const composer = root.querySelector('ex-composer'), editor = composer.querySelector('textarea');
+        if (transition === 'finished') {
+          reader.scrollTop += anchor.getBoundingClientRect().top - reader.getBoundingClientRect().top - 40;
+          reader.dispatchEvent(new window.Event('scroll'));
+          await new Promise(requestAnimationFrame); await new Promise(requestAnimationFrame);
+        }
+        const top = anchor.getBoundingClientRect().top;
+        const focused = document.activeElement === editor;
+        owner.fixture.chat.holdReads(false);
+        while (window.ng.getComponent(root).store.confirmingLiveState()) await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+        return { anchorMounted: anchor.isConnected, composerMounted: composer.isConnected,
+          shift: anchor.getBoundingClientRect().top - top, keptFocus: focused && document.activeElement === editor,
+          draft: editor.value, offset: reader.scrollTop };
+      }, transition);
+      assert.ok(after.anchorMounted && after.composerMounted);
+      if (transition === 'continued') assert.ok(after.keptFocus && after.draft === 'Keep my draft while the reply continues');
+      if (transition === 'finished') assert.ok(after.offset > 0 && Math.abs(after.shift) <= 1, 'Completion moved the row being read');
+      const visible = await snapshot(), wire = await transfer();
+      if (transition !== 'finished') assert.ok(visible.gap <= 1, 'Opening changes must preserve end following');
+      assert.equal(visible.running, transition !== 'finished');
+      assert.equal(visible.answer, transition === 'continued' ? 'Checking both changes. Almost done.'
+        : transition === 'finished' ? 'Both changes passed.' : 'Checking the next change.');
+      assert.equal(wire.rows, transition === 'continued' ? 0 : transition === 'finished' ? 1 : 2);
+      assert.ok(wire.reused >= 386 && wire.validatorBytes <= 4096);
+      yield { name: theme + '-reopened-' + transition, inspect: [viewport, 'ex-composer'], metadata: { visible, wire, after } };
+    }
   }
 }

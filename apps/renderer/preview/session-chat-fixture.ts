@@ -1,6 +1,8 @@
 import { sessionActivityWork } from './session-activity-fixture';
 import { previewChatImage } from './session-chat-media-fixture';
 import { ChatOpeningWindow } from '../src/app/session-chat/session-chat-tail';
+import { chatCacheDigest } from '../src/app/session-chat/session-chat-conditional';
+import { conditionalChatRows, parseChatCacheProof } from '@elevenex/shared';
 import type { DestroyRef } from "@angular/core";
 import { sessionCodexFileItems, sessionShellItems, sessionToolItems } from './session-tools-fixture';
 import { sessionTimelineItems, type TimelineScene } from './session-timeline-fixture';
@@ -706,6 +708,7 @@ export class SessionChatFixture {
   }
   private readsHeld = false;
   private readonly openingWindow = new ChatOpeningWindow();
+  lastOpening?: { rows: number; reused: number; appended: number; validatorBytes: number };
   private readonly heldReads = new Map<string, () => void>();
   /** Controlled transport latency for first-frame/session-switch regressions. */
   holdReads(held: boolean): void {
@@ -836,6 +839,11 @@ export class SessionChatFixture {
     );
     const reset =
       !input.after || !!input.before || Number(input.after) < this.resetVersion;
+    const opening = input.opening ? await conditionalChatRows(items, parseChatCacheProof(input.known), chatCacheDigest) : undefined;
+    if (opening) this.lastOpening = { rows: opening.items.length,
+      reused: opening.reuse?.reduce((sum, range) => sum + range.count, 0) ?? 0,
+      appended: opening.reuse?.reduce((sum, range) => sum + (range.append?.length ?? 0), 0) ?? 0,
+      validatorBytes: input.known?.length ?? 0 };
     return {
       ok: true,
       value: {
@@ -845,6 +853,7 @@ export class SessionChatFixture {
         reset,
         leadingPrompt: items[0]?.kind === 'user' ? null : session.items.slice(0, start >= 0 ? start : Math.max(0, end - limit)).reverse().find(item => item.kind === 'user') ?? null,
         items: reset ? items : [],
+        ...opening,
         events: !reset ? items.map((item) => ({ type: "item", item })) : [],
         before: (start > 0 || end > limit) ? (items[0]?.id ?? null) : null,
         next: end < session.items.length ? (items.at(-1)?.id ?? null) : null,

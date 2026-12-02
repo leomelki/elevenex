@@ -16,6 +16,7 @@ import {
   ELEVENEX_BRIDGE,
 } from "../backend/backend-client.service";
 import { SessionChatDrafts, SessionDraft } from "./session-chat-drafts";
+import { chatBodyRevision } from './session-chat-body-cache';
 import { SessionChatComponent } from "./session-chat.component";
 import { MarkdownComponent, NowLineComponent, PresetCreatorComponent } from "../conversation";
 
@@ -675,9 +676,9 @@ describe("connected chat reply rendering", () => {
     const prompt = "Explain the changes. ".repeat(3300) + "End of saved prompt.";
     const answer = "Verification output ".repeat(920) + "\n\n| Check | Result |\n| --- | --- |\n| Final check | Verified inline |\n";
     const savedPrompt = { ...item("prompt", "user", prompt.slice(0, 64000)), truncated: true,
-      textSource: { total: prompt.length, revision: "a".repeat(64) } };
+      textSource: { total: prompt.length, revision: await chatBodyRevision(prompt) } };
     const savedReply = { ...item("answer", "assistant", answer.slice(0, 16000)), truncated: true,
-      textSource: { total: answer.length, revision: "b".repeat(64) } };
+      textSource: { total: answer.length, revision: await chatBodyRevision(answer) } };
     const assignment = { ...item("assignment", "user", "Investigate the parallel receipts.\n".repeat(10) + "End of assignment."),
       sender: { session: { sessionId: 7 }, purpose: "assignment" as const } };
     const { fixture, root, bridge, publish } = setup([savedPrompt, savedReply, assignment]);
@@ -702,12 +703,15 @@ describe("connected chat reply rendering", () => {
     root.querySelector<HTMLButtonElement>('button[aria-label="Copy reply (C)"]')?.click();
     expect(bridge.writeClipboardText).toHaveBeenLastCalledWith(answer);
     currentAnswer = answer.replace("Verified inline", "Reconciled after reload");
-    const updated = { ...savedReply, textSource: { total: currentAnswer.length, revision: "c".repeat(64) } };
+    const updated = { ...savedReply, textSource: { total: currentAnswer.length, revision: await chatBodyRevision(currentAnswer) } };
     publish({ taskId: 1, sessionId: 2, state, cursor: "reset", reset: true, before: null, items: [savedPrompt, updated, assignment], events: [] });
     await fixture.componentInstance.store.refresh();
     await settle(fixture);
     expect(root.querySelector("ex-turn")).toBe(turn);
-    expect(turn?.querySelector(".answer table")?.textContent).toContain("Reconciled after reload");
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(turn?.querySelector(".answer table")?.textContent).toContain("Reconciled after reload");
+    });
     expect(turn?.textContent).not.toContain("Verified inline");
   });
 

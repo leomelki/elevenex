@@ -1,5 +1,6 @@
 import { isSessionChatDeliveryId } from '@elevenex/shared';
 import { parseChangeSummary } from "./session-chat-changes";
+import { parseChatReuse } from './session-chat-cache';
 import { parseAgentContext, parseAgentEntry, parseAgentSender, parseDelegatedWork } from './session-agent-values';
 import {
   SESSION_CHAT_FULL_TIMELINE_SLOTS,
@@ -44,8 +45,8 @@ import type {
   SessionChatWork,
   SessionChatWorkEvent,
 } from "@elevenex/shared";
-import { chatObject, chatText, invalid } from "./session-chat-values";
-export { chatObject, chatText } from "./session-chat-values";
+import { chatObject, chatText, invalid, parseChatTextSource } from "./session-chat-values";
+export { chatObject, chatText, parseChatTextSource } from "./session-chat-values";
 function bool(value: unknown): boolean {
   if (typeof value !== "boolean") throw invalid();
   return value;
@@ -158,12 +159,6 @@ function execution(value: unknown): NonNullable<SessionChatItem["execution"]> {
     ...(raw["cwd"] !== undefined ? { cwd: chatText(raw["cwd"], 4000) } : {}),
     ...(raw["interrupted"] !== undefined ? { interrupted: bool(raw["interrupted"]) } : {}),
   };
-}
-export function parseChatTextSource(value: unknown) {
-  const raw = chatObject(value), revision = raw['revision'], total = raw['total'];
-  if (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision) ||
-      typeof total !== 'number' || !Number.isSafeInteger(total) || total < 1) throw invalid();
-  return { revision, total };
 }
 function item(value: unknown): SessionChatRecord {
   const raw = chatObject(value),
@@ -817,9 +812,10 @@ export function parseChatPage(
   summarizeCompleted = false,
   deferToolDetails = false,
   opening = false,
+  known?: string,
 ): SessionChatPage {
   const raw = chatObject(value);
-  return { ...parseChatPageWindow(raw, taskId, sessionId, loadingMode, summarizeCompleted, deferToolDetails, opening),
+  return { ...parseChatPageWindow(raw, taskId, sessionId, loadingMode, summarizeCompleted, deferToolDetails, opening, known),
     state: parseChatState(raw['state'], sessionId, taskId) };
 }
 
@@ -831,6 +827,7 @@ export function parseChatPageWindow(
   summarizeCompleted = false,
   deferToolDetails = false,
   opening = false,
+  known?: string,
 ): Omit<SessionChatPage, 'state'> {
   if (raw["taskId"] !== taskId || raw["sessionId"] !== sessionId)
     throw invalid();
@@ -840,6 +837,10 @@ export function parseChatPageWindow(
   const limit = loadingMode === 'window' ? 320 : 80;
   const items = array(raw['items'], opening && reset ? SESSION_CHAT_OPENING_RECORDS : limit,
     value => historyItem(value, summarizeCompleted, deferToolDetails));
+  const cacheable = opening && reset && raw['cacheVersion'] === 1;
+  if (raw['reuse'] !== undefined && (!cacheable || raw['next'] != null ||
+      !Array.isArray(raw['events']) || raw['events'].length)) throw invalid();
+  const reuse = raw['reuse'] === undefined ? undefined : parseChatReuse(raw['reuse'], known, items.length);
   if (opening) {
     let turns = 0, records = items.length;
     for (const item of items) {
@@ -854,6 +855,8 @@ export function parseChatPageWindow(
     ...(leadingPrompt !== undefined ? { leadingPrompt } : {}),
     cursor: chatText(raw["cursor"], 200),
     reset,
+    ...(cacheable ? { cacheVersion: 1 as const } : {}),
+    ...(reuse ? { reuse } : {}),
     before: nullable(raw["before"]),
     ...(raw["next"] !== undefined ? { next: nullable(raw["next"]) } : {}),
     items,

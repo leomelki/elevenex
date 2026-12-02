@@ -3,6 +3,7 @@ import { handleForWindow, sendToWindow, type TrustedSender } from '../ipc';
 import type { BackendClient } from './client';
 import { SessionChatConnection } from './session-chat-stream';
 import { chatEventId } from './session-chat-stream-reader';
+import { chatCacheProof } from './session-chat-cache';
 import { chatId, chatObject, requestId } from './session-chat-validation';
 
 function scopeId(value: unknown): string {
@@ -33,13 +34,13 @@ export function registerSessionChatStreamIpc(client: BackendClient, trusted: Tru
         throw new Error('Invalid conversation stream view or cursor.');
       const watch: SessionChatWatch = {
         taskId: chatId(raw['taskId']), sessionId: chatId(raw['sessionId']),
-        watchId: requestId(raw['watchId']), loadingMode, after, opening,
+        watchId: requestId(raw['watchId']), loadingMode, after, opening, known: chatCacheProof(raw['known'], opening),
       };
       const existing = find(window, scope, watch.watchId);
       if (existing) {
         if (existing.watch.taskId !== watch.taskId || existing.watch.sessionId !== watch.sessionId ||
             existing.watch.loadingMode !== watch.loadingMode || existing.watch.after !== watch.after ||
-            existing.watch.opening !== watch.opening)
+            existing.watch.opening !== watch.opening || existing.watch.known !== watch.known)
           throw new Error('Conversation watch ID is already in use.');
         return { ok: true as const, value: { accepted: true as const } };
       }

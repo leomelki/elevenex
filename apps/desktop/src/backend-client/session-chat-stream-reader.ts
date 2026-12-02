@@ -85,7 +85,8 @@ export function parseChatStreamPage(frame: ChatEventFrame, watch: SessionChatWat
   const raw = chatObject(payload);
   if (raw['after'] !== (after ?? null)) throw invalidResponse();
   const data = chatObject(raw['page']);
-  const page = parseChatPageWindow(data, watch.taskId, watch.sessionId, watch.loadingMode, watch.loadingMode === 'progressive', true, watch.opening && !after);
+  const page = parseChatPageWindow(data, watch.taskId, watch.sessionId, watch.loadingMode, watch.loadingMode === 'progressive', true,
+    watch.opening && !after, after ? undefined : watch.known);
   if (page.cursor !== frame.id || page.next !== null ||
       (page.reset ? page.events.length !== 0 : !after || page.items.length !== 0 || page.leadingPrompt !== undefined))
     throw invalidResponse();

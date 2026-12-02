@@ -390,7 +390,13 @@ latest saved page, including provider writes that happened without a live event.
 A connection interruption in the selected conversation resumes from its last
 applied cursor. When the cache contains a running, waiting or dispatching turn,
 the reader can scroll immediately. Live controls wait for current engine state.
-The fresh snapshot reconciles changed activity and drops rewound records.
+On a supporting engine the workspace prepares a validator for the retained rows
+in idle time. Reopening can join that preparation or generate it on demand.
+The current state confirms controls, while matching row ranges keep their
+existing objects. A text append updates just that reply. The fresh opening order
+removes rewound rows and places new prompts and saved turn summaries correctly.
+Navigation or hiding invalidates an outstanding comparison. Older engines
+continue with their ordinary bounded openings.
 The backend provider's source-history
 API remains a full-history read, so a cold provider parse can still dominate
 initial latency.
@@ -975,6 +981,13 @@ overtake it. The input remains editable. A paused backend queue stays paused;
 automatic delivery joins that queue instead of restarting the agent.
 
 ## Tool timeline and original content
+
+The workspace also retains up to 64 verified long message bodies, with a combined
+limit of two million UTF-16 code units. An exact content revision restores its text
+immediately. A growing body can fetch just its suffix. The reader verifies the
+assembled UTF-16LE SHA-256 revision before displaying the result and re-reads
+from the inline prefix if the saved text changed. Unversioned legacy previews
+continue through their original reader.
 
 Message bodies render inline. The selected chat automatically fills in long
 message text through bounded, cancellable content reads for its mounted window.

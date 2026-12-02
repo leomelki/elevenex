@@ -27,7 +27,7 @@ export class SessionChatDrafts {
   readonly history = new SessionChatHistoryCache(() => this.scope);
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => { this.environment = undefined; });
+    inject(DestroyRef).onDestroy(() => { this.environment = undefined; this.scope = ''; this.history.clear(); });
   }
 
   selectMachine(environment: EnvironmentSelection): void {

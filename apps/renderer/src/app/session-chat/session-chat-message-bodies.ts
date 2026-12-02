@@ -2,6 +2,7 @@ import { signal } from '@angular/core';
 import type { SessionChatItem, SessionChatRecord } from '@elevenex/shared';
 import type { SessionChatClient } from '../backend/session-chat-client.service';
 import type { ChatSelection } from './session-chat.store';
+import { chatBodyRevision, type SessionChatBodyCache } from './session-chat-body-cache';
 
 const LEGACY_SUFFIX = '\n… [display shortened]';
 const CONCURRENT_READS = 2;
@@ -44,7 +45,7 @@ export class SessionChatMessageBodies {
   private selection: ChatSelection | null = null;
   private available = false;
 
-  constructor(private readonly client: Pick<SessionChatClient, 'content' | 'cancel'>) {}
+  constructor(private readonly client: Pick<SessionChatClient, 'content' | 'cancel'>, private readonly cache?: SessionChatBodyCache) {}
 
   select(selection: ChatSelection | null, retain = false): void {
     this.pause();
@@ -81,7 +82,13 @@ export class SessionChatMessageBodies {
       const current = this.desired.get(id);
       return current && this.compatible(body.source, current);
     }));
-    if (retained.size !== bodies.size) this.bodies.set(retained);
+    let restored = false;
+    if (this.selection && this.cache) for (const [id, source] of this.desired) {
+      if (retained.get(id)?.source.textSource?.revision === source.textSource?.revision) continue;
+      const text = this.cache.get(this.selection, source);
+      if (text !== undefined) { retained.set(id, { source, text }); restored = true; }
+    }
+    if (restored || retained.size !== bodies.size) this.bodies.set(retained);
     this.refreshLegacy(available && live ? this.legacyReply(records) : undefined);
     this.pump();
   }
@@ -182,8 +189,9 @@ export class SessionChatMessageBodies {
   private async load(selection: ChatSelection, read: Read): Promise<void> {
     const { source, requestId } = read;
     const textSource = source.textSource;
-    const chunks = textSource ? [source.text] : [];
-    let offset = textSource ? source.text.length : 0;
+    let cachedPrefix = this.cache?.prefix(selection, source);
+    const chunks = textSource ? [cachedPrefix ?? source.text] : [];
+    let offset = chunks[0]?.length ?? 0;
     let total = textSource?.total;
     while (!read.cancelled) {
       const result = await this.client.content(selection.scopeId, {
@@ -208,7 +216,22 @@ export class SessionChatMessageBodies {
           page.total !== total || page.revision !== textSource?.revision ||
           end > total || (page.nextOffset === null ? end !== total : page.nextOffset !== end || end <= offset || end >= total)) return;
       chunks.push(page.text);
-      if (page.nextOffset === null) break;
+      if (page.nextOffset === null) {
+        if (cachedPrefix) {
+          const revision = await chatBodyRevision(chunks.join('')).catch(() => undefined);
+          if (read.cancelled) return;
+          if (revision !== textSource?.revision) {
+            if (this.bodies().get(source.id)?.text === cachedPrefix)
+              this.bodies.update(previous => { const next = new Map(previous); next.delete(source.id); return next; });
+            cachedPrefix = undefined;
+            chunks.length = 0;
+            chunks.push(source.text);
+            offset = source.text.length;
+            continue;
+          }
+        }
+        break;
+      }
       offset = page.nextOffset;
     }
     const current = this.desired.get(source.id);
@@ -223,6 +246,7 @@ export class SessionChatMessageBodies {
     }
     const previous = this.bodies().get(source.id);
     if (previous?.text === text && sourceKey(previous.source) === sourceKey(source)) return;
+    this.cache?.remember(selection, source, text);
     this.bodies.update(previous => new Map(previous).set(source.id, { source, text }));
   }
 }

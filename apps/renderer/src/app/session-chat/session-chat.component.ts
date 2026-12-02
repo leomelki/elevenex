@@ -181,7 +181,7 @@ export class SessionChatComponent {
   protected readonly exchanges = computed(() => this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId),
     { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
   protected readonly delegated = computed(() => this.store.state()?.delegation);
-  protected readonly agentNavigationDisabled = computed(() => this.store.offline() || this.agentNavigationBusy());
+  protected readonly agentNavigationDisabled = computed(() => this.store.offline() || this.store.confirmingLiveState() || this.agentNavigationBusy());
   protected readonly agentTitle = sessionAgentTitle;
   protected readonly agentIdentity = agentIdentity;
   protected readonly decisionAgents = computed(() => this.archived() ? [] :

@@ -1,4 +1,5 @@
 import { registerChatAgents } from './session-chat-agents';
+import { chatCacheProof } from './session-chat-cache';
 import { SESSION_CHAT_PROMPT_LIMIT } from '@elevenex/shared';
 import { registerChatAttachments } from './session-chat-attachments';
 import { registerSessionChatMedia } from './session-chat-media';
@@ -70,6 +71,8 @@ export function registerSessionChatIpc(
           raw['before'] !== undefined || raw['following'] !== undefined || raw['after'] !== undefined))
         throw new Error('Invalid conversation opening.');
       if (opening) query.set('opening', '1');
+      const known = chatCacheProof(raw['known'], opening);
+      if (known) query.set('known', known);
       if (raw["after"] !== undefined)
         query.set("after", chatText(raw["after"], 200));
       if (raw["before"] !== undefined)
@@ -99,6 +102,7 @@ export function registerSessionChatIpc(
             summarizeCompleted,
             deferDetails,
             opening,
+            known,
           ),
         15000,
       );
