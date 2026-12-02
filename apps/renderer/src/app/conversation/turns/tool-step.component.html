@@ -63,7 +63,7 @@
   </button>
   <ex-fold #fold [id]="bodyId" [open]="bodyOpen()">
     @if (imagePanel() || (deferred() ? !!painted() : expanded() || contentMounted())) {
-      <div exAutoHeight>
+      <div [exAutoHeight]="bodyOpen()">
         <div class="body-content">
           @if (imagePanel(); as panel) {
             <div class="tool-images">
@@ -107,19 +107,19 @@
                 />
               }
             }
-          } @else if (presentation(); as content) {
+          } @else if (inlineEvidence()?.presentation; as content) {
             <ex-tool-content
               [presentation]="content"
               [status]="status()"
               [copiedCode]="copiedCode()"
-              [fullContent]="fullContent()"
+              [fullContent]="inlineEvidence()?.fullContent"
               (copyCode)="copyCode.emit($event)"
               (openLink)="openLink.emit($event)"
               (openFile)="openFile.emit($event)"
               (contentRequested)="contentRequested.emit($event)"
             />
-          } @else if (output()) {
-            <pre tabindex="0" aria-label="Tool output">{{ output() }}</pre>
+          } @else if (inlineEvidence()?.output; as captured) {
+            <pre tabindex="0" aria-label="Tool output">{{ captured }}</pre>
           }
         </div>
       </div>

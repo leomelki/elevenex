@@ -7,6 +7,25 @@ import type { ToolDetailsProvider, ToolDetailsState, ToolImageProvider, ToolPres
 afterEach(() => vi.useRealTimers());
 
 describe("tool evidence", () => {
+  it('holds collapsed inline output steady and displays the newest output on reopening', () => {
+    const fixture = TestBed.createComponent(ToolStepComponent);
+    fixture.componentRef.setInput('detail', 'Build');
+    fixture.componentRef.setInput('output', 'First line');
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    const button = host.querySelector<HTMLButtonElement>('.head')!;
+    button.click();
+    fixture.detectChanges();
+    expect(host.querySelector('pre')?.textContent).toBe('First line');
+    button.click();
+    fixture.detectChanges();
+    fixture.componentRef.setInput('output', 'First line\nSecond line');
+    fixture.detectChanges();
+    expect(host.querySelector('pre')?.textContent).toBe('First line');
+    button.click();
+    fixture.detectChanges();
+    expect(host.querySelector('pre')?.textContent).toBe('First line\nSecond line');
+  });
   it('mounts a viewed image inside the disclosure only after opening and releases it on close', async () => {
     const fixture = TestBed.createComponent(ToolStepComponent);
     const image = { itemId: 'receipt', mediaId: '0', caption: 'Capture', path: '/capture.png' };

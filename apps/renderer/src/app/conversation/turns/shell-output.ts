@@ -11,6 +11,10 @@ export type TerminalLine = readonly TerminalSpan[];
 
 /** Parse only the tail of pathological output; providers already cap what they capture. */
 const MAX_PARSED_CHARACTERS = 100_000;
+// CR and control bytes require terminal semantics. Ordinary logs can go
+// straight to unstyled lines without allocating ANSI parser entries.
+// eslint-disable-next-line no-control-regex -- Detect terminal control bytes.
+const TERMINAL_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 const NAMED_COLORS = [
   "black",
   "red",
@@ -53,6 +57,13 @@ export function parseTerminalOutput(raw: string): TerminalLine[] {
     // eslint-disable-next-line no-control-regex -- Strip terminal OSC control bytes, never interpret their payload.
     .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)?/g, "")
     .replace(/\r\n/g, "\n");
+  if (!TERMINAL_CONTROLS.test(source)) {
+    if (!source) return [];
+    const lines = source.split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    if (lines.length === 1 && !lines[0]) return [];
+    return lines.map(text => text ? [{ text, fg: null, bg: null, decoration: "" }] : []);
+  }
   const lines: TerminalSpan[][] = [[]];
   // A carriage return only overwrites once new text arrives, like a real cursor return.
   let cursor: number | null = null;

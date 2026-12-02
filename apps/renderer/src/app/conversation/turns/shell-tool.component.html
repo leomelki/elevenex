@@ -51,13 +51,9 @@
     />
     <ex-icon-button
       size="sm"
-      [icon]="copiedCode() === plain() && !!plain() ? 'check' : 'copy'"
-      [label]="
-        copiedCode() === plain() && !!plain()
-          ? 'Output copied'
-          : 'Copy captured output'
-      "
-      [disabled]="!plain()"
+      [icon]="outputCopied() ? 'check' : 'copy'"
+      [label]="outputCopied() ? 'Output copied' : 'Copy captured output'"
+      [disabled]="!count()"
       (pressed)="copyRequested.emit(plain())"
     />
   </div>

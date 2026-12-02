@@ -43,6 +43,10 @@ export class ShellToolComponent {
   private readonly source = computed(() => this.shell().output);
   private readonly lines = computed(() => parseTerminalOutput(this.source()));
   readonly plain = computed(() => terminalPlainText(this.lines()));
+  readonly outputCopied = computed(() => {
+    const copied = this.copiedCode();
+    return !!copied && copied === this.plain();
+  });
   readonly window = computed(() =>
     shellOutputWindow(this.reading() ?? this.lines(), this.expanded()),
   );

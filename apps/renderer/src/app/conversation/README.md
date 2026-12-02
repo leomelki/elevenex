@@ -96,7 +96,8 @@ immediately on a non-touch press. The owner bounds the concurrent warm-ups,
 evicts the oldest beyond that bound and lets the later observation join them; plain provider functions omit it.
 ToolStep keeps the heading in place until the evidence or a retry
 action is ready, pulsing it only when the read outlasts 120 ms. Fold owns opening and closing, and one AutoHeight wrapper
-owns updates to the already open body. Inline evidence uses the same disclosure.
+owns updates to the already open body. Collapsed inline evidence retains its
+reader controls and pauses body updates until reopened.
 Supply `WorkStep.images` with transcript addresses and pass a `toolImages`
 provider to Chat, Turn or WorkTimeline for a viewed image. The tool disclosure
 requests a compact preview when opened and releases it after the fold closes.

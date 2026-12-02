@@ -14,6 +14,8 @@ describe("captured shell output", () => {
       "progress 90%\nfinished",
     );
     expect(plain("keep\r")).toBe("keep");
+    expect(parseTerminalOutput("\n")).toEqual([]);
+    expect(plain("π\ttext\n\n")).toBe("π\ttext\n");
     expect(plain("\u001b[31mABCDE\r\u001b[32mhi\u001b[0m!")).toBe("hi!DE");
   });
   it("maps ANSI colors to theme tokens and emits bounded style data, never HTML", () => {

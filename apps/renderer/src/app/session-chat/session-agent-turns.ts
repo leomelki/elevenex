@@ -22,29 +22,25 @@ type Runtime = {
 type AgentState = Pick<SessionChatState, 'work' | 'provider' | 'delegation' | 'nativeAgentInspection'>;
 type Launch = { readonly key: string; readonly entry: SessionAgentTurnEntry };
 
-function indexRuntime(state: AgentState | null, exchanges: readonly ChatExchange[]): Runtime {
+function indexRuntime(work: AgentState['work'], entries: readonly SessionAgentTurnEntry[]): Runtime {
   const native = new Map<string, SessionChatBackgroundWork>(), recent = new Map<string, SessionChatWorkEvent>();
-  for (const item of state?.work?.running ?? []) {
+  for (const item of work?.running ?? []) {
     if (item.agentId) native.set(item.agentId, item);
     if (item.parentToolUseId) native.set(item.parentToolUseId, item);
   }
-  for (const item of state?.work?.recent ?? []) {
+  for (const item of work?.recent ?? []) {
     if (item.agentId) recent.set(item.agentId, item);
     if (item.parentToolUseId) recent.set(item.parentToolUseId, item);
   }
   const references = new Map<number, SessionAgentReference>();
   const nativeOutcomes = new Map<string, SessionAgentTurnEntry>();
-  for (const exchange of exchanges) {
-    const add = (entry: SessionAgentTurnEntry | undefined) => {
-      const reference = entry?.result?.session;
-      if (reference?.title) references.set(reference.sessionId, reference);
-      if (entry?.operation.type === 'native-wait' && entry.endedAt)
-        for (const agent of entry.result?.agents ?? []) nativeOutcomes.set(agent.agentId, entry);
-    };
-    for (const entry of exchange.agentIndex ?? []) add(entry);
-    for (const step of exchange.steps) add(step.agentEntry);
+  for (const entry of entries) {
+    const reference = entry.result?.session;
+    if (reference?.title) references.set(reference.sessionId, reference);
+    if (entry.operation.type === 'native-wait' && entry.endedAt)
+      for (const agent of entry.result?.agents ?? []) nativeOutcomes.set(agent.agentId, entry);
   }
-  return { native, recent, references, nativeOutcomes, sessions: new Map(state?.work?.sessions?.map(item => [item.session.sessionId, item])) };
+  return { native, recent, references, nativeOutcomes, sessions: new Map(work?.sessions?.map(item => [item.session.sessionId, item])) };
 }
 
 function target(session?: SessionAgentReference): AgentWorkTarget | undefined {
@@ -285,20 +281,44 @@ function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | n
 
 /** Keeps unaffected turns referentially stable through child-only feed updates. */
 export class SessionAgentTurnProjection {
-  private readonly cache = new WeakMap<ChatExchange, { signature: string; exchange: ChatExchange }>();
+  private readonly cache = new WeakMap<ChatExchange, { signature?: string; exchange: ChatExchange; context: object }>();
+  private readonly stepEntries = new WeakMap<readonly WorkStep[], readonly SessionAgentTurnEntry[]>();
+  private indexed?: { work: AgentState['work']; entries: readonly SessionAgentTurnEntry[]; runtime: Runtime };
+  private context?: { runtime: Runtime; provider: AgentState['provider'] | undefined; delegation: AgentState['delegation'];
+    inspection: AgentState['nativeAgentInspection']; taskId?: number };
 
   project(exchanges: readonly ChatExchange[], state: AgentState | null, taskId?: number): readonly ChatExchange[] {
-    const runtime = indexRuntime(state, exchanges);
+    const entries: SessionAgentTurnEntry[] = [];
+    for (const exchange of exchanges) {
+      let fromSteps = this.stepEntries.get(exchange.steps);
+      if (!fromSteps) {
+        fromSteps = exchange.steps.flatMap(step => step.agentEntry ? [step.agentEntry] : []);
+        this.stepEntries.set(exchange.steps, fromSteps);
+      }
+      if (exchange.agentIndex) for (const entry of exchange.agentIndex) entries.push(entry);
+      for (const entry of fromSteps) entries.push(entry);
+    }
+    const work = state?.work, previous = this.indexed;
+    const indexed = previous && previous.work === work && previous.entries.length === entries.length &&
+      entries.every((entry, index) => entry === previous.entries[index])
+      ? previous : { work, entries, runtime: indexRuntime(work, entries) };
+    this.indexed = indexed;
+    const runtime = indexed.runtime, current = this.context;
+    const provider = state?.provider, delegation = state?.delegation, inspection = state?.nativeAgentInspection;
+    const context = current && current.runtime === runtime && current.provider === provider &&
+      current.delegation === delegation && current.inspection === inspection && current.taskId === taskId
+      ? current : { runtime, provider, delegation, inspection, taskId };
+    this.context = context;
     return exchanges.map(exchange => {
+      const old = this.cache.get(exchange);
+      if (old?.context === context) return old.exchange;
       const next = project(exchange, runtime, state, taskId);
-      if (next === exchange) return exchange;
-      const signature = JSON.stringify([next.agentCards, next.sender, next.returnedTo,
+      const signature = next === exchange ? undefined : JSON.stringify([next.agentCards, next.sender, next.returnedTo,
         next.steps.flatMap(step => step.agentAction || step.agentBoard || step.agentReply
           ? [[step.id, step.agentAction, step.agentBoard?.wait, step.agentReply?.session]] : [])]);
-      const old = this.cache.get(exchange);
-      if (old?.signature === signature) return old.exchange;
-      this.cache.set(exchange, { signature, exchange: next });
-      return next;
+      const projected = old && old.signature === signature ? old.exchange : next;
+      this.cache.set(exchange, { signature, exchange: projected, context });
+      return projected;
     });
   }
 }

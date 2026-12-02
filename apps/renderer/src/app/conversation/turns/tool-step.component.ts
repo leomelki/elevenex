@@ -148,6 +148,18 @@ export class ToolStepComponent implements OnChanges {
   });
   protected readonly bodyOpen = computed(() => this.visible() &&
     (!!this.imagePanel() || (this.deferred() ? !!this.painted() : this.hasContent())));
+  // Keep the mounted reader state and the closing animation's content.
+  // Output received while collapsed only reaches the view when it opens again.
+  protected readonly inlineEvidence = linkedSignal<boolean, {
+    readonly presentation?: ToolPresentation;
+    readonly output: string;
+    readonly fullContent?: ToolContentSource;
+  } | undefined>({
+    source: () => this.visible(),
+    computation: (visible, previous) => visible ? {
+      presentation: this.presentation(), output: this.output(), fullContent: this.fullContent(),
+    } : previous?.value,
+  });
 
   constructor() {
     effect(cleanup => {
