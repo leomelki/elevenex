@@ -37,7 +37,7 @@ jobs:
         run: pnpm --filter elevenex-backend... install --frozen-lockfile --ignore-scripts
       - name: Prepare shared packages and SQLite
         run: |
-          pnpm --filter @elevenex/shared --filter @elevenex/browser-network --filter @elevenex/browser-inspection --filter @elevenex/browser-agent build
+          pnpm --filter @elevenex/artefact-preview --filter @elevenex/shared --filter @elevenex/browser-network --filter @elevenex/browser-inspection --filter @elevenex/browser-agent build
           pnpm --dir apps/backend rebuild better-sqlite3
       - name: Build isolated legacy Git
         if: matrix.git == 'legacy'

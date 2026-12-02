@@ -207,3 +207,59 @@ request. The Electron shell keeps its separate CSP and preload boundary.
 The viewer accepts only bounded UI messages for readiness and selection.
 Markdown, text, raster images and charts render through their
 native desktop components.
+
+## Hosted HTML previews
+
+The web host serves saved revisions over HTTPS to a sandboxed iframe in a
+regular browser. Desktop and web use `@elevenex/artefact-preview` for bundle
+paths, MIME types, HTML responses and the theme, zoom and selection bridge.
+Each host loads the selected snapshot once. The snapshot indexes the published
+file paths and decodes each requested asset on first use. Relative module
+imports, fetches and links use the browser's normal URL resolution.
+
+### Deployment
+
+Choose a dedicated registrable domain for untrusted previews, separate from
+the application, its login cookies and engine APIs. Configure the engine with
+all three settings to start the preview listener. With the settings unset, the
+engine starts in its usual desktop configuration.
+
+| Engine setting | Example | Purpose |
+| --- | --- | --- |
+| `ELEVENEX_WEB_ORIGIN` | `https://app.example.com` | Exact trusted parent origin for framing and UI messages |
+| `ELEVENEX_PREVIEW_DOMAIN` | `previews.example.net` | Suffix for random per-open hostnames |
+| `ELEVENEX_PREVIEW_PORT` | `4319` | Private HTTP listener on IPv4 loopback |
+
+Point wildcard DNS and TLS for `*.previews.example.net` at a reverse proxy.
+Forward that virtual host exclusively to `127.0.0.1:4319`, preserving the
+original Host header. Keep the engine API on its existing private transport.
+Preview hostnames are short-lived bearer capabilities. Exclude them from access
+logs, analytics and caches. For multiple engine instances, route each issued
+hostname back to its issuing instance.
+
+### Opening a preview from a web application
+
+1. The application's authenticated server authorizes the user's access to the
+   task, then calls `POST /api/desktop-workspace/tasks/:taskId/artefacts/:id/previews`
+   over the private engine transport. Optional `revision` and `page` query
+   parameters select an exact version and bundled HTML page. The engine
+   snapshots the current revision when the caller omits `revision`.
+2. The reply contains `artefact`, `payload: { kind: "html", url }`, `leaseId`
+   and `expiresAt` (Unix milliseconds). The server retains the lease ID for
+   cleanup and passes the view to the client. Configure Angular's
+   `ARTEFACT_PREVIEW_DOMAIN` from trusted deployment settings and include
+   `https://*.previews.example.net` in the shell's `frame-src`. The existing
+   Artefacts viewer checks the domain, exact frame window and message origin.
+3. On close, selection change or sign-out, the application server calls
+   `DELETE /api/desktop-workspace/tasks/:taskId/artefacts/:id/previews/:leaseId`.
+   Release also applies to an open reply that arrives after the user switches
+   tasks. The host expires abandoned leases after 15 minutes. Reopen the same
+   revision for a fresh URL after expiry. Each engine accepts up to 32 live
+   previews and returns HTTP 503 at capacity. Task deletion invalidates
+   subsequent resource reads through an indexed revision check.
+
+The hosted CSP permits bundled scripts and styles, inline scripts, and
+same-origin data reads. Package CDN libraries, fonts and other external assets
+in the publication for web use. The desktop transport additionally supports
+filtered public HTTPS requests. The browser host relies on the browser's
+sandbox and CSP. It does not provide an operating-system network sandbox.

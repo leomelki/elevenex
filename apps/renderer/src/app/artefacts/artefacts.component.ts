@@ -57,6 +57,7 @@ import {
   type ArtefactReference,
 } from './artefact-model';
 import { ArtefactOutlineComponent, type ArtefactOutlineChoice } from './artefact-outline.component';
+import { ARTEFACT_PREVIEW_DOMAIN } from './preview-domain';
 
 /** Zoom is remembered per artefact for this many artefacts. */
 const ZOOM_MEMORY = 50;
@@ -131,6 +132,7 @@ export class ArtefactsComponent {
   readonly codeCopyRequested = output<string>();
 
   private readonly injector = inject(Injector);
+  private readonly previewDomain = inject(ARTEFACT_PREVIEW_DOMAIN);
   private readonly viewport = viewChild<ElementRef<HTMLElement>>('viewport');
   private readonly versionTrigger = viewChild('versionTrigger', { read: CdkMenuTrigger });
   private readonly versionMenu = viewChild('versionMenuSurface', { read: CdkMenu });
@@ -246,7 +248,7 @@ export class ArtefactsComponent {
 
   protected readonly frameUrl = computed(() => {
     const payload = this.view()?.payload;
-    return payload?.kind === 'html' ? safeArtefactFrameUrl(payload.url) : null;
+    return payload?.kind === 'html' ? safeArtefactFrameUrl(payload.url, this.previewDomain) : null;
   });
   protected readonly imageUrl = computed(() => {
     const payload = this.view()?.payload;

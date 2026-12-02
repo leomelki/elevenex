@@ -1,9 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import type { OnBeforeRequestListenerDetails, WebContentsWillFrameNavigateEventParams, WebFrameMain } from 'electron';
-import { taskArtefactFileType, type TaskArtefactBundle } from '@elevenex/shared';
+import type { TaskArtefactBundle } from '@elevenex/shared';
 import { isAppUrl } from '../security';
 import { isPublicArtefactUrl } from './public-resource';
-import { artefactFrameDocument } from './frame-document';
+import { ArtefactSnapshot } from '@elevenex/artefact-preview';
 
 export function isArtefactFrameOrigin(url: URL): boolean {
   return url.protocol === 'https:' && /^elevenex-artefact-[a-f0-9]{32}\.invalid$/.test(url.hostname) &&
@@ -13,8 +13,7 @@ export function isArtefactFrameOrigin(url: URL): boolean {
 interface ArtefactFrame {
   readonly windowId: number;
   readonly url: URL;
-  readonly pages: ReadonlyMap<string, string>;
-  readonly assets: ReadonlyMap<string, { readonly type: string; readonly bytes: Uint8Array<ArrayBuffer> }>;
+  readonly snapshot: ArtefactSnapshot;
   readonly current: () => boolean;
   readonly shellOrigin: string;
 }
@@ -26,19 +25,10 @@ export class ArtefactFrames {
 
   show(windowId: number, markup: string, shellOrigin: string, current: () => boolean, bundle?: TaskArtefactBundle, page?: string): string {
     this.close(windowId);
-    const pages = new Map([[bundle ? '/' + bundle.entryPage : '/', markup]]);
-    const assets = new Map<string, { type: string; bytes: Uint8Array<ArrayBuffer> }>();
-    for (const file of bundle?.files ?? []) {
-      const type = taskArtefactFileType(file.path);
-      if (!type) continue;
-      const path = '/' + file.path;
-      const bytes = Buffer.from(file.base64, 'base64');
-      if (type === 'text/html') pages.set(path, bytes.toString('utf8'));
-      else assets.set(path, { type, bytes });
-    }
+    const snapshot = new ArtefactSnapshot(markup, bundle);
     const entry = page ?? bundle?.entryPage ?? '';
     const url = new URL(`https://elevenex-artefact-${randomBytes(16).toString('hex')}.invalid/${entry}`);
-    const frame = { windowId, url, pages, assets, shellOrigin, current };
+    const frame = { windowId, url, snapshot, shellOrigin, current };
     this.windows.set(windowId, frame);
     this.origins.set(url.origin, frame);
     return url.href;
@@ -54,17 +44,7 @@ export class ArtefactFrames {
   handle(request: Request, url: URL): Response {
     const frame = this.frame(url);
     if (!frame || request.method !== 'GET') return new Response(null, { status: 403 });
-    const markup = frame.pages.get(url.pathname);
-    if (markup !== undefined) {
-      return artefactFrameDocument(markup, frame.shellOrigin, url.pathname === '/' ? undefined : {
-        url, entry: frame.url.pathname,
-      });
-    }
-    const asset = frame.assets.get(url.pathname);
-    return asset ? new Response(asset.bytes, { headers: {
-      'Content-Type': asset.type, 'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'",
-    } }) : new Response(null, { status: 403 });
+    return frame.snapshot.respond(url, frame.shellOrigin, frame.url.pathname, 'filtered-https');
   }
 
   allowsRequest(details: OnBeforeRequestListenerDetails, destination: URL, devUrl?: string): boolean {
@@ -75,11 +55,11 @@ export class ArtefactFrames {
     if (details.resourceType === 'subFrame') {
       const parent = details.frame?.parent;
       if (owned) return this.canEmbed(frame, destination.pathname);
-      return frame.pages.has(destination.pathname) &&
+      return frame.snapshot.type(destination.pathname) === 'text/html' &&
         (isAppUrl(source, devUrl) ||
           (!source && parent === details.webContents?.mainFrame && isAppUrl(parent?.url ?? '', devUrl)));
     }
-    return owned && (frame.assets.has(destination.pathname) || frame.pages.has(destination.pathname)) &&
+    return owned && frame.snapshot.type(destination.pathname) !== undefined &&
       details.resourceType !== 'mainFrame';
   }
 
@@ -88,12 +68,12 @@ export class ArtefactFrames {
     const parent = event.frame?.parent;
     if (!frame || frame.windowId !== windowId || event.isMainFrame || !parent) return false;
     if (this.owningFrame(parent) === frame) return this.canEmbed(frame, destination.pathname);
-    return !parent.parent && isAppUrl(parent.url, devUrl) && frame.pages.has(destination.pathname);
+    return !parent.parent && isAppUrl(parent.url, devUrl) && frame.snapshot.type(destination.pathname) === 'text/html';
   }
 
   private canEmbed(frame: ArtefactFrame, path: string): boolean {
-    const type = frame.assets.get(path)?.type;
-    return frame.pages.has(path) || type === 'text/plain' || type === 'text/csv' || type === 'application/pdf';
+    const type = frame.snapshot.type(path);
+    return type === 'text/html' || type === 'text/plain' || type === 'text/csv' || type === 'application/pdf';
   }
 
   allowsEmbeddedFrame(event: WebContentsWillFrameNavigateEventParams, destination: URL, windowId: number): boolean {

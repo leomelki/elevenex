@@ -1,14 +1,19 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import { TASK_ARTEFACT_PAGE_SIZE, type TaskArtefact, type TaskArtefactAddress, type TaskArtefactView, type WorkspaceRevision } from '@elevenex/shared';
+import { DestroyRef, Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
+import { TASK_ARTEFACT_PAGE_SIZE, type ElevenexBridge, type TaskArtefact, type TaskArtefactAddress, type TaskArtefactView, type WorkspaceRevision } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 
 interface TaskTarget { readonly scopeId: string; readonly taskId: number }
 const catalogueLimit = 8 * TASK_ARTEFACT_PAGE_SIZE;
 
+export type ArtefactClient = Pick<ElevenexBridge, 'taskArtefactList' | 'taskArtefactVersions' | 'taskArtefactOpen' | 'taskArtefactRelease'>;
+export const ARTEFACT_CLIENT = new InjectionToken<ArtefactClient>('Task artefact client', {
+  providedIn: 'root', factory: () => inject(ELEVENEX_BRIDGE),
+});
+
 /** Bounded catalogue and one cancellable document lease, owned by the connected workspace. */
 @Injectable()
 export class ArtefactStore {
-  private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly client = inject(ARTEFACT_CLIENT);
   readonly items = signal<readonly TaskArtefact[]>([]);
   readonly selected = signal<TaskArtefactAddress | null>(null);
   readonly document = signal<TaskArtefactView | null>(null);
@@ -114,7 +119,7 @@ export class ArtefactStore {
     this.versionsError.set(null);
     const current = () => this.versionRequest === request && this.target === target && this.selected()?.id === selected.id;
     try {
-      const reply = await this.bridge.taskArtefactVersions(target.scopeId, target.taskId, selected.id, after);
+      const reply = await this.client.taskArtefactVersions(target.scopeId, target.taskId, selected.id, after);
       if (!current()) return;
       if (!reply.ok) {
         this.versionsError.set(reply.error.status === 404 ? 'Version history is unavailable on this machine.' : reply.error.message);
@@ -170,7 +175,7 @@ export class ArtefactStore {
     this.listError.set(null);
     const current = () => this.target === target && this.listRequest === request;
     try {
-      const reply = await this.bridge.taskArtefactList(target.scopeId, target.taskId, after);
+      const reply = await this.client.taskArtefactList(target.scopeId, target.taskId, after);
       if (!current()) return;
       if (!reply.ok) { this.listError.set(reply.error.message); return; }
       if (reply.value.taskId !== target.taskId) return;
@@ -213,7 +218,7 @@ export class ArtefactStore {
     this.opening.set(true);
     const current = () => this.documentRequest === request && this.target === target && this.visible;
     try {
-      const reply = await this.bridge.taskArtefactOpen(target.scopeId, address, request.id);
+      const reply = await this.client.taskArtefactOpen(target.scopeId, address, request.id);
       if (!current()) return;
       if (!reply.ok) { this.openError.set(reply.error.status === 404 ? 'This artefact revision is unavailable.' : reply.error.message); return; }
       const { artefact } = reply.value;
@@ -235,6 +240,6 @@ export class ArtefactStore {
     this.document.set(null);
     this.opening.set(false);
     this.openError.set(null);
-    if (request) void this.bridge.taskArtefactRelease(request.scopeId, request.id).catch(() => undefined);
+    if (request) void this.client.taskArtefactRelease(request.scopeId, request.id).catch(() => undefined);
   }
 }

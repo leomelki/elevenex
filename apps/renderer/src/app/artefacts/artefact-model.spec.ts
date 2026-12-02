@@ -56,6 +56,14 @@ describe('Artefact model', () => {
     ]) expect(safeArtefactFrameUrl(url)).toBeNull();
   });
 
+  it('accepts hosted leases only in the domain configured by the shell', () => {
+    const lease = `https://elevenex-artefact-${'ab'.repeat(16)}.preview.example/page.html`;
+    expect(safeArtefactFrameUrl(lease)).toBeNull();
+    expect(safeArtefactFrameUrl(lease, 'preview.example')).toBe(lease);
+    expect(safeArtefactFrameUrl(lease.replace('preview.example', 'preview.example.other'), 'preview.example')).toBeNull();
+    expect(safeArtefactFrameUrl('https://preview.example/page.html', 'preview.example')).toBeNull();
+  });
+
   it('shows only strict base64 raster data images', () => {
     expect(safeArtefactImageUrl('data:image/png;base64,iVBORw0KGgo=')).not.toBeNull();
     expect(safeArtefactImageUrl('data:image/svg+xml;base64,PHN2Zz4=')).toBeNull();

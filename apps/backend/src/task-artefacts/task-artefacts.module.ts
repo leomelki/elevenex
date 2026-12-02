@@ -3,11 +3,12 @@ import { NavigationEventsModule } from '../navigation/navigation-events.module.j
 import { TasksModule } from '../tasks/tasks.module.js';
 import { TaskArtefactsController } from './task-artefacts.controller.js';
 import { TaskArtefactsService } from './task-artefacts.service.js';
+import { ArtefactPreviewHost } from './preview-host.js';
 
 @Module({
   imports: [TasksModule, NavigationEventsModule],
   controllers: [TaskArtefactsController],
-  providers: [TaskArtefactsService],
+  providers: [TaskArtefactsService, ArtefactPreviewHost],
   exports: [TaskArtefactsService],
 })
 export class TaskArtefactsModule {}

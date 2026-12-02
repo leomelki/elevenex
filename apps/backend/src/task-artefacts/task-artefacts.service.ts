@@ -79,6 +79,11 @@ export class TaskArtefactsService {
     return { taskId, items, next: rows.length > items.length ? items.at(-1)!.revision : null };
   }
 
+  /** The primary key probe invalidates leased bytes on task deletion without reloading the bundle. */
+  hasRevision(revision: number): boolean {
+    return !!this.db.select({ revision: taskArtefacts.revision }).from(taskArtefacts).where(eq(taskArtefacts.revision, revision)).get();
+  }
+
   read(address: TaskArtefactAddress): { artefact: TaskArtefact; content: string; bundle?: TaskArtefactBundle } {
     const row = this.db.select({ artefact: metadata, content, bundle: taskArtefacts.bundle }).from(taskArtefacts).where(and(
       byId(address.taskId, address.id),

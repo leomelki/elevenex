@@ -79,6 +79,14 @@ export interface TaskArtefactView {
   readonly payload: TaskArtefactPayload;
 }
 
+/** Issued to an authenticated web application server for one immutable HTML revision. */
+export interface HostedArtefactPreview extends TaskArtefactView {
+  readonly payload: { readonly kind: 'html'; readonly url: string };
+  readonly leaseId: string;
+  /** Absolute deadline in milliseconds since the Unix epoch. */
+  readonly expiresAt: number;
+}
+
 const idPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const partPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,79}$/;
 export function isTaskArtefactId(value: unknown): value is string {

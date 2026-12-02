@@ -39,7 +39,7 @@ async function hashSource(hash, path, normalizeText) {
 export async function developmentRevision(root, sharedLinuxArchitecture) {
   const git = promisify(execFile);
   const paths = (await git('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
-    'apps/backend/src', 'apps/backend/drizzle', 'apps/backend/bin', 'apps/backend/package.json', 'packages/shared/src', 'packages/browser-agent/src', 'packages/browser-agent/build-worker.mjs', 'packages/browser-agent/package.json', 'packages/browser-agent/tsconfig.json', 'packages/browser-inspection/src', 'packages/browser-inspection/package.json', 'packages/browser-inspection/tsconfig.json', 'packages/browser-network/src', 'packages/browser-network/package.json', 'packages/browser-network/tsconfig.json',
+    'apps/backend/src', 'apps/backend/drizzle', 'apps/backend/bin', 'apps/backend/package.json', 'packages/shared/src', 'packages/artefact-preview/src', 'packages/artefact-preview/package.json', 'packages/artefact-preview/tsconfig.json', 'packages/browser-agent/src', 'packages/browser-agent/build-worker.mjs', 'packages/browser-agent/package.json', 'packages/browser-agent/tsconfig.json', 'packages/browser-inspection/src', 'packages/browser-inspection/package.json', 'packages/browser-inspection/tsconfig.json', 'packages/browser-network/src', 'packages/browser-network/package.json', 'packages/browser-network/tsconfig.json',
     'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'apps/frontend/proxy.conf.json', 'scripts/bundle-electron-backend.js',
     'scripts/stage-electron-backend.js', 'scripts/build-task-app-macos.cjs', 'scripts/task-app-macos-signing.cjs', 'scripts/verify-task-app-macos.cjs', 'scripts/desktop-icons.mjs', 'elevenex-logo.svg', 'docs/design-system/project/tokens.css', 'scripts/build-task-app-windows.cjs', 'scripts/prepare-vscode-web-runtime.js',
     'scripts/desktop-backend-development.mjs', 'scripts/desktop-backend-runtime.mjs', 'scripts/desktop-backend-smoke.mjs', 'scripts/desktop-backend-compatibility.mjs',
@@ -77,6 +77,7 @@ export async function prepareDevelopmentBackend(root, run, { linuxArchitecture, 
   const networkRequire=createRequire(join(root,'packages/browser-network/package.json'));
   await run(networkRequire.resolve('typescript/bin/tsc'), ['-p',join(root,'packages/browser-network/tsconfig.json')]);
   await run(networkRequire.resolve('typescript/bin/tsc'), ['-p',join(root,'packages/shared/tsconfig.json')]);
+  await run(networkRequire.resolve('typescript/bin/tsc'), ['-p',join(root,'packages/artefact-preview/tsconfig.json')]);
   await run(networkRequire.resolve('typescript/bin/tsc'), ['-p',join(root,'packages/browser-inspection/tsconfig.json')]);
   await run(networkRequire.resolve('typescript/bin/tsc'), ['-p',join(root,'packages/browser-agent/tsconfig.json')]);
   await run(join(root, 'packages/browser-agent/build-worker.mjs'));

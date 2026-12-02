@@ -54,6 +54,15 @@ these components only show supplied data and emit intent.
 
 ## Formats
 
+For a web deployment, provide `ARTEFACT_PREVIEW_DOMAIN` at application
+bootstrap with the trusted preview host suffix. Desktop uses the built-in
+`invalid` suffix. Both hosts supply the same `TaskArtefactView` to the panel.
+The store accepts an `ARTEFACT_CLIENT` provider with four named operations
+for catalogue pages, version pages, document opens and releases. Desktop uses
+the preload bridge by default. A web shell can bind those operations to its
+authenticated application server and reuse the store's stale-reply handling.
+See the [host and lease contract](../../../../../docs/task-artefacts.md#hosted-html-previews).
+
 - **html**: `ArtefactFrame` hosts a sandboxed browser document at a private,
   unique HTTPS origin. Author scripts and bundled frames run at that origin.
   The viewer accepts bounded preview messages only from this frame window
