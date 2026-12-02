@@ -8,12 +8,13 @@ header > h1 { padding-inline: var(--space-1); }
 .project-title:disabled { opacity: 0.45; cursor: default; }
 .project-title ex-icon { color: var(--ink-muted); flex: none; }
 h2 { margin: 0; font-size: var(--text-caption-size); color: var(--ink-muted); font-weight: var(--text-title-weight); }
-ex-task-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; scrollbar-gutter: stable; padding: var(--space-1); }
+/* Keep the top spacing outside the scrollport so rows clip at the sticky header. */
+ex-task-list { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior-y: contain; scrollbar-gutter: stable; margin-block-start: var(--space-1); padding: 0 var(--space-1) var(--space-1); }
 ex-status-summary { flex: none; }
 .notice { display: grid; gap: var(--space-2); padding: var(--space-3); color: var(--danger); font-size: var(--text-caption-size); }
 .notice button { justify-self: start; }
 .loading { color: var(--ink-muted); padding: var(--space-3); font-size: var(--text-caption-size); }
-.closed-tasks { flex: 1; min-height: 0; overflow: auto; padding: var(--space-2); }
+.closed-tasks { flex: 1; min-height: 0; overflow: auto; margin-block-start: var(--space-2); padding: 0 var(--space-2) var(--space-2); }
 .closed-task { padding-block: var(--space-2); border-bottom: 1px solid var(--line); }
 .closed-task-actions { display: flex; justify-content: flex-end; padding: var(--space-1); }
 .closed-tasks p { color: var(--ink-muted); font-size: var(--text-caption-size); }

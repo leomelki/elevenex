@@ -76,7 +76,7 @@ export default async function* (capture) {
     }, runningCounter);
     assert.ok(running.count > 1, 'Visible tasks and sessions keep their Running marks');
     assert.equal(running.iterations, 'infinite', 'A Running mark keeps rotating');
-    assert.equal(running.timing, 'steps(40)', 'The spinner holds each pose between updates');
+    assert.equal(running.timing, 'linear', 'The spinner rotates at a constant speed');
     assert.equal(running.rotating, true, 'Rotation targets the HTML surface');
     await capture.waitFor(({ selector, pose }) =>
       getComputedStyle(document.querySelector(selector)).transform !== pose,

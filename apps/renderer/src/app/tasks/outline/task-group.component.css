@@ -14,8 +14,7 @@ header {
   gap: 6px;
   padding-right: 2px;
   border-radius: var(--radius-sm);
-  background: color-mix(in oklab, var(--surface) 88%, transparent);
-  backdrop-filter: blur(var(--space-2));
+  background: var(--surface);
   transition: background var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 header:hover,

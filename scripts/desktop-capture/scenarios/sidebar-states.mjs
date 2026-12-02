@@ -132,6 +132,30 @@ export default async function* (capture) {
     assert.equal(geometry.scrollable, true);
     assert.ok(geometry.footerBottom <= geometry.windowHeight);
     await checkHorizontalScroll();
+    const pinnedHeader = '[data-task-id="13"] header';
+    await capture.evaluate(selector => {
+      const list = document.querySelector('ex-workspace-navigation ex-task-list');
+      const header = document.querySelector(selector);
+      list.scrollTop = 0;
+      list.scrollTop = header.getBoundingClientRect().top - list.getBoundingClientRect().top + header.offsetHeight;
+    }, pinnedHeader);
+    await finish();
+    const sticky = await capture.evaluate(selector => {
+      const list = document.querySelector('ex-workspace-navigation ex-task-list');
+      const header = document.querySelector(selector);
+      const box = header.getBoundingClientRect();
+      const article = header.closest('article').getBoundingClientRect();
+      const context = document.createElement('canvas').getContext('2d');
+      context.fillStyle = getComputedStyle(header).backgroundColor;
+      context.fillRect(0, 0, 1, 1);
+      return {
+        pinned: article.top < box.top && article.bottom > box.bottom,
+        topGap: box.top - list.getBoundingClientRect().top,
+        backgroundAlpha: context.getImageData(0, 0, 1, 1).data[3],
+      };
+    }, pinnedHeader);
+    assert.deepEqual(sticky, { pinned: true, topGap: 0, backgroundAlpha: 255 });
+    yield { name: `${theme}-pinned-task-header`, inspect: [...inspect, pinnedHeader], metadata: sticky };
     await capture.evaluate(() => { const list = document.querySelector('ex-workspace-navigation ex-task-list'); list.scrollTop = list.scrollHeight; });
     await finish();
     assert.equal(await capture.evaluate(() => document.querySelector('ex-workspace-navigation header').getBoundingClientRect().top), geometry.headerTop);
