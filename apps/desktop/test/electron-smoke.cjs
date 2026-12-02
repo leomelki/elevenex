@@ -54,7 +54,7 @@ const chatStreamCursor = 'a'.repeat(36) + ':1:0';
 const chatPromptEdit = { taskId: 1, sessionId: 2, itemId: 'saved-prompt', text: 'Original text',
   revision: 'd'.repeat(64), laterPrompts: 1, keepsContext: false };
 const chatDelivery = { taskId: 1, sessionId: 2, deliveryId: '12345678-1234-4234-8234-123456789abc', status: 'accepted' };
-const editActions = [];
+const chatActions = [];
 const testAppRun = { runId: '50cbfe13-ccf4-4920-864b-b3a14cde5593', taskId: 1, name: 'Electron', startedAt: 12, mode: 'stream', status: 'requested', setupIssue: 'macos-screen-recording', pendingLaunch: { executable: 'pnpm', args: ['desktop:dev'] } };
 const artefactContent = '# Benchmark';
 const artefact = { taskId: 1, id: 'benchmark', revision: 4, title: 'Benchmark', folder: ['Release'], entry: true,
@@ -224,7 +224,7 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
         let body = '';
         request.on('data', chunk => { body += chunk; });
         request.on('end', () => {
-          editActions.push(JSON.parse(body));
+          chatActions.push(JSON.parse(body));
           response.writeHead(200, { 'content-type': 'application/json' });
           response.end(JSON.stringify({ accepted: true }));
         });
@@ -430,10 +430,19 @@ void (async () => {
   assert.deepEqual(await window.webContents.executeJavaScript(
     `window.elevenex.sessionChatPromptEdit(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(editRead)})`),
   { ok: true, value: chatPromptEdit });
-  assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.elevenex.sessionChatCommand(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify({ taskId, sessionId, action: editAction })})`),
-  { ok: true, value: { accepted: true } });
-  assert.deepEqual(editActions, [editAction]);
+  const sendAction = { type: 'send', text: 'Explain the deployment', queue: false };
+  try {
+    for (const [action, theme] of [[sendAction, 'dark'], [editAction, 'light']]) {
+      nativeTheme.themeSource = theme;
+      assert.deepEqual(await window.webContents.executeJavaScript(
+        `window.elevenex.sessionChatCommand(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify({ taskId, sessionId, action })})`),
+      { ok: true, value: { accepted: true } });
+    }
+  } finally { nativeTheme.themeSource = 'system'; }
+  assert.deepEqual(chatActions, [
+    { ...sendAction, artefactTheme: 'dark' }, { ...editAction, artefactTheme: 'light' },
+  ]);
+  console.log('Artefact theme smoke passed: native theme forwarded on send and edit.');
   const deletedUnused = await window.webContents.executeJavaScript(`window.elevenex.workspaceDeleteSession('${firstScope.scope.id}', {taskId:1,sessionId:2})`);
   assert.deepEqual(deletedUnused, {ok:true,value:{accepted:true}});
   assert.deepEqual(deletedUnusedSessions, [2]);

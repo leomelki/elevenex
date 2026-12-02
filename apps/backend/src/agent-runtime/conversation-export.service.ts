@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { ClaudeTranscriptItem } from '../claude-runtime/claude-runtime.types.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { AgentRuntimeRegistryService } from './agent-runtime-registry.service.js';
+import { splitArtefactTheme } from './prompt-display-theme.js';
 import {
   computeTurnChangeDetailsFromItems,
   type TurnChangeDetails,
@@ -412,7 +413,11 @@ function buildTurn(group: ClaudeTranscriptItem[]): ConversationExportTurn {
   // small/medium export still reports accurate per-response change counts.
   const changes = computeTurnChangeDetailsFromItems(group);
 
-  return { user, steps, finalResponse, changes, ...(progress ? { progress } : {}) };
+  const visible = user?.content ? splitArtefactTheme(user.content) : undefined;
+  return {
+    user: user && visible?.theme ? { ...user, content: visible.text } : user,
+    steps, finalResponse, changes, ...(progress ? { progress } : {}),
+  };
 }
 
 function turnReply(items: readonly ClaudeTranscriptItem[]) {

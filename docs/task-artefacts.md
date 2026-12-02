@@ -114,6 +114,10 @@ For a styled single-page document, pass an HTML fragment as `body`:
 
 The generated page includes a viewport and embedded, theme-aware styles for
 headings, tables, figures, captions, quotations, code and native controls.
+Desktop chat supplies the active Elevenex theme when sending an agent a message.
+For ordinary explanations and reports, use the built-in styles or a single
+palette suited to that theme. Create or test both themes when the user asks for
+them or the design work calls for them.
 Use the optional `result` class to emphasize a measurement or calculated output.
 Normal author CSS overrides the defaults. Supply the visible heading and the
 language of your content (for example `<main lang="fr">`). The saved HTML

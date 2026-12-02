@@ -8,6 +8,7 @@ import { record } from './desktop-chat-projection.js';
 import type { ConversationExportService } from '../agent-runtime/conversation-export.service.js';
 import { trackDesktopChatDelivery } from './desktop-chat-delivery.js';
 import { appendChatMentions } from './desktop-chat-mentions.js';
+import { withArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
 
 /** Validate durable requests and delegate to the selected harness without replay. */
 export async function executeChatAction(
@@ -70,12 +71,13 @@ export async function executeChatAction(
       if (action.sessionIds !== undefined && !exports) throw new BadRequestException('Session mentions are unavailable.');
       const input = text(action.text, SESSION_CHAT_PROMPT_LIMIT);
       await trackDesktopChatDelivery(sessions.delegationHandoffs?.prompts, sessionId, deliveryId, [input, queue, action.sessionIds], async (dispatch, onAccepted) => {
-        const prompt = exports
+        const prompt = withArtefactTheme(exports
           ? await appendChatMentions(input, action.sessionIds, exports)
-          : input;
+          : input, action.artefactTheme);
+        if (prompt.length > 128000) throw new BadRequestException('Message and session context exceed the input limit.');
         const images = await chatPromptImages(input, sessionId, session.worktreePath, provider);
         if (session.status === 'stopped') await sessions.reactivateRuntime(sessionId);
-        await provider.submitPrompt(sessionId, prompt, provider.info.id === 'antigravity' ? input : undefined, images, {
+        await provider.submitPrompt(sessionId, prompt, provider.info.id === 'antigravity' || action.artefactTheme !== undefined ? input : undefined, images, {
           human: true,
           ...(provider.info.id === 'antigravity' ? { origin: 'desktop-chat' } : {}),
           queue,

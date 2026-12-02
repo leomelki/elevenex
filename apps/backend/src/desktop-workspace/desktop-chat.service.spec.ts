@@ -16,6 +16,7 @@ import { DesktopChatController } from './desktop-chat.controller.js';
 import { createEdgeProxyServer } from '../proxy/edge-proxy.server.js';
 import { ConversationExportService } from '../agent-runtime/conversation-export.service.js';
 import { chatState, display } from './desktop-chat-projection.js';
+import { withArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
 
 jest.mock('../sessions/sessions.service.js', () => ({
   SessionsService: class SessionsService {},
@@ -72,7 +73,7 @@ describe('selected session chat', () => {
       images: [{ mediaType: 'image/png' as const, data: 'aW1hZ2U=' }] };
     const mention = '<elevenex_session_mention>\nSession: Triage\nSession ID: 5\n\nSaved context\n</elevenex_session_mention>';
     const initial = { ...item('first'), kind: 'user' as const, sourceMessageId: 'first-anchor' };
-    history = [initial, item('answer'), { ...original, content: original.content + '\n\n' + mention },
+    history = [initial, item('answer'), { ...original, content: withArtefactTheme(original.content + '\n\n' + mention, 'dark') },
       item('removed'), { ...item('later'), kind: 'user' }, item('later-answer')];
     runtime.getRuntimeState.mockResolvedValue({ runPhase: 'idle', liveItems: [] });
     runtime.rewindConversation.mockImplementationOnce(async () => { history = history.slice(0, 2); return history; });
@@ -86,10 +87,10 @@ describe('selected session chat', () => {
     const preview = (await chat.promptEdit(1, 2, 'bubble', signal))!;
     expect(preview).toMatchObject({ taskId: 1, sessionId: 2, itemId: 'bubble', text: 'Original wording', laterPrompts: 1, keepsContext: true });
     expect(JSON.stringify(preview)).not.toContain('Saved context');
-    const action = { type: 'edit-prompt', itemId: 'bubble', text: 'Revised wording', revision: preview.revision };
+    const action = { type: 'edit-prompt', itemId: 'bubble', text: 'Revised wording', revision: preview.revision, artefactTheme: 'light' };
     expect(await chat.command(1, 2, action)).toEqual({ accepted: true });
     expect(runtime.rewindConversation.mock.calls).toEqual([[2, 'provider-anchor', ...(origin ? [origin] : [])]]);
-    expect(runtime.submitPrompt.mock.calls).toEqual([[2, 'Revised wording\n\n' + mention, 'Revised wording',
+    expect(runtime.submitPrompt.mock.calls).toEqual([[2, withArtefactTheme('Revised wording\n\n' + mention, 'light'), 'Revised wording',
       original.images, { human: true, queue: false, waitForCompletion: false, ...(origin ? { origin } : {}) }]]);
     const after = (await chat.read(1, 2, before.cursor, undefined, signal))!;
     expect(after.reset).toBe(true);
@@ -726,6 +727,22 @@ describe('selected session chat', () => {
     rememberAgentConfig.mockClear();
     await expect(chat.command(1, 2, { type: 'reasoning', effort: 'invalid' })).rejects.toThrow('Unsupported thinking');
     expect(rememberAgentConfig).not.toHaveBeenCalled();
+  });
+
+  it('passes the current theme to queued prompts without exposing it in chat', async () => {
+    const text = 'Explain the deployment';
+    await expect(chat.command(1, 2, { type: 'send', text, queue: true, artefactTheme: 'system' })).rejects.toThrow('Invalid artefact display theme');
+    expect(runtime.submitPrompt).not.toHaveBeenCalled();
+    await chat.command(1, 2, { type: 'send', text, queue: true, artefactTheme: 'dark' });
+    const prompt = text + '\n\n<elevenex_artefact_context>Current Elevenex theme: dark.</elevenex_artefact_context>';
+    expect(runtime.submitPrompt).toHaveBeenCalledWith(2, prompt, text, undefined,
+      { human: true, queue: true, waitForCompletion: false });
+    expect(chatState({ pendingPrompts: [{ id: 'q', prompt }] }, 'codex', []).queue[0].text).toBe(text);
+    history = [{ ...item('prompt', prompt), kind: 'user' }];
+    expect((await read())!.items[0].text).toBe(text);
+    await chat.command(1, 2, { type: 'send', text: '/review changes', queue: false, artefactTheme: 'light' });
+    expect(runtime.submitPrompt).toHaveBeenLastCalledWith(2, '/review changes', '/review changes', undefined,
+      { human: true, queue: false, waitForCompletion: false });
   });
 
   it('resolves session context for queued sends and never submits a prompt if a reference cannot be resolved', async () => {
