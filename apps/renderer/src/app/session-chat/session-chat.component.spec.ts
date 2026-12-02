@@ -98,7 +98,12 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
     state: chatState,
   };
   let resolve!: (value: BackendResult<SessionChatCommandReply>) => void;
+  const visibilityListeners = new Set<(hidden: boolean) => void>();
   const bridge = {
+    onWindowHiddenChanged: (listener: (hidden: boolean) => void) => {
+      visibilityListeners.add(listener);
+      return () => { visibilityListeners.delete(listener); };
+    },
     writeClipboardText: vi.fn<(text: string) => Promise<void>>(async () => undefined),
     sessionChatCatalog: vi.fn(async (_scope: string, input: { provider: string }) => ({
       ok: true as const,
@@ -148,6 +153,7 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
     fixture,
     root: fixture.nativeElement as HTMLElement,
     bridge,
+    setWindowHidden: (hidden: boolean) => { for (const listener of visibilityListeners) listener(hidden); },
     disconnect: () => connection.set({ revision: 2, scope: null }),
     publish: (next: SessionChatPage) => {
       page = next;
@@ -560,6 +566,29 @@ describe("connected chat reply rendering", () => {
     expect(bridge.sessionChatCommand).not.toHaveBeenCalled();
     scroll.atEnd.set(true); await settle(fixture);
     expect(bridge.sessionChatCommand).toHaveBeenCalledExactlyOnceWith('scope', { taskId: 1, sessionId: 2, action: { type: 'mark-seen', completionAt: at } });
+    complete(); await settle(fixture);
+    expect(fixture.componentInstance.store.state()?.unseenCompletionAt).toBeNull();
+  });
+  it('acknowledges the mounted reply when Electron restores visibility after focus', async () => {
+    let focused = false;
+    vi.spyOn(document, 'hasFocus').mockImplementation(() => focused);
+    const at = '2026-11-14T12:00:00.000Z';
+    const { fixture, bridge, setWindowHidden, complete } = setup(
+      [item('reply', 'assistant', 'Finished working.')], { ...state, unseenCompletionAt: at });
+    await settle(fixture);
+    setWindowHidden(true);
+    await settle(fixture);
+    focused = true;
+    window.dispatchEvent(new Event('focus'));
+    await settle(fixture);
+    expect(bridge.sessionChatCommand).not.toHaveBeenCalled();
+    // The existing mounted reply can be seen even if the resumed read is slow.
+    bridge.sessionChatRead.mockReturnValueOnce(new Promise(() => undefined));
+    setWindowHidden(false);
+    await settle(fixture);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledExactlyOnceWith('scope', {
+      taskId: 1, sessionId: 2, action: { type: 'mark-seen', completionAt: at },
+    });
     complete(); await settle(fixture);
     expect(fixture.componentInstance.store.state()?.unseenCompletionAt).toBeNull();
   });

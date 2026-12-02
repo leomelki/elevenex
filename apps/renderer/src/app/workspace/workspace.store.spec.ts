@@ -295,6 +295,65 @@ describe('Workspace resume', () => {
 });
 
 describe('WorkspaceStore', () => {
+  it('keeps the mounted outline and rail on an unrelated revision and publishes nested activity changes', async () => {
+    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const { store, bridge, start } = setup(true);
+    let revision = 1;
+    let children = [7];
+    bridge.workspaceRevision.mockImplementation(async () => ok({
+      revision, version: 1, sessionArchive: true, sessionArchiveHistory: true, sessionPriority: true,
+    }));
+    bridge.workspaceTasks.mockImplementation(async () => ok(structuredClone(page([task]))));
+    bridge.workspaceProjects.mockImplementation(async () => ok(structuredClone(page([project]))));
+    bridge.workspaceSessions.mockImplementation(async (_scope, query) => ok(page(query.state === 'archived' ? [] : [
+      { ...session, status: 'running', activeChildAgents: [...children] },
+    ])));
+    await start();
+    const tasks = store.tasks(), projects = store.projects(), mentions = store.sessionMentionItems();
+    expect(tasks[0]?.sessions[0]?.activeChildAgents).toEqual([7]);
+    revision++;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(bridge.workspaceTasks).toHaveBeenCalledTimes(2);
+    expect(store.tasks()).toBe(tasks);
+    expect(store.projects()).toBe(projects);
+    expect(store.sessionMentionItems()).toBe(mentions);
+    children = [8];
+    revision++;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.tasks()[0]?.sessions[0]?.activeChildAgents).toEqual([8]);
+  });
+
+  it('stops issuing background task pages after hiding and retries that revision when shown', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const { store, bridge, start } = setup();
+    const tasks = Array.from({ length: 10 }, (_, index) => ({ ...task, id: task.id + index }));
+    bridge.workspaceTasks.mockResolvedValue(ok(page(tasks)));
+    const sessions = (taskId: number, status: string) => ok(page([{ ...session, taskId, id: taskId * 10, status }]));
+    bridge.workspaceSessions.mockImplementation(async (_scope, query) => sessions(query.taskId, 'done'));
+    await start();
+    bridge.workspaceSessions.mockClear();
+    const pending: (() => void)[] = [];
+    bridge.workspaceSessions.mockImplementation((_scope, query) => new Promise(resolve => {
+      pending.push(() => resolve(sessions(query.taskId, 'failed')));
+    }));
+    bridge.workspaceRevision.mockResolvedValue(ok({ revision: 2, version: 1, sessionArchive: true }));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(pending).toHaveLength(4);
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    pending.forEach(finish => finish());
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.workspaceSessions).toHaveBeenCalledTimes(4);
+    expect(store.tasks().every(row => row.sessions[0]?.status === 'done')).toBe(true);
+    bridge.workspaceSessions.mockImplementation(async (_scope, query) => sessions(query.taskId, 'running'));
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(bridge.workspaceSessions).toHaveBeenCalledTimes(14);
+    expect(store.tasks().every(row => row.sessions[0]?.status === 'running')).toBe(true);
+  });
+
   it('publishes live status and processes later revisions while archive history is still pending', async () => {
     vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     const { store, bridge, start } = setup(true); await start();
@@ -775,6 +834,27 @@ describe('WorkspaceStore', () => {
     expect(bridge.workspaceCreateSession).not.toHaveBeenCalled();
     expect(store.selected()).toEqual({ scopeId: 'scope', taskId: 3, sessionId: 5 });
     expect(store.pendingTask()).toBeNull();
+  });
+
+  it('resumes a hidden task preparation check once and uses the session the engine created', async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const { store, bridge, start } = setup(); await start(); await store.openNewTask();
+    bridge.workspaceTask.mockResolvedValueOnce(ok({ ...task, state: 'preparing' }));
+    await store.createTask({ title: 'Task', branch: 'task', base: 'main', existing: false, workspace: 'auto' });
+    await settle();
+    expect(store.pendingTask()?.state).toBe('preparing');
+    const calls = bridge.workspaceTask.mock.calls.length;
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event('visibilitychange')); TestBed.tick();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.workspaceTask).toHaveBeenCalledTimes(calls);
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange')); TestBed.tick();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(bridge.workspaceTask).toHaveBeenCalledTimes(calls + 1);
+    expect(store.selected()?.sessionId).toBe(session.id);
+    expect(bridge.workspaceCreateSession).not.toHaveBeenCalled();
   });
 
   it('stops preparation polling when navigating and preserves failed preparation', async () => {

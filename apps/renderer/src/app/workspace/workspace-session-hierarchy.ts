@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import type { BackendResult, WorkspacePage, WorkspaceSession } from '@elevenex/shared';
+import { sameNavigationWindows } from './workspace-navigation-windows';
 
 interface ChildWindow {
   readonly taskId: number;
@@ -18,7 +19,7 @@ interface ChildRequest {
 
 /** Loaded children follow visible root pages, never an unbounded task snapshot. */
 export class WorkspaceSessionHierarchy {
-  readonly windows = signal<ReadonlyMap<number, ChildWindow>>(new Map());
+  readonly windows = signal<ReadonlyMap<number, ChildWindow>>(new Map(), { equal: sameNavigationWindows });
   private readonly requests = new Map<number, ChildRequest>();
 
   reset(): void { this.requests.clear(); this.windows.set(new Map()); }

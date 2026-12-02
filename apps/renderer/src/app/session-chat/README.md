@@ -100,8 +100,9 @@ Older engines omit the capability and retain their original send contract.
 - `SessionChatClient` calls only named, scope-bound bridge operations. Main owns
   HTTP, credentials, validation, coalescing, deadlines and cancellation.
 - `SessionChatStore` owns one visible transcript window, its live cursor,
-  mutation epochs and feedback. It releases the stream on navigation, hiding
-  or destruction. Main keeps the stream open between updates and resumes from
+  mutation epochs and feedback. It releases the stream on navigation, hiding,
+  minimization or destruction. A minimized Electron window pauses chat reads
+  even on systems that keep its document visible. Main keeps the stream open between updates and resumes from
   the last applied cursor after an interruption. Pending writes can finish on
   their original backend, and their replies apply only to their original
   conversation. Reconnect and refresh issue reads only.

@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, effect, input, linkedSignal, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal, output, signal } from '@angular/core';
 import type { WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
 import { ButtonComponent, IconComponent, ProgressLineComponent, StepListComponent } from '../ui';
 import { setupElapsed, workspaceSetupSteps, workspaceTaskSignal } from './workspace-task-progress';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 
 /** Presents one saved task's preparation and emits explicit recovery choices. */
 @Component({
@@ -27,6 +28,7 @@ export class WorkspaceTaskSetupComponent {
   private readonly stepKey = computed(() => `${this.task().id}/${this.task().state}/${this.task().setupStep ?? ''}`);
   private readonly stepSince = linkedSignal({ source: this.stepKey, computation: () => Date.now() });
   private readonly now = signal(Date.now());
+  private readonly visibility = inject(WindowVisibilityService);
   protected readonly steps = computed(() => {
     const live = this.live(), elapsed = live ? Math.max(0, this.now() - this.stepSince()) : 0;
     const steps = workspaceSetupSteps(this.task(), elapsed);
@@ -38,7 +40,7 @@ export class WorkspaceTaskSetupComponent {
 
   constructor() {
     effect(onCleanup => {
-      if (!this.live()) return;
+      if (!this.live() || this.visibility.hidden()) return;
       this.now.set(Date.now());
       const timer = setInterval(() => this.now.set(Date.now()), 1000);
       onCleanup(() => clearInterval(timer));

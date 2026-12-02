@@ -50,7 +50,7 @@ describe('WorkspaceNavigationObserver', () => {
     hidden = false; document.dispatchEvent(new Event('visibilitychange')); ready = false;
     wake(); await vi.advanceTimersByTimeAsync(200);
     expect(changed).toHaveBeenCalledTimes(1);
-    ready = true; await vi.advanceTimersByTimeAsync(200);
+    ready = true; observer.availabilityChanged(); await vi.advanceTimersByTimeAsync(0);
     expect(wait).toHaveBeenLastCalledWith(1, expect.any(String));
     wake(); await vi.advanceTimersByTimeAsync(1);
     expect(changed).toHaveBeenCalledTimes(2);
@@ -116,6 +116,29 @@ describe('WorkspaceNavigationObserver', () => {
     hidden = true; ready = true; await vi.advanceTimersByTimeAsync(5000); expect(read).toHaveBeenCalledTimes(1);
     hidden = false; document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(0); expect(read).toHaveBeenCalledTimes(2);
+    observer.dispose();
+  });
+
+  it('defers bootstrap while minimized and wakes from a busy workspace without a retry timer', async () => {
+    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    let minimized = true, ready = false;
+    const canRefresh = vi.fn(() => ready);
+    const read = vi.fn(async () => ({ ok: true as const, value: { revision: 1, version: 1 as const } }));
+    const observer = new WorkspaceNavigationObserver(document, read, canRefresh, async () => undefined, vi.fn(), undefined, () => minimized);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(read).not.toHaveBeenCalled();
+    minimized = false;
+    observer.visibilityChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledTimes(1);
+    canRefresh.mockClear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(canRefresh).not.toHaveBeenCalled();
+    ready = true;
+    observer.availabilityChanged();
+    observer.availabilityChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledTimes(2);
     observer.dispose();
   });
   it('does not dispatch the initial snapshot to an incompatible backend', async () => {

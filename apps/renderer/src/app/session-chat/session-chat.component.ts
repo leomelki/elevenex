@@ -2,6 +2,7 @@ import { taskAppLinkId } from '../conversation';
 import { elementMarkersIn, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference } from '@elevenex/shared';
 import { OpensWhenBackComponent } from '../machines';
 import { DOCUMENT } from '@angular/common';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { SessionChatAttachments } from './session-chat-attachments';
 import { SessionChatMedia } from './session-chat-media';
 import { SessionChatModels } from './session-chat-models';
@@ -136,6 +137,7 @@ export class SessionChatComponent {
   // Retain the preset override UI while its placement is under review.
   protected readonly showPresetChanges = false;
   private readonly document = inject(DOCUMENT);
+  private readonly visibility = inject(WindowVisibilityService);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly foreground = signal(this.document.hasFocus() && !this.document.hidden);
   private readonly visibilityRevision = signal(0);
@@ -692,7 +694,7 @@ export class SessionChatComponent {
       const at = this.store.state()?.unseenCompletionAt;
       const ready = !this.store.loading() && !this.store.historical() && !this.store.next();
       const atEnd = this.chat()?.scroll()?.atEnd();
-      if (at && ready && atEnd && this.active() && this.foreground() && !this.element.closest('[inert], [hidden]'))
+      if (at && ready && atEnd && this.active() && this.foreground() && !this.visibility.hidden() && !this.element.closest('[inert], [hidden]'))
         untracked(() => { void this.store.markSeen(); });
     });
     effect((cleanup) => {

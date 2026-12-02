@@ -1,7 +1,9 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { BackendResult, TaskAppRun } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { TaskAppsComponent } from './task-apps.component';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 
 const run = (taskId: number, runId: string): TaskAppRun => ({
   taskId, runId, name: 'Preview ' + runId, mode: 'native', status: 'running', startedAt: 1,
@@ -9,6 +11,28 @@ const run = (taskId: number, runId: string): TaskAppRun => ({
 
 describe('Task apps panel ownership', () => {
   afterEach(() => TestBed.resetTestingModule());
+  it('pauses metadata polling on minimize and keeps the tab models when the restored read is unchanged', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const hidden = signal(false);
+      const taskAppsRead = vi.fn(async () => ({ ok: true, value: [run(2, 'server')] }));
+      TestBed.configureTestingModule({ providers: [
+        { provide: WindowVisibilityService, useValue: { hidden } },
+        { provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead } },
+      ] });
+      const fixture = TestBed.createComponent(TaskAppsComponent);
+      fixture.componentRef.setInput('scopeId', 'machine'); fixture.componentRef.setInput('taskId', 2);
+      fixture.detectChanges(); await fixture.whenStable();
+      const tabs = fixture.componentInstance.tabs();
+      expect(tabs).toHaveLength(1);
+      hidden.set(true); fixture.detectChanges();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(taskAppsRead).toHaveBeenCalledTimes(1);
+      hidden.set(false); fixture.detectChanges(); await fixture.whenStable();
+      expect(taskAppsRead).toHaveBeenCalledTimes(2);
+      expect(fixture.componentInstance.tabs()).toBe(tabs);
+    } finally { vi.useRealTimers(); }
+  });
   it('explains a background Windows engine and asks the owner to switch it, without listing apps', () => {
     const taskAppsRead = vi.fn(async () => ({ ok: true as const, value: [run(2, 'blocked')] }));
     TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead } }] });

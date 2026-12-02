@@ -89,7 +89,12 @@ function setup(options: { initial?: Promise<BackendResult<SessionChatPage>>; pro
     scope: { id: options.scopeId ?? "scope", environment: { kind: "local" as const } },
   });
   const listeners = new Set<(event: SessionChatStreamEvent) => void>();
+  const visibilityListeners = new Set<(hidden: boolean) => void>();
   const bridge = {
+    onWindowHiddenChanged: (listener: (hidden: boolean) => void) => {
+      visibilityListeners.add(listener);
+      return () => { visibilityListeners.delete(listener); };
+    },
     sessionChatRead: vi.fn(async (_scope, input) => ok(page(input.sessionId))),
     sessionChatTurnWork: vi.fn<ElevenexBridge['sessionChatTurnWork']>(async () =>
       ({ ok: false, error: { code: 'transport', message: 'No activity fixture.' } })),
@@ -107,7 +112,7 @@ function setup(options: { initial?: Promise<BackendResult<SessionChatPage>>; pro
   } satisfies Pick<
     ElevenexBridge,
     "sessionChatRead" | "sessionChatTurnWork" | "sessionChatDelivery" | "sessionChatCommand" | "sessionChatCancel" |
-    "sessionChatWatch" | "sessionChatUnwatch" | "sessionChatAcknowledge" | "onSessionChatStream"
+    "sessionChatWatch" | "sessionChatUnwatch" | "sessionChatAcknowledge" | "onSessionChatStream" | "onWindowHiddenChanged"
   >;
   if (options.initial) bridge.sessionChatRead.mockImplementationOnce(() => options.initial!);
   TestBed.configureTestingModule({
@@ -128,7 +133,11 @@ function setup(options: { initial?: Promise<BackendResult<SessionChatPage>>; pro
       scopeId, watchId: input.watchId, taskId: input.taskId, sessionId: input.sessionId, ...event,
     });
   };
-  return { store, bridge, scope, receive };
+  const minimize = (hidden: boolean) => {
+    for (const listener of visibilityListeners) listener(hidden);
+    TestBed.tick();
+  };
+  return { store, bridge, scope, receive, minimize };
 }
 
 function localDraftBridge() {
@@ -210,6 +219,42 @@ afterEach(() => {
   TestBed.resetTestingModule();
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it('releases the watch and resumes its cursor only after both Electron and the document are visible', async () => {
+  const { store, bridge, receive, minimize } = setup({ stream: true });
+  receive(0, { type: 'page', delivery: 1, page: page(2, { cursor: 'visible', items: [item('p', 'user', 'Hello')] }) });
+  await settle();
+  minimize(true);
+  expect(bridge.sessionChatUnwatch).toHaveBeenCalledTimes(1);
+  receive(0, { type: 'page', delivery: 2, page: page(2, { cursor: 'stale', items: [] }) });
+  expect(await store.refresh()).toBe(false);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(bridge.sessionChatWatch).toHaveBeenCalledTimes(1);
+  expect(store.items()[0]?.id).toBe('p');
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  minimize(false);
+  expect(bridge.sessionChatWatch).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  TestBed.tick();
+  expect(bridge.sessionChatWatch).toHaveBeenCalledTimes(2);
+  expect(bridge.sessionChatWatch.mock.lastCall?.[1].after).toBe('visible');
+});
+
+it('cancels a pending legacy read on minimize and ignores its late result', async () => {
+  const pending = deferred<BackendResult<SessionChatPage>>();
+  const { store, bridge, minimize } = setup({ initial: pending.promise });
+  minimize(true);
+  expect(bridge.sessionChatCancel).toHaveBeenCalledExactlyOnceWith('scope', bridge.sessionChatRead.mock.calls[0]?.[1].requestId);
+  pending.resolve(ok(page(2, { items: [item('stale', 'assistant', 'Previous read')] })));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(store.items()).toEqual([]);
+  expect(bridge.sessionChatRead).toHaveBeenCalledTimes(1);
+  minimize(false);
+  await settle();
+  expect(bridge.sessionChatRead).toHaveBeenCalledTimes(2);
 });
 
 it('applies live pages once, preserves replies during reconnect, and rejects deliveries from the refreshed watch', async () => {

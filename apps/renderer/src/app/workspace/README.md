@@ -6,6 +6,8 @@ The observer owns one wait, cancels it when hidden or disposed, and reconciles
 only visible bounded pages. It advances the revision after successful reads so
 changes during hydration and transient failures cannot be lost. Live session
 rows publish as each task page arrives, independently of archived-history reads.
+An unchanged bounded page keeps its mounted sidebar inputs when a revision
+arrives for another part of the workspace.
 
 The project rail uses the activity counts returned with its project page. Each
 tile covers running agent turns and sessions needing attention across the
@@ -157,8 +159,9 @@ Both paths to Close task check live work and running resources before closing.
 - The initial `workspaceRevision` probe verifies protocol version 1 before
   dispatching a workspace snapshot. Unsupported older runtimes receive an update
   message. `WorkspaceNavigationObserver` reloads the visible windows on a
-  changed revision. It pauses while hidden and defers reads during navigation
-  or writes. Activity stays live while a task setup card is open. The store
+  changed revision. It pauses while hidden, including the initial probe, and
+  resumes deferred reads when navigation or writes finish. A partially read
+  background revision is retried when the window returns. Activity stays live while a task setup card is open. The store
   disposes the observer on scope replacement and destruction.
 - Status summary counts describe visible sessions rather than unbounded global
   totals. Focus mode mutes the other loaded project tiles. Task list identity
@@ -226,7 +229,8 @@ retain the existing journaled waiting-session flow.
 
 Task creation returns a preparing task. The store keeps `pendingTask()` and
 polls that task alone with a 400ms to five-second backoff for at most five
-minutes. The backend creates the initial session; the renderer never creates a
+minutes. Hiding or minimizing the window suspends scheduled setup reads.
+Returning to the window checks its current state. The backend creates the initial session; the renderer never creates a
 duplicate initial conversation. `preparationPaused()` offers reconciliation
 after a timeout/read failure, and `retryPreparation()` explicitly retries failed
 setup. Project/session navigation, Closed, scope replacement and destruction
@@ -328,8 +332,9 @@ repository to Angular. The advertised `commitPanel` capability gates the new
 flow on older engines. Empty messages use the backend's existing agent message
 generator. A private index freezes selected changes before generation; excluded
 staged entries and edits made later by running sessions remain outside the commit.
-`WorkspaceTaskGitService` observes writing/committing/pushing phases only while
-its own operation is pending. Timers and replies belong to the selected task/scope.
+`WorkspaceTaskGitService` observes writing/committing/pushing phases while
+its own operation is pending and its window is visible. The commit continues
+when the window is minimized. Timers and replies belong to the selected task/scope.
 Quiet worktrees with a change token back off from five to twenty seconds.
 Focus, visibility, Git actions and known agent activity return to the
 five-second cadence. Hidden windows cancel their scheduled Git checks.

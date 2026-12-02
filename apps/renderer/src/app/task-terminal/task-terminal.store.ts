@@ -17,6 +17,7 @@ import {
   BackendClientService,
   ELEVENEX_BRIDGE,
 } from "../backend/backend-client.service";
+import { sameBackendData } from '../backend/same-backend-data';
 
 export interface TerminalSelection {
   readonly scopeId: string;
@@ -28,7 +29,7 @@ export class TaskTerminalStore {
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private readonly backend = inject(BackendClientService);
   readonly selection = signal<TerminalSelection | null>(null);
-  readonly snapshot = signal<TaskTerminalList | null>(null);
+  readonly snapshot = signal<TaskTerminalList | null>(null, { equal: sameBackendData });
   readonly active = signal<number | null>(null);
   readonly error = signal("");
   readonly busy = signal(false);
@@ -191,7 +192,9 @@ export class TaskTerminalStore {
   acceptStreamTerminal(target: TerminalSelection, terminal: TaskTerminal): void {
     if (!this.currentSelection(target, this.revision)) return;
     const previous = this.snapshot()?.terminals.find(row => row.id === terminal.id);
-    if (!previous || JSON.stringify({ ...previous, sequence: 0 }) === JSON.stringify({ ...terminal, sequence: 0 })) return;
+    // Output advances the surface cursor on every packet. Only a change to
+    // the displayed terminal metadata needs to invalidate the tab strip.
+    if (!previous || sameBackendData(previous, previous.sequence === terminal.sequence ? terminal : { ...terminal, sequence: previous.sequence })) return;
     this.snapshot.update(value => value ? { ...value, terminals: value.terminals.map(row => row.id === terminal.id ? terminal : row) } : value);
   }
   async create(scriptId?: string, shellIntegration = true, size?: TaskTerminalSize, profile?: TaskTerminalProfile): Promise<void> {

@@ -9,6 +9,7 @@ import { DOCUMENT } from '@angular/common';
 import { isWorkspacePriorityStatus } from '@elevenex/shared';
 import type { BackendResult, EnvironmentContext, EnvironmentSelection, WorkspacePage, WorkspaceViewState, WorkspaceCreateProject, WorkspaceBranch, WorkspaceProject, WorkspaceProjectDetail, WorkspaceProjectPage, WorkspaceRepository, WorkspaceRevision, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { sameBackendData } from '../backend/same-backend-data';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
 import type { Machine } from '../machines';
 import type { ConversationMention } from '../conversation';
@@ -21,6 +22,7 @@ import { mergeNavigationSessions, readPrioritySessions, type WorkspacePrioritySe
 import { WorkspaceSessionHierarchy } from './workspace-session-hierarchy';
 import { WorkspaceSessionArchives } from './workspace-session-archives';
 import { WorkspaceNavigationObserver } from './workspace-navigation-observer';
+import { sameNavigationWindows } from './workspace-navigation-windows';
 import { WorkspaceAppReveal } from './workspace-app-reveal';
 import { WorkspaceResume } from './workspace-resume';
 import { WorkspaceRestoration, projectWindowCursor, type RestoredTaskWindow } from './workspace-restoration';
@@ -41,11 +43,11 @@ export class WorkspaceStore {
   private readonly visibility = inject(WindowVisibilityService);
   private readonly machineState = signal<Machine | null>(null);
   private readonly enabled = signal(false);
-  private readonly projectWindow = signal<WorkspaceProjectPage>({ items: [], nextCursor: null });
+  private readonly projectWindow = signal<WorkspaceProjectPage>({ items: [], nextCursor: null }, { equal: sameBackendData });
   private readonly projectRecords = computed(() => this.projectWindow().items);
-  private readonly taskRecords = signal<readonly WorkspaceTask[]>([]);
-  private readonly sessionRecords = signal<ReadonlyMap<number, readonly WorkspaceSession[]>>(new Map());
-  private readonly priorityRecords = signal<ReadonlyMap<number, WorkspacePrioritySessions>>(new Map());
+  private readonly taskRecords = signal<readonly WorkspaceTask[]>([], { equal: sameBackendData });
+  private readonly sessionRecords = signal<ReadonlyMap<number, readonly WorkspaceSession[]>>(new Map(), { equal: sameNavigationWindows });
+  private readonly priorityRecords = signal<ReadonlyMap<number, WorkspacePrioritySessions>>(new Map(), { equal: sameNavigationWindows });
   private readonly navigationSessions = computed(() => {
     const records = this.sessionRecords();
     const priority = this.closed() ? null : this.priorityRecords();
@@ -58,7 +60,7 @@ export class WorkspaceStore {
   private readonly sessionHistoryDepth = new Map<number, number>();
   private navigationRefresh?: Promise<void | false>;
   private readonly loadingOlderSessions = signal<number | null>(null);
-  private readonly sessionCursors = signal<ReadonlyMap<number, string | null>>(new Map());
+  private readonly sessionCursors = signal<ReadonlyMap<number, string | null>>(new Map(), { equal: sameNavigationWindows });
   private readonly detail = signal<WorkspaceProjectDetail | null>(null);
   private readonly chosen = signal<WorkspaceSelection | null>(null);
   private linkedSessionRequest = 0;
@@ -260,10 +262,12 @@ export class WorkspaceStore {
   private preparationRevision = 0;
   private uncertainSetup: { readonly scope: string; readonly taskId: number } | null = null;
   private preparationTimer?: ReturnType<typeof setTimeout>;
+  private nextPreparationCheck?: () => void;
   private branchTimer?: ReturnType<typeof setTimeout>;
   private branchRevision = 0;
   private taskRequestId: string = crypto.randomUUID();
   private observer?: WorkspaceNavigationObserver;
+  private readonly navigationReady = computed(() => !this.loading() && !this.busy() && !this.sessionCreation.items().some(item => item.status === 'creating'));
   private capable = false;
   private projectCompletion: { readonly scope: string; readonly projectId: number } | null = null;
 
@@ -293,12 +297,17 @@ export class WorkspaceStore {
             const result = await this.bridge.workspaceRevision(next);
             if (result.ok) this.applyCapabilities(next, result.value);
             return result;
-          }, () => this.valid(next) && !this.loading() && !this.busy() && !this.sessionCreation.items().some(item => item.status === 'creating'), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: (after, requestId) => {
+          }, () => this.valid(next) && this.navigationReady(), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: (after, requestId) => {
             const wait = () => this.bridge.workspaceWait(next, { after, requestId });
             return this.taskAppsAvailable() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait();
           }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) }, this.visibility.nativeHidden);
         }
       });
+    });
+    effect(() => { if (this.navigationReady()) untracked(() => this.observer?.availabilityChanged()); });
+    effect(() => {
+      this.visibility.hidden();
+      untracked(() => this.schedulePreparationCheck(0));
     });
     let wasNativelyHidden = false;
     effect(() => {
@@ -321,7 +330,7 @@ export class WorkspaceStore {
     this.outbox?.connect(null); this.taskOutbox.connect(null); this.sessionOutbox.connect(null);
     this.closeUndo.set(null); this.archiveUndo.set(null); this.sessionArchiveUndo.set(null);
     this.revision++; this.listRevision++; this.preparationRevision++;
-    clearTimeout(this.preparationTimer); this.stopBranchSearch();
+    clearTimeout(this.preparationTimer); this.nextPreparationCheck = undefined; this.stopBranchSearch();
     this.observer?.dispose(); this.observer = undefined;
     if (this.inFlightMutations) { this.mutationUncertain.set(true); this.error.set('The last change is unconfirmed. Check its outcome when the machine is back.'); }
     this.busy.set(false); this.loading.set(false);
@@ -488,14 +497,14 @@ export class WorkspaceStore {
     if (this.restoring()) { await this.refresh(); return; }
     const scope = this.scopeId(), revision = this.revision, listRevision = this.listRevision;
     if (!scope) return;
-    const current = () => this.current(scope, revision) && this.listRevision === listRevision;
+    const current = () => this.current(scope, revision) && this.listRevision === listRevision && !this.visibility.hidden();
     // Revalidate in place. Polling must not enter navigation's loading/error UI
     // or replace the visible page after the user has navigated elsewhere.
     const projects = await this.read(scope, () => this.bridge.workspaceProjects(scope, { limit: 50, ...(this.currentProjectCursor ? { cursor: this.currentProjectCursor } : {}) }), current, true);
     if (!projects || !current()) return false;
     this.projectWindow.set(projects);
     if (!this.projectPage() && this.activeProject() !== 'all' && !projects.items.some(project => String(project.id) === this.activeProject())) this.activeProject.set('all');
-    await this.loadTaskWindow(this.currentTaskCursor, true);
+    return this.loadTaskWindow(this.currentTaskCursor, true);
   }
   private currentTaskCursor?: string;
   private currentProjectCursor?: string;
@@ -536,7 +545,7 @@ export class WorkspaceStore {
     await this.loadTaskWindow(cursor, false);
   }
 
-  private async loadTaskWindow(cursor: string | undefined, background: boolean): Promise<void> {
+  private async loadTaskWindow(cursor: string | undefined, background: boolean): Promise<void | false> {
     const scope = this.scopeId();
     if (!scope) return;
     const revision = ++this.listRevision;
@@ -544,25 +553,32 @@ export class WorkspaceStore {
     this.currentTaskCursor = cursor;
     if (!background) { this.loading.set(true); this.error.set(null); }
     const projectId = this.activeProject() === 'all' ? null : Number(this.activeProject());
-    const result = await this.read(scope, () => this.bridge.workspaceTasks(scope, { projectId, state: this.closed() ? 'finished' : 'active', limit: 20, ...(cursor ? { cursor } : {}) }), () => revision === this.listRevision, background);
-    if (!result || revision !== this.listRevision || this.scopeId() !== scope) { if (!background && revision === this.listRevision) this.loading.set(false); return; }
-    await this.hydrateTasks(scope, revision, result, cursor, undefined, background);
+    const current = () => revision === this.listRevision && (!background || !this.visibility.hidden());
+    const result = await this.read(scope, () => this.bridge.workspaceTasks(scope, { projectId, state: this.closed() ? 'finished' : 'active', limit: 20, ...(cursor ? { cursor } : {}) }), current, background);
+    if (!result || !current() || this.scopeId() !== scope) { if (!background && revision === this.listRevision) this.loading.set(false); return false; }
+    return this.hydrateTasks(scope, revision, result, cursor, undefined, background);
   }
 
-  private async hydrateTasks(scope: string, revision: number, result: WorkspacePage<WorkspaceTask>, cursor?: string, restored?: RestoredTaskWindow, background = false): Promise<void> {
+  private async hydrateTasks(scope: string, revision: number, result: WorkspacePage<WorkspaceTask>, cursor?: string, restored?: RestoredTaskWindow, background = false): Promise<void | false> {
     // Keep the previous archived window until background hydration succeeds.
     this.archives.retain(this.closed() ? [] : [...result.items, ...(background ? this.taskRecords() : [])].map(task => task.id));
     const archive = restored?.archive;
     if (archive) this.archives.acceptRestoredWindow(scope, archive.taskId, archive.page, archive.cursor);
     const sessions = new Map<number, readonly WorkspaceSession[]>();
     const priority = new Map<number, WorkspacePrioritySessions>();
-    const current = () => revision === this.listRevision && this.valid(scope);
+    // If any worker yields to a hidden window, the incomplete snapshot cannot
+    // advance the observer's cursor, even when another worker finishes on show.
+    let interrupted = false;
+    const current = () => {
+      if (background && this.visibility.hidden()) interrupted = true;
+      return !interrupted && revision === this.listRevision && this.valid(scope);
+    };
     const cursors = new Map<number, string | null>();
     const missingSessionIds = new Set<number>();
     // Four workers bound both transport concurrency and first-paint memory.
     let index = 0;
     await Promise.all(Array.from({ length: Math.min(4, result.items.length) }, async () => {
-      while (index < result.items.length && revision === this.listRevision && this.scopeId() === scope) {
+      while (index < result.items.length && current()) {
         const task = result.items[index++];
         if (!task) continue;
         const page = restored?.sessions?.taskId === task.id ? restored.sessions.page
@@ -608,11 +624,11 @@ export class WorkspaceStore {
           if (this.sessionNestingAvailable() && !this.closed() && selectedChild?.parentSessionId && !rows.some(row => row.id === selectedChild.parentSessionId)) {
             // Restored and live pinned children need their parent in the bounded root window.
             const parentId = selectedChild.parentSessionId;
-            const context = await this.read(scope, () => this.bridge.workspaceSessions(scope, { taskId: task.id, ...(parentId > 1 ? { cursor: String(parentId - 1) } : {}), limit: 1, state: 'normal' }), () => revision === this.listRevision, background);
+            const context = await this.read(scope, () => this.bridge.workspaceSessions(scope, { taskId: task.id, ...(parentId > 1 ? { cursor: String(parentId - 1) } : {}), limit: 1, state: 'normal' }), current, background);
             const parent = context?.items.find(row => row.id === parentId);
             if (parent) rows = [...rows, parent].sort((a, b) => a.id - b.id);
           }
-          if (revision !== this.listRevision || this.scopeId() !== scope) return;
+          if (!current()) return;
           sessions.set(task.id, rows); cursors.set(task.id, page.nextCursor);
           // Live indicators must not wait for other tasks or archived history.
           // Preserve a pinned selection outside the latest page until final reconciliation.
@@ -632,7 +648,7 @@ export class WorkspaceStore {
             ));
           }
         }
-        if (revision === this.listRevision && this.sessionArchiveHistoryAvailable() && !this.closed() && task.state === 'ready' && archive?.taskId !== task.id) {
+        if (current() && this.sessionArchiveHistoryAvailable() && !this.closed() && task.state === 'ready' && archive?.taskId !== task.id) {
           const archived = this.archives.refresh(scope, task.id);
           // Archives own coalescing, stale replies and errors. Their latency
           // must not delay live status reconciliation or the next revision wait.
@@ -641,7 +657,7 @@ export class WorkspaceStore {
         }
       }
     }));
-    if (revision !== this.listRevision || this.scopeId() !== scope) return;
+    if (!current()) return false;
     this.archives.retain(this.closed() ? [] : result.items.map(task => task.id));
     const recoveringClose = this.pendingTask();
     if (recoveringClose?.setupIssue?.closeFailed) {
@@ -1433,9 +1449,22 @@ export class WorkspaceStore {
       }
     }
     if (Date.now() - started > 5 * 60_000) { this.preparationPaused.set(true); this.error.set('The task is still preparing. Refresh to check its state.'); return; }
-    this.preparationTimer = setTimeout(() => { this.preparationTimer = undefined; void this.prepareTask(scope, taskId, revision, started, attempt + 1); }, Math.min(400 * 2 ** Math.min(attempt, 4), 5000));
+    this.nextPreparationCheck = () => { void this.prepareTask(scope, taskId, revision, started, attempt + 1); };
+    this.schedulePreparationCheck(Math.min(400 * 2 ** Math.min(attempt, 4), 5000));
   }
-  private stopPreparation(): void { this.preparationRevision++; clearTimeout(this.preparationTimer); this.preparationTimer = undefined; this.pendingTask.set(null); this.preparationPaused.set(false); }
+  private schedulePreparationCheck(delay: number): void {
+    clearTimeout(this.preparationTimer);
+    this.preparationTimer = undefined;
+    if (!this.nextPreparationCheck || this.visibility.hidden()) return;
+    this.preparationTimer = setTimeout(() => {
+      this.preparationTimer = undefined;
+      if (this.visibility.hidden()) return;
+      const check = this.nextPreparationCheck;
+      this.nextPreparationCheck = undefined;
+      check?.();
+    }, delay);
+  }
+  private stopPreparation(): void { this.preparationRevision++; clearTimeout(this.preparationTimer); this.preparationTimer = undefined; this.nextPreparationCheck = undefined; this.pendingTask.set(null); this.preparationPaused.set(false); }
   private async read<T>(scope: string, operation: () => Promise<BackendResult<T>>, accept: () => boolean = () => true, background = false): Promise<T | null> {
     if (!this.valid(scope) || !accept()) return null;
     try {

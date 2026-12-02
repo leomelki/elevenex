@@ -30,6 +30,7 @@ import {
 } from "./session-activity-model";
 import { SessionEventRowComponent } from "./session-event-row.component";
 import { SessionWorkRowComponent } from "./session-work-row.component";
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 
 /** Issues older than this stop flagging the trigger; they stay listed under Recent. */
 const ISSUE_WINDOW_MS = 30 * 60_000;
@@ -88,6 +89,7 @@ export class SessionActivityComponent {
   /** The row whose stop is in flight, so only it reads “Stopping…”. */
   protected readonly requested = signal<string | null>(null);
   private readonly injector = inject(Injector);
+  private readonly visibility = inject(WindowVisibilityService);
 
   protected readonly sections = computed(() => activitySections(this.work()));
   protected readonly recent = computed(() =>
@@ -136,13 +138,15 @@ export class SessionActivityComponent {
           : "attention",
   );
   /** Elapsed time of the longest-running item: the one worth watching. */
-  protected readonly oldestLabel = computed(() => {
+  private readonly oldestStart = computed(() => {
     const starts = this.live()
       .map((item) => parseTime(item.startedAt))
       .filter((value) => value !== null);
-    return starts.length
-      ? formatElapsed(this.now() - Math.min(...starts))
-      : "";
+    return starts.length ? Math.min(...starts) : null;
+  });
+  protected readonly oldestLabel = computed(() => {
+    const start = this.oldestStart();
+    return start === null ? '' : formatElapsed(this.now() - start);
   });
   protected readonly triggerText = computed(() => {
     if (this.waiting()) return `${this.waiting()} needs you`;
@@ -169,8 +173,23 @@ export class SessionActivityComponent {
   constructor() {
     const tickPeriod = computed(() => this.live().length ? 1000 : this.open() && this.recent().length ? 30_000 : 0);
     effect((cleanup) => {
+      if (this.visibility.hidden()) return;
       const period = tickPeriod();
-      if (period) {
+      const start = this.oldestStart();
+      if (!this.open() && start !== null) {
+        // The closed trigger displays only the oldest age. Once it reaches a
+        // minute, wake at its next minute boundary instead of every second.
+        let timer: ReturnType<typeof setTimeout>;
+        const tick = () => {
+          const now = Date.now();
+          this.now.set(now);
+          const age = Math.max(0, now - start);
+          const step = age < 60_000 ? 1000 : 60_000;
+          timer = setTimeout(tick, step - age % step);
+        };
+        tick();
+        cleanup(() => clearTimeout(timer));
+      } else if (period && (this.open() || start !== null)) {
         this.now.set(Date.now());
         const timer = setInterval(() => this.now.set(Date.now()), period);
         cleanup(() => clearInterval(timer));

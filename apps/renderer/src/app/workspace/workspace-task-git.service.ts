@@ -34,6 +34,7 @@ export class WorkspaceTaskGitService {
   readonly uncertain = signal(false);
   private readonly phase = signal<'writing' | 'committing' | 'pushing' | null>(null);
   private phaseTimer?: ReturnType<typeof setTimeout>;
+  private schedulePhase?: () => void;
   readonly state = computed<GitState | undefined>(() => {
     const git = this.key() ? this.summary() : null;
     return git ? { files: git.files, add: git.additions, del: git.deletions, ahead: git.ahead, ...(this.busy() === 'commit' ? { busy: this.phase() === 'pushing' ? 'push' as const : 'commit' as const, busyLabel: this.phase() === 'writing' ? 'Writing the message…' : undefined } : this.busy() === 'push' ? { busy: 'push' as const } : {}) } : undefined;
@@ -58,7 +59,7 @@ export class WorkspaceTaskGitService {
         this.revision++;
         clearTimeout(this.pollTimer);
         this.pollDelay = activePollMs;
-        clearTimeout(this.phaseTimer);
+        this.stopPhaseWatch();
         this.phase.set(null);
         this.summary.set(null);
         this.clearCommitPreview();
@@ -68,14 +69,14 @@ export class WorkspaceTaskGitService {
         this.error.set(null);
         this.pullError.set(null);
         this.uncertain.set(false);
-        if (key) void this.refresh();
+        if (key && !this.hidden()) void this.refresh();
       });
     });
     effect(() => {
       const selected = this.store.taskSelection(), scope = this.backend.state().scope?.id;
       if (selected && selected.scopeId !== scope) untracked(() => {
         this.revision++; this.previewGeneration++; this.reading = false; this.loading.set(false);
-        clearTimeout(this.pollTimer); clearTimeout(this.phaseTimer);
+        clearTimeout(this.pollTimer); this.stopPhaseWatch();
         const action = this.busy();
         if (action) {
           this.selectionEpoch++;
@@ -95,7 +96,8 @@ export class WorkspaceTaskGitService {
     const refreshVisible = () => {
       clearTimeout(this.pollTimer);
       this.pollDelay = activePollMs;
-      if (!this.hidden()) void this.refresh(true, true);
+      this.schedulePhase?.();
+      if (!this.hidden()) void this.refresh(!!this.summary(), true);
     };
     let wasNativelyHidden = false;
     effect(() => {
@@ -106,7 +108,7 @@ export class WorkspaceTaskGitService {
     });
     this.document.addEventListener('visibilitychange', refreshVisible);
     this.document.defaultView?.addEventListener('focus', refreshVisible);
-    inject(DestroyRef).onDestroy(() => { this.disposed = true; this.revision++; this.clearCommitPreview(); clearTimeout(this.pollTimer); clearTimeout(this.phaseTimer); this.document.removeEventListener('visibilitychange', refreshVisible); this.document.defaultView?.removeEventListener('focus', refreshVisible); });
+    inject(DestroyRef).onDestroy(() => { this.disposed = true; this.revision++; this.clearCommitPreview(); clearTimeout(this.pollTimer); this.stopPhaseWatch(); this.document.removeEventListener('visibilitychange', refreshVisible); this.document.defaultView?.removeEventListener('focus', refreshVisible); });
   }
 
   async refresh(background = false, immediate = false): Promise<void> {
@@ -171,7 +173,7 @@ export class WorkspaceTaskGitService {
       failure.set(result.error.message);
       if (result.error.code === 'outcome-unknown' || result.error.code === 'transport' || result.error.code === 'timeout') this.uncertain.set(true);
     } catch { if (this.current(selected.scopeId, selected.taskId) && epoch === this.selectionEpoch) { this.uncertain.set(true); failure.set(input.type === 'sync' ? 'The pull could not be confirmed. Refresh status before trying again.' : 'The git operation could not be confirmed. Refresh its status before trying again.'); } }
-    finally { if (this.current(selected.scopeId, selected.taskId) && epoch === this.selectionEpoch) { clearTimeout(this.phaseTimer); this.phase.set(null); this.busy.set(null); if (failure() && !this.uncertain()) void this.refresh(true); else this.schedule(); } }
+    finally { if (this.current(selected.scopeId, selected.taskId) && epoch === this.selectionEpoch) { this.stopPhaseWatch(); this.phase.set(null); this.busy.set(null); if (failure() && !this.uncertain() && !this.hidden()) void this.refresh(true); else this.schedule(); } }
     return false;
   }
 
@@ -231,15 +233,32 @@ export class WorkspaceTaskGitService {
   }
 
   private watchPhase(scope: string, taskId: number, epoch: number): void {
-    this.phaseTimer = setTimeout(() => {
-      if (!this.current(scope, taskId) || epoch !== this.selectionEpoch || this.busy() !== 'commit') return;
-      void this.bridge.workspaceGit(scope, taskId).then(result => {
-        if (this.current(scope, taskId) && epoch === this.selectionEpoch && this.busy() === 'commit') {
-          if (result.ok && result.value.commitPhase) this.phase.set(result.value.commitPhase);
-          this.watchPhase(scope, taskId, epoch);
-        }
-      }, () => { if (this.current(scope, taskId) && epoch === this.selectionEpoch && this.busy() === 'commit') this.watchPhase(scope, taskId, epoch); });
-    }, 1000);
+    let reading = false;
+    const current = () => this.schedulePhase === schedule && this.current(scope, taskId) && epoch === this.selectionEpoch;
+    const read = async () => {
+      if (!current() || this.hidden()) return;
+      reading = true;
+      try {
+        const result = await this.bridge.workspaceGit(scope, taskId);
+        if (current() && result.ok && result.value.commitPhase) this.phase.set(result.value.commitPhase);
+      } catch {
+        // A transient phase read does not change the outcome of the pending commit.
+      } finally {
+        reading = false;
+        if (current()) schedule();
+      }
+    };
+    const schedule = () => {
+      clearTimeout(this.phaseTimer);
+      if (!reading && !this.hidden()) this.phaseTimer = setTimeout(() => { void read(); }, 1000);
+    };
+    this.schedulePhase = schedule;
+    schedule();
+  }
+
+  private stopPhaseWatch(): void {
+    clearTimeout(this.phaseTimer);
+    this.schedulePhase = undefined;
   }
   private current(scope: string, taskId: number): boolean { return !this.disposed && !!this.key() && this.backend.state().scope?.id === scope && this.store.taskSelection()?.scopeId === scope && this.store.taskSelection()?.taskId === taskId; }
   private hidden(): boolean { return this.document.hidden || this.visibility.nativeHidden(); }

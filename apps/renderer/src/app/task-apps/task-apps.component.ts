@@ -1,7 +1,9 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
-import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
+import { NgTemplateOutlet } from '@angular/common';
 import type { TaskAppRun } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { sameBackendData } from '../backend/same-backend-data';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { ButtonComponent, FoldComponent, IconButtonComponent, IconComponent, TooltipDirective } from '../ui';
 import { ViewTabsComponent, type ViewTab } from '../views';
 import { AppStreamComponent } from './app-stream.component';
@@ -62,7 +64,7 @@ export class TaskAppsComponent {
   readonly idle = output<void>();
   readonly desktopSessionRequested = output<void>();
   readonly labels = labels;
-  private readonly snapshot = signal<RunSnapshot | null>(null);
+  private readonly snapshot = signal<RunSnapshot | null>(null, { equal: sameBackendData });
   private readonly currentSnapshot = computed(() => {
     const snapshot = this.snapshot();
     return snapshot && this.matches(snapshot) ? snapshot : null;
@@ -105,7 +107,7 @@ export class TaskAppsComponent {
   readonly busy = signal(false);
   readonly checkingLaunch = signal(false);
   readonly bridge = inject(ELEVENEX_BRIDGE);
-  private readonly document = inject(DOCUMENT);
+  private readonly visibility = inject(WindowVisibilityService);
   private readonly recentTasks = new Map<number, { readonly snapshot: RunSnapshot; readonly selected: string }>();
   private cacheScope: string | null = null;
   private target: AppTarget | null = null;
@@ -123,7 +125,7 @@ export class TaskAppsComponent {
     let wasMonitoring = false;
     effect(() => {
       const scopeId = this.scopeId(), taskId = this.taskId(), available = this.available();
-      const monitor = this.monitor(), link = this.link();
+      const monitor = this.monitor() && !this.visibility.hidden(), link = this.link();
       const resumed = monitor && !wasMonitoring;
       wasMonitoring = monitor;
       const target = scopeId && taskId && available ? { scopeId, taskId } : null;
@@ -145,15 +147,9 @@ export class TaskAppsComponent {
         else if (resumed || changed || (linkChanged && this.requestedRun)) void this.refresh();
       });
     });
-    const visibility = () => {
-      clearTimeout(this.timer);
-      if (!this.document.hidden) void this.refresh();
-    };
-    this.document.addEventListener('visibilitychange', visibility);
     inject(DestroyRef).onDestroy(() => {
       this.disposed = true; this.generation++;
       clearTimeout(this.timer);
-      this.document.removeEventListener('visibilitychange', visibility);
     });
   }
 
@@ -183,7 +179,7 @@ export class TaskAppsComponent {
 
   async refresh(): Promise<void> {
     const target = this.target;
-    if (this.disposed || !target || !this.matches(target) || !this.monitor() || this.document.hidden) return;
+    if (this.disposed || !target || !this.matches(target) || !this.monitor() || this.visibility.hidden()) return;
     if (!this.bridge.taskAppsRead) { this.readFailure.set(clientOutdated()); return; }
     if (this.reading()) { this.pendingRead = true; return; }
     const generation = this.generation;
@@ -206,7 +202,7 @@ export class TaskAppsComponent {
       if (!this.requestedRun && !reply.value.some(run => run.runId === this.selected())) {
         const run = reply.value.find(run => run.status === 'running' || run.status === 'starting') ??
           reply.value.find(isActive) ?? reply.value[0];
-        this.select(run?.runId ?? '');
+        if (this.selected() !== (run?.runId ?? '')) this.select(run?.runId ?? '');
       }
       // Only a read started after the launch reply can say whether the launch happened.
       if (checkedLaunch && this.checkedLaunch === checkedLaunch) {
@@ -218,13 +214,13 @@ export class TaskAppsComponent {
       }
       // An older read must not dismiss a launch link that asked for a fresh read.
       if (this.monitor() && !this.hasActiveApp() && !this.pendingRead && this.link() === link) this.idle.emit();
-      if (this.viewerVisible() && this.logsOpen() && this.run()) await this.readLogs();
+      if (!this.visibility.hidden() && this.viewerVisible() && this.logsOpen() && this.run()) await this.readLogs();
     } catch { if (current()) this.readFailure.set(describeRead('interrupted', this.place())); }
     finally {
       if (current()) {
         this.reading.set(false);
         if (this.pendingRead) { this.pendingRead = false; void this.refresh(); }
-        else if (this.monitor() && !this.document.hidden && !this.readFailure()) this.timer = setTimeout(() => void this.refresh(), 2500);
+        else if (this.monitor() && !this.visibility.hidden() && !this.readFailure()) this.timer = setTimeout(() => void this.refresh(), 2500);
       }
     }
   }

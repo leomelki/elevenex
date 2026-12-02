@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import type { ElevenexBridge, WorkspacePage, WorkspaceSession } from '@elevenex/shared';
+import { sameNavigationWindows } from './workspace-navigation-windows';
 
 interface ArchivePage {
   readonly sessions: readonly WorkspaceSession[];
@@ -12,7 +13,7 @@ interface ArchivePage {
 
 /** Independent bounded history windows. The workspace owns scope and task lifetime. */
 export class WorkspaceSessionArchives {
-  readonly pages = signal<ReadonlyMap<number, ArchivePage>>(new Map());
+  readonly pages = signal<ReadonlyMap<number, ArchivePage>>(new Map(), { equal: sameNavigationWindows });
   private readonly requests = new Map<number, { readonly settled: Promise<void>; readonly finish: () => void }>();
   private tasks = new Set<number>();
   private generation = 0;

@@ -12,6 +12,8 @@ export class WorkspaceNavigationObserver {
   private timer?: ReturnType<typeof setTimeout>;
   private revision?: number;
   private reading = false;
+  private initial = true;
+  private awaitingAvailability = false;
   private stopped = false;
   private supportsWait = false;
   private resumeRequested = false;
@@ -33,7 +35,12 @@ export class WorkspaceNavigationObserver {
   ) {
     this.document.addEventListener('visibilitychange', this.visibilityChanged);
     this.document.defaultView?.addEventListener('focus', this.visibilityChanged);
-    void this.check(true);
+    void this.check();
+  }
+
+  /** The workspace finished loading or mutating. Resume a deferred read once. */
+  availabilityChanged(): void {
+    if (this.awaitingAvailability && !this.hidden() && this.canRefresh()) void this.check();
   }
 
   /** The focused conversation changed. Reuse the current watch slot immediately
@@ -51,13 +58,18 @@ export class WorkspaceNavigationObserver {
   }
 
   private cancelWait(): void {
-    if (this.requestId) void this.waiter?.cancel(this.requestId).catch(() => undefined);
+    const requestId = this.requestId;
+    this.requestId = undefined;
+    if (requestId) void this.waiter?.cancel(requestId).catch(() => undefined);
   }
 
-  private async check(initial = false): Promise<void> {
+  private async check(): Promise<void> {
     if (this.stopped || this.reading) return;
     clearTimeout(this.timer);
-    if (!initial && (this.hidden() || !this.canRefresh())) { this.schedule(200); return; }
+    if (this.hidden()) return;
+    const initial = this.initial;
+    if (!initial && !this.canRefresh()) { this.awaitingAvailability = true; return; }
+    this.awaitingAvailability = false;
     this.reading = true;
     let delay = this.supportsWait ? 1000 : 5000;
     try {
@@ -66,7 +78,8 @@ export class WorkspaceNavigationObserver {
       const result = requestId && this.waiter && this.revision !== undefined
         ? await this.waiter.wait(this.revision, requestId) : await this.read();
       this.requestId = undefined;
-      if (this.stopped || (!initial && (this.hidden() || !this.canRefresh()))) { delay = 200; return; }
+      if (this.stopped || this.hidden() || (!initial && !this.canRefresh())) return;
+      this.initial = false;
       if (result.ok && result.value.version === 1) {
         this.supportsWait = result.value.revisionWait === true && !!this.waiter;
         const changed = this.revision === undefined || result.value.revision !== this.revision;
@@ -77,7 +90,12 @@ export class WorkspaceNavigationObserver {
         this.revision = result.value.revision;
         if (this.supportsWait) delay = 0;
       } else if (initial) this.failed(!result.ok && result.error.code === 'http' && result.error.status === 404 ? 'This backend needs an update before it can open the workspace.' : 'The workspace could not connect. Refresh to try again.');
-    } catch { if (initial && !this.stopped) this.failed('The workspace could not connect. Refresh to try again.'); }
+    } catch {
+      if (initial && !this.stopped && !this.hidden()) {
+        this.initial = false;
+        this.failed('The workspace could not connect. Refresh to try again.');
+      }
+    }
     finally {
       this.requestId = undefined; this.reading = false;
       if (this.resumeRequested) { delay = 0; this.resumeRequested = false; }
@@ -89,6 +107,8 @@ export class WorkspaceNavigationObserver {
 
   private schedule(delay: number): void {
     clearTimeout(this.timer);
-    if (!this.stopped && !this.hidden()) this.timer = setTimeout(() => { this.timer = undefined; void this.check(); }, delay);
+    if (this.stopped || this.hidden()) return;
+    if (!this.initial && !this.canRefresh()) { this.awaitingAvailability = true; return; }
+    this.timer = setTimeout(() => { this.timer = undefined; void this.check(); }, delay);
   }
 }

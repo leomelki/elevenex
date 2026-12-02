@@ -1,7 +1,9 @@
+import { signal } from '@angular/core';
 import { TestBed } from "@angular/core/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SessionChatWork } from "@elevenex/shared";
 import { SessionActivityComponent } from "./session-activity.component";
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 
 afterEach(() => TestBed.resetTestingModule());
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -33,6 +35,22 @@ function mount(work: SessionChatWork) {
 }
 
 describe("session activity", () => {
+  it('updates the closed elapsed label at its minute boundary and catches up on restore', () => {
+    vi.useFakeTimers();
+    try {
+      const hidden = signal(false);
+      TestBed.configureTestingModule({ providers: [{ provide: WindowVisibilityService, useValue: { hidden } }] });
+      const { fixture, trigger } = mount({ running: [{ ...running, startedAt: ago(119_500) }], recent: [] });
+      expect(trigger()?.textContent).toContain('1m');
+      vi.advanceTimersByTime(500); fixture.detectChanges();
+      expect(trigger()?.textContent).toContain('2m');
+      hidden.set(true); fixture.detectChanges();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(180_000);
+      hidden.set(false); fixture.detectChanges();
+      expect(trigger()?.textContent).toContain('5m');
+    } finally { vi.useRealTimers(); }
+  });
   it('expires successive unseen issues while closed and stops ticking after the last one', () => {
     vi.useFakeTimers();
     try {

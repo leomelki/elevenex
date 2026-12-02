@@ -19,6 +19,8 @@ import type {
   SessionChatTarget,
 } from "@elevenex/shared";
 import { BackendClientService } from '../backend/backend-client.service';
+import { sameBackendData } from '../backend/same-backend-data';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { ambiguousChatDelivery, checkChatDelivery } from './session-chat-delivery';
 import { SessionChatOutbox } from './session-chat-outbox';
 import { CHAT_TURN_TOO_LARGE, chatTailContext, completeChatTail, promptBefore, retainChatWindow } from './session-chat-tail';
@@ -73,6 +75,7 @@ export class SessionChatStore {
   private readonly loadingPolicy = inject(SessionChatLoadingPolicy);
   readonly progressiveLoading = this.loadingPolicy.progressive;
   private readonly backend = inject(BackendClientService);
+  private readonly visibility = inject(WindowVisibilityService);
   readonly outbox = inject(SessionChatOutbox, { optional: true });
   private readonly active = signal(true);
   setActive(active: boolean): void { this.active.set(active); }
@@ -107,7 +110,7 @@ export class SessionChatStore {
   private seenRequest: string | undefined;
   private readonly commands = new Map<string, string>();
   // Preserve unchanged inputs when a page or a stream update crosses IPC.
-  readonly state = signal<SessionChatState | null>(null, { equal: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+  readonly state = signal<SessionChatState | null>(null, { equal: sameBackendData });
   readonly items = signal<readonly SessionChatItem[]>([], { equal: (a, b) => a.length === b.length && a.every((item, index) => item === b[index]) });
   readonly leadingPrompt = signal<SessionChatItem | null>(null);
   private readonly trailingContext = signal<readonly SessionChatItem[]>([]);
@@ -325,7 +328,7 @@ export class SessionChatStore {
   /** Called only after the focused view has rendered its latest content. */
   async markSeen(): Promise<void> {
     const selection = this.selection, at = this.state()?.unseenCompletionAt;
-    if (!selection || !at || this.disposed || this.offline() || !this.active() || this.loading() || this.confirmingLiveState() || this.historical() || this.next()) return;
+    if (!selection || !at || this.disposed || this.visibility.hidden() || this.offline() || !this.active() || this.loading() || this.confirmingLiveState() || this.historical() || this.next()) return;
     const epoch = this.epoch, key = `${selection.scopeId}:${selection.sessionId}:${at}`;
     if (this.seenRequest === key) return;
     this.seenRequest = key;
@@ -385,7 +388,7 @@ export class SessionChatStore {
       const items = this.visibleItems();
       // A verified rebind can preserve both the visible items and online state.
       const available = !!this.selectedTarget() && !!this.selectedScope() &&
-        this.active() && !this.offline() && !document.hidden;
+        this.active() && !this.offline() && !this.visibility.hidden();
       untracked(() => {
         this.tools.setAvailable(available);
         this.work.sync(items, available);
@@ -394,32 +397,17 @@ export class SessionChatStore {
     effect(() => {
       const items = this.presentedItems();
       const available = !!this.selectedTarget() && !!this.selectedScope() &&
-        this.active() && !this.offline() && !this.streamError() && !document.hidden;
+        this.active() && !this.offline() && !this.streamError() && !this.visibility.hidden();
       const live = !this.historical() && this.running();
       untracked(() => this.bodies.sync(items, available, live));
     });
     let wasPaused: boolean | undefined;
     effect(() => {
-      const paused = this.offline() || !this.active();
+      const paused = this.offline() || !this.active() || this.visibility.hidden();
       const resumed = wasPaused === true && !paused;
       wasPaused = paused;
       untracked(() => { if (paused) { this.stopRead(); this.loading.set(false); } else if (resumed && this.selection && !this.request) void this.load(false); });
     });
-    const visible = () => {
-      if (document.hidden) {
-        this.stopRead();
-        this.work.pause();
-        this.bodies.pause();
-        this.tools.setAvailable(false);
-      } else if (this.selection) {
-        const available = this.active() && !this.offline();
-        this.tools.setAvailable(available);
-        this.work.sync(this.visibleItems(), available);
-        this.bodies.sync(this.presentedItems(), available && !this.streamError(), !this.historical() && this.running());
-        void this.load(false);
-      }
-    };
-    document.addEventListener("visibilitychange", visible);
     inject(DestroyRef).onDestroy(() => {
       this.outbox?.setEditing(null);
       this.remember();
@@ -431,7 +419,6 @@ export class SessionChatStore {
       this.bodies.select(null);
       this.tools.select(null);
       this.transcript.clear();
-      document.removeEventListener("visibilitychange", visible);
     });
   }
 
@@ -556,7 +543,7 @@ export class SessionChatStore {
   }
   async older(source: ChatHistoryRequest['source'] = 'reader'): Promise<void> {
     const before = this.before();
-    if (!before || this.loading() || this.historyLoading() || this.disposed || document.hidden || !this.active() || this.offline()) return;
+    if (!before || this.loading() || this.historyLoading() || this.disposed || this.visibility.hidden() || !this.active() || this.offline()) return;
     const warmed = this.earlier.take(before);
     this.stopRead();
     await this.load(false, before, "before", source === 'prefetch' && !this.historical(), warmed);
@@ -574,7 +561,7 @@ export class SessionChatStore {
   }
   private async load(reset: boolean, position?: string, direction?: "before" | "following", preserveTail = false, warmed?: EarlierChatRead): Promise<boolean> {
     const selection = this.selection;
-    if (!selection || this.request || this.disposed || document.hidden || this.offline() || !this.active()) return false;
+    if (!selection || this.request || this.disposed || this.visibility.hidden() || this.offline() || !this.active()) return false;
     clearTimeout(this.timer);
     this.timer = undefined;
     if (this.streamAvailable && !this.readOnly() && !direction)
@@ -665,7 +652,7 @@ export class SessionChatStore {
     // Time only uncached openings. The smaller view is shared within the scope.
     if (this.state() || this.progressiveLoading()) return;
     this.slowOpenTimer = setTimeout(() => {
-      if (this.disposed || readEpoch !== this.readEpoch || document.hidden || this.offline() || !this.active()) return;
+      if (this.disposed || readEpoch !== this.readEpoch || this.visibility.hidden() || this.offline() || !this.active()) return;
       if (!this.loadingPolicy.enableProgressive(selection.scopeId)) return;
       this.stopRead();
       void retry();
@@ -681,7 +668,7 @@ export class SessionChatStore {
     let finish!: (ok: boolean) => void;
     const first = new Promise<boolean>(resolve => { finish = resolve; });
     const current = () => !this.disposed && readEpoch === this.readEpoch &&
-      this.active() && !this.offline() && !document.hidden;
+      this.active() && !this.offline() && !this.visibility.hidden();
     const fail = (message: string) => {
       this.stopRead();
       this.loading.set(false);
@@ -767,7 +754,7 @@ export class SessionChatStore {
 
   private async loadTurnStart(selection: ChatSelection, page: SessionChatPage, readEpoch: number) {
     const profile = this.loadingPolicy.profile();
-    const current = () => readEpoch === this.readEpoch && this.active() && !this.offline() && !document.hidden;
+    const current = () => readEpoch === this.readEpoch && this.active() && !this.offline() && !this.visibility.hidden();
     const result = await completeChatTail(page, async before => {
       if (!current()) return;
       const requestId = crypto.randomUUID();
@@ -827,7 +814,7 @@ export class SessionChatStore {
     void this.earlier.fill(scopeId, { taskId, sessionId, ...this.loadingPolicy.profile() }, before, (edge, page) => {
       const state = this.state();
       if (!state || this.selection !== selection || this.before() !== edge ||
-          document.hidden || !this.active() || this.offline() || state.historyRewrite !== page.state.historyRewrite)
+          this.visibility.hidden() || !this.active() || this.offline() || state.historyRewrite !== page.state.historyRewrite)
         return 'stale';
       const items = this.items();
       const mounted = new Set(items.map(item => item.id));
@@ -887,12 +874,12 @@ export class SessionChatStore {
     const known = direction || replacesTail ? new Map(previous.map(item => [item.id, item])) : undefined;
     const next = new Map(base.map(item => {
       const old = known?.get(item.id);
-      return [item.id, old && (old === item || JSON.stringify(old) === JSON.stringify(item)) ? old : item];
+      return [item.id, old && sameBackendData(old, item) ? old : item];
     }));
     for (const event of page.events) {
       if (event.type === "item") {
         const old = next.get(event.item.id);
-        if (!old || (old !== event.item && JSON.stringify(old) !== JSON.stringify(event.item)))
+        if (!old || !sameBackendData(old, event.item))
           next.set(event.item.id, event.item);
       }
       else if (event.type === "delta") {
@@ -985,7 +972,7 @@ export class SessionChatStore {
     if (atTail && evictedPrompt) this.turnHistoryError.set(CHAT_TURN_TOO_LARGE);
     else if (atTail && items[0]?.kind === 'user') this.turnHistoryError.set('');
     const oldPrompt = this.leadingPrompt();
-    this.leadingPrompt.set(oldPrompt && prompt && JSON.stringify(oldPrompt) === JSON.stringify(prompt) ? oldPrompt : prompt ?? null);
+    this.leadingPrompt.set(oldPrompt && prompt && sameBackendData(oldPrompt, prompt) ? oldPrompt : prompt ?? null);
     this.items.set(items);
     this.state.set(page.state);
     if (!direction) this.cursor = page.cursor;

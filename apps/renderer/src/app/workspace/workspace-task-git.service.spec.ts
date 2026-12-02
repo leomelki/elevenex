@@ -214,6 +214,31 @@ describe('WorkspaceTaskGitService', () => {
     expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
   });
 
+  it('pauses commit phase checks when minimized and resumes without overlapping a pending read', async () => {
+    vi.useFakeTimers(); vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const { git, bridge, nativeHidden } = setup(); await settle();
+    let finishCommit!: (value: BackendResult<WorkspaceGitSummary>) => void;
+    bridge.workspaceGitAction.mockReturnValueOnce(new Promise(resolve => { finishCommit = resolve; }));
+    const commit = git.perform({ type: 'commit', message: 'Save' });
+    nativeHidden.set(true); TestBed.tick();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(1);
+    nativeHidden.set(false); TestBed.tick();
+    let finishPhase!: (value: BackendResult<WorkspaceGitSummary>) => void;
+    bridge.workspaceGit.mockReturnValueOnce(new Promise(resolve => { finishPhase = resolve; }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
+    nativeHidden.set(true); TestBed.tick();
+    nativeHidden.set(false); TestBed.tick();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
+    finishPhase(ok({ ...summary, commitPhase: 'pushing' })); await settle();
+    expect(git.state()?.busy).toBe('push');
+    finishCommit(ok(summary)); expect(await commit).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(bridge.workspaceGit).toHaveBeenCalledTimes(2);
+  });
+
   it('retains a pending commit and its checked files when switching sessions within the same task', async () => {
     const { git, bridge, selected } = setup(); await settle();
     let resolve!: (value: BackendResult<WorkspaceGitSummary>) => void;
