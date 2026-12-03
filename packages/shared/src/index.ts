@@ -45,6 +45,7 @@ import type { EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, Rem
 import type { BackendClientState, BackendInfo, BackendResult } from './backend-client';
 import type { MachineState, MachineEditInput, MachineRemoval, SshHostSuggestion } from './machines';
 export type * from './remote';
+export { workspaceNavigationLimits } from './remote';
 export type * from './backend-client';
 export type * from './machines';
 export type Theme = 'light' | 'dark';

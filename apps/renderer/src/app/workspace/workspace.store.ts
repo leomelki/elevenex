@@ -6,8 +6,8 @@ import { WorkspaceTaskOutbox, type WaitingTask } from './workspace-task-outbox';
 import { SessionChatDrafts, SessionDraft } from '../session-chat/session-chat-drafts';
 import { SessionChatOutbox } from '../session-chat/session-chat-outbox';
 import { DOCUMENT } from '@angular/common';
-import { isWorkspacePriorityStatus } from '@elevenex/shared';
-import type { BackendResult, EnvironmentContext, EnvironmentSelection, WorkspacePage, WorkspaceViewState, WorkspaceCreateProject, WorkspaceBranch, WorkspaceProject, WorkspaceProjectDetail, WorkspaceProjectPage, WorkspaceRepository, WorkspaceRevision, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
+import { isWorkspacePriorityStatus, workspaceNavigationLimits } from '@elevenex/shared';
+import type { BackendResult, EnvironmentContext, EnvironmentSelection, WorkspacePage, WorkspaceViewState, WorkspaceCreateProject, WorkspaceBranch, WorkspaceProject, WorkspaceProjectDetail, WorkspaceProjectPage, WorkspaceProjectSession, WorkspaceRepository, WorkspaceRevision, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { sameBackendData } from '../backend/same-backend-data';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
@@ -64,6 +64,10 @@ export class WorkspaceStore {
   private readonly detail = signal<WorkspaceProjectDetail | null>(null);
   private readonly chosen = signal<WorkspaceSelection | null>(null);
   private linkedSessionRequest = 0;
+  private navigationIntent = 0;
+  private readonly projectSessions = signal<readonly WorkspaceProjectSession[]>([]);
+  private readonly collapsedTaskIds = signal<ReadonlySet<string>>(new Set());
+  readonly collapsedTasks = this.collapsedTaskIds.asReadonly();
   private readonly resume = new WorkspaceResume(this.bridge);
   private readonly restoration = new WorkspaceRestoration(this.bridge);
   readonly resumeError = this.resume.error.asReadonly();
@@ -160,7 +164,7 @@ export class WorkspaceStore {
     this.sessionRecords.update(records => new Map(records).set(session.taskId, [...(records.get(session.taskId) ?? []).filter(row => row.id !== session.id).slice(-19), session]));
     // Completing a background creation must never take selection back from navigation.
     if (this.selectedCreation()?.id === starting.id) {
-      this.chosen.set({ scopeId: starting.scopeId, taskId: session.taskId, sessionId: session.id });
+      this.chooseSession({ scopeId: starting.scopeId, taskId: session.taskId, sessionId: session.id });
       this.localSessionId.set(null);
     }
   }, taskId => this.drafts?.start(taskId) ?? new SessionDraft());
@@ -337,11 +341,13 @@ export class WorkspaceStore {
   }
   private recover(scope: string): void {
     const previous = this.scopeId()!;
-    const selection = this.chosen(), pending = this.pendingTask();
-    this.resumeContext = { projectId: this.activeProject() === 'all' ? null : Number(this.activeProject()), taskId: selection?.taskId ?? pending?.id ?? null,
-      sessionId: selection?.sessionId ?? null, draft: '', cursor: null, workspace: { panel: this.panel(), panelOpen: this.panelOpen(), wideReview: this.wideReview(), closed: this.closed(), focused: this.focused(), filter: this.filter(), projectCursor: this.currentProjectCursor ?? null, taskCursor: this.currentTaskCursor ?? null } };
+    const pending = this.pendingTask();
+    const selection = this.chosen() ?? (!pending && !this.closed() && !this.selectedCreation()
+      ? this.rememberedSession(this.activeProject()) : undefined);
+    this.resumeContext ??= { projectId: this.activeProjectId(), taskId: selection?.taskId ?? pending?.id ?? null,
+      sessionId: selection?.sessionId ?? null, draft: '', cursor: null, workspace: this.viewState() };
     this.suspended = false; this.capable = false; this.archives.reset();
-    this.resume.reset(); this.resumeLoaded = true; this.restoring.set(true);
+    this.restoring.set(true);
     this.drafts?.rebind(previous, scope);
     this.sessionCreation.rebind(previous, scope);
     this.scopeId.set(scope);
@@ -434,7 +440,9 @@ export class WorkspaceStore {
       else {
         // A failed settings read can be retried until the user navigates.
         this.leaveResume(false);
-        await this.loadTaskWindow(undefined, false);
+        const remembered = !this.closed() && !this.chosen() && !this.pendingTask() && !this.selectedCreation()
+          ? this.rememberedSession(this.activeProject()) : undefined;
+        await this.loadTaskWindow(undefined, false, remembered);
       }
       if (this.current(scope, revision) && !this.error()) { this.resumeContext = null; this.restoring.set(false); this.asOf.set(null); this.outbox?.connect(scope); this.taskOutbox.connect(scope); this.sessionOutbox.connect(scope); }
       if (this.current(scope, revision) && !this.error()) { this.mutationUncertain.set(false); this.uncertainSetup = null; }
@@ -446,6 +454,8 @@ export class WorkspaceStore {
     this.activeProject.set(context.projectId === null ? 'all' : String(context.projectId));
     const view = context.workspace;
     if (!view) return;
+    this.collapsedTaskIds.set(new Set(view.collapsedTaskIds?.map(String)));
+    this.projectSessions.set(view.projectSessions ?? []);
     this.setPanel(view.panel, context.taskId ?? undefined);
     this.panelOpen.set(view.panelOpen); this.wideReview.set(view.panelOpen && view.wideReview);
     this.focused.set(view.focused); this.filter.set(view.closed ? null : view.filter);
@@ -454,17 +464,25 @@ export class WorkspaceStore {
 
   private saveView(scope: string, environment: EnvironmentSelection): void {
     const selection = this.chosen(), pending = this.pendingTask();
-    this.resume.save({ projectId: this.activeProject() === 'all' ? null : Number(this.activeProject()),
+    this.resume.save({ projectId: this.activeProjectId(),
       taskId: selection?.taskId ?? pending?.id ?? null, sessionId: selection?.sessionId ?? null,
-      workspace: { panel: this.panel(), panelOpen: this.panelOpen(), wideReview: this.panelOpen() && this.wideReview(),
-        closed: this.closed(), focused: this.focused(), filter: this.filter(), projectCursor: this.currentProjectCursor ?? null, taskCursor: this.currentTaskCursor ?? null },
+      workspace: this.viewState(),
     }, environment, () => this.valid(scope));
+  }
+
+  private viewState(): WorkspaceViewState {
+    return {
+      panel: this.panel(), panelOpen: this.panelOpen(), wideReview: this.panelOpen() && this.wideReview(),
+      closed: this.closed(), focused: this.focused(), filter: this.filter(),
+      projectCursor: this.currentProjectCursor ?? null, taskCursor: this.currentTaskCursor ?? null,
+      collapsedTaskIds: [...this.collapsedTasks()].map(Number), projectSessions: this.projectSessions(),
+    };
   }
 
   private async restoreTasks(scope: string, revision: number, saved: EnvironmentContext): Promise<void> {
     const listRevision = ++this.listRevision;
     const current = () => this.current(scope, revision) && listRevision === this.listRevision && this.restoring();
-    const projectId = this.activeProject() === 'all' ? null : Number(this.activeProject());
+    const projectId = this.activeProjectId();
     const restored = await this.read(scope, () => this.restoration.tasks(scope, {
       saved, projectId, archiveHistory: this.sessionArchiveHistoryAvailable(),
       // Only navigation already visible in this store can survive a reconnect.
@@ -472,17 +490,21 @@ export class WorkspaceStore {
     }, current), current);
     if (!restored || !current()) return;
     this.currentTaskCursor = restored.cursor;
-    await this.hydrateTasks(scope, listRevision, restored.page, restored.cursor, restored);
+    await this.hydrateTasks(scope, listRevision, restored.page, { cursor: restored.cursor, restored, accept: current });
     if (!current() || this.error()) return;
-    this.chosen.set(!this.selectedCreation() && restored.selection ? { scopeId: scope, ...restored.selection } : null);
+    if (!this.selectedCreation() && restored.selection) this.chooseSession({ scopeId: scope, ...restored.selection });
+    else {
+      this.chosen.set(null);
+      if (!restored.selection && saved.sessionId !== null && !this.closed()) this.forgetSession(saved);
+    }
     this.pendingTask.set(restored.pendingTask ?? null);
     this.preparationPaused.set(!!restored.pendingTask);
   }
 
   private leaveResume(cancelSavedNavigation = true): void {
-    if (cancelSavedNavigation) this.resumeNavigationCancelled = true;
+    if (cancelSavedNavigation) { this.resumeNavigationCancelled = true; this.navigationIntent++; }
     if (!this.restoring()) return;
-    this.restoring.set(false); this.resumeContext = null; this.revision++;
+    this.restoring.set(false); this.loading.set(false); this.resumeContext = null; this.revision++;
   }
 
   private refreshVisible(): Promise<void | false> {
@@ -520,13 +542,21 @@ export class WorkspaceStore {
 
   async selectProject(id: string): Promise<void> {
     if (id !== 'all' && !this.projects().some(project => project.id === id)) return;
+    const remembered = this.rememberedSession(id);
     this.localSessionId.set(null);
-    if (this.offline() && this.outageTasks) {
+    this.leaveResume();
+    const scope = this.scopeId();
+    if (scope && this.offline() && this.outageTasks) {
+      this.stopPreparation();
       this.activeProject.set(id); this.taskRecords.set(this.outageTasks.filter(task => id === 'all' || String(task.projectId) === id));
-      if (!this.taskRecords().some(task => task.id === this.chosen()?.taskId)) this.chosen.set(null);
+      this.currentTaskCursor = undefined;
+      if (remembered && this.taskRecords().some(task => task.id === remembered.taskId) &&
+          (this.navigationSessions().get(remembered.taskId)?.some(session => session.id === remembered.sessionId) ||
+            this.archives.pages().get(remembered.taskId)?.sessions.some(session => session.id === remembered.sessionId))) {
+        this.chosen.set({ scopeId: scope, taskId: remembered.taskId, sessionId: remembered.sessionId });
+      } else if (remembered || !this.taskRecords().some(task => task.id === this.chosen()?.taskId)) this.chosen.set(null);
       return;
     }
-    this.leaveResume();
     const task = this.selectedTask();
     const retainedTask = task && workspaceTaskStage(task) !== 'closed' && (id === 'all' || String(task.projectId) === id) ? task : null;
     this.projectCreated.set(null);
@@ -537,7 +567,9 @@ export class WorkspaceStore {
     // when the backend takes longer than the presence cleanup deadline.
     this.taskRecords.update(tasks => tasks.filter(task => workspaceTaskStage(task) !== 'closed' && (id === 'all' || String(task.projectId) === id)));
     this.tasksCursor.set(null); this.taskPage.set(false);
-    await this.loadTasks();
+    const selection = this.chosen();
+    await this.loadTaskWindow(undefined, false,
+      remembered && (selection?.taskId !== remembered.taskId || selection.sessionId !== remembered.sessionId) ? remembered : undefined);
   }
 
   async loadTasks(cursor?: string): Promise<void> {
@@ -545,21 +577,52 @@ export class WorkspaceStore {
     await this.loadTaskWindow(cursor, false);
   }
 
-  private async loadTaskWindow(cursor: string | undefined, background: boolean): Promise<void | false> {
+  private async loadTaskWindow(cursor: string | undefined, background: boolean, remembered?: WorkspaceProjectSession): Promise<void | false> {
     const scope = this.scopeId();
     if (!scope) return;
     const revision = ++this.listRevision;
+    const intent = this.navigationIntent;
     if (!background && cursor !== this.currentTaskCursor) this.localSessionId.set(null);
     this.currentTaskCursor = cursor;
     if (!background) { this.loading.set(true); this.error.set(null); }
-    const projectId = this.activeProject() === 'all' ? null : Number(this.activeProject());
-    const current = () => revision === this.listRevision && (!background || !this.visibility.hidden());
-    const result = await this.read(scope, () => this.bridge.workspaceTasks(scope, { projectId, state: this.closed() ? 'finished' : 'active', limit: 20, ...(cursor ? { cursor } : {}) }), current, background);
-    if (!result || !current() || this.scopeId() !== scope) { if (!background && revision === this.listRevision) this.loading.set(false); return false; }
-    return this.hydrateTasks(scope, revision, result, cursor, undefined, background);
+    const projectId = this.activeProjectId();
+    const current = () => revision === this.listRevision && this.valid(scope) && (!background || !this.visibility.hidden());
+    try {
+      if (remembered) {
+        const resumeCurrent = () => current() && intent === this.navigationIntent;
+        const restored = await this.read(scope, () => this.restoration.tasks(scope, {
+          saved: remembered, projectId, archiveHistory: this.sessionArchiveHistoryAvailable(), view: 'active',
+        }, resumeCurrent), resumeCurrent);
+        if (restored && resumeCurrent()) {
+          this.currentTaskCursor = restored.cursor;
+          const applied = await this.hydrateTasks(scope, revision, restored.page, { cursor: restored.cursor, restored, accept: resumeCurrent });
+          if (resumeCurrent()) {
+            if (applied === false || this.error()) return false;
+            if (restored.selection) this.chooseSession({ scopeId: scope, ...restored.selection });
+            else this.forgetSession(remembered);
+            return;
+          }
+        }
+        if (!current() || resumeCurrent()) return false;
+        // A pick in a surviving row superseded restoration. Load the ordinary
+        // page without replacing that pick with the remembered conversation.
+        this.currentTaskCursor = cursor;
+      }
+      const result = await this.read(scope, () => this.bridge.workspaceTasks(scope, { projectId, state: this.closed() ? 'finished' : 'active', limit: 20, ...(cursor ? { cursor } : {}) }), current, background);
+      if (!result || !current()) return false;
+      return await this.hydrateTasks(scope, revision, result, { cursor, background });
+    } finally {
+      if (!background && current()) this.loading.set(false);
+    }
   }
 
-  private async hydrateTasks(scope: string, revision: number, result: WorkspacePage<WorkspaceTask>, cursor?: string, restored?: RestoredTaskWindow, background = false): Promise<void | false> {
+  private async hydrateTasks(scope: string, revision: number, result: WorkspacePage<WorkspaceTask>, options: {
+    readonly cursor?: string;
+    readonly restored?: RestoredTaskWindow;
+    readonly background?: boolean;
+    readonly accept?: () => boolean;
+  }): Promise<void | false> {
+    const { cursor, restored, background = false, accept } = options;
     // Keep the previous archived window until background hydration succeeds.
     this.archives.retain(this.closed() ? [] : [...result.items, ...(background ? this.taskRecords() : [])].map(task => task.id));
     const archive = restored?.archive;
@@ -571,7 +634,7 @@ export class WorkspaceStore {
     let interrupted = false;
     const current = () => {
       if (background && this.visibility.hidden()) interrupted = true;
-      return !interrupted && revision === this.listRevision && this.valid(scope);
+      return !interrupted && revision === this.listRevision && this.valid(scope) && (accept?.() ?? true);
     };
     const cursors = new Map<number, string | null>();
     const missingSessionIds = new Set<number>();
@@ -686,7 +749,6 @@ export class WorkspaceStore {
       void this.readChildWindow(window.taskId, parentId, 'refresh');
     }
     if (this.chosen() && !result.items.some(task => task.id === this.chosen()?.taskId)) this.chosen.set(null);
-    if (!background && !this.restoring()) this.loading.set(false);
   }
 
   async revealBrowserTask(taskId: number): Promise<void> {
@@ -706,14 +768,54 @@ export class WorkspaceStore {
   selectSession(selection: { readonly taskId: string; readonly sessionId: string }): void {
     const local = this.sessionCreation.items().find(item => item.id === selection.sessionId && String(item.taskId) === selection.taskId);
     if (local && this.taskRecords().some(task => task.id === local.taskId)) {
-      this.leaveResume(); this.stopPreparation(); this.chosen.set(null); this.localSessionId.set(local.id); return;
+      this.leaveResume(); this.stopPreparation(); this.chosen.set(null); this.localSessionId.set(local.id);
+      this.setTaskCollapsed(selection.taskId, false); return;
     }
     const scopeId = this.scopeId(), taskId = Number(selection.taskId), sessionId = Number(selection.sessionId);
     if (!scopeId || !this.taskRecords().some(task => task.id === taskId) || !this.navigationSessions().get(taskId)?.some(session => session.id === sessionId) && !this.archives.pages().get(taskId)?.sessions.some(session => session.id === sessionId)) return;
     this.leaveResume();
     this.stopPreparation();
     this.localSessionId.set(null);
-    this.chosen.set({ scopeId, taskId, sessionId });
+    this.setTaskCollapsed(selection.taskId, false);
+    this.chooseSession({ scopeId, taskId, sessionId });
+  }
+
+  setTaskCollapsed(taskId: string, collapsed: boolean): void {
+    if (!this.taskRecords().some(task => String(task.id) === taskId)) return;
+    this.collapsedTaskIds.update(ids => {
+      if (ids.has(taskId) === collapsed) return ids;
+      if (collapsed) return new Set([...ids, taskId].slice(-workspaceNavigationLimits.collapsedTasks));
+      const next = new Set(ids);
+      next.delete(taskId);
+      return next;
+    });
+  }
+
+  private rememberedSession(project: string): WorkspaceProjectSession | undefined {
+    const projectId = project === 'all' ? null : Number(project);
+    return this.projectSessions().find(entry => entry.projectId === projectId);
+  }
+
+  private activeProjectId(): number | null {
+    const project = this.activeProject();
+    return project === 'all' ? null : Number(project);
+  }
+
+  private chooseSession(selection: WorkspaceSelection): void {
+    this.chosen.set(selection);
+    if (this.closed()) return;
+    const projectId = this.activeProjectId();
+    const previous = this.rememberedSession(this.activeProject());
+    if (previous?.taskId === selection.taskId && previous.sessionId === selection.sessionId) return;
+    this.projectSessions.update(entries => [
+      ...entries.filter(entry => entry.projectId !== projectId),
+      { projectId, taskId: selection.taskId, sessionId: selection.sessionId },
+    ].slice(-workspaceNavigationLimits.projectSessions));
+  }
+
+  private forgetSession(selection: Pick<EnvironmentContext, 'projectId' | 'taskId' | 'sessionId'>): void {
+    this.projectSessions.update(entries => entries.filter(entry =>
+      entry.projectId !== selection.projectId || entry.taskId !== selection.taskId || entry.sessionId !== selection.sessionId));
   }
 
   /** A chat link may point outside the loaded outline. Resolve its exact scoped row first. */
@@ -730,7 +832,7 @@ export class WorkspaceStore {
     const task = this.taskRecords().find(row => row.id === taskId);
     if (!task) {
       const result = await this.restoration.tasks(scopeId, {
-        saved: { taskId, sessionId, projectId: null, cursor: null, draft: '' },
+        saved: { taskId, sessionId, projectId: null },
         projectId: null, archiveHistory: this.sessionArchiveHistoryAvailable(), view: 'linked',
       }, current);
       if (!current()) return null;
@@ -743,7 +845,7 @@ export class WorkspaceStore {
       this.activeProject.set('all'); this.filter.set(null); this.closed.set(window.closed);
       this.currentTaskCursor = window.cursor;
       const revision = ++this.listRevision;
-      await this.hydrateTasks(scopeId, revision, window.page, window.cursor, window);
+      await this.hydrateTasks(scopeId, revision, window.page, { cursor: window.cursor, restored: window });
       if (!this.valid(scopeId) || request !== this.linkedSessionRequest || revision !== this.listRevision ||
           (this.chosen() !== source && this.chosen() !== null)) return null;
     } else if (!this.navigationSessions().get(taskId)?.some(row => row.id === sessionId) &&
@@ -813,6 +915,7 @@ export class WorkspaceStore {
     const starting = this.sessionCreation.start(scope, taskId);
     if (!starting) { this.error.set('Up to 10 unfinished sessions can stay open. Resolve or discard one first.'); return; }
     this.leaveResume(); this.stopPreparation(); this.filter.set(null); this.chosen.set(null); this.localSessionId.set(starting.id);
+    this.setTaskCollapsed(id, false);
     await this.sessionCreation.send(starting.id);
   }
 
@@ -826,7 +929,7 @@ export class WorkspaceStore {
     if (!starting || starting.status === 'creating') return;
     this.sessionCreation.discard(starting.id); this.localSessionId.set(null);
     const previous = this.navigationSessions().get(starting.taskId)?.at(-1);
-    if (previous) this.chosen.set({ scopeId: starting.scopeId, taskId: starting.taskId, sessionId: previous.id });
+    if (previous) this.chooseSession({ scopeId: starting.scopeId, taskId: starting.taskId, sessionId: previous.id });
   }
 
   async deleteSession(intent: SessionRemovalIntent): Promise<boolean> {
@@ -880,7 +983,8 @@ export class WorkspaceStore {
         const selection = this.chosen();
         if (selection?.taskId === taskId && sessions.some(row => row.id === selection.sessionId && removed(row))) {
           const next = remaining[at] ?? remaining[0];
-          this.chosen.set(next ? { scopeId: scope, taskId, sessionId: next.id } : null);
+          if (next) this.chooseSession({ scopeId: scope, taskId, sessionId: next.id });
+          else this.chosen.set(null);
         }
       }
     }
@@ -1445,7 +1549,7 @@ export class WorkspaceStore {
       if (sessions?.items[0]) {
         this.sessionRecords.update(records => new Map(records).set(taskId, sessions.items));
         this.sessionCursors.update(cursors => new Map(cursors).set(taskId, sessions.nextCursor));
-        this.chosen.set({ scopeId: scope, taskId, sessionId: sessions.items[0].id }); this.pendingTask.set(null); return;
+        this.chooseSession({ scopeId: scope, taskId, sessionId: sessions.items[0].id }); this.pendingTask.set(null); return;
       }
     }
     if (Date.now() - started > 5 * 60_000) { this.preparationPaused.set(true); this.error.set('The task is still preparing. Refresh to check its state.'); return; }
@@ -1529,6 +1633,7 @@ export class WorkspaceStore {
     this.panelOpen.set(false); this.workspacePanel.set('changes'); this.appsPanels.set([]); this.wideReview.set(false); this.closed.set(false); this.filter.set(null);
     this.projectCompletion = null; this.projectCreated.set(null); this.dialogFrom.set(null);
     this.sessionDisclosures.set(new Map());
+    this.collapsedTaskIds.set(new Set()); this.projectSessions.set([]);
     this.capable = false; this.archives.reset(); this.sessionArchiveHistoryAvailable.set(false); this.taskRequestsAvailable.set(false); this.commitPanelAvailable.set(false); this.sessionArchiveAvailable.set(false); this.sessionArchiveUndo.set(null); this.closeUndo.set(null);
     this.taskReviewAvailable.set(false);
     this.observer?.dispose(); this.observer = undefined; this.projectPage.set(false); this.currentTaskCursor = undefined; this.currentProjectCursor = undefined;

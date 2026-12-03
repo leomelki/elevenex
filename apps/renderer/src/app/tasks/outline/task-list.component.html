@@ -46,6 +46,8 @@
               (archivedSessionsRequested)="archivedSessionsRequested.emit({ taskId: row.task.id, page: $event })"
               (restoreRequested)="restoreRequested.emit({ taskId: row.task.id, session: $event })"
               [cap]="sessionCap()"
+              [collapsedState]="collapsedTasks()?.has(row.task.id) ?? null"
+              (collapsedStateChange)="taskCollapseChange.emit({ taskId: row.task.id, collapsed: $event })"
               [sessionDisclosure]="sessionDisclosures().get(row.task.id) ?? null"
               (sessionDisclosureChange)="setSessionDisclosure(row.task.id, $event)"
               [allowArchive]="allowArchive() && !disabled()"

@@ -27,7 +27,7 @@ export interface RestoredTaskWindow {
 }
 
 interface TaskRestorationRequest {
-  readonly saved: EnvironmentContext;
+  readonly saved: Pick<EnvironmentContext, 'projectId' | 'taskId' | 'sessionId' | 'workspace'>;
   readonly projectId: number | null;
   readonly archiveHistory: boolean;
   readonly view: 'active' | 'closed' | 'linked';

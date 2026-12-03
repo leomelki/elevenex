@@ -273,6 +273,13 @@ mounted across project reads so its outgoing rows can fold away and returning
 identities can reverse their exit. The workspace mounts initial history after
 the first read, then retains the outline through subsequent active-project reads.
 
+`TaskGroup.collapsedState` lets the owner control a task's fold. A boolean
+controls the fold and reports user changes through `collapsedStateChange`.
+The default `null` keeps local fold behavior, including revealing a selected
+session. `TaskList.collapsedTasks` accepts a readonly set of collapsed task
+IDs for controlled folds and forwards changes through `taskCollapseChange`.
+Filtering temporarily shows matching sessions without changing controlled folds.
+
 `TaskGroup.cap` / `TaskList.sessionCap` reserve the five default root slots for
 running, attention, failed and unseen-reply sessions, then fill any remaining
 slots with the newest ordinary sessions. Priority rows can overflow the cap.

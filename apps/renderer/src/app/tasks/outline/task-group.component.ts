@@ -117,6 +117,8 @@ export class TaskGroupComponent implements OnChanges {
   readonly sessionChildrenRequested = output<{ readonly taskId: string; readonly sessionId: string; readonly earlier?: boolean }>();
   readonly allowAdd = input(true);
   readonly sessionDisclosure = model<TaskSessionDisclosure | null>(null);
+  readonly collapsedState = input<boolean | null>(null);
+  readonly collapsedStateChange = output<boolean>();
   readonly allowAddSubtask = input(true);
   readonly selectSession = output<string>();
   readonly addSession = output<string>();
@@ -200,7 +202,7 @@ export class TaskGroupComponent implements OnChanges {
   protected readonly collapsed = computed(() =>
     this.filter()
       ? false
-      : (this.collapsedValue() ?? this.task().collapsed ?? false),
+      : (this.collapsedState() ?? this.collapsedValue() ?? this.task().collapsed ?? false),
   );
   protected readonly working = computed(() => {
     const rows = this.task().sessions, filter = this.filter();
@@ -299,6 +301,7 @@ export class TaskGroupComponent implements OnChanges {
     });
   }
   ngOnChanges(changes: SimpleChanges): void {
+    if (this.collapsedState() !== null) return;
     // A shortcut selection must reveal its canonical row, even in a folded task.
     const sessionId =
       changes["reveal"] && this.reveal()
@@ -319,13 +322,17 @@ export class TaskGroupComponent implements OnChanges {
     if (id) this.tipTimer = setTimeout(() => this.tipSubtask.set(id), 500);
   }
   protected toggle(): void {
-    this.collapsedValue.set(!this.collapsed());
+    if (!this.filter() || this.collapsedState() === null) this.setCollapsed(!this.collapsed());
+  }
+  private setCollapsed(collapsed: boolean): void {
+    if (this.collapsedState() === null) this.collapsedValue.set(collapsed);
+    else this.collapsedStateChange.emit(collapsed);
   }
   protected toggleArchive(): void {
     const archive = this.archive();
     if (!archive || this.archiveDisabled()) return;
     const open = this.collapsed() || !this.archiveOpen();
-    if (open) this.collapsedValue.set(false);
+    if (open) this.setCollapsed(false);
     this.archiveOpen.set(open);
     if (open && !archive.loaded && !archive.loading) this.archivedSessionsRequested.emit('latest');
   }

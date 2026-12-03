@@ -77,6 +77,8 @@ export class TaskListComponent {
   readonly sessionCap = input(5);
   /** Bind in an owner that outlives project views; at most 200 task disclosures. */
   readonly sessionDisclosures = model<ReadonlyMap<string, TaskSessionDisclosure>>(new Map());
+  readonly collapsedTasks = input<ReadonlySet<string> | null>(null);
+  readonly taskCollapseChange = output<{ readonly taskId: string; readonly collapsed: boolean }>();
   protected setSessionDisclosure(taskId: string, disclosure: TaskSessionDisclosure | null): void {
     this.sessionDisclosures.update(previous => {
       const next = new Map(previous);

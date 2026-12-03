@@ -73,8 +73,11 @@ describe('Workspace resume', () => {
   }
 
   it('restores selection and layout before saving, preserving unrelated context fields', async () => {
-    const { store, bridge, start } = setup(); saved(bridge); await start(); TestBed.tick(); await settle();
+    const { store, bridge, start } = setup();
+    saved(bridge, { workspace: { ...activeView, collapsedTaskIds: [3] } });
+    await start(); TestBed.tick(); await settle();
     expect(store.activeProject()).toBe('1'); expect(store.selectedSession()?.id).toBe(5);
+    expect(store.collapsedTasks().has('3')).toBe(true);
     expect(store.panel()).toBe('terminal'); expect(store.panelOpen()).toBe(true);
     expect(store.filter()).toBe('review'); expect(store.focused()).toBe(true);
     expect(bridge.workspaceSessions).toHaveBeenCalledTimes(1);
@@ -94,6 +97,69 @@ describe('Workspace resume', () => {
     expect(bridge.workspaceTasks).toHaveBeenCalledWith('scope', { projectId: 77, state: 'active', limit: 20, cursor: '4' });
     expect(bridge.workspaceSessions).toHaveBeenCalledWith('scope', { taskId: 3, order: 'latest', limit: 20, cursor: '6' });
     expect(store.tasks().length).toBeLessThanOrEqual(20);
+  });
+
+  it('restores each project’s conversation and task folds after switching and reconnecting', async () => {
+    const { store, bridge, start, emit } = setup();
+    const otherProject = { ...project, id: 2, name: 'Other project' };
+    const otherTask = { ...task, id: 7, projectId: otherProject.id };
+    const otherSession = { ...session, id: 9, taskId: otherTask.id };
+    let newer = false;
+    bridge.workspaceProjects.mockResolvedValue(ok(page([project, otherProject])));
+    bridge.workspaceTasks.mockImplementation(async (_scope, query) => ok(page(
+      query.projectId === 2 ? [otherTask] : newer && !query.cursor ? [] : [task],
+    )));
+    bridge.workspaceSessions.mockImplementation(async (_scope, query) => ok(page(
+      query.taskId === otherTask.id ? [otherSession] : newer && !query.cursor ? [{ ...session, id: 50 }] : [session],
+    )));
+    await start();
+    await store.selectProject('1');
+    store.selectSession({ taskId: '3', sessionId: '5' });
+    store.setTaskCollapsed('3', true);
+    await store.selectProject('2');
+    store.selectSession({ taskId: '7', sessionId: '9' });
+    expect(store.collapsedTasks().has('7')).toBe(false);
+    newer = true;
+    await store.selectProject('1');
+    expect(store.selected()?.sessionId).toBe(5);
+    expect(store.collapsedTasks().has('3')).toBe(true);
+    expect(bridge.workspaceTasks).toHaveBeenCalledWith('scope', { projectId: 1, state: 'active', limit: 20, cursor: '4' });
+    expect(bridge.workspaceSessions).toHaveBeenCalledWith('scope', { taskId: 3, limit: 20, order: 'latest', cursor: '6' });
+
+    emit({ revision: 2, scope: null }); TestBed.tick();
+    emit({ revision: 3, scope: { id: 'recovered', environment: { kind: 'local' } } }); TestBed.tick();
+    await start();
+    expect(store.selected()).toEqual({ scopeId: 'recovered', taskId: 3, sessionId: 5 });
+    expect(store.collapsedTasks().has('3')).toBe(true);
+    await store.selectProject('2');
+    expect(store.selected()?.sessionId).toBe(9);
+    store.setTaskCollapsed('7', true);
+    TestBed.tick(); await settle();
+    expect(bridge.saveEnvironmentContext).toHaveBeenLastCalledWith(expect.objectContaining({
+      projectId: 2, sessionId: 9, workspace: expect.objectContaining({
+        collapsedTaskIds: [3, 7],
+        projectSessions: [{ projectId: 1, taskId: 3, sessionId: 5 }, { projectId: 2, taskId: 7, sessionId: 9 }],
+      }),
+    }), { kind: 'local' });
+  });
+
+  it('keeps an explicit session pick made while an older project conversation is loading', async () => {
+    const { store, bridge, start } = setup();
+    const recent = { ...session, id: 6 };
+    saved(bridge, { projectId: null, taskId: null, sessionId: null, workspace: {
+      ...activeView, projectSessions: [{ projectId: 1, taskId: 3, sessionId: 5 }],
+    } });
+    bridge.workspaceSessions.mockResolvedValue(ok(page([recent])));
+    await start();
+    let resolve!: (result: BackendResult<WorkspaceSessionPage>) => void;
+    bridge.workspaceSessions.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const selecting = store.selectProject('1');
+    await settle();
+    store.selectSession({ taskId: '3', sessionId: '6' });
+    resolve(ok(page([session])));
+    await selecting;
+    expect(store.selected()?.sessionId).toBe(6);
+    expect(store.loading()).toBe(false);
   });
 
   it('restores archived conversations without restoring their lifecycle', async () => {

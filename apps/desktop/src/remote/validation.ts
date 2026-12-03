@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { isIP } from 'node:net';
 import type { EnvironmentContext, EnvironmentSelection, RemoteForwardInput, RemoteHostInput, WorkspaceViewState } from '@elevenex/shared';
+import { workspaceNavigationLimits } from '@elevenex/shared';
 
 export function object(value: unknown, keys: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -61,22 +62,24 @@ export function context(value: unknown): EnvironmentContext { return environment
 export function savedContext(value: unknown): EnvironmentContext {
   return environmentContext(value, view => { try { return workspaceView(view); } catch { return undefined; } });
 }
+function domainId(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new Error('Invalid context id');
+  return value;
+}
+function optionalDomainId(value: unknown): number | null {
+  return value === null ? null : domainId(value);
+}
 function environmentContext(value: unknown, workspace: (value: unknown) => WorkspaceViewState | undefined): EnvironmentContext {
   const input = object(value, ['projectId', 'taskId', 'sessionId', 'draft', 'cursor', 'workspace']);
-  const domainId = (value: unknown): number | null => {
-    if (value === null) return null;
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) throw new Error('Invalid context id');
-    return value;
-  };
   const draft = input['draft'];
   if (typeof draft !== 'string' || draft.length > 100_000 || draft.includes('\0')) throw new Error('Draft exceeds its limit');
   const view = input['workspace'] === undefined ? undefined : workspace(input['workspace']);
-  return { projectId: domainId(input['projectId']), taskId: domainId(input['taskId']), sessionId: domainId(input['sessionId']), draft,
+  return { projectId: optionalDomainId(input['projectId']), taskId: optionalDomainId(input['taskId']), sessionId: optionalDomainId(input['sessionId']), draft,
     cursor: input['cursor'] === null ? null : text(input['cursor'], 1024, true),
     ...(view === undefined ? {} : { workspace: view }) };
 }
 function workspaceView(value: unknown): WorkspaceViewState {
-  const input = object(value, ['panel', 'panelOpen', 'wideReview', 'closed', 'focused', 'filter', 'projectCursor', 'taskCursor']);
+  const input = object(value, ['panel', 'panelOpen', 'wideReview', 'closed', 'focused', 'filter', 'projectCursor', 'taskCursor', 'collapsedTaskIds', 'projectSessions']);
   const panel = input['panel'], filter = input['filter'];
   if (panel !== 'terminal' && panel !== 'actions' && panel !== 'changes' && panel !== 'code' && panel !== 'browser' && panel !== 'apps') throw new Error('Invalid workspace panel');
   if (filter !== null && filter !== 'attention' && filter !== 'running' && filter !== 'review' && filter !== 'done') throw new Error('Invalid workspace filter');
@@ -85,9 +88,20 @@ function workspaceView(value: unknown): WorkspaceViewState {
     if (typeof value !== 'boolean') throw new Error('Invalid workspace flag');
     return value;
   };
+  const collapsed = input['collapsedTaskIds'], sessions = input['projectSessions'];
+  if (collapsed !== undefined && (!Array.isArray(collapsed) || collapsed.length > workspaceNavigationLimits.collapsedTasks) ||
+      sessions !== undefined && (!Array.isArray(sessions) || sessions.length > workspaceNavigationLimits.projectSessions)) throw new Error('Invalid workspace navigation history');
+  const collapsedTaskIds = collapsed && Array.from(collapsed, domainId);
+  const projectSessions = sessions && Array.from(sessions, (value: unknown) => {
+    const entry = object(value, ['projectId', 'taskId', 'sessionId']);
+    return { projectId: optionalDomainId(entry['projectId']), taskId: domainId(entry['taskId']), sessionId: domainId(entry['sessionId']) };
+  });
+  if (collapsedTaskIds && new Set(collapsedTaskIds).size !== collapsedTaskIds.length ||
+      projectSessions && new Set(projectSessions.map(entry => entry.projectId)).size !== projectSessions.length) throw new Error('Duplicate workspace navigation entry');
   return { panel, filter, panelOpen: flag('panelOpen'), wideReview: flag('wideReview'), closed: flag('closed'), focused: flag('focused'),
     projectCursor: input['projectCursor'] === null ? null : text(input['projectCursor'], 1024),
-    taskCursor: input['taskCursor'] === null ? null : text(input['taskCursor'], 1024) };
+    taskCursor: input['taskCursor'] === null ? null : text(input['taskCursor'], 1024),
+    ...(collapsedTaskIds && { collapsedTaskIds }), ...(projectSessions && { projectSessions }) };
 }
 export function forward(value: unknown): RemoteForwardInput {
   const input = object(value, ['remotePort', 'localPort', 'label']);

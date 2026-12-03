@@ -63,6 +63,16 @@ their target conversation, including read-only history for finished tasks.
 Old contexts without layout fields retain the default closed Changes panel.
 Unsent input and domain-event cursors in the existing context are preserved.
 
+The same context keeps collapsed task IDs across sidebar remounts and remembers
+the last opened conversation in each project's Active view, including All
+projects. A task keeps the same fold wherever it appears. Returning to a
+project uses the bounded task/session restoration reads to find that
+conversation, even if it has moved out of the newest page. A selected
+conversation can reopen inside a collapsed task without expanding it.
+Explicit session picks reveal their rows. Reconnecting on the same machine
+revalidates the selection under the new scope and keeps layout saves enabled.
+The context retains up to 1,000 collapsed tasks and 500 project selections.
+
 Restoration has three owners. `WorkspaceResume` handles context persistence and
 save coordination. `WorkspaceRestoration` is a read-only coordinator with a narrow
 bridge dependency: it reconciles saved identities and returns immutable bounded
@@ -77,8 +87,7 @@ Already reconciled session windows are reused instead of fetched again.
 The numeric, exclusive keyset policy lives in `workspace-restoration.ts`, including
 the project-window boundary reused after creation. Future protocol ordering or
 cursor-format changes belong there rather than in the UI state owner. These
-helpers and coordinator remain private to this feature's module boundary; the
-family's public component/store API and persisted context format are unchanged.
+helpers and coordinator remain private to this feature's module boundary.
 
 Restoration uses bounded keyset windows around saved IDs when newer tasks or
 sessions have displaced them. Missing resources clear selection; transient read

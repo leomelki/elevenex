@@ -162,15 +162,18 @@ test('windows coalesce startup and disconnect/pause only their own leases; conte
   await manager.dispose(); assert.equal(releases, 2);
 });
 
-test('workspace selection and panels survive relaunch per window and backend; old contexts remain valid', async t => {
+test('workspace selection, folds and panels survive relaunch per window and backend; old contexts remain valid', async t => {
   const { manager, remote, options } = await setup(t);
   const local = { kind: 'local' };
   const context = { projectId: 1, taskId: 2, sessionId: 3, draft: '', cursor: null };
-  const workspace = { panel: 'browser', panelOpen: true, wideReview: false, closed: false, focused: true, filter: null, projectCursor: '50', taskCursor: '90' };
+  const workspace = {
+    panel: 'browser', panelOpen: true, wideReview: false, closed: false, focused: true, filter: null, projectCursor: '50', taskCursor: '90',
+    collapsedTaskIds: [2, 8], projectSessions: [{ projectId: 1, taskId: 2, sessionId: 3 }, { projectId: null, taskId: 8, sessionId: 9 }],
+  };
   await manager.saveContext(1, { ...context, workspace }, local);
   await manager.saveContext(2, context, local);
   await manager.select(1, remote);
-  await manager.saveContext(1, { ...context, sessionId: 9, workspace: { ...workspace, panel: 'changes', wideReview: true } }, remote);
+  await manager.saveContext(1, { ...context, sessionId: 9, workspace: { ...workspace, panel: 'changes', wideReview: true, collapsedTaskIds: [], projectSessions: [] } }, remote);
   await manager.select(1, local);
   assert.equal(manager.snapshot(1).context.workspace.panel, 'browser');
   assert.equal(manager.snapshot(2).context.workspace, undefined);
@@ -181,7 +184,14 @@ test('workspace selection and panels survive relaunch per window and backend; ol
   await reopened.select(100, remote);
   assert.equal(reopened.snapshot(100).context.sessionId, 9);
   assert.equal(reopened.snapshot(100).context.workspace.wideReview, true);
-  for (const invalid of [{ ...workspace, panel: 'unknown' }, { ...workspace, panelOpen: 1 }, { ...workspace, taskCursor: 'x'.repeat(1025) }, { ...workspace, filter: 'unknown' }, { ...workspace, secret: 'unexpected' }]) {
+  assert.deepEqual(reopened.snapshot(100).context.workspace.projectSessions, []);
+  for (const invalid of [
+    { ...workspace, panel: 'unknown' }, { ...workspace, panelOpen: 1 }, { ...workspace, taskCursor: 'x'.repeat(1025) },
+    { ...workspace, filter: 'unknown' }, { ...workspace, secret: 'unexpected' }, { ...workspace, collapsedTaskIds: [0] },
+    { ...workspace, collapsedTaskIds: Array.from({ length: 1001 }, (_, index) => index + 1) },
+    { ...workspace, projectSessions: [{ projectId: 1, taskId: 2, sessionId: null }] },
+    { ...workspace, projectSessions: [workspace.projectSessions[0], workspace.projectSessions[0]] },
+  ]) {
     assert.throws(() => validate.context({ ...context, workspace: invalid }));
   }
 });
