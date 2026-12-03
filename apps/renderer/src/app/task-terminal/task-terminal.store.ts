@@ -9,6 +9,7 @@ import type {
   BackendResult,
   TaskTerminal,
   TaskTerminalList,
+  TaskTerminalAction,
   TaskTerminalOutput,
   TaskTerminalProfile,
   TaskTerminalSize,
@@ -285,12 +286,13 @@ export class TaskTerminalStore {
   private closeKey(target: TerminalSelection, id: number): string {
     return JSON.stringify([target.scopeId, target.taskId, id]);
   }
-  async action(id: number, type: "interrupt" | "rerun"): Promise<void> {
-    await this.mutate(id, type);
+  async action(id: number, type: TaskTerminalAction["type"], sessionId?: number): Promise<void> {
+    await this.mutate(id, type, sessionId);
   }
   private async mutate(
     id: number,
-    type: "interrupt" | "rerun",
+    type: TaskTerminalAction["type"],
+    sessionId?: number,
   ): Promise<void> {
     const target = this.selection(),
       terminal = this.snapshot()?.terminals.find((row) => row.id === id),
@@ -306,12 +308,13 @@ export class TaskTerminalStore {
     this.busy.set(true);
     this.error.set("");
     try {
-      const input = { taskId: target.taskId, terminalId: id };
-      const reply = await this.bridge.taskTerminalAction(target.scopeId, {
-        ...input,
-        generation: terminal.generation,
-        type,
-      });
+      const input = { taskId: target.taskId, terminalId: id, generation: terminal.generation };
+      let action: TaskTerminalAction;
+      if (type === 'share-read' || type === 'share-input') {
+        if (!sessionId) { this.error.set('Select a conversation to share this terminal.'); return; }
+        action = { ...input, type, sessionId };
+      } else action = { ...input, type };
+      const reply = await this.bridge.taskTerminalAction(target.scopeId, action);
       if (!this.currentSelection(target, revision)) return;
       if (!reply.ok)
         this.error.set(

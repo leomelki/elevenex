@@ -1,0 +1,42 @@
+@if (agent().proposal; as proposal) {
+  <section class="proposal" aria-label="Terminal launch request">
+    <div class="heading"><ex-icon name="terminal" [size]="18" /><h3>Allow terminal on {{ machine() }}?</h3></div>
+    <p>Conversation #{{ agent().sessionId }} requested this launch with your machine account.</p>
+    <pre tabindex="0" aria-label="Requested command"><code>{{ proposal.command }}</code></pre>
+    <div class="directory">{{ proposal.cwd }}</div>
+    <p>Allow input to let the agent answer prompts and send further commands in this terminal.</p>
+    <div class="buttons">
+      @if (!proposal.shell) { <button exButton size="sm" variant="primary" [disabled]="disabled()" (click)="action.emit('approve-command')">Run once</button> }
+      <button exButton size="sm" [variant]="proposal.shell ? 'primary' : 'secondary'" [disabled]="disabled()" (click)="action.emit('approve-interactive')">Run with agent input</button>
+      <button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="dismiss.emit()">Decline</button>
+    </div>
+  </section>
+} @else {
+  <div class="control-bar">
+    <ex-icon name="terminal" [size]="14" />
+    <span role="status">@switch (agent().state) {
+      @case ('starting') { Starting terminal… }
+      @case ('running') {
+        @switch (agent().control) {
+          @case ('agent') { Agent controls input · #{{ agent().sessionId }} }
+          @case ('human') { Private input · agent paused }
+          @default { Agent is observing · #{{ agent().sessionId }} }
+        }
+      }
+      @case ('exited') { {{ agent().exitCode === null || agent().exitCode === undefined ? 'Command ended' : 'Exited with code ' + agent().exitCode }} }
+      @case ('stopped') { Terminal stopped }
+      @default { {{ agent().detail || 'Terminal unavailable' }} }
+    }</span>
+    @if (agent().state === 'running') {
+      @if (agent().shared) {
+        @if (agent().control === 'command') { <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit('share-input')">Allow agent input</button> }
+        <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit('unshare')">Stop sharing</button>
+      } @else if (agent().control === 'human') {
+        <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit('hand-back')">Share screen &amp; hand back</button>
+      } @else {
+        <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit('take-control')">Take control</button>
+      }
+    }
+  </div>
+}
+

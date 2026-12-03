@@ -1,4 +1,5 @@
 import type { IPty } from 'node-pty';
+import { disposeExitedConpty } from './windows-pty-cleanup.js';
 
 const terminations = new WeakMap<IPty, Promise<void>>();
 
@@ -32,7 +33,10 @@ export function terminatePtyAndWait(
     };
     let subscription: { dispose(): void } | undefined;
     try {
-      subscription = pty.onExit(() => finish());
+      subscription = pty.onExit(() => {
+        disposeExitedConpty(pty);
+        finish();
+      });
     } catch (error) {
       finish(error);
       return;

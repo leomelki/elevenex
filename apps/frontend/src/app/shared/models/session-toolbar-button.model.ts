@@ -48,12 +48,6 @@ export const SESSION_TOOLBAR_BUTTON_DEFINITIONS = [
     iconName: 'lucideTerminal',
   },
   {
-    id: 'actions',
-    label: 'Actions',
-    description: 'Toggle the action runner panel.',
-    iconName: 'lucidePlay',
-  },
-  {
     id: 'changes',
     label: 'Changes',
     description: 'Toggle the change review panel.',

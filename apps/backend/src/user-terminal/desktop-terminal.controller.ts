@@ -6,7 +6,10 @@ import {
   Param,
   Post,
   Query,
+  Req,
 } from '@nestjs/common';
+import type { IncomingMessage } from 'node:http';
+import { hasAppViewerAccess } from '../config/desktop-access.js';
 import {
   DesktopTerminalService,
   terminalId,
@@ -16,8 +19,8 @@ import {
 @Controller('desktop-workspace/tasks/:taskId/terminals')
 export class DesktopTerminalController {
   constructor(private readonly service: DesktopTerminalService) {}
-  @Get() list(@Param('taskId') task: string) {
-    return this.service.list(terminalId(task));
+  @Get() list(@Param('taskId') task: string, @Query('agentTerminals') agents: string | undefined, @Req() req: IncomingMessage) {
+    return this.service.list(terminalId(task), agents === '1' && hasAppViewerAccess(req));
   }
   @Post() create(@Param('taskId') task: string, @Body() input: unknown) {
     return this.service.create(terminalId(task), input);
@@ -27,28 +30,30 @@ export class DesktopTerminalController {
     @Param('id') id: string,
     @Query('generation') gen: string | undefined,
     @Query('after') after: string,
+    @Req() req: IncomingMessage,
   ) {
     return this.service.read(
       terminalId(task),
       terminalId(id),
       gen ?? null,
-      after,
+      after, hasAppViewerAccess(req),
     );
   }
-  @Get(':id/context') context(@Param('taskId') task: string, @Param('id') id: string, @Query('generation') gen: string) {
-    return this.service.context(terminalId(task), terminalId(id), gen).then(text => ({ text }));
+  @Get(':id/context') context(@Param('taskId') task: string, @Param('id') id: string, @Query('generation') gen: string, @Req() req: IncomingMessage) {
+    return this.service.context(terminalId(task), terminalId(id), gen, hasAppViewerAccess(req)).then(text => ({ text }));
   }
   @Get(':id/commands') commands(
     @Param('taskId') task: string,
     @Param('id') id: string,
     @Query('generation') gen: string | undefined,
     @Query('after') after: string,
+    @Req() req: IncomingMessage,
   ) {
     return this.service.commands(
       terminalId(task),
       terminalId(id),
       gen ?? null,
-      after,
+      after, hasAppViewerAccess(req),
     );
   }
   @Get(':id/service') portService(
@@ -56,18 +61,20 @@ export class DesktopTerminalController {
     @Param('id') id: string,
     @Query('generation') gen: string,
     @Query('port') port: string,
+    @Req() req: IncomingMessage,
   ) {
-    return this.service.service(terminalId(task), terminalId(id), gen, port);
+    return this.service.service(terminalId(task), terminalId(id), gen, port, hasAppViewerAccess(req));
   }
   @Post(':id') command(
     @Param('taskId') task: string,
     @Param('id') id: string,
     @Body() input: unknown,
+    @Req() req: IncomingMessage,
   ) {
-    return this.service.command(terminalId(task), terminalId(id), input);
+    return this.service.command(terminalId(task), terminalId(id), input, hasAppViewerAccess(req));
   }
-  @Delete(':id') close(@Param('taskId') task: string, @Param('id') id: string) {
-    return this.service.close(terminalId(task), terminalId(id));
+  @Delete(':id') close(@Param('taskId') task: string, @Param('id') id: string, @Req() req: IncomingMessage) {
+    return this.service.close(terminalId(task), terminalId(id), hasAppViewerAccess(req));
   }
 }
 

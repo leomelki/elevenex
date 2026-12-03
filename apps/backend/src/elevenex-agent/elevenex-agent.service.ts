@@ -77,11 +77,8 @@ export class ElevenexAgentService implements OnModuleInit {
     'await_session_event',
     'get_pending_action',
     'assess_worktree_pool',
-    // Actions: reading and waiting are harmless. run/stop/set/delete_action
-    // mutate the human's worktree and panel, so they still prompt.
-    'list_actions',
-    'read_action_output',
-    'poll_action_status',
+    'list_terminals',
+    'read_terminal',
   ];
 
   /** Absolute path of the shared agent workspace. */

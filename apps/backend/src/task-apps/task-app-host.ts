@@ -50,7 +50,6 @@ interface Run {
   readonly displaySize: AppDisplaySize;
   readonly waiters: Set<(state: TaskAppRun) => void>;
   readonly lifetime: AbortController;
-  readonly savedActionId?: number;
   observer?: AppRunObserver;
   outcome?: AppRunResult;
   proposal?: { value: PendingLaunch; expires: number; timer: NodeJS.Timeout };
@@ -258,9 +257,6 @@ export class TaskAppHost implements OnModuleDestroy {
     const request = Object.freeze({
       ...original,
       ...(original.virtualDisplay ? { virtualDisplay: Object.freeze({ ...original.virtualDisplay }) } : {}),
-      ...(original.savedAction
-        ? { savedAction: Object.freeze({ ...original.savedAction }) }
-        : {}),
       args: Object.freeze([...original.args]),
       ...(original.android
         ? { android: Object.freeze({ ...original.android }) }
@@ -315,7 +311,6 @@ export class TaskAppHost implements OnModuleDestroy {
       displaySize: appDisplaySize(request),
       state,
       lifetime: new AbortController(),
-      savedActionId: request.savedAction?.id,
       identity,
       specification,
       log: '',
@@ -411,14 +406,13 @@ export class TaskAppHost implements OnModuleDestroy {
     return 'Output is no longer available from the original app run.';
   }
 
-  count(taskId: number, excludeSavedActions = false): number {
+  count(taskId: number): number {
     let total = this.journal?.recoveryCount(taskId) ?? 0;
     for (const run of this.runs.values())
       if (
         run.state.taskId === taskId &&
         !run.cleaned &&
-        !run.proposal &&
-        (!excludeSavedActions || !run.savedActionId)
+        !run.proposal
       )
         total++;
     return total;

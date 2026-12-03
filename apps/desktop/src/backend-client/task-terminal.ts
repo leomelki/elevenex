@@ -10,6 +10,7 @@ import type { TerminalLifetime } from './terminal-lifetime';
 import type { BackendEndpoint } from './transport';
 
 import { object, text, integer, generation, keys } from './terminal-validation';
+import { parseTerminalAgent } from './terminal-agent';
 import { parseTerminalCommands } from './terminal-commands';
 import { parseTerminalServiceAddress } from './terminal-service-address';
 import { terminalProfile } from './terminal-launch-validation';
@@ -80,6 +81,7 @@ export function parseTaskTerminal(
       id,
       taskId,
       alive: value["alive"],
+      ...(value['agent'] === undefined ? {} : { agent: parseTerminalAgent(value['agent'], value['generation']) }),
       ...(windowsPty ? { windowsPty } : {}),
       title: text(value["title"], 120),
       ...(activityTitle === undefined ? {} : { activityTitle }),
@@ -120,6 +122,7 @@ export function parseTerminalList(
       value["scripts"].length > 100
     )
       throw invalidResponse();
+    if (value['agentSharing'] !== undefined && value['agentSharing'] !== true) throw invalidResponse();
     const terminals = value["terminals"].map((row) =>
       parseTaskTerminal(row, task),
     );
@@ -139,6 +142,7 @@ export function parseTerminalList(
     if (control !== undefined && typeof control !== 'boolean') throw invalidResponse();
     if (value['streamVersion'] !== undefined && value['streamVersion'] !== 1) throw invalidResponse();
     return { taskId: task, terminals, scripts, limit: 16,
+      ...(value['agentSharing'] === true ? { agentSharing: true as const } : {}),
       ...(value['streamVersion'] === 1 ? { streamVersion: 1 as const } : {}),
       ...(control === undefined ? {} : { shellIntegrationControl: control }),
     };
@@ -235,7 +239,7 @@ export function registerTaskTerminalIpc(
           return parseTerminalList(
             await requestBackendJson(
               endpoint,
-              { path: path(task), limit: 1024 * 1024 },
+              { path: path(task) + '?agentTerminals=1', limit: 1024 * 1024 },
               signal,
             ),
             task,
@@ -403,13 +407,16 @@ export function registerTaskTerminalIpc(
     handleForWindow("task-terminal:action", trusted, (window, ...args) => {
       const scopeId = scope(args),
         value = object(args[1]);
-      keys(value, ["taskId", "terminalId", "generation", "type"]);
+      keys(value, ["taskId", "terminalId", "generation", "type", "sessionId"]);
       const task = integer(value["taskId"], 1),
         id = integer(value["terminalId"], 1),
         gen = generation(value["generation"]),
         type = value["type"];
-      if (type !== "interrupt" && type !== "rerun")
+      if (type !== "interrupt" && type !== "rerun" && type !== 'approve-command' && type !== 'approve-interactive' && type !== 'take-control' && type !== 'hand-back' && type !== 'share-read' && type !== 'share-input' && type !== 'unshare')
         throw new Error("Invalid terminal action");
+      const share = type === 'share-read' || type === 'share-input';
+      if (!share && value['sessionId'] !== undefined) throw new Error('Unexpected terminal session');
+      const sessionId = share ? integer(value['sessionId'], 1) : undefined;
       return client.execute(
         window,
         scopeId,
@@ -422,7 +429,7 @@ export function registerTaskTerminalIpc(
               {
                 path: path(task, id),
                 method: "POST",
-                body: { type, generation: gen },
+                body: { type, generation: gen, ...(sessionId ? { sessionId } : {}) },
                 limit: 1024,
               },
               signal,

@@ -11,19 +11,19 @@ describe('Workspace side-view shells', () => {
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.map(tab => tab.getAttribute('aria-label'))).toEqual(['Terminal', 'Actions', 'Changes', 'Artefacts', 'Code', 'Browser', 'Apps']);
+    expect(tabs.map(tab => tab.getAttribute('aria-label'))).toEqual(['Terminal', 'Changes', 'Artefacts', 'Code', 'Browser', 'Apps']);
     expect(root.querySelector('[role="tabpanel"]:not([hidden])')?.getAttribute('id')).toBe('workspace-panel-changes');
-    const browserTab = tabs[5]!;
+    const browserTab = tabs[4]!;
     browserTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
     fixture.detectChanges();
     expect(fixture.componentInstance.panel()).toBe('terminal');
     expect(document.activeElement).toBe(tabs[0]);
     for (const tab of tabs) expect(root.querySelector(`#${tab.getAttribute('aria-controls')}`)).not.toBeNull();
     expect(root.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1);
-    expect(root.querySelectorAll('[role="tabpanel"][inert]')).toHaveLength(6);
+    expect(root.querySelectorAll('[role="tabpanel"][inert]')).toHaveLength(5);
   });
 
-  it.each(['Terminal', 'Actions', 'Changes', 'Artefacts', 'Code', 'Browser', 'Apps'])('expands and restores %s while preserving expansion across tab changes', label => {
+  it.each(['Terminal', 'Changes', 'Artefacts', 'Code', 'Browser', 'Apps'])('expands and restores %s while preserving expansion across tab changes', label => {
     const fixture = TestBed.createComponent(WorkspacePanelsComponent);
     fixture.componentRef.setInput('appsVisible', true);
     fixture.componentRef.setInput('artefactsVisible', true);
@@ -41,7 +41,7 @@ describe('Workspace side-view shells', () => {
     wide.mockClear();
     root.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Terminal"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     fixture.detectChanges();
-    expect(fixture.componentInstance.panel()).toBe('actions');
+    expect(fixture.componentInstance.panel()).toBe('changes');
     expect(wide).not.toHaveBeenCalled();
     root.querySelector<HTMLButtonElement>('[aria-label="Return to chat"]')!.click();
     expect(wide).toHaveBeenCalledExactlyOnceWith(false);

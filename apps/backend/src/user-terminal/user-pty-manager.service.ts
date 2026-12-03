@@ -2,6 +2,8 @@ import {
   DesktopTerminalStream,
   DESKTOP_TERMINAL_INITIAL_SIZE,
 } from './desktop-terminal-stream.js';
+import { TerminalOutputSpools } from './agent/terminal-output-spool.js';
+import { taskProcessEnvironment } from '../config/task-process-environment.js';
 import { randomUUID } from 'node:crypto';
 import { desktopShellIntegration } from './desktop-shell-integration.js';
 import {
@@ -35,6 +37,7 @@ import {
   applyTerminalProfileEnvironment,
   type TerminalLaunchOptions,
 } from './terminal-launch.js';
+import { disposeExitedConpty } from '../terminal/windows-pty-cleanup.js';
 import { WindowsTerminalPath } from './windows-terminal-path.js';
 import { assertSubprocessEnvironment } from '../config/subprocess-environment.js';
 
@@ -62,6 +65,7 @@ interface TmuxResizeState {
 @Injectable()
 export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
   readonly screens = new TerminalScreenHost(undefined, () => { for (const stream of this.desktopStreams.values()) stream.changed(); });
+  private readonly outputSpools = new TerminalOutputSpools();
   private shuttingDown = false;
   // Metadata remains until explicit close. No attachment can create/restart a desktop shell.
   private readonly desktopStreams = new Map<number, DesktopTerminalStream>();
@@ -79,6 +83,10 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
   }
   desktopStream(id: number): DesktopTerminalStream | undefined {
     return this.desktopStreams.get(id);
+  }
+
+  detachLegacyViewer(id: number): void {
+    this.gateway.onProcessExit(id);
   }
 
   async spawnDesktop(
@@ -110,7 +118,7 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
       else throw new Error('User terminal process limit reached');
     }
     const promptToken = randomUUID();
-    const stream = new DesktopTerminalStream(script, promptToken, launch);
+    const stream = new DesktopTerminalStream(script, promptToken, launch, launch.agent?.captureOutput ? this.outputSpools : undefined);
     stream.protocolOwned = launch.protocol === 1;
     this.desktopStreams.set(id, stream);
     const promise = Promise.resolve()
@@ -131,7 +139,7 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
         applyTerminalProfileEnvironment(inherited, overrides);
         assertSubprocessEnvironment(inherited);
         const baseEnv = {
-          ...inherited,
+          ...(launch.agent ? taskProcessEnvironment(inherited) : inherited),
           ELEVENEX_USER_CWD: cwd,
           TERM_PROGRAM: 'elevenex',
         };
@@ -148,6 +156,7 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
         if ('integration' in integration)
           stream.configureIntegration(integration.integration);
         this.desktopCleanup.set(id, integration.cleanup);
+        await launch.agent?.beforeSpawn();
         if (
           this.shuttingDown ||
           this.cancelledSpawns.has(id) ||
@@ -528,18 +537,19 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
       // by that notification must include the bytes which advanced its cursor.
       if (stream) this.screens.write(terminalId, data, stream.sequence + data.length);
       this.desktopStreams.get(terminalId)?.append(data);
-      this.gateway.sendToTerminal(terminalId, data);
+      if (!stream?.agentOutput) this.gateway.sendToTerminal(terminalId, data);
     });
 
     ptyProcess.onExit(({ exitCode, signal }) => {
       this.logger.log(
         `PTY exited for terminal ${terminalId}: code=${exitCode}, signal=${signal}`,
       );
+      if (stream) disposeExitedConpty(ptyProcess);
       if (this.processes.get(terminalId)?.pty !== ptyProcess) {
         return;
       }
       this.processes.get(terminalId)?.stopPortDiscovery?.();
-      this.desktopStreams.get(terminalId)?.exited(exitCode);
+      this.desktopStreams.get(terminalId)?.exited(exitCode, signal);
       const cleanup = this.desktopCleanup.get(terminalId);
       this.desktopCleanup.delete(terminalId);
       if (cleanup)
@@ -613,7 +623,8 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
 
     if (!session) return false;
     session.stopPortDiscovery?.();
-    this.desktopStreams.get(terminalId)?.exited(0);
+    const stream = this.desktopStreams.get(terminalId);
+    if (stream) { stream.stopRequested = true; if (!stream.launch.agent) stream.exited(0); }
     this.processes.delete(terminalId);
     const cleanup = this.desktopCleanup.get(terminalId);
     this.desktopCleanup.delete(terminalId);
@@ -623,7 +634,7 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
           `Terminal integration cleanup failed: ${String(error)}`,
         ),
       );
-    void this.terminateProcess(terminalId, session.pty, true).catch((error) => {
+    void this.terminateProcess(terminalId, session.pty, true).then(() => stream?.exited(0)).catch((error) => {
       this.logger.error(
         `Failed to kill PTY for terminal ${terminalId}: ${error}`,
       );
@@ -670,6 +681,8 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
           await pending;
         }
         const session = this.processes.get(terminalId);
+        const stream = this.desktopStreams.get(terminalId);
+        if (session && stream) stream.stopRequested = true;
         const retiring = new Set(this.pendingKills.get(terminalId));
         if (session) retiring.add(session.pty);
         await Promise.all(
@@ -684,7 +697,7 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
       } else this.kill(terminalId);
       this.tmuxResizeState.delete(terminalId);
 
-      if (this.isTmuxAvailable()) {
+      if (!this.desktopStreams.get(terminalId)?.launch.agent && this.isTmuxAvailable()) {
         const tmuxSessionName = this.getTmuxSessionName(terminalId);
         try {
           await execFileQuiet(this.tmuxBin, [
@@ -713,6 +726,7 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
 
   forgetDesktop(terminalId: number): void {
     const stream = this.desktopStreams.get(terminalId);
+    stream?.agentOutput?.dispose();
     this.desktopStreams.delete(terminalId);
     stream?.changed();
     this.screens.close(terminalId);
@@ -752,6 +766,7 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
       `Killing ${this.processes.size} user terminal PTY processes...`,
     );
     this.shuttingDown = true;
+    void this.outputSpools.dispose();
     this.portDiscovery.dispose();
     this.screens.dispose();
     const ids = new Set([

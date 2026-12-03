@@ -284,6 +284,8 @@ export interface WorkspaceRevision {
   readonly revisionWait?: true;
   readonly chatStream?: true;
   readonly taskApps?: true;
+  readonly agentTerminals?: true;
+  readonly terminalOpens?: readonly { readonly revision: number; readonly runId: string; readonly taskId: number; readonly sessionId: number }[];
   readonly appOpens?: readonly { readonly revision: number; readonly runId: string; readonly taskId: number; readonly sessionId: number }[];
   readonly taskArtefacts?: true;
   readonly artefactChanges?: readonly { readonly revision: number; readonly taskId: number }[];

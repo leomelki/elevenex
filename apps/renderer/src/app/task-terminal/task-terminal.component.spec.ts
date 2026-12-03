@@ -55,6 +55,26 @@ describe('Task terminal panel lifecycle', () => {
   });
   afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+  it('opens the exact agent terminal and keeps selection independent of the first human tab', async () => {
+    const runId = '79899b23-e16c-435d-9a57-22b0c5b407ce';
+    const { fixture, component, bridge } = setup([terminal(1), { ...terminal(1, 2), generation: runId,
+      agent: { runId, sessionId: 7, state: 'running', control: 'agent' } }]);
+    fixture.componentRef.setInput('link', { scopeId: 'scope', taskId: 1, runId });
+    fixture.componentRef.setInput('visible', true);
+    await settle(fixture);
+    expect(component.store.active()).toBe(2);
+    expect(bridge.taskTerminalCreate).not.toHaveBeenCalled();
+  });
+
+  it('does not create a replacement process for an expired link', async () => {
+    const { fixture, component, bridge } = setup();
+    fixture.componentRef.setInput('link', { scopeId: 'scope', taskId: 1, runId: 'expired' });
+    fixture.componentRef.setInput('visible', true);
+    await settle(fixture);
+    expect(component.store.error()).toContain('no longer available');
+    expect(bridge.taskTerminalCreate).not.toHaveBeenCalled();
+  });
+
   it('reveals one delayed, decorative skeleton across listing and creation, then shows a startup error', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { fixture, bridge, page } = setup([], true);

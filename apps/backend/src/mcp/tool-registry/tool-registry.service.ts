@@ -85,7 +85,7 @@ export class ToolRegistryService {
         // folder. Recheck containment immediately before executing side effects.
         await this.enforceSelfTarget(tool, args, ctx);
         const env = await tool.handler(args, ctx);
-        if (tool.mutates || tool.destructive) {
+        if ((tool.mutates || tool.destructive) && tool.invalidatesNavigation !== false) {
           this.navEvents.invalidate();
         }
         return envelopeToResult(env);
@@ -272,9 +272,10 @@ export class ToolRegistryService {
       isDestructiveElevenexTool(`${ELEVENEX_MCP_TOOL_PREFIX}${tool.name}`);
     if (ctx.agentSessionId == null || (!risky && !tool.mutates)) return;
     const session = await this.services.sessions.findOne(ctx.agentSessionId);
-    if (session.surface !== 'agent' || session.activeAgentProvider === 'claude')
-      return;
+    if (session.surface !== 'agent') return;
     const mode = normalizeAutonomyMode(session.agentAutonomyMode);
+    if (mode === 'plan' && tool.requiresExecution) throw new ToolError({ code: 'terminal_permissions', message: 'Plan mode permits terminal observation only.' });
+    if (session.activeAgentProvider === 'claude') return;
     if (mode === 'full' || (mode === 'review' && !risky)) return;
     ctx.signal.throwIfAborted();
     const approval = await ctx.human.requestApproval({

@@ -31,7 +31,6 @@ export class WorkspacePanelsComponent implements OnChanges {
   readonly wideChange = output<boolean>();
   protected readonly panels: readonly PanelTab[] = [
     { id: 'terminal', label: 'Terminal', icon: 'terminal', panelId: 'workspace-panel-terminal' },
-    { id: 'actions', label: 'Actions', icon: 'actions', panelId: 'workspace-panel-actions' },
     { id: 'changes', label: 'Changes', icon: 'changes', panelId: 'workspace-panel-changes' },
     { id: 'artefacts', label: 'Artefacts', icon: 'layers', panelId: 'workspace-panel-artefacts' },
     { id: 'code', label: 'Code', icon: 'code', panelId: 'workspace-panel-code' },
@@ -41,7 +40,7 @@ export class WorkspacePanelsComponent implements OnChanges {
   protected readonly tabs = computed(() => this.panels.filter(tab =>
     (tab.id !== 'apps' || this.appsVisible()) && (tab.id !== 'artefacts' || this.artefactsVisible()))
     .map(tab => tab.id === 'artefacts' ? { ...tab, badge: this.artefactsUnread() } : tab));
-  protected readonly current = computed(() => this.tabs().find(tab => tab.id === this.panel()) ?? this.panels[2]!);
+  protected readonly current = computed(() => this.tabs().find(tab => tab.id === this.panel()) ?? this.panels.find(tab => tab.id === 'changes')!);
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
 

@@ -2,8 +2,8 @@
 
 In-process [Model Context Protocol](https://modelcontextprotocol.io) server that exposes
 elevenex's domain services to both coding-session agents and orchestration missions. Agents can
-identify their current session and worktree, find related sessions, manage project notes and saved
-commands, coordinate other sessions, and reach the human. It is the integration surface described in `ELEVENEX_AGENT.md` / `ELEVENEX_AGENT_PLAN.md`.
+identify their current session and worktree, find related sessions, manage project notes and shared
+task terminals, coordinate other sessions, and reach the human. It is the integration surface described in `ELEVENEX_AGENT.md` / `ELEVENEX_AGENT_PLAN.md`.
 
 ## How it's wired
 
@@ -98,6 +98,8 @@ guarantees so individual tools can't regress them:
   prompt/command submission return handles; polling tools and finish cleanup explicitly wait.
 
 ## Tasks and tools
+
+- **Shared task terminals**: `run_terminal`, `read_terminal`, `write_terminal`, `list_terminals` and `stop_terminal` address the same PTY as the supported desktop. See the [terminal contract and saved Actions migration](../user-terminal/agent/README.md).
 
 - **Desktop port forwarding**: `list_port_forwards`, `get_port_forward`, `create_port_forward`,
   `start_port_forward`, `stop_port_forward`, `remove_port_forward`. Authenticated callers default

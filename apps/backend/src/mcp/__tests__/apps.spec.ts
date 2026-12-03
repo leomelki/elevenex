@@ -15,14 +15,6 @@ function fixture(mode = 'bypassPermissions', planMode = false, unrestrictedTurn 
   const start = jest.fn(() => ({ runId: randomUUID() }));
   const request = jest.fn(() => ({ runId: randomUUID(), status: 'requested' }));
   const services = {
-    actions: {
-      appCommand: jest.fn(async () => ({
-        executable: '/bin/sh',
-        args: ['-lc', 'pnpm dev'],
-        name: 'Dev',
-        savedAction: { id: 9, command: 'pnpm dev' },
-      })),
-    },
     sessions: {
       findOne: jest.fn(async () => ({
         id: 7,
@@ -77,30 +69,6 @@ describe('task app launch authority', () => {
       expect(start).not.toHaveBeenCalled();
     },
   );
-  it('supports a saved Action without overriding its stored command, including for restricted callers', async () => {
-    const { ctx, start, request } = fixture('default');
-    const action = {
-      ...args,
-      actionId: 9,
-      args: [],
-      name: undefined,
-      executable: undefined,
-    };
-    await startAppTool.handler(action, ctx);
-    expect(ctx.services.actions.appCommand).toHaveBeenCalledWith(
-      task.id,
-      task.path,
-      9,
-    );
-    expect(request).toHaveBeenCalledTimes(1);
-    expect(start).not.toHaveBeenCalled();
-    await expect(
-      startAppTool.handler({ ...action, args: ['override'] }, ctx),
-    ).rejects.toMatchObject({ code: 'invalid_app' });
-    await expect(
-      startAppTool.handler({ ...action, executable: 'other' }, ctx),
-    ).rejects.toMatchObject({ code: 'invalid_app' });
-  });
   it('keeps a restricted turn on explicit approval after a permission setting changes', async () => {
     const { ctx, start, request } = fixture('bypassPermissions', false, false);
     await startAppTool.handler(args, ctx);

@@ -53,7 +53,6 @@ import {
 } from '@/features/plan-annotator';
 import { getBackendOrigin } from '@/shared/runtime/runtime-config';
 import { migrateScopedKey, migratedWindowScopedKey, serverScopedKey } from '@/shared/services/scoped-storage';
-import { ActionsPanelComponent, ActionsStateService } from '@/features/actions';
 import { UserTerminalPanelComponent, UserTerminalStateService } from '@/features/user-terminal';
 import {
   BrowserViewStateService,
@@ -124,7 +123,6 @@ type ClaudeSurfaceMode = 'workspace' | 'terminal';
     ZardResizableHandleComponent,
     PlanAnnotatorPanelComponent,
     PlannotatorPanelComponent,
-    ActionsPanelComponent,
     UserTerminalPanelComponent,
     ChangeReviewPanelComponent,
     ReviewWorkspaceComponent,
@@ -176,7 +174,6 @@ export class SessionContainer implements OnInit, OnDestroy {
   private plannotatorService = inject(PlannotatorService);
   private plannotatorState = inject(PlannotatorStateService);
   private planAnnotatorState = inject(PlanAnnotatorStateService);
-  private actionsState = inject(ActionsStateService);
   private todosService = inject(TodosService);
   private userTerminalState = inject(UserTerminalStateService);
   private browserViewState = inject(BrowserViewStateService);
@@ -314,22 +311,10 @@ export class SessionContainer implements OnInit, OnDestroy {
     return this.userTerminalState.isPanelOpen(wt);
   });
 
-  actionPanelVisible = computed(() => {
-    const wt = this.worktreePath();
-    if (!wt) return false;
-    return this.actionsState.isPanelOpen(wt);
-  });
-
   bottomPanelVisible = computed(
     () =>
-      !this.activeSessionArchived() && (this.terminalPanelVisible() || this.actionPanelVisible()),
+      !this.activeSessionArchived() && this.terminalPanelVisible(),
   );
-
-  runningActionsCount = computed(() => {
-    const wt = this.worktreePath();
-    if (!wt) return 0;
-    return this.actionsState.getRunningCount(wt);
-  });
 
   pendingTodosCount = computed(() => {
     const pid = this.projectId();
@@ -501,20 +486,6 @@ export class SessionContainer implements OnInit, OnDestroy {
     if (wt) {
       const next = !this.userTerminalState.isPanelOpen(wt);
       this.userTerminalState.setPanelOpen(wt, next);
-      if (next) {
-        this.actionsState.setPanelOpen(wt, false);
-      }
-    }
-  }
-
-  toggleActionsPanel(): void {
-    const wt = this.worktreePath();
-    if (wt) {
-      const next = !this.actionsState.isPanelOpen(wt);
-      this.actionsState.setPanelOpen(wt, next);
-      if (next) {
-        this.userTerminalState.setPanelOpen(wt, false);
-      }
     }
   }
 
@@ -803,12 +774,6 @@ export class SessionContainer implements OnInit, OnDestroy {
       });
     });
 
-    effect(() => {
-      const wt = this.worktreePath();
-      if (wt) {
-        void this.actionsState.loadActions(wt);
-      }
-    });
 
     effect(() => {
       const wt = this.worktreePath();
@@ -1396,10 +1361,6 @@ export class SessionContainer implements OnInit, OnDestroy {
       }
     });
 
-    const activeWorktreePath = this.worktreePath();
-    if (activeWorktreePath) {
-      await this.actionsState.loadActions(activeWorktreePath);
-    }
   }
 
   onTabSelect(sessionId: number): void {
@@ -1730,13 +1691,6 @@ export class SessionContainer implements OnInit, OnDestroy {
     const wt = this.worktreePath();
     if (wt) {
       this.userTerminalState.setPanelOpen(wt, false);
-    }
-  }
-
-  closeActionsPanel(): void {
-    const wt = this.worktreePath();
-    if (wt) {
-      this.actionsState.setPanelOpen(wt, false);
     }
   }
 

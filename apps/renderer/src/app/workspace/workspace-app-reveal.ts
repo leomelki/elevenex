@@ -15,7 +15,8 @@ export class WorkspaceAppReveal {
   private readonly focus = () => { this.reset(); this.rebaseline?.(); };
 
   constructor(private readonly document: Document, private readonly selected: () => WorkspaceSelection | null,
-    private readonly open: (target: WorkspaceSelection & { runId: string }) => void, private readonly rebaseline?: () => void) {
+    private readonly open: (target: WorkspaceSelection & { runId: string }) => void, private readonly rebaseline?: () => void,
+    private readonly openTerminal?: (target: WorkspaceSelection & { runId: string }) => void) {
     document.addEventListener('visibilitychange', this.reset);
     document.defaultView?.addEventListener('blur', this.reset);
     document.defaultView?.addEventListener('focus', this.focus);
@@ -40,11 +41,19 @@ export class WorkspaceAppReveal {
     this.previous = target;
     if (!needsBaseline) {
       let latest: NonNullable<WorkspaceRevision['appOpens']>[number] | undefined;
+      let terminal = false;
       for (const hint of result.value.appOpens ?? []) {
         if (hint.taskId === target.taskId && hint.sessionId === target.sessionId &&
             hint.revision > (latest?.revision ?? from) && hint.revision <= result.value.revision) latest = hint;
       }
-      if (latest) this.open({ ...target, runId: latest.runId });
+      for (const hint of result.value.terminalOpens ?? []) {
+        if (hint.taskId === target.taskId && hint.sessionId === target.sessionId &&
+            hint.revision > (latest?.revision ?? from) && hint.revision <= result.value.revision) {
+          latest = hint;
+          terminal = true;
+        }
+      }
+      if (latest) (terminal ? this.openTerminal : this.open)?.({ ...target, runId: latest.runId });
     }
     return result;
   }

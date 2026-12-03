@@ -1,3 +1,5 @@
+import type { TerminalOutputSpools } from './agent/terminal-output-spool.js';
+import { TerminalTextLog } from './agent/terminal-text-log.js';
 import { commandTerminalTitle } from './terminal-title.js';
 import { TerminalCommandTracker } from './terminal-command-tracker.js';
 import { randomUUID } from 'node:crypto';
@@ -23,7 +25,13 @@ export class DesktopTerminalStream {
     return () => { this.listeners.delete(listener); };
   }
   changed(): void { for (const listener of this.listeners) listener(); }
-  readonly generation = randomUUID();
+  readonly generation: string;
+  controlRevision = 0;
+  agentOutput?: TerminalTextLog;
+  beginSharing(): void { this.controlRevision++; this.agentOutput = new TerminalTextLog(); }
+  endSharing(): void { this.controlRevision++; this.agentOutput = undefined; this.changed(); }
+  stopRequested = false;
+  termination?: { code: number | null; signal?: number; stopped: boolean };
   readonly tracking = new TerminalCommandTracker();
   private readonly output = new TerminalOutputBuffer(256 * 1024);
   // Keep resize boundaries with the bytes so replaying startup in a narrow pane
@@ -100,12 +108,16 @@ export class DesktopTerminalStream {
     } | null = null,
     promptToken: string | null = null,
     readonly launch: TerminalLaunchOptions = {},
+    spools?: TerminalOutputSpools,
   ) {
+    this.generation = launch.agent?.runId ?? randomUUID();
+    if (launch.agent) this.agentOutput = new TerminalTextLog(spools);
     this.command = script?.cmd ?? '';
     this.events = new TerminalOutputEvents(promptToken);
     if (!script && promptToken) this.integrationState = 'pending';
   }
   append(data: string): void {
+    this.agentOutput?.append(data);
     this.sequence += data.length;
     this.output.append(data);
     this.trimSizes();
@@ -224,7 +236,9 @@ export class DesktopTerminalStream {
       }
     }
   }
-  exited(code: number): void {
+  exited(code: number, signal?: number): void {
+    if (this.processExited) return;
+    this.termination = { code: this.stopRequested || signal ? null : code, stopped: this.stopRequested, ...(signal ? { signal } : {}) };
     this.tracking.interrupt(this.sequence);
     this.processExited = true;
     this.promptReady = false;

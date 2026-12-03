@@ -12,7 +12,20 @@ export interface TaskTerminalServiceAddress {
   /** Confined pathname hint; never an output-supplied origin, query or fragment. */
   readonly path: string;
 }
+export type AgentTerminalState = 'pending_approval' | 'starting' | 'running' | 'exited' | 'stopped' | 'failed_to_start' | 'outcome_unknown';
+export interface TaskTerminalAgent {
+  readonly shared?: true;
+  readonly exitCode?: number | null;
+  readonly runId: string;
+  readonly sessionId: number;
+  readonly state: AgentTerminalState;
+  readonly control: 'agent' | 'human' | 'command';
+  /** Exact proposed host command and directory, only while awaiting a decision. */
+  readonly proposal?: { readonly command: string; readonly cwd: string; readonly shell: boolean };
+  readonly detail?: string;
+}
 export interface TaskTerminal {
+  readonly agent?: TaskTerminalAgent;
   readonly id: number;
   readonly taskId: number;
   readonly title: string;
@@ -58,6 +71,7 @@ export interface TaskTerminalList {
   readonly scripts: readonly TaskTerminalScript[];
   readonly limit: number;
   readonly shellIntegrationControl?: boolean;
+  readonly agentSharing?: true;
   /** Additive ordered terminal protocol. Older engines retain the HTTP adapter. */
   readonly streamVersion?: 1;
 }
@@ -142,10 +156,10 @@ export interface TaskTerminalResize extends TaskTerminalTarget {
   readonly cols: number;
   readonly rows: number;
 }
-export interface TaskTerminalAction extends TaskTerminalTarget {
-  readonly generation: string;
-  readonly type: "interrupt" | "rerun";
-}
+export type TaskTerminalAction = TaskTerminalTarget & { readonly generation: string } & (
+  | { readonly type: "share-read" | "share-input"; readonly sessionId: number }
+  | { readonly type: "interrupt" | "rerun" | "approve-command" | "approve-interactive" | "take-control" | "hand-back" | "unshare"; readonly sessionId?: never }
+);
 /** Browser owner receives the originating machine and port, never an output-supplied URL. */
 export interface TerminalBrowserIntent {
   readonly scopeId: string;

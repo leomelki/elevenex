@@ -13,6 +13,7 @@ export type MarkdownInline =
       readonly children: readonly MarkdownInline[];
       readonly external: boolean;
       readonly app?: true;
+      readonly terminal?: true;
       readonly artefact?: true;
     };
 export interface MarkdownEmbed {
@@ -92,7 +93,11 @@ const containsC0Control = /[^\u0020-\uffff]/;
 export function taskAppLinkId(target: string): string | null {
   return /^elevenex-app:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(target)?.[1]?.toLowerCase() ?? null;
 }
-export function safeMarkdownTarget(target: string): "web" | "file" | "app" | "artefact" | null {
+export function taskTerminalLinkId(target: string): string | null {
+  return /^elevenex-terminal:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(target)?.[1]?.toLowerCase() ?? null;
+}
+export function safeMarkdownTarget(target: string): "web" | "file" | "app" | "artefact" | "terminal" | null {
+  if (taskTerminalLinkId(target)) return "terminal";
   if (taskAppLinkId(target)) return "app";
   if (parseTaskArtefactLink(target)) return "artefact";
   if (/^https?:\/\//i.test(target)) {
@@ -139,6 +144,7 @@ export function parseInline(
               target,
               children: parseInline(match[3].replace(/\\([[\]\\])/g, "$1"), depth + 1),
               external: safe === "web",
+              ...(safe === "terminal" ? { terminal: true as const } : {}),
               ...(safe === "app" ? { app: true as const } : {}),
               ...(safe === "artefact" ? { artefact: true as const } : {}),
             }

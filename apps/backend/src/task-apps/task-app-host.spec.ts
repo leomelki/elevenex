@@ -465,7 +465,7 @@ time.sleep(120)
   20000,
 );
 
-it('finalizes an observed saved Action once and retains checkout ownership until the observer commits', async () => {
+it('finalizes an observed app run once and retains checkout ownership until the observer commits', async () => {
   const host = new TaskAppHost();
   let persist!: () => void;
   let started!: () => void;
@@ -484,8 +484,7 @@ it('finalizes an observed saved Action once and retains checkout ownership until
   const spec = {
     ...request,
     mode: 'native' as const,
-    args: ['-c', 'x'.repeat(3000)],
-    savedAction: { id: 1, command: 'x'.repeat(3000) },
+    args: ['-c', 'test'],
   };
   const ignored = { output: jest.fn(), finished: jest.fn(async () => {}) };
   try {
@@ -494,7 +493,6 @@ it('finalizes an observed saved Action once and retains checkout ownership until
     const stop = host.stop(spec.taskId, run.runId);
     await waiting;
     expect(host.count(spec.taskId)).toBe(1);
-    expect(host.count(spec.taskId, true)).toBe(0);
     persist();
     await stop;
     expect(observer.finished).toHaveBeenCalledTimes(1);

@@ -81,7 +81,6 @@ export class TabBar {
   showBrowser = input(false);
   showChanges = input(false);
   showTerminal = input(false);
-  showActions = input(false);
   showPlannotator = input(false);
   plannotatorAvailable = input(false);
   showPlanAnnotator = input(false);
@@ -89,7 +88,6 @@ export class TabBar {
   showClaudeTerminalFallback = input(false);
   showClaudeTerminalMirror = input(false);
   claudeTerminalReturnDisabled = input(false);
-  runningActionsCount = input(0);
   pendingTodosCount = input(0);
   toolbarButtons = input<SessionToolbarButtonPreference[]>(
     defaultSessionToolbarButtons(),
@@ -111,7 +109,6 @@ export class TabBar {
   toggleBrowser = output<void>();
   toggleChanges = output<void>();
   toggleTerminal = output<void>();
-  toggleActions = output<void>();
   togglePlannotator = output<void>();
   togglePlanAnnotator = output<void>();
   toggleClaudeTerminalFallback = output<void>();

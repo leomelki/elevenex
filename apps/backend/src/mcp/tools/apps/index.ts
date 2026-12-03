@@ -74,7 +74,7 @@ export const startAppTool = defineTool({
   costClass: 'heavy',
   mutates: true,
   description:
-    'Launch a graphical application in the current task checkout. Remote tasks open in the Apps viewer and local tasks open natively. A restricted coding session prepares an exact launch for the user to open and approve in Apps. Supply actionId to run an existing saved Action with its normal status and output, or use an executable and separate arguments. If the reply is interrupted, list_apps before retrying with the same requestId.',
+    'Launch a graphical application in the current task checkout. Remote tasks open in the Apps viewer and local tasks open natively. A restricted coding session prepares an exact launch for the user to open and approve in Apps. If the reply is interrupted, list_apps before retrying with the same requestId.',
   inputShape: {
     ...taskScope,
     requestId: z
@@ -82,15 +82,6 @@ export const startAppTool = defineTool({
       .uuid()
       .describe(
         'Unique launch request UUID. Reuse this value for the same launch after an interrupted reply.',
-      ),
-    actionId: z
-      .number()
-      .int()
-      .positive()
-      .safe()
-      .optional()
-      .describe(
-        'Saved Action owned by this checkout. Its saved command and name are used.',
       ),
     name: z
       .string()
@@ -137,7 +128,7 @@ export const startAppTool = defineTool({
   handler: async (args, ctx) => {
     const { id, session } = await caller(ctx, args.taskId);
     if (
-      [args.executable, args.androidAvd, args.actionId].filter(
+      [args.executable, args.androidAvd].filter(
         (value) => value !== undefined,
       ).length !== 1 ||
       (!args.executable && args.args.length)
@@ -145,16 +136,14 @@ export const startAppTool = defineTool({
       throw new ToolError({
         code: 'invalid_app',
         message:
-          'Choose an executable and arguments, a saved Action ID, or an Android virtual device.',
+          'Choose an executable and arguments or an Android virtual device.',
       });
     const checkout = await ctx.services.tasks.record(id);
-    const command = args.actionId
-      ? await ctx.services.actions.appCommand(id, checkout.path, args.actionId)
-      : {
+    const command = {
           executable: args.executable ?? 'emulator',
           args: args.args,
           name: args.androidAvd ?? args.executable ?? 'App',
-        };
+    };
     const run = await ctx.services.tasks.startApp(
       session.id,
       checkout,

@@ -2,6 +2,8 @@ import { BadRequestException } from '@nestjs/common';
 import { basename, win32 } from 'node:path';
 
 export interface TerminalLaunchOptions {
+  /** Internal execution authority. The public launch parser never accepts this field. */
+  readonly agent?: { readonly runId: string; readonly captureOutput: boolean; beforeSpawn(): Promise<void> };
   readonly size?: { cols: number; rows: number };
   readonly protocol?: 1;
   readonly profile?: { executable: string; args: string[]; env: Record<string, string | null>; login: boolean };

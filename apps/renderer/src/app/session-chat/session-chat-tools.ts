@@ -13,6 +13,7 @@ import type {
   ToolQuestion,
   ToolSource,
 } from "../conversation";
+import { sessionTerminalReceipt } from './session-terminal-receipt';
 import { sessionToolEvidenceLayout } from "./session-tool-evidence-layout";
 import { hasShellReceiptFields, sessionShellTool } from "./session-shell-tool";
 import {
@@ -488,6 +489,10 @@ export function presentSessionTool(
   };
 
   const output = result ? decode(result.text) : undefined;
+  if (item.toolKind === 'mcp' && !result?.error) {
+    const terminal = sessionTerminalReceipt(item.toolName, input, output);
+    if (terminal) return terminal;
+  }
   const heading = sessionChatToolHeading(item, decodedInput, result, output);
   const shell = item.toolKind === "bash"
     ? sessionShellTool(item, result, decodedInput, output) : undefined;

@@ -6,6 +6,14 @@ import { promisify } from 'node:util';
 const execute = promisify(execFile);
 
 export async function supervisorBoot(): Promise<string> {
+  if (process.platform === 'win32') {
+    const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const { stdout } = await execute(powershell, ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference='Stop'; [Console]::Write((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks)"],
+      { timeout: 5000, windowsHide: true, maxBuffer: 128 });
+    if (!/^\d{10,20}$/.test(stdout.trim())) throw new Error('Invalid Windows boot identity');
+    return 'win32:' + stdout.trim();
+  }
   const value =
     process.platform === 'linux'
       ? await readFile('/proc/sys/kernel/random/boot_id', 'utf8')

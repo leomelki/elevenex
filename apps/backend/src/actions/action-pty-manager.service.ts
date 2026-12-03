@@ -8,14 +8,10 @@ import * as pty from 'node-pty';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { randomUUID } from 'node:crypto';
 import {
   buildAugmentedEnvAsync,
-  buildShellCommandArgs,
-  buildTmuxInlineEnvPrefix,
   findBinary,
   getDefaultUserShellAsync,
-  normalizeShellForPlatform,
 } from '../config/system-paths.js';
 import { execFileAsync, execFileQuiet } from '../terminal/async-process.js';
 import { shouldUseTmux } from '../config/backend-runtime-mode.js';
@@ -30,11 +26,6 @@ import {
 } from './action-log.js';
 
 type ActionStatus = 'idle' | 'running' | 'success' | 'failed' | 'stopped';
-interface ActionRecord {
-  id: number;
-  worktreePath: string;
-  command: string;
-}
 interface RunningAction {
   id: number;
   pty: pty.IPty;
@@ -42,18 +33,14 @@ interface RunningAction {
   flushTimer: NodeJS.Timeout | null;
   flushPending?: Promise<void>;
   stopRequested: boolean;
-  useTmux: boolean;
   tmuxSessionName?: string;
   logFilePath?: string;
-  launchGatePath?: string;
   finishing?: boolean;
   completion?: Promise<void>;
   finalization?: Promise<void>;
   exitCode?: number;
 }
 interface ActionPersistence {
-  assertCanRun?(actionId: number, worktreePath: string): Promise<void>;
-  markRunning(actionId: number): Promise<void>;
   flushCurrentOutput(actionId: number, output: string): Promise<void>;
   finalizeRun(
     actionId: number,
@@ -67,10 +54,6 @@ interface ActionPersistence {
     },
   ): Promise<void>;
 }
-interface ActionGatewayLike {
-  sendToAction(actionId: number, data: Buffer | string): void;
-  notifyStatus(actionId: number, status: ActionStatus): void;
-}
 const FLUSH_DEBOUNCE_MS = 250;
 const COMPLETION_POLL_MS = 300;
 
@@ -81,12 +64,10 @@ export class ActionPtyManager
   private readonly logger = new Logger('ActionPtyManager');
   private readonly processes = new Map<number, RunningAction>();
   private readonly startingActions = new Set<number>();
-  private readonly idleClaims = new Map<number, symbol>();
   private readonly monitored = new Set<RunningAction>();
   private completionMonitor?: NodeJS.Timeout;
   private completionCheckInFlight = false;
   private shuttingDown = false;
-  private gateway?: ActionGatewayLike;
   private persistence?: ActionPersistence;
   private readonly tmuxEnabled: boolean;
   private tmuxBin: string;
@@ -95,54 +76,14 @@ export class ActionPtyManager
     this.tmuxEnabled = shouldUseTmux();
     this.tmuxBin = this.tmuxEnabled ? this.resolveTmuxPath() : '';
   }
-  registerGateway(gateway: ActionGatewayLike): void {
-    this.gateway = gateway;
-  }
   registerPersistence(persistence: ActionPersistence): void {
     this.persistence = persistence;
   }
   isRunning(actionId: number): boolean {
     return this.processes.has(actionId) || this.startingActions.has(actionId);
   }
-  /** Exclude startup for the entire async edit/delete operation. */
-  reserveIdleAction(actionId: number): (() => void) | null {
-    if (this.isRunning(actionId) || this.idleClaims.has(actionId)) return null;
-    const claim = Symbol();
-    this.idleClaims.set(actionId, claim);
-    return () => {
-      if (this.idleClaims.get(actionId) === claim)
-        this.idleClaims.delete(actionId);
-    };
-  }
   getCurrentOutput(actionId: number): string {
     return this.processes.get(actionId)?.output ?? '';
-  }
-
-  async start(action: ActionRecord): Promise<void> {
-    if (this.isRunning(action.id) || this.idleClaims.has(action.id)) {
-      throw new Error(`Action ${action.id} is already running`);
-    }
-    this.assertActive();
-    this.startingActions.add(action.id);
-    try {
-      if (!(await this.pathExists(action.worktreePath))) {
-        throw new Error(`Worktree path does not exist: ${action.worktreePath}`);
-      }
-      if (!this.persistence)
-        throw new Error('Action persistence is not registered');
-      await this.persistence.assertCanRun?.(action.id, action.worktreePath);
-      await this.persistence.markRunning(action.id);
-      const env = await this.buildEnv(action.worktreePath);
-      await this.persistence.assertCanRun?.(action.id, action.worktreePath);
-      this.assertActive();
-      // A tmux error can be an ambiguous launch result. Never rerun the command
-      // directly after attempting tmux, even if cleanup succeeds.
-      if (this.isTmuxAvailable()) await this.spawnWithTmux(action, env);
-      else this.spawnDirect(action, env);
-      this.gateway?.notifyStatus(action.id, 'running');
-    } finally {
-      this.startingActions.delete(action.id);
-    }
   }
 
   async stop(actionId: number, requireStopped = false): Promise<boolean> {
@@ -157,26 +98,13 @@ export class ActionPtyManager
       return false;
     }
     session.stopRequested = true;
-    if (session.useTmux) {
-      await this.handleTmuxCompletion(session);
-    } else {
-      // Shared termination owns this exact PTY and cancels escalation on exit.
-      const stopped = terminatePtyAndWait(session.pty).then(() =>
-        this.handleExit(session, -1),
-      );
-      if (requireStopped) await stopped;
-      else
-        void stopped.catch((error) =>
-          this.logger.error(`Failed to stop action ${actionId}: ${error}`),
-        );
-    }
+    await this.handleTmuxCompletion(session);
     return true;
   }
 
   async reattach(actionId: number, worktreePath: string): Promise<boolean> {
     if (
       this.startingActions.has(actionId) ||
-      this.idleClaims.has(actionId) ||
       this.shuttingDown
     )
       return false;
@@ -287,8 +215,10 @@ export class ActionPtyManager
     try {
       await execFileQuiet(this.tmuxBin, ['has-session', '-t', name]);
       return true;
-    } catch {
-      return false;
+    } catch (error) {
+      const stderr = error && typeof error === 'object' && 'stderr' in error ? String(error.stderr) : '';
+      if (/no server running|no sessions|can't find session|No such file or directory/i.test(stderr)) return false;
+      throw error;
     }
   }
   private async readExitCode(id: number): Promise<number | null> {
@@ -323,10 +253,6 @@ export class ActionPtyManager
       COLORTERM: 'truecolor',
     };
   }
-  private resolveShell(env: NodeJS.ProcessEnv): string {
-    if (!env.SHELL) throw new Error('Action shell was not initialized');
-    return normalizeShellForPlatform(env.SHELL);
-  }
   private logPipeCommand(log: string): string {
     return `ELECTRON_RUN_AS_NODE=1 ${this.shellEscape(process.execPath)} -e ${this.shellEscape(ACTION_LOG_WRITER)} ${this.shellEscape(log)}`;
   }
@@ -344,113 +270,6 @@ export class ActionPtyManager
       if (!(await this.waitForFile(`${log}.done`))) {
         this.logger.warn(`Timed out draining action log ${log}`);
       }
-    }
-  }
-
-  private async spawnWithTmux(
-    action: ActionRecord,
-    env: NodeJS.ProcessEnv,
-  ): Promise<void> {
-    const name = this.getTmuxSessionName(action.id);
-    const log = this.getLogFilePath(action.id);
-    const exit = this.getExitCodePath(action.id);
-    const gate = `${log}.launch-${randomUUID()}`;
-    let attempted = false;
-    let setupSucceeded = false;
-    let running: RunningAction | undefined;
-    try {
-      if (await this.tmuxSessionExists(name))
-        await this.killTmuxSession(action.id, true);
-      await removeActionLog(log);
-      await fs.unlink(exit).catch(() => undefined);
-      await fs.writeFile(log, '');
-      const prefix = buildTmuxInlineEnvPrefix(env, { mode: 'full' });
-      const inner = `${prefix} ${this.shellEscape(this.resolveShell(env))} -lc ${this.shellEscape(action.command)}; echo $? > ${this.shellEscape(exit)}`;
-      // No user command can run until options, the bounded pipe, and tail are
-      // ready. A backend crash during setup cannot leave an eternal gate waiter.
-      const gated = `i=0; while [ ! -f ${this.shellEscape(gate)} ]; do i=$((i+1)); [ "$i" -lt 600 ] || exit 125; sleep 0.05; done; rm -f ${this.shellEscape(gate)}; ${inner}`;
-      attempted = true;
-      await execFileQuiet(
-        this.tmuxBin,
-        [
-          'new-session',
-          '-d',
-          '-s',
-          name,
-          '-c',
-          action.worktreePath,
-          '-x',
-          '120',
-          '-y',
-          '32',
-          `/bin/sh -c ${this.shellEscape(gated)}`,
-        ],
-        { env: { ...env, TERM: 'xterm-256color' } },
-      );
-      await execFileQuiet(this.tmuxBin, [
-        'set-option',
-        '-t',
-        name,
-        'status',
-        'off',
-        ';',
-        'set-option',
-        '-t',
-        name,
-        'history-limit',
-        '50000',
-        ';',
-        'set-option',
-        '-t',
-        name,
-        'remain-on-exit',
-        'on',
-        ';',
-        'pipe-pane',
-        '-t',
-        name,
-        '-o',
-        this.logPipeCommand(log),
-      ]);
-      if (!(await this.waitForFile(`${log}.ready`)))
-        throw new Error('Action log writer did not start');
-      this.assertActive();
-      running = this.followLog(action.id, action.worktreePath, env, log, [
-        '-c',
-        '+1',
-        '-F',
-        log,
-      ]);
-      // Once release is attempted the command may have executed, even when the
-      // filesystem operation reports an error. The catch never falls back.
-      running.launchGatePath = gate;
-      await fs.writeFile(gate, '');
-      this.startCompletionMonitor(running);
-      setupSucceeded = true;
-    } catch (error) {
-      if (running) {
-        running.finishing = true;
-        clearTimeout(running.flushTimer ?? undefined);
-        running.flushTimer = null;
-        this.stopCompletionMonitor(running);
-        await terminatePtyAndWait(running.pty).catch((e) =>
-          this.logger.error(e),
-        );
-      }
-      if (attempted) {
-        await this.killTmuxSession(action.id, true);
-      } else {
-        await removeActionLog(log);
-      }
-      if (running) await running.flushPending;
-      if (running && this.processes.get(action.id) === running)
-        this.processes.delete(action.id);
-      this.logger.error(`Failed to create tmux session ${name}: ${error}`);
-      throw error;
-    } finally {
-      // On success the waiting shell owns removal. Unlinking here could make
-      // a short-lived release invisible between its polling iterations.
-      if (!setupSucceeded) await fs.unlink(gate).catch(() => undefined);
     }
   }
 
@@ -475,40 +294,11 @@ export class ActionPtyManager
       output,
       flushTimer: null,
       stopRequested: false,
-      useTmux: true,
       tmuxSessionName: this.getTmuxSessionName(id),
       logFilePath: log,
     };
     this.registerOutput(session);
     return session;
-  }
-  private spawnDirect(action: ActionRecord, env: NodeJS.ProcessEnv): void {
-    const shell = this.resolveShell(env);
-    const process = pty.spawn(
-      shell,
-      buildShellCommandArgs(shell, action.command),
-      {
-        name: 'xterm-256color',
-        cols: 120,
-        rows: 32,
-        cwd: action.worktreePath,
-        env,
-      },
-    );
-    const session: RunningAction = {
-      id: action.id,
-      pty: process,
-      output: '',
-      flushTimer: null,
-      stopRequested: false,
-      useTmux: false,
-    };
-    this.registerOutput(session);
-    process.onExit(({ exitCode }) => {
-      void this.handleExit(session, exitCode).catch((error) =>
-        this.logger.error(`Failed to finalize action ${session.id}: ${error}`),
-      );
-    });
   }
   private registerOutput(session: RunningAction): void {
     this.processes.set(session.id, session);
@@ -516,7 +306,6 @@ export class ActionPtyManager
       if (this.processes.get(session.id) !== session || session.finishing)
         return;
       session.output = (session.output + data).slice(-ACTION_OUTPUT_CHARS);
-      this.gateway?.sendToAction(session.id, data);
       this.scheduleFlush(session);
     });
   }
@@ -662,8 +451,6 @@ export class ActionPtyManager
       );
       const exitCode = (await this.readExitCode(session.id)) ?? -1;
       await removeActionLog(session.logFilePath!);
-      if (session.launchGatePath)
-        await fs.unlink(session.launchGatePath).catch(() => undefined);
       await this.handleExit(session, exitCode);
     })();
     session.completion = pending;
@@ -723,7 +510,6 @@ export class ActionPtyManager
       });
       if (this.processes.get(session.id) === session) {
         this.processes.delete(session.id);
-        this.gateway?.notifyStatus(session.id, status);
       }
     })();
     session.finalization = pending;

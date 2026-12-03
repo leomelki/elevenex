@@ -2,12 +2,14 @@ import {
   BadRequestException,
   ConflictException,
   Inject,
+  Optional,
   Injectable,
   NotFoundException,
   type OnModuleInit,
   type OnModuleDestroy,
 } from '@nestjs/common';
-import { and, eq, isNotNull } from 'drizzle-orm';
+import { AgentTerminalService } from './agent/agent-terminal.service.js';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
@@ -85,8 +87,8 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       // Bounded batches include exited tabs, whose scrollback was only in memory.
       const condition =
         owner === undefined
-          ? isNotNull(schema.userTerminals.desktopOwner)
-          : eq(schema.userTerminals.desktopOwner, owner);
+          ? and(isNotNull(schema.userTerminals.desktopOwner), isNull(schema.userTerminals.agentRunId))
+          : and(eq(schema.userTerminals.desktopOwner, owner), isNull(schema.userTerminals.agentRunId));
       for (;;) {
         const rows = await this.db
           .select({ id: schema.userTerminals.id })
@@ -97,6 +99,7 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
         await Promise.all(
           rows.map(({ id }) =>
             this.mutate(id, async () => {
+              this.agents?.unshare(id);
               await this.ptys.destroy(id, true);
               await this.db
                 .delete(schema.userTerminals)
@@ -136,6 +139,7 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly terminals: UserTerminalService,
     private readonly ptys: UserPtyManager,
+    @Optional() private readonly agents?: AgentTerminalService,
   ) {}
 
   private async task(id: number, execute = false) {
@@ -153,9 +157,9 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
     }
     return task;
   }
-  private async owned(taskId: number, id: number, execute = false) {
+  private async owned(taskId: number, id: number, execute = false, agentAccess = false) {
     const task = await this.task(taskId, execute),
-      terminal = await this.terminals.findOne(id);
+      terminal = await this.terminals.findOne(id, agentAccess);
     if (terminal.workspaceId !== taskId)
       throw new NotFoundException('Terminal does not belong to task');
     if (execute && terminal.worktreePath !== task.path)
@@ -169,7 +173,9 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
     terminal: typeof schema.userTerminals.$inferSelect,
   ) {
     const stream = this.ptys.desktopStream(terminal.id);
+    const agent = terminal.agentRunId ? this.agents?.metadata(terminal.agentRunId) : this.agents?.shared(terminal.id);
     return {
+      ...(agent ? { agent } : {}),
       id: terminal.id,
       taskId: task.id,
       title: terminal.name.slice(0, 120),
@@ -185,7 +191,7 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       branch: task.taskBranch ?? '',
       alive: this.ptys.isAlive(terminal.id),
       ...(process.platform === 'win32' ? { windowsPty: { backend: 'conpty' as const, buildNumber: Number(release().split('.')[2]) || 0 } } : {}),
-      generation: stream?.generation ?? null,
+      generation: stream?.generation ?? agent?.runId ?? null,
       sequence: stream?.sequence ?? 0,
       status: stream?.status ?? 'unavailable',
       command: stream?.command ?? '',
@@ -194,7 +200,7 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       services: stream?.services.services ?? [],
       portDiscovery: stream?.services.discovery ?? 'unavailable',
       ...(stream?.protocol ? { protocol: stream.protocol } : {}),
-      canRerun: stream?.canRerun ?? false,
+      canRerun: !agent && (stream?.canRerun ?? false),
       ...(stream?.integration ? { shellIntegration: stream.integration } : {}),
     };
   }
@@ -250,7 +256,7 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       return [];
     }
   }
-  async list(taskId: number) {
+  async list(taskId: number, agentAccess = false) {
     const task = await this.task(taskId);
     const rows = await this.db
       .select()
@@ -258,6 +264,7 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       .where(
         and(
           eq(schema.userTerminals.workspaceId, taskId),
+          agentAccess ? undefined : isNull(schema.userTerminals.agentRunId),
           isNotNull(schema.userTerminals.desktopOwner),
         ),
       )
@@ -267,10 +274,11 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
     await this.ptys.refreshDesktopPorts();
     return {
       taskId,
-      terminals: rows.map((row) => this.view(task, row)),
+      terminals: rows.filter(row => agentAccess || !this.agents?.shared(row.id)).map(row => this.view(task, row)),
       scripts: scripts.map(({ id, name, cmd }) => ({ id, name, cmd })),
       limit: 16,
       shellIntegrationControl: true,
+      ...(agentAccess && this.agents ? { agentSharing: true as const } : {}),
       ...(this.ptys.screens.supported ? { streamVersion: 1 as const } : {}),
     };
   }
@@ -362,13 +370,14 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       this.creating.delete(taskId);
     }
   }
-  async read(taskId: number, id: number, gen: unknown, after: unknown) {
+  async read(taskId: number, id: number, gen: unknown, after: unknown, agentAccess = false) {
     if (gen !== null && gen !== undefined) generation(gen);
     if (typeof after === 'string' && /^\d{1,16}$/.test(after))
       after = Number(after);
     if (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0)
       throw new BadRequestException('Invalid output cursor');
-    const { task, terminal } = await this.owned(taskId, id);
+    const { task, terminal } = await this.owned(taskId, id, false, agentAccess);
+    if (terminal.agentRunId) this.agents?.observed(terminal.agentRunId);
     // Output delivery never waits behind an OS process scan. Metadata list
     // polling awaits the same coalesced scan; subsequent output sees its result.
     void this.ptys.refreshDesktopPorts();
@@ -389,30 +398,31 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
   }
   /** Authorize once for observing this exact process. Writes still revalidate
    * durable task ownership through command(), including after queued work. */
-  async attach(taskId: number, id: number) {
-    let { task, terminal } = await this.owned(taskId, id);
+  async attach(taskId: number, id: number, agentAccess = false) {
+    let { task, terminal } = await this.owned(taskId, id, false, agentAccess);
     const stream = this.ptys.desktopStream(id);
     if (!terminal.desktopOwner || !stream || !this.ptys.screens.available)
       throw new ConflictException('Terminal screen is unavailable');
+    if (terminal.agentRunId) this.agents?.observed(terminal.agentRunId);
     stream.protocolOwned = true;
     return {
       stream,
       read: (gen: string | null, after: number) => ({ terminal: this.view(task, terminal), ...stream.read(gen, after) }),
       snapshot: () => this.ptys.screens.snapshot(id),
-      refresh: async () => { const latest = await this.owned(taskId, id); task = latest.task; terminal = latest.terminal; },
-      current: () => this.ptys.desktopStream(id) === stream && this.ptys.screens.available,
+      refresh: async () => { const latest = await this.owned(taskId, id, false, agentAccess); task = latest.task; terminal = latest.terminal; },
+      current: () => this.ptys.desktopStream(id) === stream && this.ptys.screens.available && (agentAccess || !this.agents?.shared(id)),
     };
   }
-  async context(taskId: number, id: number, gen: unknown): Promise<string> {
-    await this.owned(taskId, id);
+  async context(taskId: number, id: number, gen: unknown, agentAccess = false): Promise<string> {
+    await this.owned(taskId, id, false, agentAccess);
     if (this.ptys.desktopStream(id)?.generation !== generation(gen)) throw new ConflictException('Terminal process changed');
     return this.ptys.screens.context(id);
   }
-  async service(taskId: number, id: number, gen: unknown, port: unknown) {
+  async service(taskId: number, id: number, gen: unknown, port: unknown, agentAccess = false) {
     const expected = generation(gen);
     const target = terminalId(port);
     if (target > 65535) throw new BadRequestException('Invalid service port');
-    await this.owned(taskId, id);
+    await this.owned(taskId, id, false, agentAccess);
     const stream = this.ptys.desktopStream(id);
     if (!stream || stream.generation !== expected || !this.ptys.isAlive(id))
       throw new ConflictException('Terminal process changed');
@@ -427,13 +437,13 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       throw new ConflictException('The service is no longer listening');
     return { generation: expected, service };
   }
-  async commands(taskId: number, id: number, gen: unknown, after: unknown) {
+  async commands(taskId: number, id: number, gen: unknown, after: unknown, agentAccess = false) {
     if (gen !== null && gen !== undefined) generation(gen);
     if (typeof after === 'string' && /^\d{1,16}$/.test(after))
       after = Number(after);
     if (typeof after !== 'number' || !Number.isSafeInteger(after) || after < 0)
       throw new BadRequestException('Invalid command cursor');
-    await this.owned(taskId, id);
+    await this.owned(taskId, id, false, agentAccess);
     const stream = this.ptys.desktopStream(id);
     const sameGeneration = gen === (stream?.generation ?? null);
     const page = stream?.tracking.page(sameGeneration ? after : 0) ?? {
@@ -451,14 +461,15 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       gap: !sameGeneration || page.gap,
     };
   }
-  command(taskId: number, id: number, value: unknown) {
+  command(taskId: number, id: number, value: unknown, agentAccess = false, writer?: () => boolean) {
+    const revision = this.ptys.desktopStream(id)?.controlRevision;
     const command = this.mutate(id, () =>
-      this.commandInternal(taskId, id, value),
+      this.commandInternal(taskId, id, value, agentAccess, () => (writer?.() ?? true) && this.ptys.desktopStream(id)?.controlRevision === revision),
     );
     // Shutdown must also await replacements already accepted by this service.
     return this.trackWork(command);
   }
-  private async commandInternal(taskId: number, id: number, value: unknown) {
+  private async commandInternal(taskId: number, id: number, value: unknown, agentAccess: boolean, writer: () => boolean) {
     const input = terminalObject(value);
     const type = input.type;
     const keys: Record<string, string[]> = {
@@ -467,6 +478,9 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       resize: ['type', 'generation', 'cols', 'rows'],
       interrupt: ['type', 'generation'],
       rerun: ['type', 'generation'],
+      'approve-command': ['type', 'generation'], 'approve-interactive': ['type', 'generation'],
+      'take-control': ['type', 'generation'], 'hand-back': ['type', 'generation'],
+      'share-read': ['type', 'generation', 'sessionId'], 'share-input': ['type', 'generation', 'sessionId'], 'unshare': ['type', 'generation'],
     };
     if (
       typeof type !== 'string' ||
@@ -474,7 +488,27 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       Object.keys(input).some((key) => !keys[type].includes(key))
     )
       throw new BadRequestException('Invalid terminal operation');
-    const { terminal, task } = await this.owned(taskId, id, true);
+    const { terminal, task } = await this.owned(taskId, id, true, agentAccess);
+    if (type === 'share-read' || type === 'share-input' || type === 'unshare') {
+      if (!agentAccess || !this.agents || terminal.agentRunId || !terminal.desktopOwner ||
+          this.ptys.desktopStream(id)?.generation !== generation(input.generation))
+        throw new ConflictException('This terminal cannot be shared.');
+      if (type === 'unshare') this.agents.unshare(id);
+      else await this.agents.share(taskId, id, terminalId(input.sessionId), generation(input.generation), type === 'share-input');
+      return { accepted: true as const };
+    }
+    const shared = this.agents?.shared(id);
+    if (shared && (type === 'rerun' || (type === 'input' || type === 'binary') && shared.control === 'agent'))
+      throw new ConflictException('Stop sharing control before typing.');
+    if (type === 'approve-command' || type === 'approve-interactive' || type === 'take-control' || type === 'hand-back') {
+      if (!this.agents || !terminal.agentRunId || terminal.agentRunId !== generation(input.generation))
+        throw new ConflictException('This terminal request has changed.');
+      await this.agents.desktopAction(terminal.agentRunId, type);
+      return { accepted: true as const };
+    }
+    if (terminal.agentRunId && (type === 'rerun' ||
+        type !== 'resize' && type !== 'interrupt' && this.agents?.metadata(terminal.agentRunId)?.control !== 'human'))
+      throw new ConflictException('Take control of this terminal before typing.');
     const stream = this.ptys.desktopStream(id);
     if (!stream || stream.generation !== generation(input.generation))
       throw new ConflictException('Terminal process changed');
@@ -534,6 +568,7 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       if (type !== 'resize' && !this.ptys.isAlive(id))
         throw new ConflictException('Terminal has exited');
       if (type === 'input' || type === 'binary') {
+        if (!writer()) throw new ConflictException('Terminal input ownership changed.');
         if (
           typeof input.data !== 'string' ||
           !input.data ||
@@ -566,9 +601,14 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
     }
     return { accepted: true as const };
   }
-  close(taskId: number, id: number) {
+  close(taskId: number, id: number, agentAccess = false) {
     return this.mutate(id, async () => {
-      await this.owned(taskId, id);
+      const { terminal } = await this.owned(taskId, id, false, agentAccess);
+      this.agents?.unshare(id);
+      if (terminal.agentRunId && this.agents) {
+        await this.agents.closeTab(terminal.agentRunId);
+        return { accepted: true as const };
+      }
       await this.ptys.destroy(id, true);
       await this.terminals.remove(id);
       this.ptys.forgetDesktop(id);

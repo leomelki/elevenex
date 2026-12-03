@@ -34,12 +34,12 @@ import { ProjectsService } from '../projects/projects.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { BranchesService } from '../branches/branches.service.js';
 import { ClaudeHooksService } from '../claude-hooks/claude-hooks.service.js';
+import { AgentTerminalService } from '../user-terminal/agent/agent-terminal.service.js';
 import { UserPtyManager } from '../user-terminal/user-pty-manager.service.js';
 import { ActionsService } from '../actions/actions.service.js';
 import { TaskGitService, taskBranchSlug } from './task-git.service.js';
 import { TaskWorktreeAllocator } from './task-worktree-allocator.service.js';
-import type { TaskAppRun } from '@elevenex/shared';
-import { TaskAppHost, type AppLaunch, type AppRunObserver } from '../task-apps/task-app-host.js';
+import { TaskAppHost, type AppLaunch } from '../task-apps/task-app-host.js';
 import { AppSetupError } from '../task-apps/app-setup-error.js';
 import { TaskSetup } from './task.types.js';
 import {
@@ -152,6 +152,7 @@ export class TasksService
     private readonly worktreeContext: WorktreeContextService,
     private readonly appHost: TaskAppHost,
     @Optional() private readonly navigationEvents?: NavigationEventsService,
+    @Optional() private readonly agentTerminals?: AgentTerminalService,
   ) {}
 
   onModuleInit(): void {
@@ -1216,20 +1217,13 @@ export class TasksService
       const blocker = host instanceof AppSetupError ? host : undefined;
       const needsApproval = operation === 'request' || !!blocker;
       const hostReady = host instanceof AppSetupError ? undefined : host;
-      if (needsApproval && request.savedAction) await this.actions.checkAppAction(request, request.savedAction);
       const run = needsApproval
         ? this.appHost.propose(request, { sessionId, checkoutToken: this.releaseCheckoutToken(current) }, blocker)
-        : await this.runApp(request, observer => this.appHost.start(request, observer, hostReady));
+        : await this.appHost.start(request, undefined, hostReady);
       if (run.status === 'requested' || (run.mode === 'stream' && run.status === 'starting'))
         this.navigationEvents?.openApp(run.runId, current.id, sessionId);
       return run;
     });
-  }
-
-  private runApp(request: AppLaunch, start: (observer?: AppRunObserver) => TaskAppRun | Promise<TaskAppRun>) {
-    if (!request.savedAction) return start();
-    return this.actions.runAppAction(request, request.savedAction, start,
-      runId => this.appHost.stop(request.taskId, runId));
   }
 
   /** Desktop-only consent applies to the exact stored argv and checkout. */
@@ -1249,7 +1243,7 @@ export class TasksService
         throw new ConflictException('The launch request no longer belongs to the active checkout.');
       await this.projects.assertProjectIsActive(repo.projectId);
       await this.sessions.assertSessionWorkspaceLinked(session.id);
-      return this.runApp(pending.launch, observer => this.appHost.approve(id, runId, observer, hostReady));
+      return this.appHost.approve(id, runId, undefined, hostReady);
     });
   }
 
@@ -1268,16 +1262,16 @@ export class TasksService
         : [];
     const actions =
       task.path && task.linkStatus === 'linked'
-        ? await this.actions.listByWorktree(task.path)
+        ? await this.actions.listByWorktree(task.path, true)
         : [];
     const runningTerminals = await Promise.all(
       terminals.map(
         async (terminal) =>
-          this.terminals.isAlive(terminal.id) ||
+          this.agentTerminals?.starting(terminal.id) || this.terminals.isAlive(terminal.id) ||
           (await this.terminals.hasTmuxSessionForTerminal(terminal.id)),
       ),
     );
-    const apps = this.appHost.count(id, true);
+    const apps = this.appHost.count(id);
     return {
       ...(apps ? { apps } : {}),
       agents: sessions.filter(
@@ -1286,7 +1280,7 @@ export class TasksService
           session.status !== 'archived' &&
           !this.sessionIsIdle(session.id),
       ).length,
-      terminals: runningTerminals.filter(Boolean).length,
+      terminals: runningTerminals.filter(Boolean).length + (await this.agentTerminals?.unconfirmed(id) ?? 0),
       actions: actions.filter((action) => action.status === 'running').length,
     };
   }
@@ -1593,13 +1587,14 @@ export class TasksService
           }
           await this.sessions.archiveAndStop(session.id, true);
         }
+        await this.agentTerminals?.closeTask(id);
         if (current.linkStatus === 'linked' && current.path) {
           for (const terminal of await this.db
             .select()
             .from(schema.userTerminals)
             .where(eq(schema.userTerminals.worktreePath, current.path)))
             await this.terminals.destroy(terminal.id, true);
-          for (const action of await this.actions.listByWorktree(current.path))
+          for (const action of await this.actions.listByWorktree(current.path, true))
             await this.actions.stop(action.id, true);
         }
         let released = current.linkStatus !== 'linked';
@@ -2017,12 +2012,13 @@ export class TasksService
         await this.appHost.stopAll(id);
         for (const session of sessions)
           await this.sessions.stopForWorktreeRelease(session.id);
+        await this.agentTerminals?.closeTask(id);
         for (const terminal of await this.db
           .select()
           .from(schema.userTerminals)
           .where(eq(schema.userTerminals.worktreePath, current.path)))
           await this.terminals.destroy(terminal.id, true);
-        for (const action of await this.actions.listByWorktree(current.path))
+        for (const action of await this.actions.listByWorktree(current.path, true))
           await this.actions.stop(action.id, true);
         stopped = true;
         // Agents/actions may have written files while stopping. Recheck before detach.

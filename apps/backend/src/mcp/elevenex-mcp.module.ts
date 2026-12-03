@@ -11,7 +11,7 @@ import { WorktreesModule } from '../worktrees/worktrees.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { GitModule } from '../git/git.module.js';
 import { FilesModule } from '../files/files.module.js';
-import { ActionsModule } from '../actions/actions.module.js';
+import { UserTerminalModule } from '../user-terminal/user-terminal.module.js';
 import { TodosModule } from '../todos/todos.module.js';
 import { ScratchpadModule } from '../scratchpad/scratchpad.module.js';
 import { WorktreeContextModule } from '../worktree-context/worktree-context.module.js';
@@ -51,7 +51,7 @@ import { DesktopPortForwardingGateway } from './port-forwarding/desktop-port-for
     WorkspacesModule,
     GitModule,
     FilesModule,
-    ActionsModule,
+    UserTerminalModule,
     TodosModule,
     ScratchpadModule,
     WorktreeContextModule,

@@ -1,5 +1,5 @@
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
-import { localDesktopAccess } from '../../config/desktop-access.js';
+import { hasAppViewerAccess, localDesktopAccess } from '../../config/desktop-access.js';
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
@@ -45,7 +45,7 @@ export class DesktopTerminalGateway implements OnModuleDestroy {
         let alive = true;
         ws.on('pong', () => { alive = true; });
         const connection = new DesktopTerminalConnection(ws, task, id, generation, after, this.service,
-          current => this.focus(current), current => this.depart(current));
+          current => this.focus(current), current => this.depart(current), url.searchParams.get('agentTerminals') === '1' && hasAppViewerAccess(request));
         this.connections.add(connection);
         this.health.set(connection, () => { if (!alive) { ws.terminate(); connection.dispose(); } else { alive = false; ws.ping(); } });
         void connection.start();

@@ -18,7 +18,6 @@ import { RuntimeBrowserStream } from './desktop-browser/runtime-stream.js';
 
 import { TerminalGateway } from './terminal/terminal.gateway.js';
 import { UserTerminalGateway } from './user-terminal/user-terminal.gateway.js';
-import { ActionsGateway } from './actions/actions.gateway.js';
 import { FileChangeGateway } from './file-watcher/file-change.gateway.js';
 import { ClaudeHooksGateway } from './claude-hooks/claude-hooks.gateway.js';
 import { ClaudeRuntimeGateway } from './claude-runtime/claude-runtime.gateway.js';
@@ -257,9 +256,6 @@ async function bootstrap() {
   const userTerminalGateway = app.get(UserTerminalGateway);
   userTerminalGateway.attachToServer(httpServer);
   app.get(DesktopTerminalGateway).attachToServer(httpServer);
-
-  const actionsGateway = app.get(ActionsGateway);
-  actionsGateway.attachToServer(httpServer);
 
   const fileChangeGateway = app.get(FileChangeGateway);
   fileChangeGateway.attachToServer(httpServer);

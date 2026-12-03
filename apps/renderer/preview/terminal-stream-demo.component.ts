@@ -20,6 +20,9 @@ export class TerminalStreamDemoComponent {
   readonly browserState = signal<TerminalBrowserState | null>(null);
   readonly browserOpens = signal(0);
   readonly copiedUrl = signal('');
+  constructor() {
+    if (inject(ActivatedRoute).snapshot.queryParamMap.has('agent')) this.platform.propose();
+  }
   openBrowser(terminalId: number): void {
     this.browserOpens.update(count => count + 1);
     this.browserState.set({ terminalId, busy: false, error: '', url: 'http://127.0.0.1:24766/' });

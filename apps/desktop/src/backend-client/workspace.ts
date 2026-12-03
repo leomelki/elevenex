@@ -90,16 +90,19 @@ function parseRevision(value: unknown): WorkspaceRevision {
   const response = object(value);
   if (response['version'] !== 1) throw invalidResponse();
   const revision = count(response['revision']);
-  const rawOpens = response['appOpens'];
-  if (rawOpens !== undefined && (!Array.isArray(rawOpens) || rawOpens.length > 16)) throw invalidResponse();
-  const appOpens = Array.isArray(rawOpens) ? rawOpens.map(value => {
-    const row = object(value);
-    const runId = row['runId'];
-    const eventRevision = count(row['revision']);
-    if (typeof runId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(runId) || eventRevision > revision)
-      throw invalidResponse();
-    return { runId, revision: eventRevision, taskId: id(row['taskId']), sessionId: id(row['sessionId']) };
-  }) : undefined;
+  const parseOpens = (rawOpens: unknown) => {
+    if (rawOpens !== undefined && (!Array.isArray(rawOpens) || rawOpens.length > 16)) throw invalidResponse();
+    return Array.isArray(rawOpens) ? rawOpens.map(value => {
+      const row = object(value);
+      const runId = row['runId'];
+      const eventRevision = count(row['revision']);
+      if (typeof runId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(runId) || eventRevision > revision)
+        throw invalidResponse();
+      return { runId, revision: eventRevision, taskId: id(row['taskId']), sessionId: id(row['sessionId']) };
+    }) : undefined;
+  };
+  const appOpens = parseOpens(response['appOpens']);
+  const terminalOpens = parseOpens(response['terminalOpens']);
   const rawArtefacts = response['artefactChanges'];
   if (rawArtefacts !== undefined && (!Array.isArray(rawArtefacts) || rawArtefacts.length > 128)) throw invalidResponse();
   let previous = 0;
@@ -110,13 +113,15 @@ function parseRevision(value: unknown): WorkspaceRevision {
     previous = change;
     return { taskId: id(row['taskId']), revision: change };
   });
-  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'taskArtefacts', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'taskReview', 'projectImages']) {
+  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'agentTerminals', 'taskArtefacts', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'taskReview', 'projectImages']) {
     if (response[capability] !== undefined && response[capability] !== true) throw invalidResponse();
   }
   return {
     revision, version: 1,
+    ...(terminalOpens?.length ? { terminalOpens } : {}),
     ...(appOpens?.length ? { appOpens } : {}),
     ...(response['revisionWait'] === true ? { revisionWait: true } : {}),
+    ...(response['agentTerminals'] === true ? { agentTerminals: true as const } : {}),
     ...(response['taskApps'] === true ? { taskApps: true } : {}),
     ...(response['taskArtefacts'] === true ? { taskArtefacts: true } : {}),
     ...(artefactChanges?.length ? { artefactChanges } : {}),

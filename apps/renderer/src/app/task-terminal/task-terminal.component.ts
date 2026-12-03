@@ -1,3 +1,4 @@
+import { AgentTerminalControlsComponent } from './agent-terminal-controls.component';
 import { TerminalStylePolicy } from "./terminal-style-nonce";
 import {
   afterRenderEffect,
@@ -16,10 +17,10 @@ import {
   untracked,
   viewChild,
 } from "@angular/core";
-import type { TaskTerminal, TerminalBrowserIntent, TaskTerminalPreferences } from "@elevenex/shared";
+import type { TaskTerminal, TaskTerminalAction, TerminalBrowserIntent, TaskTerminalPreferences } from "@elevenex/shared";
 import { TerminalViewComponent, type TerminalTab } from "../views";
 import { WindowVisibilityService } from '../shell/window-visibility.service';
-import { ButtonComponent, ToastComponent } from "../ui";
+import { ButtonComponent, ToastComponent, TooltipDirective } from "../ui";
 import {
   TaskTerminalStore,
   type TerminalSelection,
@@ -64,13 +65,19 @@ export interface TerminalBrowserState {
 @Component({
   selector: "ex-task-terminal",
   providers: [TaskTerminalStore],
-  imports: [TerminalViewComponent, ButtonComponent, ToastComponent],
+  imports: [TerminalViewComponent, ButtonComponent, ToastComponent, TooltipDirective, AgentTerminalControlsComponent],
   templateUrl: "./task-terminal.component.html",
   styleUrl: "./task-terminal.component.css",
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TaskTerminalComponent {
   readonly machineId = input("local");
+  readonly sessionId = input<number | null>(null);
+  readonly machineName = input("this machine");
+  readonly link = input<(TerminalSelection & { readonly runId: string }) | null>(null);
+  readonly restoreOnly = input(false);
+  readonly restored = output<void>();
+  readonly linkHandled = output<void>();
   private lastMachine = "";
   private readonly started = signal(false);
   readonly selection = input<TerminalSelection | null>(null);
@@ -125,7 +132,7 @@ export class TaskTerminalComponent {
   readonly tabs = computed<readonly TerminalTab[]>(() =>
     (this.store.snapshot()?.terminals ?? []).map((row) => {
       const title = row.activityTitle ?? row.title;
-      const detail = title === row.title ? title : `${title} · ${row.title}`;
+      const detail = row.agent ? title + ' · Conversation #' + row.agent.sessionId : title === row.title ? title : `${title} · ${row.title}`;
       const browser = this.browserState();
       const service = row.services?.find(service => service.port === row.port);
       const host = service?.host ?? '127.0.0.1';
@@ -201,6 +208,26 @@ export class TaskTerminalComponent {
     });
     // A logical opening starts the first time this task is actually shown.
     // Minimizing during that opening must neither cancel nor replay a create.
+    afterRenderEffect(onCleanup => {
+      const link = this.link(), target = this.store.selection();
+      if (!link || !this.presenting() || !this.available() || !this.store.connected() ||
+          link.scopeId !== target?.scopeId || link.taskId !== target.taskId) return;
+      let current = true;
+      onCleanup(() => { current = false; });
+      untracked(() => void this.store.readForOpening().then(ok => {
+        if (!current) return;
+        const row = this.store.snapshot()?.terminals.find(item => item.agent?.runId === link.runId);
+        if (row) this.store.active.set(row.id);
+        else if (ok) this.store.error.set('This terminal is no longer available.');
+        this.linkHandled.emit();
+      }));
+    });
+    effect(onCleanup => {
+      const state = this.current()?.agent?.state;
+      if (!this.presenting() || !this.available() || state !== 'pending_approval' && state !== 'starting') return;
+      const timer = setInterval(() => { if (!this.store.busy()) void this.store.refresh(); }, 1800);
+      onCleanup(() => clearInterval(timer));
+    });
     const openedTask = linkedSignal<{ key: string; presenting: boolean }, string>({
       source: () => {
         const target = this.store.selection();
@@ -234,7 +261,7 @@ export class TaskTerminalComponent {
         presenting = this.presenting(),
         host = this.host()?.nativeElement,
         terminal = this.current();
-      const surfaceKey = id && selection && terminal && this.visible() && host
+      const surfaceKey = id && selection && terminal && (!terminal.agent || terminal.alive || terminal.agent.state === 'exited' || terminal.agent.state === 'stopped' && terminal.sequence > 0) && this.visible() && host
         ? JSON.stringify([this.machineId(), selection.scopeId, selection.taskId, id,
           terminal.generation, this.protocolVersion(), this.store.connected(), this.available()])
         : '';
@@ -493,7 +520,7 @@ export class TaskTerminalComponent {
     return (
       this.available() &&
       this.store.connected() &&
-      entry.terminal.alive &&
+      entry.terminal.alive && (!entry.terminal.agent || entry.terminal.agent.control === 'human' || entry.terminal.agent.shared === true && entry.terminal.agent.control === 'command') &&
       !!entry.terminal.generation &&
       (this.store.snapshot()?.streamVersion !== 1 || entry.stream?.ready === true) &&
       !entry.input.blocked
@@ -620,12 +647,25 @@ export class TaskTerminalComponent {
     if (!opening) requestAnimationFrame(() => this.attached?.surface.focus());
   }
   private async open(signal: AbortSignal): Promise<void> {
+    const restoring = this.restoreOnly();
+    const targeted = !!this.link() || restoring;
     const refreshed = await this.store.readForOpening();
+    if (restoring && !signal.aborted) this.restored.emit();
     if (
-      signal.aborted || !refreshed || this.store.busy() || this.store.error() ||
+      targeted || signal.aborted || !refreshed || this.store.busy() || this.store.error() ||
       this.store.snapshot()?.terminals.length !== 0
     ) return;
     await this.create(undefined, signal);
+  }
+  async agentAction(terminal: TaskTerminal, type: TaskTerminalAction['type']): Promise<void> {
+    await this.store.action(terminal.id, type, type === 'share-input' ? terminal.agent?.sessionId : undefined);
+    const entry = this.attached, current = this.current();
+    if (type === 'take-control' && this.presenting() && entry && current?.id === terminal.id &&
+        current.generation === terminal.generation && current.agent?.control === 'human') {
+      entry.terminal = current;
+      entry.surface.setEnabled(this.canType(entry));
+      entry.surface.focus();
+    }
   }
   async close(id: string): Promise<void> {
     if (this.disposed || !this.store.snapshot()?.terminals.some(row => row.id === Number(id))) return;

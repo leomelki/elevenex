@@ -13,6 +13,18 @@ export class NavigationEventsService
   private currentRevision = 0;
   private destroyed = false;
   private readonly appOpens = new Map<string, { revision: number; runId: string; taskId: number; sessionId: number }>();
+  private readonly terminalOpens = new Map<string, { revision: number; runId: string; taskId: number; sessionId: number }>();
+
+  openTerminal(runId: string, taskId: number, sessionId: number): void {
+    this.terminalOpens.set(runId, { revision: this.currentRevision + 1, runId, taskId, sessionId });
+    if (this.terminalOpens.size > 128) this.terminalOpens.delete(this.terminalOpens.keys().next().value!);
+    this.invalidate();
+  }
+
+  terminalOpensSince(revision: number) {
+    return [...this.terminalOpens.values()].filter(item => item.revision > revision).slice(-16);
+  }
+
   private readonly artefactChanges = new Map<number, { revision: number; taskId: number }>();
 
   artefactChanged(taskId: number): void {

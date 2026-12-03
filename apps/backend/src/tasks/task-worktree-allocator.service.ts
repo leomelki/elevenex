@@ -1,4 +1,5 @@
-import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import { AgentTerminalService } from '../user-terminal/agent/agent-terminal.service.js';
+import { ConflictException, Inject, Injectable, Optional } from '@nestjs/common';
 import { and, eq, inArray, ne, or } from 'drizzle-orm';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
@@ -39,6 +40,7 @@ export class TaskWorktreeAllocator {
     private readonly hooks: ClaudeHooksService,
     private readonly terminals: UserPtyManager,
     private readonly actions: ActionsService,
+    @Optional() private readonly agentTerminals?: AgentTerminalService,
   ) {}
 
   async allocate(
@@ -506,6 +508,7 @@ export class TaskWorktreeAllocator {
   }
 
   async assertRecoveryIdle(taskId: number): Promise<void> {
+    if (await this.agentTerminals?.unconfirmed(taskId)) throw new ConflictException('Terminal cleanup is unconfirmed for this checkout.');
     const [lease] = await this.db
       .select()
       .from(schema.taskReservations)
@@ -531,7 +534,7 @@ export class TaskWorktreeAllocator {
     const liveTerminals = await mapWorktrees(
       terminals,
       async (terminal) =>
-        this.terminals.isAlive(terminal.id) ||
+        this.agentTerminals?.starting(terminal.id) || this.terminals.isAlive(terminal.id) ||
         (await this.terminals.hasTmuxSessionForTerminal(terminal.id)),
     );
     if (
@@ -569,7 +572,7 @@ export class TaskWorktreeAllocator {
     const runningTerminals = await mapWorktrees(
       terminals,
       async (terminal) =>
-        this.terminals.isAlive(terminal.id) ||
+        this.agentTerminals?.starting(terminal.id) || this.terminals.isAlive(terminal.id) ||
         (await this.terminals.hasTmuxSessionForTerminal(terminal.id)),
     );
     return (

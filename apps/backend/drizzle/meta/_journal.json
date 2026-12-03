@@ -470,6 +470,13 @@
       "when": 1795992169082,
       "tag": "0066_artefact_versions_and_bundles",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1796315497731,
+      "tag": "0067_agent_terminals",
+      "breakpoints": true
     }
   ]
 }

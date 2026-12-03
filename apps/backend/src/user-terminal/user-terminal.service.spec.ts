@@ -39,7 +39,7 @@ describe('UserTerminalService', () => {
       id: 3,
       worktreePath: process.cwd(),
       workspaceId: null,
-      desktopOwner: null,
+      desktopOwner: null, agentRunId: null,
       shell: '/bin/zsh',
       name: 'zsh',
       createdAt: new Date().toISOString(),

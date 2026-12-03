@@ -52,6 +52,11 @@ export class TerminalScreenHost {
     if (typeof value === 'string') throw new Error('Invalid terminal screen');
     return value;
   }
+  async viewport(id: number): Promise<ScreenSnapshot> {
+    const value = await this.read(id, 'viewport');
+    if (typeof value === 'string' || !value.cursor) throw new Error('Invalid terminal viewport');
+    return value;
+  }
   async context(id: number): Promise<string> {
     const value = await this.read(id, 'context');
     if (typeof value !== 'string') throw new Error('Invalid terminal context');
@@ -70,7 +75,7 @@ export class TerminalScreenHost {
     const owner = this.owners.get(value.id);
     if (!this.failed && owner) this.worker?.postMessage({ ...value, incarnation: owner.incarnation });
   }
-  private read(id: number, type: 'snapshot' | 'context'): Promise<ScreenSnapshot | string> {
+  private read(id: number, type: 'snapshot' | 'context' | 'viewport'): Promise<ScreenSnapshot | string> {
     if (!this.available || !this.owners.has(id) || this.requests.size >= 32)
       return Promise.reject(new Error('Terminal screen is unavailable'));
     const request = ++this.request;

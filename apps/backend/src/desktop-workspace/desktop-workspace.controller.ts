@@ -60,9 +60,12 @@ export class DesktopWorkspaceController {
     }
     const appOpens = after !== undefined && response.req && hasAppViewerAccess(response.req)
       ? this.navigation.appOpensSince(Number(after)) : [];
+    const terminalOpens = after !== undefined && response.req && hasAppViewerAccess(response.req)
+      ? this.navigation.terminalOpensSince(Number(after)) : [];
     const artefactChanges = response.req && hasDesktopAccess(response.req)
       ? this.navigation.artefactChangesSince(after === undefined ? 0 : Number(after)) : [];
     return {
+      ...(terminalOpens.length ? { terminalOpens } : {}),
       ...(appOpens.length ? { appOpens } : {}),
       ...(artefactChanges.length ? { artefactChanges } : {}),
       revision: this.navigation.revision,
@@ -70,6 +73,7 @@ export class DesktopWorkspaceController {
       revisionWait: true,
       chatStream: true,
       taskApps: true,
+      agentTerminals: true,
       taskArtefacts: true,
       sessionPriority: true,
       sessionNesting: true,

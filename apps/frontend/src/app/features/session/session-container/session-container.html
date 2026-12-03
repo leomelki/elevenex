@@ -15,7 +15,6 @@
       [showBrowser]="showBrowserPanel()"
       [showChanges]="showChangesPanel()"
       [showTerminal]="terminalPanelVisible()"
-      [showActions]="actionPanelVisible()"
       [showPlannotator]="showPlannotatorPanel()"
       [plannotatorAvailable]="plannotatorAvailable()"
       [showPlanAnnotator]="showPlanAnnotatorPanel()"
@@ -23,7 +22,6 @@
       [showClaudeTerminalFallback]="showClaudeTerminalFallback()"
       [showClaudeTerminalMirror]="showClaudeTerminalTranscriptMirror()"
       [claudeTerminalReturnDisabled]="claudeTerminalReturnDisabled()"
-      [runningActionsCount]="runningActionsCount()"
       [pendingTodosCount]="pendingTodosCount()"
       [toolbarButtons]="sessionToolbarButtons()"
       [archiveConfirmationSessionId]="archiveConfirmationSessionId()"
@@ -44,7 +42,6 @@
       (toggleBrowser)="toggleBrowserPanel()"
       (toggleChanges)="toggleChangesPanel()"
       (toggleTerminal)="toggleTerminalPanel()"
-      (toggleActions)="toggleActionsPanel()"
       (togglePlannotator)="togglePlannotatorPanel()"
       (togglePlanAnnotator)="togglePlanAnnotatorPanel()"
       (toggleClaudeTerminalFallback)="toggleClaudeTerminalFallback()"
@@ -272,8 +269,6 @@
                   [worktreePath]="worktreePath()!"
                   (close)="closeTerminalPanel()"
                 />
-              } @else if (actionPanelVisible()) {
-                <app-actions-panel [worktreePath]="worktreePath()!" (close)="closeActionsPanel()" />
               }
             </z-resizable-panel>
           }

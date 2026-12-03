@@ -133,6 +133,10 @@ export interface ToolDefinition<Shape extends z.ZodRawShape = z.ZodRawShape> {
   requiresAgent?: boolean;
   /** Mutates state — gated on `caps.canMutate`. */
   mutates?: boolean;
+  /** False for input to an existing resource with its own event stream. */
+  invalidatesNavigation?: false;
+  /** Mission plan mode cannot authorize host execution through a generic approval. */
+  requiresExecution?: true;
   /** Destructive — gated on `caps.canDestroy`. */
   destructive?: boolean;
   /**

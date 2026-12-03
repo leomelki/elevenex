@@ -20,7 +20,7 @@ export interface WorkspaceProjectSession {
 }
 /** Device-local workspace layout, saved independently for each window/backend. */
 export interface WorkspaceViewState {
-  readonly panel: 'terminal' | 'actions' | 'changes' | 'artefacts' | 'code' | 'browser' | 'apps';
+  readonly panel: 'terminal' | 'changes' | 'artefacts' | 'code' | 'browser' | 'apps';
   readonly panelOpen: boolean;
   readonly wideReview: boolean;
   readonly closed: boolean;

@@ -95,6 +95,8 @@ pnpm backend:build
 pnpm --dir apps/backend exec jest --runInBand --testPathPatterns='user-terminal|terminal-output-buffer'
 ```
 
+The Windows direct PTY adapter releases node-pty 1.1.0’s ConPTY input socket and output worker after confirmed exit. Calling the public process-kill method at this point could target a recycled process ID. The Windows regression runs a complete PTY owner in a child Node process and requires it to exit naturally.
+
 Real shell/OS tests establish behavior only on their host. Optional fish and
 PowerShell tests skip when those executables are unavailable. Native platform
 testing is still required for Windows ConPTY and Linux-specific behavior.

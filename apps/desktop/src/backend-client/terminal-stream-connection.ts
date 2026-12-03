@@ -42,7 +42,7 @@ export function connectTerminalStream(
       release(); return unavailable();
     }
     const url = new URL('/desktop-terminal/v1', origin); url.protocol = 'ws:';
-    url.search = new URLSearchParams({ taskId: String(target.taskId), terminalId: String(target.terminalId), after: String(target.after),
+    url.search = new URLSearchParams({ agentTerminals: '1', taskId: String(target.taskId), terminalId: String(target.terminalId), after: String(target.after),
       ...(target.generation ? { generation: target.generation } : {}) }).toString();
     let socket: WebSocket;
     try { socket = new WebSocket(url, { headers: endpoint.headers, perMessageDeflate: false, maxPayload: 1024 * 1024, handshakeTimeout: 10000, followRedirects: false }); }

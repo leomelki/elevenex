@@ -3,7 +3,7 @@ export type ScreenCommand =
   | { type: 'open'; id: number; cols: number; rows: number }
   | { type: 'write'; id: number; data: string; next: number }
   | { type: 'resize'; id: number; cols: number; rows: number }
-  | { type: 'snapshot' | 'context'; id: number; request: number }
+  | { type: 'snapshot' | 'context' | 'viewport'; id: number; request: number }
   | { type: 'close'; id: number };
 export type ScreenRequest = ScreenCommand & { readonly incarnation: number };
 
@@ -12,6 +12,8 @@ export interface ScreenSnapshot {
   readonly cols: number;
   readonly rows: number;
   readonly data: string;
+  readonly cursor?: { x: number; y: number };
+  readonly alternate?: boolean;
 }
 export type ScreenResponse =
   | { type: 'consumed'; id: number; incarnation: number; length: number }

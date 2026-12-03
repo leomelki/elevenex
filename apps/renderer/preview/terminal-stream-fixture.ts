@@ -1,5 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import type { TaskTerminal, TaskTerminalAttach, TaskTerminalAttachment, TaskTerminalStreamEvent, TaskTerminalStreamPacket, TaskTerminalStreamWrite } from '@elevenex/shared';
+import type { TaskTerminalAction, TaskTerminal, TaskTerminalAttach, TaskTerminalAttachment, TaskTerminalStreamEvent, TaskTerminalStreamPacket, TaskTerminalStreamWrite } from '@elevenex/shared';
 
 const accepted = { ok: true as const, value: { accepted: true as const } };
 
@@ -14,6 +14,22 @@ export class TerminalStreamFixture {
   private created = false;
   private terminal: TaskTerminal = { id: 1, taskId: 1, title: 'bash', cwd: '/workspace', branch: 'terminal-fix',
     generation: 'preview-generation', sequence: 0, alive: true, status: 'idle', command: '', exitCode: null, port: null, canRerun: false };
+  propose(): void {
+    this.created = true;
+    const runId = 'c2932145-6510-4b6c-a2bf-029f5536081b';
+    this.terminal = { ...this.terminal, title: 'Development server', generation: runId, status: 'unavailable', alive: false,
+      agent: { runId, sessionId: 7, state: 'pending_approval', control: 'command',
+        proposal: { command: 'pnpm dev', cwd: '/workspace', shell: false } } };
+  }
+  taskTerminalAction = async (_scope: string, value: TaskTerminalAction) => {
+    const current = this.terminal.agent;
+    if (!current) return accepted;
+    const control = value.type === 'take-control' ? 'human' : value.type === 'approve-command' ? 'command' : 'agent';
+    this.terminal = { ...this.terminal, alive: true, status: 'running',
+      agent: { runId: current.runId, sessionId: current.sessionId, state: 'running', control } };
+    this.emit({ type: 'metadata', list: this.list() });
+    return accepted;
+  };
   private list() { return { taskId: 1, terminals: this.created ? [this.terminal] : [], scripts: [], limit: 16 as const, streamVersion: 1 as const, shellIntegrationControl: true as const }; }
   taskTerminalList = async () => ({ ok: true as const, value: this.list() });
   taskTerminalCreate = async () => { this.created = true; this.counts.create++; return { ok: true as const, value: this.terminal }; };
@@ -24,7 +40,7 @@ export class TerminalStreamFixture {
     this.emit({ type: 'metadata', list: this.list() });
     this.emit({ type: 'control', writable: true });
     this.emit({ type: 'snapshot', delivery: ++this.delivery, terminal: this.terminal, sequence: this.terminal.sequence,
-      size: { cols: 80, rows: 24 }, data: 'READY> ', first: true, last: true });
+      size: { cols: 80, rows: 24 }, data: this.terminal.agent ? '> pnpm dev\r\nStarting development server…\r\nWatching for changes.\r\n' : 'READY> ', first: true, last: true });
     return accepted;
   };
   taskTerminalDetach = async (_scope: string, target: TaskTerminalAttachment) => {

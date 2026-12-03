@@ -1,11 +1,12 @@
 import {
   Inject,
+  ConflictException,
   Injectable,
   NotFoundException,
   forwardRef,
   Logger,
 } from '@nestjs/common';
-import { and, eq, isNull, or } from 'drizzle-orm';
+import { and, eq, isNull, isNotNull, or } from 'drizzle-orm';
 import {
   currentWorkspaceForPath,
   assertWorkspaceCanExecute,
@@ -42,18 +43,16 @@ export class UserTerminalService {
     const shell = dto.shell ?? (await getDefaultUserShellAsync());
     const name = dto.name || path.basename(shell);
 
-    const rows = await this.db
-      .insert(schema.userTerminals)
-      .values({
-        worktreePath: dto.worktreePath,
-        workspaceId: workspace?.id ?? null,
-        name,
-        shell,
+    // Desktop and MCP admission share the same atomic task tab limit.
+    return this.db.transaction(tx => {
+      if (dto.desktopOwner && workspace && tx.select({ id: schema.userTerminals.id }).from(schema.userTerminals)
+        .where(and(eq(schema.userTerminals.workspaceId, workspace.id), isNotNull(schema.userTerminals.desktopOwner))).limit(16).all().length === 16)
+        throw new ConflictException('Close a terminal before opening another.');
+      return tx.insert(schema.userTerminals).values({
+        worktreePath: dto.worktreePath, workspaceId: workspace?.id ?? null, name, shell,
         desktopOwner: dto.desktopOwner ?? null,
-      })
-      .returning();
-
-    return rows[0];
+      }).returning().get();
+    });
   }
 
   async listByWorktree(worktreePath: string) {
@@ -64,6 +63,7 @@ export class UserTerminalService {
       .where(
         and(
           eq(schema.userTerminals.worktreePath, worktreePath),
+          isNull(schema.userTerminals.agentRunId),
           workspace
             ? or(
                 eq(schema.userTerminals.workspaceId, workspace.id),
@@ -75,13 +75,13 @@ export class UserTerminalService {
       .orderBy(schema.userTerminals.createdAt);
   }
 
-  async findOne(id: number) {
+  async findOne(id: number, agentAccess = false) {
     const rows = await this.db
       .select()
       .from(schema.userTerminals)
       .where(eq(schema.userTerminals.id, id));
 
-    if (rows.length === 0) {
+    if (rows.length === 0 || (!agentAccess && (rows[0].agentRunId || this.ptyManager.desktopStream?.(id)?.agentOutput))) {
       throw new NotFoundException(`User terminal ${id} not found`);
     }
     return rows[0];

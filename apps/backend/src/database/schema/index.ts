@@ -15,6 +15,7 @@ export * from './composer-drafts.schema.js';
 export * from './scratchpad.schema.js';
 export * from './todos.schema.js';
 export * from './user-terminals.schema.js';
+export * from './agent-terminal-receipts.schema.js';
 export * from './project-browser-state.schema.js';
 export * from './browser-isolation.schema.js';
 export * from './actions.schema.js';

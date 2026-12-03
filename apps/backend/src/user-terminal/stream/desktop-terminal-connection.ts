@@ -48,6 +48,7 @@ export class DesktopTerminalConnection {
     private readonly service: DesktopTerminalService,
     private readonly focus: (connection: DesktopTerminalConnection) => void,
     private readonly departed: (connection: DesktopTerminalConnection) => void,
+    private readonly agentAccess = false,
   ) {
     this.generation = generation; this.cursor = after;
     ws.on('message', (data, binary) => {
@@ -61,7 +62,7 @@ export class DesktopTerminalConnection {
   }
   async start(): Promise<void> {
     try {
-      const attachment = await this.service.attach(this.taskId, this.terminalId);
+      const attachment = await this.service.attach(this.taskId, this.terminalId, this.agentAccess);
       if (this.closed) return;
       this.attachment = attachment;
       this.stop = attachment.stream.subscribe(() => this.wake());
@@ -108,6 +109,7 @@ export class DesktopTerminalConnection {
     if (value.type === 'focus') { this.focus(this); return; }
     if (!this.writable && value.type !== 'resize') throw new Error('Another terminal view owns input');
     const generation = this.attachment.stream.generation;
+    const revision = this.attachment.stream.controlRevision;
     let command: Record<string, unknown>, sequence: number | undefined, size = 0;
     if (value.type === 'input') {
       sequence = integer(value.sequence, this.inputSequence + 1, this.inputSequence + 1);
@@ -131,7 +133,8 @@ export class DesktopTerminalConnection {
         if (sequence === undefined) return;
         throw new Error('Terminal control changed');
       }
-      await this.service.command(this.taskId, this.terminalId, command);
+      await this.service.command(this.taskId, this.terminalId, command, this.agentAccess,
+        () => this.writable && !this.closed && this.attachment?.stream.controlRevision === revision);
       if (sequence !== undefined) this.send({ type: 'input-ack', sequence });
       this.wake();
     }).catch(() => this.close(this.queuedInput > 0
@@ -196,7 +199,7 @@ export class DesktopTerminalConnection {
   }
   private refreshMetadata(): Promise<void> {
     if (this.metadataPending) return this.metadataPending;
-    const pending = Promise.all([this.service.list(this.taskId), this.attachment?.refresh()]).then(([list]) => {
+    const pending = Promise.all([this.service.list(this.taskId, this.agentAccess), this.attachment?.refresh()]).then(([list]) => {
       const metadata = JSON.stringify(list);
       if (metadata !== this.metadata) { this.metadata = metadata; this.send({ type: 'metadata', list }); }
     }).catch(() => this.close('Terminal ownership is no longer available.'))

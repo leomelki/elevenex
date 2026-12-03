@@ -192,6 +192,8 @@ history boundary returns a conflict. History replacements publish
 `historyRewrite` so readers on older pages can return to the live tail.
 An interrupted write requires a fresh read before another send.
 
+Agent runs appear in the task’s existing terminal list only on the agent-aware private desktop connection. The named terminal action bridge validates scoped approval, explicit sharing, and keyboard handoff. A scoped navigation hint or a validated terminal link can reveal the existing tab without starting a process. See the [terminal ownership and MCP contract](../apps/backend/src/user-terminal/agent/README.md).
+
 Terminal service URLs use the named `taskTerminalOpenPort` and
 `taskTerminalCopyPort` bridge operations. Both accept only a scoped
 task/terminal/port, freshly verify the owned listener and use the window's

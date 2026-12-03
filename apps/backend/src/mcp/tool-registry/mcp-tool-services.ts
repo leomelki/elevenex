@@ -17,7 +17,7 @@ import { WorkspacesService } from '../../workspaces/workspaces.service.js';
 import { GitService } from '../../git/git.service.js';
 import { ChangeReviewService } from '../../git/change-review.service.js';
 import { FilesService } from '../../files/files.service.js';
-import { ActionsService } from '../../actions/actions.service.js';
+import { AgentTerminalService } from '../../user-terminal/agent/agent-terminal.service.js';
 import { TodosService } from '../../todos/todos.service.js';
 import { ScratchpadService } from '../../scratchpad/scratchpad.service.js';
 import { WorktreeContextService } from '../../worktree-context/worktree-context.service.js';
@@ -50,7 +50,6 @@ export class McpToolServices {
     readonly git: GitService,
     readonly changeReview: ChangeReviewService,
     readonly files: FilesService,
-    readonly actions: ActionsService,
     readonly todos: TodosService,
     readonly scratchpad: ScratchpadService,
     readonly worktreeContext: WorktreeContextService,
@@ -63,5 +62,6 @@ export class McpToolServices {
     readonly browsers: DesktopBrowserService,
     readonly apps: TaskAppHost,
     readonly artefacts: TaskArtefactsService,
+    readonly terminals: AgentTerminalService,
   ) {}
 }

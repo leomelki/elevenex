@@ -10,7 +10,6 @@ import { SessionsService } from '../../../shared/services/sessions.service';
 import { NavigationService } from '../../../shared/services/navigation.service';
 import { ProductivityStateService } from '@/features/productivity/productivity-state.service';
 import { PlannotatorService, PlannotatorStateService } from '@/features/plannotator';
-import { ActionsStateService } from '@/features/actions';
 import { TodosService } from '@/features/productivity/todos.service';
 import { UserTerminalStateService } from '@/features/user-terminal';
 import { BrowserViewStateService } from '@/features/browser-panel/browser-view-state.service';

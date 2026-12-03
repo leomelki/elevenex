@@ -1,4 +1,4 @@
-import { taskAppLinkId } from '../conversation';
+import { taskAppLinkId, taskTerminalLinkId } from '../conversation';
 import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
 import { OpensWhenBackComponent } from '../machines';
 import { DOCUMENT } from '@angular/common';
@@ -173,6 +173,7 @@ export class SessionChatComponent {
     const selection = this.selection();
     if (selection && !this.store.readOnly() && !this.store.busy()) this.browserPickRequested.emit({ ...selection, ...(tabId ? { tabId } : {}) });
   }
+  readonly terminalRequested = output<ChatSelection & { readonly runId: string }>();
   readonly appRequested = output<ChatSelection & { readonly runId: string }>();
   readonly artefactRequested = output<ChatSelection & { readonly address: TaskArtefactAddress }>();
   readonly fileLinkRequested = output<ChatSelection & { readonly path: string }>();
@@ -846,6 +847,12 @@ export class SessionChatComponent {
       } else {
         this.store.error.set('Open the conversation’s task on its machine to view this artefact.');
       }
+      return;
+    }
+    const terminal = taskTerminalLinkId(value);
+    if (terminal) {
+      const selection = this.selection();
+      if (selection && !this.store.offline()) this.terminalRequested.emit({ ...selection, runId: terminal });
       return;
     }
     const runId = taskAppLinkId(value);

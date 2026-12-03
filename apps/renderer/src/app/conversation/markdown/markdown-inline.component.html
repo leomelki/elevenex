@@ -36,11 +36,12 @@
           [class.artefact]="node.artefact"
           [class.artefact-card]="node.artefact && standaloneArtefact()"
           (click)="
-            (node.external || node.app || node.artefact)
+            (node.external || node.app || node.terminal || node.artefact)
               ? openLink.emit(node.target)
               : openFile.emit(node.target)
           "
         >
+          @if (node.terminal) { <ex-icon name="terminal" [size]="13" /> }
           @if (node.artefact) { <ex-icon name="layers" [size]="standaloneArtefact() ? 18 : 13" /> }
           <span class="link-label"><ng-container *ngTemplateOutlet="inline; context: { $implicit: node.children }" /></span>
           @if (node.artefact && standaloneArtefact()) {

@@ -11,6 +11,7 @@ export const userTerminals = sqliteTable('user_terminals', {
   shell: text('shell').notNull(),
   // Desktop shells belong to one app launch; legacy terminal records stay durable.
   desktopOwner: text('desktop_owner'),
+  agentRunId: text('agent_run_id'),
   createdAt: text('created_at')
     .notNull()
     .$defaultFn(() => new Date().toISOString()),

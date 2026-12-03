@@ -46,11 +46,15 @@ port.on('message', (message: ScreenRequest) => {
       send({ type: 'result', request: message.request, value: {
         sequence: screen.sequence, cols: screen.terminal.cols, rows: screen.terminal.rows, data,
       } });
-    } else if (message.type === 'context') {
+    } else if (message.type === 'context' || message.type === 'viewport') {
       const buffer = screen.terminal.buffer.active, lines: string[] = [];
-      for (let row = Math.max(0, buffer.length - 80); row < buffer.length; row++)
+      const first = message.type === 'viewport' ? buffer.baseY : Math.max(0, buffer.length - 80);
+      for (let row = first; row < buffer.length; row++)
         lines.push(buffer.getLine(row)?.translateToString(true) ?? '');
-      send({ type: 'result', request: message.request, value: lines.join('\n').trim().slice(-8000) });
+      send({ type: 'result', request: message.request, value: message.type === 'viewport' ? {
+        data: lines.join('\n'), sequence: screen.sequence, cols: screen.terminal.cols, rows: screen.terminal.rows,
+        cursor: { x: buffer.cursorX, y: buffer.cursorY }, alternate: buffer.type === 'alternate',
+      } : lines.join('\n').trim().slice(-8000) });
     } else {
       screen.terminal.dispose(); screens.delete(message.id);
     }

@@ -92,13 +92,17 @@ export class WorkspaceStore {
   readonly chatStreamAvailable = computed(() => !!this.chosen() && this.chosen()?.scopeId === this.chatStreamScope());
   readonly hierarchy = new WorkspaceSessionHierarchy();
   readonly taskAppsAvailable = signal(false);
+  private readonly agentTerminalsAvailable = signal(false);
+  private readonly canRevealRun = computed(() => this.taskAppsAvailable() || this.agentTerminalsAvailable());
   readonly taskArtefactsAvailable = signal(false);
   private readonly artefacts = inject(ArtefactStore, { optional: true });
+  readonly restoreTerminal = signal(false);
+  readonly terminalLink = signal<(WorkspaceSelection & { readonly runId: string }) | null>(null);
   readonly appLink = signal<(WorkspaceSelection & { readonly runId: string }) | null>(null);
   private showingWorkspace = false;
   private readonly appReveal = new WorkspaceAppReveal(this.document, () =>
     this.showingWorkspace && !this.offline() && !this.selectedCreation() && !this.dialogOpen() ? this.selected() : null,
-    target => this.openApp(target), () => { if (this.taskAppsAvailable()) this.observer?.restartWait(); });
+    target => this.openApp(target), () => { if (this.canRevealRun()) this.observer?.restartWait(); }, target => this.openTerminal(target));
   private readonly sessionPriorityAvailable = signal(false);
   readonly sessionNestingAvailable = signal(false);
   private readonly sessionNestingOrderAvailable = signal(false);
@@ -280,7 +284,7 @@ export class WorkspaceStore {
   constructor() {
     effect(() => {
       this.selected(); this.selectedCreation(); this.dialogOpen();
-      if (this.taskAppsAvailable()) untracked(() => { this.appReveal.reset(); this.observer?.restartWait(); });
+      if (this.canRevealRun()) untracked(() => { this.appReveal.reset(); this.observer?.restartWait(); });
     });
     const stopBrowserReveal = this.bridge.onTaskBrowserRevealTask?.(target => { if (this.scopeId() === target.scopeId && !this.offline()) void this.revealBrowserTask(target.taskId); });
     inject(DestroyRef).onDestroy(() => stopBrowserReveal?.());
@@ -305,7 +309,7 @@ export class WorkspaceStore {
             return result;
           }, () => this.valid(next) && this.navigationReady(), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: async (after, requestId) => {
             const wait = () => this.bridge.workspaceWait(next, { after, requestId });
-            const result = await (this.taskAppsAvailable() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait());
+            const result = await (this.canRevealRun() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait());
             if (result.ok && this.valid(next)) this.artefacts?.invalidate(next, result.value.artefactChanges);
             return result;
           }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) }, this.visibility.nativeHidden);
@@ -379,6 +383,14 @@ export class WorkspaceStore {
     }
   }
 
+  openTerminal(link: WorkspaceSelection & { readonly runId: string }): void {
+    const selected = this.selected();
+    if (!this.valid(link.scopeId) || this.offline() || selected?.scopeId !== link.scopeId ||
+      selected.taskId !== link.taskId || selected.sessionId !== link.sessionId) return;
+    this.terminalLink.set(link);
+    this.selectPanel('terminal');
+    this.panelOpen.set(true);
+  }
   openApp(link: WorkspaceSelection & { readonly runId: string }): void {
     const selected = this.selected();
     if (!this.valid(link.scopeId) || this.offline() || selected?.scopeId !== link.scopeId ||
@@ -388,7 +400,8 @@ export class WorkspaceStore {
     this.panelOpen.set(true);
   }
   selectPanel(panel: string): void {
-    if (panel === 'terminal' || panel === 'actions' || panel === 'changes' || panel === 'artefacts' && this.taskArtefactsAvailable() || panel === 'code' || panel === 'browser' || panel === 'apps') {
+    this.restoreTerminal.set(false);
+    if (panel === 'terminal' || panel === 'changes' || panel === 'artefacts' && this.taskArtefactsAvailable() || panel === 'code' || panel === 'browser' || panel === 'apps') {
       this.setPanel(panel, this.taskSelection()?.taskId);
     }
   }
@@ -460,6 +473,7 @@ export class WorkspaceStore {
     if (!view) return;
     this.collapsedTaskIds.set(new Set(view.collapsedTaskIds?.map(String)));
     this.projectSessions.set(view.projectSessions ?? []);
+    this.restoreTerminal.set(view.panel === 'terminal' && view.panelOpen);
     this.setPanel(view.panel === 'artefacts' && !this.taskArtefactsAvailable() ? 'changes' : view.panel, context.taskId ?? undefined);
     this.panelOpen.set(view.panelOpen); this.wideReview.set(view.panelOpen && view.wideReview);
     this.focused.set(view.focused); this.filter.set(view.closed ? null : view.filter);
@@ -1605,6 +1619,7 @@ export class WorkspaceStore {
     this.taskReviewAvailable.set(capability?.taskReview === true);
     this.projectImagesAvailable.set(capability?.projectImages === true);
     this.taskAppsAvailable.set(capability?.taskApps === true);
+    this.agentTerminalsAvailable.set(capability?.agentTerminals === true);
     this.taskArtefactsAvailable.set(capability?.taskArtefacts === true);
     this.artefacts?.invalidate(scope, capability?.artefactChanges);
     this.sessionPriorityAvailable.set(capability?.sessionPriority === true);
@@ -1617,7 +1632,7 @@ export class WorkspaceStore {
   private current(scope: string, revision: number): boolean { return this.valid(scope) && this.revision === revision; }
   private reset(scope: string | null): void {
     this.chatStreamScope.set(null);
-    this.taskAppsAvailable.set(false); this.appLink.set(null); this.appReveal.reset();
+    this.taskAppsAvailable.set(false); this.agentTerminalsAvailable.set(false); this.appLink.set(null); this.terminalLink.set(null); this.restoreTerminal.set(false); this.appReveal.reset();
     this.taskArtefactsAvailable.set(false);
     this.sessionArchiveChildrenAvailable.set(false);
     this.projectImagesAvailable.set(false);

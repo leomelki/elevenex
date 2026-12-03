@@ -42,6 +42,15 @@ function result(
 }
 
 describe("session tool presentation", () => {
+  it('links a recorded Elevenex launch to its exact terminal without trusting output links', () => {
+    const terminal = '79899b23-e16c-435d-9a57-22b0c5b407ce';
+    const receipt = result({ structuredContent: { data: { terminal, state: 'exited', exitCode: 7, output: 'failed' } } });
+    const call = tool('mcp', { server: 'elevenex', tool: 'run_terminal', arguments: { command: 'pnpm test' } });
+    expect(presentSessionTool(call, receipt)).toMatchObject({ meta: 'Exit 7', blocks: [
+      { kind: 'code', text: 'pnpm test' }, { kind: 'code', text: 'failed' },
+      { kind: 'markdown', text: '[Open terminal](elevenex-terminal:' + terminal + ')' },
+    ] });
+  });
   it("shows the complete read and search sequence of a compound shell invocation", () => {
     const call = tool("read", {
       file_path: "docs/client.md",

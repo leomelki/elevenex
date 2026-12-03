@@ -1,3 +1,4 @@
+import { needsDesktopViewerAccess } from './desktop-viewer-routes';
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import type { RemoteConnectionStatus, RemoteHost, RemoteStage } from '@elevenex/shared';
@@ -252,9 +253,9 @@ async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'win
           const requestLine = lines[0] ?? '';
           const upgrade = lines.some(line => /^upgrade:/i.test(line));
           const forwarded = lines.filter(line => !/^(?:authorization|x-elevenex-app-access):/i.test(line) && (upgrade || !/^connection:/i.test(line)));
-          // Only managed app endpoints receive the instance-scoped secret.
+          // Only authorized engine viewer routes receive the instance-scoped secret.
           // In particular, never forward it to a proxied development service.
-          if (hello.appViewerAccess && /^(?:GET|POST) \/api\/(?:task-apps\/[1-9]\d*(?:\/[a-f0-9-]{36}\/(?:approve|stop|output|stream|watch|setup-settings|setup-helper))?|desktop-workspace\/revision(?:\?after=\d+)?) HTTP\/1\.[01]$/i.test(requestLine))
+          if (hello.appViewerAccess && needsDesktopViewerAccess(requestLine))
             forwarded.push('X-Elevenex-App-Access: ' + hello.appViewerAccess);
           if (!upgrade) forwarded.push('Connection: close');
           const request = Buffer.concat([Buffer.from(forwarded.join('\r\n') + '\r\n\r\n', 'latin1'), header.subarray(end + 4)]);

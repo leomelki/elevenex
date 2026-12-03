@@ -4,7 +4,7 @@ A task owns each app run. A run can have several viewers and one keyboard and po
 
 ## Launch and lifetime
 
-The task service checks the checkout under its lifecycle lock. The host reserves a request ID before async setup and compares the complete launch specification on retries. Agent requests that need user authorization retain the proposed executable and arguments for up to ten minutes. Approval rechecks the initiating session and checkout. A saved Action uses the app supervisor as its process owner and publishes its bounded output and final status to the existing Action.
+The task service checks the checkout under its lifecycle lock. The host reserves a request ID before async setup and compares the complete launch specification on retries. Agent requests that need user authorization retain the proposed executable and arguments for up to ten minutes. Approval rechecks the initiating session and checkout. Shared command-line runs use the task Terminal.
 
 The launcher resolves the task's development toolchain through the same cached environment reader as the terminal. It passes an allowlist of toolchain and desktop variables to the child. Each launch receives a private scratch directory and a run ID. A program that keeps a singleton or persistent profile can use those values for a separate development instance. Elevenex desktop development uses them for its own nested instance.
 
