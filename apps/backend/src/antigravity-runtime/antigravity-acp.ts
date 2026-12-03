@@ -2,6 +2,7 @@ import type {
   AgentRuntimeProviderInfo,
   AgentTranscriptItem,
 } from '../agent-runtime/agent-runtime.types.js';
+import { displayShellCommand } from '../agent-runtime/agent-tool-normalization.js';
 import type {
   AgentToolKind,
   ClaudePermissionRequest,
@@ -174,11 +175,10 @@ const toolKinds = new Map<string, AgentToolKind>([
 export function acpTool(update: Record<string, unknown>) {
   const name = acpText(update.title) || 'Tool';
   const input = acpObject(update.rawInput);
+  const rawCommand =
+    input.CommandLine ?? input.commandLine ?? input.command_line ?? input.command;
   const command = acpText(
-    input.CommandLine ??
-      input.commandLine ??
-      input.command_line ??
-      input.command,
+    Array.isArray(rawCommand) ? displayShellCommand(rawCommand) : rawCommand,
     6000,
   );
   const cwd = acpText(

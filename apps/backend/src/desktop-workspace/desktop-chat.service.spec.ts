@@ -19,6 +19,9 @@ import { createEdgeProxyServer } from '../proxy/edge-proxy.server.js';
 import { ConversationExportService } from '../agent-runtime/conversation-export.service.js';
 import { chatState, display } from './desktop-chat-projection.js';
 import { withArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
+import { canonicalizeAgentTool } from '../agent-runtime/agent-tool-normalization.js';
+import { AntigravityTurn } from '../antigravity-runtime/antigravity-acp.js';
+import { codexHistoryTools } from '../codex-runtime/codex-history-tools.js';
 
 jest.mock('../sessions/sessions.service.js', () => ({
   SessionsService: class SessionsService {},
@@ -532,6 +535,69 @@ describe('selected session chat', () => {
     await expect(chat.readToolDetails(1, 2, source, signal)).rejects.toThrow('changed');
     expect(runtime.getRuntimeState).not.toHaveBeenCalled();
   });
+
+  it.each(['codex', 'claude', 'pi', 'opencode', 'antigravity'])(
+    'keeps %s shell evidence readable after an idle reopen',
+    async provider => {
+      runtime.info.id = provider;
+      advertised.mockReturnValue([runtime.info]);
+      session.mockImplementation(async () => ({
+        workspaceId: 1, worktreePath: '/workspace', surface: 'session', status,
+        activeAgentProvider: provider, workspaceArchivedAt: null,
+      }));
+      const command = 'Write-Output "ready"';
+      const cwd = 'C:\\work\\project';
+      const argv = ['powershell.exe', '-Command', command];
+      const prompt = { ...item('prompt', 'Check readiness'), kind: 'user' as const };
+      const call: AgentTranscriptItem = {
+        ...item('command:tool_use', ''), kind: 'tool_use', toolUseId: 'command',
+        ...canonicalizeAgentTool(provider === 'claude' ? 'Bash' : 'bash', { command, cwd }),
+      };
+      const result: AgentTranscriptItem = {
+        ...item('command:tool_result', 'ready'), kind: 'tool_result', toolUseId: 'command',
+      };
+      const signal = new AbortController().signal;
+      let savedTools = [call, result];
+      if (provider === 'codex') {
+        savedTools = codexHistoryTools([{
+          type: 'event_msg', timestamp: call.timestamp, payload: { type: 'item_completed', item: {
+            type: 'CommandExecution', id: 'command', command: argv, cwd,
+            status: 'completed', exit_code: 0, aggregated_output: 'ready',
+          } },
+        }]).native.get(0)!;
+      } else if (provider === 'antigravity') {
+        const turn = new AntigravityTurn('acp');
+        turn.update({ sessionUpdate: 'tool_call', toolCallId: 'command', kind: 'execute',
+          title: 'Run command', rawInput: { CommandLine: argv, Cwd: cwd } });
+        turn.update({ sessionUpdate: 'tool_call_update', toolCallId: 'command', status: 'completed',
+          content: [{ type: 'content', content: { type: 'text', text: 'ready' } }] });
+        savedTools = turn.items.map(row => ({ ...row, timestamp: call.timestamp }));
+      }
+      const liveTools = provider === 'antigravity' ? savedTools : [call, result];
+      live = [prompt, ...liveTools];
+      const initial = (await chat.read(1, 2, undefined, undefined, signal, undefined, 'progressive', '1', '1', '1'))!;
+      expect(initial.items.find(row => row.id === liveTools[0].id)?.toolDetails?.summary).toBe(command);
+
+      history = [prompt, ...savedTools, item('answer', 'Ready.')];
+      live = [];
+      runtime.getRuntimeState.mockResolvedValue({ runPhase: 'idle', liveItems: [] });
+      runtime.emit('event', { type: 'run_state', payload: { sessionId: 2, runPhase: 'idle' } });
+
+      const reopened = (await chat.read(1, 2, undefined, undefined, signal, undefined, 'progressive', '1', '1', '1'))!;
+      const { revision } = reopened.items.find(row => row.id === prompt.id)!.completedTurn!;
+      const [savedCall, savedResult] = savedTools;
+      const activity = await chat.turnWork(1, 2, prompt.id, revision, 0, signal, '1', 512, '1');
+      expect(activity).toMatchObject({
+        timeline: [{ kind: 'call', id: savedCall.id, label: command, resultId: savedResult.id }, null],
+      });
+      const evidence = await chat.readToolDetails(1, 2, {
+        turnId: prompt.id, item: { id: savedCall.id, revision }, result: { id: savedResult.id, revision },
+      }, signal);
+      expect(evidence?.item.record.execution?.cwd).toBe(cwd);
+      expect(JSON.parse(evidence!.item.record.input)).toMatchObject({ command });
+      expect(evidence?.result?.record.text).toBe('ready');
+    },
+  );
 
   it('returns the entire compact timeline on an opted-in first request', async () => {
     status = 'archived';

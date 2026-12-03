@@ -21,7 +21,7 @@ function codexHistoryTool(
     case 'CommandExecution':
       name = 'Bash';
       input = {
-        command: text(item.command),
+        command: item.command,
         ...(typeof item.cwd === 'string' ? { cwd: item.cwd } : {}),
         ...(Array.isArray(item.parsed_cmd)
           ? { commandActions: item.parsed_cmd }

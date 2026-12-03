@@ -106,7 +106,7 @@ describe('CodexHistoryService', () => {
           completed({
             type: 'CommandExecution',
             id: 'test',
-            command: 'pnpm test',
+            command: ['/bin/bash', '-lc', 'pnpm test'],
             status: 'completed',
             exit_code: 1,
             aggregated_output: 'FAIL retry.spec.ts',
@@ -187,6 +187,13 @@ describe('CodexHistoryService', () => {
           toolKind: 'read',
           input: expect.stringContaining('package.json'),
           execution: { cwd: '/repo' },
+        });
+        expect(
+          history.find((item) => item.id === 'test:tool_use'),
+        ).toMatchObject({
+          toolKind: 'bash',
+          toolInput: { command: 'pnpm test' },
+          providerToolInput: { command: ['/bin/bash', '-lc', 'pnpm test'] },
         });
         expect(
           page?.items.find((item) => item.id === 'test:tool_result'),
@@ -1131,7 +1138,10 @@ describe('CodexHistoryService', () => {
     });
   });
 
-  it('normalizes restored exec_command calls as Bash tool calls', () => {
+  it.each([
+    { cmd: 'pnpm test' },
+    { cmd: ['/bin/bash', '-lc', 'pnpm test'] },
+  ])('normalizes restored exec_command input $cmd as a Bash tool call', ({ cmd }) => {
     const service = new CodexHistoryService();
     const item = (
       service as unknown as {
@@ -1147,7 +1157,7 @@ describe('CodexHistoryService', () => {
         type: 'function_call',
         name: 'exec_command',
         call_id: 'tool-1',
-        arguments: JSON.stringify({ cmd: 'pnpm test', workdir: '/repo' }),
+        arguments: JSON.stringify({ cmd, workdir: '/repo' }),
       },
       '2026-05-22T10:00:00.000Z',
       0,
@@ -1161,7 +1171,7 @@ describe('CodexHistoryService', () => {
       toolKind: 'bash',
       toolDisplayName: 'Bash',
       toolInput: { command: 'pnpm test', workdir: '/repo' },
-      providerToolInput: { command: 'pnpm test', workdir: '/repo' },
+      providerToolInput: { command: cmd, workdir: '/repo' },
     });
   });
 

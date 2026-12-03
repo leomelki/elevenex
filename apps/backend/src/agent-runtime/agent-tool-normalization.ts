@@ -152,6 +152,11 @@ export function canonicalizeAgentTool(
     normalized === 'runshellcommand' ||
     normalized === 'execcommand'
   ) {
+    const command =
+      displayShellCommand(data.command) ||
+      displayShellCommand(data.cmd) ||
+      displayShellCommand(data.input) ||
+      displayShellCommand(input);
     const readPath = readActionPath(input);
     if (readPath) {
       return {
@@ -160,7 +165,7 @@ export function canonicalizeAgentTool(
         toolInput: {
           ...data,
           file_path: readPath,
-          command: typeof data['command'] === 'string' ? data['command'] : '',
+          command: typeof data.command === 'string' ? data.command : command,
         },
       };
     }
@@ -169,10 +174,7 @@ export function canonicalizeAgentTool(
       toolDisplayName: normalized === 'powershell' ? 'PowerShell' : 'Bash',
       toolInput: {
         ...data,
-        command:
-          typeof data['command'] === 'string'
-            ? stripShellCommandWrapper(data['command'])
-            : '',
+        command,
       },
     };
   }
@@ -316,35 +318,55 @@ export function stripShellCommandWrapper(command: string): string {
   const parsed = splitExecutable(command);
   if (!parsed) return command;
 
-  const executable = parsed.executable
+  const commandSwitch = shellCommandSwitch(parsed.executable)?.exec(parsed.rest)?.[0];
+  if (!commandSwitch || commandSwitch.length === parsed.rest.length)
+    return command;
+  return unwrapOuterQuotes(parsed.rest.slice(commandSwitch.length).trim());
+}
+
+/** Some harnesses persist argv while streaming a shell command string. */
+export function displayShellCommand(value: unknown): string {
+  if (typeof value === 'string') return stripShellCommandWrapper(value);
+  if (!Array.isArray(value) || !value.every((arg): arg is string => typeof arg === 'string'))
+    return '';
+  const [executable, ...args] = value;
+  if (!executable?.trim()) return '';
+
+  // In argv the final argument already contains the literal script. Keep its
+  // quotes and newlines, even when the script is itself a quoted expression.
+  if (args.length >= 2) {
+    const switches = args.slice(0, -1);
+    const flags = switches.join(' ');
+    if (
+      switches.every(arg => /^\S+$/.test(arg)) &&
+      shellCommandSwitch(executable)?.exec(flags)?.[0] === flags
+    ) return args[args.length - 1];
+  }
+  return value.map(arg => /^[\w./:\\-]+$/.test(arg) ? arg : JSON.stringify(arg)).join(' ');
+}
+
+function shellCommandSwitch(path: string): RegExp | undefined {
+  const executable = path
     .replace(/\\/g, '/')
     .split('/')
     .pop()
     ?.toLowerCase();
-  if (!executable) return command;
-
-  let payload: string | null = null;
   if (
     executable === 'powershell' ||
     executable === 'powershell.exe' ||
     executable === 'pwsh' ||
     executable === 'pwsh.exe'
   ) {
-    const match = parsed.rest.match(
-      /^(?:(?:-NoLogo|-NoProfile|-NonInteractive|-MTA|-STA)\s+)*(?:-Command|-c)\s+([\s\S]+)$/i,
-    );
-    payload = match?.[1] ?? null;
-  } else if (
+    return /^(?:(?:-NoLogo|-NoProfile|-NonInteractive|-MTA|-STA)\s+)*(?:-Command|-c)(?=\s|$)/i;
+  }
+  if (
+    executable &&
     ['sh', 'bash', 'zsh', 'dash', 'ash', 'ksh', 'fish'].includes(executable)
   ) {
-    const match = parsed.rest.match(/^-(?:c|lc|cl)\s+([\s\S]+)$/);
-    payload = match?.[1] ?? null;
-  } else if (executable === 'cmd' || executable === 'cmd.exe') {
-    const match = parsed.rest.match(/^(?:(?:\/d|\/s)\s+)*\/c\s+([\s\S]+)$/i);
-    payload = match?.[1] ?? null;
+    return /^-(?:c|lc|cl)(?=\s|$)/;
   }
-
-  return payload === null ? command : unwrapOuterQuotes(payload.trim());
+  if (executable === 'cmd' || executable === 'cmd.exe')
+    return /^(?:(?:\/d|\/s)\s+)*\/c(?=\s|$)/i;
 }
 
 function splitExecutable(

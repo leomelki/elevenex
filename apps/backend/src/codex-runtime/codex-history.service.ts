@@ -1096,14 +1096,13 @@ export class CodexHistoryService {
     if (toolName === 'shell_command' || toolName === 'exec_command') {
       const commandActions =
         arrayValue(args?.commandActions) ?? arrayValue(args?.command_actions);
+      const command = [args?.command, args?.cmd, args?.input].find(
+        candidate => typeof candidate === 'string' || Array.isArray(candidate),
+      );
       return {
         ...(typeof args?.cwd === 'string' ? { cwd: args.cwd } : {}),
         ...(typeof args?.workdir === 'string' ? { workdir: args.workdir } : {}),
-        command:
-          stringValue(args?.command) ??
-          stringValue(args?.cmd) ??
-          stringValue(args?.input) ??
-          (typeof value === 'string' ? value : ''),
+        command: command ?? (typeof value === 'string' ? value : ''),
         ...(commandActions ? { commandActions } : {}),
       };
     }
