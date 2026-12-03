@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import type { RemoteChallenge, RemoteConnectionStatus } from '@elevenex/shared';
 import { ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent } from '../../ui';
 import { AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, machineHomeStatus, EditMachineComponent, MachineMenuPopupComponent } from '../index';
@@ -33,6 +33,7 @@ export class MachineAppComponent {
   readonly ssh = inject(SshSetupService);
   readonly actions = inject(MachineActionsService);
   private readonly destroy = inject(DestroyRef);
+  private readonly injector = inject(Injector);
   readonly ping = signal<{ readonly id: string; readonly at: number } | null>(null);
   readonly findOpen = signal(false);
   readonly backMachine = computed(() => !this.launcher.open() && this.launcher.current()?.conn === 'live' && this.launcher.selectedId() === this.launcher.currentId() ? this.launcher.current() : null);
@@ -232,6 +233,12 @@ export class MachineAppComponent {
     if (selection?.kind !== 'remote' || this.desktopSwitch()) return;
     this.desktopSwitchError.set('');
     this.desktopSwitch.set(this.serverChoice(selection.hostId));
+  }
+  /** The panel's action is removed as it closes. Open the confirmation only after
+   * the island has restored its trigger, so the modal returns focus there. */
+  requestDesktopSessionFromPanel(): void {
+    this.panelOpen.set(false);
+    afterNextRender({ read: () => this.requestDesktopSession() }, { injector: this.injector });
   }
   closeDesktopSwitch(): void { if (!this.desktopSwitchBusy()) this.desktopSwitch.set(null); }
   async confirmDesktopSession(): Promise<void> {

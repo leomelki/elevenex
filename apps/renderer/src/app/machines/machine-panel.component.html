@@ -18,6 +18,13 @@
         <span class="identity"><b>{{ machine().conn === 'live' || machine().conn === 'kept' ? 'Connected over SSH' : machine().busy?.step ?? 'Not connected' }}</b></span>
         <button class="island-action quiet" type="button" [disabled]="disabled()" (click)="disconnectRequested.emit()">Disconnect</button>
       </div>
+      @if (machine().backgroundSession && machine().conn === 'live') {
+        <div class="row">
+          <span class="avatar"><ex-icon name="window" [size]="13" /></span>
+          <span class="identity"><b>Apps are off</b><small>Started without your Windows desktop</small></span>
+          <button class="island-action" type="button" [disabled]="disabled()" aria-label="Switch to desktop session…" (click)="desktopSessionRequested.emit()">Switch…</button>
+        </div>
+      }
     </div>
   }
   <ng-content select="[machineRecovery]" />

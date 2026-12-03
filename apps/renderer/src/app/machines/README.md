@@ -229,7 +229,11 @@ with its last-connected time; this component does not fetch or retry.
 
 `TitleIsland` also accepts the safety-only `danger` tone. Its existing
 ResizeObserver follows intrinsic changes, including countdowns and recovery forms.
-`MachinePanel` accepts `[machineRecovery]` content before the guest section. The
+`MachinePanel` accepts `[machineRecovery]` content before the guest section. For a
+connected Windows engine whose `Machine.backgroundSession` is set, its Connection
+section adds an "Apps are off" row whose **Switch…** action emits
+`desktopSessionRequested`, so the switch stays reachable with no app open. The
+owner confirms and performs the switch; the panel never restarts an engine. The
 production machine owner supplies elapsed outage escalation and real SSH asks;
 these components do not authenticate or infer working transport capabilities.
 

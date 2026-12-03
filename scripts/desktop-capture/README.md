@@ -352,6 +352,12 @@ both themes, reduced motion and a narrow dialog with restored focus. The focused
 motion scenario measures card/trigger origins, uniform view scaling, interrupted
 launch/modal reversals and focus after reopening, in both themes.
 
+`scenarios/windows-desktop-session.mjs` uses `/machine-startup` to start a
+Windows server without apps and, with no app open, switches it to the desktop
+session from the island's machine details. It checks keyboard activation,
+Escape returning focus to the island, the signed-out error, both themes and a
+narrow reduced-motion panel.
+
 The Browser state regression uses the same preview:
 
 ```sh

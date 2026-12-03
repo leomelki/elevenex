@@ -8,7 +8,7 @@
       @else { <span class="island-news"><ex-icon name="grid" [size]="13" />Machines</span> }
     </ex-title-island>
     <ng-template #machinePanel>
-      @if (islandMachine(); as machine) { <ex-machine-panel id="machine-panel" [machine]="machine" (changeRequested)="home()" (disconnectRequested)="panelOpen.set(false); launcher.disconnect()" (newWindow)="panelOpen.set(false); launcher.newWindow()">
+      @if (islandMachine(); as machine) { <ex-machine-panel id="machine-panel" [machine]="machine" (changeRequested)="home()" (disconnectRequested)="panelOpen.set(false); launcher.disconnect()" (newWindow)="panelOpen.set(false); launcher.newWindow()" (desktopSessionRequested)="requestDesktopSessionFromPanel()">
         @if (unreachable()) {
           <div machineRecovery class="reach-panel">
             @if (!challenge()) { <p role="status">{{ reach()?.detail || 'Reconnecting…' }}</p> }
@@ -91,7 +91,7 @@
     <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="windows-sign-in-title" [attr.inert]="sessionChoice() ? null : ''">
       <h2 id="windows-sign-in-title">Nobody is signed in to Windows on {{ pending.name }}</h2>
       <p>Apps need a Windows desktop session. {{ signInHint }} Then try again.</p>
-      <p>You can also start without apps. Agents, terminals and files work, and you can switch to the desktop session later from Apps.</p>
+      <p>You can also start without apps. Agents, terminals and files work, and you can switch to the desktop session later from Apps or the machine details.</p>
       @if (sessionChoiceError()) { <p role="alert">{{ sessionChoiceError() }}</p> }
       <div class="update-actions">
         <button exButton [disabled]="sessionChoiceBusy()" (click)="chooseSession('cancel')">Cancel</button>

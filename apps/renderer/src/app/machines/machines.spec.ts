@@ -34,6 +34,31 @@ describe('Machine presentation boundaries', () => {
     expect(newWindow).toHaveBeenCalledOnce();
   });
 
+  it('offers the desktop-session switch only for a connected background Windows engine', () => {
+    const fixture = TestBed.createComponent(MachinePanelComponent);
+    const requested = vi.fn();
+    fixture.componentInstance.desktopSessionRequested.subscribe(requested);
+    const switchButton = () => fixture.nativeElement.querySelector('button[aria-label="Switch to desktop session…"]') as HTMLButtonElement | null;
+    fixture.componentRef.setInput('machine', { id: 'remote', name: 'Gaming PC', kind: 'ssh', conn: 'live' });
+    fixture.detectChanges();
+    expect(switchButton()).toBeNull();
+    fixture.componentRef.setInput('machine', { id: 'remote', name: 'Gaming PC', kind: 'ssh', conn: 'idle', backgroundSession: true });
+    fixture.detectChanges();
+    expect(switchButton()).toBeNull();
+    fixture.componentRef.setInput('machine', { id: 'remote', name: 'Gaming PC', kind: 'ssh', conn: 'live', backgroundSession: true });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Apps are off');
+    expect(switchButton()!.textContent?.trim()).toBe('Switch…');
+    fixture.componentRef.setInput('disabled', true);
+    fixture.detectChanges();
+    switchButton()!.click();
+    expect(requested).not.toHaveBeenCalled();
+    fixture.componentRef.setInput('disabled', false);
+    fixture.detectChanges();
+    switchButton()!.click();
+    expect(requested).toHaveBeenCalledOnce();
+  });
+
   it('requires a confirmation click for a changed key and invalidates it when the fingerprint changes', () => {
     const fixture = TestBed.createComponent(HostKeyCheckComponent);
     fixture.componentRef.setInput('host', 'dev-box');

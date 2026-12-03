@@ -212,7 +212,7 @@ work, but apps report that they need a Windows sign-in, and credentials that
 require an interactive logon, such as Windows Credential Manager, may be
 unavailable, as they are for SSH commands. The choice lasts for that connection;
 each new connect asks again. After signing in, **Switch to desktop session** in
-Apps checks for the sign-in, stops the background engine with a signed,
+Apps, or **Switch…** in the machine details opened from the title bar, checks for the sign-in, stops the background engine with a signed,
 instance-bound request, and reconnects to the desktop-session engine. The switch
 interrupts running agents, terminals and other connected desktops. Signing out
 of Windows ends a desktop-session engine; the next connection asks again. This registration is specific to that Windows

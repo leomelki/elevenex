@@ -18,6 +18,8 @@ export class MachinePanelComponent {
   readonly disconnectRequested = output<void>();
   readonly guestDisconnected = output<MachineGuest>();
   readonly newWindow = output<void>();
+  /** Only offered for a connected Windows engine running without the desktop session. */
+  readonly desktopSessionRequested = output<void>();
   protected readonly icons = MACHINE_ICON;
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
   private wasDisabled = false;
