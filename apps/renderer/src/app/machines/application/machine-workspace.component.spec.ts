@@ -45,18 +45,22 @@ describe('Connected workspace composition', () => {
     expect(mounted?.closest('[role="tabpanel"]')?.hasAttribute('inert')).toBe(true);
   });
 
-  it('opens a task’s working tree in a separate review without selecting a session', async () => {
+  it('keeps the separate review action in the Changes panel', async () => {
     const open = vi.fn(async () => undefined);
     const { fixture, component, root } = setup(undefined, undefined, open);
     await settle(fixture);
-    expect(component.store.selected()).toBeNull();
-    const action = root.querySelector<HTMLButtonElement>('[data-task-id="11"] button[aria-label^="Review changes in"]');
-    expect(action).not.toBeNull();
-    action!.click();
+    const task = root.querySelector('[data-task-id="11"]')!;
+    expect(task.querySelector('header button[aria-label^="Review changes in"]')).toBeNull();
+
+    await component.store.selectSession({ taskId: '11', sessionId: '101' });
+    await settle(fixture);
+    component.reviewWorkingTree();
+    await settle(fixture);
+    const action = root.querySelector<HTMLButtonElement>('ex-session-chat-review button[aria-label="Open in a new window"]')!;
+    action.click();
     expect(open).toHaveBeenCalledExactlyOnceWith(component.store.scopeId(), expect.objectContaining({
       taskId: 11, comparison: 'uncommitted',
     }));
-    expect(component.store.selected()).toBeNull();
   });
 
   it('retains the selected Changes review through an inert closing slide, then disposes it', async () => {

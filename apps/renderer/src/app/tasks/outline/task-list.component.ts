@@ -109,7 +109,6 @@ export class TaskListComponent {
   }>();
   readonly addSession = output<string>();
   readonly moreSessionsRequested = output<TaskSessionHistoryRequest>();
-  readonly reviewRequested = output<string>();
   readonly emptyTaskRequested = output<string>();
   readonly addSubtaskSession = output<{
     readonly taskId: string;

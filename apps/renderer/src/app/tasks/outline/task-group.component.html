@@ -51,10 +51,6 @@
       [collapsed]="collapsed()"
       [workspace]="task().workspace"
     />
-    @if (task().canReview) {
-      <ex-icon-button icon="changes" [label]="'Review changes in ' + task().title + ' in a new window'" size="sm"
-        [disabled]="archiveDisabled()" (pressed)="reviewRequested.emit(task().id)" />
-    }
     @if (archive()) {
       <ex-icon-button
         icon="archive"

@@ -156,7 +156,6 @@ export interface TaskWorkspaceSignal {
   readonly description: string;
 }
 export interface TaskOutline {
-  readonly canReview?: boolean;
   readonly id: string;
   readonly title: string;
   readonly temporary?: true;

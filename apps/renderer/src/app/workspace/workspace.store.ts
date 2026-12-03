@@ -218,7 +218,6 @@ export class WorkspaceStore {
   readonly tasks = computed<readonly TaskOutline[]>(() => this.taskRecords().map(task => ({
     id: String(task.id), title: task.name, stage: workspaceTaskStage(task),
     temporary: task.temporary,
-    canReview: task.state === 'ready' && !this.offline() && this.taskReviewAvailable() && !!this.bridge.taskReviewOpenWindow,
     ...(this.closed() ? {} : { workspace: workspaceTaskSignal(task) ?? undefined }),
     ...(this.sessionArchiveHistoryAvailable() && !this.closed() && task.state === 'ready' && this.hasArchivedSessions(task.id) ? { archive: {
       sessions: (this.archives.pages().get(task.id)?.sessions ?? []).map(session => ({ ...workspaceAgentRow(session), id: String(session.id), canDelete: session.canDelete, mentionScope: this.scopeId() ?? undefined, title: session.name, status: workspaceSessionStatus(session) })),
@@ -882,15 +881,6 @@ export class WorkspaceStore {
       void this.loadSessionChildren({ taskId: String(taskId), sessionId: String(parentId) });
     return selected;
   }
-  async openTaskReview(id: string): Promise<void> {
-    const scope = this.scopeId(), task = this.taskRecords().find(item => String(item.id) === id);
-    if (!scope || !task || task.state !== 'ready' || this.offline() || !this.taskReviewAvailable()) return;
-    try {
-      await this.bridge.taskReviewOpenWindow?.(scope, { taskId: task.id, taskName: task.name,
-        comparison: 'uncommitted', repositoryAvailable: true });
-    } catch { if (this.scopeId() === scope) this.error.set('Could not open the review window. Try again.'); }
-  }
-
   openEmptyTask(id: string): void {
     const task = this.taskRecords().find(task => String(task.id) === id), scope = this.scopeId();
     if (!task || !scope || this.busy()) return;

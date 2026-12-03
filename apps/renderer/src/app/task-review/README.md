@@ -1,9 +1,8 @@
 # Task changes review
 
-Use the task sidebar's Changes action to open a standalone review without
-opening a session. The Changes panel opens the working-tree comparison for
-the selected task. The action under a reply opens its recorded turn. Use
-**Open in a new window** to continue reviewing that comparison separately.
+The Changes panel opens the working-tree comparison for the selected task.
+The action under a reply opens its recorded turn. Use **Open in a new window**
+in the Changes panel to continue reviewing that comparison separately.
 
 - **Uncommitted changes** compares the working tree with HEAD and includes
   staged, unstaged and untracked files.
