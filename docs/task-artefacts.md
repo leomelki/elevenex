@@ -27,8 +27,9 @@ reader should start with in that folder. Send the returned `chatLink` on its own
 line to give the user an **Open** button.
 
 Publish short explanations, decision briefs and self-contained diagrams inline.
-When a document needs source files, use your normal editor, shell or file
-tools in the task's managed directory. Elevenex supplies the absolute path and
+For generated files, including explanations, review material and drafts, use
+your normal editor, shell or file tools in the task's managed directory by
+default. Elevenex supplies the absolute path and
 adds it to the native working directories for Codex and Claude coding sessions.
 The checkout remains the current directory and each harness still applies its
 current permissions. Publish with `source: "managed"` and a relative `path`.
@@ -46,8 +47,8 @@ preserves its drafts and publications. Permanent deletion cleans up its
 managed files. Published snapshots live in SQLite and stay at their saved
 revision when the source changes.
 
-For maintained docs or other files that should be versioned with the project,
-write them to their usual location in the checkout. Publish a snapshot with
+Create artefacts in the checkout only when the user wants them in Git and they
+belong with the project. Publish a snapshot with
 `source: "checkout"` and a checkout-relative path. Existing calls that omit
 `source` retain checkout-relative path handling.
 
