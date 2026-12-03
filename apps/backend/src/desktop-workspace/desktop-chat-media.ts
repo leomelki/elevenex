@@ -5,6 +5,7 @@ import { open, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
+import { normalizeMarkdownFilePath } from '../files/markdown-file-path.js';
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_DATA = Math.ceil((8 * 1024 * 1024) / 3) * 4;
@@ -223,22 +224,23 @@ export async function readChatMedia(
       throw new BadRequestException('Image is too large.');
     bytes = Buffer.from(data[1], 'base64');
   } else {
+    const filePath = normalizeMarkdownFilePath(source);
     if (
       !source ||
       source.length > 4000 ||
-      (!isAbsolute(source) && /^[a-z][a-z\d+.-]*:/i.test(source)) ||
-      source.startsWith('//') ||
-      source.startsWith('\\\\') ||
-      source.includes('\0')
+      (!isAbsolute(filePath) && /^[a-z][a-z\d+.-]*:/i.test(filePath)) ||
+      filePath.startsWith('//') ||
+      filePath.startsWith('\\\\') ||
+      filePath.includes('\0')
     )
       throw new BadRequestException('Unsupported image source.');
-    const attachment = sessionId !== undefined && uploadedAttachment(source, sessionId)
+    const attachment = sessionId !== undefined && uploadedAttachment(filePath, sessionId)
       ? attachmentRoot(sessionId)
       : null;
     const generatedImages = provider === 'codex'
       ? join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'generated_images')
       : null;
-    const path = await realpath(resolve(workspace, source));
+    const path = await realpath(resolve(workspace, filePath));
     const [workspaceRoot, attachmentDirectory, generatedDirectory] = await Promise.all([
       workspace,
       attachment,
@@ -251,7 +253,7 @@ export async function readChatMedia(
       throw new BadRequestException(
         'Media is outside this session’s allowed folders.',
       );
-    allowVideo = inWorkspaceOrUpload && attachmentKind(source) === 'video';
+    allowVideo = inWorkspaceOrUpload && attachmentKind(filePath) === 'video';
     const file = await open(
       path,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,

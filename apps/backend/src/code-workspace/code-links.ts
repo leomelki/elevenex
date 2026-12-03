@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { lstat, realpath } from 'node:fs/promises';
 import { basename, isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { normalizeMarkdownFilePath } from '../files/markdown-file-path.js';
 import type { CodeWorkspace } from './code-authorization.service.js';
 import { codeDirectory, codeRead, codeStat, confinedPath, isMissing } from './code-files.js';
 import { codePath, codeRevision, codeText } from './code-values.js';
@@ -70,7 +71,7 @@ export async function resolveCodeLink(workspace: CodeWorkspace, value: unknown, 
       path = fileURLToPath(url);
       fragment = url.hash;
     } else {
-      path = decodeURIComponent(link);
+      path = normalizeMarkdownFilePath(decodeURIComponent(link));
     }
   } catch { throw new BadRequestException('Invalid file link.'); }
 

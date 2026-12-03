@@ -933,6 +933,10 @@ workspace in an agent reply. Media reads select a recorded item and attachment I
 validate signatures, and confine recordings to the workspace or that session's
 upload directory. Video data is limited to MP4/WebM/Ogg and 20 MiB per file. Codec
 failures remain readable. The desktop CSP permits local data media.
+On a Windows engine, slash-prefixed drive paths such as
+`/C:/work/task/artifacts/preview.png` work in both chat file links and media embeds.
+The engine resolves these paths against its own filesystem and applies the usual
+Code or media access rules.
 
 The preview adapter and `session-attachments.mjs` exercise native file selection,
 DOM paste/drop, files-only sends, retry/removal, viewer focus, playback and both

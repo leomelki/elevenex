@@ -68,6 +68,29 @@ describe('chat media boundaries', () => {
       { id: '0', path: 'clips/Walkthrough (1).webm', caption: 'Walkthrough', inline: false, kind: 'video' },
     ]);
   });
+  (process.platform === 'win32' ? it : it.skip)('loads images and recordings from slash-prefixed Windows Markdown embeds', async () => {
+    const image = join(workspace, 'preview.png');
+    const video = join(workspace, 'demo.mp4');
+    const mp4 = Buffer.from([0, 0, 0, 8, 102, 116, 121, 112]);
+    await writeFile(image, Buffer.from(png, 'base64'));
+    await writeFile(video, mp4);
+    const markdownPath = (path: string) => '/' + path.replaceAll('\\', '/');
+    const imagePath = markdownPath(image);
+    const videoPath = markdownPath(video);
+    const reply = { ...item(`![Preview](<${imagePath}>)\n![Demo](<${videoPath}>)`), kind: 'assistant' as const };
+    const projected = chatItem(reply);
+    expect(projected.media).toMatchObject([{ path: imagePath }, { path: videoPath, kind: 'video' }]);
+    const media = chatMedia(reply).media;
+    await expect(readChatMedia(media[0].source, workspace, 'codex')).resolves.toBe(source);
+    await expect(readChatMedia(media[1].source, workspace, 'codex')).resolves.toBe(
+      `data:video/mp4;base64,${mp4.toString('base64')}`,
+    );
+
+    const outside = join(root, 'outside.png');
+    await writeFile(outside, Buffer.from(png, 'base64'));
+    await expect(readChatMedia(markdownPath(outside), workspace, 'codex')).rejects.toThrow('outside');
+    await expect(readChatMedia('//server/share/preview.png', workspace, 'codex')).rejects.toThrow('Unsupported');
+  });
   it('reads valid workspace video signatures and keeps the generated-images directory image-only', async () => {
     const webm = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0]);
     const recording = join(workspace, 'recording.webm');
@@ -79,8 +102,9 @@ describe('chat media boundaries', () => {
         `data:video/webm;base64,${webm.toString('base64')}`,
       );
     await expect(readChatMedia(generated, workspace, 'codex')).rejects.toThrow('Unsupported');
-    await symlink(generated, join(workspace, 'linked.webm'));
-    await expect(readChatMedia('linked.webm', workspace, 'codex')).rejects.toThrow('Unsupported');
+    // Windows directory junctions exercise realpath without symlink privileges.
+    await symlink(join(root, 'codex', 'generated_images'), join(workspace, 'linked'), 'junction');
+    await expect(readChatMedia('linked/recording.webm', workspace, 'codex')).rejects.toThrow('Unsupported');
   });
   it('loads workspace images and Codex generated images outside the checkout', async () => {
     await writeFile(join(workspace, 'image.png'), Buffer.from(png, 'base64'));
@@ -97,17 +121,18 @@ describe('chat media boundaries', () => {
     );
   });
   it('rejects traversal, sibling prefix escapes, symlink escapes, remote URLs and non-images', async () => {
-    const outside = join(root, 'private.png');
-    await writeFile(outside, Buffer.from(png, 'base64'));
-    await symlink(outside, join(workspace, 'escape.png'));
+    const outside = join(root, 'private');
+    await mkdir(outside);
+    await writeFile(join(outside, 'image.png'), Buffer.from(png, 'base64'));
+    await symlink(outside, join(workspace, 'escape'), 'junction');
     await mkdir(workspace + '-other');
     await writeFile(
       join(workspace + '-other', 'image.png'),
       Buffer.from(png, 'base64'),
     );
     for (const path of [
-      '../private.png',
-      'escape.png',
+      '../private/image.png',
+      'escape/image.png',
       '../workspace-other/image.png',
       'https://example.com/image.png',
     ])

@@ -30,6 +30,22 @@ describe('Code chat links', () => {
     await expect(resolveCodeLink(workspace, '.')).resolves.toMatchObject({ kind: 'workspace', path: '/', type: 2 });
   });
 
+  (process.platform === 'win32' ? it : it.skip)('opens slash-prefixed Windows Markdown links in the task and in Linked files', async () => {
+    const video = join(workspace.root, 'demo.mp4');
+    await writeFile(video, 'demo');
+    await expect(resolveCodeLink(workspace, pathToFileURL(video).pathname))
+      .resolves.toMatchObject({ kind: 'workspace', path: '/demo.mp4', type: 1 });
+    const source = pathToFileURL(join(workspace.root, 'src', 'hello #.ts')).pathname;
+    await expect(resolveCodeLink(workspace, source + ':2:3'))
+      .resolves.toMatchObject({ kind: 'workspace', path: '/src/hello #.ts', line: 2, column: 3 });
+    const report = pathToFileURL(join(external, 'report.md')).pathname;
+    await expect(resolveCodeLink(workspace, report + '#L2'))
+      .resolves.toMatchObject({ kind: 'external', name: 'report.md', line: 2, column: 1 });
+    await expect(resolveCodeLink(workspace, report, 'literal-file')).rejects.toThrow();
+    await expect(resolveCodeLink(workspace, '/%2Fserver/share/file.txt')).rejects.toThrow('Invalid local path');
+    await expect(resolveCodeLink(workspace, source.replace('/src/', '/.git/../src/'))).rejects.toThrow('Git metadata');
+  });
+
   it('confines outside folder reads to the resolved root and rejects root replacement', async () => {
     const link = await resolveCodeLink(workspace, '../notes/');
     expect(link).toMatchObject({ kind: 'external', type: 2, name: 'notes' });
