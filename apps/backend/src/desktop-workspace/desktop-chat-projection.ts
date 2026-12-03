@@ -7,6 +7,7 @@ import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.j
 import { chatItemFailed, commandExecution, record } from './desktop-chat-tool-outcome.js';
 import { splitSessionAgentPrompt } from '../sessions/session-agent-message.js';
 import { chatAgentEntry } from './desktop-chat-agent-tools.js';
+import { startsChatTurn } from './desktop-chat-turn-boundary.js';
 
 export { record } from './desktop-chat-tool-outcome.js';
 export function display(value: unknown, limit = 16000): string {
@@ -80,6 +81,13 @@ export function chatDisplayContent(item: AgentTranscriptItem, cache?: ChatMediaC
   return projected;
 }
 
+/** A delivered message names its verified sender, which engines link after building the notice. */
+function chatNotice(item: AgentTranscriptItem): NonNullable<SessionChatRecord['notice']> {
+  const notice = item.notice!;
+  const agentId = item.agentMessage?.senderId ?? item.nativeTask?.agentId;
+  return notice.inbound && agentId && /^[\w-]{1,256}$/.test(agentId) ? { ...notice, inbound: { ...notice.inbound, agentId } } : notice;
+}
+
 export function chatItem(item: AgentTranscriptItem, call?: AgentTranscriptItem, cache?: ChatChangesCache, mediaCache?: ChatMediaCache): SessionChatRecord {
   const execution = commandExecution(item, call);
   const input = display(item.toolInput);
@@ -92,6 +100,7 @@ export function chatItem(item: AgentTranscriptItem, call?: AgentTranscriptItem, 
     ...(execution ? { execution } : {}),
     ...(changes ? { changes } : {}),
     ...(agent ? { agent } : {}),
+    ...(item.notice ? { notice: chatNotice(item) } : {}),
     id: item.id,
     kind: item.kind,
     ...(item.kind === 'assistant' && item.assistantPhase ? { assistantPhase: item.assistantPhase } : {}),
@@ -169,8 +178,10 @@ export function chatState(
     }
   }
   const phase = String(raw.runPhase);
+  // An agent message continues an earlier turn. When that turn's prompt is
+  // already saved, the desktop identifies the live turn as the latest one.
   const activePrompt = phase === 'running' || phase === 'waiting'
-    ? record(list(raw.liveItems).findLast(item => record(item).kind === 'user')).id
+    ? record(list(raw.liveItems).findLast(item => startsChatTurn(record(item)))).id
     : undefined;
   return {
     provider,

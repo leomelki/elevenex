@@ -207,6 +207,7 @@ export class TaskGroupComponent implements OnChanges {
     const rows = this.task().sessions, filter = this.filter();
     if (!filter) return rows;
     const parents = new Set(rows.flatMap(child => child.parentId && matchesSessionFilter(child.status, filter) ? [child.parentId] : []));
+    for (const row of rows) if (row.parentId && parents.has(row.id)) parents.add(row.parentId);
     return rows.filter(row => parents.has(row.id) || matchesSessionFilter(row.status, filter) ||
       (!!row.childSummary && matchesSessionFilter(row.childSummary.status, filter)));
   });

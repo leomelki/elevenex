@@ -38,6 +38,11 @@ appears alongside it to keep the outline two levels deep. Sidebar moves change
 placement, and the backend retains the original delegator for agent handoffs.
 See [cross-harness delegation](../../../../backend/src/mcp/README.md#cross-harness-delegation).
 
+Native subagents use the same disclosure and row components beneath their
+owning session. A `TaskSession` with `kind: 'native-agent'` is a scoped
+transcript target, so session drag, move, archive, and restore controls are
+omitted. A native row can appear one level below an already nested delegate.
+
 `SessionRow` supports copying a session reference into a composer through native drag and drop, including archived/history and attention rows. Its select button alone is draggable; archive/restore controls retain their normal behavior. Dragging never activates the session. Connected owners set `TaskSession.mentionScope` to the backend scope; `SESSION_DRAG_TYPE`, `writeSessionDrag` and `readSessionDrag` are the public renderer-only transfer contract. Payloads contain a bounded ID/title/scope, with no transcript or path. The receiving composer validates scope and shape; the connected backend re-resolves identity on send. The @ picker provides the keyboard alternative. Nesting owners pass drag feedback through `emphasis` (accent title for a drop destination or a row previewing task level) and `receded` (glyph, title and metadata recede for a group that cannot accept the dragged session).
 
 | Component | Main inputs | Intent outputs |

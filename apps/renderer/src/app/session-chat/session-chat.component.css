@@ -7,6 +7,13 @@
   min-width: 0;
   container: session-chat / size;
 }
+.parent-conversation:not([hidden]), .native-conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
 ex-chat {
   flex: 1;
   z-index: 0;

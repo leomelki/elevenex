@@ -1,6 +1,8 @@
-import type {
-  DelegatedSessionWork, SessionAgentContext, SessionAgentOperationResult, SessionAgentReference,
-  SessionAgentSelection, SessionAgentSender, SessionAgentStatus, SessionAgentTurnEntry, SessionChildSummary,
+import {
+  SESSION_AGENT_UPDATE_LIMIT, SESSION_AGENT_UPDATE_REPLY_LIMIT,
+  type DelegatedSessionWork, type SessionAgentContext, type SessionAgentOperationResult, type SessionAgentReference,
+  type SessionAgentSelection, type SessionAgentSender, type SessionAgentStatus, type SessionAgentTurnEntry,
+  type SessionAgentUpdate, type SessionChildSummary,
 } from '@elevenex/shared';
 import { parseChangeSummary } from './session-chat-changes';
 import { chatObject, chatText, invalid } from './session-chat-values';
@@ -68,12 +70,29 @@ export function parseAgentReference(value: unknown): SessionAgentReference {
   };
 }
 
+function parseAgentUpdate(value: unknown): SessionAgentUpdate {
+  const row = chatObject(value);
+  const outcome = enumeration(row['outcome'], ['completed', 'failed', 'decision']);
+  const reply = optional(row, 'reply', value => chatText(value, SESSION_AGENT_UPDATE_REPLY_LIMIT));
+  const assignmentId = optional(row, 'assignmentId', identity);
+  if (outcome === 'decision' && reply !== undefined) throw invalid();
+  return {
+    session: parseAgentReference(row['session']), outcome, reply,
+    ...(assignmentId !== undefined ? { assignmentId } : {}),
+    truncated: optional(row, 'truncated', trueValue),
+  };
+}
+
 export function parseAgentSender(value: unknown): SessionAgentSender {
   const row = chatObject(value);
+  const purpose = enumeration(row['purpose'], ['assignment', 'message']);
+  const updates = optional(row, 'updates', items => list(items, SESSION_AGENT_UPDATE_LIMIT, parseAgentUpdate));
+  if (updates && (purpose !== 'message' || !updates.length)) throw invalid();
   return {
     session: parseAgentReference(row['session']),
-    purpose: enumeration(row['purpose'], ['assignment', 'message']),
+    purpose,
     messageId: optional(row, 'messageId', messageId),
+    updates,
   };
 }
 
@@ -114,6 +133,7 @@ export function parseDelegatedWork(value: unknown, sessionId: number | undefined
 
 function outcome(value: unknown, replyAllowed: boolean): SessionAgentOperationResult {
   const row = chatObject(value);
+  const assignmentId = optional(row, 'assignmentId', identity);
   const reply = optional(row, 'reply', value => {
     const data = chatObject(value);
     if (!replyAllowed || typeof data['truncated'] !== 'boolean') throw invalid();
@@ -124,6 +144,7 @@ function outcome(value: unknown, replyAllowed: boolean): SessionAgentOperationRe
   });
   return {
     session: optional(row, 'session', parseAgentReference),
+    ...(assignmentId !== undefined ? { assignmentId } : {}),
     agentId: optional(row, 'agentId', value => requiredText(value, 256)),
     status: optional(row, 'status', status),
     delivery: optional(row, 'delivery', (value): NonNullable<SessionAgentOperationResult['delivery']> =>

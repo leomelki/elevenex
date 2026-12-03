@@ -3,6 +3,22 @@ import type { WorkStep } from "../conversation.models";
 import { workTimelineRows } from "./work-timeline-layout";
 
 describe("activity summary evidence", () => {
+  it("counts the agents on a folded board separately from ordinary tool calls", () => {
+    const agents = ["Review", "Test"].map(title => ({ id: title, title, status: "completed" as const, detail: "" }));
+    const rows = workTimelineRows([{ id: "board", kind: "tool", agentBoard: { agents } }, { id: "call", kind: "tool" }]);
+    expect(rows[0]?.section?.label).toBe("2 agents · 1 tool call");
+  });
+  it("counts provider events separately from tool calls", () => {
+    const steps: readonly WorkStep[] = [
+      { id: "call", kind: "tool" },
+      { id: "skill", kind: "tool", marker: "event" },
+      { id: "hook", kind: "tool", marker: "event", status: "failed" },
+      { id: "answer", kind: "say", text: "Done" },
+    ];
+    const section = workTimelineRows(steps)[0]!.section!;
+    expect(section.label).toBe("1 failed · 1 tool call · 2 events");
+  });
+
   it("counts observed operations without inferring shell effects and includes failed attempts", () => {
     const steps: readonly WorkStep[] = [
       { id: "read", kind: "read" },

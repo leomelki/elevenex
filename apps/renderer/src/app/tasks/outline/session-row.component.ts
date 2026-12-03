@@ -50,11 +50,18 @@ export class SessionRowComponent implements OnChanges {
   });
   protected readonly tooltip = computed(() => {
     const row = this.session(), parent = row.delegatedBy;
+    if (row.kind === 'native-agent') return [row.title, 'Native subagent', row.nativeStatus, agentIdentity(row.agentSelection, true)].filter(Boolean).join('\n');
     if (!parent) return row.title;
     // One fact per line: the tooltip keeps line breaks so provenance reads as a short card.
     return [row.title, 'Started by ' + sessionAgentTitle(parent), agentIdentity(row.agentSelection, true),
       row.delegationDetail ? 'Now: ' + row.delegationDetail : '',
       row.parentWaiting ? 'Reply goes to its parent, which is waiting' : ''].filter(Boolean).join('\n');
+  });
+  protected readonly description = computed(() => {
+    const row = this.session();
+    if (row.kind === 'native-agent') return ['Native subagent', row.nativeStatus, 'View its transcript in this task'].filter(Boolean).join('. ') + '.';
+    return row.local ? 'Local draft. Session creation is not yet confirmed.' :
+      'Drag onto another session to move under it, or into a message to mention it. Use Move session for keyboard moves.';
   });
   protected readonly commandsLabel = computed(() => {
     const count = this.session().commands ?? 0;
@@ -64,7 +71,7 @@ export class SessionRowComponent implements OnChanges {
   });
   protected readonly dragging = signal(false);
   protected startDrag(event: DragEvent): void {
-    if (!event.dataTransfer || this.confirming() || this.session().local) { event.preventDefault(); return; }
+    if (!event.dataTransfer || this.confirming() || this.session().local || this.session().kind === 'native-agent') { event.preventDefault(); return; }
     writeSessionDrag(event.dataTransfer, this.session());
     this.dragging.set(true);
   }

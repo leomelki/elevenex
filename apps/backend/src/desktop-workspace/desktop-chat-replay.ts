@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { SessionChatEvent, SessionChatItem } from '@elevenex/shared';
+import { startsSessionTurn, type SessionChatEvent, type SessionChatItem } from '@elevenex/shared';
 
 const CHECKPOINT_LIMIT = 64;
 const RECORD_LIMIT = 8192;
@@ -78,6 +78,9 @@ export class DesktopChatReplay {
       // With no overlap, a clipped live page could skip rows between the
       // previous saved tail and these new items.
       if (clipped || previous.sourceLength > 0 || current.some(record => previous.saved?.ids.has(record.id))) return;
+      // An agent message resumes a saved turn the desktop may hold as a compact
+      // record. A reset projects that turn again with its continuation.
+      if (items.some(item => item.kind === 'user' && !startsSessionTurn(item))) return;
       return items.map(item => ({ type: 'item', item }));
     }
 

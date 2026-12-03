@@ -51,30 +51,30 @@ export default async function* (capture) {
       }
       if (provider !== 'pi') {
         await capture.click('.panel .rows:first-of-type > .work:first-child .inspect');
-        await capture.waitFor(() => document.querySelectorAll('.agent-dialog .entries > li').length >= 3);
+        await capture.waitFor(() => document.querySelectorAll('.agent-conversation .entries > li').length >= 3);
         await ready();
-        yield { name: `${theme}-${provider}-agent`, inspect: ['.agent-dialog', '.agent-dialog .transcript'] };
-        await capture.evaluate(() => { document.querySelector('.agent-dialog .viewport').scrollTop = 0; });
-        await capture.waitFor(() => document.querySelector('.agent-dialog .entries')?.textContent.includes('Inspect the payment retry handler.'));
+        yield { name: `${theme}-${provider}-agent`, inspect: ['.agent-conversation', '.agent-conversation .transcript'] };
+        await capture.evaluate(() => { document.querySelector('.agent-conversation .viewport').scrollTop = 0; });
+        await capture.waitFor(() => document.querySelector('.agent-conversation .entries')?.textContent.includes('Inspect the payment retry handler.'));
         assert.equal(await capture.evaluate(() =>
-          !!document.querySelector('.agent-dialog [data-chat-anchor="agent-assignment"]')), false);
-        assert.equal(await capture.evaluate(() => !!document.querySelector('.agent-dialog .page-link, .agent-dialog footer button')), false);
-        await capture.click('.agent-dialog .head-actions ex-icon-button:first-child button');
-        await capture.waitFor(() => document.querySelectorAll('.agent-dialog .entries > li').length >= 3);
+          !!document.querySelector('.agent-conversation [data-chat-anchor="agent-assignment"]')), false);
+        assert.equal(await capture.evaluate(() => !!document.querySelector('.agent-conversation .page-link, .agent-conversation footer button')), false);
+        await capture.click('.agent-conversation .head-actions ex-icon-button:first-child button');
+        await capture.waitFor(() => document.querySelectorAll('.agent-conversation .entries > li').length >= 3);
         if (provider === 'codex') {
           await capture.component('ex-connected-workspace-demo', c => { c.fixture.chat.agentReply = 'error'; });
-          await capture.click('.agent-dialog .head-actions ex-icon-button:first-child button');
-          await capture.waitFor(() => !!document.querySelector('.agent-dialog [role="alert"]'));
-          yield { name: `${theme}-agent-error`, inspect: ['.agent-dialog [role="alert"]'] };
+          await capture.click('.agent-conversation .head-actions ex-icon-button:first-child button');
+          await capture.waitFor(() => !!document.querySelector('.agent-conversation [role="alert"]'));
+          yield { name: `${theme}-agent-error`, inspect: ['.agent-conversation [role="alert"]'] };
           await capture.component('ex-connected-workspace-demo', c => { c.fixture.chat.agentReply = 'starting'; });
-          await capture.click('.agent-dialog .head-actions ex-icon-button:first-child button');
-          await capture.waitFor(() => document.querySelector('.agent-dialog .empty')?.textContent.includes('Waiting for the first message'));
-          yield { name: `${theme}-agent-starting`, inspect: ['.agent-dialog .empty'] };
+          await capture.click('.agent-conversation .head-actions ex-icon-button:first-child button');
+          await capture.waitFor(() => document.querySelector('.agent-conversation .empty')?.textContent.includes('Waiting for the first message'));
+          yield { name: `${theme}-agent-starting`, inspect: ['.agent-conversation .empty'] };
           await capture.component('ex-connected-workspace-demo', c => { c.fixture.chat.agentReply = 'ready'; });
         }
-        await capture.press('Escape');
-        await capture.waitFor(() => !document.querySelector('.agent-dialog'));
-        assert.equal(await capture.evaluate(() => document.activeElement?.classList.contains('inspect')), true);
+        await capture.click('.agent-conversation .agent-breadcrumb button');
+        await capture.waitFor(() => !document.querySelector('.agent-conversation'));
+        await openPanel();
         if (provider === 'claude') {
           // Keyboard focus reveals hidden controls; Enter performs them.
           await capture.evaluate(() => document.querySelector('.panel .work button[aria-label="Run in background"]').focus());
@@ -102,10 +102,10 @@ export default async function* (capture) {
     assert.equal(await capture.evaluate(() => [...document.querySelectorAll('.panel .work button[aria-label^="Stop "]')].every(button => button.disabled)), true);
     yield { name: `${theme}-activity-narrow-disabled`, inspect: ['.panel', '.panel .work'] };
     await capture.click('.panel .rows:first-of-type > .work:first-child .inspect');
-    await capture.waitFor(() => !!document.querySelector('.agent-dialog .entries > li'));
-    yield { name: `${theme}-agent-narrow`, inspect: ['.agent-dialog'] };
-    await capture.press('Escape'); await capture.waitFor(() => !document.querySelector('.agent-dialog'));
-    await capture.press('Escape'); await capture.waitFor(() => !document.querySelector('.cdk-overlay-container .panel'));
+    await capture.waitFor(() => !!document.querySelector('.agent-conversation .entries > li'));
+    yield { name: `${theme}-agent-narrow`, inspect: ['.agent-conversation'] };
+    await capture.click('.agent-conversation .agent-breadcrumb button');
+    await capture.waitFor(() => !document.querySelector('.agent-conversation'));
     await capture.component('ex-session-chat', c => c.store.busy.set(''));
   }
 }

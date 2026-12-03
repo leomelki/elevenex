@@ -68,6 +68,8 @@ export default async function* (capture) {
 
     await capture.evaluate(selector => document.querySelector(selector + ' .stop').focus(), row);
     await capture.press('Tab');
+    await capture.waitFor(selector => document.activeElement?.matches(selector + ' .inspect'), row);
+    await capture.press('Tab');
     await capture.waitFor(selector => document.activeElement?.matches(selector), target);
     await capture.settle();
     yield { name: theme + '-open-session-focus', inspect: [row, target] };
@@ -76,4 +78,16 @@ export default async function* (capture) {
     await capture.click('.delegation-breadcrumb button');
     await capture.waitFor(selector => document.activeElement?.closest('[data-work-step]')?.querySelector(selector), target);
   }
+  await capture.component('ex-connected-workspace-demo', demo => demo.fixture.delegationScene('antigravity'));
+  await capture.component('ex-session-chat', async chat => { await chat.store.refresh(); });
+  const batch = 'ex-agent-work-board .agent:has(ex-agent-mark[data-harness="antigravity"])';
+  await capture.waitFor(selector => document.querySelectorAll('ex-agent-work-board .agent').length === 3 &&
+    document.querySelector(selector + ' .primary-action')?.checkVisibility(), batch);
+  assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .stop')?.checkVisibility(), batch), false);
+  await capture.evaluate(selector => document.querySelector(selector + ' .primary-action').focus(), batch);
+  await capture.press('Enter');
+  await capture.waitFor(() => document.querySelector('.agent-conversation .lineage')?.textContent.includes('Antigravity subagent'));
+  await capture.waitFor(() => document.querySelector('.agent-conversation .banner')?.textContent.includes('Partial history.'));
+  yield { name: 'dark-antigravity-batch', inspect: ['.agent-conversation', '.agent-conversation .transcript'] };
+  await capture.click('.agent-conversation .agent-breadcrumb button');
 }

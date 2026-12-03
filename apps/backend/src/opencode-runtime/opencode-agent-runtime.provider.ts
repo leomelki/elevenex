@@ -57,10 +57,13 @@ import { OpenCodeCatalogService } from './opencode-catalog.service.js';
 import { loadOpenCodeModels } from './opencode-model-catalog.js';
 import {
   openCodeModel,
+  openCodeMessageOutcome,
   openCodePartItems,
   openCodePermission,
   openCodeQuestion,
   openCodePermissionRules,
+  openCodeChildAssignment,
+  withoutChildAssignmentEcho,
 } from './opencode-transcript.js';
 
 interface RuntimeEntry {
@@ -73,6 +76,8 @@ interface RuntimeEntry {
   transcript: OpenCodeTranscriptStore;
   tree: OpenCodeSessionTree;
   historyLoaded: boolean;
+  /** First-call assignments by child, with the parent transcript revision last searched. */
+  childAssignments: Map<string, { revision: number; assignment?: string }>;
   permissions: PermissionRequest[];
   questions: QuestionRequest[];
   run: Promise<void> | null;
@@ -332,6 +337,7 @@ export class OpenCodeAgentRuntimeProvider
       transcript: new OpenCodeTranscriptStore(),
       tree: new OpenCodeSessionTree(),
       historyLoaded: false,
+      childAssignments: new Map(),
       permissions: [],
       questions: [],
       run: null,
@@ -527,7 +533,7 @@ export class OpenCodeAgentRuntimeProvider
           const old = previous.get(child.id);
           const active = statuses ? !!statuses[child.id] && statuses[child.id].type !== 'idle' : old?.status !== 'stopped';
           const timestamp = old?.timestamp ?? new Date(child.time.created).toISOString();
-          return { ...old, agentId: child.id, agentType: child.title,
+            return { ...old, agentId: child.id, agentType: old?.taskTitle ? old.agentType : child.title,
             status: active ? 'started' as const : 'stopped' as const,
             executionStatus: active ? old?.executionStatus === 'waiting' ? 'waiting' as const : 'running' as const : old?.status === 'stopped' ? old.executionStatus ?? 'completed' as const : 'completed' as const,
             startedAt: old?.startedAt ?? timestamp,
@@ -678,6 +684,8 @@ export class OpenCodeAgentRuntimeProvider
           await this.syncNativeAgent(entry, message.agent);
         if (message.role === 'assistant') {
           state.contextUsage = this.contextUsage(entry, message);
+          const outcome = openCodeMessageOutcome(message);
+          if (outcome) this.emitTranscriptItem(entry, outcome);
           this.emitState(entry);
         }
         break;
@@ -789,7 +797,10 @@ export class OpenCodeAgentRuntimeProvider
           );
           if (agent) {
             agent.status = status.type === 'idle' ? 'stopped' : 'started';
-            agent.executionStatus = status.type === 'idle' ? agent.executionStatus === 'error' ? 'error' : agent.stoppedByUser ? 'interrupted' : 'completed' : 'running';
+            agent.executionStatus = status.type === 'idle'
+              ? agent.executionStatus === 'error' ? 'error'
+                : agent.stoppedByUser || agent.executionStatus === 'interrupted' ? 'interrupted' : 'completed'
+              : 'running';
             if (status.type !== 'idle') agent.stoppedByUser = false;
             agent.canStop = status.type !== 'idle';
             agent.timestamp = new Date().toISOString();
@@ -833,8 +844,10 @@ export class OpenCodeAgentRuntimeProvider
       }
       case 'session.error': {
         const child = state.subagents.find(agent => agent.agentId === event.properties.sessionID);
-        if (child && event.properties.error?.name !== 'MessageAbortedError') {
-          child.status = 'stopped'; child.executionStatus = 'error'; child.canStop = false;
+        if (child && event.properties.error) {
+          child.status = 'stopped';
+          child.executionStatus = event.properties.error.name === 'MessageAbortedError' ? 'interrupted' : 'error';
+          child.canStop = false;
           child.timestamp = new Date().toISOString(); child.completedAt = child.timestamp;
           this.emitState(entry);
           break;
@@ -851,6 +864,7 @@ export class OpenCodeAgentRuntimeProvider
           state.runtimeStatus = { status: null, compactResult: 'success' };
           state.notifications = [...state.notifications.filter(note => note.key !== 'compaction'), { key: 'compaction', text: 'Context compacted', priority: 'low' as const, timestamp: new Date().toISOString() }].slice(-8);
           this.emitState(entry);
+          void this.restore(entry, false).catch(() => undefined);
         }
         break;
       case 'server.connected':
@@ -864,39 +878,46 @@ export class OpenCodeAgentRuntimeProvider
   private emitPart(entry: RuntimeEntry, part: Part): void {
     let settled = false;
     for (const item of entry.transcript.partItems(part)) {
-      const index = entry.state.liveItems.findIndex(
-        (existing) => existing.id === item.id,
-      );
-      entry.state.liveItems =
-        index < 0
-          ? [...entry.state.liveItems, item]
-          : entry.state.liveItems.map((existing, position) =>
-              position === index ? item : existing,
-            );
-      this.emit('event', {
-        type:
-          item.kind === 'tool_use'
-            ? 'tool_use'
-            : item.kind === 'tool_result'
-              ? 'tool_result'
-              : item.kind === 'thinking'
-                ? 'thinking_start'
-                : 'message_start',
-        payload: { sessionId: entry.state.sessionId, item },
-      });
-      const result = item.kind === 'system' ? item.nativeTask : undefined;
-      if (result?.status !== 'completed' && result?.status !== 'error') continue;
+      this.emitTranscriptItem(entry, item);
+      const result = item.nativeTask;
+      if (!result) continue;
       const agent = entry.state.subagents.find(child => child.agentId === result.agentId);
-      if (!agent || (agent.status === 'stopped' && agent.executionStatus === result.status &&
-          (!result.detail || agent.lastAssistantMessage === result.detail))) continue;
+      if (!agent) continue;
+      if (item.kind === 'tool_use' && item.toolUseId && agent.parentToolUseId !== item.toolUseId) {
+        agent.parentToolUseId = item.toolUseId;
+        if (part.type === 'tool') {
+          const input = part.state.input;
+          if (typeof input.prompt === 'string') agent.prompt = input.prompt;
+          if (typeof input.description === 'string') agent.taskTitle = input.description;
+          const role = input.agent ?? input.subagent_type;
+          if (typeof role === 'string') agent.agentType = role;
+        }
+        settled = true;
+      }
+      if (item.kind !== 'system' || !result.status || result.status === 'running') continue;
+      const outcome = result.status === 'stopped' ? 'interrupted' : result.status;
+      if (agent.status === 'stopped' && agent.executionStatus === outcome &&
+          (!result.detail || agent.lastAssistantMessage === result.detail)) continue;
       agent.status = 'stopped';
-      agent.executionStatus = result.status;
+      agent.executionStatus = outcome;
       agent.lastAssistantMessage = result.detail ?? agent.lastAssistantMessage;
       agent.completedAt = item.timestamp;
       agent.canStop = false;
       settled = true;
     }
     if (settled) this.emitState(entry);
+  }
+
+  private emitTranscriptItem(entry: RuntimeEntry, item: ClaudeTranscriptItem): void {
+    const { state } = entry;
+    const index = state.liveItems.findIndex(existing => existing.id === item.id);
+    state.liveItems = index < 0 ? [...state.liveItems, item] : state.liveItems.with(index, item);
+    this.emit('event', {
+      type: item.kind === 'tool_use' ? 'tool_use' :
+        item.kind === 'tool_result' ? 'tool_result' :
+          item.kind === 'thinking' ? 'thinking_start' : 'message_start',
+      payload: { sessionId: state.sessionId, item },
+    });
   }
   private syncRequests(entry: RuntimeEntry): void {
     entry.state.pendingPermissionRequest = entry.permissions[0]
@@ -1694,7 +1715,7 @@ export class OpenCodeAgentRuntimeProvider
     entry.questions = entry.questions.filter(request => request.sessionID !== agentId);
     this.syncRequests(entry);
   }
-  async getSubagentHistory(sessionId: number, agentId: string) {
+  async getSubagentHistory(sessionId: number, agentId: string, options?: { paged?: true; page?: string }) {
     const entry = await this.ensure(sessionId);
     if (
       !(await this.resolveOwnership(entry, agentId)) ||
@@ -1703,8 +1724,11 @@ export class OpenCodeAgentRuntimeProvider
       throw new BadRequestException(
         'Subagent does not belong to this session.',
       );
-    const messages =
-      (await entry.client!.session.messages({ sessionID: agentId })).data ?? [];
+    const client = entry.client!;
+    const signal = entry.controller.signal;
+    // The desktop opts into pages. Existing API consumers read the complete snapshot.
+    const page = options?.paged || options?.page ? await client.childHistory(agentId, options.page, signal) : undefined;
+    const messages = page?.messages ?? (await client.session.messages({ sessionID: agentId }, { signal })).data ?? [];
     if (this.entries.get(sessionId) !== entry || entry.controller.signal.aborted || !this.owns(entry, agentId))
       throw new BadRequestException('Agent is no longer available.');
     this.syncSubagents(entry);
@@ -1717,11 +1741,67 @@ export class OpenCodeAgentRuntimeProvider
       for (const part of parts)
         if (part.sessionID === agentId && part.messageID === info.id) transcript.putPart(part);
     }
+    const saved = transcript.history();
+    const ordered = transcript.orderedMessages();
+    if (!subagent.model && !options?.page) {
+      // On a cold engine the live model event is gone. The child's own latest
+      // assistant message identifies the model that actually produced its reply.
+      const last = ordered.findLast(message => message.role === 'assistant');
+      if (last?.role === 'assistant' && last.providerID && last.modelID)
+        subagent.model = last.providerID + '/' + last.modelID;
+    }
+    const reachesStart = !page?.next && !page?.partial;
+    // The parent's first call opened this child. After a restart its saved input is the only
+    // record of the assignment; later calls to the same child carry follow-up instructions.
+    const assignment = entry.historyLoaded
+      ? this.childAssignment(entry, agentId)
+      : undefined;
+    const prompt =
+      subagent.prompt ??
+      assignment ??
+      (reachesStart
+        ? saved.find((item) => item.kind === 'user')?.content
+        : undefined);
+    // Paged reads serve the desktop inspector, which shows the assignment separately.
+    // Complete snapshots stay verbatim for existing API consumers.
+    const history =
+      page && reachesStart
+        ? withoutChildAssignmentEcho(
+            saved,
+            ordered[0],
+            assignment ?? subagent.prompt,
+          )
+        : saved;
     return {
-      subagent: { ...subagent },
-      history: transcript.history(),
-      transcriptAvailable: true,
+      subagent: { ...subagent, prompt },
+      history,
+      transcriptAvailable: history.length > 0,
+      ...(page?.next ? { nextNativePage: page.next } : {}),
+      ...(page?.partial ? { retention: 'partial' as const } : {}),
     };
+  }
+  /**
+   * Child polls repeat while the parent is unchanged. A found assignment belongs to the call
+   * that opened the child and is kept; a missing one is searched again only after the parent
+   * transcript changes. The lookup reads the cached projection without copying it.
+   */
+  private childAssignment(
+    entry: RuntimeEntry,
+    agentId: string,
+  ): string | undefined {
+    const revision = entry.transcript.revision;
+    const cached = entry.childAssignments.get(agentId);
+    if (
+      cached &&
+      (cached.assignment !== undefined || cached.revision === revision)
+    )
+      return cached.assignment;
+    const assignment = openCodeChildAssignment(
+      entry.transcript.historyView(),
+      agentId,
+    );
+    entry.childAssignments.set(agentId, { revision, assignment });
+    return assignment;
   }
   async forkConversation(request: AgentForkConversationRequest) {
     const entry = await this.ensure(request.parentSessionId);

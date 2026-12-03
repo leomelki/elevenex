@@ -3,6 +3,7 @@ import { SESSION_CHAT_TURN_TIMELINE_BYTES } from '@elevenex/shared';
 import { ChatCompletedTurns } from './desktop-chat-turns.js';
 import { ChatHistoryIndex, chatWindow } from './desktop-chat-window.js';
 import { ChatToolDetails } from './desktop-chat-tool-details.js';
+import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 
 const stamp = '2026-11-19T10:00:00.000Z';
 function row(id: string, kind: AgentTranscriptItem['kind'], content = id): AgentTranscriptItem {
@@ -16,6 +17,30 @@ function activity(prefix: string, count: number): AgentTranscriptItem[] {
 }
 
 describe('completed turn history', () => {
+  it('preserves a stop in the saved summary and in its timeline even with no reply', () => {
+    const history = [
+      row('prompt', 'user'),
+      { ...row('stop', 'system'), ...transcriptNotice('interruption', 'Stopped by user') },
+      { ...row('background', 'system'), ...transcriptNotice('background', 'Background task finished') },
+    ];
+    const turns = new ChatCompletedTurns();
+    const completed = turns.summarize(history, 0, history.length, new Set(), undefined, true)?.completedTurn;
+    expect(completed).toMatchObject({ interrupted: true, failures: 0, reply: [], total: 2, events: 2, counts: {} });
+    expect(turns.timeline(history, completed!.revision, 0)?.timeline[0]).toMatchObject({
+      kind: 'system', error: false, notice: { kind: 'interruption', title: 'Stopped by user' },
+    });
+  });
+  it('counts typed notices as events instead of tool calls, with danger notices as failures', () => {
+    const history = [
+      row('prompt', 'user'),
+      row('call', 'tool_use'),
+      { ...row('hook', 'error'), ...transcriptNotice('hook', 'Hook failed', undefined, 'danger') },
+      { ...row('skill', 'system'), ...transcriptNotice('skill', 'Loaded skill review') },
+      row('final', 'assistant'),
+    ];
+    const completed = new ChatCompletedTurns().summarize(history, 0, history.length, new Set(), undefined, true)?.completedTurn;
+    expect(completed).toMatchObject({ events: 2, failures: 1, counts: { tool: 1 } });
+  });
   it('keeps classified commentary in work and reserves the saved reply for the final message', () => {
     const prompt = row('prompt', 'user');
     const commentary = { ...row('commentary', 'assistant'), assistantPhase: 'commentary' } as const;

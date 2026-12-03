@@ -12,10 +12,37 @@ export interface SessionAgentReference {
   readonly selection?: SessionAgentSelection;
 }
 
+/** One child outcome from an Elevenex delegation update, in delivery order. */
+export interface SessionAgentUpdate {
+  readonly session: SessionAgentReference;
+  readonly outcome: 'completed' | 'failed' | 'decision';
+  /** Outbox assignment, also reported by a wait that collects this outcome. */
+  readonly assignmentId?: number;
+  /** The bounded reply excerpt the recipient received. */
+  readonly reply?: string;
+  readonly truncated?: true;
+}
+export const SESSION_AGENT_UPDATE_LIMIT = 16;
+export const SESSION_AGENT_UPDATE_REPLY_LIMIT = 16_000;
+
+/**
+ * The authenticated agent that delivered a user-role prompt.
+ *
+ * An `assignment` asks for work and starts a turn. A `message` (session
+ * messages and delegation updates) is context delivered to work in progress:
+ * it continues the current turn instead of starting another one.
+ */
 export interface SessionAgentSender {
   readonly session: SessionAgentReference;
   readonly purpose: 'assignment' | 'message';
   readonly messageId?: string;
+  /** Present on Elevenex-generated delegation updates. Older engines send only text. */
+  readonly updates?: readonly SessionAgentUpdate[];
+}
+
+/** Whether a user-role record asks for new work rather than continuing the current turn. */
+export function startsSessionTurn(record: { readonly kind: string; readonly sender?: SessionAgentSender }): boolean {
+  return record.kind === 'user' && record.sender?.purpose !== 'message';
 }
 
 export type SessionAgentStatus = 'pending' | 'running' | 'waiting' | 'paused' |
@@ -57,6 +84,7 @@ export interface SessionAgentOperation {
 
 export interface SessionAgentOperationResult {
   readonly session?: SessionAgentReference;
+  readonly assignmentId?: number;
   readonly agentId?: string;
   readonly status?: SessionAgentStatus;
   readonly delivery?: 'queued' | 'accepted' | 'unconfirmed';

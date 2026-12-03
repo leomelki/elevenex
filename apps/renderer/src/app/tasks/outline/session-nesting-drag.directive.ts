@@ -61,15 +61,16 @@ export class SessionNestingDragDirective implements OnChanges {
   /** Whether the dragged session may become a child of `parent`. */
   accepts(parent: TaskSession): boolean {
     const source = this.liveSource();
-    return !!source && !parent.parentId && !parent.local && !source.childCount && source.id !== parent.id && source.parentId !== parent.id
-      && !this.dragSessions().some(row => row.parentId === source.id);
+    return !!source && !parent.parentId && !parent.local && parent.kind !== 'native-agent' && !source.childCount &&
+      source.id !== parent.id && source.parentId !== parent.id
+      && !this.dragSessions().some(row => row.parentId === source.id && row.kind !== 'native-agent');
   }
   protected start(event: DragEvent): void {
     this.end();
     if (!this.dragEnabled() || !event.dataTransfer || event.defaultPrevented) return;
     const reference = readSessionDrag(event.dataTransfer, this.dragSessions().find(row => row.mentionScope)?.mentionScope);
     const source = reference && this.dragSessions().find(row => row.id === reference.id);
-    if (!source || source.local) return;
+    if (!source || source.local || source.kind === 'native-agent') return;
     this.droppedParent.set(null);
     this.source.set(source);
     this.point = { x: event.clientX, y: event.clientY };

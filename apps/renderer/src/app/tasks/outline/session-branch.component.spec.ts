@@ -38,6 +38,26 @@ describe('session groups', () => {
     expect(item).toBeDefined(); item!.click(); fixture.detectChanges();
     expect(moved).toHaveBeenCalledWith({ sessionId: '2', parentSessionId: null });
   });
+  it('reveals a native worker below its delegated owner without offering session actions', () => {
+    const native: TaskSession = { id: 'native:2:reviewer', parentId: '2', kind: 'native-agent', title: 'Review retries', status: 'done' };
+    const fixture = setup([child, native]);
+    fixture.componentRef.setInput('session', root);
+    fixture.componentRef.setInput('selected', native.id);
+    fixture.componentRef.setInput('allowArchive', true);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    const row = host.querySelector<HTMLElement>('[data-native-agent]')!;
+    const button = row.querySelector<HTMLButtonElement>('.select')!;
+    expect(row.closest('[inert]')).toBeNull();
+    expect(button.getAttribute('aria-current')).toBe('true');
+    expect(button.draggable).toBe(false);
+    expect(row.querySelector('.archive')).toBeNull();
+    expect(row.closest('.branch-row')?.querySelector('.move-menu')).toBeNull();
+    const activated = vi.fn();
+    fixture.componentInstance.activated.subscribe(activated);
+    button.click();
+    expect(activated).toHaveBeenCalledWith(native.id);
+  });
 
   it('keeps priority delegates visible and caps ordinary child history until expanded', () => {
     const running: TaskSession = { ...child, kind: 'delegated', status: 'running' };

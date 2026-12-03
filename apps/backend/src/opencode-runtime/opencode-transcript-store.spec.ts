@@ -112,4 +112,17 @@ describe('OpenCode transcript reconciliation', () => {
     returned.pop();
     expect(store.history()).toHaveLength(1);
   });
+  it('serves an unchanged projection without copying and reports a new revision after a change', () => {
+    const store = new OpenCodeTranscriptStore();
+    store.putMessage(message);
+    store.putPart(text('First'));
+    const revision = store.revision;
+    const view = store.historyView();
+    expect(store.historyView()).toBe(view);
+    expect(store.revision).toBe(revision);
+    store.appendDelta('p', ' change');
+    expect(store.revision).toBeGreaterThan(revision);
+    expect(store.historyView()).not.toBe(view);
+    expect(store.historyView()).toMatchObject([{ content: 'First change' }]);
+  });
 });

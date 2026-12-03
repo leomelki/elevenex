@@ -77,6 +77,23 @@ caches up to 1,024 saved offsets per feed without retaining their payloads.
 The evidence cache favors the requested paging edge, including the
 newest rows on the initial open. It retains up to 256 records and 1 MiB of
 UTF-8 string data per feed. History revision changes invalidate the engine cache.
+Provider notices arrive as ordinary system or error records with optional
+display metadata for the title, category and tone. The record text carries the
+title and any displayable detail, so older desktops can still read it.
+Recognized user stops stay attached to their turn, including turns with partial
+assistant output. The completed-turn summary carries the outcome before its
+activity is opened.
+
+Provider history is the durable source for notices. When the live protocol
+reports an event before history has it, Claude and Codex retain up to 64 recent
+activity records and 256,000 characters of text per session. Saved records replace the live
+copies when they arrive. Runtime-only events are available for the lifetime of
+that engine session. Claude tool completions carry child identity only when the
+provider or the parent turn supplies the association. Native inspection keeps
+its existing ownership checks and uses the same notice projection as main chat.
+OpenCode V2 reads one provider page per inspection request and only advances the
+provider cursor after the desktop has consumed that page.
+
 Long message records include a bounded inline prefix and a revision and length
 for their complete display text. The existing scoped content read accepts that
 reference and returns up to 16,000 UTF-16 code units per page. The engine
@@ -240,6 +257,14 @@ validates the optional records, bounds and scoped session identities.
 Recent native agent completion events can carry the runtime's reported model
 and effort. Both fields are optional and Main applies the same limits as for
 live work. The renderer uses a reported selection when available.
+
+The desktop child inspector uses bounded provider pages with opaque continuations.
+OpenCode 1 and 2 follow their native cursors. Claude Code reads its local child
+transcript by record identity and uses SDK offsets when that file is unavailable.
+Display pages inside an SDK block retain its offset as new messages arrive.
+The existing unpaged provider API keeps its snapshot behavior. A child page may
+include `reportedMessage` with up to 4,000 characters and a truncation flag when
+the provider retained an outcome outside the available transcript.
 
 Engines advertising `presetEditing` accept saved preset update, reorder,
 delete and restore actions through `sessionChatCommand`. The desktop

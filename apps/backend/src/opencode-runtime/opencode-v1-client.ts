@@ -10,6 +10,16 @@ import { openCodeModel } from './opencode-transcript.js';
 export function createOpenCodeV1Client(legacy: OpencodeClient): OpenCodeClient {
   let messageClock = 0n;
   return Object.assign(legacy, {
+    childHistory: async (sessionID: string, cursor?: string, signal?: AbortSignal) => {
+      const { data, response } = await legacy.session.messages(
+        { sessionID, limit: 120, ...(cursor ? { before: cursor } : {}) },
+        { signal, throwOnError: true },
+      );
+      const next = response.headers.get('X-Next-Cursor');
+      if (data.length > 120) return { messages: data.slice(-120), partial: true as const };
+      if (!next) return { messages: data };
+      return next === cursor || next.length > 500 ? { messages: data, partial: true as const } : { messages: data, next };
+    },
     steerPrompt: async (
       sessionID: string,
       text: string,

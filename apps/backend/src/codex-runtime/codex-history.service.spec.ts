@@ -3,8 +3,114 @@ import { appendFile, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { chatWindow } from '../desktop-workspace/desktop-chat-window.js';
+import { chatAgentEntry } from '../desktop-workspace/desktop-chat-agent-tools.js';
 
 describe('CodexHistoryService', () => {
+  it('starts paginated child history at the native ordinal while retaining absolute record anchors', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-child-boundary-'));
+    try {
+      const timestamp = '2026-12-01T23:29:16Z';
+      const records = [
+        { type: 'session_meta', payload: { id: 'child', subagent_history_start_ordinal: 4, source: { subagent: { thread_spawn: { parent_thread_id: 'parent' } } } } },
+        { type: 'session_meta', payload: { id: 'parent' } },
+        { type: 'response_item', payload: { id: 'inherited', type: 'message', role: 'assistant', content: [{ text: 'Parent commentary' }] } },
+        { type: 'event_msg', payload: { type: 'turn_aborted', reason: 'interrupted', turn_id: 'parent-turn' } },
+        { type: 'response_item', payload: { id: 'own', type: 'message', role: 'assistant', content: [{ text: 'Child answer' }] } },
+        { type: 'event_msg', payload: { type: 'turn_aborted', reason: 'interrupted', turn_id: 'child-turn' } },
+      ];
+      await writeFile(join(root, 'child.jsonl'), jsonl(records.map(row => ({ ...row, timestamp }))));
+      const own = await new CodexHistoryService(root).getHistory('child');
+      expect(own).toMatchObject([
+        { id: 'own', content: 'Child answer', transcriptMessageId: 'codex-record:4' },
+        { notice: { kind: 'interruption', title: 'Agent interrupted' }, transcriptMessageId: 'codex-record:5' },
+      ]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it('pairs one native launch with its receipt and omits encrypted collaboration arguments', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-collab-receipts-'));
+    try {
+      const secret = 'gAAAAA' + 'x'.repeat(160);
+      const call = (name: string, call_id: string, args: Record<string, unknown>) => ({
+        type: 'response_item', payload: { type: 'function_call', id: call_id + '-item', name, call_id, arguments: JSON.stringify(args) },
+      });
+      const receipt = (call_id: string, output: string) => ({ type: 'response_item', payload: { type: 'function_call_output', call_id, output } });
+      const records = [
+        { type: 'session_meta', payload: { id: 'parent' } },
+        call('spawn_agent', 'start', { task_name: 'check', message: secret }),
+        { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'SubAgentActivity', kind: 'started', id: 'start',
+          agent_thread_id: 'child', agent_path: '/root/check', model: 'test-model', reasoning_effort: 'high' } } },
+        receipt('start', '{"task_name":"/root/check"}'), call('followup_task', 'follow', { target: 'check', message: secret }), receipt('follow', ''),
+      ];
+      await writeFile(join(root, 'parent.jsonl'), jsonl(records.map(row => ({ ...row, timestamp: '2026-12-01T23:29:16Z' }))));
+      const snapshot = await new CodexHistoryService(root).getSubagentSnapshot('parent');
+      expect(snapshot?.subagents).toMatchObject([{ agentId: 'child', model: 'test-model', executionStatus: 'running' }]);
+      const history = snapshot!.history;
+      expect(history).toHaveLength(4);
+      expect(JSON.stringify(chatWindow(history, []))).not.toContain(secret);
+      expect(chatAgentEntry(history[0], history[1])).toMatchObject({ operation: { type: 'native', identity: { model: 'test-model', effort: 'high' } }, result: { agentId: 'child' } });
+      expect(chatAgentEntry(history[2], history[3])).toMatchObject({ operation: { type: 'message', agents: ['child'] }, result: { status: 'running' } });
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('restores event-only collaboration in the parent chat and child registry', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-collab-events-'));
+    try {
+      const event = (payload: Record<string, unknown>, sec: number) => ({
+        type: 'event_msg', timestamp: new Date(1760000000000 + sec * 1000).toISOString(), payload,
+      });
+      await writeFile(join(root, 'parent.jsonl'), jsonl([
+        { type: 'session_meta', payload: { id: 'parent' } },
+        event({ type: 'collab_agent_spawn_end', call_id: 'spawn', new_thread_id: 'child', prompt: 'Check the queue', status: 'running' }, 1),
+        event({ type: 'collab_waiting_end', call_id: 'wait', statuses: { child: { completed: 'Reviewed' } } }, 2),
+      ]));
+      const snapshot = await new CodexHistoryService(root).getSubagentSnapshot('parent');
+      const [launch, dispatch, wait, reply] = snapshot!.history;
+      expect(chatAgentEntry(launch, dispatch)).toMatchObject({
+        operation: { type: 'native', title: 'Check the queue' }, result: { agentId: 'child', status: 'running' },
+      });
+      expect(chatAgentEntry(wait, reply)?.result?.agents).toEqual([{ agentId: 'child', status: 'completed', detail: 'Reviewed' }]);
+      expect(snapshot?.subagents).toMatchObject([{ agentId: 'child', executionStatus: 'completed' }]);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('restores a native child lifecycle and the interrupted turn that launched it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-lifecycle-'));
+    try {
+      const timestamp = '2026-12-01T10:00:00.000Z';
+      const event = (payload: Record<string, unknown>) => ({ type: 'event_msg', timestamp, payload });
+      await writeFile(join(root, 'lifecycle.jsonl'), [
+        { type: 'session_meta', payload: { id: 'lifecycle', cwd: '/repo' } },
+        event({ type: 'task_started', turn_id: 'turn1' }),
+        event({ type: 'item_completed', item: { type: 'UserMessage', id: 'prompt', content: [{ text: 'Review' }] } }),
+        event({ type: 'item_completed', item: { type: 'SubAgentActivity', id: 'launch', kind: 'started',
+          agent_thread_id: 'child', agent_path: '/root/reviewer', model: 'reviewer' } }),
+        event({ type: 'item_completed', item: { type: 'SubAgentActivity', id: 'end', kind: 'completed',
+          agent_thread_id: 'child' } }),
+        event({ type: 'item_completed', item: { type: 'agent_message', id: 'result', author: '/root/reviewer',
+          content: [{ type: 'input_text', text: 'Message Type: FINAL ANSWER\nTask name: /root\nSender: /root/reviewer\nPayload:\nChecks passed' }] } }),
+        { type: 'response_item', timestamp, payload: { type: 'agent_message', id: 'result', author: '/root/reviewer',
+          content: [
+            { type: 'input_text', text: 'Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/reviewer\nPayload:' },
+            { type: 'encrypted_content', encrypted_content: 'encrypted' },
+          ] } },
+        event({ type: 'turn_aborted', turn_id: 'turn1', reason: 'interrupted' }),
+      ].map(entry => JSON.stringify(entry)).join('\n') + '\n');
+      const snapshot = await new CodexHistoryService(root).getSubagentSnapshot('lifecycle');
+      expect(snapshot?.subagents).toMatchObject([
+        { agentId: 'child', parentToolUseId: 'launch', executionStatus: 'completed', agentPath: '/root/reviewer' },
+      ]);
+      const history = snapshot?.history;
+      expect(history).toMatchObject([
+        { id: 'prompt', kind: 'user' },
+        { id: 'launch:tool_use', kind: 'tool_use', nativeTask: { agentId: 'child' } },
+        { id: 'end', kind: 'system', nativeTask: { agentId: 'child', status: 'completed' } },
+        { id: 'result', kind: 'system', notice: { title: 'Received a final response from reviewer' },
+          agentMessage: { senderId: 'child', body: 'Checks passed' } },
+        { id: 'codex-interruption:turn1', kind: 'system', notice: { kind: 'interruption' } },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
   it('restores commentary and final phases from saved assistant receipts', async () => {
     const root = await mkdtemp(join(tmpdir(), 'codex-assistant-phase-'));
     try {
@@ -720,6 +826,8 @@ describe('CodexHistoryService', () => {
               output: '{"task_name":"/root/review"}',
             },
           },
+            { type: 'response_item', payload: { type: 'function_call', name: 'collaboration.send_message',
+              call_id: 'send', arguments: '{"target":"/root/review","message":"Also check the retry"}' } },
         ]),
       );
       await writeFile(
@@ -756,6 +864,9 @@ describe('CodexHistoryService', () => {
         }),
       ]);
       expect(two?.subagents).toEqual(one?.subagents);
+        const [launch, dispatch, send] = one!.history;
+        expect(chatAgentEntry(launch, dispatch)?.result).toMatchObject({ agentId: 'child', status: 'running' });
+        expect(chatAgentEntry(send)?.operation).toMatchObject({ type: 'message', agents: ['child'] });
       expect((await service.getSubagentSnapshot('child'))?.displayName).toBe(
         'Ada',
       );

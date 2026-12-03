@@ -120,7 +120,9 @@ export interface TaskSession {
   readonly mentionScope?: string;
   readonly title: string;
   readonly status: SessionStatus;
-  readonly kind?: 'main' | 'fork' | 'side' | 'auto' | 'delegated';
+  readonly kind?: 'main' | 'fork' | 'side' | 'auto' | 'delegated' | 'native-agent';
+  /** Provider states such as Stopped share the queued glyph but keep their own wording. */
+  readonly nativeStatus?: string;
   readonly delegatedBy?: SessionAgentReference;
   readonly agentSelection?: SessionAgentSelection;
   readonly delegationDetail?: string;
@@ -276,7 +278,7 @@ export function unloadedChildCounts(rows: readonly TaskSession[]): ReadonlyMap<s
   const loaded = new Map<string, number>();
   const summaries = new Map(rows.filter(row => !!row.childSummary).map(row => [row.id, row.childSummary!]));
   for (const row of rows) {
-    if (row.parentId && summaries.get(row.parentId)?.status === row.status)
+    if (row.kind !== 'native-agent' && row.parentId && summaries.get(row.parentId)?.status === row.status)
       loaded.set(row.parentId, (loaded.get(row.parentId) ?? 0) + 1);
   }
   return new Map([...summaries].map(([id, summary]) => [id, Math.max(0, summary.count - (loaded.get(id) ?? 0))]));

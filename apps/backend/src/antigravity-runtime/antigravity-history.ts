@@ -1,6 +1,8 @@
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
 import { splitChatMentions } from '../desktop-workspace/desktop-chat-mentions.js';
 import { splitArtefactTheme, withArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
+import { antigravityBatch } from './antigravity-children.js';
+import { acpObject } from './acp-stdio.js';
 
 const NATIVE_SCOPE = 'antigravity:native-session';
 const CONTEXT_LIMIT = 48_000;
@@ -34,11 +36,16 @@ export function visibleAntigravityItems(
   rowId: number,
   items: AgentTranscriptItem[],
 ) {
-  return (items[0]?.id === NATIVE_SCOPE ? items.slice(1) : items).map((item) =>
-    item.kind === 'user' && !item.editUnsupported
-      ? { ...item, sourceMessageId: `${rowId}:${item.id}` }
-      : item,
-  );
+  return (items[0]?.id === NATIVE_SCOPE ? items.slice(1) : items).map(item => {
+    if (item.kind === 'user' && !item.editUnsupported)
+      return { ...item, sourceMessageId: `${rowId}:${item.id}` };
+    const batch = antigravityBatch(rowId, item);
+    return batch ? {
+      ...item,
+      toolInput: { ...acpObject(item.toolInput), description: batch.agent.displayName },
+      nativeTask: { agentId: batch.agent.agentId, provider: 'antigravity' },
+    } : item;
+  });
 }
 
 export function antigravityUserPrompt(text: string, visible?: string) {

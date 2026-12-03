@@ -51,14 +51,24 @@ export class WorkingSessionsComponent {
   readonly activated = output<string>();
   readonly archiveRequested = output<TaskSession>();
   readonly deleteRequested = output<TaskSession>();
-  private readonly priorityParents = computed(() => new Set(this.sessions()
-    .filter(session => session.parentId && isWorkspacePriorityStatus(session.status))
-    .map(session => session.parentId!)));
+  private readonly parents = computed(() => new Map(this.sessions().map(session => [session.id, session.parentId])));
+  private readonly priorityParents = computed(() => {
+    const parents = this.parents();
+    const result = new Set<string>();
+    for (const session of this.sessions()) {
+      if (!session.parentId || !isWorkspacePriorityStatus(session.status)) continue;
+      result.add(session.parentId);
+      const root = parents.get(session.parentId);
+      if (root) result.add(root);
+    }
+    return result;
+  });
   protected readonly window = computed(() => {
     const selected = this.selected();
-    const parent = this.sessions().find(session => session.id === selected)?.parentId;
+    const parents = this.parents();
+    const parent = selected ? parents.get(selected) : undefined;
     const disclosure = this.disclosure();
-    return sessionWindow(this.roots(), this.cap(), parent ?? selected, this.filtered(),
+    return sessionWindow(this.roots(), this.cap(), (parent && parents.get(parent)) || parent || selected, this.filtered(),
       disclosure?.taskId === this.taskId() ? disclosure : null, this.priorityParents());
   });
   protected readonly hidden = computed(() => this.window().hidden.size);

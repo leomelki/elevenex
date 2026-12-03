@@ -422,7 +422,8 @@ export class SessionChatFixture {
       | "shell-results"
       | "reply-only"
       | "reply-only-running"
-      | "reply-boundaries",
+      | "reply-boundaries"
+      | "runtime-notices",
     id = 101,
   ): void {
     const session = this.session(id);
@@ -460,6 +461,24 @@ export class SessionChatFixture {
           ? { ...item, text: 'No completion receipt was reported for the final command.' } : item);
       if (mode === 'tools-running')
         session.state = { ...session.state, phase: 'running', canInterrupt: true };
+    }
+    if (mode === "runtime-notices") {
+      const note = (id: string, kind: 'system' | 'error', notice: NonNullable<SessionChatRecord['notice']>, detail = '') =>
+        item(id, kind, detail ? `${notice.title}
+
+${detail}` : notice.title, { notice });
+      session.items = [
+        item('n-u1', 'user', 'Rebuild the renderer and run the migration.'),
+        note('n-skill', 'system', { kind: 'skill', title: 'Loaded skill frontend-design', tone: 'info' }, 'From .claude/skills/frontend-design/SKILL.md'),
+        note('n-hook', 'error', { kind: 'hook', title: 'Hook failed: format', tone: 'danger' }, 'prettier: syntax error at line 14'),
+        note('n-bg', 'system', { kind: 'background', title: 'Background task finished', tone: 'success' }, 'pnpm db:migrate exited with code 0 after 14 s.'),
+        note('n-compact', 'system', { kind: 'compaction', title: 'Context compacted', tone: 'info' }, '182k to 41k tokens'),
+        note('n-retry', 'system', { kind: 'retry', title: 'Retrying request', tone: 'warning' }, 'Rate limit reached. Resuming in about 4 min.'),
+        item('n-a1', 'assistant', 'Both steps completed after one retry.'),
+        item('n-u2', 'user', 'Now rewrite the whole test suite.'),
+        note('n-stop', 'system', { kind: 'interruption', title: 'You stopped this turn', tone: 'warning' }),
+      ];
+      session.state = { ...session.state, phase: 'idle', canInterrupt: false, error: null };
     }
     if (mode === "reply-boundaries")
       session.items = [
@@ -636,6 +655,8 @@ export class SessionChatFixture {
     this.work(work, 101, provider);
   }
   agentReply: 'ready' | 'starting' | 'unavailable' | 'error' = 'ready';
+  /** Per-agent page facts for inspector scenes (failure, partial history, result only). */
+  readonly agentPages = new Map<string, Partial<SessionChatAgentPage>>();
   async agent(input: SessionChatAgentRead): Promise<BackendResult<SessionChatAgentPage>> {
     if (this.agentReply === 'error') return { ok: false, error: { code: 'transport', message: 'The agent transcript could not be read. Try again.' } };
     const work = this.session(input.sessionId).state.work;
@@ -658,6 +679,7 @@ export class SessionChatFixture {
         item('agent-test-result', 'tool_result', 'PASS src/payments/retry-claims.spec.ts\n  ✓ shares one claim across concurrent requests (41 ms)', { toolId: 'agent-test' }),
         item('agent-answer', 'assistant', 'The transaction boundary is safe. Both requests share the original claim.\n\n```ts\nconst claim = await retries.claim(key);\n```'),
       ], before: input.before || this.agentReply !== 'ready' ? null : 'earlier', availability: this.agentReply === 'ready' ? 'available' : this.agentReply, message: '',
+      ...this.agentPages.get(input.agentId),
     } };
   }
   usage(planUsage: SessionChatState["planUsage"], id = 101): void {
@@ -1136,10 +1158,12 @@ export class SessionChatFixture {
       const stopped = work?.running.find((item) => item.id === action.id);
       if (!work || !stopped)
         return { ok: false, error: { code: "http", status: 409, message: "This background work already finished." } };
-      const event: SessionChatWorkEvent = { id: `finished:${action.id}`, kind: "finished", tone: "info", title: `${stopped.label} stopped`, detail: "", at: new Date().toISOString() };
+      const event: SessionChatWorkEvent = { id: `finished:${action.id}`, kind: "finished", tone: "info", title: `${stopped.label} stopped`, detail: "", at: new Date().toISOString(),
+        ...(stopped.agentId ? { agentId: stopped.agentId, agentStatus: "stopped" } : {}) };
       session.state = {
         ...session.state,
         work: {
+            ...work,
           running: work.running.filter((item) => item.id !== action.id),
           recent: [
             event,

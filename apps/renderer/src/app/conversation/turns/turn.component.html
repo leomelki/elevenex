@@ -138,22 +138,25 @@
     </div>
   }
   <ex-fold [open]="status() !== 'live'"
-    ><footer>
+    ><footer #outcomeRegion>
       @if (agentCards().length) {
         <div class="agent-outcomes" aria-label="Agents in this turn">
           @for (card of agentCards(); track card.id) {
             @let state = agentState(card.status);
             @let target = card.target;
             @if (target) {
+                @let answer = target.kind === 'session' && card.status === 'waiting';
+                @let actionLabel = card.title + ' · ' + (answer ? 'Open to answer' : (card.target?.kind === 'native' ? 'Open · ' : 'Inspect · ') + state.label);
               <button exButton variant="ghost" size="sm" type="button" class="agent-chip"
-                [attr.aria-label]="card.title + ' · ' + state.label"
-                [exTooltip]="card.title + ' · ' + state.label"
-                [disabled]="agentNavigationDisabled() && target.kind === 'session'"
+                  [class.needs-answer]="answer" [attr.aria-label]="actionLabel"
+                  [exTooltip]="actionLabel"
+                  [disabled]="agentNavigationDisabled() && answer"
                 [attr.data-agent-session]="target.kind === 'session' ? target.session.sessionId : null"
                 (click)="openAgent(card, $event)">
                 <ex-status-glyph [status]="state.glyph" [size]="12" />
                 <ex-agent-mark [harness]="card.selection?.provider" mark="A" />
                 <span>{{ card.title }}</span>
+                  @if (answer) { <span class="answer-label">Answer</span><ex-icon name="hand" [size]="12" /> }
               </button>
             } @else {
               <span class="agent-chip" [attr.aria-label]="card.title + ' · ' + state.label">

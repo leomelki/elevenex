@@ -15,9 +15,58 @@ export function textValue(value: unknown): string | undefined {
 /** Fernet transport envelopes are not a readable assignment or assistant response. */
 export function readableText(value: unknown): string | undefined {
   const text = textValue(value);
-  return text && !/^gAAAAA[A-Za-z0-9_-]{100,}={0,2}$/.test(text)
+  return text && !/^gAAAAA[A-Za-z0-9_-]{100,}={0,2}$/.test(text.trim())
     ? text
     : undefined;
+}
+
+/** Full paths and short names are usable only while each has a unique owner. */
+export function indexCodexAgentPath(aliases: Map<string, string | undefined>, path: string | undefined, id: string): void {
+  if (!path) return;
+  for (const key of [path, path.split('/').at(-1)]) {
+    if (key) aliases.set(key, aliases.has(key) && aliases.get(key) !== id ? undefined : id);
+  }
+}
+
+/** Some Codex transports encrypt the assignment while retaining its routing
+ * fields. Keep the receiver and any readable blocks for the desktop. */
+export function readableCollaborationInput(input: RecordValue): RecordValue {
+  const clean = { ...input };
+  for (const key of ['message', 'prompt', 'description']) {
+    if (typeof clean[key] === 'string' && !readableText(clean[key])) delete clean[key];
+  }
+  if (Array.isArray(clean.items)) clean.items = clean.items.filter(item => {
+    const block = record(item);
+    return block.type !== 'encrypted_content' && !(typeof block.text === 'string' && !readableText(block.text));
+  });
+  return clean;
+}
+
+/** A saved spawn function and its lifecycle notification can have distinct
+ * item IDs but share one call ID. The function owns the card and receipt. */
+export function mergeCodexSpawnActivities(items: ClaudeTranscriptItem[]): ClaudeTranscriptItem[] {
+  const calls = new Map<string, ClaudeTranscriptItem>();
+  const activities = new Map<string, ClaudeTranscriptItem>();
+  for (const item of items) {
+    if (item.kind !== 'tool_use' || !item.toolUseId) continue;
+    if (collaborationTool(item.providerToolName ?? item.toolName) === 'spawn_agent')
+      calls.set(item.toolUseId, item);
+    else if (item.toolKind === 'task_agent' && item.nativeTask?.provider === 'codex')
+      activities.set(item.toolUseId, item);
+  }
+  if (!activities.size || !calls.size) return items;
+  return items.flatMap(item => {
+    const id = item.toolUseId;
+    if (!id || !calls.has(id) || !activities.has(id)) return [item];
+    const activity = activities.get(id)!;
+    if (item === activity) return [];
+    if (item !== calls.get(id)) return [item];
+    const input = record(item.toolInput);
+    const metadata = record(activity.toolInput);
+    return [{ ...item, nativeTask: activity.nativeTask, toolInput: {
+      ...metadata, ...input, description: input.prompt ?? metadata.description ?? input.description,
+    } }];
+  });
 }
 function json(value: unknown): RecordValue {
   try {
@@ -135,6 +184,7 @@ export function subagentThreadMetadata(
 export class CodexSubagentTracker {
   readonly agents = new Map<string, ClaudeSubagentState>();
   readonly liveItems = new Map<string, Map<string, ClaudeTranscriptItem>>();
+  readonly partialLiveHistory = new Set<string>();
   private readonly liveOrder = new Map<
     string,
     { agentId: string; itemId: string; bytes: number }
@@ -158,6 +208,7 @@ export class CodexSubagentTracker {
     const items =
       this.liveItems.get(agentId) ?? new Map<string, ClaudeTranscriptItem>();
     if (bytes > 16 * 1024 * 1024) {
+      this.partialLiveHistory.add(agentId);
       items.delete(item.id);
       return;
     }
@@ -173,6 +224,7 @@ export class CodexSubagentTracker {
     while (this.liveBytes > 16 * 1024 * 1024 || this.liveOrder.size > 1200) {
       const oldestKey = this.liveOrder.keys().next().value!;
       const oldest = this.liveOrder.get(oldestKey)!;
+      this.partialLiveHistory.add(oldest.agentId);
       this.liveItems.get(oldest.agentId)?.delete(oldest.itemId);
       this.liveBytes -= oldest.bytes;
       this.liveOrder.delete(oldestKey);
@@ -270,10 +322,33 @@ export class CodexSubagentTracker {
     history: ClaudeTranscriptItem[],
     rootId: string,
     senderId = rootId,
-    aliases: ReadonlyMap<string, string> = new Map(),
+    aliases: ReadonlyMap<string, string | undefined> = new Map(),
   ): void {
     const calls = new Map<string, ClaudeTranscriptItem>();
+    const targets = new Map(aliases);
     for (const item of history) {
+      const task = item.nativeTask;
+      if (task?.provider === 'codex' && task.agentId !== rootId && task.agentId !== senderId) {
+        const old = this.agents.get(task.agentId);
+        if (item.kind === 'tool_use' && !old) {
+          const input = record(item.toolInput);
+          indexCodexAgentPath(targets, textValue(input.agent_path), task.agentId);
+          this.upsert(task.agentId, {
+            parentAgentId: senderId === rootId ? undefined : senderId,
+            parentToolUseId: item.toolUseId,
+            agentPath: textValue(input.agent_path),
+            model: task.model,
+            reasoningEffort: textValue(input.reasoning_effort),
+            executionStatus: 'running',
+            startedAt: item.timestamp,
+          }, item.timestamp);
+        } else if (item.kind === 'system' && old && task.status && item.timestamp >= old.timestamp) {
+          this.upsert(task.agentId, {
+            executionStatus: task.status === 'stopped' ? 'interrupted' : task.status,
+            ...(task.detail ? { lastAssistantMessage: task.detail } : {}),
+          }, item.timestamp);
+        }
+      }
       if (item.kind === 'tool_use' && item.toolUseId)
         calls.set(item.toolUseId, item);
       if (item.kind !== 'tool_result' || !item.toolUseId) continue;
@@ -285,15 +360,17 @@ export class CodexSubagentTracker {
       if (tool === 'spawn_agent') {
         const taskName = textValue(output.task_name);
         const id =
-          textValue(output.agent_id ?? output.agentId) ??
-          (taskName ? aliases.get(taskName) : undefined);
+          textValue(output.agent_id ?? output.agentId) ?? call.nativeTask?.agentId ??
+          (taskName ? targets.get(taskName) : undefined);
         if (!id || id === rootId || id === senderId) continue;
+        indexCodexAgentPath(targets, taskName, id);
+        const launchState = record(output.agentsStates)[id];
         this.upsert(
           id,
           {
             parentAgentId: senderId === rootId ? undefined : senderId,
             parentToolUseId: call.toolUseId,
-            agentPath: taskName,
+            agentPath: taskName ?? textValue(record(call.toolInput).agent_path),
             prompt: readableText(input.message ?? input.prompt),
             agentType:
               textValue(input.agent_type) ??
@@ -301,16 +378,17 @@ export class CodexSubagentTracker {
               textValue(input.subagent_type) ??
               'agent',
             displayName: textValue(output.nickname ?? output.agent_nickname),
-            model: textValue(input.model),
-            reasoningEffort: textValue(input.reasoning_effort),
-            executionStatus: 'pending',
+            model: call.nativeTask?.model ?? textValue(input.model),
+            reasoningEffort: textValue(record(call.toolInput).reasoning_effort ?? input.reasoning_effort),
+            executionStatus: executionStatus(record(launchState).status ?? launchState) ?? 'pending',
             startedAt: call.timestamp,
           },
           item.timestamp,
         );
       } else {
         const states = record(output.status ?? output.agentsStates);
-        for (const [id, rawStatus] of Object.entries(states)) {
+        for (const [target, rawStatus] of Object.entries(states)) {
+          const id = targets.get(target) ?? target;
           if (!this.agents.has(id)) continue;
           const state = record(rawStatus);
           const status = executionStatus(state.status ?? rawStatus);
@@ -327,7 +405,7 @@ export class CodexSubagentTracker {
           );
         }
         const target = textValue(input.id ?? input.agent_id ?? input.target);
-        const id = target ? (aliases.get(target) ?? target) : undefined;
+        const id = target ? (targets.get(target) ?? target) : undefined;
         if (id && this.agents.has(id)) {
           const status =
             tool === 'close_agent'
@@ -346,7 +424,7 @@ export class CodexSubagentTracker {
             const target = textValue(
               state.agent_id ?? state.id ?? state.task_name ?? state.agent_name,
             );
-            const id = target ? (aliases.get(target) ?? target) : undefined;
+            const id = target ? (targets.get(target) ?? target) : undefined;
             if (!id || !this.agents.has(id)) continue;
             const status = executionStatus(state.status ?? state.agent_status);
             this.upsert(
@@ -371,7 +449,7 @@ export function delegatedTaskNames(history: ClaudeTranscriptItem[]): string[] {
     history
       .filter(
         (item) =>
-          item.kind === 'tool_use' &&
+          item.kind === 'tool_use' && !item.nativeTask?.agentId &&
           collaborationTool(item.providerToolName ?? item.toolName) ===
             'spawn_agent',
       )

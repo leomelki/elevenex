@@ -7,8 +7,10 @@ export type AgentWorkTarget =
 
 export interface AgentWorkIntent {
   readonly target: AgentWorkTarget;
-  readonly action: 'open' | 'answer' | 'message' | 'stop' | 'return';
+  /** `inspect` reads an agent in place; the others navigate or change it. */
+  readonly action: 'open' | 'inspect' | 'answer' | 'message' | 'stop' | 'return';
   readonly itemId?: string;
+  readonly turnId?: string;
   readonly origin?: HTMLElement;
 }
 
@@ -33,6 +35,10 @@ export interface AgentWorkCard {
   readonly endedAt?: number;
   readonly usage?: string;
   readonly target?: AgentWorkTarget;
+  /** Where the agent lives: a harness subagent inside this turn, or a separate Elevenex session. */
+  readonly source?: 'native' | 'session';
+  /** A delegated session that belongs to another task than the parent conversation. */
+  readonly elsewhere?: true;
   readonly ownSession?: true;
   readonly stoppable?: boolean;
   readonly messages?: readonly AgentWorkMessage[];
@@ -44,14 +50,46 @@ export interface AgentWorkBoard {
   readonly waiting?: boolean;
 }
 
+/**
+ * Who delivered a message to the turn: an Elevenex session, or a harness
+ * subagent of this conversation. Both read the same way in the thread.
+ */
+export type AgentWorkSender =
+  | { readonly kind: 'session'; readonly session: SessionAgentReference }
+  | {
+    readonly kind: 'native';
+    readonly title: string;
+    readonly agentId?: string;
+    readonly selection?: SessionAgentSelection;
+    /** Present when this view can inspect the agent. */
+    readonly target?: AgentWorkTarget;
+  };
+
 export interface AgentWorkReply {
-  readonly session: SessionAgentReference;
-  readonly replyId: string;
+  readonly sender: AgentWorkSender;
+  /**
+   * How the text reached this conversation. Omitted for a reply the agent read
+   * or waited for; the others were delivered to the turn.
+   */
+  readonly delivery?: 'message' | 'assignment' | 'completed' | 'failed' | 'stopped' | 'unavailable' | 'decision';
+  /** Correlates a completed delegation with its wait receipt in the same turn. */
+  readonly assignmentId?: number;
+  /** The source item in the agent's transcript, when known. */
+  readonly replyId?: string;
   readonly text: string;
   readonly truncated: boolean;
+  /** The harness kept the text private, for example as encrypted content. */
+  readonly withheld?: true;
   readonly files?: readonly SessionChatChangedFile[];
   readonly totalFiles?: number;
   readonly sharedChanges?: boolean;
+}
+
+export function agentSenderTitle(sender: AgentWorkSender): string {
+  return sender.kind === 'session' ? sessionAgentTitle(sender.session) : sender.title;
+}
+export function agentSenderSelection(sender: AgentWorkSender): SessionAgentSelection | undefined {
+  return sender.kind === 'session' ? sender.session.selection : sender.selection;
 }
 
 export interface AgentWorkAction {
@@ -66,7 +104,7 @@ export function sessionAgentTitle(session: SessionAgentReference): string {
 }
 
 const harnessLabels: Readonly<Record<string, string>> = {
-  claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi',
+  claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', pi: 'Pi', antigravity: 'Antigravity',
 };
 export function agentIdentity(selection?: SessionAgentSelection, includeHarness = false): string {
   if (!selection) return '';

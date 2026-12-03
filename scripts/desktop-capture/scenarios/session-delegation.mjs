@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-/** Parent-to-child and native inspector flows through the production connected workspace. */
+/** Delegated sessions and native agent conversations through the connected workspace. */
 export default async function* (capture) {
   await capture.evaluate(() => { if (location.pathname !== '/connected-workspace') location.href = '/connected-workspace'; });
   await capture.waitFor(() => !!document.querySelector('ex-workspace-navigation ex-task-list'));
@@ -38,7 +38,7 @@ export default async function* (capture) {
   await display(reviewer);
   await capture.waitFor(() => document.querySelector('[data-work-step="message-review"] .agent-tool')?.textContent.includes('Queued'));
   assert.deepEqual(await capture.evaluate(selector => [...document.querySelectorAll(selector + ' button')].map(
-    button => button.getAttribute('aria-label')), reviewer), ['Stop Review the retry boundary', 'Open session for Review the retry boundary']);
+    button => button.getAttribute('aria-label')), reviewer), ['Stop Review the retry boundary', 'Inspect Review the retry boundary', 'Open session for Review the retry boundary']);
   await capture.cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 3, y: 110 });
   await finish();
   yield { name: 'light-running-board', inspect: [board, reviewer, parentRow + ' .disclosure'] };
@@ -79,16 +79,16 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('ex-agent-work-reply')?.checkVisibility());
   await capture.waitFor(selector => document.activeElement?.matches(selector + '[aria-disabled="true"]'), stop);
   await capture.press('Tab');
-  await capture.waitFor(selector => document.activeElement?.matches(selector + ' .primary-action') &&
+  await capture.waitFor(selector => document.activeElement?.matches(selector + ' .inspect') &&
     !document.querySelector(selector + ' .stop')?.checkVisibility(), reviewer);
-  assert.match(await capture.evaluate(() => document.querySelector('ex-agent-work-board .wait-line').textContent), /Review the retry boundary replied/);
+  assert.equal(await capture.evaluate(selector => !!document.querySelector(selector + ' .activity'), reviewer), false);
   await display('ex-agent-work-reply');
   await capture.hover('ex-agent-work-reply header strong');
   await finish();
   yield { name: 'dark-reply-handoff', inspect: [board, 'ex-agent-work-reply', 'ex-agent-work-reply .mark'] };
   await activate('ex-agent-work-reply footer button[aria-expanded="false"]');
   await capture.waitFor(() => document.querySelector('ex-agent-work-reply ex-markdown [aria-level="3"]')?.checkVisibility());
-  await activate('ex-agent-work-reply [data-agent-session="202"]');
+  await activate('ex-agent-work-reply [data-agent-session="202"] button');
   await capture.waitFor(() => document.querySelector('.handoff')?.textContent.includes('Coordinate the retry fix'));
   assert.equal(await capture.evaluate(() => document.querySelector('ex-chat').textContent.includes('[Elevenex')), false);
   await finish();
@@ -103,12 +103,33 @@ export default async function* (capture) {
   yield { name: 'dark-settled-turn', inspect: ['.agent-outcomes', 'ex-turn footer'] };
   const inspect = '.agent-outcomes button[aria-label^="Audit the callback paths"]';
   await capture.click(inspect);
-  await capture.waitFor(() => document.querySelector('.agent-dialog .pinned-result')?.checkVisibility());
+  await capture.waitFor(() => document.querySelector('.agent-conversation .pinned-result')?.checkVisibility());
   await finish();
-  yield { name: 'dark-native-agent-result', inspect: ['.agent-dialog', '.pinned-result', '.agent-dialog .assignment'] };
-  await capture.press('Escape');
-  await capture.waitFor(() => !document.querySelector('.agent-dialog'));
-  assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), inspect), true);
+  yield { name: 'dark-native-agent-result', inspect: ['.agent-conversation', '.pinned-result', '.agent-conversation .assignment'] };
+  await capture.click('.agent-conversation .agent-breadcrumb button');
+  await capture.waitFor(() => !document.querySelector('.agent-conversation'));
+
+  // A delegated session inspects in the same modal, reading the child transcript without leaving the parent.
+  const sessionChip = '.agent-outcomes button[aria-label^="Review the retry boundary"]';
+  await capture.click(sessionChip);
+  await capture.waitFor(() => document.querySelector('.agent-dialog .open-session')?.checkVisibility() &&
+    document.querySelector('.agent-dialog .pinned-result')?.textContent.includes('Both requests can reach the provider'));
+  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .lineage').textContent), /Codex session started by the parent agent/);
+  assert.match(await capture.evaluate(() => document.querySelector('.agent-dialog .siblings .position').textContent), /1 of 2/);
+  await finish();
+  yield { name: 'dark-session-inspector', inspect: ['.agent-dialog', '.agent-dialog .open-session', '.agent-dialog .siblings'] };
+  // The dialog stays within delegated sessions. Native agents open in the workspace.
+  await capture.press('ArrowDown', 1);
+  await capture.waitFor(() => document.querySelector('.agent-dialog h2')?.textContent.includes('Write regression tests') &&
+    document.querySelector('.agent-dialog .open-session'));
+  await finish();
+  yield { name: 'dark-delegated-sibling', inspect: ['.agent-dialog', '.agent-dialog .siblings'] };
+  await capture.press('ArrowUp', 1);
+  await capture.waitFor(() => document.querySelector('.agent-dialog .open-session')?.checkVisibility());
+  await capture.click('.agent-dialog .open-session');
+  await capture.waitFor(() => !document.querySelector('.agent-dialog') && document.querySelector('.delegation-breadcrumb')?.checkVisibility());
+  await capture.click('.delegation-breadcrumb button');
+  await capture.waitFor(() => document.querySelector('.agent-outcomes')?.checkVisibility());
 
   await capture.viewport(850, 860);
   await capture.reducedMotion(true);

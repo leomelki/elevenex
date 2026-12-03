@@ -5,7 +5,7 @@ function elementOf(elements: readonly BrowserElementContext[], caption: string) 
   const element = elements.find(row => row.attachment === caption);
   return element ? { element: element.reference, marker: element.marker } : {};
 }
-import type { SessionChatItem, SessionChatState } from "@elevenex/shared";
+import type { SessionChatChangedFile, SessionChatChangeSummary, SessionChatItem, SessionChatRecord, SessionChatState } from "@elevenex/shared";
 import type { ChatExchange, ToolImage, WorkStep } from "../conversation";
 import { completedTurnRecords, type OpenTurnWork } from "./session-chat-turn-work";
 import { reconcileClaudeBlocks } from "./session-chat-claude-blocks";
@@ -16,7 +16,10 @@ import {
   sessionToolDetailsSource,
   sessionToolKind,
 } from "./session-chat-tools";
+import { hasNotice, interruption, noticeStep } from "./session-chat-notice";
 import { sessionToolHeading, sessionToolIcon, sessionToolResultHeading } from "./session-tool-heading";
+import { isAgentMessage, startsChatTurn } from "./session-chat-turn-boundary";
+import { agentMessageSteps, inboundNoticeStep } from "./session-chat-agent-messages";
 
 export interface PendingChatPrompt {
   readonly id: string;
@@ -42,7 +45,7 @@ interface ProjectedStep {
   readonly pairedResult: boolean;
   readonly running: boolean;
   readonly renderId: string;
-  readonly step: WorkStep;
+  readonly steps: readonly WorkStep[];
 }
 interface ProjectionCache {
   turns: ReadonlyMap<string, ProjectedTurn>;
@@ -108,6 +111,66 @@ function epoch(timestamp: string): number | undefined {
   const value = Date.parse(timestamp);
   return Number.isFinite(value) ? value : undefined;
 }
+
+interface TurnClock {
+  /** Worked seconds through the latest timed record. */
+  readonly worked: number;
+  /** Whether any record after the start has a time. */
+  readonly measured: boolean;
+  /** Epoch ms a live count runs from, so idle waits stay excluded. */
+  readonly liveFrom: number;
+}
+/**
+ * Matches the engine's compact turn duration. A message that arrives after the
+ * agent settled on a reply resumes the clock; the wait before it is not work.
+ */
+function turnClock(startedAt: number, records: readonly SessionChatRecord[]): TurnClock {
+  let worked = 0;
+  let latest = startedAt;
+  let measured = false;
+  let settled = false;
+  let liveFrom = startedAt;
+  for (const item of records) {
+    const at = epoch(item.timestamp);
+    measured ||= at !== undefined;
+    if (at !== undefined && at > latest) {
+      if (settled && isAgentMessage(item)) liveFrom = at - worked;
+      else worked += at - latest;
+      latest = at;
+    }
+    // Runtime notices and change captures can follow a reply without being work.
+    if (item.kind !== 'system') settled = item.kind === 'assistant' && item.assistantPhase !== 'commentary';
+  }
+  return { worked: worked / 1000, measured, liveFrom };
+}
+/** Combine change captures in order, as the engine does for a resumed turn. */
+function combineCaptures(summaries: readonly SessionChatChangeSummary[]): SessionChatChangeSummary | undefined {
+  if (summaries.length <= 1) return summaries[0];
+  const files = new Map<string, SessionChatChangedFile>();
+  for (const summary of summaries)
+    for (const file of summary.files) {
+      const earlier = files.get(file.path);
+      files.set(file.path, earlier ? {
+        path: file.path,
+        status: earlier.status === 'A' && file.status === 'M' ? 'A' : file.status,
+        add: earlier.add + file.add, del: earlier.del + file.del,
+      } : file);
+    }
+  const omitted = summaries.reduce((sum, summary) => sum + Math.max(0, summary.total - summary.files.length), 0);
+  const sources = [...new Set(summaries.flatMap(summary => summary.sources ?? []))];
+  const notice = summaries.find(summary => summary.notice)?.notice;
+  return {
+    files: [...files.values()],
+    total: files.size + omitted,
+    ...(omitted ? { lineTotals: summaries.reduce((totals, summary) => ({
+      add: totals.add + (summary.lineTotals?.add ?? summary.files.reduce((sum, file) => sum + file.add, 0)),
+      del: totals.del + (summary.lineTotals?.del ?? summary.files.reduce((sum, file) => sum + file.del, 0)),
+    }), { add: 0, del: 0 }) } : {}),
+    ...(summaries.some(summary => summary.shared) ? { shared: true as const } : {}),
+    ...(sources.length ? { sources } : {}),
+    ...(notice ? { notice } : {}),
+  };
+}
 /** Inline media belongs to the message that produced it. */
 function messageText(item: SessionChatItem): string {
   if (item.error || !item.media?.length) return item.text;
@@ -172,8 +235,10 @@ function projectExchanges(
   const hasAliases = !!(cache?.claudeRenderIds.size || reconciled.renderIds.size);
   let savedThrough = -1;
   let savedTurn: SessionChatItem['completedTurn'];
+  /** Agent messages by the turn they continue. */
+  const owners = new Map<string, string>();
   for (const [position, item] of reconciled.items.entries()) {
-    if (item.kind === "user") {
+    if (startsChatTurn(item)) {
       savedTurn = item.completedTurn;
       savedThrough = -1;
       // A refresh or adjacent page can overlap a compact turn with its raw
@@ -181,7 +246,7 @@ function projectExchanges(
       if (savedTurn) {
         for (let i = position + 1; i < reconciled.items.length; i++) {
           const following = reconciled.items[i]!;
-          if (following.kind === 'user') break;
+          if (startsChatTurn(following)) break;
           if (following.id === savedTurn.endId) {
             savedThrough = i;
             break;
@@ -190,9 +255,9 @@ function projectExchanges(
       }
       const previous = cache?.turns.get(item.id);
       if (previous?.source[0] === item) {
-        const { prompt, mentions, attachments, time, startedAt } = previous.exchange;
+        const { prompt, mentions, attachments, time } = previous.exchange;
         groups.push({ id: item.id, promptItem: item, prompt, mentions, attachments,
-          time: time ?? '', startedAt, items: [] });
+          time: time ?? '', startedAt: epoch(item.timestamp), items: [] });
         continue;
       }
       const browser = parseBrowserElements(item.text);
@@ -211,7 +276,11 @@ function projectExchanges(
       });
     } else {
       if (position <= savedThrough || savedTurn?.reply.some(reply => reply.id === item.id)) continue;
-      if (!groups.length || groups.at(-1)?.promptItem?.completedTurn)
+      // Until the engine projects a resumed saved turn again, its agent message
+      // and the rows after it continue the compact record. Other raw rows
+      // cannot join a sealed span.
+      const last = groups.at(-1);
+      if (!last || (last.promptItem?.completedTurn && !last.items.length && !isAgentMessage(item)))
         groups.push({
           id: "history-" + item.id,
           prompt: "",
@@ -220,7 +289,8 @@ function projectExchanges(
         });
       // Raw activity after a complete saved span can arrive before its new
       // prompt receipt. Do not attribute it to the sealed turn.
-      groups.at(-1)?.items.push(item);
+      groups.at(-1)!.items.push(item);
+      if (item.kind === 'user') owners.set(item.id, groups.at(-1)!.id);
     }
   }
   // A steer can introduce a user row before an existing call receives its
@@ -230,13 +300,17 @@ function projectExchanges(
   const retained = new Map<string, ProjectedTurn>();
   const author = state?.providers?.find(provider => provider.id === state.provider)?.label ?? state?.provider ?? 'Agent';
   const exchanges = groups.map((group, index): ChatExchange => {
-    const completed = group.promptItem?.completedTurn;
+    const saved = group.promptItem?.completedTurn;
     const entry = work?.get(group.id);
-    const activity = completed && entry?.revision === completed.revision ? entry : undefined;
+    const activity = saved && entry?.revision === saved.revision ? entry : undefined;
+    // A saved turn resumed by an agent message reads as one open turn.
+    const continuation = saved ? group.items : [];
+    const completed = continuation.length ? undefined : saved;
     const current = atLiveTail && index === groups.length - 1;
+    const active = state?.activePromptId;
     const live = !completed &&
       (state?.phase === "running" || state?.phase === "waiting") &&
-      (state.activePromptId ? group.id === state.activePromptId : current);
+      (active ? group.id === (owners.get(active) ?? active) : current);
     // A history slice can belong to the active turn without receiving live rows.
     const liveUpdates = live && atLiveTail;
     const signature = JSON.stringify([
@@ -257,12 +331,13 @@ function projectExchanges(
     }
     const replyStart = completed && activity?.items ? activity.replyOffset ?? completed.beforeReply : 0;
     const turnId = activity?.replyOffset === undefined ? undefined : group.id;
-    const records = completed ? completedTurnRecords(completed, activity) : group.items;
+    const savedRecords = saved ? completedTurnRecords(saved, activity) : group.items;
+    const records = continuation.length ? [...savedRecords, ...continuation] : savedRecords;
     const localLinks = new TranscriptToolLinks();
     localLinks.add(records);
-    const links = completed ? localLinks : liveLinks;
+    const links = saved ? localLinks : liveLinks;
     const external: SessionChatItem[] = [];
-    if (!completed) {
+    if (!saved) {
       for (const item of records) {
         const key = item.toolId ?? item.id;
         const peer = item.kind === 'tool_use' && !localLinks.results.has(key) ? links.results.get(key)
@@ -319,7 +394,7 @@ function projectExchanges(
     const followingIds = finalEnd > finalStart ? new Set(records.slice(finalEnd).map(renderId)) : undefined;
     const steps: WorkStep[] = records
       .filter((_item, index) => index < finalStart || index >= finalEnd)
-      .flatMap((item): WorkStep[] => {
+      .flatMap((item): readonly WorkStep[] => {
         if (isEmptyAssistant(item)) return [];
         const pairedResult = isPairedResult(item);
         const viewedResult = isViewedImageResult(item, viewCalls);
@@ -333,8 +408,10 @@ function projectExchanges(
         const id = renderId(item);
         if (old && old.result === result && old.pairedResult === pairedResult &&
           old.running === running && old.renderId === id)
-          return [old.step];
+          return old.steps;
         const project = (): WorkStep[] => {
+          if (isAgentMessage(item)) return agentMessageSteps(item, id);
+          if (hasNotice(item)) return [inboundNoticeStep(item, id) ?? { ...noticeStep(item, id), agentEntry: item.agent }];
           if (item.kind === "tool_use") {
             const receipt = item.receipt;
             const deferredTool = sessionToolDetailsSource(item, result, turnId);
@@ -410,11 +487,12 @@ function projectExchanges(
           ];
         };
         const projected = project();
-        if (projected[0]) cache?.steps.set(item, { result, pairedResult, running, renderId: id, step: projected[0] });
+        if (projected.length) cache?.steps.set(item, { result, pairedResult, running, renderId: id, steps: projected });
         return projected;
       });
     const captured = completed ? completed.changes : group.promptItem?.turnChanges ??
-      records.filter(item => item.kind === 'system' && item.changes).at(-1)?.changes;
+      combineCaptures([...(saved?.changes ? [saved.changes] : []),
+        ...(saved ? continuation : records).flatMap(item => item.kind === 'system' && item.changes ? [item.changes] : [])]);
     const reported = new Map<string, NonNullable<SessionChatItem['changes']>['files'][number]>();
     let sharedChanges = captured?.shared;
     if (!completed && !captured) {
@@ -426,22 +504,28 @@ function projectExchanges(
     }
     const files = captured?.files ?? [...reported.values()];
     const filesTotal = captured?.total ?? files.length;
-    const endedAt = completed || live ? undefined : records.reduce<number | undefined>((latest, item) => {
-      const at = epoch(item.timestamp);
-      return at === undefined || (latest !== undefined && latest >= at) ? latest : at;
-    }, undefined);
+    // A resumed saved turn counts on from its recorded duration.
+    const priorWork = continuation.length ? saved?.duration ?? 0 : 0;
+    const clockStart = continuation.length ? epoch(continuation[0]!.timestamp) : group.startedAt;
+    const clockRecords = continuation.length ? continuation.slice(1) : records;
+    const clock = completed || clockStart === undefined ? undefined : turnClock(clockStart, clockRecords);
     const duration = completed ? completed.duration :
-      !live && group.startedAt !== undefined && endedAt !== undefined
-        ? Math.max(0, (endedAt - group.startedAt) / 1000)
-        : undefined;
+      !live && clock && (clock.measured || continuation.length) ? priorWork + clock.worked : undefined;
+    // The turn component counts a live turn from `startedAt`. Shift it so the
+    // count continues from the work done before the latest resumption.
+    const startedAt = live && clock ? clock.liveFrom - priorWork * 1000 : group.startedAt;
     const answer = records.slice(finalStart, finalEnd)
       .filter(item => item.kind === 'assistant' && !isEmptyAssistant(item)).map(messageText).join("\n\n");
+    const stoppedBy = !live ? interruption(records) : undefined;
+    const savedStop = !live && completed?.interrupted === true;
+    const stopped = stoppedBy?.notice.tone !== 'danger' ? stoppedBy : undefined;
+    const stoppedTurn = !!stopped || savedStop;
     const exchange: ChatExchange = {
       id: group.id,
       prompt: group.prompt,
       promptEditable: group.promptItem?.editable,
       sender: group.promptItem?.sender,
-      agentIndex: completed?.agents,
+      agentIndex: saved?.agents,
       mentions: group.mentions,
       attachments: group.id === pending?.id ? pending.attachments : group.attachments,
       time: group.time,
@@ -455,12 +539,15 @@ function projectExchanges(
         lastActivity?.kind === "assistant",
       status: live
         ? "live"
-        : current && state?.phase === "error"
+        : stoppedTurn
+          ? "stopped"
+          : stoppedBy?.notice.tone === 'danger' || (current && state?.phase === "error")
           ? "failed"
           : "done",
-      ...(completed ? { deferredWork: {
-        counts: completed.counts,
-        failures: completed.failures,
+      ...(saved ? { deferredWork: {
+        counts: saved.counts,
+        failures: saved.failures,
+        events: saved.events,
         busy: !!activity?.busy,
         ready: !!activity?.items,
         error: activity?.error,
@@ -468,7 +555,7 @@ function projectExchanges(
       steps: previous?.exchange.steps.length === steps.length && steps.every((step, i) => step === previous.exchange.steps[i])
         ? previous.exchange.steps : steps,
       duration,
-      startedAt: group.startedAt,
+      startedAt,
       files: previous?.exchange.files?.length === files.length && files.every((file, i) => file === previous.exchange.files?.[i])
         ? previous.exchange.files : files,
       filesTotal,
@@ -486,7 +573,7 @@ function projectExchanges(
       author,
       harness: state?.provider,
       mark: (state?.provider ?? "EX").slice(0, 2).toUpperCase(),
-      error: current ? (state?.error ?? "") : "",
+      error: stoppedBy?.notice.title ?? (stoppedTurn ? "" : current ? (state?.error ?? "") : ""),
     };
     retained.set(group.id, { source, signature, renderIds, pending: ownPending, work: activity, exchange });
     return exchange;

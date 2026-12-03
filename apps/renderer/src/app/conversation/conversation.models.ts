@@ -188,6 +188,8 @@ export interface WorkStep {
   readonly agentBoard?: AgentWorkBoard;
   readonly agentReply?: AgentWorkReply;
   readonly agentAction?: AgentWorkAction;
+  /** Provider activity (skills, hooks, compaction, stops) shown as a row. Never counted as a tool call. */
+  readonly marker?: "event";
 }
 export interface WorkGroup {
   readonly id: string;
@@ -236,6 +238,8 @@ export interface SessionTask {
 export interface DeferredTurnWork {
   readonly counts: Readonly<Partial<Record<SessionChatToolCategory, number>>>;
   readonly failures: number;
+  /** Provider events in the saved turn; absent from older engines. */
+  readonly events?: number;
   readonly busy: boolean;
   readonly ready: boolean;
   readonly error?: 'failed' | 'changed' | 'too-large';

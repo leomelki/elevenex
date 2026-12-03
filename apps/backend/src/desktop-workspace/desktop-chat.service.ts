@@ -9,6 +9,7 @@ import { executeChatAction } from './desktop-chat-actions.js';
 import { assertChatEditIdle, chatEditProvider, savedChatPrompt, validateChatEditId } from './desktop-chat-edit.js';
 import { chatPromptImages } from './desktop-chat-input.js';
 import { TurnChangesService } from '../agent-runtime/turn-changes.service.js';
+import type { TurnChangeDetails } from '../agent-runtime/turn-change-stats.js';
 import { ConversationExportService } from '../agent-runtime/conversation-export.service.js';
 import { splitArtefactTheme, withArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
 import {
@@ -53,6 +54,7 @@ import { mergeTranscriptRows } from '../agent-runtime/transcript-order.js';
 import { DesktopChatReplay } from './desktop-chat-replay.js';
 import { waitForChatStreamWork } from './desktop-chat-stream.js';
 import { ChatCompletedTurns, endOfChatTurn } from './desktop-chat-turns.js';
+import { startsChatTurn } from './desktop-chat-turn-boundary.js';
 import { ChatToolDetails } from './desktop-chat-tool-details.js';
 import { toolKey } from './desktop-chat-tool-links.js';
 import { SESSION_CHAT_PROMPT_LIMIT, SESSION_CHAT_TURN_WORK_LIMIT, SESSION_CHAT_TURN_WORK_MAX_LIMIT } from '@elevenex/shared';
@@ -244,6 +246,7 @@ export class DesktopChatService implements OnModuleDestroy {
         // Persisted history is read only when its identity/content can change.
         this.invalidate(sessionId, event.type === 'conversation_rewound' || event.type === 'history_snapshot' ||
           event.type === 'session_snapshot' ||
+          ((event.type === 'message_start' || event.type === 'tool_use') && record(event.payload).historyChanged === true) ||
           (event.type === 'run_state' && record(event.payload).runPhase !== 'running'));
       } };
       this.providerObservers.set(provider, observer);
@@ -740,7 +743,7 @@ export class DesktopChatService implements OnModuleDestroy {
     const index = this.historyWindowIndex(feed);
     index.align(history);
     const start = index.position(history, turnId);
-    if (start >= 0 && history[start].kind === 'user') return history.slice(start, endOfChatTurn(history, start));
+    if (start >= 0 && startsChatTurn(history[start])) return history.slice(start, endOfChatTurn(history, start));
   }
 
   async turnWork(taskId: number, sessionId: number, turnId: string, revision: string, offset: number,
@@ -1047,10 +1050,15 @@ export class DesktopChatService implements OnModuleDestroy {
         const settling = session.status !== 'archived' && !session.workspaceArchivedAt ? feed.handoff.carry(history) : [];
         const { rows } = mergeTranscriptRows(history, settling.length ? [...settling, ...live] : live);
         const prepared = prepareTurnChanges(rows, turnId);
-        if (!prepared.markerId || !prepared.details?.summaryOnly) return prepared;
-        const details = await this.turnCaptures?.reviewDetails(sessionId, session.activeAgentProvider, prepared.markerId);
-        if (!details) throw new GoneException('These changes are no longer available. Reopen the session.');
-        return prepareTurnChanges(rows, turnId, details);
+        if (!prepared.summaryMarkerIds.length) return prepared;
+        // A continued turn can have one saved capture per provider run.
+        const hydrated = new Map<string, TurnChangeDetails>();
+        for (const markerId of prepared.summaryMarkerIds) {
+          const details = await this.turnCaptures?.reviewDetails(sessionId, session.activeAgentProvider, markerId);
+          if (!details) throw new GoneException('These changes are no longer available. Reopen the session.');
+          hydrated.set(markerId, details);
+        }
+        return prepareTurnChanges(rows, turnId, hydrated);
       })();
       feed.review = {
         turnId,

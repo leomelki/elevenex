@@ -65,7 +65,7 @@ import type { StartingSession } from './session-chat-drafts';
 import { SessionChatStore, type ChatSelection } from "./session-chat.store";
 import { SessionChatContentComponent } from "./session-chat-content.component";
 import { SessionPromptEditorComponent } from './session-prompt-editor.component';
-import { SessionAgentComponent } from './session-agent.component';
+import { SessionAgentComponent, sessionInspectionKey, type InspectableAgent, type SessionAgentNavigation } from './session-agent.component';
 import { SessionActivityComponent } from "./session-activity.component";
 import { SessionChatPresets } from "./session-chat-presets";
 import { SessionPresetChangesComponent } from "./session-preset-changes.component";
@@ -75,6 +75,7 @@ import { presentSessionTool } from './session-chat-tools';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { sameBackendData } from '../backend/same-backend-data';
 import { SessionAgentTurnProjection } from './session-agent-turns';
+import { MAX_NATIVE_AGENTS_PER_CONVERSATION, type NativeAgentNavigation } from './native-agent-navigation';
 
 export interface AgentChatFocus {
   readonly selection: ChatSelection;
@@ -167,6 +168,11 @@ export class SessionChatComponent {
   readonly agentNavigationBusy = input(false);
   readonly agentNavigationError = input('');
   readonly agentSessionRequested = output<{ readonly source: ChatSelection; readonly intent: AgentWorkIntent & { readonly target: { readonly kind: 'session'; readonly session: SessionAgentReference } } }>();
+  readonly nativeSidebar = input(false);
+  readonly nativeAgent = input<NativeAgentNavigation | null>(null);
+  readonly nativeAgentsObserved = output<{ readonly source: ChatSelection; readonly agents: readonly NativeAgentNavigation[]; readonly history: string }>();
+  readonly nativeAgentRequested = output<{ readonly source: ChatSelection; readonly agent: NativeAgentNavigation }>();
+  readonly nativeAgentClosed = output<void>();
   /** Without a tab, the browser picks on its current page. */
   readonly browserPickRequested = output<ChatSelection & { readonly tabId?: string }>();
   pickBrowserElement(tabId?: string): void {
@@ -271,12 +277,70 @@ export class SessionChatComponent {
   readonly message = computed(
     () => this.store.error() || this.store.streamError() || this.store.state()?.error || "",
   );
+  protected readonly turnShowsError = computed(() => {
+    if (this.store.error() || this.store.streamError() || !this.chat()?.scroll()?.atEnd()) return false;
+    const last = this.exchanges().at(-1);
+    return last?.status === 'failed' && !!last.error && last.error === this.store.state()?.error;
+  });
   protected readonly opening = computed(() => !!this.selection() && this.active() && this.store.loading() &&
     !this.store.state() && !this.store.starting() && !this.store.offline() && !this.message());
   readonly copiedCode = signal<string | null>(null);
   readonly agentId = signal<string | null>(null);
   readonly agentOrigin = signal<HTMLElement | null>(null);
-  readonly inspectedStatus = computed(() => this.store.state()?.work?.recent.find(item => item.agentId === this.agentId())?.agentStatus);
+  private readonly inspectedTurnId = signal<string | undefined>(undefined);
+  /** The delegated session being inspected; null while a native agent is open. Retained when its card scrolls out. */
+  readonly inspectedSession = signal<SessionAgentReference | null>(null);
+  /** One agent can be resumed in several turns. Navigate siblings on the board that was opened. */
+  readonly agentSiblings = computed(() => {
+    const id = this.agentId();
+    if (!id) return [];
+    const turn = this.inspectedTurnId();
+    const exchanges = this.exchanges();
+    for (let index = exchanges.length - 1; index >= 0; index--) {
+      const exchange = exchanges[index]!;
+      if (turn && exchange.id !== turn) continue;
+      const agents = (exchange.agentCards ?? []).flatMap(card => !card.target || (this.nativeSidebar() && card.target.kind === 'native') ? [] : [{
+        card, agentId: card.target.kind === 'native' ? card.target.agentId : sessionInspectionKey(card.target.session),
+        title: card.title, session: card.target.kind === 'session' ? card.target.session : undefined,
+      }]);
+      if (turn || agents.some(agent => agent.agentId === id)) return agents;
+    }
+    return [];
+  });
+  readonly inspectedCard = computed(() => this.agentSiblings().find(agent => agent.agentId === this.agentId())?.card);
+  readonly inspectedStatus = computed(() => {
+    const session = this.inspectedSession();
+    if (session) {
+      const card = this.inspectedCard();
+      const progress = this.store.state()?.work?.sessions?.find(item => item.session.sessionId === session.sessionId);
+      // The durable wait or blocking launch can arrive before Activity settles.
+      // A newer run in the same child is still visible when inspecting its current transcript.
+      const activityAt = Math.max(Date.parse(progress?.startedAt ?? '') || 0, Date.parse(progress?.endedAt ?? '') || 0);
+      if (card?.endedAt !== undefined && card.endedAt >= activityAt) return card.status;
+      return progress?.status ?? card?.status;
+    }
+    const recorded = this.inspectedCard()?.status;
+    return this.store.state()?.work?.recent.find(item => item.agentId === this.agentId())?.agentStatus ??
+      (recorded === 'unavailable' ? undefined : recorded);
+  });
+  protected inspect(agent: InspectableAgent, origin?: HTMLElement | null, turnId?: string): void {
+    if (origin !== undefined) {
+      this.agentOrigin.set(origin);
+      this.inspectedTurnId.set(turnId);
+    }
+    this.inspectedSession.set(agent.session ?? null);
+    this.agentId.set(agent.agentId);
+  }
+  protected closeInspector(): void {
+    this.agentId.set(null);
+    this.inspectedSession.set(null);
+  }
+  /** Explicit navigation from a session inspector closes it and follows the existing intent path. */
+  protected inspectorNavigated(navigation: SessionAgentNavigation): void {
+    const origin = this.agentOrigin() ?? undefined;
+    this.closeInspector();
+    this.agentIntent({ target: { kind: 'session', session: navigation.session }, action: navigation.action, origin });
+  }
   /** The inspected agent's live Activity record, while it is still listed. */
   readonly agentWork = computed(() => {
     const id = this.agentId();
@@ -285,6 +349,40 @@ export class SessionChatComponent {
       null
     );
   });
+  protected readonly nativeAgentWork = computed(() => {
+    const source = this.selection(), agent = this.nativeAgent();
+    return source && agent && this.store.ownsSelection(source)
+      ? this.store.state()?.work?.running.find(item => item.agentId === agent.agentId) ?? null : null;
+  });
+  private readonly nativeHistory = computed(() => {
+    const state = this.store.state();
+    return state ? state.provider + ':' + (state.historyRewrite ?? '') : null;
+  });
+  private readonly nativeAgents = computed<readonly NativeAgentNavigation[]>(() => {
+    const state = this.store.state();
+    if (!state) return [];
+    const entries = new Map<string, NativeAgentNavigation>();
+    for (const exchange of this.exchanges()) {
+      for (const card of exchange.agentCards ?? []) {
+        if (card.target?.kind !== 'native') continue;
+        const agentId = card.target.agentId;
+        entries.set(agentId, { agentId, title: card.title, status: card.status, detail: card.detail, selection: card.selection });
+      }
+    }
+    for (const item of [...(state.work?.recent ?? [])].reverse()) {
+      if (!item.agentId || !item.agentStatus || entries.has(item.agentId)) continue;
+      entries.set(item.agentId, { agentId: item.agentId,
+        title: item.title.replace(/ (?:finished|failed|interrupted|stopped|closed|unavailable)$/, ''),
+        status: item.agentStatus, detail: item.detail, selection: { provider: state.provider, model: item.model, effort: item.effort } });
+    }
+    for (const item of state.work?.running ?? []) {
+      if (!item.agentId || !item.inspectable) continue;
+      const saved = entries.get(item.agentId);
+      entries.set(item.agentId, { agentId: item.agentId, title: item.title || saved?.title || item.label,
+        status: item.status ?? 'running', detail: item.detail, selection: { provider: state.provider, model: item.model ?? saved?.selection?.model, effort: item.effort ?? saved?.selection?.effort } });
+    }
+    return [...entries.values()].slice(-MAX_NATIVE_AGENTS_PER_CONVERSATION);
+  }, { equal: equalViewData });
   readonly contentId = signal<string | null>(null);
   readonly editingPrompt = signal<string | null>(null);
   readonly identity = computed(
@@ -632,6 +730,14 @@ export class SessionChatComponent {
       untracked(() => this.media.update(selection, items));
     });
     effect(() => {
+      const source = this.selection();
+      if (!this.nativeSidebar() || !source || this.creation() || !this.store.ownsSelection(source)) return;
+      const history = this.nativeHistory();
+      if (history === null) return;
+      const agents = this.nativeAgents();
+      untracked(() => this.nativeAgentsObserved.emit({ source, agents, history }));
+    });
+    effect(() => {
       this.identity();
       this.presetFlow.reset();
       this.editingPrompt.set(null);
@@ -643,6 +749,7 @@ export class SessionChatComponent {
       this.store.viewRevision();
       this.contentId.set(null);
       this.agentId.set(null);
+      this.inspectedSession.set(null);
       this.agentOrigin.set(null);
       this.moreDecisions.set(false);
       this.stoppingAgents.clear();
@@ -707,7 +814,7 @@ export class SessionChatComponent {
       const at = this.store.state()?.unseenCompletionAt;
       const ready = !this.store.loading() && !this.store.historical() && !this.store.next();
       const atEnd = this.chat()?.scroll()?.atEnd();
-      if (at && ready && atEnd && this.active() && this.foreground() && !this.visibility.hidden() && !this.element.closest('[inert], [hidden]'))
+      if (at && ready && atEnd && !this.nativeAgent() && this.active() && this.foreground() && !this.visibility.hidden() && !this.element.closest('[inert], [hidden]'))
         untracked(() => { void this.store.markSeen(); });
     });
     effect((cleanup) => {
@@ -749,8 +856,19 @@ export class SessionChatComponent {
   }
   protected agentIntent(intent: AgentWorkIntent): void {
     if (intent.target.kind === 'native') {
-      this.agentOrigin.set(intent.origin ?? null);
-      this.agentId.set(intent.target.agentId);
+      if (intent.action === 'stop') {
+        const id = intent.target.agentId;
+        const work = this.store.state()?.work?.running.find(row => row.agentId === id && row.stoppable);
+        if (work && !this.archived() && !this.agentNavigationDisabled())
+          void this.store.perform({ type: 'stop-background', id: work.id });
+        return;
+      }
+      this.openNativeAgent(intent.target.agentId, intent.origin, intent.turnId);
+      return;
+    }
+    if (intent.action === 'inspect') {
+      const session = intent.target.session;
+      this.inspect({ agentId: sessionInspectionKey(session), title: session.title ?? '', session }, intent.origin ?? null, intent.turnId);
       return;
     }
     const source = this.selection();
@@ -760,6 +878,27 @@ export class SessionChatComponent {
       return;
     }
     this.agentSessionRequested.emit({ source, intent: { ...intent, target: intent.target } });
+  }
+  protected openNativeAgent(agentId: string, origin?: HTMLElement, turnId?: string): void {
+    if (!this.nativeSidebar()) {
+      this.inspect({ agentId, title: '' }, origin ?? null, turnId);
+      return;
+    }
+    const source = this.selection();
+    const card = turnId && this.exchanges().find(turn => turn.id === turnId)?.agentCards?.find(card =>
+      card.target?.kind === 'native' && card.target.agentId === agentId);
+    const agent = this.nativeAgents().find(agent => agent.agentId === agentId) || (card ? {
+      agentId, title: card.title, status: card.status, detail: card.detail, selection: card.selection,
+    } : undefined);
+    if (source && agent && this.store.ownsSelection(source)) this.nativeAgentRequested.emit({ source, agent });
+  }
+  protected stopNativeAgent(): void {
+    const agent = this.nativeAgent();
+    if (agent) this.agentIntent({ target: { kind: 'native', agentId: agent.agentId }, action: 'stop' });
+  }
+  protected answerNativeAgent(): void {
+    this.nativeAgentClosed.emit();
+    afterNextRender(() => this.focusDecision(), { injector: this.injector });
   }
   private async stopDelegate(source: ChatSelection, session: SessionAgentReference): Promise<void> {
     const id = session.sessionId;

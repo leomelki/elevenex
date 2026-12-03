@@ -245,6 +245,31 @@ describe('CodexRuntimeService', () => {
     }
   });
 
+  it('updates one plan notice for the owned turn and preserves model reroutes in the timeline', async () => {
+    const { service, appServer } = createService();
+    const wire = wireAppServerTurn(appServer);
+    const notify = (method: string, params: Record<string, unknown>) =>
+      wire.notificationHandler({ method, params: { threadId: 'thread-1', turnId: 'turn-1', ...params } });
+    try {
+      const pending = service.submitPrompt(7, 'Run the checks');
+      await new Promise(setImmediate);
+      notify('turn/plan/updated', { plan: [{ step: 'Run tests', status: 'inProgress' }] });
+      notify('model/rerouted', { fromModel: 'initial-model', toModel: 'fallback-model' });
+      notify('model/rerouted', { threadId: 'other', fromModel: 'secret', toModel: 'different' });
+      notify('turn/plan/updated', { plan: [{ step: 'Run tests', status: 'completed' }] });
+      await new Promise(setImmediate);
+      expect((await service.getRuntimeState(7)).liveItems).toMatchObject([
+        { id: 'codex-plan:turn-1', kind: 'system', content: 'Plan updated\n\nDone · Run tests' },
+        { id: 'codex-reroute:turn-1', kind: 'system', notice: { kind: 'model', tone: 'warning' },
+          content: 'Codex switched models\n\ninitial-model → fallback-model' },
+      ]);
+      notify('turn/completed', { turn: { id: 'turn-1', status: 'completed' } });
+      await pending;
+    } finally {
+      service.onModuleDestroy();
+    }
+  });
+
   it('forwards only successful patch completions and command boundaries for the owned turn', async () => {
     const capture = { id: 'capture' };
     const changes = {
@@ -676,6 +701,34 @@ describe('CodexRuntimeService', () => {
       type: 'agent_message',
       text: 'My reply.',
     });
+  });
+  it('keeps raw collaboration receipts separate from the live assistant and scopes them to the owning turn', async () => {
+    const { service, appServer } = createService();
+    const wire = wireAppServerTurn(appServer);
+    const events: Array<{ type: string; payload: { item?: { id: string; kind: string; content?: string } } }> = [];
+    service.on('event', event => events.push(event));
+    const run = service.submitPrompt(7, 'Check the result');
+    await new Promise(setImmediate);
+    const item = {
+      id: 'handback', type: 'agent_message',
+      content: [{ type: 'input_text', text: 'Message Type: FINAL ANSWER\nTask name: /root\nSender: /root/hello one\nPayload:\nHello!' }],
+    };
+    const notify = (method: string, fields: Record<string, unknown> = {}) => wire.notificationHandler({
+      method, params: { threadId: 'thread-1', turnId: 'turn-1', ...fields },
+    });
+    notify('item/agentMessage/delta', { itemId: 'reply', delta: 'Checking.' });
+    notify('rawResponseItem/completed', { item, turnId: 'another-turn' });
+    notify('rawResponseItem/completed', { item, threadId: 'another-thread' });
+    notify('rawResponseItem/completed', { item: { ...item, id: 'ordinary', type: 'message' } });
+    notify('rawResponseItem/completed', { item });
+    notify('item/agentMessage/delta', { itemId: 'handback', delta: 'Late transport text' });
+    notify('item/completed', { item });
+    notify('turn/completed', { turn: { id: 'turn-1', status: 'completed' } });
+    await run;
+    expect(events.filter(event => event.type === 'message_start').map(event => event.payload.item)).toEqual([
+      expect.objectContaining({ id: 'reply', kind: 'assistant', content: 'Checking.' }),
+      expect.objectContaining({ id: 'handback', kind: 'system', content: 'Received a final response from hello one\n\nHello!' }),
+    ]);
   });
   it('publishes live context only for owned children, independently of the idle parent and lifecycle', () => {
     const { service } = createService();

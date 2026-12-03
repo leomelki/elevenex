@@ -1,4 +1,5 @@
 import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpenCodeMessage } from './opencode-transcript-store.js';
 
 export type OpenCodeSteerReceipt = (signal: AbortSignal) => Promise<boolean>;
 
@@ -60,6 +61,11 @@ export interface OpenCodeClient {
   };
   event: Pick<OpencodeClient['event'], 'subscribe'>;
   /** Protocol-specific operations implemented by the adapters. */
+  childHistory(
+    sessionID: string,
+    cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<{ messages: OpenCodeMessage[]; next?: string; partial?: true }>;
   moveSession?(sessionID: string, directory: string): Promise<void>;
   rewindHistory?(sessionID: string, messageID: string): Promise<void>;
   steerPrompt?(

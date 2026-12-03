@@ -1,9 +1,11 @@
-import { isSessionChatDeliveryId } from '@elevenex/shared';
+import { isSessionChatDeliveryId, startsSessionTurn } from '@elevenex/shared';
 import { parseChangeSummary } from "./session-chat-changes";
 import { parseChatReuse } from './session-chat-cache';
 import { parseAgentContext, parseAgentEntry, parseAgentSender, parseDelegatedWork } from './session-agent-values';
 import {
   SESSION_CHAT_FULL_TIMELINE_SLOTS,
+  SESSION_CHAT_INBOUND_DELIVERIES,
+  SESSION_CHAT_NOTICE_KINDS,
   SESSION_CHAT_OPENING_RECORDS,
   SESSION_CHAT_OPENING_TURNS,
   SESSION_CHAT_PROMPT_LIMIT,
@@ -26,6 +28,8 @@ import type {
   SessionChatAction,
   SessionChatEvent,
   SessionChatItem,
+  SessionChatInbound,
+  SessionChatNotice,
   SessionChatRecord,
   SessionChatCompletedTurn,
   SessionChatTurnTimelineRow,
@@ -177,6 +181,8 @@ function item(value: unknown): SessionChatRecord {
   if (assistantPhase !== undefined && (kind !== 'assistant' ||
     (assistantPhase !== 'commentary' && assistantPhase !== 'final'))) throw invalid();
   const mentions = raw['mentions'] === undefined ? undefined : sessionMentions(raw['mentions']);
+  const notice = raw['notice'] === undefined ? undefined : parseNotice(raw['notice']);
+  if (notice && kind !== 'system' && kind !== 'error') throw invalid();
   if (mentions && kind !== 'user') throw invalid();
   const editable = raw['editable'];
   if (editable !== undefined && (editable !== true || kind !== 'user')) throw invalid();
@@ -206,10 +212,34 @@ function item(value: unknown): SessionChatRecord {
     ...(mentions === undefined ? {} : { mentions }),
     ...(sender ? { sender } : {}),
     ...(agent ? { agent } : {}),
+    ...(notice ? { notice } : {}),
     ...(raw["media"] !== undefined ? { media: mediaReferences(raw["media"]) } : {}),
     ...(raw["execution"] !== undefined ? { execution: execution(raw["execution"]) } : {}),
     ...(raw["changes"] !== undefined ? { changes: parseChangeSummary(raw["changes"]) } : {}),
   };
+}
+function parseNotice(value: unknown): SessionChatNotice {
+  const raw = chatObject(value);
+  const kind = SESSION_CHAT_NOTICE_KINDS.find(kind => kind === raw['kind']);
+  const tone = raw['tone'];
+  const title = chatText(raw['title'], 240);
+  if (!kind || !title.trim() || (tone !== 'info' && tone !== 'success' && tone !== 'warning' && tone !== 'danger'))
+    throw invalid();
+  const inbound = raw['inbound'] === undefined ? undefined : parseInbound(raw['inbound']);
+  if (inbound && kind !== 'agent') throw invalid();
+  return { kind, title, tone, ...(inbound ? { inbound } : {}) };
+}
+/** A delivery this release does not know stays a plain notice rather than failing the page. */
+function parseInbound(value: unknown): SessionChatInbound | undefined {
+  const raw = chatObject(value);
+  const name = raw['name'] === undefined ? undefined : chatText(raw['name'], 240);
+  const agentId = raw['agentId'] === undefined ? undefined : chatText(raw['agentId'], 256);
+  if (agentId !== undefined && !/^[\w-]{1,256}$/.test(agentId)) throw invalid();
+  const withheld = raw['withheld'];
+  if (withheld !== undefined && withheld !== true) throw invalid();
+  const delivery = SESSION_CHAT_INBOUND_DELIVERIES.find(delivery => delivery === raw['delivery']);
+  if (!delivery) return undefined;
+  return { delivery, ...(name?.trim() ? { name } : {}), ...(agentId ? { agentId } : {}), ...(withheld ? { withheld } : {}) };
 }
 function sessionMentions(value: unknown) {
   const mentions = array(value, 8, value => {
@@ -364,7 +394,7 @@ function timelineRow(value: unknown, turnId: string): SessionChatTurnTimelineRow
     };
   }
   const row = activityItem(raw, false);
-  if (row.kind === 'user' || row.kind === 'tool_use' || row.kind === 'tool_result') throw invalid();
+  if (startsSessionTurn(row) || row.kind === 'tool_use' || row.kind === 'tool_result') throw invalid();
   return row;
 }
 
@@ -391,7 +421,7 @@ export function parseTurnWorkPage(value: unknown, input: SessionChatTurnWorkRead
   const end = offset + items.length;
   const nextOffset = end < total ? end : null;
   if (!items.length || end > total || raw['nextOffset'] !== nextOffset ||
-    items.some(row => row.kind === 'user' || !row.id || row.id === turnId || row.receipt?.id === turnId || row.invocation?.id === turnId) ||
+    items.some(row => startsSessionTurn(row) || !row.id || row.id === turnId || row.receipt?.id === turnId || row.invocation?.id === turnId) ||
     new Set(items.map(row => row.id)).size !== items.length) throw invalid();
   return { taskId, sessionId, turnId, revision, offset, items, total, nextOffset };
 }
@@ -408,6 +438,8 @@ function historyItem(value: unknown, summaryAllowed: boolean, detailsAllowed: bo
   const total = workCount(turn['total']);
   const beforeReply = workCount(turn['beforeReply']);
   const failures = workCount(turn['failures']);
+  if (turn['interrupted'] !== undefined && turn['interrupted'] !== true) throw invalid();
+  const events = turn['events'] === undefined ? 0 : workCount(turn['events']);
   const reply = array(turn['reply'], SESSION_CHAT_TURN_REPLY_LIMIT, item);
   const agents = turn['agents'] === undefined ? undefined : array(turn['agents'], 16, value => parseAgentEntry(value, false));
   if (!row.id || !endId || endId === row.id || !total || beforeReply > total ||
@@ -419,11 +451,13 @@ function historyItem(value: unknown, summaryAllowed: boolean, detailsAllowed: bo
     const value = categoryCounts[category];
     return value === undefined ? [] : [[category, workCount(value)]];
   }));
-  if (Object.values(counts).reduce((sum, count) => sum + count, 0) > total) throw invalid();
+  if (Object.values(counts).reduce((sum, count) => sum + count, 0) + events > total) throw invalid();
   return {
     ...row,
     completedTurn: {
       revision: contentRevision(turn['revision']), endId, total, beforeReply, failures, counts, reply,
+      ...(turn['interrupted'] === true ? { interrupted: true } : {}),
+      ...(events ? { events } : {}),
       ...(agents?.length ? { agents } : {}),
       ...(turn['duration'] === undefined ? {} : { duration: number(turn['duration']) }),
       ...(turn['changes'] === undefined ? {} : { changes: parseChangeSummary(turn['changes'], SESSION_CHAT_TURN_FILES_LIMIT) }),
@@ -461,6 +495,7 @@ function agentContext(value: unknown): SessionChatAgentContext {
 export function parseChatAgentPage(value: unknown, agentId: string): SessionChatAgentPage {
   const raw = chatObject(value);
   if (raw["agentId"] !== agentId) throw invalid();
+  const reported = raw["reportedMessage"] === undefined ? undefined : chatObject(raw["reportedMessage"]);
   return {
     agentId, label: chatText(raw["label"], 240), status: oneOf(raw["status"], agentStatuses),
     ...(raw["title"] === undefined ? {} : { title: chatText(raw["title"], 300) }),
@@ -471,6 +506,8 @@ export function parseChatAgentPage(value: unknown, agentId: string): SessionChat
     items: array(raw["items"], 80, item), before: nullable(raw["before"], 2000),
     availability: oneOf(raw["availability"], ["available", "starting", "unavailable", "error"] as const),
     message: chatText(raw["message"], 1000),
+    ...(raw["history"] === undefined ? {} : { history: oneOf(raw["history"], ["partial"] as const) }),
+    ...(reported ? { reportedMessage: { text: chatText(reported["text"], 4000), truncated: bool(reported["truncated"]) } } : {}),
   };
 }
 function work(value: unknown, sessionId?: number, taskId?: number): SessionChatWork {
@@ -844,7 +881,7 @@ export function parseChatPageWindow(
   if (opening) {
     let turns = 0, records = items.length;
     for (const item of items) {
-      if (item.kind === 'user') turns++;
+      if (item.completedTurn || startsSessionTurn(item)) turns++;
       records += item.completedTurn?.reply.length ?? 0;
     }
     if (turns > SESSION_CHAT_OPENING_TURNS || records > SESSION_CHAT_OPENING_RECORDS) throw invalid();

@@ -6,6 +6,7 @@ import { SessionChatClient } from '../backend/session-chat-client.service';
 import { WorkspaceWritingJournal } from '../workspace/workspace-writing-journal';
 import { ambiguousChatDelivery, checkChatDelivery } from './session-chat-delivery';
 import type { ChatSelection } from './session-chat.store';
+import { lastTurnPromptId } from './session-chat-turn-boundary';
 
 export interface WaitingChatAction {
   readonly id: string;
@@ -168,7 +169,7 @@ export class SessionChatOutbox {
         if (!page.ok) { this.update(item.id, { status: 'failed', error: 'Could not reach this conversation. The queued action was not sent.' }); continue; }
         if (this.editing() === item.id) continue;
         const latest = this.items().find(entry => entry.id === item.id)!;
-        if (!this.applicable(latest, page.value.state, [...page.value.items].reverse().find(entry => entry.kind === 'user')?.id ?? null)) {
+        if (!this.applicable(latest, page.value.state, lastTurnPromptId(page.value.items))) {
           this.update(item.id, { status: 'failed', error: 'The request changed while disconnected. Nothing was sent. Review the conversation.' }); continue;
         }
         this.update(item.id, { status: 'sending' }, false);

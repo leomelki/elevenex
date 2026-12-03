@@ -7,7 +7,7 @@
       #workTitle
       type="button"
       class="inspect"
-      [attr.aria-label]="(view().session ? 'Open ' : 'Inspect ') + view().title + (view().identity ? ' · ' + view().identity : '')"
+      [attr.aria-label]="'Open ' + view().title + (view().identity ? ' · ' + view().identity : '')"
       [disabled]="!!view().session && sessionsDisabled()" (click)="inspect(workTitle)"
     >
       @if (view().item.kind === 'agent') { <ex-agent-mark [harness]="view().session?.selection?.provider ?? harness()" mark="A" /> }

@@ -4,7 +4,7 @@ import { ArtefactStore } from '../../artefacts/artefact-store';
 import { CodePanelComponent } from '../../code';
 import { isTaskArtefactFilePath, isTaskArtefactPart, taskArtefactMarkdownLink, type TaskArtefactAddress, type CodeTarget, type CodeFileIntent } from '@elevenex/shared';
 import type { TaskBrowserWindowContext } from '@elevenex/shared';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { TaskBrowserComponent, type BrowserComposerIntent } from '../../task-browser';
 import { TaskTerminalComponent, type TerminalQuestion, type TerminalBrowserState } from '../../task-terminal';
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
@@ -202,6 +202,7 @@ export class MachineWorkspaceComponent {
   private readonly setupStarted = signal(false);
   readonly onboarding = computed(() => this.launch() !== 'idle' || (!!this.store.scopeId() && !this.store.loading() && !this.store.projects().length && (!this.store.error() || this.setupStarted())));
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly injector = inject(Injector);
   private source: CreateProjectIntent | null = null;
   private flights: Animation[] = [];
   private disposers: (() => void)[] = [];
@@ -458,7 +459,17 @@ export class MachineWorkspaceComponent {
       else this.root.querySelector<HTMLButtonElement>(`[data-task-id="${starting.taskId}"] header .add button`)?.focus({ preventScroll: true });
     });
   }
-  focusWriting(): void { this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true }); }
+  backFromNativeAgent(): void {
+    const parent = this.store.selected();
+    this.store.closeNativeAgent();
+    afterNextRender(() => {
+      if (parent && this.store.selected() === parent)
+        this.root.querySelector<HTMLButtonElement>(`[data-session-id="${parent.sessionId}"] > button.select`)?.focus({ preventScroll: true });
+    }, { injector: this.injector });
+  }
+  focusWriting(): void {
+    if (!this.store.selectedNativeAgent()) this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true });
+  }
   closePanel(): void { this.codeFile.set(null); this.panelOpen.set(false); this.wideReview.set(false); }
   togglePanel(): void { if (this.panelOpen()) this.closePanel(); else this.panelOpen.set(true); }
 

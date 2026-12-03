@@ -1,17 +1,30 @@
-<ex-modal-layer
-  [open]="open()"
-  [from]="origin()"
-  (closeRequested)="close()"
-  (closed)="closed.emit()"
->
+@if (inline()) {
+  <ng-container [ngTemplateOutlet]="transcriptView" />
+} @else {
+  <ex-modal-layer [open]="open()" [from]="origin()" (closeRequested)="close()" (closed)="closed.emit()">
+    <ng-container [ngTemplateOutlet]="transcriptView" />
+  </ex-modal-layer>
+}
+<ng-template #transcriptView>
   <section
-    class="agent-dialog"
-    role="dialog"
-    aria-modal="true"
+    [class]="inline() ? 'agent-conversation' : 'agent-dialog'"
+    (keydown)="navigate($event)"
+    [attr.role]="inline() ? 'region' : 'dialog'"
+    [attr.aria-modal]="inline() ? null : 'true'"
     [attr.aria-labelledby]="titleId"
+    [attr.aria-keyshortcuts]="siblings().length > 1 ? 'Alt+ArrowUp Alt+ArrowDown' : null"
     tabindex="-1"
     [attr.inert]="open() ? null : ''"
   >
+    @if (inline()) {
+      <div class="agent-breadcrumb">
+        <button exButton size="sm" variant="ghost" type="button"
+          [attr.aria-label]="'Back to ' + (parentTitle() || 'parent conversation')" (click)="backRequested.emit()">
+          <ex-icon name="back" [size]="13" />{{ parentTitle() || 'Parent conversation' }}
+        </button>
+        <span>Native subagent</span>
+      </div>
+    }
     <header>
       <span class="mark" [attr.data-tone]="state().tone" aria-hidden="true">
         @if (provider(); as provider) {
@@ -19,7 +32,7 @@
         } @else { <ex-icon name="subtask" [size]="16" /> }
       </span>
       <div class="heading">
-        <h2 [id]="titleId" tabindex="-1" cdkFocusInitial>
+        <h2 #transcriptHeading [id]="titleId" tabindex="-1" cdkFocusInitial>
           {{ heading() }}
           @if (identity()) {
             <span class="role">{{ identity() }}</span>
@@ -31,8 +44,8 @@
             @if (agentRole()) {
               <span class="fact">{{ agentRole() }}</span>
             }
-            @if (page.model) {
-              <span class="fact">{{ page.model }}</span>
+            @if (modelLabel(); as model) {
+              <span class="fact">{{ model }}</span>
             }
             @if (usage()) {
               <span class="fact">{{ usage() }}</span>
@@ -52,6 +65,12 @@
         </div>
       </div>
       <div class="head-actions">
+        @if (session(); as session) {
+          <button exButton variant="ghost" size="sm" type="button" class="open-session"
+            [attr.data-agent-session]="session.sessionId" [disabled]="unreachable()" (click)="requestNavigation('open')">
+            Open session <ex-icon name="forward" [size]="12" />
+          </button>
+        }
         <ex-icon-button
           icon="refresh"
           size="sm"
@@ -59,20 +78,43 @@
           [disabled]="busy() || unreachable()"
           (pressed)="refresh()"
         />
-        <ex-icon-button
-          icon="x"
-          size="sm"
-          label="Close agent details"
-          (pressed)="close()"
-        />
+        @if (inline()) {
+          @if (canStop()) {
+            <button exButton size="sm" variant="ghost" type="button" [disabled]="stopDisabled()" (click)="stopRequested.emit()">
+              <ex-icon name="stop" [size]="13" />Stop
+            </button>
+          }
+        } @else {
+          <ex-icon-button icon="x" size="sm" label="Close agent details" (pressed)="close()" />
+        }
       </div>
     </header>
+
+    <p class="lineage">
+      <ex-icon name="subtask" [size]="12" />{{ lineage() }}
+    </p>
+
+    @if (failure() !== undefined) {
+      <p class="banner danger" role="status">
+        <ex-icon name="x" [size]="14" />
+        <span class="grow"><strong>Agent failed.</strong> {{ failure() || 'The harness reported no reason.' }}</span>
+        @if (session()) {
+          <button exButton variant="secondary" size="sm" type="button" [disabled]="unreachable()" (click)="requestNavigation('message')">Open to retry</button>
+        }
+      </p>
+    }
+    @if (page()?.history === 'partial') {
+      <p class="banner" role="note">
+        <ex-icon name="clock" [size]="14" />
+        <span class="grow"><strong>Partial history.</strong> Only part of this agent’s transcript is available.</span>
+      </p>
+    }
 
     @if (result(); as result) {
       <section class="pinned-result" aria-label="Agent result">
         <div class="result-head">
           <ex-status-glyph [status]="state().tone" [size]="14" />
-          <strong>Result</strong>
+          <strong>{{ result.reported ? (result.truncated ? 'Last reported message · excerpt' : 'Last reported message') : result.truncated ? 'Result excerpt' : 'Result' }}</strong>
           <button exButton size="sm" variant="ghost" type="button" class="result-copy"
             (click)="copyRequested.emit(result.text)"><ex-icon name="copy" [size]="12" />Copy</button>
         </div>
@@ -82,7 +124,7 @@
             @if (!resultLong() || resultOpen()) {
               <ex-markdown [source]="result.text" [copiedCode]="copiedCode()"
                 (copyCode)="copyRequested.emit($event)" (openLink)="linkRequested.emit($event)"
-                (openFile)="fileLinkRequested.emit($event)" (openPage)="notice.set(pageNotice)" />
+                (openFile)="openFile($event)" (openPage)="notice.set(pageNotice)" />
             }
           </div>
         </ex-fold>
@@ -92,7 +134,7 @@
             (click)="resultOpen.set(!resultOpen())">{{ resultOpen() ? 'Show less' : 'Show result' }}</button>
         }
       </section>
-    } @else if (work()?.detail; as detail) {
+    } @else if (failure() === undefined && work()?.detail; as detail) {
       <p class="banner" role="status">{{ detail }}</p>
     }
 
@@ -124,7 +166,17 @@
     @if (status() === "waiting") {
       <p class="banner attention" role="status">
         <ex-icon name="hand" [size]="14" />
-        This agent is waiting on a decision. Answer it in the main conversation.
+        @if (session()) {
+          <span class="grow">This session is waiting on a decision.</span>
+          <button exButton variant="secondary" size="sm" type="button" [disabled]="unreachable()" (click)="requestNavigation('answer')">
+            Open to answer <ex-icon name="hand" [size]="12" />
+          </button>
+        } @else {
+          <span class="grow">This agent is waiting on a decision in the parent conversation.</span>
+          @if (inline() && canAnswer()) {
+            <button exButton variant="secondary" size="sm" type="button" (click)="answerRequested.emit()">View parent decision</button>
+          }
+        }
       </p>
     }
     @if (unreachable()) {
@@ -191,14 +243,17 @@
             />
             <h3>
               {{
-                page.availability === "starting"
+                result() ? "No other activity"
+                : page.availability === "starting" || (page.availability === "available" && status() === "running" && !page.before)
                   ? "Waiting for the first message"
                   : page.availability === "error"
                     ? "Transcript could not be loaded"
                     : "No retained messages"
               }}
             </h3>
-            <p>{{ page.message || "Refresh to check for new messages." }}</p>
+            <p>{{ result()?.reported ? "The harness returned a message without a full transcript."
+              : result() ? "The result above is the only message after the assignment."
+              : page.message || (status() === "running" || status() === "pending" ? "New activity will appear here." : "No transcript activity is available.") }}</p>
           </div>
         }
         <ol class="entries">
@@ -216,7 +271,7 @@
                     [copiedCode]="copiedCode()"
                     (copyCode)="copyRequested.emit($event)"
                     (openLink)="linkRequested.emit($event)"
-                    (openFile)="fileLinkRequested.emit($event)"
+                    (openFile)="openFile($event)"
                   />
                 }
                 @case ("tool_result") {
@@ -230,7 +285,7 @@
                     [copiedCode]="copiedCode()"
                     (copyCode)="copyRequested.emit($event)"
                     (openLink)="linkRequested.emit($event)"
-                    (openFile)="fileLinkRequested.emit($event)"
+                    (openFile)="openFile($event)"
                   />
                 }
                 @case ("thinking") {
@@ -257,23 +312,37 @@
                   </div>
                 }
                 @case ("error") {
-                  <div class="callout danger" role="note">
-                    <ex-icon name="x" [size]="14" />
-                    <p>{{ row.item.text }}</p>
-                  </div>
+                  @if (noticeOf(row.item); as notice) {
+                    <ng-container
+                      [ngTemplateOutlet]="noticeRow"
+                      [ngTemplateOutletContext]="{ $implicit: notice }"
+                    />
+                  } @else {
+                    <div class="callout danger" role="note">
+                      <ex-icon name="x" [size]="14" />
+                      <p>{{ row.item.text }}</p>
+                    </div>
+                  }
                 }
                 @case ("system") {
-                  <p class="system">{{ row.item.text }}</p>
+                  @if (noticeOf(row.item); as notice) {
+                    <ng-container
+                      [ngTemplateOutlet]="noticeRow"
+                      [ngTemplateOutletContext]="{ $implicit: notice }"
+                    />
+                  } @else {
+                    <p class="system">{{ row.item.text }}</p>
+                  }
                 }
                 @case ("user") {
                   <div class="from-parent">
-                    <span class="overline">Message from the main agent</span>
+                    <span class="overline">{{ messageSource(row.item) }}</span>
                     <ex-markdown
                       [source]="row.item.text"
                       [copiedCode]="copiedCode()"
                       (copyCode)="copyRequested.emit($event)"
                       (openLink)="linkRequested.emit($event)"
-                      (openFile)="fileLinkRequested.emit($event)"
+                      (openFile)="openFile($event)"
                       (openPage)="notice.set(pageNotice)"
                     />
                   </div>
@@ -285,7 +354,7 @@
                     [copiedCode]="copiedCode()"
                     (copyCode)="copyRequested.emit($event)"
                     (openLink)="linkRequested.emit($event)"
-                    (openFile)="fileLinkRequested.emit($event)"
+                    (openFile)="openFile($event)"
                     (openPage)="notice.set(pageNotice)"
                   />
                 }
@@ -302,6 +371,16 @@
     </ex-chat-scroll>
 
     <footer>
+      @if (siblings().length > 1 && position() >= 0) {
+        <div class="siblings" role="group" aria-label="Agents in this turn">
+          <ex-icon-button icon="chevron-up" size="sm" [label]="previous() ? 'Previous agent: ' + previous()!.title : 'No previous agent'"
+            [disabled]="!previous()" (pressed)="step(previous())" />
+          <span class="position">{{ position() + 1 }} of {{ siblings().length }}</span>
+          <ex-icon-button icon="chevron-down" size="sm" [label]="next() ? 'Next agent: ' + next()!.title : 'No next agent'"
+            [disabled]="!next()" (pressed)="step(next())" />
+          <kbd aria-hidden="true">{{ altKey }}↑</kbd><kbd aria-hidden="true">{{ altKey }}↓</kbd>
+        </div>
+      }
       <span class="snapshot" role="status">
         @if (busy()) {
           Loading…
@@ -311,4 +390,19 @@
       </span>
     </footer>
   </section>
-</ex-modal-layer>
+</ng-template>
+
+<ng-template #noticeRow let-notice>
+  <ex-tool-step
+    [icon]="notice.icon"
+    [verb]="notice.title"
+    detail=""
+    [meta]="notice.tone === 'warning' ? notice.label : ''"
+    [status]="notice.tone === 'danger' ? 'failed' : 'done'"
+    [output]="notice.detail"
+    [copiedCode]="copiedCode()"
+    (copyCode)="copyRequested.emit($event)"
+    (openLink)="linkRequested.emit($event)"
+    (openFile)="openFile($event)"
+  />
+</ng-template>

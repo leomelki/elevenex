@@ -1,4 +1,6 @@
 import { codexHistoryTools } from './codex-history-tools.js';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 describe('Codex whole-file change receipts', () => {
   it('retains content identity through history decoding without changing legacy diff text', () => {
@@ -39,6 +41,7 @@ describe('Codex generated image history', () => {
 
 describe('Codex viewed images', () => {
   it('restores image operations alongside commands and keeps an interrupted wrapper from another turn', () => {
+    const path = resolve('my preview.png');
     const record = (type: string, payload: Record<string, unknown>) => ({
       timestamp: '2026-11-19T12:00:00Z', type, payload,
     });
@@ -49,7 +52,7 @@ describe('Codex viewed images', () => {
       record('event_msg', { type: 'turn_aborted' }),
       wrapper('preview'),
       record('event_msg', { type: 'item_completed', item: {
-        type: 'ImageView', id: 'image', path: 'file:///repo/my%20preview.png',
+        type: 'ImageView', id: 'image', path: pathToFileURL(path).href,
       } }),
       record('event_msg', { type: 'item_completed', item: {
         type: 'CommandExecution', id: 'command', status: 'completed', command: 'pnpm test',
@@ -57,9 +60,9 @@ describe('Codex viewed images', () => {
     ]);
     expect(wrappers).toEqual(new Set(['preview']));
     expect(native.get(3)).toMatchObject([
-      { id: 'image:tool_use', toolKind: 'image_view', toolInput: { path: '/repo/my preview.png' } },
+      { id: 'image:tool_use', toolKind: 'image_view', toolInput: { path } },
       { id: 'image:tool_result', toolUseId: 'image', isError: false,
-        providerToolResult: { content: [{ type: 'image', image_url: '/repo/my preview.png' }] } },
+        providerToolResult: { content: [{ type: 'image', image_url: path }] } },
     ]);
     expect(native.get(4)?.[0]?.id).toBe('command:tool_use');
   });

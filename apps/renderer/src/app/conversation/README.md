@@ -108,6 +108,19 @@ Activating the preview opens the full-size viewer.
 
 `ChatExchange` accepts a structured sender, an agent list and returned reply
 receipts. `WorkStep` accepts a board, a quoted reply or a named tool action.
+`AgentWorkReply` is one presentation for every inbound agent message. Its
+`sender` is an Elevenex session or a harness subagent (`kind: 'native'`, with
+an optional inspect `target`), so both read the same way. `delivery` names how
+it reached the turn (`message`, `assignment`, `completed`, `failed`, `stopped`,
+`unavailable` or `decision`); omit it for a reply the agent read. Delegated
+results can carry an `assignmentId` for the transcript adapter to reconcile.
+The heading fits on one line, with the sender followed by the outcome.
+Narrow threads drop the model first. The
+body renders in place, clamped to five lines with a single Show more control;
+focusing a link under the clamp reveals it. A decision offers **Answer**; other
+senders with a target have one icon action that opens the transcript or
+inspects the agent. `withheld` replaces the body with a short note for text the
+harness kept private.
 Keep stable IDs on launches and messages so status changes keep the row and
 disclosure mounted. Each board row shows the agent's title, status, elapsed
 time when available, and one activity line or decision summary. Running
@@ -117,7 +130,8 @@ mounted through single-to-group and status changes. Sent-message receipts
 appear as chronological agent actions in the work timeline. Quoted
 replies use the Markdown renderer and bounded changed-file chips. The owning
 chat handles typed `AgentWorkIntent` outputs, including opening sessions and
-inspecting native agents.
+  inspecting native agents. Intents from a turn include its `turnId` so the
+  inspector can navigate that turn's siblings.
 
 Use the `chatHeader` slot for a linked session breadcrumb. The agent identity
 exports also have a small `conversation/agents` entry for UI families that need

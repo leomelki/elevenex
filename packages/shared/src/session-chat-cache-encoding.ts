@@ -1,3 +1,4 @@
+import { startsSessionTurn } from './session-agents';
 import type { SessionChatItem, SessionChatPage } from './session-chat';
 import { chatCacheAnchor, chatCacheBlockJson, SESSION_CHAT_CACHE_BLOCKS, type SessionChatCacheBlock, type SessionChatReuse } from './session-chat-cache';
 import { SESSION_CHAT_OPENING_RECORDS } from './session-chat';
@@ -14,7 +15,8 @@ export async function createChatCacheProof(items: readonly SessionChatItem[], di
   let prompts = 0;
   for (let i = items.length - 1; i >= 0 && prompts < 12; i--) {
     if (i >= items.length - 8) starts.add(i);
-    if (items[i]!.kind === 'user') { starts.add(i); prompts++; }
+    const item = items[i]!;
+    if (item.completedTurn || startsSessionTurn(item)) { starts.add(i); prompts++; }
   }
   const ordered = [...starts].sort((a, b) => a - b);
   const blocks = await Promise.all(ordered.map(async (from, index) => {

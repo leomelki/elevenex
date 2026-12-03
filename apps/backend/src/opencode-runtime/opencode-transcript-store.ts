@@ -1,6 +1,6 @@
 import type { Message, Part } from '@opencode-ai/sdk/v2/client';
 import type { ClaudeTranscriptItem } from '../claude-runtime/claude-runtime.types.js';
-import { openCodePartItems } from './opencode-transcript.js';
+import { openCodeMessageOutcome, openCodePartItems } from './opencode-transcript.js';
 
 export interface OpenCodeTranscriptSnapshot {
   messages: ReadonlyMap<string, Message>;
@@ -17,6 +17,7 @@ export class OpenCodeTranscriptStore {
   private partMap = new Map<string, Part>();
   private readonly awaitingMessage = new Map<string, Set<string>>();
   private cachedHistory: ClaudeTranscriptItem[] | null = null;
+  private historyRevision = 0;
 
   get messages(): ReadonlyMap<string, Message> {
     return this.messageMap;
@@ -26,7 +27,7 @@ export class OpenCodeTranscriptStore {
   }
   putMessage(message: Message): Part[] {
     this.messageMap.set(message.id, message);
-    this.cachedHistory = null;
+    this.invalidate();
     const waiting = this.awaitingMessage.get(message.id);
     this.awaitingMessage.delete(message.id);
     return waiting ? [...waiting].flatMap(id => this.partMap.get(id) ?? []) : [];
@@ -38,7 +39,7 @@ export class OpenCodeTranscriptStore {
       waiting.add(part.id);
       this.awaitingMessage.set(part.messageID, waiting);
     }
-    this.cachedHistory = null;
+    this.invalidate();
   }
   appendDelta(id: string, delta: string): Part | undefined {
     const part = this.partMap.get(id);
@@ -111,7 +112,7 @@ export class OpenCodeTranscriptStore {
     for (const [id, part] of this.partMap)
       if (!ordered.has(id)) ordered.set(id, part);
     this.partMap = ordered;
-    this.cachedHistory = null;
+    this.invalidate();
   }
   orderedMessages(): Message[] {
     return [...this.messageMap.values()].sort(
@@ -125,14 +126,26 @@ export class OpenCodeTranscriptStore {
     }
     for (const [id, part] of this.partMap)
       if (!this.messageMap.has(part.messageID)) this.partMap.delete(id);
-    this.cachedHistory = null;
+    this.invalidate();
   }
   partItems(part: Part): ClaudeTranscriptItem[] {
     const message = this.messageMap.get(part.messageID);
     // Until the message metadata arrives this part could be a user prompt.
     return message ? openCodePartItems(part, message) : [];
   }
+  /** Increments whenever the projected history can change. */
+  get revision(): number {
+    return this.historyRevision;
+  }
+  private invalidate(): void {
+    this.cachedHistory = null;
+    this.historyRevision++;
+  }
   history(): ClaudeTranscriptItem[] {
+    return [...this.historyView()];
+  }
+  /** The cached projection without a copy, for read-only lookups. */
+  historyView(): readonly ClaudeTranscriptItem[] {
     if (!this.cachedHistory) {
       const partsByMessage = new Map<string, Part[]>();
       for (const part of this.partMap.values()) {
@@ -140,6 +153,7 @@ export class OpenCodeTranscriptStore {
         parts.push(part);
         partsByMessage.set(part.messageID, parts);
       }
+      let interrupted = false;
       this.cachedHistory = this.orderedMessages().flatMap((message) => {
         const parts = partsByMessage.get(message.id) ?? [];
         const items = parts.flatMap((part) =>
@@ -149,22 +163,18 @@ export class OpenCodeTranscriptStore {
           part.type === 'file' && !/^data:image\/(png|jpeg|gif|webp);base64,/.test(part.url));
         if (unavailableInput)
           for (const item of items) item.editUnsupported = true;
-        if (
-          message.role === 'assistant' &&
-          message.error &&
-          message.error.name !== 'MessageAbortedError'
-        )
-          items.push({
-            id: `${message.id}:error`,
-            kind: 'error',
-            content: JSON.stringify(message.error.data),
-            timestamp: new Date(message.time.created).toISOString(),
-            sourceMessageId: message.id,
-          });
-        return items;
+        const outcome = openCodeMessageOutcome(message);
+        if (outcome) items.push(outcome);
+        if (items.some(item => item.kind === 'user' || item.kind === 'assistant')) interrupted = false;
+        return items.filter(item => {
+          if (item.notice?.kind !== 'interruption') return true;
+          if (interrupted) return false;
+          interrupted = true;
+          return true;
+        });
       });
     }
-    return [...this.cachedHistory];
+    return this.cachedHistory;
   }
   refreshLiveItems(live: ClaudeTranscriptItem[]): ClaudeTranscriptItem[] {
     const current = new Map(this.history().map((item) => [item.id, item]));

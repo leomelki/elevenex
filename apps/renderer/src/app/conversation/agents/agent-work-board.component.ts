@@ -59,10 +59,24 @@ export class AgentWorkBoardComponent {
     return agentIdentity({ ...selection, model: selection.model?.split('/').at(-1) || selection.model });
   }
 
+  /** Names where the agent lives so a turn's subagents and separate sessions read differently without new colours. */
+  protected sourceLabel(agent: AgentWorkCard): string {
+    if (agent.source === 'session') return agent.elsewhere ? 'Session · other task' : 'Session';
+    return agent.source === 'native' ? 'In this turn' : '';
+  }
+
+  protected sourceHint(agent: AgentWorkCard): string {
+    if (agent.source === 'session')
+      return 'A separate conversation you can open and continue' + (agent.elsewhere ? ' in another task' : '');
+    const harness = agentIdentity(agent.selection, true).split(' · ')[0];
+    return (harness ? harness + ' subagent' : 'Subagent') + ' started in this turn';
+  }
+
   protected request(agent: AgentWorkCard, action: AgentWorkIntent['action'], event: Event): void {
     const control = agentControl(event);
     if (!agent.target || !this.active() ||
-        (agent.target.kind === 'session' && this.controlsDisabled()) ||
+        // Inspecting only reads; navigation and stop follow the owner's disabled state.
+        (agent.target.kind === 'session' && action !== 'inspect' && this.controlsDisabled()) ||
         control?.getAttribute('aria-disabled') === 'true') return;
     const origin = control?.closest<HTMLElement>('.agent') ?? this.element;
     this.requested.emit({ target: agent.target, action, origin });

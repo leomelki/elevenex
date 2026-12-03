@@ -26,18 +26,107 @@ the composer and in Activity. Opening the request navigates to the child and
 focuses the decision in its transcript. An assignment or returned reply links
 back to the caller. The workspace resolves links outside the current outline by
 scoped session identity and restores the origin when it is present in the
-retained parent window. Native Inspect opens the existing focus-managed modal
-from its card and pins a finished reply above the paged transcript.
+retained parent window.
 
-Claude Code, Codex, Pi and OpenCode share the delegation presentation. The
+### Messages from other agents
+
+A turn follows requested work. A person's prompt or an agent assignment
+(`sender.purpose === 'assignment'`) starts a turn. A session message or
+Elevenex delegation update (`sender.purpose === 'message'`) continues the
+current turn, even when the harness starts a new provider run to read it.
+`startsChatTurn` in `session-chat-turn-boundary.ts` is the renderer's only
+turn boundary; the engine's `desktop-chat-turn-boundary.ts` applies the same
+rule to compact turns, history windows, change spans and `activePromptId`.
+
+A delivered message is a quoted event in the turn's timeline, not a user
+bubble: **X sent a message**, or **X finished**, **X failed** or **X needs you**
+for each child in a delegation update, with the reply in place and an action to
+open that session. When a wait receipt and an automatic completion report the
+same assignment in a turn, the timeline keeps one row at the first receipt.
+It keeps the fuller compatible excerpt, the original reply link, and any change
+evidence. The board shows the status and actions when the timeline shows the
+collected reply. Matching requires an assignment ID from the engine.
+Harness subagent messages use the same presentation. Engines
+attach `notice.inbound` (sender name, verified `agentId`, delivery and
+`withheld`) to Codex and Claude Code agent notices, and the projection names the
+sender after its launch card, with the card's model and inspector. A Codex
+message whose body is encrypted names its sender and says the text isn't
+available. Older engines without `inbound` keep the plain notice row. The folded activity counts these as events, like a harness
+subagent's handback notice. When the turn resumes after its reply, **Worked
+for** continues from the time already worked; the wait before the message is
+not counted. A resumed turn combines the change captures of each provider run
+in its outcome and Review. Engines that saved such a message as its own compact
+turn still render it as a separate turn with the sender above its message.
+
+Claude Code, Codex, Pi, OpenCode and Antigravity share the delegation presentation. The
 backend projects the harness's actual receipt format and uses native
 inspection only where the harness supports it. OpenCode tasks can become
 inspectable from their running metadata and retain their identity when resumed.
 Its background result notification updates the agent outcome without appearing
-as a human prompt.
+as a human prompt. The parent sees the returned text when OpenCode delivers
+the notification, including when that delivery starts a follow-up turn after
+the parent first went idle.
+Pi uses Elevenex sessions for delegation. Antigravity shows native workers as
+read-only batches under the interactive parent conversation.
+
+Native subagents and delegated sessions share the board and Open action.
+"In this turn" identifies harness subagents. "Session" identifies delegated
+conversations, with "other task" when applicable. Session cards also offer
+Open, Open to answer or Open to retry. Both kinds offer Stop when the selected
+runtime reports that the child can be stopped. Activity also offers backgrounding
+where the harness supports it.
+Native outcome chips open the agent conversation. Delegated outcomes can
+open a quick inspector. A waiting session's chip shows **Answer**
+and opens the session at its pending decision. Folded activity counts each
+agent on the board separately from ordinary tool calls.
+For a forked Codex worker, the native history-start ordinal identifies where
+the child's own transcript begins. A spawn call and its matching lifecycle
+record share one card. Assignments whose saved bodies are encrypted keep
+their sender and recipient; the inspector explains why the text is unavailable.
+Codex collaboration messages show the child name and readable payload as a
+separate activity row. Provider failure and stop envelopes set the card's
+outcome, and a duplicate saved record with an encrypted body cannot overwrite
+a readable copy. Claude peer handbacks show the report without its transport
+marker and link to a child when the runtime can resolve its ID or launch name.
+Claude Code cards use the child’s resolved model and returned text when the
+receipt supplies them. A successful Claude session turn records a durable
+completion, so an asynchronously delegated child can wake its parent. The chat
+shows the child’s status and reply excerpt from that notification.
+Pi keeps one identity for streamed and saved assistant messages. On versions
+that report settlement after retries, Elevenex waits for settlement before
+reporting the outcome. A provider rejection appears as a failed turn.
+Codex `send_input`/`resume_agent` and `close_agent`/`interrupt_agent` arrive as
+`message`/`stop` operations with `agents` and no `sessions`. A message stays
+in the thread, and a close sets the card to Stopped unless a later message
+resumes the agent. Antigravity launch receipts only confirm dispatch, so the
+card shows the reported lifecycle. System rows can return
+outcomes as `nativeTask` status rows or as `agentMessage` results with
+`senderId`. A typed notice or handback that carries the agent's output stays
+in the expanded timeline beside its card. Status updates also appear on the
+card. Folded turns retain up to sixteen agents and fold evicted wait and stop
+receipts into their launch cards. Claude Code messages and stops addressed to a
+verified child ID or unique launch name update the same timeline.
+
+Native agents open in the main conversation area, with a breadcrumb back to
+the parent and a Native subagent label. The workspace adds them beneath the
+owning session as its live activity or saved turns are loaded. It keeps a
+bounded list for previously opened parents within the current backend scope.
+Native rows are read-only conversation targets. Session mentions, drag,
+archive and restore use durable Elevenex session IDs.
+
+`SessionAgent` pages a native transcript through the scoped agent read. The
+same reader UI can inspect a delegated session in a modal through the bounded
+`SessionChatClient.read`. A visible transcript refreshes the newest page of a
+live child every five seconds. Reading scrollback, disconnecting, or leaving
+the transcript pauses these reads. The native view links back to a pending
+decision in its parent. The delegated inspector offers Open session, Open to
+answer and Open to retry. Its sibling shortcuts and Escape work within the
+dialog. Both views label excerpts and partial provider history, and show
+agent failure separately from transcript load errors.
 
 The preview's connected workspace fixture exercises this flow through
-`scripts/desktop-capture/scenarios/session-delegation.mjs`.
+`scripts/desktop-capture/scenarios/session-delegation.mjs` and, for native
+agents, `scripts/desktop-capture/scenarios/subagent-inspection.mjs`.
 
 The pencil on a saved prompt opens an editor with the original text, the
 impact on later turns, and an indication of any retained context. Escape

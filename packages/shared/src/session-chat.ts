@@ -65,6 +65,36 @@ export interface SessionChatMention {
 }
 export type AssistantMessagePhase = "commentary" | "final";
 
+/** Display semantics for provider activity. The record text remains readable on older desktops. */
+export const SESSION_CHAT_NOTICE_KINDS = [
+  'skill', 'interruption', 'background', 'compaction', 'permission', 'hook', 'retry', 'notification', 'model', 'agent',
+] as const;
+export interface SessionChatNotice {
+  readonly kind: (typeof SESSION_CHAT_NOTICE_KINDS)[number];
+  readonly title: string;
+  readonly tone: 'info' | 'success' | 'warning' | 'danger';
+  /** Present on `agent` notices that deliver a harness subagent's message or outcome. */
+  readonly inbound?: SessionChatInbound;
+}
+
+export const SESSION_CHAT_INBOUND_DELIVERIES = [
+  'message', 'assignment', 'completed', 'failed', 'stopped', 'unavailable',
+] as const;
+/**
+ * A harness subagent's message delivered to this conversation. The record text
+ * stays `title`, a blank line, then the body, so older desktops still read it;
+ * a leading line equal to `name` is the sender's label rather than its words.
+ */
+export interface SessionChatInbound {
+  /** The sender's display name, when the harness reports a readable one. */
+  readonly name?: string;
+  /** The harness agent that sent it, when the engine verified the sender. */
+  readonly agentId?: string;
+  readonly delivery: (typeof SESSION_CHAT_INBOUND_DELIVERIES)[number];
+  /** The harness kept the body private, for example as encrypted content. */
+  readonly withheld?: true;
+}
+
 export interface SessionChatRecord {
   readonly id: string;
   /** A saved user prompt with a provider history boundary. */
@@ -79,6 +109,7 @@ export interface SessionChatRecord {
     | "error";
   /** Provider-reported phase of an assistant message. Older engines may omit it. */
   readonly assistantPhase?: AssistantMessagePhase;
+  readonly notice?: SessionChatNotice;
   /** Attachment references only; bytes are fetched separately for the selected chat. */
   readonly media?: readonly SessionChatMediaReference[];
   readonly mentions?: readonly SessionChatMention[];
@@ -161,6 +192,10 @@ export interface SessionChatCompletedTurn {
   readonly total: number;
   readonly counts: Readonly<Partial<Record<SessionChatToolCategory, number>>>;
   readonly failures: number;
+  /** A stopped saved turn keeps its outcome before the workspace loads the activity. */
+  readonly interrupted?: true;
+  /** Typed provider notices in the folded activity. They are not tool calls and are not in `counts`. */
+  readonly events?: number;
   readonly duration?: number;
   readonly changes?: SessionChatChangeSummary;
 }
@@ -449,6 +484,13 @@ export interface SessionChatAgentPage {
   readonly before: string | null;
   readonly availability: "available" | "starting" | "unavailable" | "error";
   readonly message: string;
+  /**
+   * Present only when the engine observed agent records that this inspector
+   * cannot read. Absent means complete or unknown (older engines).
+   */
+  readonly history?: "partial";
+  /** Latest provider-reported text when the retained transcript lacks the handback. */
+  readonly reportedMessage?: { readonly text: string; readonly truncated: boolean };
 }
 /** A bounded, already-filtered runtime event worth a person's attention. */
 export interface SessionChatWorkEvent {

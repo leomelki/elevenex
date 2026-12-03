@@ -70,7 +70,7 @@
         [agentCards]="exchange.agentCards ?? []"
         [returnedTo]="exchange.returnedTo ?? []"
         [agentNavigationDisabled]="agentNavigationDisabled()"
-        (agentRequested)="agentRequested.emit($event)"
+          (agentRequested)="requestTurnAgent(exchange.id, $event)"
         [deferredWork]="exchange.deferredWork"
         [answer]="exchange.answer"
         [answerId]="exchange.answerId"

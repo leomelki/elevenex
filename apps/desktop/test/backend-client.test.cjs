@@ -975,6 +975,30 @@ test('chat preserves a bounded message prefix with a validated content reference
   assert.throws(() => parse({ ...row, kind: 'tool_result', textSource: source }));
 });
 
+test('chat validates provider notices without exposing raw metadata', () => {
+  const { parseChatPage } = require('../dist/backend-client/session-chat-validation');
+  const notice = { kind: 'skill', title: 'Loaded skill checks', tone: 'info' };
+  const row = { id: 'notice', kind: 'system', text: notice.title, timestamp: '',
+    toolId: null, toolKind: null, toolName: null, input: '', error: false, truncated: false };
+  const parse = item => parseChatPage({
+    taskId: 1, sessionId: 2, cursor: 'next', reset: true, items: [item],
+    before: null, events: [], state: chatState,
+  }, 1, 2).items[0];
+  assert.deepEqual(parse({ ...row, notice: { ...notice, extra: 'internal' } }).notice, notice);
+  for (const invalid of [{ ...notice, kind: 'raw' }, { ...notice, title: 'x'.repeat(241) }, { ...notice, tone: 'neutral' }])
+    assert.throws(() => parse({ ...row, notice: invalid }));
+  assert.throws(() => parse({ ...row, kind: 'user', notice }));
+
+  const agent = { kind: 'agent', title: 'Received a final response from reviewer', tone: 'info' };
+  const inbound = { name: 'reviewer', agentId: 'thread-1', delivery: 'completed', withheld: true };
+  assert.deepEqual(parse({ ...row, notice: { ...agent, inbound: { ...inbound, extra: 1 } } }).notice, { ...agent, inbound });
+  // A newer delivery kind degrades to the plain notice an older release shows.
+  assert.deepEqual(parse({ ...row, notice: { ...agent, inbound: { delivery: 'handed-off' } } }).notice, agent);
+  for (const invalid of [{ ...inbound, withheld: false }, { ...inbound, name: 'x'.repeat(241) }, { ...inbound, agentId: '../x' }, 'completed'])
+    assert.throws(() => parse({ ...row, notice: { ...agent, inbound: invalid } }));
+  assert.throws(() => parse({ ...row, notice: { ...notice, inbound } }));
+});
+
 test('chat preserves bounded confirmation details and passes only the scoped elicitation answer', () => {
   const { parseChatAction, parseChatState } = require('../dist/backend-client/session-chat-validation');
   const question = { id: 'elicitation', message: 'Allow Computer Use to use "Google Chrome"?', questions: [], url: null };
@@ -1006,11 +1030,41 @@ test('delegation metadata validates identities, tool receipts and view bounds', 
   const call = { ...user, kind: 'tool_use', agent: { id: user.id, at, operation: { type: 'wait', sessions: [3] } } };
   assert.equal(parseChatPage({ ...page, items: [call] }, 1, 2).items[0].agent.operation.type, 'wait');
   assert.throws(() => parseChatPage({ ...page, items: [{ ...call, agent: { ...call.agent, id: 'different' } }] }, 1, 2));
+  const completed = assignmentId => ({ ...call, agent: { ...call.agent,
+    result: { status: 'completed', session: child, assignmentId } } });
+  const update = assignmentId => ({ ...user, id: 'completion', sender: { ...sender, updates: [
+    { session: child, outcome: 'completed', assignmentId },
+  ] } });
+  const [collected, delivered] = parseChatPage({ ...page, items: [completed(4), update(4)] }, 1, 2).items;
+  assert.equal(collected.agent.result.assignmentId, 4);
+  assert.equal(delivered.sender.updates[0].assignmentId, 4);
+  for (const assignmentId of [0, -1, 1.5, '4', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseChatPage({ ...page, items: [completed(assignmentId)] }, 1, 2));
+    assert.throws(() => parseChatPage({ ...page, items: [update(assignmentId)] }, 1, 2));
+  }
   const notice = { ...user, id: 'notice', kind: 'system', agent: { id: 'notice', at, endedAt: at,
     operation: { type: 'native-wait', agents: ['ses_review'] },
     result: { agents: [{ agentId: 'ses_review', status: 'completed' }] } } };
   assert.equal(parseChatPage({ ...page, items: [notice] }, 1, 2).items[0].agent.result.agents[0].status, 'completed');
   assert.throws(() => parseChatPage({ ...page, items: [{ ...notice, kind: 'assistant' }] }, 1, 2));
+});
+
+test('validates incoming agent messages inside a saved turn and an opening window', () => {
+  const { parseChatPage, parseTurnWorkPage } = require('../dist/backend-client/session-chat-validation');
+  const read = { taskId: 1, sessionId: 2, turnId: 'prompt', revision: 'a'.repeat(64), offset: 0 };
+  const message = { id: 'continued', kind: 'user', text: 'Ready to review', timestamp: '2026-11-14T12:00:00Z',
+    toolId: null, toolName: null, toolKind: null, input: '', error: false, truncated: false,
+    sender: { session: { sessionId: 3 }, purpose: 'message' } };
+  const page = { taskId: 1, sessionId: 2, turnId: read.turnId, revision: read.revision, offset: 0, total: 1, nextOffset: null };
+  assert.equal(parseTurnWorkPage({ ...page, items: [message] }, read).items[0].id, message.id);
+  const readTimeline = { ...read, timeline: true };
+  assert.equal(parseTurnWorkPage({ ...page, timeline: [message] }, readTimeline).timeline[0].id, message.id);
+  const prompt = { ...message, id: 'prompt-2', sender: { ...message.sender, purpose: 'assignment' } };
+  assert.throws(() => parseTurnWorkPage({ ...page, items: [prompt] }, read));
+  assert.throws(() => parseTurnWorkPage({ ...page, timeline: [prompt] }, readTimeline));
+  const items = Array.from({ length: 81 }, (_, index) => ({ ...message, id: 'message-' + index }));
+  const opening = parseChatPage(chatPacket(1, { items }), 1, 2, 'progressive', true, true, true);
+  assert.equal(opening.items.length, items.length);
 });
 
 test('harness selection requires a known action shape and an expected current provider', () => {
@@ -1366,6 +1420,16 @@ test('agent transcript validation checks identity, bounds, states and reported c
   assert.throws(() => parseChatAgentPage({ ...titled, agentName: 'x'.repeat(161) }, 'child'));
   assert.throws(() => parseChatAgentPage({ ...titled, title: 'x'.repeat(301) }, 'child'));
   assert.throws(() => parseChatAgentPage({ ...titled, role: 7 }, 'child'));
+  assert.equal(parseChatAgentPage(value, 'child').history, undefined);
+  assert.equal(parseChatAgentPage({ ...value, history: 'partial' }, 'child').history, 'partial');
+  const reportedMessage = { text: 'Reviewed the queue.', truncated: false };
+  assert.deepEqual(parseChatAgentPage({ ...value, reportedMessage }, 'child').reportedMessage, reportedMessage);
+  assert.throws(() => parseChatAgentPage({ ...value, reportedMessage: { text: 'x'.repeat(4001), truncated: true } }, 'child'));
+  assert.throws(() => parseChatAgentPage({ ...value, history: 'complete' }, 'child'));
+  const { parseAgentEntry } = require('../dist/backend-client/session-agent-values');
+  const control = parseAgentEntry({ id: 'send', at: '2026-11-24T02:00:00.000Z', operation: { type: 'message', agents: ['thread-1'], message: 'More' },
+    result: { agentId: 'thread-1', delivery: 'accepted' } }, false);
+  assert.deepEqual([control.operation.agents, control.operation.sessions, control.result.agentId], [['thread-1'], undefined, 'thread-1']);
   for (const malformed of [{ ...value, agentId: 'other' }, { ...value, status: 'success' }, { ...value, context: { tokens: 100, limit: 0, percentage: 50 } }, { ...value, items: Array(81).fill({}) }])
     assert.throws(() => parseChatAgentPage(malformed, 'child'));
   assert.deepEqual(parseChatAction({ type: 'background-agent', id: 'child' }), { type: 'background-agent', id: 'child' });
@@ -1489,7 +1553,8 @@ test('completed activity and tool details validate opted-in, scoped and bounded 
   const page = { taskId: 5, sessionId: 9, cursor: 'cursor', reset: true, state, items: [{ ...record('prompt', 'user'), completedTurn: summary }], events: [], before: null };
   assert.equal(parseChatPage(page, 5, 9, 'progressive', true).items[0].completedTurn.revision, revision);
   assert.throws(() => parseChatPage(page, 5, 9, 'progressive'), /incompatible/);
-  for (const completedTurn of [{ ...summary, total: 0 }, { ...summary, beforeReply: 2 }, { ...summary, counts: { run: 2 } }, { ...summary, reply: [record('tool', 'tool_use')] }]) {
+  assert.equal(parseChatPage({ ...page, items: [{ ...page.items[0], completedTurn: { ...summary, total: 2, events: 1 } }] }, 5, 9, 'progressive', true).items[0].completedTurn.events, 1);
+  for (const completedTurn of [{ ...summary, events: 1 }, { ...summary, events: -1 }, { ...summary, events: 0.5 }, { ...summary, total: 0 }, { ...summary, beforeReply: 2 }, { ...summary, counts: { run: 2 } }, { ...summary, reply: [record('tool', 'tool_use')] }]) {
     assert.throws(() => parseChatPage({ ...page, items: [{ ...page.items[0], completedTurn }] }, 5, 9, 'progressive', true), /incompatible/);
   }
   const changes = { total: 14, files: [{ path: 'retry.ts', status: 'M', add: 2, del: 1 }], lineTotals: { add: 216, del: 339 } };

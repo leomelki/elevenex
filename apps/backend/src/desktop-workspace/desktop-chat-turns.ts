@@ -24,6 +24,8 @@ import type { ChatToolDetails, ProjectChatTool } from './desktop-chat-tool-detai
 import { ChatToolLinks } from './desktop-chat-tool-links.js';
 import { savedTimelineRow } from './desktop-chat-turn-timeline.js';
 import { chatAgentEntry } from './desktop-chat-agent-tools.js';
+import { CompactChatAgentIndex } from './desktop-chat-agent-index.js';
+import { chatTurnWorkedSeconds, isAgentMessagePrompt, startsChatTurn } from './desktop-chat-turn-boundary.js';
 
 const RECENT_RECORDS = 32;
 const INLINE_RECORDS = 8;
@@ -71,7 +73,9 @@ export class ChatCompletedTurns {
     for (const value of [
       item.id, item.kind, item.assistantPhase, item.timestamp, item.toolUseId, item.toolKind,
       item.toolDisplayName, item.providerToolName, item.toolName, item.isError,
-      item.content, item.toolInput, item.providerToolResult, item.nativeTask, item.agentMessage?.body,
+      item.content, item.toolInput, item.providerToolResult, item.nativeTask, item.notice,
+      item.agentMessage?.sender, item.agentMessage?.senderId, item.agentMessage?.recipient,
+      item.agentMessage?.messageType, item.agentMessage?.resultStatus, item.agentMessage?.bodyUnavailable, item.agentMessage?.body,
       changeSummary(item.turnChanges),
     ]) {
       const encoded = typeof value === 'string' ? value : JSON.stringify(value ?? null);
@@ -164,8 +168,9 @@ export class ChatCompletedTurns {
       if (bytes <= INLINE_BYTES) return undefined;
     }
     const counts: Partial<Record<SessionChatToolCategory, number>> = {};
-    const agents: NonNullable<SessionChatCompletedTurn['agents']>[number][] = [];
+    const agents = new CompactChatAgentIndex();
     let failures = 0;
+    let events = 0;
     let ended = -Infinity;
     let beforeReply = 0;
     for (let index = 1; index < rows.length; index++) {
@@ -176,9 +181,15 @@ export class ChatCompletedTurns {
       if (index < reply.start) beforeReply++;
       const peer = links.peer(item);
       if (item.kind === 'tool_result' && peer) continue;
-      if (agents.length < 16 && (item.kind === 'tool_use' || item.nativeTask)) {
+      if (item.kind === 'tool_use' || item.nativeTask || item.agentMessage?.senderId) {
         const entry = chatAgentEntry(item, peer);
-        if (entry && ['launch', 'native', 'wait', 'native-wait', 'message', 'stop'].includes(entry.operation.type)) agents.push(entry);
+        if (entry) agents.add(entry);
+      }
+      // Agent messages read as events in the turn they continue, like harness notices.
+      if (item.notice || isAgentMessagePrompt(item)) {
+        events++;
+        if (item.notice?.tone === 'danger') failures++;
+        continue;
       }
       const error = item.kind === 'error' || chatItemFailed(item);
       const category = item.kind === 'tool_use' ? sessionChatToolCategory(item.toolKind)
@@ -189,19 +200,23 @@ export class ChatCompletedTurns {
         : error) failures++;
     }
     const outcome = summarizeTurnChanges(rows, SESSION_CHAT_TURN_FILES_LIMIT);
-    const started = Date.parse(rows[0].timestamp);
+    const duration = chatTurnWorkedSeconds(rows);
+    const lastOutcome = rows.findLast(row =>
+      (row.kind === 'assistant' && row.content?.trim()) || row.kind === 'error' || row.notice?.kind === 'interruption');
     return {
       ...this.message(rows[0]),
       completedTurn: {
         revision: this.revision(rows),
         endId: items.at(-1)!.id,
         reply: reply.records,
-        ...(agents.length ? { agents } : {}),
+        ...(agents.entries.length ? { agents: agents.entries } : {}),
         beforeReply,
         total: hidden.length,
         counts,
         failures,
-        ...(Number.isFinite(started) && Number.isFinite(ended) ? { duration: Math.max(0, (ended - started) / 1000) } : {}),
+        ...(events ? { events } : {}),
+        ...(lastOutcome?.notice?.kind === 'interruption' && lastOutcome.notice.tone !== 'danger' ? { interrupted: true as const } : {}),
+        ...(duration !== undefined && Number.isFinite(ended) ? { duration } : {}),
         ...(outcome ? { changes: outcome } : {}),
       } satisfies SessionChatCompletedTurn,
     };
@@ -269,6 +284,6 @@ export class ChatCompletedTurns {
 
 export function endOfChatTurn(history: readonly AgentTranscriptItem[], start: number): number {
   for (let index = start + 1; index < history.length; index++)
-    if (history[index].kind === 'user') return index;
+    if (startsChatTurn(history[index])) return index;
   return history.length;
 }

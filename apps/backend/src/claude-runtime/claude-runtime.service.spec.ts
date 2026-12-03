@@ -1,4 +1,5 @@
 import { ClaudeSessionRuntime } from './claude-session-runtime.js';
+import { readChatAgent } from '../desktop-workspace/desktop-chat-agents.js';
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
 import * as artefactTarget from '../task-artefacts/task-artefact-target.js';
 import { Test, TestingModule } from '@nestjs/testing';
@@ -94,6 +95,7 @@ describe('ClaudeRuntimeService', () => {
     updateClaudeSessionId: jest.Mock;
     replaceEditedConversation: jest.Mock;
     updateClaudeModelSelection: jest.Mock;
+    markCompletionUnreviewed: jest.Mock;
     renameFromGeneratedTitle: jest.Mock;
   };
   let hooksService: EventEmitter & {
@@ -226,6 +228,7 @@ describe('ClaudeRuntimeService', () => {
       updateClaudeSessionId: jest.fn(),
       replaceEditedConversation: jest.fn(),
       updateClaudeModelSelection: jest.fn().mockResolvedValue(undefined),
+      markCompletionUnreviewed: jest.fn().mockResolvedValue(undefined),
       renameFromGeneratedTitle: jest.fn(),
     };
 
@@ -3465,6 +3468,47 @@ describe('ClaudeRuntimeService', () => {
     }
   });
 
+  describe('turn completion records', () => {
+    const finishTurn = async (result: Record<string, unknown>, surface?: string) => {
+      const markCompletionUnreviewed = jest.fn().mockResolvedValue(undefined);
+      Object.assign(sessionsService, { markCompletionUnreviewed });
+      sessionsService.findOne.mockResolvedValue({ id: 7, worktreePath: '/tmp/project', claudeSessionId: 'claude-session-1', ...(surface ? { surface } : {}) });
+      jest.mocked(query).mockReturnValue({
+        supportedModels: jest.fn().mockResolvedValue([]),
+        getContextUsage: jest.fn().mockResolvedValue({ model: 'sonnet', totalTokens: 0, maxTokens: 0, percentage: 0 }),
+        close: jest.fn(),
+        async *[Symbol.asyncIterator]() { yield result; },
+      });
+      await service.submitPrompt(7, 'Reply once');
+      await service['activeRuns'].get(7)?.completionPromise;
+      await new Promise(resolve => setImmediate(resolve));
+      const idle = hooksService.updateStatus.mock.calls.filter(([, status]) => status === 'idle');
+      await service.cleanupSession(7);
+      return { markCompletionUnreviewed, idle };
+    };
+
+    it('records one completion for a successful session-chat turn without a hook-derived mark', async () => {
+      const { markCompletionUnreviewed, idle } = await finishTurn(successfulResultMessage());
+      expect(markCompletionUnreviewed).toHaveBeenCalledTimes(1);
+      expect(markCompletionUnreviewed).toHaveBeenCalledWith(7, 'completed');
+      expect(idle).toEqual([[7, 'idle', { markCompletion: false }]]);
+    });
+
+    it.each([
+      ['failed', { is_error: true, subtype: 'error_during_execution', errors: ['Provider rejected'] }],
+      ['aborted', { terminal_reason: 'aborted_streaming' }],
+    ])('does not record a %s session-chat turn as completed', async (_label, outcome) => {
+      const { markCompletionUnreviewed } = await finishTurn({ ...successfulResultMessage(), ...outcome });
+      expect(markCompletionUnreviewed).not.toHaveBeenCalled();
+    });
+
+    it('keeps the hook-derived completion mark for non-session surfaces', async () => {
+      const { markCompletionUnreviewed, idle } = await finishTurn(successfulResultMessage(), 'embedded_review_chat');
+      expect(markCompletionUnreviewed).not.toHaveBeenCalled();
+      expect(idle).toEqual([[7, 'idle']]);
+    });
+  });
+
   it('reports a missing configured Claude CLI without falling back to the SDK executable', async () => {
     process.env.ELEVENEX_CLAUDE_BIN = '/definitely/missing/claude';
 
@@ -3553,7 +3597,7 @@ describe('ClaudeRuntimeService', () => {
           id: 'agent-message-1:user:0',
           kind: 'system',
           content:
-            'Received a final response from af8cdb1911fc5f307.\n\n[Subagent hand-back] All checks passed.',
+            'Received a final response from an agent\n\nAll checks passed.',
           parentToolUseId: 'parent-tool',
           sourceMessageId: 'agent-message-1',
           transcriptMessageId: 'agent-message-1',
@@ -3713,6 +3757,29 @@ describe('ClaudeRuntimeService', () => {
       .spyOn(service as never, 'loadTranscriptRecords' as never)
       .mockResolvedValue(records as never);
   };
+
+  it('hydrates provider notices in place without inventing user turns', async () => {
+    const timestamp = '2026-04-24T08:00:00.000Z';
+    const user = (uuid: string, content: string, isMeta = false) => ({
+      type: 'user', uuid, timestamp, isMeta, message: { content },
+    });
+    mockTranscript([
+      user('prompt', 'Run the checks'),
+      user('skill', 'Base directory for this skill: /skills/checks\n\nSkill instructions', true),
+      { type: 'system', subtype: 'compact_boundary', uuid: 'compact', timestamp,
+        compactMetadata: { trigger: 'auto', preTokens: 200, postTokens: 100 } },
+      user('stop', '[Request interrupted by user]'),
+      user('next', 'Continue'),
+    ]);
+    const history = await service.getHistory(7);
+    expect(history.map(item => [item.kind, item.notice?.kind, item.id])).toEqual([
+      ['user', undefined, 'prompt:user:0'],
+      ['system', 'skill', 'skill:user:0'],
+      ['system', 'compaction', 'compact'],
+      ['system', 'interruption', 'stop:user:0'],
+      ['user', undefined, 'next:user:0'],
+    ]);
+  });
 
   it('keeps image attachments, live activity and the completed reply on the same Claude prompt', async () => {
     const timestamp = '2026-11-24T12:00:00.000Z';
@@ -4447,6 +4514,29 @@ describe('ClaudeRuntimeService', () => {
     const later = (await service.getSubagentHistory(7, 'agent-1')).history;
     expect(both.map(row => row.id)).toEqual(['first:assistant:0', 'later:assistant:0']);
     expect(later[0]?.id).toBe(both[1]?.id);
+  });
+
+  it('pages SDK-only child history from the newest block and pins it while the child appends', async () => {
+    (listSubagents as jest.Mock).mockResolvedValue(['worker']);
+    const records = Array.from({ length: 790 }, (_, index) => ({
+      type: 'assistant', uuid: 'entry-' + index, timestamp: '2026-11-22T10:00:00Z',
+      message: { content: [{ type: 'text', text: 'Row ' + index }] },
+    }));
+    const read = getSubagentMessages as jest.Mock;
+    read.mockImplementation((_session, _id, options: { offset?: number; limit: number }) =>
+      Promise.resolve(records.slice(options.offset ?? 0, (options.offset ?? 0) + options.limit)));
+    const page = await readChatAgent(service, 7, 'worker');
+    expect(page.items.at(-1)?.text).toBe('Row 789');
+    records.push(...records.map((item, index) => ({ ...item, uuid: 'later-' + index })));
+    const items = [...page.items];
+    let before = page.before;
+    while (before) {
+      const older = await readChatAgent(service, 7, 'worker', before);
+      items.unshift(...older.items);
+      before = older.before;
+    }
+    expect(items.map(row => row.text)).toEqual(Array.from({ length: 790 }, (_, index) => 'Row ' + index));
+    expect(read.mock.calls.every(([, , options]) => options.limit <= 301)).toBe(true);
   });
 
   it('suppresses known SDK stop errors after an interrupt request', async () => {

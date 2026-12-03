@@ -3,6 +3,7 @@ import { ChatOpeningWindow, promptBefore } from './session-chat-tail';
 import type { ChatSelection } from './session-chat.store';
 import { chatCacheDigest, type ChatOpeningBase } from './session-chat-conditional';
 import { SessionChatBodyCache } from './session-chat-body-cache';
+import { startsChatTurn } from './session-chat-turn-boundary';
 
 interface ChatSnapshot {
   readonly items: readonly SessionChatItem[];
@@ -50,7 +51,7 @@ export class SessionChatHistoryCache {
     const cut = snapshot.items.length - this.window.suffixLength(snapshot.items);
     const items = cut ? snapshot.items.slice(cut) : snapshot.items;
     if (cut && !items.length) return;
-    const leadingPrompt = cut && items[0]?.kind === 'user' ? null : promptBefore(snapshot.items, cut) ?? snapshot.leadingPrompt;
+    const leadingPrompt = cut && startsChatTurn(items[0]!) ? null : promptBefore(snapshot.items, cut) ?? snapshot.leadingPrompt;
     const metadata = this.window.byteLength(snapshot.state) + (leadingPrompt ? this.window.byteLength(leadingPrompt) : 0);
     if (metadata > SESSION_CHAT_OPENING_BYTES) return;
     this.snapshots.set(sessionId, { ...snapshot, taskId, items, leadingPrompt, before: cut ? items[0]!.id : snapshot.before });

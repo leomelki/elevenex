@@ -14,6 +14,8 @@ import { WindowVisibilityService } from '../shell/window-visibility.service';
 import type { Machine } from '../machines';
 import type { ConversationMention } from '../conversation';
 import type { SessionAgentReference } from '@elevenex/shared';
+import type { NativeAgentNavigation } from '../session-chat/native-agent-navigation';
+import { nativeAgentRowId, WorkspaceNativeAgents } from './workspace-native-agents';
 import { projectFace, type CreateProjectIntent, type FolderProvider, type ProjectNameProvider, type ProjectAppearance } from '../projects';
 import { branchFromTitle, type BranchInfo, type CreatedTask, type PlannedTask, type Project, type StatusCounts, type SummaryStatus, type TaskBranchSearch, type TaskOutline, type TaskSession, type TaskSessionDisclosure, type TaskSessionHistoryRequest, type TaskRepository, type TaskStage } from '../tasks';
 import { workspaceAgentRow, workspaceSessionStatus, workspaceTaskStage, type WorkspaceSelection } from './workspace.models';
@@ -177,7 +179,22 @@ export class WorkspaceStore {
   }, taskId => this.drafts?.start(taskId) ?? new SessionDraft());
   readonly selectedCreation = computed(() => this.sessionCreation.items().find(item => item.id === this.localSessionId() && !this.closed() && this.taskRecords().some(task => task.id === item.taskId)) ?? null);
   readonly selectedCreationKey = computed(() => this.selectedCreation()?.id ?? this.sessionRenderIds().get(this.chosen()?.sessionId ?? 0) ?? null);
-  readonly selectedSessionId = computed(() => this.selectedCreation()?.id ?? this.chosen()?.sessionId.toString() ?? null);
+  private readonly nativeAgents = new WorkspaceNativeAgents();
+  private readonly nativeAgentRows = computed(() => new Map([...this.navigationSessions()].map(([taskId, sessions]) =>
+    [taskId, this.nativeAgents.rows(this.scopeId(), taskId, new Set(sessions.map(session => session.id)))])));
+  private readonly nativeSelection = signal<{ readonly owner: WorkspaceSelection; readonly agent: NativeAgentNavigation } | null>(null);
+  readonly selectedNativeAgent = computed(() => {
+    const selected = this.nativeSelection(), parent = this.chosen();
+    if (!selected || !parent || selected.owner.scopeId !== this.scopeId() ||
+        parent.taskId !== selected.owner.taskId || parent.sessionId !== selected.owner.sessionId ||
+        parent.scopeId !== selected.owner.scopeId || this.selectedCreation()) return null;
+    return this.nativeAgents.find(parent.scopeId, parent.taskId, nativeAgentRowId(parent.sessionId, selected.agent.agentId))?.agent ?? null;
+  });
+  readonly selectedSessionId = computed(() => {
+    const native = this.selectedNativeAgent(), parent = this.chosen();
+    return native && parent ? nativeAgentRowId(parent.sessionId, native.agentId) :
+      this.selectedCreation()?.id ?? parent?.sessionId.toString() ?? null;
+  });
   readonly chatOpen = computed(() => !!this.selectedCreation() || !!this.chosen());
   readonly taskSelection = computed(() => {
     const target = this.selectedCreation() ?? this.chosen();
@@ -193,6 +210,10 @@ export class WorkspaceStore {
         const status = workspaceSessionStatus(session);
         if (status === 'attention' || status === 'failed') counts.attention++;
         if (status === 'running') counts.running++;
+      }
+      for (const row of this.nativeAgentRows().get(task.id) ?? []) {
+        if (row.status === 'attention' || row.status === 'failed') counts.attention++;
+        if (row.status === 'running') counts.running++;
       }
       activity.set(task.projectId, counts);
     }
@@ -210,11 +231,12 @@ export class WorkspaceStore {
   readonly selectedTaskStage = computed(() => { const task = this.selectedTask(); return task ? workspaceTaskStage(task) : 'active'; });
   readonly selectedTaskHasActivity = computed(() => {
     const taskId = this.taskSelection()?.taskId;
-    return taskId !== undefined && (this.navigationSessions().get(taskId) ?? []).some(session => {
+    return taskId !== undefined && ((this.nativeAgentRows().get(taskId) ?? []).some(row =>
+      row.status === 'running' || row.status === 'attention') || (this.navigationSessions().get(taskId) ?? []).some(session => {
       const status = workspaceSessionStatus(session);
       return status === 'running' || status === 'attention' ||
         !!session.commandCount || !!session.activeChildAgents?.length;
-    });
+    }));
   });
   readonly selectedSession = computed(() => {
     const selection = this.chosen();
@@ -247,12 +269,13 @@ export class WorkspaceStore {
           childrenLoading: this.hierarchy.windows().get(session.id)?.loading ?? false,
           childrenError: this.hierarchy.windows().get(session.id)?.error ?? null,
           earlierChildren: !!this.hierarchy.windows().get(session.id)?.cursor, moreChildren: !!this.hierarchy.windows().get(session.id)?.nextCursor } : {}), canDelete: session.canDelete, mentionScope: this.scopeId() ?? undefined, title: session.name, status: workspaceSessionStatus(session), ...(session.commandCount ? { commands: session.commandCount } : {}) })),
+      ...(this.nativeAgentRows().get(task.id) ?? []),
       ...this.sessionCreation.items().filter(item => item.taskId === task.id).map(item => ({ id: item.id, renderId: item.id, title: 'New session', status: 'queued' as const, local: true, fresh: true, meta: item.status === 'creating' ? 'Creating…' : item.status === 'unknown' ? 'Check creation' : 'Try again' })),
     ],
   })));
   /** Only loaded navigation windows participate; mentioning never scans the repository. */
   readonly sessionMentionItems = computed<readonly ConversationMention[]>(() => this.tasks()
-    .flatMap(task => [...task.sessions, ...(task.archive?.sessions ?? [])].filter(session => !session.local).map(session => ({
+    .flatMap(task => [...task.sessions, ...(task.archive?.sessions ?? [])].filter(session => !session.local && session.kind !== 'native-agent').map(session => ({
       id: session.id, kind: 'session' as const, label: session.title, status: session.status, meta: task.title,
     }))).slice(0, 50));
   readonly counts = computed<StatusCounts>(() => {
@@ -784,13 +807,24 @@ export class WorkspaceStore {
   }
 
   selectSession(selection: { readonly taskId: string; readonly sessionId: string }): void {
+    const scope = this.scopeId();
+    if (selection.sessionId.startsWith('native:')) {
+      const entry = scope && this.nativeAgents.find(scope, Number(selection.taskId), selection.sessionId);
+      if (!entry || !this.taskRecords().some(task => task.id === entry.owner.taskId) ||
+          !this.navigationSessions().get(entry.owner.taskId)?.some(row => row.id === entry.owner.sessionId)) return;
+      if (this.chosen()?.sessionId !== entry.owner.sessionId)
+        this.selectSession({ taskId: selection.taskId, sessionId: String(entry.owner.sessionId) });
+      this.nativeSelection.set(entry);
+      return;
+    }
     const local = this.sessionCreation.items().find(item => item.id === selection.sessionId && String(item.taskId) === selection.taskId);
     if (local && this.taskRecords().some(task => task.id === local.taskId)) {
-      this.leaveResume(); this.stopPreparation(); this.chosen.set(null); this.localSessionId.set(local.id);
+      this.closeNativeAgent(); this.leaveResume(); this.stopPreparation(); this.chosen.set(null); this.localSessionId.set(local.id);
       this.setTaskCollapsed(selection.taskId, false); return;
     }
     const scopeId = this.scopeId(), taskId = Number(selection.taskId), sessionId = Number(selection.sessionId);
     if (!scopeId || !this.taskRecords().some(task => task.id === taskId) || !this.navigationSessions().get(taskId)?.some(session => session.id === sessionId) && !this.archives.pages().get(taskId)?.sessions.some(session => session.id === sessionId)) return;
+    this.closeNativeAgent();
     this.leaveResume();
     this.stopPreparation();
     this.localSessionId.set(null);
@@ -835,6 +869,25 @@ export class WorkspaceStore {
     this.projectSessions.update(entries => entries.filter(entry =>
       entry.projectId !== selection.projectId || entry.taskId !== selection.taskId || entry.sessionId !== selection.sessionId));
   }
+
+  observeNativeAgents({ source, agents, history }: { readonly source: WorkspaceSelection; readonly agents: readonly NativeAgentNavigation[]; readonly history: string }): void {
+    const current = this.chosen();
+    if (source.scopeId !== this.scopeId() || source.scopeId !== current?.scopeId ||
+        source.taskId !== current.taskId || source.sessionId !== current.sessionId) return;
+    const selected = this.selectedNativeAgent();
+    this.nativeAgents.remember(source, agents, history, selected?.agentId);
+    if (selected && !this.selectedNativeAgent()) this.closeNativeAgent();
+  }
+
+  openNativeAgent({ source, agent }: { readonly source: WorkspaceSelection; readonly agent: NativeAgentNavigation }): void {
+    const current = this.chosen();
+    if (source.scopeId !== this.scopeId() || source.scopeId !== current?.scopeId ||
+        source.taskId !== current.taskId || source.sessionId !== current.sessionId) return;
+    this.nativeAgents.remember(source, [agent], undefined, agent.agentId);
+    this.nativeSelection.set({ owner: source, agent });
+  }
+
+  closeNativeAgent(): void { this.nativeSelection.set(null); }
 
   /** A chat link may point outside the loaded outline. Resolve its exact scoped row first. */
   async openLinkedSession(source: WorkspaceSelection, target: SessionAgentReference): Promise<WorkspaceSelection | null> {
@@ -1638,7 +1691,7 @@ export class WorkspaceStore {
     this.projectImagesAvailable.set(false);
     this.priorityRecords.set(new Map()); this.sessionPriorityAvailable.set(false);
     this.sessionHistoryDepth.clear(); this.loadingOlderSessions.set(null); this.navigationRefresh = undefined;
-    this.hierarchy.reset(); this.sessionNestingAvailable.set(false); this.sessionNestingOrderAvailable.set(false);
+    this.hierarchy.reset(); this.nativeAgents.reset(); this.closeNativeAgent(); this.sessionNestingAvailable.set(false); this.sessionNestingOrderAvailable.set(false);
     this.sessionCreation.reset(); this.localSessionId.set(null); this.sessionRenderIds.set(new Map());
     this.uncertainTaskRequest = null; this.editingWaitingTask = null; this.editingTask.set(null); this.outageTasks = null;
     this.suspended = false; this.asOf.set(null); this.outbox?.connect(null); this.taskOutbox.connect(null); this.sessionOutbox.connect(null);

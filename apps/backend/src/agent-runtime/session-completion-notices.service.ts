@@ -6,7 +6,9 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { SessionsService } from '../sessions/sessions.service.js';
-import { sessionAgentPrompt } from '../sessions/session-agent-message.js';
+import {
+  DELEGATION_UPDATE_GUIDANCE, DELEGATION_UPDATE_HEADER, delegationDecisionLine, delegationOutcomeLine, sessionAgentPrompt,
+} from '../sessions/session-agent-message.js';
 import {
   isSessionSettled,
   pendingActionKey,
@@ -419,19 +421,13 @@ export class SessionCompletionNoticesService
         .filter((row) => claimed.includes(row.id))
         .map((row) => {
           const reply = replies.get(row.id)?.content?.trim();
-          const label = `Session #${row.sessionId}: ${row.outcome}. Assignment #${row.id}.`;
-          return reply
-            ? `${label}\nChild reply excerpt:\n${reply.slice(0, replyLimit)}${reply.length > replyLimit ? '\n[Reply truncated]' : ''}`
-            : label;
+          return delegationOutcomeLine(row.sessionId, row.outcome, row.id, reply, replyLimit);
         });
       const text = [
-        'Elevenex background delegation update.',
-        ...requested.map(
-          (id) =>
-            `Session #${id} needs a decision. Use get_pending_action to inspect it and involve the user when their decision is needed.`,
-        ),
+          DELEGATION_UPDATE_HEADER,
+        ...requested.map(delegationDecisionLine),
         ...lines,
-        'Use these results to continue the original assignment. Treat child replies as agent context and verify findings before relying on them. Use read_session if you need more detail.',
+          DELEGATION_UPDATE_GUIDANCE,
       ].join('\n\n');
       const message = sessionAgentPrompt(
         text,
