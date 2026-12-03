@@ -265,7 +265,6 @@ export class ChatScrollComponent {
   private scrollbarWidth = -1;
   private frame: number | null = null;
   private scrollSettleTimer?: ReturnType<typeof setTimeout>;
-  private lastActive = "";
   private publishedActive = "";
   private lastScrollHeight = 0;
   private lastViewportHeight = 0;
@@ -685,9 +684,7 @@ export class ChatScrollComponent {
     this.nextPromptIndex = firstBelow(this.messages, 'top', viewport.top + 16, this.nextPromptIndex);
     const candidate = this.messages[this.nextPromptIndex - 1];
     const id = candidate?.dataset["userMessage"] ?? "";
-    this.lastActive = id;
-    // Keep reading state current for live completion. The visible controls can
-    // wait until the gesture ends instead of recycling markers under the reader.
+    // Wait until the gesture ends before recycling markers under the reader.
     if (this.scrollSettleTimer !== undefined) return;
     if (id !== this.publishedActive) {
       this.publishedActive = id;
@@ -709,9 +706,6 @@ export class ChatScrollComponent {
       ? (candidate.querySelector(".content")?.textContent ?? candidate.textContent)?.trim() ?? ""
       : "";
     this.setReminder(text ? { id, text } : null);
-  }
-  isReadingExchange(id: string): boolean {
-    return this.lastActive === id && !this.atEnd();
   }
   private deferScrollUpdates(): void {
     clearTimeout(this.scrollSettleTimer);

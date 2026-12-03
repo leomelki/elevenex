@@ -372,7 +372,12 @@ describe("message-delimited work sections", () => {
     );
     await settle(fixture);
     expect(head(host, "failed")).toBe(button);
-    expect(document.activeElement).toBe(button);
+    const work = host.querySelector<HTMLButtonElement>(".work")!;
+    expect(document.activeElement).toBe(work);
+    expect(visible(host, "failed")).toBe(false);
+    work.click();
+    await settle(fixture);
+    expect(visible(host, "failed")).toBe(true);
     expect(button.getAttribute("aria-expanded")).toBe("true");
     control.focus();
     control.click();
@@ -415,7 +420,7 @@ describe("message-delimited work sections", () => {
     );
   });
 
-  it("retains an inspected tool and focus through new messages, completion, and explicit section collapse", async () => {
+  it("retains an inspected tool through completion and reopening", async () => {
     const first = exchange([tool("command")], {
       answerBeforeStepId: "command",
       answer: "Checking.",
@@ -434,7 +439,11 @@ describe("message-delimited work sections", () => {
     );
     await settle(fixture);
     expect(head(host, "command")).toBe(button);
-    expect(document.activeElement).toBe(button);
+    const work = host.querySelector<HTMLButtonElement>(".work")!;
+    expect(document.activeElement).toBe(work);
+    expect(visible(host, "command")).toBe(false);
+    work.click();
+    await settle(fixture);
     expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(visible(host, "command")).toBe(true);
     const control = group(host, "command")!;
@@ -453,7 +462,7 @@ describe("message-delimited work sections", () => {
     expect(button.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("retains explicit section expansion through incoming tools and messages without opening other sections", async () => {
+  it("restores explicitly expanded sections after completion with incoming tools and messages", async () => {
     const steps = Array.from({ length: 11 }, (_, n) => tool(`command-${n}`));
     const { host, fixture, update } = setup(exchange(steps));
     const control = group(host, "command-0")!;
@@ -467,10 +476,15 @@ describe("message-delimited work sections", () => {
       }),
     );
     await settle(fixture);
+    const work = host.querySelector<HTMLButtonElement>(".work")!;
+    expect(document.activeElement).toBe(work);
+    expect(group(host, "command-0")).toBeNull();
+    work.click();
+    await settle(fixture);
     expect(group(host, "command-0")).toBe(control);
     expect(visible(host, "command-0")).toBe(true);
     expect(visible(host, "later")).toBe(false);
-    expect(document.activeElement).toBe(control);
+    control.focus();
     control.click();
     control.click();
     control.click();
@@ -499,7 +513,7 @@ describe("message-delimited work sections", () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it("keeps activity visible when a turn finishes during a scroll gesture", async () => {
+  it("folds activity when a turn finishes during a scroll gesture", async () => {
     vi.stubGlobal("ResizeObserver", class {
       observe(): void {}
       disconnect(): void {}
@@ -525,11 +539,12 @@ describe("message-delimited work sections", () => {
     expect(fixture.componentInstance.active()).toBe("");
     update(exchange(steps, { status: "done", answer: "Done." }));
     await settle(fixture);
-    expect(host.querySelector(".work")?.getAttribute("aria-expanded")).toBe("true");
-    expect(host.querySelector('[data-work-step="reading"] .step-fold')?.hasAttribute("inert")).toBe(false);
+    expect(host.querySelector(".work")?.getAttribute("aria-expanded")).toBe("false");
+    expect(host.querySelector('[data-work-step="reading"] .step-fold')?.hasAttribute("inert")).toBe(true);
+    expect(host.querySelector(".answer")?.textContent).toContain("Done.");
     host.querySelector<HTMLButtonElement>(".work")!.click();
     await settle(fixture);
-    expect(host.querySelector('[data-work-step="reading"] .step-fold')?.hasAttribute("inert")).toBe(true);
+    expect(host.querySelector('[data-work-step="reading"] .step-fold')?.hasAttribute("inert")).toBe(false);
   });
 
   it("reveals messages and section summaries without expanding tool disclosures", async () => {
@@ -601,7 +616,11 @@ describe("message-delimited work sections", () => {
     );
     await settle(fixture);
     expect(host.querySelector('[aria-label="Copy code"]')).toBe(copy);
-    expect(document.activeElement).toBe(copy);
+    const work = host.querySelector<HTMLButtonElement>(".work")!;
+    expect(document.activeElement).toBe(work);
+    expect(copy.closest(".step-fold")?.hasAttribute("inert")).toBe(true);
+    work.click();
+    await settle(fixture);
     expect(copy.closest(".step-fold")?.hasAttribute("inert")).toBe(false);
     copy.click();
     host

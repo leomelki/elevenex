@@ -3,9 +3,11 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
   type OnChanges,
   type SimpleChanges,
   afterRenderEffect,
+  afterNextRender,
   computed,
   effect,
   inject,
@@ -85,7 +87,6 @@ export class TurnComponent implements OnChanges {
   protected readonly arriving = signal(false);
   private initialized = false;
   readonly status = input<TurnStatus>("done");
-  readonly keepWorkOnCompletion = input(false);
   readonly steps = input<readonly WorkStep[]>([]);
   readonly deferredWork = input<DeferredTurnWork>();
   readonly workToggled = output<TurnWorkToggle>();
@@ -267,6 +268,7 @@ export class TurnComponent implements OnChanges {
   private readonly workPanel = viewChild(TurnWorkPanelComponent, { read: ElementRef });
   private readonly timeline = viewChild(WorkTimelineComponent);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   private readonly workRegion = viewChild<unknown, ElementRef<HTMLElement>>(
     "workRegion",
     { read: ElementRef },
@@ -336,10 +338,16 @@ export class TurnComponent implements OnChanges {
       this.initialized = true;
       this.arriving.set(this.isNew());
     }
-    if (changes["status"]?.previousValue === "live" && this.status() !== "live" &&
-        this.keepWorkOnCompletion() && this.toggled() === null)
-      this.toggled.set(true);
     const focused = this.host.nativeElement.ownerDocument.activeElement;
+    if (changes["status"]?.previousValue === "live" && this.status() !== "live") {
+      // Completion closes the outer disclosure once. Inner choices are kept
+      // for reopening, and later receipts cannot override a new manual choice.
+      this.rememberClosingWork();
+      this.toggled.set(false);
+      this.restoreClosingFocus(focused);
+    } else if (changes["status"] && this.status() === "live") {
+      this.toggled.set(null);
+    }
     const work = this.deferredWork(), previous = changes['deferredWork']?.previousValue as DeferredTurnWork | undefined;
     if (changes['deferredWork'] && work && this.expanded()) {
       if (!previous) this.reopenToolIds = this.timeline()?.activeToolIds() ?? [];
@@ -370,16 +378,34 @@ export class TurnComponent implements OnChanges {
 
   protected toggleWork(): void {
     const open = !this.expanded();
-    if (!open) {
-      if (this.deferredWork()?.ready) this.reopenToolIds = this.timeline()?.activeToolIds() ?? [];
-      // Closing cancels the read. Require fresh hover or focus before warming it again.
-      this.workHovered.set(false);
-      this.workButtonHovered.set(false);
-      this.workPressed.set(false);
-      this.workFocused.set(false);
-    }
+    if (!open) this.rememberClosingWork();
     this.notifyWorkLayout();
     this.toggled.set(open);
+  }
+
+  private rememberClosingWork(): void {
+    // Keep active tool details available if the live timeline becomes deferred.
+    const activeTools = this.timeline()?.activeToolIds() ?? [];
+    if (activeTools.length || this.deferredWork()?.ready) this.reopenToolIds = activeTools;
+    // Require fresh hover or focus before warming the closed disclosure.
+    this.workHovered.set(false);
+    this.workButtonHovered.set(false);
+    this.workPressed.set(false);
+    this.workFocused.set(false);
+  }
+
+  private restoreClosingFocus(focused: Element | null): void {
+    const host = this.host.nativeElement;
+    if (!focused || focused === host || !host.contains(focused)) return;
+    // The final answer (or last message if there is no final answer) survives
+    // the fold. Use the resulting DOM to distinguish it from closing work.
+    afterNextRender(() => {
+      const active = host.ownerDocument.activeElement;
+      if (active !== focused && active !== host.ownerDocument.body) return;
+      if (host.contains(focused) && !focused.closest('[inert]')) return;
+      const target = this.showWork() ? this.workButton()?.nativeElement : host;
+      target?.focus({ preventScroll: true });
+    }, { injector: this.injector });
   }
 
   protected notifyWorkLayout(): void {

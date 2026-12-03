@@ -334,6 +334,72 @@ describe("turn work disclosure", () => {
     other.remove();
   });
 
+  it.each(["done", "stopped", "failed"] as const)(
+    "folds manually reopened work when a live turn becomes %s",
+    (status) => {
+      const fixture = TestBed.createComponent(TurnComponent);
+      fixture.componentRef.setInput("status", "live");
+      fixture.componentRef.setInput("answer", "Final reply");
+      fixture.componentRef.setInput("steps", [
+        { id: "commentary", kind: "say", text: "Earlier commentary" },
+        { id: "read", kind: "read", status: "done", detail: "README.md" },
+      ]);
+      fixture.detectChanges();
+      const host: HTMLElement = fixture.nativeElement;
+      const work = host.querySelector<HTMLButtonElement>(".work")!;
+      const answer = host.querySelector(".answer")!;
+      const commentary = host.querySelector('[data-work-step="commentary"] ex-fold')!;
+      work.click();
+      fixture.detectChanges();
+      expect(work.getAttribute("aria-expanded")).toBe("false");
+      work.click();
+      fixture.detectChanges();
+      expect(work.getAttribute("aria-expanded")).toBe("true");
+
+      fixture.componentRef.setInput("status", status);
+      fixture.detectChanges();
+      expect(work.getAttribute("aria-expanded")).toBe("false");
+      expect(commentary.hasAttribute("inert")).toBe(true);
+      expect(host.querySelector(".answer")).toBe(answer);
+      expect(answer.closest("[inert]")).toBeNull();
+
+      work.click();
+      fixture.detectChanges();
+      fixture.componentRef.setInput("duration", 12);
+      fixture.detectChanges();
+      expect(work.getAttribute("aria-expanded")).toBe("true");
+      expect(commentary.hasAttribute("inert")).toBe(false);
+      fixture.destroy();
+    },
+  );
+
+  it.each([true, false])("restores focus on completion only from closing work (in work: %s)", async (inWork) => {
+    const fixture = TestBed.createComponent(TurnComponent);
+    const host: HTMLElement = fixture.nativeElement;
+    document.body.append(host);
+    try {
+      fixture.componentRef.setInput("status", "live");
+      fixture.componentRef.setInput("answer", "[Final reply](https://example.com/final)");
+      fixture.componentRef.setInput("steps", [
+        { id: "commentary", kind: "say", text: "[Earlier commentary](https://example.com/earlier)" },
+      ]);
+      fixture.detectChanges();
+      const focused = host.querySelector<HTMLButtonElement>(
+        (inWork ? ".prose" : ".answer") + " ex-markdown-inline button",
+      )!;
+      focused.focus();
+      expect(document.activeElement).toBe(focused);
+
+      fixture.componentRef.setInput("status", "done");
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(document.activeElement).toBe(inWork ? host.querySelector(".work") : focused);
+    } finally {
+      fixture.destroy();
+      host.remove();
+    }
+  });
+
   it("keeps earlier commentary behind Worked without counting it as a tool", () => {
     const fixture = TestBed.createComponent(ReplyHostComponent);
     fixture.componentInstance.steps.set([
@@ -503,7 +569,7 @@ describe("turn evidence", () => {
     fixture.destroy();
   });
 
-  it("restores focus for removed work and retains inspected completed tools", async () => {
+  it("restores focus when work is removed or collapsed on completion", async () => {
     const fixture = TestBed.createComponent(TurnComponent);
     const host: HTMLElement = fixture.nativeElement;
     document.body.append(host);
@@ -541,8 +607,8 @@ describe("turn evidence", () => {
     ]);
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(document.activeElement).toBe(next);
-    expect(next.closest(".step-fold")?.hasAttribute("inert")).toBe(false);
+    expect(document.activeElement).toBe(host.querySelector(".work"));
+    expect(next.closest(".step-fold")?.hasAttribute("inert")).toBe(true);
     fixture.destroy();
     host.remove();
   });

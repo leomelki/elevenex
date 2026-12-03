@@ -11,7 +11,7 @@ These standalone OnPush components consume renderer view models and emit typed i
   with an explanation while the conversation is busy. On a focused user
   message, E opens the editor through the same intent as the pencil.
 - `ChatExchange.mentions` supplies read-only context chips inside the corresponding user message. These reuse the composer mention appearance, retain stable IDs and full labels, and expose no removal controls in history. The owner supplies these for optimistic and restored messages; snapshot contents and transcript paths never belong in this view model.
-- `TurnComponent` owns the work disclosure and composes one chronological `WorkTimeline`. Running tools, results and commentary retain their mounted identity as the latest reply changes. Each message closes the preceding activity section into an in-place summary. A recent call that was still running updates visibly when its receipt arrives, until newer work fills the visible window or another message arrives. Completed turns hide activity and earlier messages behind Worked, leaving the reply visible. Expanding Worked reveals messages and section summaries without opening their tool disclosures. Inspected or explicitly expanded work stays open. Work and outcomes stay controlled inputs. Each `WorkStep.id`, exchange ID, queue ID and mention ID must remain stable across updates. Append updates instead of rebuilding transcript identities.
+- `TurnComponent` owns the work disclosure and composes one chronological `WorkTimeline`. Running tools, results and commentary retain their mounted identity as the latest reply changes. Each message closes the preceding activity section into an in-place summary. A recent call that was still running updates visibly when its receipt arrives, until newer work fills the visible window or another message arrives. When a live turn ends, activity and earlier messages fold behind the work heading, leaving the reply visible. Reopening the heading restores the reader’s section and tool choices. Work and outcomes stay controlled inputs. Each `WorkStep.id`, exchange ID, queue ID and mention ID must remain stable across updates. Append updates instead of rebuilding transcript identities.
 - Supply `ChatExchange.deferredWork` when saved counts are available ahead of the work
   steps. `Chat` forwards `turnWorkToggled`, `turnWorkHint`, `turnWorkHintEnded` and
   `turnWorkRequested` with the turn identity. Intent is tiered: the hint starts
@@ -31,7 +31,7 @@ These standalone OnPush components consume renderer view models and emit typed i
   preview. Loaded and deferred turns share the same heading and fact priority.
 - `ChatExchange.harness`, `Turn.harness` and agent `Message.harness` accept an exact harness ID for the shared bundled `AgentMark` logo. Keep `author` as the accessible name/tooltip and `mark` as the monogram fallback for missing or unknown harnesses. The internal `ReplyMark` (`turns/reply-mark.component.ts`) renders a 28px tinted tile with `role="img"` named by `author`. Claude uses peach, Codex uses a periwinkle tile with a gradient glyph, and Antigravity uses the full-color logo on a neutral tile. OpenCode, Pi and monograms also use neutral tiles. Supply the harness display name as `author`. The turn owns tile entry. The live ring expands once, then stays visible while Working.
 - `WorkTimeline` groups tool activity between messages using flat, keyed rows, so grouping never reparents a tool. Each completed section has its own expandable activity summary. The active section retains the latest five steps and summarizes older work as soon as one completed step falls outside that window. Summaries use category icons with short counts and an explicit failure marker. Failed calls fold into the section; running/unknown tools, commentary and inspected work stay visible while the turn is live or Worked is expanded. It never infers that an unrelated later success fixed an earlier failure; set `recovered` explicitly.
-  An open section stays open when an older page extends it. `Chat` sets `Turn.keepWorkOnCompletion` for the turn being read away from the end, so finishing that turn leaves its activity open until the reader closes Worked.
+  An open section stays open when an older page extends it.
   Focusing a link, code control or other content in the latest reply leaves Worked as it is. If a new reply turns that focused block into commentary, the timeline keeps it visible until focus leaves.
 - `ComposerComponent` owns the draft (`[(draft)]` is optional), mention query, local overlay state and file-drop feedback. It emits `ComposerSubmission` with `send`, `queue` or `steer`. Queue mutations, context additions/removals, recording and all agent settings are controlled by the owner. File attachment outputs contain user-selected browser `File` objects, which the integration must resolve through the permitted platform boundary.
 - Use the `composerActions` slot for compact, feature-owned actions at the trailing end of the toolbar, before the attachment and send controls. Reserve the same space for optional status disclosures across their idle and active states.
@@ -437,7 +437,9 @@ Failure counts are a subset of category totals; totals count attempts, not
 successes. Expected/recovered failures do not contribute to the failure marker;
 later success alone never clears it. Running/unknown tools remain visible.
 Each section opens independently and retains that choice through streaming and
-completion. The work line shows status and time and toggles the whole timeline.
+completion. The work line shows status and time and toggles the activity.
+Completion closes the activity even if the reader opened it or inspected a tool.
+Focus inside closing activity returns to the work heading when it remains visible.
 When a result adds a fact that wraps the summary, its height changes on the same
 curve as the tool row folding into it. Reduced motion applies both heights at once.
 Settled turns also reveal up to four work facts beside the duration on turn
@@ -450,9 +452,8 @@ Unrecovered failure facts stay visible. Narrow headings wrap larger fact sets
 while retaining the duration and disclosure. Counts cover observed calls with
 unknown completion. Partial file windows show aggregate line counts when supplied.
 Live counts use the shared Ticker, with still initial history and reduced motion.
-Inspected results and focused controls remain mounted and visible.
-Explicit section collapse releases its inspection pins; focusing a summary alone
-does not open it. Commentary stays visible even when the turn’s work is closed.
+While the activity is open, inspected results and focused controls stay visible
+as sections compact. Explicit section collapse releases its inspection pins.
 `maxVisible` is the active section’s recent-step count (default 5); compaction
 starts as soon as a completed step falls outside that window. That
 partial summary leads with “Earlier” (accessible name “Show earlier activity: …”)

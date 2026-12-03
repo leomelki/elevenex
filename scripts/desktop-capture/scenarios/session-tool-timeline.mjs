@@ -345,15 +345,37 @@ export default async function* (capture) {
       true,
     );
 
+    const work = "ex-turn .work";
+    if (theme === "dark") {
+      await capture.viewport(850, 760);
+      await capture.reducedMotion(true);
+    }
     await scene("long");
+    await capture.waitFor(s => document.querySelector(s)?.closest("ex-turn")?.classList.contains("live"), summary("check-0"));
     await finish();
+    await scroll(work);
+    await capture.click(work);
+    await capture.press("Enter");
+    await finish();
+    await scroll(summary("check-0"));
+    await capture.click(summary("check-0"));
+    await finish();
+    await scroll(head("check-0"));
+    await capture.click(head("check-0"));
+    await finish();
+    assert.equal(await shown("check-0"), true);
+    assert.equal(await capture.evaluate(s => document.activeElement.matches(s), head("check-0")), true);
     const before = await capture.rect("ex-turn");
     await capture.evaluate((selector) => {
       document.querySelector(selector).dataset.retained = "reply";
     }, row("timeline-next"));
     await scene("finished");
+    await capture.waitFor(s => document.querySelector(s)?.textContent.includes("Worked"), work);
     await finish();
     const after = await capture.rect("ex-turn");
+    assert.equal(await capture.evaluate(s => document.querySelector(s).getAttribute("aria-expanded"), work), "false");
+    assert.equal(await capture.evaluate(s => document.activeElement.matches(s), work), true);
+    assert.equal(await shown("check-0"), false);
     assert.equal(await shown("check-19"), false);
     assert.ok(after.height < before.height, "The completed turn should fold its work and earlier commentary");
     assert.equal(
@@ -368,6 +390,11 @@ export default async function* (capture) {
       inspect: ["ex-turn", row("timeline-next")],
       metadata: { before, after },
     };
+    await capture.press("Enter");
+    await finish();
+    assert.equal(await shown("check-0"), true);
+    assert.equal(await capture.evaluate(s => document.querySelector(s).getAttribute("aria-expanded"), head("check-0")), "true");
+    yield { name: theme + "-completion-reopened-inspection", inspect: [work, summary("check-0"), head("check-0")] };
 
     await capture.viewport(1000, 760);
     await capture.reducedMotion(true);
