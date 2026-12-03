@@ -26,6 +26,20 @@ export default async function* (capture) {
     const id = document.activeElement?.getAttribute('aria-activedescendant');
     return id ? document.getElementById(id)?.textContent : null;
   });
+  const assertHighlight = async () => {
+    const matches = await capture.evaluate(() => {
+      const input = document.activeElement;
+      const row = document.getElementById(input.getAttribute('aria-activedescendant'));
+      const highlight = row?.parentElement.querySelector('.ex-fitted-highlight');
+      if (!highlight || getComputedStyle(highlight).opacity !== '1') return false;
+      const rowBox = row.getBoundingClientRect();
+      const highlightBox = highlight.getBoundingClientRect();
+      return rowBox.height > 0 && ['top', 'left', 'width', 'height'].every(
+        edge => Math.abs(rowBox[edge] - highlightBox[edge]) <= 1,
+      );
+    });
+    assert.ok(matches, 'The keyboard highlight should cover the active branch row');
+  };
 
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme);
@@ -53,6 +67,13 @@ export default async function* (capture) {
     await capture.fill(source, 'idempotent retries');
     await ready(source); await settle();
     assert.match(await selected(), /fix\/idempotent-retries.*Task · Make retries safe/s);
+    await assertHighlight();
+    yield { name: `${theme}-source-search-highlight`, inspect: ['.dialog', source, list] };
+    await capture.press('ArrowDown'); await settle();
+    assert.match(await selected(), /origin\/fix\/idempotent-retries/);
+    await assertHighlight();
+    await capture.press('ArrowUp'); await settle();
+    await assertHighlight();
     await capture.press('Enter');
     await capture.waitFor(() => document.querySelector('ex-workspace-task-header h1')?.textContent.includes(`New task from held branch ${document.documentElement.dataset.theme}`));
     assert.equal(await fixture(component => component.fixture.sentTaskCreates.at(-1).baseRef), 'refs/heads/fix/idempotent-retries');
@@ -74,6 +95,8 @@ export default async function* (capture) {
     await ready(branch); await settle();
     assert.ok((await selected())?.includes(`upstream/${remote}`));
     assert.ok((await selected())?.includes('remote'));
+    await assertHighlight();
+    yield { name: `${theme}-existing-branch-highlight`, inspect: ['.dialog', branch, '[role="option"][aria-selected="true"]'] };
     await capture.press('Enter');
     await capture.waitFor(() => document.activeElement?.matches('ex-new-task footer .next'));
     await settle();

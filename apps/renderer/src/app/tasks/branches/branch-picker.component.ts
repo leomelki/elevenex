@@ -41,9 +41,14 @@ export class BranchPickerComponent {
       this.items() ??
       branchItems(this.query(), this.branches(), this.allowCreate()),
   );
+  protected readonly selectedIndex = computed(() => {
+    const index = this.highlighted();
+    const row = this.rows()[index];
+    return row && this.selectable(row) ? index : -1;
+  });
   protected readonly highlightKey = computed(
     () =>
-      this.highlighted() +
+      this.selectedIndex() +
       ":" +
       this.rows()
         .map((row) => row.kind + ":" + branchRef(row))
