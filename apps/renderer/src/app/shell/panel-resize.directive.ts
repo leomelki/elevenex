@@ -1,5 +1,7 @@
 import { DestroyRef, Directive, ElementRef, inject, input, output } from '@angular/core';
 
+export type PanelResizeEnd = 'released' | 'interrupted' | 'cancelled';
+
 /** Owns one captured gesture on the shell's keyboard-accessible splitter. */
 @Directive({
   selector: '[exPanelResize]',
@@ -7,10 +9,10 @@ import { DestroyRef, Directive, ElementRef, inject, input, output } from '@angul
     '(pointerdown)': 'start($event)',
     '(pointermove)': 'move($event)',
     '(pointerup)': 'end($event)',
-    '(pointercancel)': 'interrupt($event)',
-    '(lostpointercapture)': 'interrupt($event)',
-    '(blur)': 'stop(true)',
-    '(window:blur)': 'stop(true)',
+    '(pointercancel)': 'stopPointer($event, "cancelled")',
+    '(lostpointercapture)': 'stopPointer($event, "interrupted")',
+    '(blur)': 'stop("interrupted")',
+    '(window:blur)': 'stop("interrupted")',
     '(keydown)': 'key($event)',
     '(dblclick)': 'widthChanged.emit(null)',
   },
@@ -23,7 +25,7 @@ export class PanelResizeDirective {
   readonly widthChanged = output<number | null>();
   readonly resizeStarted = output<void>();
   readonly resizeMoved = output<{ width: number; y: number }>();
-  readonly resizeEnded = output<boolean>();
+  readonly resizeEnded = output<PanelResizeEnd>();
   private readonly handle = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private drag?: { id: number; x: number; top: number; width: number; scale: number; moved: boolean };
 
@@ -56,24 +58,24 @@ export class PanelResizeDirective {
   protected end(event: PointerEvent): void {
     if (event.pointerId !== this.drag?.id) return;
     this.move(event);
-    this.stop(false);
+    this.stop('released');
   }
 
-  protected interrupt(event: PointerEvent): void {
-    if (event.pointerId === this.drag?.id) this.stop(true);
+  protected stopPointer(event: PointerEvent, reason: PanelResizeEnd): void {
+    if (event.pointerId === this.drag?.id) this.stop(reason);
   }
 
-  protected stop(cancelled: boolean): void {
+  protected stop(reason: PanelResizeEnd): void {
     if (!this.drag) return;
     this.release();
-    this.resizeEnded.emit(cancelled);
+    this.resizeEnded.emit(reason);
   }
 
   protected key(event: KeyboardEvent): void {
     if (event.key === 'Escape' && this.drag) {
       event.preventDefault();
       event.stopPropagation();
-      this.stop(true);
+      this.stop('cancelled');
       return;
     }
     if (this.drag || event.altKey || event.metaKey || event.ctrlKey) return;

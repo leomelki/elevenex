@@ -17,7 +17,7 @@ import {
 import { _IdGenerator } from '@angular/cdk/a11y';
 import { TitleBarComponent } from "../machines/title-bar.component";
 import { IconComponent } from '../ui';
-import { PanelResizeDirective } from './panel-resize.directive';
+import { PanelResizeDirective, type PanelResizeEnd } from './panel-resize.directive';
 
 const EXPAND_THRESHOLD = 96;
 const EXPAND_DISARM_THRESHOLD = 64;
@@ -224,14 +224,16 @@ export class AppShellComponent {
     if (armed) this.expandCuePosition.set({ width: this.panelMaximum() + this.resizeStretch(), y });
   }
 
-  protected endResize(cancelled: boolean): void {
+  protected endResize(reason: PanelResizeEnd): void {
     const drag = this.drag();
     if (!drag) return;
     const width = this.panelWidth();
-    const expanded = !cancelled && this.expandArmed();
+    // Capture or focus can be lost before pointerup. Keep the last width in
+    // that case, and require a release to confirm a fullscreen takeover.
+    const expanded = reason === 'released' && this.expandArmed();
     if (this.overshoot() > 0) this.directWidth.set(false);
     this.drag.set(null);
-    if (cancelled) return;
+    if (reason === 'cancelled') return;
     if (expanded) {
       this.takeoverChatWidth.set(width);
       this.panelExpandRequested.emit();

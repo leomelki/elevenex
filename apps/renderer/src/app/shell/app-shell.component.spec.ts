@@ -178,34 +178,11 @@ describe("Desktop region ownership", () => {
   });
 
   it('arms a resisted pointer drag, disarms on reversal, and keeps the original split after expanding', async () => {
-    const fixture = TestBed.createComponent(AppShellComponent);
-    const root: HTMLElement = fixture.nativeElement;
-    const workspace = root.querySelector<HTMLElement>('.workspace')!;
-    const panel = root.querySelector<HTMLElement>('.panel')!;
-    Object.defineProperty(workspace, 'clientWidth', { value: 1080 });
-    Object.defineProperty(panel, 'offsetWidth', { get: () => Number.parseFloat(workspace.style.getPropertyValue('--side-panel-width')) });
-    vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, panel.offsetWidth, 800));
+    const { fixture, root, workspace, send, settle, splitWidth, releaseCapture } = await openResizableShell();
     const expand = vi.fn(() => fixture.componentRef.setInput('wideReview', true));
     fixture.componentInstance.panelExpandRequested.subscribe(expand);
     fixture.componentInstance.reviewExited.subscribe(() => fixture.componentRef.setInput('wideReview', false));
-    const settle = async () => { fixture.detectChanges(); await fixture.whenStable(); };
-    fixture.componentRef.setInput('panelOpen', true);
-    await settle();
-    const handle = root.querySelector<HTMLElement>('[role="separator"]')!;
-    let captured = false;
-    const releaseCapture = vi.fn(() => { captured = false; });
-    Object.assign(handle, {
-      setPointerCapture: () => { captured = true; },
-      hasPointerCapture: () => captured,
-      releasePointerCapture: releaseCapture,
-    });
-    const send = async (type: string, width: number) => {
-      if (type === 'lostpointercapture') captured = false;
-      handle.dispatchEvent(new PointerEvent(type, { pointerId: 1, isPrimary: true, clientX: 1000 - width, clientY: 400 }));
-      await settle();
-    };
     const armed = () => root.classList.contains('panel-expand-armed');
-    const splitWidth = () => workspace.style.getPropertyValue('--side-panel-width');
 
     await send('pointerdown', 440);
     await send('pointermove', 800);
@@ -220,10 +197,12 @@ describe("Desktop region ownership", () => {
     await send('pointermove', 775);
     expect(armed()).toBe(false);
     await send('pointermove', 816);
-    await send('lostpointercapture', 816);
+    await send('pointercancel', 816);
     expect(armed()).toBe(false);
     expect(splitWidth()).toBe('440px');
     expect(expand).not.toHaveBeenCalled();
+    expect(releaseCapture).toHaveBeenCalledOnce();
+    releaseCapture.mockClear();
 
     await send('pointerdown', 440);
     await send('pointermove', 800);
@@ -238,6 +217,47 @@ describe("Desktop region ownership", () => {
     await settle();
     expect(root.classList.contains('wide-review')).toBe(false);
     expect(splitWidth()).toBe('440px');
+  });
+
+  it('keeps the release width even when the last move has not rendered', async () => {
+    const { dispatch, settle, splitWidth } = await openResizableShell();
+    dispatch('pointerdown', 440);
+    dispatch('pointermove', 510);
+    dispatch('pointerup', 570);
+    dispatch('lostpointercapture', 570);
+    await settle();
+    expect(splitWidth()).toBe('570px');
+  });
+
+  it('keeps the last split width if pointer capture is lost before release', async () => {
+    const { fixture, root, send, splitWidth } = await openResizableShell();
+    const expand = vi.fn();
+    fixture.componentInstance.panelExpandRequested.subscribe(expand);
+    await send('pointerdown', 440);
+    await send('pointermove', 816);
+    expect(root.classList.contains('panel-expand-armed')).toBe(true);
+
+    await send('lostpointercapture', 816);
+    await send('pointerup', 816);
+    expect(root.classList.contains('panel-resizing')).toBe(false);
+    expect(root.classList.contains('panel-expand-armed')).toBe(false);
+    expect(splitWidth()).toBe('712px');
+    expect(expand).not.toHaveBeenCalled();
+  });
+
+  it('keeps the split on blur and lets Escape cancel a subsequent drag', async () => {
+    const { handle, send, settle, splitWidth } = await openResizableShell();
+    await send('pointerdown', 440);
+    await send('pointermove', 570);
+    handle.dispatchEvent(new FocusEvent('blur'));
+    await settle();
+    expect(splitWidth()).toBe('570px');
+
+    await send('pointerdown', 570);
+    await send('pointermove', 660);
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(splitWidth()).toBe('570px');
   });
 
   it("excludes the closed panel and the covered chat from keyboard navigation", () => {
@@ -260,3 +280,31 @@ describe("Desktop region ownership", () => {
     expect(exited).toHaveBeenCalledOnce();
   });
 });
+
+async function openResizableShell() {
+  const fixture = TestBed.createComponent(AppShellComponent);
+  const root: HTMLElement = fixture.nativeElement;
+  const workspace = root.querySelector<HTMLElement>('.workspace')!;
+  const panel = root.querySelector<HTMLElement>('.panel')!;
+  const splitWidth = () => workspace.style.getPropertyValue('--side-panel-width');
+  Object.defineProperty(workspace, 'clientWidth', { value: 1080 });
+  Object.defineProperty(panel, 'offsetWidth', { get: () => Number.parseFloat(splitWidth()) });
+  vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, panel.offsetWidth, 800));
+  const settle = async () => { fixture.detectChanges(); await fixture.whenStable(); };
+  fixture.componentRef.setInput('panelOpen', true);
+  await settle();
+  const handle = root.querySelector<HTMLElement>('[role="separator"]')!;
+  let captured = false;
+  const releaseCapture = vi.fn(() => { captured = false; });
+  Object.assign(handle, {
+    setPointerCapture: () => { captured = true; },
+    hasPointerCapture: () => captured,
+    releasePointerCapture: releaseCapture,
+  });
+  const dispatch = (type: string, width: number) => {
+    if (type === 'lostpointercapture') captured = false;
+    handle.dispatchEvent(new PointerEvent(type, { pointerId: 1, isPrimary: true, clientX: 1000 - width, clientY: 400 }));
+  };
+  const send = async (type: string, width: number) => { dispatch(type, width); await settle(); };
+  return { fixture, root, workspace, handle, dispatch, send, settle, splitWidth, releaseCapture };
+}
