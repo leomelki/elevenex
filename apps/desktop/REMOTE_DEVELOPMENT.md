@@ -205,14 +205,18 @@ in the private runtime directory, which application control must permit. An
 existing task's action is updated when the task is idle. The machine bridge
 uses an authenticated private pipe.
 
-When nobody is signed in, the connection pauses and asks. **Start without apps**
+When nobody is signed in, the connection pauses and asks. **Start without sign-in**
 launches the same engine through WMI as that account in session 0, outside the
 SSH session's job so that it survives disconnection. Agents, terminals and files
 work, but apps report that they need a Windows sign-in, and credentials that
 require an interactive logon, such as Windows Credential Manager, may be
-unavailable, as they are for SSH commands. The choice lasts for that connection;
+unavailable, as they are for SSH commands. Other tools that rely on the signed-in
+desktop, such as some SSH agents, may also stop responding. While the engine runs
+this way, the title-bar island shows a lock and the machine details say
+"Running without Windows sign-in"; signing in to Windows later does not move a
+running engine. The choice lasts for that connection;
 each new connect asks again. After signing in, **Switch to desktop session** in
-Apps, or **Switch…** in the machine details opened from the title bar, checks for the sign-in, stops the background engine with a signed,
+Apps, or in the machine details opened from the title bar, checks for the sign-in, stops the background engine with a signed,
 instance-bound request, and reconnects to the desktop-session engine. The switch
 interrupts running agents, terminals and other connected desktops. Signing out
 of Windows ends a desktop-session engine; the next connection asks again. This registration is specific to that Windows

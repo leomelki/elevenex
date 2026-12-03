@@ -28,6 +28,18 @@ export interface Machine {
   readonly backgroundSession?: true;
 }
 
+/**
+ * Elevenex is running outside a signed-in Windows desktop session. This is about
+ * where the engine runs, not SSH authentication or whether someone is signed in
+ * now: a later Windows sign-in does not move a running engine.
+ */
+export const NO_WINDOWS_SIGN_IN = 'Running without Windows sign-in';
+
+/** True only for a connected engine; a disconnected one has no current session. */
+export function lacksWindowsSignIn(machine: Machine): boolean {
+  return !!machine.backgroundSession && machine.conn === 'live';
+}
+
 export type AddMachineKind = Exclude<MachineKind, 'local'>;
 
 export type AddMachineIntent =

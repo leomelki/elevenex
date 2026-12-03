@@ -1,6 +1,8 @@
 :host { display: inline-flex; align-items: center; gap: 7px; }
 .dot { width: 7px; height: 7px; border-radius: 2px; flex: none; }
 .name { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Persistent, like the island's warn tone, while Elevenex lacks a Windows sign-in. */
+.sign-in-warning { display: inline-flex; --icon-color: var(--attention); }
 .guests {
   display: inline-flex;
   align-items: center;

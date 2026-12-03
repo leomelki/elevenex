@@ -3,6 +3,7 @@ import { HostKeyCheckComponent } from './host-key-check.component';
 import { HostFieldComponent } from './host-field.component';
 import { MachineCardComponent } from './machine-card.component';
 import { MachinePanelComponent } from './machine-panel.component';
+import { IslandNameComponent } from './island-name.component';
 import { AddMachineComponent } from './add-machine.component';
 import { stagedSteps } from './machine.models';
 
@@ -38,7 +39,7 @@ describe('Machine presentation boundaries', () => {
     const fixture = TestBed.createComponent(MachinePanelComponent);
     const requested = vi.fn();
     fixture.componentInstance.desktopSessionRequested.subscribe(requested);
-    const switchButton = () => fixture.nativeElement.querySelector('button[aria-label="Switch to desktop session…"]') as HTMLButtonElement | null;
+    const switchButton = () => fixture.nativeElement.querySelector('.desktop-session button') as HTMLButtonElement | null;
     fixture.componentRef.setInput('machine', { id: 'remote', name: 'Gaming PC', kind: 'ssh', conn: 'live' });
     fixture.detectChanges();
     expect(switchButton()).toBeNull();
@@ -47,8 +48,14 @@ describe('Machine presentation boundaries', () => {
     expect(switchButton()).toBeNull();
     fixture.componentRef.setInput('machine', { id: 'remote', name: 'Gaming PC', kind: 'ssh', conn: 'live', backgroundSession: true });
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Apps are off');
-    expect(switchButton()!.textContent?.trim()).toBe('Switch…');
+    const row = fixture.nativeElement.querySelector('.desktop-session') as HTMLElement;
+    expect(row.textContent).toContain('Running without Windows sign-in');
+    expect(row.textContent).toContain('SSH agents');
+    // SSH transport stays reported separately from the Windows session.
+    expect(fixture.nativeElement.textContent).toContain('Connected over SSH');
+    // Self-contained label: no ellipsis and no separate accessible name.
+    expect(switchButton()!.textContent?.trim()).toBe('Switch to desktop session');
+    expect(switchButton()!.hasAttribute('aria-label')).toBe(false);
     fixture.componentRef.setInput('disabled', true);
     fixture.detectChanges();
     switchButton()!.click();
@@ -57,6 +64,24 @@ describe('Machine presentation boundaries', () => {
     fixture.detectChanges();
     switchButton()!.click();
     expect(requested).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a persistent, announced Windows sign-in warning in the island name only while connected', () => {
+    const fixture = TestBed.createComponent(IslandNameComponent);
+    const warning = () => fixture.nativeElement.querySelector('[data-windows-sign-in="missing"]') as HTMLElement | null;
+    fixture.componentRef.setInput('machine', { id: 'remote', name: 'Gaming PC', kind: 'ssh', conn: 'live', backgroundSession: true });
+    fixture.detectChanges();
+    expect(warning()?.querySelector('ex-icon')?.getAttribute('aria-hidden')).toBe('true');
+    expect(warning()?.textContent).toContain('Running without Windows sign-in');
+    fixture.componentRef.setInput('back', true);
+    fixture.detectChanges();
+    expect(warning()).not.toBeNull();
+    fixture.componentRef.setInput('machine', { id: 'remote', name: 'Gaming PC', kind: 'ssh', conn: 'idle', backgroundSession: true });
+    fixture.detectChanges();
+    expect(warning()).toBeNull();
+    fixture.componentRef.setInput('machine', { id: 'remote', name: 'Gaming PC', kind: 'ssh', conn: 'live' });
+    fixture.detectChanges();
+    expect(warning()).toBeNull();
   });
 
   it('requires a confirmation click for a changed key and invalidates it when the fingerprint changes', () => {

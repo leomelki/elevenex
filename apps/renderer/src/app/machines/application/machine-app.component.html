@@ -1,7 +1,7 @@
 <div class="window" [class.ex-offline]="unreachable()" data-modal-window>
  <div class="window-content" data-modal-background>
   <ex-title-bar>
-    <ex-title-island [contentKey]="island()?.key ?? (launcher.open() ? (islandMachine()?.id ?? 'home') : backMachine()?.id ? 'back-' + backMachine()!.id : 'home')" [tone]="island()?.tone ?? 'rest'" [tall]="!!reach()?.fresh && (!!challenge() || reach()?.tone === 'danger')" [progress]="island()?.progress" [open]="panelOpen()" [panel]="machinePanel" controls="machine-panel" [label]="island()?.text ?? (launcher.open() ? 'Machine details' : backMachine() ? 'Back to ' + backMachine()!.name : 'Machines')" (pressed)="pressIsland()" (dismissed)="panelOpen.set(false)">
+    <ex-title-island [contentKey]="island()?.key ?? (launcher.open() ? (islandMachine()?.id ?? 'home') : backMachine()?.id ? 'back-' + backMachine()!.id : 'home')" [tone]="island()?.tone ?? 'rest'" [tall]="!!reach()?.fresh && (!!challenge() || reach()?.tone === 'danger')" [progress]="island()?.progress" [open]="panelOpen()" [panel]="machinePanel" controls="machine-panel" [label]="islandLabel()" (pressed)="pressIsland()" (dismissed)="panelOpen.set(false)">
       @if (island(); as news) { <span class="island-news" role="status"><ex-icon [name]="news.icon" [size]="13" />{{ news.text }}@if (reach()?.fresh && (challenge() || reach()?.tone === 'danger')) { <small>{{ reach()?.detail }}</small> }</span> }
       @else if (launcher.open() && launcher.current(); as machine) { <ex-island-name [machine]="machine" /> }
       @else if (backMachine(); as machine) { <ex-island-name [machine]="machine" [back]="true" /> }
@@ -90,13 +90,13 @@
   @if (retainedSessionChoice(); as pending) {
     <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="windows-sign-in-title" [attr.inert]="sessionChoice() ? null : ''">
       <h2 id="windows-sign-in-title">Nobody is signed in to Windows on {{ pending.name }}</h2>
-      <p>Apps need a Windows desktop session. {{ signInHint }} Then try again.</p>
-      <p>You can also start without apps. Agents, terminals and files work, and you can switch to the desktop session later from Apps or the machine details.</p>
+      <p>Sign in on that PC, then try again.</p>
+      <p>Or start now. Agents, terminals and files still work.</p>
       @if (sessionChoiceError()) { <p role="alert">{{ sessionChoiceError() }}</p> }
       <div class="update-actions">
         <button exButton [disabled]="sessionChoiceBusy()" (click)="chooseSession('cancel')">Cancel</button>
         <button exButton [disabled]="sessionChoiceBusy()" (click)="chooseSession('retry')">Try again</button>
-        <button exButton variant="primary" [disabled]="sessionChoiceBusy()" (click)="chooseSession('without-apps')">Start without apps</button>
+        <button exButton variant="primary" [disabled]="sessionChoiceBusy()" (click)="chooseSession('without-apps')">Start without sign-in</button>
       </div>
     </section>
   }
@@ -104,12 +104,12 @@
 <ex-modal-layer [open]="!!desktopSwitch()" (closeRequested)="closeDesktopSwitch()">
   @if (retainedDesktopSwitch(); as pending) {
     <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="desktop-session-title" [attr.inert]="desktopSwitch() ? null : ''" [attr.aria-busy]="desktopSwitchBusy() ? 'true' : null">
-      <h2 id="desktop-session-title">Switch {{ pending.name }} to your desktop session?</h2>
-      <p>The engine restarts inside your signed-in Windows desktop so apps can run. Running agents and terminals stop, and other computers connected to {{ pending.name }} reconnect.</p>
+      <h2 id="desktop-session-title">Restart Elevenex on {{ pending.name }}?</h2>
+      <p>Sign in to Windows first. Restarting stops running agents and terminals.</p>
       @if (desktopSwitchError()) { <p role="alert">{{ desktopSwitchError() }}</p> }
       <div class="update-actions">
         <button exButton [disabled]="desktopSwitchBusy()" (click)="closeDesktopSwitch()">Cancel</button>
-        <button exButton variant="danger" [disabled]="desktopSwitchBusy()" (click)="confirmDesktopSession()">{{ desktopSwitchBusy() ? 'Switching…' : 'Switch and restart' }}</button>
+        <button exButton variant="danger" [disabled]="desktopSwitchBusy()" (click)="confirmDesktopSession()">{{ desktopSwitchBusy() ? 'Restarting…' : 'Restart Elevenex' }}</button>
       </div>
     </section>
   }

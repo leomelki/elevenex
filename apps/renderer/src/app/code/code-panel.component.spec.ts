@@ -100,6 +100,26 @@ describe('Code panel launch and iframe focus handoff', () => {
       expect(document.activeElement).toBe(elsewhere);
     } finally { elsewhere.remove(); }
   });
+  it('keeps a pending handoff through element blurs and cancels it only when the window loses focus', async () => {
+    const { fixture, bridge, publish, layouts } = setup(); await settle(fixture);
+    publish(ready); await settle(fixture); fixture.componentInstance.focusEditor(); await settle(fixture);
+    const control = document.createElement('button');
+    document.body.append(control);
+    try {
+      // An element blur reaches the capture listener too, e.g. when a template
+      // binds inert during rendering; it must not cancel or write state there.
+      control.focus(); control.blur();
+      layouts.shift()?.(); await settle(fixture);
+      expect(bridge.codeFocus).toHaveBeenCalledExactlyOnceWith(target, true);
+      bridge.codeFocus.mockClear();
+      fixture.componentInstance.focusEditor();
+      // The component listens on its document's view; dispatch there.
+      document.defaultView!.dispatchEvent(new FocusEvent('blur'));
+      fixture.componentInstance.measuredWidth.set(432); await settle(fixture);
+      layouts.shift()?.(); await settle(fixture);
+      expect(bridge.codeFocus).not.toHaveBeenCalled();
+    } finally { control.remove(); }
+  });
   it('reveals only after the current viewport and compact layout are acknowledged, ignoring interrupted replies', async () => {
     const { fixture, bridge, publish, layouts } = setup(); await settle(fixture);
     publish(ready); await settle(fixture);

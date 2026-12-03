@@ -353,10 +353,11 @@ motion scenario measures card/trigger origins, uniform view scaling, interrupted
 launch/modal reversals and focus after reopening, in both themes.
 
 `scenarios/windows-desktop-session.mjs` uses `/machine-startup` to start a
-Windows server without apps and, with no app open, switches it to the desktop
-session from the island's machine details. It checks keyboard activation,
+Windows server without a sign-in and, with no app open, checks the island's
+persistent lock and accessible name with the panel closed, then switches to the
+desktop session from the machine details and checks the warning is gone. It checks keyboard activation,
 Escape returning focus to the island, the signed-out error, both themes and a
-narrow reduced-motion panel.
+360px reduced-motion panel where the full action label must fit.
 
 The Browser state regression uses the same preview:
 

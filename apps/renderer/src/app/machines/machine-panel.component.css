@@ -30,7 +30,12 @@ small { font-size: var(--text-mono-meta-size); opacity: .68; }
 .section { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2); border-radius: 12px; background: color-mix(in oklab, var(--ink-inverse) 8%, transparent); }
 h3 { margin: 0; padding: 0 2px; font-size: 10.5px; line-height: inherit; letter-spacing: var(--text-overline-tracking); font-weight: 600; text-transform: uppercase; opacity: .6; }
 .row { gap: 9px; }
+/* The self-contained action drops below its explanation when the panel narrows. */
+.desktop-session { flex-wrap: wrap; row-gap: var(--space-2); }
+.desktop-session .identity { flex: 1 1 150px; }
+.desktop-session .island-action { margin-left: auto; white-space: nowrap; }
 .avatar { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 13px; background: color-mix(in oklab, var(--ink-inverse) 16%, transparent); }
+.avatar.warning { --icon-color: var(--attention); }
 .avatar.guest { background: color-mix(in oklab, var(--review) 32%, var(--ink)); }
 .new-window {
   display: flex;

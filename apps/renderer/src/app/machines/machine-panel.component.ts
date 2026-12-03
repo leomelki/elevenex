@@ -1,6 +1,6 @@
 import { afterRenderEffect, ChangeDetectionStrategy, Component, ElementRef, input, output, viewChild } from '@angular/core';
 import { IconComponent, KbdComponent } from '../ui';
-import { Machine, MachineGuest, MACHINE_ICON } from './machine.models';
+import { Machine, MachineGuest, MACHINE_ICON, NO_WINDOWS_SIGN_IN, lacksWindowsSignIn } from './machine.models';
 
 @Component({
   selector: 'ex-machine-panel',
@@ -18,9 +18,11 @@ export class MachinePanelComponent {
   readonly disconnectRequested = output<void>();
   readonly guestDisconnected = output<MachineGuest>();
   readonly newWindow = output<void>();
-  /** Only offered for a connected Windows engine running without the desktop session. */
+  /** Offered only while a connected Windows engine runs outside the desktop session. */
   readonly desktopSessionRequested = output<void>();
   protected readonly icons = MACHINE_ICON;
+  protected readonly noSignInText = NO_WINDOWS_SIGN_IN;
+  protected readonly lacksWindowsSignIn = lacksWindowsSignIn;
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');
   private wasDisabled = false;
 

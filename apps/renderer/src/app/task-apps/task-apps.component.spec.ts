@@ -45,7 +45,7 @@ describe('Task apps panel ownership', () => {
     const element: HTMLElement = fixture.nativeElement;
     expect(element.querySelector('[role=status] h2')?.textContent).toBe('Apps need your Windows desktop');
     expect(element.textContent).toContain('Gaming PC');
-    const button = [...element.querySelectorAll('button')].find(candidate => candidate.textContent?.trim() === 'Switch to desktop session…')!;
+    const button = [...element.querySelectorAll('button')].find(candidate => candidate.textContent?.trim() === 'Switch to desktop session')!;
     button.click();
     expect(requested).toHaveBeenCalledOnce();
     fixture.componentRef.setInput('backgroundSession', false); fixture.detectChanges();

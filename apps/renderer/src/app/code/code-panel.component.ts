@@ -79,7 +79,10 @@ export class CodePanelComponent {
     // leaving this window takes priority over a delayed editor receipt.
     this.document.addEventListener('pointerdown', cancelFocus, options);
     this.document.addEventListener('keydown', cancelFocus, options);
-    this.document.defaultView?.addEventListener('blur', cancelFocus, options);
+    // Not capture: element blurs do not bubble, so only leaving the window
+    // reaches this listener. A captured element blur can fire while a template
+    // binds inert mid-render, where signal writes are illegal (NG0600).
+    this.document.defaultView?.addEventListener('blur', cancelFocus, { signal: watchInput.signal });
     destroy.onDestroy(() => { watchInput.abort(); stopExit?.(); });
     effect(() => { const target = this.target(), initial = this.initialState(); untracked(() => { this.focusRequest.set(null); this.store.select(target); if (initial) this.store.adopt(initial); }); });
     effect(() => {

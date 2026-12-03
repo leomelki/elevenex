@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import type { RemoteChallenge, RemoteConnectionStatus } from '@elevenex/shared';
 import { ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent } from '../../ui';
+import { NO_WINDOWS_SIGN_IN, lacksWindowsSignIn } from '../machine.models';
 import { AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, machineHomeStatus, EditMachineComponent, MachineMenuPopupComponent } from '../index';
 import { MachineConnectionService } from './machine-connection.service';
 import { MachineLauncherService } from './machine-launcher.service';
@@ -15,7 +16,6 @@ import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 
 type WaitingUpdate = NonNullable<RemoteConnectionStatus['updateWaiting']> & { readonly hostId: string; readonly name: string };
 interface ServerChoice { readonly hostId: string; readonly name: string }
-const signInHint = 'Sign in on that PC in person or with Remote Desktop.';
 
 /** Production composition. Presentational families remain supplied-data APIs. */
 @Component({
@@ -69,7 +69,6 @@ export class MachineAppComponent {
   });
   readonly sessionChoiceBusy = signal(false);
   readonly sessionChoiceError = signal('');
-  readonly signInHint = signInHint;
   /** Confirmation for moving a background Windows engine to the desktop session. */
   readonly desktopSwitch = signal<ServerChoice | null>(null);
   readonly retainedDesktopSwitch = linkedSignal<ServerChoice | null, ServerChoice | null>({
@@ -145,6 +144,15 @@ export class MachineAppComponent {
     const machine = this.islandMachine();
     if (!machine?.busy) return null;
     return { key: `${machine.id}:${machine.busy.step}`, text: `${machine.name} · ${machine.busy.step.toLowerCase()}`, icon: machine.kind === 'local' ? 'download' : 'server', tone: 'info' as const, progress: machine.busy.progress };
+  });
+
+  /** The trigger's accessible name also carries the persistent Windows sign-in warning. */
+  readonly islandLabel = computed(() => {
+    const news = this.island();
+    if (news) return news.text;
+    const machine = this.launcher.open() ? this.launcher.current() : this.backMachine();
+    const base = this.launcher.open() ? 'Machine details' : machine ? `Back to ${machine.name}` : 'Machines';
+    return machine && lacksWindowsSignIn(machine) ? `${base} · ${NO_WINDOWS_SIGN_IN}` : base;
   });
 
   constructor() {
@@ -249,9 +257,9 @@ export class MachineAppComponent {
       const outcome = await this.connection.useDesktopSession(pending.hostId);
       if (this.destroy.destroyed) return;
       if (outcome === 'switching') this.desktopSwitch.set(null);
-      else this.desktopSwitchError.set(`Nobody is signed in to Windows on ${pending.name} yet. ${signInHint} Then switch again.`);
+      else this.desktopSwitchError.set(`Sign in to Windows on ${pending.name}, then try again.`);
     } catch {
-      if (!this.destroy.destroyed) this.desktopSwitchError.set('The engine could not be switched. Check the connection, then try again.');
+      if (!this.destroy.destroyed) this.desktopSwitchError.set('Couldn’t restart Elevenex. Try again.');
     } finally { if (!this.destroy.destroyed) this.desktopSwitchBusy.set(false); }
   }
   private serverChoice(hostId: string): ServerChoice {

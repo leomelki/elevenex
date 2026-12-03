@@ -93,7 +93,7 @@ export class RemoteConnection {
   private backendForward: Awaited<ReturnType<RemoteTransport['forward']>> | undefined;
   private forcePendingUpdate: (() => void) | undefined;
   private forcedInstance: string | undefined;
-  /** "Start without apps" lasts for this connection; every new connect asks again. */
+  /** "Start without sign-in" lasts for this connection; every new connect asks again. */
   private backgroundSession = false;
 
   constructor(private readonly options: ConnectionOptions) { this.status = disconnected(options.host.id); this.remoteShell = options.remoteShell; }

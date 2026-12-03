@@ -231,9 +231,12 @@ with its last-connected time; this component does not fetch or retry.
 ResizeObserver follows intrinsic changes, including countdowns and recovery forms.
 `MachinePanel` accepts `[machineRecovery]` content before the guest section. For a
 connected Windows engine whose `Machine.backgroundSession` is set, its Connection
-section adds an "Apps are off" row whose **Switch…** action emits
-`desktopSessionRequested`, so the switch stays reachable with no app open. The
-owner confirms and performs the switch; the panel never restarts an engine. The
+section adds a "Running without Windows sign-in" row whose **Switch to desktop session** action emits
+`desktopSessionRequested`, so the switch stays reachable with no app open.
+`IslandName` shows a persistent attention-colored lock for the same state (via
+`lacksWindowsSignIn`), and the production owner appends `NO_WINDOWS_SIGN_IN` to
+the island trigger's accessible name. This describes where the engine runs, not
+SSH authentication or who is signed in now. The owner confirms and performs the switch; the panel never restarts an engine. The
 production machine owner supplies elapsed outage escalation and real SSH asks;
 these components do not authenticate or infer working transport capabilities.
 

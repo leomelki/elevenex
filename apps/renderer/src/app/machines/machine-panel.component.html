@@ -18,11 +18,11 @@
         <span class="identity"><b>{{ machine().conn === 'live' || machine().conn === 'kept' ? 'Connected over SSH' : machine().busy?.step ?? 'Not connected' }}</b></span>
         <button class="island-action quiet" type="button" [disabled]="disabled()" (click)="disconnectRequested.emit()">Disconnect</button>
       </div>
-      @if (machine().backgroundSession && machine().conn === 'live') {
-        <div class="row">
-          <span class="avatar"><ex-icon name="window" [size]="13" /></span>
-          <span class="identity"><b>Apps are off</b><small>Started without your Windows desktop</small></span>
-          <button class="island-action" type="button" [disabled]="disabled()" aria-label="Switch to desktop session…" (click)="desktopSessionRequested.emit()">Switch…</button>
+      @if (lacksWindowsSignIn(machine())) {
+        <div class="row desktop-session">
+          <span class="avatar warning"><ex-icon name="lock" [size]="13" /></span>
+          <span class="identity"><b>{{ noSignInText }}</b><small>Apps and some SSH agents may be unavailable.</small></span>
+          <button class="island-action" type="button" [disabled]="disabled()" (click)="desktopSessionRequested.emit()">Switch to desktop session</button>
         </div>
       }
     </div>
