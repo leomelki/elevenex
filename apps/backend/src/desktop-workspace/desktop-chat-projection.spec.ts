@@ -1,4 +1,5 @@
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
+import { codexAgentMessage } from '../codex-runtime/codex-agent-message.js';
 import { chatItem } from './desktop-chat-projection.js';
 import { ChatHistoryIndex, chatWindow } from './desktop-chat-window.js';
 
@@ -151,5 +152,17 @@ describe('prompt context outside contiguous pages', () => {
     expect(chatWindow(history, live)!.leadingPrompt?.id).toBe('3000');
     live.unshift({ ...history[0], id: 'live-prompt', kind: 'user' });
     expect(chatWindow(history, live)!.leadingPrompt?.id).toBe('live-prompt');
+  });
+});
+
+describe('delivered agent messages', () => {
+  it('names the verified sender once the engine has linked it', () => {
+    const message = codexAgentMessage({ author: '/root/check', text: 'Review ready.' })!;
+    const linked: AgentTranscriptItem = { id: 'message', timestamp: command.timestamp, ...message,
+      agentMessage: { ...message.agentMessage!, senderId: 'thread-1' } };
+    expect(chatItem(linked).notice).toEqual({ kind: 'agent', title: 'Received a message from check', tone: 'info',
+      inbound: { name: 'check', delivery: 'message', agentId: 'thread-1' } });
+    expect(chatItem({ ...linked, agentMessage: { ...linked.agentMessage!, senderId: '../x' } }).notice?.inbound)
+      .toEqual({ name: 'check', delivery: 'message' });
   });
 });

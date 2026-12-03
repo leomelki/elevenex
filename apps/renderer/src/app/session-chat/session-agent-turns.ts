@@ -4,7 +4,7 @@ import type {
 } from '@elevenex/shared';
 import {
   agentWorkLive, sessionAgentTitle,
-  type AgentWorkAction, type AgentWorkCard, type AgentWorkMessage, type AgentWorkTarget,
+  type AgentWorkAction, type AgentWorkCard, type AgentWorkMessage, type AgentWorkReply, type AgentWorkTarget,
   type ChatExchange, type WorkStep,
 } from '../conversation';
 const CARD_LIMIT = 16;
@@ -260,16 +260,54 @@ function launches(operations: readonly SessionAgentTurnEntry[]): readonly Launch
   return [...found.values()];
 }
 
-function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | null, taskId?: number) {
+/** Delivered messages name only the sending session; fill in what this view knows. */
+function deliveredSteps(steps: readonly WorkStep[], known: (id: number) => SessionAgentReference | undefined): readonly WorkStep[] {
+  let changed = false;
+  const next = steps.map(step => {
+    const reply = step.agentReply;
+    const session = reply?.delivery && reply.sender.kind === 'session' && !reply.sender.session.title ? reply.sender.session : undefined;
+    const reference = session && known(session.sessionId);
+    if (!reply || !session || !reference?.title) return step;
+    changed = true;
+    return { ...step, agentReply: { ...reply, sender: { kind: 'session' as const, session: {
+      ...session, title: reference.title,
+      taskId: session.taskId ?? reference.taskId, selection: session.selection ?? reference.selection,
+    } } } };
+  });
+  return changed ? next : steps;
+}
+
+/** A harness agent's message names it as its launch card does, with the same identity and inspector. */
+function nativeSender(reply: AgentWorkReply, runtime: Runtime, state: AgentState | null, card?: AgentWorkCard): AgentWorkReply {
+  const sender = reply.sender;
+  if (sender.kind !== 'native' || !sender.agentId) return reply;
+  const id = sender.agentId;
+  const work = runtime.native.get(id), recent = runtime.recent.get(id);
+  const provider = card?.selection?.provider ?? state?.provider;
+  const selection = card?.selection ?? (provider ? {
+    provider, model: work?.model ?? recent?.model, effort: work?.effort ?? recent?.effort,
+  } : undefined);
+  const target = card?.target ?? (state?.nativeAgentInspection || work?.inspectable || recent ? { kind: 'native' as const, agentId: id } : undefined);
+  return { ...reply, sender: {
+    ...sender, title: card?.title || work?.title || runtime.nativeTitles.get(id) || sender.title,
+    ...(selection ? { selection } : {}), ...(target ? { target } : {}),
+  } };
+}
+
+function project(source: ChatExchange, runtime: Runtime, state: AgentState | null, taskId?: number) {
   const returns = state?.delegation?.returns;
-  const returnedTo = returns?.filter(receipt => exchange.replyIds?.includes(receipt.itemId));
-  const sender = exchange.sender;
+  const returnedTo = returns?.filter(receipt => source.replyIds?.includes(receipt.itemId));
+  const sender = source.sender;
   const parent = state?.delegation?.parent;
-  const knownSender = sender && (runtime.sessions.get(sender.session.sessionId)?.session ??
-    runtime.references.get(sender.session.sessionId) ?? (parent?.sessionId === sender.session.sessionId ? parent : undefined));
+  const known = (id: number) => runtime.sessions.get(id)?.session ?? runtime.references.get(id) ??
+    (parent?.sessionId === id ? parent : undefined);
+  const knownSender = sender && known(sender.session.sessionId);
   const upgradedSender = sender && !sender.session.title && knownSender?.title
     ? { ...sender, session: { ...sender.session, ...knownSender } } : sender;
-  if (!exchange.agentIndex?.length && !exchange.steps.some(step => step.agentEntry)) {
+  const delivered = deliveredSteps(source.steps, known);
+  const exchange = delivered === source.steps ? source : { ...source, steps: delivered };
+  // A harness agent launched in an earlier turn still names its later messages.
+  if (!exchange.agentIndex?.length && !exchange.steps.some(step => step.agentEntry || step.agentReply?.sender.kind === 'native')) {
     return returnedTo?.length || upgradedSender !== sender ? { ...exchange, sender: upgradedSender, returnedTo } : exchange;
   }
   const calls = new Map(exchange.agentIndex?.map(entry => [entry.id, entry]));
@@ -289,6 +327,11 @@ function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | n
   const cards = groups.map(launch => cardFor(launch, operations, runtime, state, live, taskId));
   const ownSessions = new Set(cards.flatMap(card => card.target?.kind === 'session' ? [card.target.session.sessionId] : []));
   const native = new Set(cards.flatMap(card => card.target?.kind === 'native' ? [card.target.agentId] : []));
+  const nativeCards = new Map(groups.flatMap((launch, index) => {
+    const card = cards[index]!;
+    const agentId = card.target?.kind === 'native' ? card.target.agentId : launch.entry.result?.agentId;
+    return card.source === 'native' && agentId ? [[agentId, card] as const] : [];
+  }));
   const first = groups[0]?.key;
   // An unsolicited child handback updates its card; it does not mean the
   // parent issued a wait. Only a native tool call owns a settled wait line.
@@ -303,13 +346,20 @@ function project(exchange: ChatExchange, runtime: Runtime, state: AgentState | n
     : undefined;
   const steps = exchange.steps.flatMap((step): WorkStep[] => {
     const source = step.agentEntry;
+    // A harness agent's message reads as a reply; its card already shows a bare outcome.
+    const inbound = step.agentReply;
+    if (inbound?.sender.kind === 'native') {
+      if (source && coversNative(source) && !inbound.text && !inbound.withheld) return [];
+      const agentId = inbound.sender.agentId;
+      return [{ ...step, agentReply: nativeSender(inbound, runtime, state, agentId ? nativeCards.get(agentId) : undefined) }];
+    }
     if (!source) return [step];
     const reply = step.id !== source.id ? source.result?.reply : undefined;
     if (reply && source.result?.session) {
       const ref = sessionOf(source, runtime) ?? source.result.session;
       const changes = ref.taskId === taskId ? reply.changes : undefined;
       return [{ ...step, kind: 'note', agentReply: {
-        session: ref, replyId: reply.id, text: reply.text, truncated: reply.truncated,
+        sender: { kind: 'session', session: ref }, replyId: reply.id, text: reply.text, truncated: reply.truncated,
         files: changes?.files, totalFiles: changes?.total, sharedChanges: changes?.shared,
       } }];
     }
@@ -352,7 +402,7 @@ export class SessionAgentTurnProjection {
       if (next === exchange) return exchange;
       const signature = JSON.stringify([next.agentCards, next.sender, next.returnedTo,
         next.steps.flatMap(step => step.agentAction || step.agentBoard || step.agentReply
-          ? [[step.id, step.agentAction, step.agentBoard?.wait, step.agentReply?.session]] : [])]);
+          ? [[step.id, step.agentAction, step.agentBoard?.wait, step.agentReply?.sender]] : [])]);
       const old = this.cache.get(exchange);
       if (old?.signature === signature) return old.exchange;
       this.cache.set(exchange, { signature, exchange: next });

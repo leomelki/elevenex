@@ -23,6 +23,7 @@ describe('incoming Codex agent messages', () => {
     });
     expect(message?.content).not.toContain('Payload');
     expect(message?.content).not.toContain('secret ciphertext');
+    expect(message?.notice?.inbound).toEqual({ name: 'item_artwork', delivery: 'message', withheld: true });
   });
   it.each(['Payload:', 'Payload'])(
     'separates a final result body from routing with %s',
@@ -48,6 +49,7 @@ describe('incoming Codex agent messages', () => {
     ] });
     expect(assigned?.notice?.title).toBe('Received an assignment from the lead agent');
     expect(assigned?.agentMessage).toMatchObject({ recipient: '/root/check', bodyUnavailable: true });
+    expect(assigned?.notice?.inbound).toEqual({ name: 'Lead agent', delivery: 'assignment', withheld: true });
     expect(assigned?.content).not.toContain('Payload:');
   });
   it('displays the spaced completion envelope with a human-readable sender', () => {
@@ -61,6 +63,7 @@ describe('incoming Codex agent messages', () => {
     expect(result).toMatchObject({
       content: 'Received a final response from hello one\n\nHello!',
       agentMessage: { sender: '/root/hello one', recipient: '/root', messageType: 'result', body: 'Hello!' },
+      notice: { kind: 'agent', inbound: { name: 'hello one', delivery: 'completed' } },
     });
   });
   it('strips provider recovery instructions from a failure handback', () => {
@@ -69,7 +72,7 @@ describe('incoming Codex agent messages', () => {
       text: text + 'Agent errored: Timed out\n\nThis agent\'s turn failed. Retry if necessary.',
     })).toMatchObject({
       content: 'item_artwork failed\n\nTimed out',
-      notice: { tone: 'danger' },
+      notice: { tone: 'danger', inbound: { name: 'item_artwork', delivery: 'failed' } },
       agentMessage: { messageType: 'result', resultStatus: 'error', body: 'Timed out' },
     });
     expect(codexAgentMessage({ text: text + 'Agent errored: See the notes.' })?.agentMessage?.resultStatus).toBeUndefined();

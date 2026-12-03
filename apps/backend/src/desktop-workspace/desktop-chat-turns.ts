@@ -25,6 +25,7 @@ import { ChatToolLinks } from './desktop-chat-tool-links.js';
 import { savedTimelineRow } from './desktop-chat-turn-timeline.js';
 import { chatAgentEntry } from './desktop-chat-agent-tools.js';
 import { CompactChatAgentIndex } from './desktop-chat-agent-index.js';
+import { chatTurnWorkedSeconds, isAgentMessagePrompt, startsChatTurn } from './desktop-chat-turn-boundary.js';
 
 const RECENT_RECORDS = 32;
 const INLINE_RECORDS = 8;
@@ -184,9 +185,10 @@ export class ChatCompletedTurns {
         const entry = chatAgentEntry(item, peer);
         if (entry) agents.add(entry);
       }
-      if (item.notice) {
+      // Agent messages read as events in the turn they continue, like harness notices.
+      if (item.notice || isAgentMessagePrompt(item)) {
         events++;
-        if (item.notice.tone === 'danger') failures++;
+        if (item.notice?.tone === 'danger') failures++;
         continue;
       }
       const error = item.kind === 'error' || chatItemFailed(item);
@@ -198,7 +200,7 @@ export class ChatCompletedTurns {
         : error) failures++;
     }
     const outcome = summarizeTurnChanges(rows, SESSION_CHAT_TURN_FILES_LIMIT);
-    const started = Date.parse(rows[0].timestamp);
+    const duration = chatTurnWorkedSeconds(rows);
     const lastOutcome = rows.findLast(row =>
       (row.kind === 'assistant' && row.content?.trim()) || row.kind === 'error' || row.notice?.kind === 'interruption');
     return {
@@ -214,7 +216,7 @@ export class ChatCompletedTurns {
         failures,
         ...(events ? { events } : {}),
         ...(lastOutcome?.notice?.kind === 'interruption' && lastOutcome.notice.tone !== 'danger' ? { interrupted: true as const } : {}),
-        ...(Number.isFinite(started) && Number.isFinite(ended) ? { duration: Math.max(0, (ended - started) / 1000) } : {}),
+        ...(duration !== undefined && Number.isFinite(ended) ? { duration } : {}),
         ...(outcome ? { changes: outcome } : {}),
       } satisfies SessionChatCompletedTurn,
     };
@@ -282,6 +284,6 @@ export class ChatCompletedTurns {
 
 export function endOfChatTurn(history: readonly AgentTranscriptItem[], start: number): number {
   for (let index = start + 1; index < history.length; index++)
-    if (history[index].kind === 'user') return index;
+    if (startsChatTurn(history[index])) return index;
   return history.length;
 }

@@ -49,6 +49,7 @@ describe('Claude transcript notices', () => {
       item('return', 3, claudeUserDisplay(handback, {}) ?? {}),
     ]);
     expect(rows[2].content).toBe('Received a final response from reviewer\n\n**Ready**.\n\n- First check passed.');
+    expect(rows[2].notice?.inbound).toEqual({ name: 'reviewer', delivery: 'completed' });
     expect(chatAgentEntry(rows[2])?.result?.agents).toMatchObject([{ agentId: 'child', status: 'completed' }]);
     expect(claudeUserDisplay(handback, { origin: { kind: 'human' } })).toEqual({ kind: 'user', content: handback });
   });
@@ -70,7 +71,11 @@ describe('Claude transcript notices', () => {
     expect(rows[2]).toMatchObject({
       content: 'Agent finished\n\nTests passed',
       nativeTask: { agentId: 'worker', status: 'completed', detail: 'Tests passed' },
+      notice: { kind: 'agent', inbound: { delivery: 'completed' } },
     });
+    // A background command's lifecycle is not a message from an agent.
+    expect(claudeSystemDisplay({ subtype: 'task_notification', task_id: 'shell', status: 'completed', summary: 'Built' })?.notice?.inbound)
+      .toBeUndefined();
   });
 
   it('retains the live-only notice at its chronological position and adopts the later saved receipt', () => {

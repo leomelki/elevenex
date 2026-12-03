@@ -28,6 +28,31 @@ back to the caller. The workspace resolves links outside the current outline by
 scoped session identity and restores the origin when it is present in the
 retained parent window.
 
+### Messages from other agents
+
+A turn follows requested work. A person's prompt or an agent assignment
+(`sender.purpose === 'assignment'`) starts a turn. A session message or
+Elevenex delegation update (`sender.purpose === 'message'`) continues the
+current turn, even when the harness starts a new provider run to read it.
+`startsChatTurn` in `session-chat-turn-boundary.ts` is the renderer's only
+turn boundary; the engine's `desktop-chat-turn-boundary.ts` applies the same
+rule to compact turns, history windows, change spans and `activePromptId`.
+
+A delivered message is a quoted event in the turn's timeline, not a user
+bubble: **X sent a message**, or **X finished**, **X failed** or **X needs you**
+for each child in a delegation update, with the reply in place and an action to
+open that session. Harness subagent messages use the same presentation. Engines
+attach `notice.inbound` (sender name, verified `agentId`, delivery and
+`withheld`) to Codex and Claude Code agent notices, and the projection names the
+sender after its launch card, with the card's model and inspector. A Codex
+message whose body is encrypted names its sender and says the text isn't
+available. Older engines without `inbound` keep the plain notice row. The folded activity counts these as events, like a harness
+subagent's handback notice. When the turn resumes after its reply, **Worked
+for** continues from the time already worked; the wait before the message is
+not counted. A resumed turn combines the change captures of each provider run
+in its outcome and Review. Engines that saved such a message as its own compact
+turn still render it as a separate turn with the sender above its message.
+
 Claude Code, Codex, Pi, OpenCode and Antigravity share the delegation presentation. The
 backend projects the harness's actual receipt format and uses native
 inspection only where the harness supports it. OpenCode tasks can become

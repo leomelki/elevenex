@@ -106,6 +106,17 @@ Activating the preview opens the full-size viewer.
 
 `ChatExchange` accepts a structured sender, an agent list and returned reply
 receipts. `WorkStep` accepts a board, a quoted reply or a named tool action.
+`AgentWorkReply` is one presentation for every inbound agent message. Its
+`sender` is an Elevenex session or a harness subagent (`kind: 'native'`, with
+an optional inspect `target`), so both read the same way. `delivery` names how
+it reached the turn (`message`, `assignment`, `completed`, `failed`, `stopped`,
+`unavailable` or `decision`); omit it for a reply the agent read. The heading
+is one line, sender then outcome, and narrow threads drop the model first. The
+body renders in place, clamped to five lines with a single Show more control;
+focusing a link under the clamp reveals it. A decision offers **Answer**; other
+senders with a target have one icon action that opens the transcript or
+inspects the agent. `withheld` replaces the body with a short note for text the
+harness kept private.
 Keep stable IDs on launches and messages so status changes keep the row and
 disclosure mounted. Each board row shows the agent's title, status, elapsed
 time when available, and one activity line or decision summary. Running

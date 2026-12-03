@@ -3,6 +3,7 @@ import { parseChangeSummary } from "./session-chat-changes";
 import { parseAgentContext, parseAgentEntry, parseAgentSender, parseDelegatedWork } from './session-agent-values';
 import {
   SESSION_CHAT_FULL_TIMELINE_SLOTS,
+  SESSION_CHAT_INBOUND_DELIVERIES,
   SESSION_CHAT_NOTICE_KINDS,
   SESSION_CHAT_PROMPT_LIMIT,
   SESSION_CHAT_TOOL_CATEGORIES,
@@ -24,6 +25,7 @@ import type {
   SessionChatAction,
   SessionChatEvent,
   SessionChatItem,
+  SessionChatInbound,
   SessionChatNotice,
   SessionChatRecord,
   SessionChatCompletedTurn,
@@ -226,7 +228,21 @@ function parseNotice(value: unknown): SessionChatNotice {
   const title = chatText(raw['title'], 240);
   if (!kind || !title.trim() || (tone !== 'info' && tone !== 'success' && tone !== 'warning' && tone !== 'danger'))
     throw invalid();
-  return { kind, title, tone };
+  const inbound = raw['inbound'] === undefined ? undefined : parseInbound(raw['inbound']);
+  if (inbound && kind !== 'agent') throw invalid();
+  return { kind, title, tone, ...(inbound ? { inbound } : {}) };
+}
+/** A delivery this release does not know stays a plain notice rather than failing the page. */
+function parseInbound(value: unknown): SessionChatInbound | undefined {
+  const raw = chatObject(value);
+  const name = raw['name'] === undefined ? undefined : chatText(raw['name'], 240);
+  const agentId = raw['agentId'] === undefined ? undefined : chatText(raw['agentId'], 256);
+  if (agentId !== undefined && !/^[\w-]{1,256}$/.test(agentId)) throw invalid();
+  const withheld = raw['withheld'];
+  if (withheld !== undefined && withheld !== true) throw invalid();
+  const delivery = SESSION_CHAT_INBOUND_DELIVERIES.find(delivery => delivery === raw['delivery']);
+  if (!delivery) return undefined;
+  return { delivery, ...(name?.trim() ? { name } : {}), ...(agentId ? { agentId } : {}), ...(withheld ? { withheld } : {}) };
 }
 function sessionMentions(value: unknown) {
   const mentions = array(value, 8, value => {

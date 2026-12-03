@@ -1,6 +1,8 @@
-import type {
-  DelegatedSessionWork, SessionAgentContext, SessionAgentOperationResult, SessionAgentReference,
-  SessionAgentSelection, SessionAgentSender, SessionAgentStatus, SessionAgentTurnEntry, SessionChildSummary,
+import {
+  SESSION_AGENT_UPDATE_LIMIT, SESSION_AGENT_UPDATE_REPLY_LIMIT,
+  type DelegatedSessionWork, type SessionAgentContext, type SessionAgentOperationResult, type SessionAgentReference,
+  type SessionAgentSelection, type SessionAgentSender, type SessionAgentStatus, type SessionAgentTurnEntry,
+  type SessionAgentUpdate, type SessionChildSummary,
 } from '@elevenex/shared';
 import { parseChangeSummary } from './session-chat-changes';
 import { chatObject, chatText, invalid } from './session-chat-values';
@@ -68,12 +70,27 @@ export function parseAgentReference(value: unknown): SessionAgentReference {
   };
 }
 
+function parseAgentUpdate(value: unknown): SessionAgentUpdate {
+  const row = chatObject(value);
+  const outcome = enumeration(row['outcome'], ['completed', 'failed', 'decision']);
+  const reply = optional(row, 'reply', value => chatText(value, SESSION_AGENT_UPDATE_REPLY_LIMIT));
+  if (outcome === 'decision' && reply !== undefined) throw invalid();
+  return {
+    session: parseAgentReference(row['session']), outcome, reply,
+    truncated: optional(row, 'truncated', trueValue),
+  };
+}
+
 export function parseAgentSender(value: unknown): SessionAgentSender {
   const row = chatObject(value);
+  const purpose = enumeration(row['purpose'], ['assignment', 'message']);
+  const updates = optional(row, 'updates', items => list(items, SESSION_AGENT_UPDATE_LIMIT, parseAgentUpdate));
+  if (updates && (purpose !== 'message' || !updates.length)) throw invalid();
   return {
     session: parseAgentReference(row['session']),
-    purpose: enumeration(row['purpose'], ['assignment', 'message']),
+    purpose,
     messageId: optional(row, 'messageId', messageId),
+    updates,
   };
 }
 

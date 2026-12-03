@@ -1,44 +1,54 @@
-<article class="quote" [attr.aria-label]="'Reply from ' + title()">
+<article class="inbound" [attr.data-tone]="heading().tone" [class.clamped]="clamped()" [attr.aria-label]="heading().label">
   <header>
-    <span #mark class="mark"><ex-agent-mark [harness]="reply().session.selection?.provider" mark="A" appearance="tinted" /></span>
-    <span class="from">Reply from <strong>{{ title() }}</strong></span>
-    @if (identity()) { <span class="identity">{{ identity() }}</span> }
-  </header>
-  @if (long() && !expanded()) {
-    <div class="preview" inert><ex-markdown [source]="preview()" [active]="false" /></div>
-    <p class="accessible-preview">{{ preview() }}</p>
-  }
-  <ex-fold [open]="(!long() || expanded()) && active()">
-    <div class="body" [id]="contentId">
-      @if (!long() || initialized()) {
-        <ex-markdown [source]="reply().text" [active]="active() && (!long() || expanded())" [copiedCode]="copiedCode()"
-          (copyCode)="copyCode.emit($event)" (openLink)="openLink.emit($event)" />
+    <span #mark class="mark"><ex-agent-mark [harness]="selection()?.provider" mark="A" appearance="tinted" /></span>
+    <span class="line">
+      <strong class="name" [exTooltip]="title()">{{ title() }}</strong>
+      <span class="verb">{{ heading().verb }}</span>
+      @if (heading().status; as status) { <ex-status-glyph class="glyph" [status]="status" [size]="12" /> }
+      @if (identity()) { <span class="identity">{{ identity() }}</span> }
+    </span>
+    @if (target()) {
+      @if (decision()) {
+        <button exButton variant="secondary" size="sm" type="button"
+          [attr.data-agent-session]="source()" [disabled]="controlsDisabled()" (click)="open(control($event))">Answer</button>
+      } @else {
+        <span #opener class="open" [attr.data-agent-session]="source()">
+          <ex-icon-button icon="forward" size="sm" [label]="openLabel()" [disabled]="controlsDisabled()" (pressed)="open(opener)" />
+        </span>
       }
-    </div>
-  </ex-fold>
-  <footer>
-    @if (reply().files?.length) {
-      <div class="files" [attr.aria-label]="reply().sharedChanges ? 'Changes in the shared workspace' : 'Changed files'">
-        @if (reply().sharedChanges) { <span>Workspace changes</span> }
-        @for (file of reply().files; track file.path) {
-          <ex-file-chip [file]="file" (selected)="openFile.emit($event)" />
-        }
-        @if ((reply().totalFiles ?? 0) > (reply().files?.length ?? 0)) {
-          <span>+{{ reply().totalFiles! - reply().files!.length }} more</span>
-        }
+    }
+  </header>
+  @if (hasText()) {
+    <div class="body-size" exAutoHeight>
+      <div #viewport class="body" [id]="contentId" (focusin)="reveal($event)">
+        <div class="content">
+          <ex-markdown [source]="reply().text" [active]="active()" [copiedCode]="copiedCode()"
+            (copyCode)="copyCode.emit($event)" (openLink)="openLink.emit($event)" />
+        </div>
       </div>
-    }
-    @if (reply().truncated) { <span class="excerpt">Excerpt</span> }
-    <span class="grow"></span>
-    @if (long()) {
-      <button exButton variant="ghost" size="sm" type="button"
-        [attr.aria-expanded]="expanded()" [attr.aria-controls]="contentId" (click)="toggle($event)">
-        {{ expanded() ? 'Show less' : 'Show reply' }}
-      </button>
-    }
-    <button exButton variant="ghost" size="sm" type="button"
-      [attr.data-agent-session]="reply().session.sessionId" [disabled]="controlsDisabled()" (click)="open($event)">
-      Open transcript <ex-icon name="forward" [size]="12" />
-    </button>
-  </footer>
+    </div>
+  } @else if (reply().withheld) {
+    <p class="withheld"><ex-icon name="lock" [size]="12" />Message text isn’t available</p>
+  }
+  @if (hasFooter()) {
+    <footer>
+      @if (overflowing()) {
+        <button class="more" type="button" [attr.aria-expanded]="expanded()" [attr.aria-controls]="contentId" (click)="toggle($event)">
+          {{ expanded() ? 'Show less' : 'Show more' }}<ex-icon name="chevron-down" [size]="12" [class.turned]="expanded()" />
+        </button>
+      }
+      @if (reply().truncated) { <span class="note" exTooltip="Only the start of this message was delivered">Excerpt</span> }
+      @if (reply().files?.length) {
+        <div class="files" [attr.aria-label]="reply().sharedChanges ? 'Changes in the shared workspace' : 'Changed files'">
+          @if (reply().sharedChanges) { <span class="note">Workspace changes</span> }
+          @for (file of reply().files; track file.path) {
+            <ex-file-chip [file]="file" (selected)="openFile.emit($event)" />
+          }
+          @if ((reply().totalFiles ?? 0) > (reply().files?.length ?? 0)) {
+            <span class="note">+{{ reply().totalFiles! - reply().files!.length }} more</span>
+          }
+        </div>
+      }
+    </footer>
+  }
 </article>

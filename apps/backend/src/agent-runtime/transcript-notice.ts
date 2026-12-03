@@ -1,4 +1,4 @@
-import type { SessionChatNotice } from '@elevenex/shared';
+import type { SessionChatInbound, SessionChatNotice } from '@elevenex/shared';
 import type { AgentTranscriptItem } from './agent-runtime.types.js';
 
 type NoticeParts = Pick<AgentTranscriptItem, 'isError'> & {
@@ -17,11 +17,16 @@ function retainedCharacters(item: AgentTranscriptItem): number {
 /** Match the desktop title limit. Keep provider diagnostics small and display them as text. */
 export function transcriptNotice(
   kind: SessionChatNotice['kind'], title: string, detail?: unknown, tone: SessionChatNotice['tone'] = 'info',
+  inbound?: SessionChatInbound,
 ): NoticeParts {
   const heading = title.slice(0, 480).replace(/\s+/g, ' ').trim().slice(0, 240);
   const body = typeof detail === 'string' ? detail.slice(0, 4000).trim() : '';
+  const name = inbound?.name?.replace(/\s+/g, ' ').trim().slice(0, 240);
+  const delivered = kind === 'agent' && inbound
+    ? { inbound: { delivery: inbound.delivery, ...(name ? { name } : {}), ...(inbound.withheld ? { withheld: true as const } : {}) } }
+    : {};
   return {
-    kind: 'system', notice: { kind, title: heading, tone },
+    kind: 'system', notice: { kind, title: heading, tone, ...delivered },
     content: body ? heading + '\n\n' + body : heading,
     isSynthetic: true, ...(tone === 'danger' ? { isError: true } : {}),
   };

@@ -1,4 +1,7 @@
-import type { SessionAgentReference, SessionAgentSender } from '@elevenex/shared';
+import {
+  SESSION_AGENT_UPDATE_LIMIT, SESSION_AGENT_UPDATE_REPLY_LIMIT,
+  type SessionAgentReference, type SessionAgentSender, type SessionAgentUpdate,
+} from '@elevenex/shared';
 import { sessionAgentProvider, type SessionProviderColumns } from './session-provider.js';
 
 const legacyAssignmentContext = "Work within the brief's scope and file ownership. Follow repository instructions and coordinate writes to the shared checkout. Complete the assignment directly unless the brief calls for further delegation. Report your result, changed files, checks run and blockers in your final reply.";
@@ -45,6 +48,52 @@ function field(value: unknown, limit: number): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, limit) : undefined;
 }
 
+const REPLY_LABEL = '\nChild reply excerpt:\n';
+const TRUNCATED = '\n[Reply truncated]';
+const updateEntry = /(?:^|\n\n)Session #([1-9]\d{0,15})(?:: (completed|failed)\. Assignment #\d{1,16}\.| needs a decision\. Use get_pending_action to inspect it and involve the user when their decision is needed\.)/g;
+
+/** Delegation update entries. The desktop reads them back as structured updates. */
+export function delegationDecisionLine(sessionId: number): string {
+  return `Session #${sessionId} needs a decision. Use get_pending_action to inspect it and involve the user when their decision is needed.`;
+}
+export function delegationOutcomeLine(
+  // Ready outbox rows always carry an outcome; the column itself is nullable.
+  sessionId: number, outcome: 'completed' | 'failed' | null, assignmentId: number, reply?: string, replyLimit = Infinity,
+): string {
+  const label = `Session #${sessionId}: ${outcome}. Assignment #${assignmentId}.`;
+  return reply
+    ? label + REPLY_LABEL + reply.slice(0, replyLimit) + (reply.length > replyLimit ? TRUNCATED : '')
+    : label;
+}
+
+/** The outbox writes one entry per child. Unrecognized text keeps the plain message. */
+function delegationUpdates(text: string): SessionAgentUpdate[] | undefined {
+  const entries = [...text.matchAll(updateEntry)];
+  if (!entries.length || entries[0].index !== 0 || entries.length > SESSION_AGENT_UPDATE_LIMIT) return undefined;
+  const updates: SessionAgentUpdate[] = [];
+  for (const [position, entry] of entries.entries()) {
+    const sessionId = Number(entry[1]);
+    if (!positive(sessionId)) return undefined;
+    const end = entries[position + 1]?.index ?? text.length;
+    const rest = text.slice(entry.index + entry[0].length, end);
+    if (!entry[2]) {
+      if (rest) return undefined;
+      updates.push({ session: { sessionId }, outcome: 'decision' });
+      continue;
+    }
+    if (rest && !rest.startsWith(REPLY_LABEL)) return undefined;
+    let reply = rest.slice(REPLY_LABEL.length);
+    const truncated = reply.endsWith(TRUNCATED) || reply.length > SESSION_AGENT_UPDATE_REPLY_LIMIT;
+    if (reply.endsWith(TRUNCATED)) reply = reply.slice(0, -TRUNCATED.length);
+    reply = reply.slice(0, SESSION_AGENT_UPDATE_REPLY_LIMIT).trim();
+    updates.push({
+      session: { sessionId }, outcome: entry[2] === 'failed' ? 'failed' : 'completed',
+      ...(reply ? { reply } : {}), ...(truncated ? { truncated: true as const } : {}),
+    });
+  }
+  return updates;
+}
+
 /** Restore the sender, including prompts already saved with the original header. */
 export function splitSessionAgentPrompt(text: string): { text: string; sender?: SessionAgentSender } {
   if (!text.startsWith('[Elevenex ')) return { text };
@@ -82,8 +131,9 @@ export function splitSessionAgentPrompt(text: string): { text: string; sender?: 
   const visible = generatedUpdate
     ? brief.slice(DELEGATION_UPDATE_HEADER.length + 2, -(DELEGATION_UPDATE_GUIDANCE.length + 2))
     : brief;
+  const updates = generatedUpdate ? delegationUpdates(visible) : undefined;
   return {
     text: assignmentHeader ? brief.slice(assignmentHeader.length) : visible,
-    sender: { session, purpose, ...(messageId ? { messageId } : {}) },
+    sender: { session, purpose, ...(messageId ? { messageId } : {}), ...(updates ? { updates } : {}) },
   };
 }

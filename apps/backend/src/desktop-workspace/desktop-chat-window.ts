@@ -9,6 +9,7 @@ import { editableChatPrompt } from './desktop-chat-edit.js';
 import { chatAgentEntry } from './desktop-chat-agent-tools.js';
 import { mergeTranscriptRows } from '../agent-runtime/transcript-order.js';
 import { chatItemFailed, commandExecution } from './desktop-chat-tool-outcome.js';
+import { startsChatTurn } from './desktop-chat-turn-boundary.js';
 
 const SAVED_SUMMARY_LIMIT = 40;
 
@@ -69,7 +70,7 @@ export class ChatHistoryIndex {
 
 function previousPromptIndex(items: readonly AgentTranscriptItem[], end: number, start = 0): number {
   for (let index = end - 1; index >= start; index--)
-    if (items[index].kind === 'user') return index;
+    if (startsChatTurn(items[index])) return index;
   return -1;
 }
 
@@ -112,12 +113,13 @@ function savedWindowTurnChanges(
   let through = prompt.historyEnd;
   for (let index = position + 1; index < ordered.length; index++) {
     const candidate = ordered[index];
-    if (candidate.item.kind === 'user') break;
+    if (startsChatTurn(candidate.item)) break;
     if (liveItems.has(candidate.item.id)) return undefined;
     through = Math.max(through, candidate.historyEnd);
     rows.push(candidate.item);
   }
-  if (history[through + 1]?.kind !== 'user' && (through !== history.length - 1 || live)) return undefined;
+  const following = history[through + 1];
+  if ((!following || !startsChatTurn(following)) && (through !== history.length - 1 || live)) return undefined;
   return summarizeTurnChanges(rows, SESSION_CHAT_TURN_FILES_LIMIT);
 }
 
@@ -136,8 +138,8 @@ function historyCandidates(
   const lastPrompt = turns && options.liveTurn && end === history.length
     ? index.promptIndexBefore(history, history.length) : -1;
   while (position >= start && position < end && result.length < limit && summaryCount < SAVED_SUMMARY_LIMIT) {
-    const boundary = turns && (forward ? history[position].kind === 'user'
-      : position + 1 === history.length || history[position + 1].kind === 'user');
+    const boundary = turns && (forward ? startsChatTurn(history[position])
+      : position + 1 === history.length || startsChatTurn(history[position + 1]));
     if (boundary) {
       const first = forward ? position : index.promptIndexBefore(history, position + 1);
       if (first >= start && first !== lastPrompt && history[first].id !== options.keepTurnId) {
@@ -227,13 +229,13 @@ export function chatWindow(
     }
     if (options.linkToolReceipts && raw.kind === 'tool_use' && peer)
       item = { ...item, receipt: { id: peer.id, error: chatItemFailed(peer, commandExecution(peer, raw)) } };
-    if (!summary && raw.kind === 'user') {
+    if (!summary && startsChatTurn(raw)) {
       const turnChanges = savedWindowTurnChanges(ordered, position, history, liveItems, !!options.liveTurn);
       if (turnChanges) item = { ...item, turnChanges };
     }
     if (!summary && raw.turnChanges && !raw.turnChanges.evidence) {
       let turnStart = position - 1;
-      while (turnStart >= 0 && ordered[turnStart].item.kind !== 'user') turnStart--;
+      while (turnStart >= 0 && !startsChatTurn(ordered[turnStart].item)) turnStart--;
       const changes = [];
       for (let index = Math.max(0, turnStart); index < position; index++) {
         const { item: result } = ordered[index];
@@ -264,7 +266,7 @@ export function chatWindow(
     toolPage?.commit();
     historyIndex.remember(first.item.id, first.historyIndex);
     historyIndex.remember(last.summary?.completedTurn?.endId ?? last.item.id, last.historyEnd, 'following');
-    if (options.includeLeadingPrompt !== false && first.item.kind !== 'user')
+    if (options.includeLeadingPrompt !== false && !startsChatTurn(first.item))
       prompt = historyIndex.promptBefore(history, first.historyIndex);
   }
   return {

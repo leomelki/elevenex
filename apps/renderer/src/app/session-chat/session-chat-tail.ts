@@ -2,13 +2,14 @@ import {
   SESSION_CHAT_FULL_TIMELINE_BYTES, SESSION_CHAT_FULL_TIMELINE_SLOTS,
   type BackendResult, type SessionChatItem, type SessionChatPage,
 } from '@elevenex/shared';
+import { startsChatTurn } from './session-chat-turn-boundary';
 
 const WINDOW_RECORD_LIMIT = 320;
 export const CHAT_TURN_TOO_LARGE = 'This turn is too large to load at once. Scroll up to read earlier messages.';
 
 function promptIndexBefore(items: readonly SessionChatItem[], end: number): number {
   for (let index = end - 1; index >= 0; index--)
-    if (items[index]?.kind === 'user') return index;
+    if (startsChatTurn(items[index]!)) return index;
   return -1;
 }
 
@@ -87,7 +88,7 @@ export function retainChatWindow(
 export function chatTailContext(discarded: readonly SessionChatItem[]): readonly SessionChatItem[] {
   const turns: SessionChatItem[][] = [];
   for (const item of discarded) {
-    if (item.kind === 'user' || !turns.length) turns.push([]);
+    if (startsChatTurn(item) || !turns.length) turns.push([]);
     turns.at(-1)!.push(item);
   }
   const context: SessionChatItem[] = [];
@@ -100,7 +101,7 @@ export function chatTailContext(discarded: readonly SessionChatItem[]): readonly
     const outcome = turn.filter(item => item.changes).at(-1);
     const media = turn.filter(item => item.kind === 'tool_result' && item.media?.some(media => media.inline));
     const retained = new Set([
-      ...(turn[0]?.kind === 'user' ? [turn[0]] : []),
+      ...(turn[0] && startsChatTurn(turn[0]) ? [turn[0]] : []),
       // Preserve the source boundary: without it a progress message at the
       // raw edge would merge into the retained answer and change its DOM key.
       ...(start > 0 ? [turn[start - 1]!] : []),

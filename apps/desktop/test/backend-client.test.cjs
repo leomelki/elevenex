@@ -872,6 +872,15 @@ test('chat validates provider notices without exposing raw metadata', () => {
   for (const invalid of [{ ...notice, kind: 'raw' }, { ...notice, title: 'x'.repeat(241) }, { ...notice, tone: 'neutral' }])
     assert.throws(() => parse({ ...row, notice: invalid }));
   assert.throws(() => parse({ ...row, kind: 'user', notice }));
+
+  const agent = { kind: 'agent', title: 'Received a final response from reviewer', tone: 'info' };
+  const inbound = { name: 'reviewer', agentId: 'thread-1', delivery: 'completed', withheld: true };
+  assert.deepEqual(parse({ ...row, notice: { ...agent, inbound: { ...inbound, extra: 1 } } }).notice, { ...agent, inbound });
+  // A newer delivery kind degrades to the plain notice an older release shows.
+  assert.deepEqual(parse({ ...row, notice: { ...agent, inbound: { delivery: 'handed-off' } } }).notice, agent);
+  for (const invalid of [{ ...inbound, withheld: false }, { ...inbound, name: 'x'.repeat(241) }, { ...inbound, agentId: '../x' }, 'completed'])
+    assert.throws(() => parse({ ...row, notice: { ...agent, inbound: invalid } }));
+  assert.throws(() => parse({ ...row, notice: { ...notice, inbound } }));
 });
 
 test('chat preserves bounded confirmation details and passes only the scoped elicitation answer', () => {

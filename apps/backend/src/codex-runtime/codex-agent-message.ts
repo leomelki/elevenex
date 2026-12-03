@@ -127,7 +127,12 @@ export function codexAgentMessage(
   const title = resultStatus === 'error' ? label + ' failed' :
     resultStatus === 'stopped' ? label + ' stopped' :
       resultStatus === 'unavailable' ? label + ' unavailable' : 'Received ' + action + ' from ' + name;
-  const notice = transcriptNotice('agent', title, undefined, resultStatus === 'error' ? 'danger' : 'info');
+  const delivery = resultStatus === 'error' ? 'failed' as const : resultStatus ??
+    (messageType === 'result' ? 'completed' as const : type === 'NEW_TASK' ? 'assignment' as const : 'message' as const);
+  const notice = transcriptNotice('agent', title, undefined, resultStatus === 'error' ? 'danger' : 'info', {
+    delivery, ...(sender === '/root' ? { name: 'Lead agent' } : label !== 'Agent' ? { name: label } : {}),
+    ...(!body && !resultStatus ? { withheld: true as const } : {}),
+  });
   return {
     ...notice,
     content: notice.content + (body ? '\n\n' + body : resultStatus ? '' : '\n\nThe message body is unavailable.'),

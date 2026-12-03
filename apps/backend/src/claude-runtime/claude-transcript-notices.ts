@@ -19,8 +19,11 @@ const tag = (body: string, name: string) =>
 
 export function claudeAgentMessageDisplay(agentMessage: NonNullable<ClaudeTranscriptItem['agentMessage']>, name?: string): UserDisplay {
   const action = agentMessage.messageType === 'result' ? 'a final response' : 'a message';
-  const sender = name || (/^[a-f0-9]{12,}$/i.test(agentMessage.sender) ? 'an agent' : agentMessage.sender);
-  const notice = transcriptNotice('agent', 'Received ' + action + ' from ' + sender);
+  const readable = name || (/^[a-f0-9]{12,}$/i.test(agentMessage.sender) ? undefined : agentMessage.sender);
+  const notice = transcriptNotice('agent', 'Received ' + action + ' from ' + (readable ?? 'an agent'), undefined, 'info', {
+    delivery: agentMessage.messageType === 'result' ? 'completed' : 'message',
+    ...(readable ? { name: readable } : {}), ...(agentMessage.body ? {} : { withheld: true as const }),
+  });
   return { ...notice, agentMessage,
     content: notice.content + '\n\n' + (agentMessage.body ?? 'The message body is unavailable.') };
 }
@@ -38,9 +41,12 @@ export function claudeTaskNotice(
   const result = text(task.result).trim();
   const name = agentId ? 'Agent' : 'Background task';
   const outcome = status === 'running' ? 'started' : status === 'completed' ? 'finished' : status === 'error' ? 'failed' : 'stopped';
+  // A settled agent's report is delivered to the turn. Its label leads the
+  // detail for older desktops and names the sender on current ones.
   const notice = transcriptNotice(agentId ? 'agent' : 'background', name + ' ' + outcome,
       [label, summary === label ? '' : summary].filter(Boolean).join('\n'), status === 'error' ? 'danger' :
-        status === 'completed' ? 'success' : 'info');
+        status === 'completed' ? 'success' : 'info',
+      agentId && status !== 'running' ? { delivery: status === 'error' ? 'failed' : status, ...(label ? { name: label } : {}) } : undefined);
   return {
     ...notice,
     ...(result && result !== summary ? { content: notice.content + '\n\n' + result } : {}),

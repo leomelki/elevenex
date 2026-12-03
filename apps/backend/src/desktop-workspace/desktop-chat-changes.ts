@@ -12,6 +12,7 @@ import {
 import { chatItemFailed, commandExecution, record } from './desktop-chat-tool-outcome.js';
 import { ChatToolLinks } from './desktop-chat-tool-links.js';
 import { reviewEvidence } from '../agent-runtime/turn-change-evidence.js';
+import { startsChatTurn } from './desktop-chat-turn-boundary.js';
 
 const fileTools = new Set(['write', 'edit', 'file_changes', 'notebook_edit', 'bash']);
 
@@ -153,10 +154,79 @@ function nativeChanges(turn: readonly AgentTranscriptItem[]) {
   return computeTurnChangeDetailsFromItems(pairs);
 }
 
+function mergeCapturedFile(earlier: TurnChangedFile, later: TurnChangedFile): TurnChangedFile {
+  return {
+    ...earlier, ...later,
+    // A file created by an earlier run is still new to the turn after later edits.
+    status: earlier.status === 'created' && later.status === 'modified' ? 'created' : later.status,
+    additions: earlier.additions + later.additions,
+    deletions: earlier.deletions + later.deletions,
+    hunks: [...earlier.hunks, ...later.hunks],
+  };
+}
+
+/**
+ * Each provider run records a capture relative to its own starting worktree.
+ * An agent message can continue a turn in another run, so the turn combines
+ * its captures in order. A file edited by several runs keeps each run's hunks.
+ */
+export function combineTurnCaptures(captures: readonly TurnChangeDetails[]): TurnChangeDetails | undefined {
+  if (captures.length <= 1) return captures[0];
+  const files = new Map<string, TurnChangedFile>();
+  for (const [run, capture] of captures.entries())
+    for (const file of capture.filesChanged) {
+      // Hunk IDs are only unique within one capture.
+      const scoped = { ...file, hunks: file.hunks.map(hunk => ({ ...hunk, id: run + ':' + hunk.id })) };
+      const earlier = files.get(file.path);
+      files.set(file.path, earlier ? mergeCapturedFile(earlier, scoped) : scoped);
+    }
+  const filesChanged = [...files.values()];
+  const changed = new Set(files.keys());
+  const evidence = captures.every(capture => capture.evidence) ? {
+    version: 1 as const,
+    tools: captures.flatMap(capture => capture.evidence!.tools),
+    ...(captures.some(capture => capture.evidence!.sources) ? {
+      sources: [...new Set(captures.flatMap(capture => capture.evidence!.sources ?? []))],
+    } : {}),
+    ...(captures.some(capture => capture.evidence!.partial) ? { partial: true as const } : {}),
+  } : undefined;
+  const sized = captures.filter(capture => capture.capture);
+  const latest = sized.at(-1)?.capture;
+  const unchangedPaths = [...new Set(sized.flatMap(capture => capture.capture!.unchangedPaths ?? []))]
+    .filter(path => !changed.has(path));
+  const aliases = [...new Set(sized.flatMap(capture => capture.capture!.aliases ?? []))];
+  const message = sized.find(capture => capture.capture!.message)?.capture!.message;
+  // Summary-only captures carry totals for files beyond their bounded list.
+  const omitted = captures.reduce((sum, capture) =>
+    sum + (capture.summaryOnly ? Math.max(0, capture.files - capture.filesChanged.length) : 0), 0);
+  return {
+    files: filesChanged.length + omitted,
+    additions: captures.reduce((sum, capture) => sum + capture.additions, 0),
+    deletions: captures.reduce((sum, capture) => sum + capture.deletions, 0),
+    filesChanged,
+    ...(evidence ? { evidence } : {}),
+    ...(captures.some(capture => capture.summaryOnly) ? { summaryOnly: true as const } : {}),
+    ...(latest ? { capture: {
+      root: latest.root,
+      complete: sized.length === captures.length && sized.every(capture => capture.capture!.complete),
+      shared: sized.some(capture => capture.capture!.shared),
+      ...(message ? { message } : {}),
+      ...(unchangedPaths.length ? { unchangedPaths } : {}),
+      ...(aliases.length ? { aliases } : {}),
+    } } : {}),
+  };
+}
+
+function turnCapture(turn: readonly AgentTranscriptItem[]): AgentTranscriptItem | undefined {
+  const captures = turn.filter(item => item.turnChanges).map(verifiedCapture);
+  if (captures.length <= 1) return captures[0];
+  return { ...captures.at(-1)!, turnChanges: combineTurnCaptures(captures.map(capture => capture.turnChanges!)) };
+}
+
 function turnChanges(turn: readonly AgentTranscriptItem[]) {
-  const capture = turn.findLast(item => item.turnChanges);
-  if (capture?.turnChanges?.evidence) return verifiedCapture(capture).turnChanges;
-  return reconcileCapturedChanges(nativeChanges(turn), capture ? [verifiedCapture(capture)] : []);
+  const capture = turnCapture(turn);
+  if (capture?.turnChanges?.evidence) return capture.turnChanges;
+  return reconcileCapturedChanges(nativeChanges(turn), capture ? [capture] : []);
 }
 
 /** The compact and full transcript use the same reconciled change list as Review. */
@@ -243,14 +313,15 @@ export interface PreparedTurnChanges {
   readonly files: readonly TurnChangedFile[];
   readonly shared?: true;
   readonly details?: TurnChangeDetails;
-  readonly markerId?: string;
+  /** Captures whose saved summary must be replaced by full details for review. */
+  readonly summaryMarkerIds: readonly string[];
   readonly evidenceFiles: Map<Exclude<SessionChatChangeSource, 'net'>, TurnChangedFile[]>;
 }
 
 export function prepareTurnChanges(
   items: readonly AgentTranscriptItem[],
   turnId: string,
-  hydrated?: TurnChangeDetails,
+  hydrated?: ReadonlyMap<string, TurnChangeDetails>,
 ): PreparedTurnChanges {
   const start = items.findIndex(
     (item) => item.id === turnId || `history-${item.id}` === turnId,
@@ -260,18 +331,20 @@ export function prepareTurnChanges(
       'This reply is no longer available. Reopen the session.',
     );
   let end = start + 1;
-  while (end < items.length && items[end].kind !== 'user') end++;
-  const turn = items.slice(start, end);
-  const marker = turn.findLastIndex(item => item.turnChanges);
-  if (hydrated && marker >= 0) turn[marker] = { ...turn[marker], turnChanges: hydrated };
-  const markerId = turn[marker]?.id;
+  while (end < items.length && !startsChatTurn(items[end])) end++;
+  const turn = items.slice(start, end).map(item => {
+    const full = item.turnChanges && hydrated?.get(item.id);
+    return full ? { ...item, turnChanges: full } : item;
+  });
+  const markers = turn.filter(item => item.turnChanges);
   const details = turnChanges(turn) ?? undefined;
   const files = details?.filesChanged ?? [];
   const revision = createHash('sha256')
-    .update(markerId ?? '')
+    .update(markers.map(marker => marker.id).join(' '))
     .update(details?.evidence ? 'evidence-v1' : JSON.stringify(details ?? null))
     .digest('hex');
-  return { turnId, revision, files, details, markerId, evidenceFiles: new Map(),
+  const summaryMarkerIds = markers.filter(marker => marker.turnChanges?.summaryOnly).map(marker => marker.id);
+  return { turnId, revision, files, details, summaryMarkerIds, evidenceFiles: new Map(),
     ...(details ? sharedChanges(details) : {}) };
 }
 

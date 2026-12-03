@@ -62,6 +62,26 @@ export interface SessionChatNotice {
   readonly kind: (typeof SESSION_CHAT_NOTICE_KINDS)[number];
   readonly title: string;
   readonly tone: 'info' | 'success' | 'warning' | 'danger';
+  /** Present on `agent` notices that deliver a harness subagent's message or outcome. */
+  readonly inbound?: SessionChatInbound;
+}
+
+export const SESSION_CHAT_INBOUND_DELIVERIES = [
+  'message', 'assignment', 'completed', 'failed', 'stopped', 'unavailable',
+] as const;
+/**
+ * A harness subagent's message delivered to this conversation. The record text
+ * stays `title`, a blank line, then the body, so older desktops still read it;
+ * a leading line equal to `name` is the sender's label rather than its words.
+ */
+export interface SessionChatInbound {
+  /** The sender's display name, when the harness reports a readable one. */
+  readonly name?: string;
+  /** The harness agent that sent it, when the engine verified the sender. */
+  readonly agentId?: string;
+  readonly delivery: (typeof SESSION_CHAT_INBOUND_DELIVERIES)[number];
+  /** The harness kept the body private, for example as encrypted content. */
+  readonly withheld?: true;
 }
 
 export interface SessionChatRecord {

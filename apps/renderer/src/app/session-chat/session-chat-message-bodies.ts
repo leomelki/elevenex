@@ -2,6 +2,7 @@ import { signal } from '@angular/core';
 import type { SessionChatItem, SessionChatRecord } from '@elevenex/shared';
 import type { SessionChatClient } from '../backend/session-chat-client.service';
 import type { ChatSelection } from './session-chat.store';
+import { startsChatTurn } from './session-chat-turn-boundary';
 
 const LEGACY_SUFFIX = '\n… [display shortened]';
 const CONCURRENT_READS = 2;
@@ -153,7 +154,7 @@ export class SessionChatMessageBodies {
   private legacyReply(records: readonly SessionChatRecord[]): string | undefined {
     for (let index = records.length - 1; index >= 0; index--) {
       const row = records[index];
-      if (row?.kind === 'user') return;
+      if (row && startsChatTurn(row)) return;
       if (row?.kind === 'assistant') return !row.textSource && legacyPrefix(row) !== undefined ? row.id : undefined;
     }
     return undefined;

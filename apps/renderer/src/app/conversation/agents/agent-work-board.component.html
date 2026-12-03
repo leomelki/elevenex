@@ -16,7 +16,8 @@
         @let retry = sessionId !== null && agent.status === 'error';
         @let primaryLabel = decision ? 'Open to answer' : retry ? 'Open to retry' : sessionId !== null ? 'Open session' : 'Open agent';
         @let sessionDisabled = sessionId !== null && controlsDisabled();
-        <li class="agent" [attr.data-state]="agent.status" [attr.data-agent-source]="sessionId">
+        <li class="agent" [attr.data-state]="agent.status"
+          [attr.data-agent-source]="sessionId ?? (destination?.kind === 'native' ? 'native:' + destination.agentId : null)">
           <span class="avatar" [attr.data-flip]="agent.id" data-agent-mark>
             <ex-agent-mark [harness]="agent.selection?.provider" mark="A" appearance="tinted" />
           </span>

@@ -4,12 +4,22 @@ import type {
 } from '@elevenex/shared';
 import { previewChatState, type SessionChatFixture } from './session-chat-fixture';
 
-export type DelegationScene = 'starting' | 'running' | 'waiting' | 'reply' | 'settled' | 'failed' | 'harnesses' | 'antigravity' | 'native' | 'native-done';
+/** `resumed` and `messages` continue the settled turn with messages from its agents. */
+export type DelegationScene = 'starting' | 'running' | 'waiting' | 'reply' | 'settled' | 'resumed' | 'messages' | 'failed' |
+  'harnesses' | 'antigravity' | 'native' | 'native-done';
 
 type RecordFactory = (id: string, kind: SessionChatItem['kind'], text: string, extra?: Partial<SessionChatItem>) => SessionChatItem;
 type Tool = (id: string, operation: SessionAgentOperation, result?: SessionAgentTurnEntry['result']) => SessionChatItem;
 
 /** A Codex parent whose turn spawns, messages, waits for and closes native agents. */
+const mapReport = 'Only `createCheckout()` awaits `mockServer.ready()`. Three helpers start a checkout without waiting:\n\n' +
+  '- `tests/helpers/cart.ts` — `seedCart()` posts to `/cart` immediately.\n' +
+  '- `tests/helpers/session.ts` — `resumeSession()` reads `/session` before the server listens.\n' +
+  '- `tests/checkout.retry.ts` — the retry case reuses a stale port from the previous run.\n\n' +
+  'Each one races the server start. On CI the first request usually lands before `listen()` resolves, ' +
+  'which matches the `ECONNREFUSED` in the failed runs.\n\n' +
+  'Moving the `await mockServer.ready()` into the shared `beforeEach` covers all three.';
+
 function seedNative(chat: SessionChatFixture, done: boolean, record: RecordFactory, tool: Tool, at: (age?: number) => string): readonly WorkspaceSession[] {
   const codex = { provider: 'codex', model: 'gpt-5.3-codex', effort: 'high' };
   const spawn = (id: string, title: string, agentId: string, status: 'running' | 'error' | 'completed', detail?: string) =>
@@ -23,8 +33,19 @@ function seedNative(chat: SessionChatFixture, done: boolean, record: RecordFacto
     tool('send-map', { type: 'message', agents: ['thread-map'], message: 'Also list every place the mock server is awaited.' },
       { agentId: 'thread-map', delivery: 'accepted' }),
     tool('close-history', { type: 'stop', agents: ['thread-history'] }, { agentId: 'thread-history', status: 'stopped' }),
+    // Codex can save a child's message with an encrypted body; only its sender is readable.
+    record('map-private', 'system', 'Received a message from map\n\nThe message body is unavailable.', {
+      notice: { kind: 'agent', title: 'Received a message from map', tone: 'info',
+        inbound: { name: 'map', agentId: 'thread-map', delivery: 'message', withheld: true } },
+    }),
     tool('wait-map', { type: 'native-wait', agents: ['thread-map'] }, done
       ? { agents: [{ agentId: 'thread-map', status: 'completed', detail: 'Only createCheckout() awaits mockServer.ready().' }] } : undefined),
+    ...(done ? [record('map-handback', 'system', 'Received a final response from map\n\n' + mapReport, {
+      notice: { kind: 'agent', title: 'Received a final response from map', tone: 'info',
+        inbound: { name: 'map', agentId: 'thread-map', delivery: 'completed' } },
+      agent: { id: 'map-handback', at: at(), endedAt: at(), operation: { type: 'native-wait', agents: ['thread-map'] },
+        result: { agents: [{ agentId: 'thread-map', status: 'completed', detail: 'Only createCheckout() awaits mockServer.ready().' }] } },
+    })] : []),
     ...(done ? [record('native-reply', 'assistant', 'The flake comes from helpers that start checkout before the mock server is ready.',
       { assistantPhase: 'final', timestamp: at() })] : []),
   ];
@@ -60,8 +81,11 @@ const reply = 'Both requests can reach the provider before the original check re
   'The new regression covers two requests entering the boundary at the same time.';
 
 export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene): readonly WorkspaceSession[] {
-  const now = Date.now(), at = (age = 0) => new Date(now - age).toISOString();
-  const done = scene === 'settled', incoming = done || scene === 'reply';
+  // A resumed turn settled twenty minutes before its agents reported back.
+  const resumed = scene === 'resumed' || scene === 'messages';
+  const later = (age = 0) => new Date(Date.now() - age).toISOString();
+  const now = Date.now() - (resumed ? 20 * 60_000 : 0), at = (age = 0) => new Date(now - age).toISOString();
+  const done = scene === 'settled' || scene === 'messages', incoming = done || resumed || scene === 'reply';
   const waiting = scene === 'waiting';
   const started = scene !== 'starting';
   const failed = scene === 'failed';
@@ -109,18 +133,41 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
       wait,
     ] : []),
     ...(incoming ? [record('wait-reply-result', 'tool_result', '', { toolId: call.toolId ?? null, agent: returned, timestamp: at(1000) })] : []),
-    ...(done ? [record('parent-reply', 'assistant', 'The atomic claim now protects both requests. The two concurrent-request regressions pass.',
+    ...(done || resumed ? [record('parent-reply', 'assistant', 'The atomic claim now protects both requests. The two concurrent-request regressions pass.',
       { assistantPhase: 'final', timestamp: at() })] : []),
+    ...(resumed ? [
+      record('tests-update', 'user', 'Session #203: completed. Assignment #31.', { timestamp: later(150_000), sender: {
+        session: { sessionId: tests.sessionId }, purpose: 'message', updates: [{ session: { sessionId: tests.sessionId }, outcome: 'completed',
+          reply: 'Both concurrent-request regressions pass. I also covered a delayed provider success after the claim expires.' }],
+      } }),
+      record('docs-message', 'user', 'The provider keeps idempotency keys for **24 hours**, so the claim can expire with them.',
+        { timestamp: later(120_000), sender: { session: docs, purpose: 'message', messageId: '00000000-0000-4000-8000-000000000002' } }),
+      // The harness's own subagent reports back in the same form as an Elevenex session.
+      record('native-handback', 'system', 'Received a final response from audit\n\nBoth callback paths reuse the **original retry key**. ' +
+        'The webhook handler reads it from the stored claim, and the polling fallback passes it through `confirmPayment()`.', {
+        timestamp: later(100_000),
+        notice: { kind: 'agent', title: 'Received a final response from audit', tone: 'info',
+          inbound: { name: 'audit', agentId: 'native-inspect', delivery: 'completed' } },
+        agent: { id: 'native-handback', at: later(100_000), endedAt: later(100_000), operation: { type: 'native-wait', agents: ['native-inspect'] },
+          result: { agents: [{ agentId: 'native-inspect', status: 'completed', detail: 'Both callback paths reuse the original retry key.' }] } },
+      }),
+      record('claim-read', 'tool_use', '', { timestamp: later(90_000), toolId: 'claim-read', toolName: 'Read', toolKind: 'read',
+        input: '{"file_path":"src/payments/retry-claims.ts"}' }),
+      record('claim-read-result', 'tool_result', 'export const CLAIM_TTL_MS = 24 * 60 * 60 * 1000;', { timestamp: later(80_000), toolId: 'claim-read' }),
+      ...(scene === 'messages' ? [record('parent-follow-up', 'assistant',
+        'Both agents confirmed the fix. The claim already expires with the provider’s 24-hour key, so no change is needed.',
+        { assistantPhase: 'final', timestamp: later(30_000) })] : []),
+    ] : []),
   ];
   const sessions = started ? [
     { ...childWork(review, incoming ? 'completed' : failed ? 'error' : 'running', incoming ? 'Two requests can race before the original claim.' : failed ? 'The harness reached its rate limit. Try again when capacity is available.' : 'Reading retry-claims.ts'), ...(incoming ? { delivered: [messageId] } : {}) },
-    childWork(tests, waiting ? 'waiting' : done ? 'completed' : 'running', waiting ? 'Choose how long the retry claim should remain valid.' : done ? 'Both concurrent-request regressions pass.' : 'Running the concurrency tests'),
+    childWork(tests, waiting ? 'waiting' : done || resumed ? 'completed' : 'running', waiting ? 'Choose how long the retry claim should remain valid.' : done || resumed ? 'Both concurrent-request regressions pass.' : 'Running the concurrency tests'),
     childWork(docs, 'completed', 'Confirmed the provider retains keys for 24 hours.'),
     ...(scene === 'harnesses' ? [childWork(openCode, 'running', 'Reading the provider fallback')] : []),
   ] : [];
   const base = previewChatState();
   chat.seed(101, { items, state: { ...base, provider: parent.selection.provider, providerLocked: true, model: parent.selection.model, nativeAgentInspection: true,
-    phase: done ? 'idle' : 'running', canInterrupt: !done, ...(!done ? { activePromptId: items[0]!.id } : {}),
+    phase: done ? 'idle' : 'running', canInterrupt: !done, ...(!done && !resumed ? { activePromptId: items[0]!.id } : {}),
     work: { running: [], recent: started ? [{ id: 'native:done', kind: 'finished', tone: batch ? 'info' : 'success', title: nativeTitle,
       detail: 'The callback preserves the original retry key.', agentId: 'native-inspect', agentStatus: batch ? 'unavailable' : 'completed',
       model: batch ? undefined : 'Sonnet', at: at(5000) }] : [],
@@ -150,12 +197,12 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
       input: '{"command":"pnpm test retry-claims --runInBand"}', allowAlways: false } : null });
   child(docs, { phase: 'idle' });
   if (scene === 'harnesses') child(openCode, { provider: 'opencode', model: openCode.selection.model, phase: 'running', canInterrupt: true });
-  const parentRow: WorkspaceSession = { id: 101, taskId: 11, repoId: 1, name: parent.title, provider: parent.selection.provider, status: done ? 'done' : 'running', updatedAt: at(),
+  const parentRow: WorkspaceSession = { id: 101, taskId: 11, repoId: 1, name: parent.title, provider: parent.selection.provider, status: done ? 'done' : 'running', updatedAt: later(),
     ...(started ? { childSummary: { status: waiting ? 'attention' : failed ? 'failed' : 'running', count: waiting || failed || incoming ? 1 : 2 },
       activeChildAgents: incoming || failed ? [203] : [202, 203] } : {}) };
   return [parentRow, ...sessions.map(({ session, status, detail }): WorkspaceSession => ({
     id: session.sessionId, taskId: 11, repoId: 1, name: session.title ?? 'Agent session', provider: session.selection?.provider ?? 'codex',
     status: status === 'waiting' ? 'attention' : status === 'completed' ? 'done' : status === 'error' ? 'failed' : 'running',
-    parentSessionId: 101, delegatedBy: parent, agentSelection: session.selection, delegationDetail: detail, updatedAt: at(),
+    parentSessionId: 101, delegatedBy: parent, agentSelection: session.selection, delegationDetail: detail, updatedAt: later(),
   }))];
 }

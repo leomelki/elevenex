@@ -36,6 +36,7 @@ import {
   type PendingChatPrompt,
 } from "./session-chat-transcript";
 import { queuedDelivery, reconcileQueuedDeliveries, type QueuedDelivery } from './session-chat-queue-delivery';
+import { lastTurnPromptId, startsChatTurn } from './session-chat-turn-boundary';
 
 interface PendingSubmission extends PendingChatPrompt {
   readonly sendOrigin?: MessageSendOrigin;
@@ -229,7 +230,7 @@ export class SessionChatStore {
     const leadingPrompt = this.leadingPrompt();
     const items = this.items();
     const context = this.trailingContext();
-    const leading = leadingPrompt && items.length > 0 && items[0]?.kind !== 'user' &&
+    const leading = leadingPrompt && items.length > 0 && !startsChatTurn(items[0]!) &&
       !items.some(item => item.id === leadingPrompt.id)
       ? [leadingPrompt] : [];
     if (!context.length) return leading.length ? [...leading, ...items] : items;
@@ -741,7 +742,7 @@ export class SessionChatStore {
   private needsTurnStart(page: SessionChatPage, reset: boolean): boolean {
     const rewritten = this.historyRewritten(page);
     if (!page.reset || !page.before || !page.items.length || page.leadingPrompt === null ||
-        page.items[0]?.kind === 'user' || (this.historical() && !reset && !rewritten))
+        startsChatTurn(page.items[0]!) || (this.historical() && !reset && !rewritten))
       return false;
     // A previous full turn can already provide the prefix for this reset.
     if (!rewritten && !this.historical()) {
@@ -825,11 +826,11 @@ export class SessionChatStore {
     const previousPrefix = sharedStart > 0 ? previous.slice(0, sharedStart) : [];
     const priorOwner = promptBefore(previous, sharedStart) ?? this.leadingPrompt();
     const joinsPrefix = previousPrefix.length > 0 && (
-      page.items[0]?.kind === 'user' || page.leadingPrompt === undefined ||
+      (!!page.items[0] && startsChatTurn(page.items[0])) || page.leadingPrompt === undefined ||
       (page.leadingPrompt?.id ?? null) === (priorOwner?.id ?? null)
     );
     const incoming = joinsPrefix ? new Set(page.items.map(item => item.id)) : undefined;
-    const retainedPrefix = incoming && !previousPrefix.some(item => item.kind === 'user' && incoming.has(item.id))
+    const retainedPrefix = incoming && !previousPrefix.some(item => startsChatTurn(item) && incoming.has(item.id))
       ? previousPrefix.filter(item => !incoming.has(item.id)).map(item =>
         item.id === page.leadingPrompt?.id && !item.completedTurn ? page.leadingPrompt : item) : [];
     const keepsPrefix = retainedPrefix.length > 0;
@@ -932,13 +933,14 @@ export class SessionChatStore {
     // Retain only the prompt owning the first item, even after its actual row
     // is evicted. Context never participates in pagination or delivery receipts.
     const cut = keepsOlder ? 0 : all.length - items.length;
-    const evictedPrompt = items[0]?.kind === 'user' ? undefined : promptBefore(all, cut);
-    const prompt = items[0]?.kind === 'user' ? null
+    const startsWithPrompt = !!items[0] && startsChatTurn(items[0]);
+    const evictedPrompt = startsWithPrompt ? undefined : promptBefore(all, cut);
+    const prompt = startsWithPrompt ? null
       : evictedPrompt
         ?? (older || (replacesTail && !keepsPrefix) || !previous.length
           ? page.leadingPrompt : this.leadingPrompt());
     if (atTail && evictedPrompt) this.turnHistoryError.set(CHAT_TURN_TOO_LARGE);
-    else if (atTail && items[0]?.kind === 'user') this.turnHistoryError.set('');
+    else if (atTail && startsWithPrompt) this.turnHistoryError.set('');
     const oldPrompt = this.leadingPrompt();
     this.leadingPrompt.set(oldPrompt && prompt && JSON.stringify(oldPrompt) === JSON.stringify(prompt) ? oldPrompt : prompt ?? null);
     this.items.set(items);
@@ -1203,7 +1205,7 @@ export class SessionChatStore {
     if (this.offline()) {
       if (!this.outbox || !['stop', 'answer', 'permission'].includes(action.type)) { this.error.set('This action needs the machine. Nothing was sent.'); return false; }
       const label = action.type === 'stop' ? 'Stop this turn' : action.type === 'answer' ? 'Answer the request' : 'Respond to approval';
-      const queued = this.outbox.enqueue(selection, action, label, [...this.items()].reverse().find(item => item.kind === 'user')?.id ?? null);
+      const queued = this.outbox.enqueue(selection, action, label, lastTurnPromptId(this.items()));
       if (!queued) this.error.set('The waiting list is full. Nothing was sent.');
       return queued;
     }
