@@ -7,7 +7,9 @@ const session = { kind: 'session' as const, session: { sessionId: 4, title: 'Rev
 const native = { kind: 'native' as const, title: 'hello one', agentId: 'child', target: { kind: 'native' as const, agentId: 'child' } };
 
 function setup(reply: AgentWorkReply) {
-  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('matchMedia', () => ({
+    matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+  }));
   const fixture = TestBed.createComponent(AgentWorkReplyComponent);
   fixture.componentRef.setInput('reply', reply);
   fixture.detectChanges();

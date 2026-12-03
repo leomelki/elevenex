@@ -74,9 +74,11 @@ function parseAgentUpdate(value: unknown): SessionAgentUpdate {
   const row = chatObject(value);
   const outcome = enumeration(row['outcome'], ['completed', 'failed', 'decision']);
   const reply = optional(row, 'reply', value => chatText(value, SESSION_AGENT_UPDATE_REPLY_LIMIT));
+  const assignmentId = optional(row, 'assignmentId', identity);
   if (outcome === 'decision' && reply !== undefined) throw invalid();
   return {
     session: parseAgentReference(row['session']), outcome, reply,
+    ...(assignmentId !== undefined ? { assignmentId } : {}),
     truncated: optional(row, 'truncated', trueValue),
   };
 }
@@ -131,6 +133,7 @@ export function parseDelegatedWork(value: unknown, sessionId: number | undefined
 
 function outcome(value: unknown, replyAllowed: boolean): SessionAgentOperationResult {
   const row = chatObject(value);
+  const assignmentId = optional(row, 'assignmentId', identity);
   const reply = optional(row, 'reply', value => {
     const data = chatObject(value);
     if (!replyAllowed || typeof data['truncated'] !== 'boolean') throw invalid();
@@ -141,6 +144,7 @@ function outcome(value: unknown, replyAllowed: boolean): SessionAgentOperationRe
   });
   return {
     session: optional(row, 'session', parseAgentReference),
+    ...(assignmentId !== undefined ? { assignmentId } : {}),
     agentId: optional(row, 'agentId', value => requiredText(value, 256)),
     status: optional(row, 'status', status),
     delivery: optional(row, 'delivery', (value): NonNullable<SessionAgentOperationResult['delivery']> =>

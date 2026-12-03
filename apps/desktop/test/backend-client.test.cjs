@@ -914,6 +914,18 @@ test('delegation metadata validates identities, tool receipts and view bounds', 
   const call = { ...user, kind: 'tool_use', agent: { id: user.id, at, operation: { type: 'wait', sessions: [3] } } };
   assert.equal(parseChatPage({ ...page, items: [call] }, 1, 2).items[0].agent.operation.type, 'wait');
   assert.throws(() => parseChatPage({ ...page, items: [{ ...call, agent: { ...call.agent, id: 'different' } }] }, 1, 2));
+  const completed = assignmentId => ({ ...call, agent: { ...call.agent,
+    result: { status: 'completed', session: child, assignmentId } } });
+  const update = assignmentId => ({ ...user, id: 'completion', sender: { ...sender, updates: [
+    { session: child, outcome: 'completed', assignmentId },
+  ] } });
+  const [collected, delivered] = parseChatPage({ ...page, items: [completed(4), update(4)] }, 1, 2).items;
+  assert.equal(collected.agent.result.assignmentId, 4);
+  assert.equal(delivered.sender.updates[0].assignmentId, 4);
+  for (const assignmentId of [0, -1, 1.5, '4', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseChatPage({ ...page, items: [completed(assignmentId)] }, 1, 2));
+    assert.throws(() => parseChatPage({ ...page, items: [update(assignmentId)] }, 1, 2));
+  }
   const notice = { ...user, id: 'notice', kind: 'system', agent: { id: 'notice', at, endedAt: at,
     operation: { type: 'native-wait', agents: ['ses_review'] },
     result: { agents: [{ agentId: 'ses_review', status: 'completed' }] } } };

@@ -81,14 +81,14 @@ export default async function* (capture) {
   await capture.press('Tab');
   await capture.waitFor(selector => document.activeElement?.matches(selector + ' .inspect') &&
     !document.querySelector(selector + ' .stop')?.checkVisibility(), reviewer);
-  assert.match(await capture.evaluate(() => document.querySelector('ex-agent-work-board .wait-line').textContent), /Review the retry boundary replied/);
+  assert.equal(await capture.evaluate(selector => !!document.querySelector(selector + ' .activity'), reviewer), false);
   await display('ex-agent-work-reply');
   await capture.hover('ex-agent-work-reply header strong');
   await finish();
   yield { name: 'dark-reply-handoff', inspect: [board, 'ex-agent-work-reply', 'ex-agent-work-reply .mark'] };
   await activate('ex-agent-work-reply footer button[aria-expanded="false"]');
   await capture.waitFor(() => document.querySelector('ex-agent-work-reply ex-markdown [aria-level="3"]')?.checkVisibility());
-  await activate('ex-agent-work-reply [data-agent-session="202"]');
+  await activate('ex-agent-work-reply [data-agent-session="202"] button');
   await capture.waitFor(() => document.querySelector('.handoff')?.textContent.includes('Coordinate the retry fix'));
   assert.equal(await capture.evaluate(() => document.querySelector('ex-chat').textContent.includes('[Elevenex')), false);
   await finish();

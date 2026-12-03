@@ -251,6 +251,7 @@ function resultFor(op: SessionAgentOperation, row: AgentTranscriptItem, includeR
       op.type === 'catalog' && catalog !== undefined ? catalog + (Array.isArray(data.models) ? ' models' : ' harnesses') : undefined);
   return {
     session, event, messageId: typeof data.messageId === 'string' && /^[a-f0-9-]{36}$/.test(data.messageId) ? data.messageId : undefined,
+    ...(op.type === 'wait' ? { assignmentId: id(data.assignmentId) } : {}),
     status: row.isError || Object.keys(error).length ? 'error' : op.type === 'stop' && (data.interrupted === true || id(data.cancelled)) ? 'stopped'
       : outcomeStatus ?? (op.type === 'launch' && session ? 'pending' : undefined),
     ...(deliveryStatus === 'acceptance_pending' ? { delivery: 'unconfirmed' as const } :

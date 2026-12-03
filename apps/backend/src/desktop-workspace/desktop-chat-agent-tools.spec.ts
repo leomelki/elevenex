@@ -83,7 +83,7 @@ describe('projecting delegation into chat', () => {
       providerToolName: 'mcp__elevenex__await_session_event', toolInput: { sessionIds: [8, 8, -1] } });
     const answer = row('received', 'tool_result', { toolUseId: 'c2',
       content: JSON.stringify([{ type: 'text', text: JSON.stringify({ data: {
-        sessionId: 8, taskId: 4, status: 'completed', reply: { id: 'child-final', text: '**Ready.**', truncated: false },
+        sessionId: 8, taskId: 4, assignmentId: 3, status: 'completed', reply: { id: 'child-final', text: '**Ready.**', truncated: false },
       } }) }]),
     });
     const prompt = row('prompt', 'user', { content: 'Review it' });
@@ -93,12 +93,12 @@ describe('projecting delegation into chat', () => {
     const summary = projector.summarize(turn, 0, turn.length, new Set(), undefined, true);
     expect(summary?.completedTurn?.agents).toMatchObject([
       { id: 'start', operation: { type: 'launch', requestId: 'review' }, result: { session: { sessionId: 8, title: 'Review' }, status: 'running' } },
-      { id: 'wait', operation: { type: 'wait', sessions: [8] }, result: { status: 'completed', detail: '**Ready.**' } },
+      { id: 'wait', operation: { type: 'wait', sessions: [8] }, result: { assignmentId: 3, status: 'completed', detail: '**Ready.**' } },
     ]);
     expect(summary?.completedTurn?.agents?.[1]?.result?.reply).toBeUndefined();
     const work = projector.timeline(turn, summary!.completedTurn!.revision, 0, true);
     expect(work?.timeline[3]).toMatchObject({
-      id: 'received', kind: 'result', agent: { id: 'wait', result: { reply: { id: 'child-final', text: '**Ready.**' } } },
+      id: 'received', kind: 'result', agent: { id: 'wait', result: { assignmentId: 3, reply: { id: 'child-final', text: '**Ready.**' } } },
     });
     expect(chatAgentEntry({ ...start, toolInput: { server: 'other', tool: 'create_session' } }, created)).toBeUndefined();
   });

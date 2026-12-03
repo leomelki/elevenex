@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionAgentSender, SessionChatItem, SessionChatState } from '@elevenex/shared';
+import type { SessionAgentReference, SessionAgentSender, SessionAgentTurnEntry, SessionChatItem, SessionChatState } from '@elevenex/shared';
 import { ChatTranscriptProjection, chatExchanges } from './session-chat-transcript';
 import { SessionAgentTurnProjection } from './session-agent-turns';
 import { chatTailContext, promptBefore } from './session-chat-tail';
@@ -23,6 +23,17 @@ const sender = (extra: Partial<SessionAgentSender> = {}): SessionAgentSender =>
 const message = (id: string, minute: number, extra: Partial<SessionAgentSender> = {}) =>
   item(id, 'user', minute, { text: 'Found the failing case.', sender: sender(extra) });
 const call = (id: string, minute: number) => item(id, 'tool_use', minute, { toolId: id, toolKind: 'bash', input: '{"command":"pnpm test"}' });
+
+function collected(id: string, session: SessionAgentReference, assignmentId: number, minute: number, text: string) {
+  const entry: SessionAgentTurnEntry = { id, toolId: id, at: at(minute), endedAt: at(minute + 1),
+    operation: { type: 'wait', sessions: [session.sessionId] }, result: { session, status: 'completed', assignmentId, detail: text } };
+  return [
+    item(id, 'tool_use', minute, { toolKind: 'mcp', toolId: id, agent: entry }),
+    item(id + '-result', 'tool_result', minute + 1, { toolId: id, agent: {
+      ...entry, result: { ...entry.result, reply: { id: id + '-child', text, truncated: false } },
+    } }),
+  ] as const;
+}
 
 describe('agent messages in the conversation', () => {
   const turn = [
@@ -78,6 +89,61 @@ describe('agent messages in the conversation', () => {
     ] } };
     const titled = new SessionAgentTurnProjection().project([exchange!], known);
     expect(titled[0]!.steps[1]!.agentReply?.sender).toEqual({ kind: 'session', session: { ...child, taskId: undefined } });
+  });
+
+  it('shows two collected replies once each when a background update echoes one and omits the other', () => {
+    const second = { ...child, sessionId: 8, title: 'Review retries' };
+    const launch = (session: SessionAgentReference) => {
+      const id = 'launch-' + session.sessionId;
+      return item(id, 'tool_use', 1, { toolKind: 'mcp', toolId: id, agent: {
+        id, at: at(1), endedAt: at(1), operation: { type: 'launch' }, result: { session, status: 'running' },
+      } });
+    };
+    const echo = message('echo', 6, { updates: [
+      { session: child, outcome: 'completed', assignmentId: 3, reply: 'ello ello' },
+      { session: second, outcome: 'completed', assignmentId: 4 },
+      { session: child, outcome: 'completed', assignmentId: 5, reply: 'ello ello' },
+    ] });
+    const state = { ...running, provider: 'claude' as const };
+    const rows = [turn[0]!, launch(child), launch(second),
+      ...collected('second', second, 4, 2, 'ello ello'), ...collected('first', child, 3, 4, 'ello ello'), echo];
+    const [projected] = new SessionAgentTurnProjection().project(chatExchanges(rows, state, fresh), state);
+    expect(projected!.steps.map(step => [step.id, step.agentReply?.text])).toEqual([
+      ['launch-7', undefined], ['second-result', 'ello ello'], ['first-result', 'ello ello'], ['echo:2', 'ello ello'],
+    ]);
+    expect(projected!.steps[0]?.agentBoard).toMatchObject({ agents: [
+      { status: 'completed', detail: '' }, { status: 'completed', detail: '' },
+    ], waiting: false });
+    expect(projected!.steps[0]?.agentBoard?.wait).toBeUndefined();
+  });
+
+  it.each([undefined, 'Found the failing'])('fills an earlier completion in place when its excerpt is %s', excerpt => {
+    const completed = message('completed', 2, { updates: [
+      { session: child, assignmentId: 3, outcome: 'completed', reply: excerpt, ...(excerpt ? { truncated: true } : {}) },
+    ] });
+    const rows = [turn[0]!, completed];
+    const projection = new SessionAgentTurnProjection();
+    expect(projection.project(chatExchanges(rows, running, fresh), running)[0]?.steps[0]?.id).toBe('completed');
+    const [projected] = projection.project(chatExchanges([
+      ...rows, ...collected('wait', child, 3, 3, 'Found the failing case.'),
+    ], idle, fresh), idle);
+    expect(projected!.steps.filter(step => step.agentReply)).toMatchObject([
+      { id: 'completed', kind: 'note', agentReply: { delivery: 'completed', replyId: 'wait-child', text: 'Found the failing case.', truncated: false } },
+    ]);
+  });
+
+  it('keeps unmatched statuses, ordinary messages and distinct text intact', () => {
+    const update = message('update', 4, { updates: [
+      { session: child, assignmentId: 3, outcome: 'completed', reply: 'Found another case.' },
+      { session: child, outcome: 'completed' },
+      { session: child, assignmentId: 3, outcome: 'failed' },
+      { session: child, outcome: 'decision' },
+    ] });
+    const rows = [turn[0]!, ...collected('wait', child, 3, 1, 'Found the failing case.'), update, message('message', 5)];
+    const [projected] = new SessionAgentTurnProjection().project(chatExchanges(rows, idle, fresh), idle);
+    expect(projected!.steps.filter(step => step.agentReply).map(step => step.id)).toEqual([
+      'wait-result', 'update', 'update:1', 'update:2', 'update:3', 'message',
+    ]);
   });
 
   it('continues a compact saved turn until the engine projects it again', () => {

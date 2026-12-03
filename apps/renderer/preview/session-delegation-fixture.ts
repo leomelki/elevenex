@@ -114,7 +114,8 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
     ({ session, status, detail, startedAt: at(200_000),
       endedAt: status === 'completed' || status === 'error' ? at(6000) : null, toolUses: 17, tokens: 18520 });
   const wait = tool('wait-reply', { type: 'wait', sessions: [202, 203] },
-    incoming ? { session: review, status: 'completed', detail: 'Both requests could reach the provider before the original claim.', event: 'completed' } : undefined);
+    incoming ? { session: review, assignmentId: 30, status: 'completed',
+      detail: 'Both requests could reach the provider before the original claim.', event: 'completed' } : undefined);
   const call = wait.agent!;
   const returned = { ...call, result: { ...call.result, session: review, status: 'completed' as const,
     reply: { id: 'review-reply', text: reply, truncated: false, changes: { total: 1, files: [{ path: 'src/payments/retry-claims.spec.ts', status: 'M' as const, add: 18, del: 2 }] } } } };
@@ -137,8 +138,12 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
       { assistantPhase: 'final', timestamp: at() })] : []),
     ...(resumed ? [
       record('tests-update', 'user', 'Session #203: completed. Assignment #31.', { timestamp: later(150_000), sender: {
-        session: { sessionId: tests.sessionId }, purpose: 'message', updates: [{ session: { sessionId: tests.sessionId }, outcome: 'completed',
-          reply: 'Both concurrent-request regressions pass. I also covered a delayed provider success after the claim expires.' }],
+        session: { sessionId: tests.sessionId }, purpose: 'message', updates: [
+          { session: { sessionId: tests.sessionId }, outcome: 'completed', assignmentId: 31,
+            reply: 'Both concurrent-request regressions pass. I also covered a delayed provider success after the claim expires.' },
+          // A completion dispatched around the wait can report the same assignment without an excerpt.
+          { session: { sessionId: review.sessionId }, outcome: 'completed', assignmentId: 30 },
+        ],
       } }),
       record('docs-message', 'user', 'The provider keeps idempotency keys for **24 hours**, so the claim can expire with them.',
         { timestamp: later(120_000), sender: { session: docs, purpose: 'message', messageId: '00000000-0000-4000-8000-000000000002' } }),

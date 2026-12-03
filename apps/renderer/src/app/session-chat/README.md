@@ -41,7 +41,12 @@ rule to compact turns, history windows, change spans and `activePromptId`.
 A delivered message is a quoted event in the turn's timeline, not a user
 bubble: **X sent a message**, or **X finished**, **X failed** or **X needs you**
 for each child in a delegation update, with the reply in place and an action to
-open that session. Harness subagent messages use the same presentation. Engines
+open that session. When a wait receipt and an automatic completion report the
+same assignment in a turn, the timeline keeps one row at the first receipt.
+It keeps the fuller compatible excerpt, the original reply link, and any change
+evidence. The board shows the status and actions when the timeline shows the
+collected reply. Matching requires an assignment ID from the engine.
+Harness subagent messages use the same presentation. Engines
 attach `notice.inbound` (sender name, verified `agentId`, delivery and
 `withheld`) to Codex and Claude Code agent notices, and the projection names the
 sender after its launch card, with the card's model and inspector. A Codex

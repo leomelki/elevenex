@@ -7,6 +7,7 @@ import {
   type AgentWorkAction, type AgentWorkCard, type AgentWorkMessage, type AgentWorkReply, type AgentWorkTarget,
   type ChatExchange, type WorkStep,
 } from '../conversation';
+import { reconcileDelegationReplies } from './session-chat-agent-messages';
 const CARD_LIMIT = 16;
 const timestamp = (value?: string | null) => {
   const at = value ? Date.parse(value) : NaN;
@@ -170,7 +171,8 @@ function describe(entry: SessionAgentTurnEntry, runtime: Runtime, live: boolean)
   }
 }
 
-function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], runtime: Runtime, state: AgentState | null, live: boolean, taskId?: number): AgentWorkCard {
+function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], quoted: ReadonlySet<string>, runtime: Runtime,
+  state: AgentState | null, live: boolean, taskId?: number): AgentWorkCard {
   const { key, entry } = launch;
   const { result, operation } = entry;
   const startedAt = timestamp(entry.at);
@@ -230,7 +232,8 @@ function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], r
     source: 'session',
     ...(taskId !== undefined && ref?.taskId !== undefined && ref.taskId !== taskId ? { elsewhere: true as const } : {}),
     status, selection: ref?.selection ?? operation.identity,
-    detail: recorded?.result?.detail || (failed && !progress ? result?.detail : undefined) || progress?.detail || result?.detail || '',
+    detail: recorded && quoted.has(recorded.id) ? '' :
+      recorded?.result?.detail || (failed && !progress ? result?.detail : undefined) || progress?.detail || result?.detail || '',
     startedAt: recorded ? startedAt : timestamp(progress?.startedAt) ?? startedAt,
     endedAt: agentWorkLive(status) ? undefined : timestamp(recorded?.endedAt ?? progress?.endedAt) ?? endedAt,
     target: target(ref),
@@ -311,20 +314,21 @@ function project(source: ChatExchange, runtime: Runtime, state: AgentState | nul
     return returnedTo?.length || upgradedSender !== sender ? { ...exchange, sender: upgradedSender, returnedTo } : exchange;
   }
   const calls = new Map(exchange.agentIndex?.map(entry => [entry.id, entry]));
+  const quoted = new Set<string>();
   for (const step of exchange.steps) {
     const entry = step.agentEntry;
     if (!entry) continue;
     const prior = calls.get(entry.id);
     // A full reply on the receipt cannot replace a compact call's preview.
-    if (!prior?.result || (step.id === entry.id && entry.result)) calls.set(entry.id, entry);
-    if (entry.result?.reply && !calls.get(entry.id)?.result?.detail)
-      calls.set(entry.id, { ...entry, result: { ...entry.result, detail: entry.result.reply.text.replace(/\s+/g, ' ').slice(0, 360), reply: undefined } });
+    if (!prior?.result || (step.id === entry.id && entry.result) || (entry.result?.reply && !prior.result.detail))
+      calls.set(entry.id, entry);
+    if (!entry.failed && entry.result?.reply && entry.result.session && step.id !== entry.id) quoted.add(entry.id);
   }
   const operations = [...calls.values()];
   const live = exchange.status === 'live';
   const groups = launches(operations);
   const groupedLaunches = new Set(groups.map(launch => launchIdentity(launch.entry)));
-  const cards = groups.map(launch => cardFor(launch, operations, runtime, state, live, taskId));
+  const cards = groups.map(launch => cardFor(launch, operations, quoted, runtime, state, live, taskId));
   const ownSessions = new Set(cards.flatMap(card => card.target?.kind === 'session' ? [card.target.session.sessionId] : []));
   const native = new Set(cards.flatMap(card => card.target?.kind === 'native' ? [card.target.agentId] : []));
   const nativeCards = new Map(groups.flatMap((launch, index) => {
@@ -339,12 +343,8 @@ function project(source: ChatExchange, runtime: Runtime, state: AgentState | nul
     (entry.operation.type === 'native-wait' && (entry.toolId || !entry.endedAt)))).at(-1);
   const coversNative = (entry: SessionAgentTurnEntry) => !!entry.operation.agents?.length && entry.operation.agents.every(id => native.has(id));
   const attachedWait = waiting && ((!!waiting.operation.sessions?.length && waiting.operation.sessions.every(id => ownSessions.has(id))) || coversNative(waiting));
-  const wait = attachedWait && live
-    ? waiting.result?.status === 'completed' && waiting.result.session
-      ? sessionLabel(waiting, runtime) + ' replied'
-      : describe(waiting, runtime, live).label
-    : undefined;
-  const steps = exchange.steps.flatMap((step): WorkStep[] => {
+  const wait = attachedWait && live && !quoted.has(waiting.id) ? describe(waiting, runtime, live).label : undefined;
+  const steps = reconcileDelegationReplies(exchange.steps.flatMap((step): WorkStep[] => {
     const source = step.agentEntry;
     // A harness agent's message reads as a reply; its card already shows a bare outcome.
     const inbound = step.agentReply;
@@ -358,8 +358,10 @@ function project(source: ChatExchange, runtime: Runtime, state: AgentState | nul
     if (reply && source.result?.session) {
       const ref = sessionOf(source, runtime) ?? source.result.session;
       const changes = ref.taskId === taskId ? reply.changes : undefined;
+      const assignmentId = source.operation.type === 'wait' && source.result.status === 'completed' ? source.result.assignmentId : undefined;
       return [{ ...step, kind: 'note', agentReply: {
         sender: { kind: 'session', session: ref }, replyId: reply.id, text: reply.text, truncated: reply.truncated,
+        ...(assignmentId !== undefined ? { assignmentId } : {}),
         files: changes?.files, totalFiles: changes?.total, sharedChanges: changes?.shared,
       } }];
     }
@@ -382,7 +384,7 @@ function project(source: ChatExchange, runtime: Runtime, state: AgentState | nul
       ? entry.failed ? 'failed' : 'done'
       : step.status;
     return [{ ...step, status, agentAction: describe(entry, runtime, live) }];
-  });
+  }));
   const boundary = exchange.answerBeforeStepId
     ? exchange.steps.slice(exchange.steps.findIndex(step => step.id === exchange.answerBeforeStepId))
     : [];

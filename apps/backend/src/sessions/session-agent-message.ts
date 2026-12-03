@@ -50,7 +50,7 @@ function field(value: unknown, limit: number): string | undefined {
 
 const REPLY_LABEL = '\nChild reply excerpt:\n';
 const TRUNCATED = '\n[Reply truncated]';
-const updateEntry = /(?:^|\n\n)Session #([1-9]\d{0,15})(?:: (completed|failed)\. Assignment #\d{1,16}\.| needs a decision\. Use get_pending_action to inspect it and involve the user when their decision is needed\.)/g;
+const updateEntry = /(?:^|\n\n)Session #([1-9]\d{0,15})(?:: (completed|failed)\. Assignment #(\d{1,16})\.| needs a decision\. Use get_pending_action to inspect it and involve the user when their decision is needed\.)/g;
 
 /** Delegation update entries. The desktop reads them back as structured updates. */
 export function delegationDecisionLine(sessionId: number): string {
@@ -86,8 +86,10 @@ function delegationUpdates(text: string): SessionAgentUpdate[] | undefined {
     const truncated = reply.endsWith(TRUNCATED) || reply.length > SESSION_AGENT_UPDATE_REPLY_LIMIT;
     if (reply.endsWith(TRUNCATED)) reply = reply.slice(0, -TRUNCATED.length);
     reply = reply.slice(0, SESSION_AGENT_UPDATE_REPLY_LIMIT).trim();
+    const assignmentId = Number(entry[3]);
     updates.push({
       session: { sessionId }, outcome: entry[2] === 'failed' ? 'failed' : 'completed',
+      ...(positive(assignmentId) ? { assignmentId } : {}),
       ...(reply ? { reply } : {}), ...(truncated ? { truncated: true as const } : {}),
     });
   }

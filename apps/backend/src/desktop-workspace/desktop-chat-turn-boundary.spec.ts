@@ -105,9 +105,9 @@ describe('delegation updates', () => {
     expect(text).toBe(lines.join('\n\n'));
     expect(sender?.updates).toEqual([
       { session: { sessionId: 9 }, outcome: 'decision' },
-      { session: { sessionId: 7 }, outcome: 'completed', reply: 'All checks pass.\n\nSession #8: completed. Not an entry.' },
-      { session: { sessionId: 8 }, outcome: 'failed', reply: 'x'.repeat(12), truncated: true },
-      { session: { sessionId: 10 }, outcome: 'completed' },
+      { session: { sessionId: 7 }, outcome: 'completed', assignmentId: 3, reply: 'All checks pass.\n\nSession #8: completed. Not an entry.' },
+      { session: { sessionId: 8 }, outcome: 'failed', assignmentId: 4, reply: 'x'.repeat(12), truncated: true },
+      { session: { sessionId: 10 }, outcome: 'completed', assignmentId: 5 },
     ]);
   });
 

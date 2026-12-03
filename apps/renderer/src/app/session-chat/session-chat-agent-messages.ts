@@ -20,9 +20,49 @@ export function agentMessageSteps(item: SessionChatRecord, id: string): WorkStep
     // The first entry keeps the record's identity for anchors and arrival motion.
     return updates.map((update, index) => step(index ? id + ':' + index : id, {
       sender: { kind: 'session', session: known(update.session) }, delivery: update.outcome,
+      ...(update.assignmentId !== undefined ? { assignmentId: update.assignmentId } : {}),
       text: update.reply ?? '', truncated: update.truncated === true,
     }));
   return [step(id, { sender: { kind: 'session', session: sender.session }, delivery: 'message', text: item.text, truncated: item.truncated })];
+}
+
+function combineAssignmentReplies(first: AgentWorkReply, next: AgentWorkReply): AgentWorkReply | undefined {
+  if (first.replyId && next.replyId && first.replyId !== next.replyId) return undefined;
+  const firstText = first.text.trim(), nextText = next.text.trim();
+  let body = first;
+  if (!firstText || (first.truncated && nextText.startsWith(firstText) && (nextText.length > firstText.length || !next.truncated)))
+    body = next;
+  else if (nextText && nextText !== firstText && !(next.truncated && firstText.startsWith(nextText)))
+    return undefined;
+  // The wait carries the original reply's link and any change evidence.
+  const receipt = next.replyId && (!first.replyId || (!first.files?.length && next.files?.length)) ? next : first;
+  return { ...receipt, delivery: first.delivery, text: body.text, truncated: body.truncated };
+}
+
+/** A wait and an automatic completion can report the same assignment in either order. */
+export function reconcileDelegationReplies(steps: readonly WorkStep[]): readonly WorkStep[] {
+  const positions = new Map<string, number>();
+  const rows: WorkStep[] = [];
+  for (const step of steps) {
+    const reply = step.agentReply;
+    if (reply?.sender.kind === 'session' && reply.assignmentId !== undefined &&
+        (reply.delivery === undefined || reply.delivery === 'completed')) {
+      const key = reply.sender.session.sessionId + ':' + reply.assignmentId;
+      const position = positions.get(key);
+      if (position === undefined) positions.set(key, rows.length);
+      else {
+        const first = rows[position]!;
+        const combined = first.agentReply && combineAssignmentReplies(first.agentReply, reply);
+        if (combined) {
+          // A collected reply stays readable outside the activity group even if its notice landed first.
+          rows[position] = { ...first, kind: combined.replyId ? 'note' : first.kind, agentReply: combined };
+          continue;
+        }
+      }
+    }
+    rows.push(step);
+  }
+  return rows;
 }
 
 /**

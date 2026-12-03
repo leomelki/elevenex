@@ -43,7 +43,7 @@ export default async function* (capture) {
       await activate('ex-turn .work');
     await capture.waitFor(() => document.querySelector('ex-agent-work-reply .inbound')?.checkVisibility());
   };
-  const events = '.parent-conversation ex-work-timeline button.group[aria-expanded="false"][aria-label*="event"]';
+  const events = '.parent-conversation ex-work-timeline .group-fold:not([inert]) button.group[aria-expanded="false"][aria-label*="event"]';
   const openEvents = async () => {
     if (!await capture.evaluate(selector => !!document.querySelector(selector), events)) return;
     await finish();
@@ -51,6 +51,7 @@ export default async function* (capture) {
   };
   const card = label => `ex-agent-work-reply .inbound[aria-label="${label}"]`;
   const show = selector => capture.evaluate(selector => document.querySelector(selector)?.scrollIntoView({ block: 'center' }), selector);
+  const collected = card('Review the retry boundary replied');
 
   await capture.viewport(1360, 920);
   await capture.theme('light');
@@ -65,6 +66,12 @@ export default async function* (capture) {
   assert.deepEqual(state.cards, [
     'Write regression tests finished', 'Check provider documentation sent a message', 'Audit the callback paths finished',
   ]);
+  assert.deepEqual(await capture.evaluate(selector => {
+    const row = document.querySelector('ex-agent-work-board [data-agent-source="202"]');
+    const replies = document.querySelectorAll(selector);
+    return { status: row?.getAttribute('data-state'), boardExcerpt: !!row?.querySelector('.activity'),
+      replies: replies.length, hasText: replies[0]?.textContent.includes('Both requests can reach the provider') };
+  }, collected), { status: 'completed', boardExcerpt: false, replies: 1, hasText: true });
   // The harness subagent's reply reads its body in place, under its launch title.
   assert.match(await capture.evaluate(selector => document.querySelector(selector)?.textContent ?? '', card('Audit the callback paths finished')),
     /original retry key/);
@@ -81,6 +88,7 @@ export default async function* (capture) {
   assert.match(state.work, /^Worked for 6m/, 'the wait before the update is not work');
   await expandWork();
   // Settled activity folds between replies; the messages count as its events.
+  await capture.waitFor(selector => !!document.querySelector(selector), events);
   assert.match(await capture.evaluate(selector => document.querySelector(selector)?.getAttribute('aria-label') ?? '', events), /3 events/);
   await finish();
   await activate(events);

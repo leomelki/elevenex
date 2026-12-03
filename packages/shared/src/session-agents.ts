@@ -16,6 +16,8 @@ export interface SessionAgentReference {
 export interface SessionAgentUpdate {
   readonly session: SessionAgentReference;
   readonly outcome: 'completed' | 'failed' | 'decision';
+  /** Outbox assignment, also reported by a wait that collects this outcome. */
+  readonly assignmentId?: number;
   /** The bounded reply excerpt the recipient received. */
   readonly reply?: string;
   readonly truncated?: true;
@@ -82,6 +84,7 @@ export interface SessionAgentOperation {
 
 export interface SessionAgentOperationResult {
   readonly session?: SessionAgentReference;
+  readonly assignmentId?: number;
   readonly agentId?: string;
   readonly status?: SessionAgentStatus;
   readonly delivery?: 'queued' | 'accepted' | 'unconfirmed';
