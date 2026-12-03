@@ -1,5 +1,5 @@
 <div class="workspace-frame" [class.ex-offline]="store.offline() || !active()" [class.onboarding]="onboarding() && launch() !== 'flying'" [attr.inert]="onboarding() && launch() !== 'flying' ? '' : null" [attr.aria-hidden]="onboarding() && launch() !== 'flying' ? 'true' : null">
-  <ex-app-shell #shell [titleBar]="false" [panelOpen]="panelOpen()" [wideReview]="wideReview()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (reviewExited)="wideReview.set(false)">
+  <ex-app-shell #shell [titleBar]="false" [panelOpen]="panelOpen()" [wideReview]="wideReview()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (panelExpandRequested)="wideReview.set(true)" (reviewExited)="wideReview.set(false)">
     <ex-workspace-project-rail shellRail />
     <ex-workspace-navigation shellSidebar />
     <div shellMain class="main-content">

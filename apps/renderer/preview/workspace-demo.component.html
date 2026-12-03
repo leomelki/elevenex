@@ -2,6 +2,7 @@
   #shell
   [panelOpen]="panelOpen()"
   [wideReview]="wide()"
+  (panelExpandRequested)="wide.set(true)"
   (panelCloseRequested)="panelOpen.set(false); wide.set(false)" (reviewExited)="wide.set(false)"
 >
   <ex-title-island shellTitle controls="workspace-machine-details" [open]="machineOpen()" [panel]="machineDetails" (pressed)="machineOpen.set(true)" (dismissed)="machineOpen.set(false)"><ex-island-name [machine]="machine" /></ex-title-island>

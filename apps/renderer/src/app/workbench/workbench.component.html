@@ -1,4 +1,10 @@
-<ex-app-shell [panelOpen]="panelOpen()" [wideReview]="wideReview()" (panelCloseRequested)="panelOpen.set(false); wideReview.set(false)" (reviewExited)="wideReview.set(false)">
+<ex-app-shell
+  [panelOpen]="panelOpen()"
+  [wideReview]="wideReview()"
+  (panelCloseRequested)="panelOpen.set(false); wideReview.set(false)"
+  (panelExpandRequested)="wideReview.set(true)"
+  (reviewExited)="wideReview.set(false)"
+>
   <ex-title-island
     shellTitle
     label="Choose a machine"
@@ -65,7 +71,7 @@
       /><ex-icon-button
         icon="x"
         label="Close side panel"
-        (pressed)="panelOpen.set(false)"
+        (pressed)="panelOpen.set(false); wideReview.set(false)"
       />
     </div>
     <ng-content select="[workbenchPanel]" />

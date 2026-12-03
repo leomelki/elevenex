@@ -16,12 +16,16 @@ import {
 } from "@angular/core";
 import { _IdGenerator } from '@angular/cdk/a11y';
 import { TitleBarComponent } from "../machines/title-bar.component";
+import { IconComponent } from '../ui';
 import { PanelResizeDirective } from './panel-resize.directive';
+
+const EXPAND_THRESHOLD = 96;
+const EXPAND_DISARM_THRESHOLD = 64;
 
 /** Region layout only. The owning feature supplies navigation, chat and side views. */
 @Component({
   selector: "ex-app-shell",
-  imports: [TitleBarComponent, PanelResizeDirective],
+  imports: [TitleBarComponent, PanelResizeDirective, IconComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     "[class.embedded]": "!titleBar()",
@@ -30,6 +34,7 @@ import { PanelResizeDirective } from './panel-resize.directive';
     "[class.wide-review]": "takingOver()",
     "[class.direct-panel-width]": "directWidth()",
     "[class.panel-resizing]": "panelResizing()",
+    "[class.panel-expand-armed]": "expandArmed()",
     "(keydown.escape)": "leaveReview()",
     "(focusin)": "rememberFocus($event)",
   },
@@ -49,6 +54,7 @@ export class AppShellComponent {
   readonly panelWide = computed(() => !this.panelOpen() && this.retainedPanel() ? this.retainedWide() : this.wideReview());
   readonly panelLabel = input("Side panel");
   readonly reviewExited = output<void>();
+  readonly panelExpandRequested = output<void>();
   readonly panelCloseRequested = output<void>();
   private readonly compact = signal(false);
   protected readonly takingOver = computed(() => this.panelOpen() && (this.wideReview() || this.compact()));
@@ -57,7 +63,6 @@ export class AppShellComponent {
   private readonly availableWidth = signal(0);
   private readonly defaultWidth = signal(440);
   private readonly preferredWidth = signal<number | null>(null);
-  private widthBeforeDrag: number | null = null;
   protected readonly panelMinimum = computed(() => Math.min(320, Math.floor(this.availableWidth() / 2)));
   protected readonly panelMaximum = computed(() => {
     const available = this.availableWidth();
@@ -66,9 +71,31 @@ export class AppShellComponent {
     const chat = Math.min(360, Math.ceil(available * 0.4));
     return Math.min(1000, available - chat);
   });
+  protected readonly canResize = computed(() =>
+    this.panelOpen() && !this.takingOver() && this.panelMaximum() > this.panelMinimum());
+  private readonly drag = linkedSignal<boolean, { width: number | null; armed: boolean } | null>({
+    source: this.canResize, computation: () => null,
+  });
+  readonly panelResizing = computed(() => this.drag() !== null);
+  private readonly overshoot = computed(() => Math.max(0, (this.drag()?.width ?? 0) - this.panelMaximum()));
+  protected readonly expandArmed = computed(() => !!this.drag()?.armed && this.overshoot() >= EXPAND_DISARM_THRESHOLD);
+  protected readonly resizeProgress = computed(() => Math.min(1, this.overshoot() / EXPAND_THRESHOLD));
+  // The pane stretches against the split limit while the chat keeps its reserved width.
+  protected readonly resizeStretch = computed(() => 48 * (1 - Math.exp(-this.overshoot() / 120)));
+  protected readonly expandCuePosition = signal<{ width: number; y: number } | null>(null);
   protected readonly panelWidth = computed(() => this.availableWidth() > 0
-    ? Math.max(this.panelMinimum(), Math.min(this.panelMaximum(), this.preferredWidth() ?? this.defaultWidth()))
+    ? this.clampWidth(this.drag()?.width ?? this.preferredWidth() ?? this.defaultWidth())
     : null);
+  // Hold the chat's width from the last drag frame while it recedes behind
+  // the panel. Returning to the split restores the saved width.
+  private readonly takeoverChatWidth = linkedSignal<boolean, number | null>({
+    source: this.wideReview,
+    computation: (wide, previous) => wide ? previous?.value ?? null : null,
+  });
+  protected readonly chatSplitWidth = computed(() => {
+    const takeoverWidth = this.wideReview() && this.panelOpen() ? this.takeoverChatWidth() : null;
+    return takeoverWidth === null ? this.panelWidth() : this.clampWidth(takeoverWidth);
+  });
   /** The receded chat's edge beside a takeover; `availableWidth` already excludes the gutter. */
   private readonly chatPeekWidth = signal(0);
   /**
@@ -83,9 +110,6 @@ export class AppShellComponent {
     if (this.panelWide() || this.compact()) return Math.max(0, available - this.chatPeekWidth());
     return this.panelWidth() ?? undefined;
   });
-  protected readonly canResize = computed(() =>
-    this.panelOpen() && !this.takingOver() && this.panelMaximum() > this.panelMinimum());
-  readonly panelResizing = linkedSignal({ source: this.canResize, computation: () => false });
   // Direct interaction and fit changes have no easing. Visibility and takeover
   // changes reset this flag so the shell still owns their width transitions.
   protected readonly directWidth = linkedSignal({ source: this.canResize, computation: () => false });
@@ -158,7 +182,7 @@ export class AppShellComponent {
       if (wide && this.wasWide !== true)
         panel
           ?.querySelector<HTMLElement>(
-            'button:not(:disabled), [tabindex="0"], input:not(:disabled)',
+            'button:not(:disabled, [tabindex="-1"]), [tabindex="0"], input:not(:disabled, [tabindex="-1"])',
           )
           ?.focus({ preventScroll: true });
       if (
@@ -179,7 +203,7 @@ export class AppShellComponent {
 
   protected resizePanel(width: number | null): void {
     if (width !== null) {
-      width = Math.max(this.panelMinimum(), Math.min(this.panelMaximum(), width));
+      width = this.clampWidth(width);
       if (width === this.panelWidth()) return;
     }
     this.directWidth.set(true);
@@ -187,13 +211,37 @@ export class AppShellComponent {
   }
 
   protected startResize(): void {
-    this.widthBeforeDrag = this.preferredWidth();
-    this.panelResizing.set(true);
+    this.drag.set({ width: null, armed: false });
+  }
+
+  protected moveResize({ width, y }: { width: number; y: number }): void {
+    const drag = this.drag();
+    if (!drag) return;
+    const overshoot = width - this.panelMaximum();
+    const armed = overshoot >= (this.expandArmed() ? EXPAND_DISARM_THRESHOLD : EXPAND_THRESHOLD);
+    if (overshoot > 0 || this.clampWidth(width) !== this.panelWidth()) this.directWidth.set(true);
+    this.drag.set({ width, armed });
+    if (armed) this.expandCuePosition.set({ width: this.panelMaximum() + this.resizeStretch(), y });
   }
 
   protected endResize(cancelled: boolean): void {
-    if (cancelled) this.preferredWidth.set(this.widthBeforeDrag);
-    this.panelResizing.set(false);
+    const drag = this.drag();
+    if (!drag) return;
+    const width = this.panelWidth();
+    const expanded = !cancelled && this.expandArmed();
+    if (this.overshoot() > 0) this.directWidth.set(false);
+    this.drag.set(null);
+    if (cancelled) return;
+    if (expanded) {
+      this.takeoverChatWidth.set(width);
+      this.panelExpandRequested.emit();
+      return;
+    }
+    if (drag.width !== null && width !== this.panelWidth()) this.preferredWidth.set(width);
+  }
+
+  private clampWidth(width: number): number {
+    return Math.max(this.panelMinimum(), Math.min(this.panelMaximum(), width));
   }
 
   protected rememberFocus(event: FocusEvent): void {

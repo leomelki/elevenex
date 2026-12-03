@@ -8,7 +8,12 @@
   <aside class="sidebar glass" aria-label="Tasks and sessions">
     <ng-content select="[shellSidebar]" />
   </aside>
-  <div class="workspace" #workspace [style.--side-panel-width.px]="panelWidth()">
+  <div class="workspace" #workspace
+    [style.--side-panel-width.px]="panelWidth()"
+    [style.--chat-split-width.px]="chatSplitWidth()"
+    [style.--resize-stretch.px]="resizeStretch()"
+    [style.--resize-progress]="resizeProgress()"
+  >
     <main
       class="main surface"
       [attr.inert]="takingOver() ? '' : null"
@@ -45,13 +50,14 @@
           [attr.aria-valuemin]="panelMinimum()"
           [attr.aria-valuemax]="panelMaximum()"
           [attr.aria-valuenow]="panelWidth()"
-          [attr.aria-valuetext]="panelWidth() + ' pixels'"
+          [attr.aria-valuetext]="expandArmed() ? 'Release to go fullscreen' : panelWidth() + ' pixels'"
           [exPanelResize]="panel"
           [width]="panelWidth() ?? 0"
           [minimum]="panelMinimum()"
           [maximum]="panelMaximum()"
           (widthChanged)="resizePanel($event)"
           (resizeStarted)="startResize()"
+          (resizeMoved)="moveResize($event)"
           (resizeEnded)="endResize($event)"
         ></div>
       }
@@ -59,5 +65,13 @@
         <div class="panel-inner"><ng-content select="[shellPanel]" /></div>
       </div>
     </aside>
+    <div class="panel-expand-cue-anchor" aria-hidden="true"
+      [style.--cue-width.px]="expandCuePosition()?.width"
+      [style.--cue-y.px]="expandCuePosition()?.y"
+    >
+      <div class="panel-expand-cue">
+        <ex-icon name="expand" [size]="16" />
+      </div>
+    </div>
   </div>
 </div>

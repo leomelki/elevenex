@@ -190,6 +190,12 @@ back, keyboard focus on the peek, both themes, a compact layout and reduced
 motion. It scrubs the entry and return frames. Run it with
 `--url http://127.0.0.1:4310`.
 
+`scenarios/panel-resize.mjs` exercises the connected workspace splitter with
+trusted pointer and keyboard input. It checks the resisted drag, fullscreen
+cue and reversal, the expansion from the release width, and return to the
+previous split. It covers both themes and narrow reduced motion. Run it with
+`--url http://127.0.0.1:4310/connected-workspace`.
+
 `scenarios/composer-queue-motion.mjs` checks optimistic queue receipt handoffs
 through the connected workspace preview. It samples each real animation frame
 for excess rows, changing DOM identity and height overshoot, with repeated text,

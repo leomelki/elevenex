@@ -22,9 +22,10 @@ export class PanelResizeDirective {
   readonly maximum = input.required<number>();
   readonly widthChanged = output<number | null>();
   readonly resizeStarted = output<void>();
+  readonly resizeMoved = output<{ width: number; y: number }>();
   readonly resizeEnded = output<boolean>();
   private readonly handle = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
-  private drag?: { id: number; x: number; width: number; scale: number; moved: boolean };
+  private drag?: { id: number; x: number; top: number; width: number; scale: number; moved: boolean };
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.release());
@@ -35,8 +36,9 @@ export class PanelResizeDirective {
     const panel = this.panel();
     const width = panel.offsetWidth;
     if (!width) return;
+    const bounds = panel.getBoundingClientRect();
     this.handle.setPointerCapture(event.pointerId);
-    this.drag = { id: event.pointerId, x: event.clientX, width, scale: panel.getBoundingClientRect().width / width || 1, moved: false };
+    this.drag = { id: event.pointerId, x: event.clientX, top: bounds.top, width, scale: bounds.width / width || 1, moved: false };
     event.preventDefault();
     this.handle.focus({ preventScroll: true });
     this.resizeStarted.emit();
@@ -48,7 +50,7 @@ export class PanelResizeDirective {
     if (!drag.moved && event.clientX === drag.x) return;
     drag.moved = true;
     const width = Math.round(drag.width + (drag.x - event.clientX) / drag.scale);
-    this.widthChanged.emit(width);
+    this.resizeMoved.emit({ width, y: (event.clientY - drag.top) / drag.scale });
   }
 
   protected end(event: PointerEvent): void {

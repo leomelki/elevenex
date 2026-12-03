@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 
 export default async function* panelResize(capture) {
   const handle = '[aria-label="Resize side panel"]';
-  const panel = 'ex-app-shell .panel';
+  const shell = 'ex-app-shell';
+  const workspace = `${shell} > .regions > .workspace`;
+  const panel = `${workspace} > .panel`;
   const toggle = 'ex-workspace-task-header [aria-label="Toggle side panel"]';
   const finish = async () => {
     await capture.waitFor(() => document.getAnimations().every(animation =>
@@ -16,7 +18,9 @@ export default async function* panelResize(capture) {
   });
   await capture.viewport(1440, 900);
   await capture.cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
-  await capture.evaluate(() => { location.href = '/connected-workspace'; });
+  await capture.evaluate(() => {
+    if (location.pathname !== '/connected-workspace') location.href = '/connected-workspace';
+  });
   await capture.waitFor(() => document.querySelector('ex-workspace-navigation ex-task-list'));
   await capture.component('ex-machine-workspace', component => component.store.selectSession({ taskId: '11', sessionId: '101' }));
   await capture.waitFor(() => document.querySelector('ex-chat ex-turn'));
@@ -84,4 +88,74 @@ export default async function* panelResize(capture) {
   await capture.click(handle);
   await capture.press('Enter');
   assert.equal(await width(), 440);
+
+  const cue = `${workspace} .panel-expand-cue`;
+  const armed = expected => capture.waitFor(expected =>
+    document.querySelector('ex-app-shell').classList.contains('panel-expand-armed') === expected, expected);
+  const cueOpacity = () => capture.evaluate(cue => Number(getComputedStyle(document.querySelector(cue)).opacity), cue);
+  const inspect = [handle, panel, cue, `${shell} main`, `${shell} .peek`];
+  for (const [theme, viewport, reduced] of [['light', 1440, false], ['dark', 760, true]]) {
+    await capture.theme(theme);
+    await capture.viewport(viewport, 850);
+    await capture.reducedMotion(reduced);
+    await finish();
+    const splitWidth = await width();
+    const max = await capture.evaluate(handle => Number(document.querySelector(handle).getAttribute('aria-valuemax')), handle);
+    ({ x, y } = await startDrag());
+    const limit = x - (max - splitWidth);
+    await mouse('mouseMoved', limit - 40, y);
+    await capture.waitFor(({ panel, max }) => document.querySelector(panel).clientWidth > max, { panel, max });
+    await armed(false);
+    assert.equal(await cueOpacity(), 0);
+
+    if (!reduced) await capture.motion.freeze();
+    await mouse('mouseMoved', limit - 120, y - 120);
+    await armed(true);
+    if (!reduced) {
+      await capture.motion.seek(70);
+      assert.ok(await cueOpacity() > 0 && await cueOpacity() < 1);
+      yield { name: 'light-fullscreen-cue-entering', inspect };
+      await capture.motion.finish();
+      await capture.motion.play();
+    }
+    assert.equal(await cueOpacity(), 1);
+    assert.equal(await capture.evaluate(cue => document.querySelector(cue).textContent.trim(), cue), '');
+    assert.ok(await capture.evaluate(cue => !!document.querySelector(`${cue} ex-icon svg`), cue));
+    assert.equal(await capture.evaluate(handle => document.querySelector(handle).getAttribute('aria-valuetext'), handle),
+      'Release to go fullscreen');
+    const cueBounds = await capture.rect(cue);
+    const workspaceBounds = await capture.rect(workspace);
+    const panelBounds = await capture.rect(panel);
+    assert.ok(cueBounds.x >= workspaceBounds.x && cueBounds.x + cueBounds.width < panelBounds.x);
+    yield { name: `${theme}-fullscreen-armed`, inspect };
+
+    await mouse('mouseMoved', limit - 40, y);
+    await armed(false);
+    await finish();
+    assert.equal(await cueOpacity(), 0);
+    await mouse('mouseMoved', limit - 120, y);
+    await armed(true);
+    await finish();
+
+    const stretchedWidth = await width();
+    if (!reduced) await capture.motion.freeze();
+    await mouse('mouseReleased', limit - 120, y);
+    await capture.waitFor(() => document.querySelector('ex-app-shell main').inert);
+    if (!reduced) {
+      await capture.motion.seek(0);
+      assert.ok(Math.abs(await width() - stretchedWidth) <= 1, 'Expansion begins at the released width');
+      await capture.motion.seek(140);
+      assert.ok(await width() > stretchedWidth);
+      yield { name: 'light-fullscreen-mid-expansion', inspect };
+      await capture.motion.finish();
+      await capture.motion.play();
+    }
+    assert.ok(await width() > stretchedWidth);
+    assert.equal(await cueOpacity(), 0);
+    assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('aria-selected')), 'true');
+    yield { name: `${theme}-fullscreen-settled`, inspect };
+    await capture.click(`${shell} .peek`);
+    await finish();
+    assert.equal(await width(), splitWidth);
+  }
 }

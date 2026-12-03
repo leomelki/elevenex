@@ -177,6 +177,69 @@ describe("Desktop region ownership", () => {
     expect(fixture.componentInstance.settledPanelWidth()).toBe(1032);
   });
 
+  it('arms a resisted pointer drag, disarms on reversal, and keeps the original split after expanding', async () => {
+    const fixture = TestBed.createComponent(AppShellComponent);
+    const root: HTMLElement = fixture.nativeElement;
+    const workspace = root.querySelector<HTMLElement>('.workspace')!;
+    const panel = root.querySelector<HTMLElement>('.panel')!;
+    Object.defineProperty(workspace, 'clientWidth', { value: 1080 });
+    Object.defineProperty(panel, 'offsetWidth', { get: () => Number.parseFloat(workspace.style.getPropertyValue('--side-panel-width')) });
+    vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, panel.offsetWidth, 800));
+    const expand = vi.fn(() => fixture.componentRef.setInput('wideReview', true));
+    fixture.componentInstance.panelExpandRequested.subscribe(expand);
+    fixture.componentInstance.reviewExited.subscribe(() => fixture.componentRef.setInput('wideReview', false));
+    const settle = async () => { fixture.detectChanges(); await fixture.whenStable(); };
+    fixture.componentRef.setInput('panelOpen', true);
+    await settle();
+    const handle = root.querySelector<HTMLElement>('[role="separator"]')!;
+    let captured = false;
+    const releaseCapture = vi.fn(() => { captured = false; });
+    Object.assign(handle, {
+      setPointerCapture: () => { captured = true; },
+      hasPointerCapture: () => captured,
+      releasePointerCapture: releaseCapture,
+    });
+    const send = async (type: string, width: number) => {
+      if (type === 'lostpointercapture') captured = false;
+      handle.dispatchEvent(new PointerEvent(type, { pointerId: 1, isPrimary: true, clientX: 1000 - width, clientY: 400 }));
+      await settle();
+    };
+    const armed = () => root.classList.contains('panel-expand-armed');
+    const splitWidth = () => workspace.style.getPropertyValue('--side-panel-width');
+
+    await send('pointerdown', 440);
+    await send('pointermove', 800);
+    expect(armed()).toBe(false);
+    expect(splitWidth()).toBe('712px');
+    expect(Number.parseFloat(workspace.style.getPropertyValue('--resize-stretch'))).toBeGreaterThan(0);
+    await send('pointermove', 808);
+    expect(armed()).toBe(true);
+    expect(expand).not.toHaveBeenCalled();
+    await send('pointermove', 784);
+    expect(armed()).toBe(true);
+    await send('pointermove', 775);
+    expect(armed()).toBe(false);
+    await send('pointermove', 816);
+    await send('lostpointercapture', 816);
+    expect(armed()).toBe(false);
+    expect(splitWidth()).toBe('440px');
+    expect(expand).not.toHaveBeenCalled();
+
+    await send('pointerdown', 440);
+    await send('pointermove', 800);
+    // The release point can cross the threshold between delivered moves.
+    await send('pointerup', 816);
+    expect(expand).toHaveBeenCalledOnce();
+    expect(armed()).toBe(false);
+    expect(root.classList.contains('wide-review')).toBe(true);
+    expect(workspace.style.getPropertyValue('--chat-split-width')).toBe('712px');
+    expect(releaseCapture).toHaveBeenCalledOnce();
+    root.querySelector<HTMLButtonElement>('.peek')!.click();
+    await settle();
+    expect(root.classList.contains('wide-review')).toBe(false);
+    expect(splitWidth()).toBe('440px');
+  });
+
   it("excludes the closed panel and the covered chat from keyboard navigation", () => {
     const fixture = TestBed.createComponent(AppShellComponent);
     fixture.detectChanges();

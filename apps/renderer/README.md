@@ -107,10 +107,13 @@ overriding the shell's private navigation geometry.
 Drag the handle in the chat/panel gutter to resize the side panel. When the
 handle is focused, Left/Right move the boundary, Shift makes larger steps and
 Home/End move to the width limits. Double-click or press Enter to reset to the
-default width. Escape cancels an active drag. The shell keeps the chosen width
-when the panel closes or enters a takeover and fits it to the current space
-while keeping room for chat. Compact and expanded takeovers use the full
-available panel area and omit the splitter.
+default width. Pull sufficiently past the maximum to reveal the fullscreen
+icon. Releasing there emits `panelExpandRequested`, which the owner
+handles by setting `wideReview` to true. Pull back to resume resizing or press
+Escape to cancel the drag. The shell restores the previous split width when
+leaving fullscreen and fits it to the current space while keeping room for
+chat. Compact and expanded takeovers use the full available panel area and
+omit the splitter.
 
 The shell owns its width transition for its full duration; closing content stays
 opaque until clipping completes. Projected
