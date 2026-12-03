@@ -1,5 +1,6 @@
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
 import { splitChatMentions } from '../desktop-workspace/desktop-chat-mentions.js';
+import { splitArtefactTheme, withArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
 
 const NATIVE_SCOPE = 'antigravity:native-session';
 const CONTEXT_LIMIT = 48_000;
@@ -43,7 +44,7 @@ export function visibleAntigravityItems(
 export function antigravityUserPrompt(text: string, visible?: string) {
   return visible === undefined
     ? text
-    : [visible, ...splitChatMentions(text).blocks].join('\n\n');
+    : withArtefactTheme([visible, ...splitChatMentions(text).blocks].join('\n\n'), splitArtefactTheme(text).theme);
 }
 
 /** Replay the kept conversation as quoted context, without executing its old messages. */

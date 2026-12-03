@@ -4,21 +4,25 @@ import type { CodeProtocol } from './protocol';
 import { isCodeWebviewOrigin, isMarkdownPreviewResource, codeWebviewAsset, HTML_PREVIEW_EXTENSION } from './webview';
 import { isHtmlPreviewOrigin } from './html-preview';
 import { previewZoomShortcut } from './html-preview-zoom';
+import { PublicArtefactResources } from '../artefacts/public-resource';
+import { isArtefactFrameOrigin, type ArtefactFrames } from '../artefacts/frames';
 
 /** One handler per shell session. Origins, not Electron partitions, isolate tasks.
  * Every request also checks its owning window and initiator; knowing another
  * task's origin never grants that task's transport capability. */
 export class CodeFrameRouter {
+  private readonly publicArtefacts = new PublicArtefactResources();
   private readonly hosts = new Set<CodeProtocol>();
-  constructor(private readonly session: Session, private readonly devUrl?: string) {
+  constructor(private readonly session: Session, private readonly devUrl?: string, private readonly artefacts?: ArtefactFrames) {
     session.protocol.handle('https', request => {
       const url = new URL(request.url);
+      if (isArtefactFrameOrigin(url)) return this.artefacts?.handle(request, url) ?? new Response(null, { status: 403 });
       if (isHtmlPreviewOrigin(url)) {
         const host = this.findHtmlPreview(url);
         return host ? host.htmlPreview.handle(request, url) : new Response(null, { status: 403 });
       }
       const host = this.find(request.url);
-      return host ? host.handle(request) : new Response(null, { status: 403 });
+      return host ? host.handle(request) : this.publicArtefacts.read(request, url);
     });
     session.webRequest.onBeforeRequest({ urls: ['https://*/*', 'http://*/*'] }, (details, callback) => callback({ cancel: !this.allowsRequest(details) }));
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
@@ -39,6 +43,17 @@ export class CodeFrameRouter {
       if (event.isMainFrame) return;
       const frame = event.frame;
       const destination = new URL(event.url);
+      const previous = URL.parse(frame?.url ?? '');
+      if (this.artefacts?.allowsEmbeddedFrame(event, destination, contents.id) ||
+          this.artefacts?.allowsPublicNavigation(event, destination, contents.id)) return;
+      if (this.artefacts?.containsFrame(frame ?? undefined) && !isArtefactFrameOrigin(destination)) {
+        event.preventDefault();
+        return;
+      }
+      if (isArtefactFrameOrigin(destination)) {
+        if (!this.artefacts?.allowsNavigation(event, destination, contents.id, this.devUrl)) event.preventDefault();
+        return;
+      }
       if (isHtmlPreviewOrigin(destination)) {
         const previewHost = this.findHtmlPreview(destination);
         if (!previewHost || previewHost.windowId !== contents.id ||
@@ -46,7 +61,6 @@ export class CodeFrameRouter {
             !this.isHtmlPreviewParent(frame?.parent, previewHost.authority)) event.preventDefault();
         return;
       }
-      const previous = URL.parse(frame?.url ?? '');
       if (previous && isHtmlPreviewOrigin(previous)) { event.preventDefault(); return; }
       const host = this.find(event.url);
       if (host && frame?.parent && host.windowId === contents.id) {
@@ -94,6 +108,11 @@ export class CodeFrameRouter {
     const url = new URL(details.url);
     const initiator = details.initiatorOrigin;
     const source = URL.parse(initiator ?? details.frame?.url ?? '');
+    if (isArtefactFrameOrigin(url)) return this.artefacts?.allowsRequest(details, url, this.devUrl) === true;
+    if (this.artefacts?.allowsPublicRequest(details, url)) return this.publicArtefacts.admit(details.method, url);
+    const frameUrl = URL.parse(details.frame?.url ?? '');
+    if ((source && isArtefactFrameOrigin(source)) || (frameUrl && isArtefactFrameOrigin(frameUrl)) ||
+        this.artefacts?.containsFrame(details.frame ?? undefined)) return false;
     if (isHtmlPreviewOrigin(url)) {
       const host = this.findHtmlPreview(url);
       if (!host || host.windowId !== details.webContentsId || details.method !== 'GET' ||
@@ -128,6 +147,7 @@ export class CodeFrameRouter {
       && isAppUrl(initiator ?? details.referrer, this.devUrl) && details.frame?.parent === details.webContents?.mainFrame;
   }
   dispose(): void {
+    this.publicArtefacts.close();
     this.hosts.clear(); this.session.protocol.unhandle('https');
     this.session.webRequest.onBeforeRequest(null);
     this.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));

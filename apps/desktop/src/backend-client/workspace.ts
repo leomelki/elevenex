@@ -100,7 +100,17 @@ function parseRevision(value: unknown): WorkspaceRevision {
       throw invalidResponse();
     return { runId, revision: eventRevision, taskId: id(row['taskId']), sessionId: id(row['sessionId']) };
   }) : undefined;
-  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'taskReview', 'projectImages']) {
+  const rawArtefacts = response['artefactChanges'];
+  if (rawArtefacts !== undefined && (!Array.isArray(rawArtefacts) || rawArtefacts.length > 128)) throw invalidResponse();
+  let previous = 0;
+  const artefactChanges = rawArtefacts?.map(value => {
+    const row = object(value);
+    const change = count(row['revision']);
+    if (change <= previous || change > revision) throw invalidResponse();
+    previous = change;
+    return { taskId: id(row['taskId']), revision: change };
+  });
+  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'taskArtefacts', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'taskReview', 'projectImages']) {
     if (response[capability] !== undefined && response[capability] !== true) throw invalidResponse();
   }
   return {
@@ -108,6 +118,8 @@ function parseRevision(value: unknown): WorkspaceRevision {
     ...(appOpens?.length ? { appOpens } : {}),
     ...(response['revisionWait'] === true ? { revisionWait: true } : {}),
     ...(response['taskApps'] === true ? { taskApps: true } : {}),
+    ...(response['taskArtefacts'] === true ? { taskArtefacts: true } : {}),
+    ...(artefactChanges?.length ? { artefactChanges } : {}),
     ...(response['chatStream'] === true ? { chatStream: true } : {}),
     ...(response['sessionPriority'] === true ? { sessionPriority: true } : {}),
     ...(response['sessionNesting'] === true ? { sessionNesting: true } : {}),

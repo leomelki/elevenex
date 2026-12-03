@@ -456,6 +456,20 @@
       "when": 1795713664585,
       "tag": "0064_session_assignment_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1795990812978,
+      "tag": "0065_task_artefacts",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1795992169082,
+      "tag": "0066_artefact_versions_and_bundles",
+      "breakpoints": true
     }
   ]
 }

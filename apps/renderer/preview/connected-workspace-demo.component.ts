@@ -30,4 +30,8 @@ export class ConnectedWorkspaceDemoComponent {
   readonly workspaceVisible = signal(true);
   readonly fixture = inject(ConnectedWorkspaceFixture);
   readonly machine: Machine = { id: 'local', name: 'This Mac', kind: 'local', conn: 'live', color: 'pine' };
+
+  constructor() {
+    if (inject(ActivatedRoute).snapshot.data['artefacts']) this.fixture.artefactsScene();
+  }
 }

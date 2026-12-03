@@ -14,6 +14,7 @@ void bootstrapApplication(PreviewComponent, {
         { path: 'browser-window', loadComponent: () => import('./browser-window-demo.component').then(module => module.BrowserWindowDemoComponent) },
         { path: 'remote-tabs', loadComponent: () => import('./task-browser-demo.component').then(module => module.RemoteTabsDemoComponent) },
         { path: 'task-apps', loadComponent: () => import('./task-apps-demo.component').then(module => module.TaskAppsDemoComponent) },
+        { path: 'artefacts', data: { artefacts: true }, loadComponent: () => import('./connected-workspace-demo.component').then(module => module.ConnectedWorkspaceDemoComponent) },
         { path: 'task-browser', loadComponent: () => import('./task-browser-demo.component').then(module => module.TaskBrowserDemoComponent) },
         { path: 'browser-video', loadComponent: () => import('./browser-video-demo.component').then(module => module.BrowserVideoDemoComponent) },
         { path: 'terminal-stream', loadComponent: () => import('./terminal-stream-demo.component').then(module => module.TerminalStreamDemoComponent) },

@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import type { ConversationExportService } from '../agent-runtime/conversation-export.service.js';
 import { serializeSessionMention } from '../agent-runtime/session-mention.js';
+import { splitArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
 
 /** Resolve identities on this backend only; never accept renderer-supplied snapshots or paths. */
 export async function appendChatMentions(text: string, value: unknown, exports: ConversationExportService): Promise<string> {
@@ -41,6 +42,7 @@ export function projectChatMentions(text: string) {
 
 /** The edit path reuses the snapshots sent with the original prompt. */
 export function splitChatMentions(text: string) {
+  text = splitArtefactTheme(text).text;
   const mentions: { sessionId: number; title: string }[] = [];
   const blocks: string[] = [];
   if (!text.includes('<elevenex_session_mention>')) return { text, mentions, blocks };

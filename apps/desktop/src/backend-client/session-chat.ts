@@ -1,5 +1,6 @@
 import { registerChatAgents } from './session-chat-agents';
 import { chatCacheProof } from './session-chat-cache';
+import { nativeTheme } from 'electron';
 import { SESSION_CHAT_PROMPT_LIMIT } from '@elevenex/shared';
 import { registerChatAttachments } from './session-chat-attachments';
 import { registerSessionChatMedia } from './session-chat-media';
@@ -298,6 +299,9 @@ export function registerSessionChatIpc(
         deliveryId = raw['deliveryId'];
       if (deliveryId !== undefined && (action.type !== 'send' || !isSessionChatDeliveryId(deliveryId)))
         throw new Error('Invalid conversation delivery ID.');
+      const body = action.type === 'send' || action.type === 'edit-prompt'
+        ? { ...action, ...(deliveryId === undefined ? {} : { deliveryId }), artefactTheme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light' }
+        : action;
       return client.execute(
         window,
         scopeId,
@@ -310,7 +314,7 @@ export function registerSessionChatIpc(
               {
                 path: path(taskId, sessionId),
                 method: "POST",
-                body: deliveryId === undefined ? action : { ...action, deliveryId },
+                body,
                 limit: 4096,
               },
               signal,

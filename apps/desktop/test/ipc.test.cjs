@@ -317,3 +317,54 @@ test('workspace IPC validates resources, page bounds, scopes and request bodies 
   assert.ok(calls.every(([windowId, selectedScope]) => windowId === 42 && selectedScope === scope));
   stop(); assert.equal(handlers.size, 0);
 });
+
+test('artefact IPC rejects untrusted arguments and revokes only the matching lease', async () => {
+  const handlers = new Map();
+  const ipc = {}, artefacts = {};
+  vm.runInNewContext(await readFile(require.resolve('../dist/ipc'), 'utf8'), { exports: ipc,
+    require: () => ({ ipcMain: { handle: (name, handler) => handlers.set(name, handler), removeHandler: name => handlers.delete(name) } }) });
+  const requireArtefacts = createRequire(require.resolve('../dist/artefacts/ipc'));
+  const requests = [];
+  const body = '<h1>Report</h1>';
+  const metadata = { taskId: 2, id: 'report', revision: 4, title: 'Report', folder: [], entry: true, format: 'html',
+    bytes: Buffer.byteLength(body), publishedAt: '2026-11-29T12:00:00.000Z', parts: [], sessionId: null };
+  vm.runInNewContext(await readFile(require.resolve('../dist/artefacts/ipc'), 'utf8'), { exports: artefacts, AbortController,
+    require: name => {
+      if (name === '../ipc') return ipc;
+      if (name === '../backend-client/transport') return { requestBackendJson: async (_endpoint, request) => {
+        requests.push(request.path);
+        return { artefact: metadata, content: body };
+      } };
+      return requireArtefacts(name);
+    },
+  });
+  const frames = new (require('../dist/artefacts/frames').ArtefactFrames)();
+  const scope = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const client = {
+    state: () => ({ scope: { id: scope } }),
+    execute: async (_window, _scope, _key, _mutates, work) => ({ ok: true, value: await work({}, new AbortController().signal) }),
+  };
+  const senderFrame = {}, sender = { id: 42 }, event = { sender, senderFrame };
+  const registration = artefacts.registerTaskArtefacts(client, frames, frame => frame === senderFrame, 'app://elevenex');
+  const open = handlers.get('task-artefact:open'), release = handlers.get('task-artefact:release');
+  const address = { taskId: 2, id: 'report', revision: 4 };
+  try {
+    assert.throws(() => open({ sender, senderFrame: {} }, scope, address, id), /Untrusted/);
+    await assert.rejects(open(event, scope, { ...address, id: '../report' }, id), /Invalid/);
+    await assert.rejects(open(event, scope, address, id, 'extra'), /Invalid/);
+    assert.equal((await open(event, id, address, id)).ok, false);
+    assert.deepEqual(requests, []);
+    const view = await open(event, scope, address, id);
+    assert.equal(view.value.payload.kind, 'html');
+    assert.deepEqual(requests, ['/api/desktop-workspace/tasks/2/artefacts/report?revision=4']);
+    const url = new URL(view.value.payload.url);
+    const status = () => frames.handle(new globalThis.Request(url), url).status;
+    release(event, scope, scope);
+    assert.equal(status(), 200);
+    release(event, scope, id);
+    assert.equal(status(), 403);
+  } finally {
+    registration.dispose();
+  }
+  assert.equal(handlers.size, 0);
+});

@@ -13,6 +13,18 @@ export class NavigationEventsService
   private currentRevision = 0;
   private destroyed = false;
   private readonly appOpens = new Map<string, { revision: number; runId: string; taskId: number; sessionId: number }>();
+  private readonly artefactChanges = new Map<number, { revision: number; taskId: number }>();
+
+  artefactChanged(taskId: number): void {
+    this.artefactChanges.delete(taskId);
+    this.artefactChanges.set(taskId, { revision: this.currentRevision + 1, taskId });
+    if (this.artefactChanges.size > 128) this.artefactChanges.delete(this.artefactChanges.keys().next().value!);
+    this.invalidate();
+  }
+
+  artefactChangesSince(revision: number) {
+    return [...this.artefactChanges.values()].filter(item => item.revision > revision);
+  }
 
   openApp(runId: string, taskId: number, sessionId: number): void {
     if (this.appOpens.has(runId)) return;

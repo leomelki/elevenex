@@ -342,3 +342,16 @@ against the authenticated conversation's task. The [browser design](../../../../
 documents worker isolation, ownership, inline images, bounded diagnostics and
 timeout recovery. Other MCP consumers and legacy desktop mailbox commands keep
 their existing contracts.
+
+## Publishing task artefacts
+
+Codex and Claude can use native file tools in the task's managed directory
+outside Git. `write_artefact_file` provides a fallback for other harnesses.
+`publish_artefact` accepts inline content, a styled HTML `body`, native chart
+data, or a file or bundle from the managed directory or checkout.
+`artefact_format_guide(intent)` supplies an optional working example.
+`check_artefact` validates draft inputs and inspects static HTML references
+without writing a revision. Use
+`list_artefacts`, `list_artefact_versions` and `read_artefact` to navigate saved
+snapshots. Send the returned chat link to open a version.
+See the [agent quick start](../../../../docs/task-artefacts.md).

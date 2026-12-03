@@ -6,6 +6,8 @@ import { MachineStartupFixture } from './machine-startup-fixture';
 import { SessionChatFixture } from './session-chat-fixture';
 import { workspaceSessionStatus } from '../src/app/workspace/workspace.models';
 import { seedDelegation, type DelegationScene } from './session-delegation-fixture';
+import { ArtefactsFixture } from './artefacts-fixture';
+import type { TaskArtefactAddress } from '@elevenex/shared';
 
 const stamp = '2026-10-26T12:30:00.000Z';
 const success = <T>(value: T): BackendResult<T> => ({ ok: true, value });
@@ -17,6 +19,18 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   readonly taskReviewList = reviewList;
   readonly taskReviewFile = reviewFile;
   readonly chat = new SessionChatFixture(inject(DestroyRef));
+  readonly artefacts = new ArtefactsFixture();
+  private artefactsEnabled = false;
+  artefactsScene(): void {
+    this.artefactsEnabled = true;
+    this.artefacts.seed(this.chat);
+    this.revisionWaitEnabled = true;
+    this.artefacts.revision = ++this.navigationRevision;
+  }
+  taskArtefactList = async (_scope: string, taskId: number) => this.artefacts.list(taskId);
+  taskArtefactVersions = async (_scope: string, taskId: number, id: string) => this.artefacts.versions(taskId, id);
+  taskArtefactOpen = (_scope: string, address: TaskArtefactAddress) => this.artefacts.open(address);
+  taskArtefactRelease = async () => this.artefacts.setMode(this.artefacts.mode);
   readonly sentChatActions: import('@elevenex/shared').SessionChatCommand[] = [];
   readonly sentTaskCreates: WorkspaceCreateTask[] = [];
   readonly sentSessionCreates: WorkspaceCreateSession[] = [];
@@ -89,7 +103,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
       const timer = setTimeout(finish, 25000);
       this.revisionWaits.set(input.requestId, finish);
     });
-    return this.workspaceRevision();
+    return this.workspaceRevision(input.after);
   };
   override workspaceCancelWait = async (_scope: string, requestId: string): Promise<void> => { this.revisionWaits.get(requestId)?.(); };
   private childReadsHeld = false;
@@ -177,6 +191,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
 
   constructor() {
     super(); this.ready();
+    inject(DestroyRef).onDestroy(() => this.artefacts.setMode('ready'));
     inject(DestroyRef).onDestroy(() => { for (const finish of [...this.revisionWaits.values()]) finish(); });
     inject(DestroyRef).onDestroy(() => { for (const finish of this.pendingFolderReads) finish(); });
     inject(DestroyRef).onDestroy(() => { for (const finish of this.pendingTaskReads) finish(); for (const finish of this.pendingSessionCreates.values()) finish('unknown'); this.pendingSessionCreates.clear(); });
@@ -185,7 +200,9 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   empty(): void { this.projectRows = []; this.taskRows = []; this.sessionRows = []; this.failReads = false; this.ready(); }
   failure(): void { this.failReads = true; this.ready(); }
   recoverWorkspace(): void { this.failReads = false; this.ready(); }
-  override workspaceRevision = async () => success({ revision: this.navigationRevision, version: 1 as const, ...(this.revisionWaitEnabled ? { revisionWait: true as const } : {}), taskRequests: true as const, commitPanel: true as const, taskReview: true as const, projectImages: true as const, sessionArchive: true as const, sessionArchiveHistory: true as const, sessionPriority: true as const, sessionArchiveChildren: true as const, sessionNesting: true as const, sessionNestingOrder: true as const });
+  override workspaceRevision = async (after = 0) => success({ revision: this.navigationRevision, version: 1 as const, ...(this.revisionWaitEnabled ? { revisionWait: true as const } : {}), taskRequests: true as const, commitPanel: true as const, taskReview: true as const, projectImages: true as const, sessionArchive: true as const, sessionArchiveHistory: true as const, sessionPriority: true as const, sessionArchiveChildren: true as const, sessionNesting: true as const, sessionNestingOrder: true as const,
+    ...(this.artefactsEnabled ? { taskArtefacts: true as const, artefactChanges: this.artefacts.revision > after ? [{ taskId: 11, revision: this.artefacts.revision }] : [] } : {}),
+  });
   override workspaceProjects = async () => {
     if (this.failReads) return { ok: false as const, error: { code: 'transport' as const, message: 'The workspace could not be loaded.' } };
     const totalActivity = { running: 0, attention: 0 };

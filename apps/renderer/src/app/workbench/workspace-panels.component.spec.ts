@@ -7,24 +7,26 @@ describe('Workspace side-view shells', () => {
   it('connects each tab to one visible panel and supports keyboard navigation', () => {
     const fixture = TestBed.createComponent(WorkspacePanelsComponent);
     fixture.componentRef.setInput('appsVisible', true);
+    fixture.componentRef.setInput('artefactsVisible', true);
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
     const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    expect(tabs.map(tab => tab.getAttribute('aria-label'))).toEqual(['Terminal', 'Actions', 'Changes', 'Code', 'Browser', 'Apps']);
+    expect(tabs.map(tab => tab.getAttribute('aria-label'))).toEqual(['Terminal', 'Actions', 'Changes', 'Artefacts', 'Code', 'Browser', 'Apps']);
     expect(root.querySelector('[role="tabpanel"]:not([hidden])')?.getAttribute('id')).toBe('workspace-panel-changes');
-    const browserTab = tabs[4]!;
+    const browserTab = tabs[5]!;
     browserTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
     fixture.detectChanges();
     expect(fixture.componentInstance.panel()).toBe('terminal');
     expect(document.activeElement).toBe(tabs[0]);
     for (const tab of tabs) expect(root.querySelector(`#${tab.getAttribute('aria-controls')}`)).not.toBeNull();
     expect(root.querySelectorAll('[role="tabpanel"]:not([hidden])')).toHaveLength(1);
-    expect(root.querySelectorAll('[role="tabpanel"][inert]')).toHaveLength(5);
+    expect(root.querySelectorAll('[role="tabpanel"][inert]')).toHaveLength(6);
   });
 
-  it.each(['Terminal', 'Actions', 'Changes', 'Code', 'Browser', 'Apps'])('expands and restores %s while preserving expansion across tab changes', label => {
+  it.each(['Terminal', 'Actions', 'Changes', 'Artefacts', 'Code', 'Browser', 'Apps'])('expands and restores %s while preserving expansion across tab changes', label => {
     const fixture = TestBed.createComponent(WorkspacePanelsComponent);
     fixture.componentRef.setInput('appsVisible', true);
+    fixture.componentRef.setInput('artefactsVisible', true);
     fixture.detectChanges();
     const wide = vi.fn();
     fixture.componentInstance.wideChange.subscribe(wide);

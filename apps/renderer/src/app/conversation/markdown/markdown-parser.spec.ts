@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { splitArtefactReferences, taskArtefactMarkdownLink } from '@elevenex/shared';
 import {
   parseInline,
   parseMarkdown,
@@ -8,6 +9,18 @@ import {
 } from "./markdown-parser";
 
 describe("safe Markdown rendering model", () => {
+  it('recognizes durable artefact references in replies and sent user prose', () => {
+    const address = { taskId: 18, id: 'bench', revision: 9, part: 'point-1-2' };
+    const target = 'elevenex-artefact:18/bench@9#point-1-2';
+    const link = taskArtefactMarkdownLink(address, 'Report [March]');
+    expect(safeMarkdownTarget(target)).toBe('artefact');
+    expect(parseInline(link)).toEqual([{ kind: 'link', artefact: true, external: false, target, children: [{ kind: 'text', text: 'Report [March]' }] }]);
+    expect(splitArtefactReferences('Check ' + link)).toEqual([{ text: 'Check ' }, { label: 'Report [March]', target }]);
+    for (const value of ['elevenex-artefact://other/report', 'elevenex-artefact:1/../bench', 'elevenex-artefact:1/bench@0', 'elevenex-artefact:1/bench#x%20y']) {
+      expect(safeMarkdownTarget(value)).toBeNull();
+    }
+  });
+
   it("retains HTML as inert text and rejects active link schemes", () => {
     const source =
       "<img src=x onerror=alert(1)> [bad](javascript:alert) [bad](data:text/html)";

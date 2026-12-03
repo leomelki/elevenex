@@ -224,6 +224,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@elevenex/artefact-preview':
+        specifier: workspace:*
+        version: link:../../packages/artefact-preview
       '@elevenex/browser-agent':
         specifier: workspace:*
         version: link:../../packages/browser-agent
@@ -506,6 +509,19 @@ importers:
         version: 6.0.3
 
   packages/browser-inspection:
+    dependencies:
+      '@elevenex/shared':
+        specifier: workspace:*
+        version: link:../shared
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.5
+        version: 26.6.5
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  packages/artefact-preview:
     dependencies:
       '@elevenex/shared':
         specifier: workspace:*

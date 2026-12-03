@@ -21,6 +21,7 @@ with tool activity, decisions, queue controls and retained drafts. The [Changes 
 see [code-first browser automation](../../docs/browser-agent.md) and
 [the production browser boundary and privacy policy](../renderer/src/app/task-browser/README.md).
 Apps presents task-owned graphical programs and Android emulators through a scoped interactive stream. See [task app launch, viewing and host setup](../../docs/task-apps.md).
+Artefacts collects agent-published snapshots, charts and documents in a task-owned viewer with revision links and chat references. See [publishing and viewing artefacts](../../docs/task-artefacts.md).
 Code provides a genuine task-confined web workbench; Terminal supplies real task-owned user shells and project scripts. See [Code architecture, distribution and recovery](../renderer/src/app/code/README.md), [terminal ownership and recovery](../renderer/src/app/task-terminal/README.md), [chat ownership](../renderer/src/app/session-chat/README.md)
 and the [workspace guide](../renderer/src/app/workspace/README.md).
 The app uses the backend's `desktop-workspace` routes. A versioned capability
@@ -332,6 +333,8 @@ The backend root contains:
   through `ELEVENEX_DATA_ROOT`.
   External tools' own authentication/session directories remain in the user's
   home, as they do when those tools run from a terminal.
+- `data/artefacts/<projectId>/<repoId>/<taskId>/`: agent-authored artefact
+  source files outside the checkout. Published versions are stored in the database.
 
 Build/dev/test compilation stamps `dist/backend-release.json` with the full
 source SHA and `runtime-<sha>` tag. For an unreleased checkout, explicitly select

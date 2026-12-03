@@ -10,6 +10,7 @@ import { assertChatEditIdle, chatEditProvider, savedChatPrompt, validateChatEdit
 import { chatPromptImages } from './desktop-chat-input.js';
 import { TurnChangesService } from '../agent-runtime/turn-changes.service.js';
 import { ConversationExportService } from '../agent-runtime/conversation-export.service.js';
+import { splitArtefactTheme, withArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
 import {
   BadRequestException,
   ConflictException,
@@ -906,7 +907,7 @@ export class DesktopChatService implements OnModuleDestroy {
       throw new ConflictException('The conversation changed. Refresh the edit details before resending.');
     const text = action.text.trim();
     if (saved.text === text) throw new BadRequestException('Change the message before sending it again.');
-    const prompt = [text, ...saved.context].join('\n\n');
+    const prompt = withArtefactTheme([text, ...saved.context].join('\n\n'), action.artefactTheme);
     if (prompt.length > 128000)
       throw new BadRequestException('Message and saved context exceed the input limit.');
     const images = await chatPromptImages(prompt, sessionId, session.worktreePath, provider, saved.images);
@@ -1140,7 +1141,7 @@ export class DesktopChatService implements OnModuleDestroy {
       Number.MAX_SAFE_INTEGER,
     ) : '';
     const sender = item.kind === 'user' && part === 'text' ? splitSessionAgentPrompt(original) : undefined;
-    let full = sender?.sender ? chatMentionText(sender.text) : original;
+    let full = sender?.sender ? chatMentionText(sender.text) : sender ? splitArtefactTheme(original).text : original;
     if (revision !== undefined) {
       if (item.kind === 'tool_use' || item.kind === 'tool_result')
         throw new BadRequestException('Invalid message reference.');

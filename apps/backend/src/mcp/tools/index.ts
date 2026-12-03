@@ -1,4 +1,5 @@
 import { APP_TOOLS } from './apps/index.js';
+import { ARTEFACT_TOOLS } from './artefacts/index.js';
 import { BROWSER_TOOLS } from './browser/index.js';
 import type { ToolDefinition } from '../tool-registry/tool.types.js';
 import { OBSERVE_TOOLS } from './observe/index.js';
@@ -27,5 +28,6 @@ export const ALL_TOOLS: ToolDefinition[] = [
   ...PORT_FORWARDING_TOOLS,
   ...BROWSER_TOOLS,
   ...APP_TOOLS,
+  ...ARTEFACT_TOOLS,
   ...HUMAN_TOOLS,
 ];

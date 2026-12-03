@@ -18,6 +18,7 @@ import {
 } from '../browser-isolation/browser-isolation.defaults.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { assertTaskHistoryCanBeDeleted } from '../tasks/task-deletion-guard.js';
+import { removeManagedArtefactDirectory } from '../task-artefacts/task-artefact-directory.js';
 
 export type ProjectListState = 'active' | 'archived' | 'all';
 
@@ -232,6 +233,7 @@ export class ProjectsService {
       throw new NotFoundException(`Project with id ${id} not found`);
     }
     this.navigationEvents?.invalidate();
-    return Promise.resolve(rows[0]);
+    await removeManagedArtefactDirectory([id]);
+    return rows[0];
   }
 }

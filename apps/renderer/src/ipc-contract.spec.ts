@@ -35,6 +35,11 @@ describe('IPC bridge contract', () => {
 // These negative assertions are checked by tsc in pnpm test. Vitest alone only
 // transpiles tests, which would silently miss an accidentally weakened contract.
 function checkContract(invoke: Invoke, subscribe: Subscribe): void {
+  expectTypeOf(invoke('task-artefact:open', 'scope', { taskId: 1, id: 'report', revision: 2 }, 'request')).toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').TaskArtefactView>>>();
+  // @ts-expect-error The artifact address never accepts a renderer-provided resource URL or path.
+  void invoke('task-artefact:open', 'scope', { taskId: 1, id: 'report', url: 'file:///report.html' }, 'request');
+  // @ts-expect-error Releasing an artefact lease names the expected scope and request.
+  void invoke('task-artefact:release', 'request');
   void invoke('session-chat:read', 'scope', { taskId: 1, sessionId: 2, requestId: 'read', loadingMode: 'window' });
   // @ts-expect-error Loading modes do not permit unbounded history requests.
   void invoke('session-chat:read', 'scope', { taskId: 1, sessionId: 2, requestId: 'read', loadingMode: 'all' });

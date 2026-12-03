@@ -128,6 +128,12 @@ checks must inspect the isolated child separately.
 
 ## Motion
 
+`scenarios/artefacts.mjs` uses the `/artefacts` preview to verify the production
+panel, chart deep links, zoom, expanded folders and a selected-text reference in
+the real composer. It includes both themes, narrow reduced motion, loading,
+retry and an empty task. The isolated HTML frame uses the separate native
+`apps/desktop/test/artefacts-frame-native.cjs` test.
+
 `scenarios/browser-stream.mjs` checks the production remote-display component
 through `/browser-video`, with real Chromium pixels and managed FFmpeg H.264,
 trusted keyboard/IME input, both themes, narrow reduced motion and display pause.

@@ -38,6 +38,7 @@ differences from the supplied component and motion specifications.
 | Folder | Responsibility | Public API |
 | --- | --- | --- |
 | `src/app/ui` | Native actions, glyphs, feedback, choices, tooltip, motion | `ui/index.ts` |
+| `src/app/artefacts` | Task catalogue, document viewer, charts and references | `artefacts/index.ts` |
 | `src/app/tasks` | Projects, task lifecycle, branch/workspace choice, sidebar, git and panel tabs | [Task APIs](src/app/tasks/README.md) |
 | `src/app/projects` | Project creation, appearance, project menu, settings and confirmations | [Project APIs](src/app/projects/README.md) |
 | `src/app/conversation` | Messages, turns, work evidence, decisions, composer, presets, Markdown, scroll | [Conversation APIs](src/app/conversation/README.md) |

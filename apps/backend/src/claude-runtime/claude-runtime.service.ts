@@ -1,4 +1,6 @@
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
+import { nativeArtefactDirectoryInstructions } from '../mcp/artefact-instructions.js';
+import { resolveNativeArtefactDirectory } from '../task-artefacts/task-artefact-target.js';
 import {
   elevenexMcpUrl,
   SESSION_TOOL_INSTRUCTIONS,
@@ -328,6 +330,7 @@ export interface ClaudeTranscriptFileRef {
 /** The session fields the Claude runtime needs to build/launch a runtime. */
 interface AgentRuntimeSession {
   worktreePath: string;
+  workspaceId?: number | null;
   transcriptWorktreePath?: string | null;
   claudeSessionId: string | null;
   claudeModelSelection?: schema.ClaudeModelSelection | null;
@@ -2310,6 +2313,7 @@ export class ClaudeRuntimeService
       onElicitation,
       state.surface,
       state.agentAutonomyMode,
+      session.workspaceId,
     );
     if (this.invalidatedSessions.has(sessionId)) {
       throw new Error(`Session ${sessionId} was invalidated before startup`);
@@ -6540,6 +6544,7 @@ export class ClaudeRuntimeService
     onElicitation: OnElicitation,
     surface: string = 'session',
     agentAutonomyMode: string | null = null,
+    taskId?: number | null,
   ): Promise<Options> {
     const isAgentSession = surface === 'agent';
     // For the meta-agent, autonomy drives the permission mode unless the human has
@@ -6559,6 +6564,12 @@ export class ClaudeRuntimeService
     const environment = await buildAugmentedEnvAsync(process.env, worktreePath);
     const pathToClaudeCodeExecutable = await this.resolveClaudeBinary();
     const mcpAgentToken = await this.mcpAgentTokens.ensureToken(sessionId);
+    const artefactDirectory = !isAgentSession && taskId
+      ? await resolveNativeArtefactDirectory(this.db, sessionId, taskId, worktreePath).catch(error => {
+          this.logger.warn(`Managed artefact directory unavailable for Claude session ${sessionId}: ${String(error)}`);
+          return undefined;
+        })
+      : undefined;
     const observeFileTool: HookCallback = async (input) => {
       if (input.hook_event_name === 'PreToolUse' || input.hook_event_name === 'PostToolUse' ||
           input.hook_event_name === 'PostToolUseFailure')
@@ -6583,6 +6594,7 @@ export class ClaudeRuntimeService
       fastModePerSessionOptIn?: boolean;
     } = {
       cwd: worktreePath,
+      ...(artefactDirectory ? { additionalDirectories: [artefactDirectory] } : {}),
       model: selectedModel ?? undefined,
       effort: (reasoningEffort as EffortLevel | null) ?? undefined,
       fastMode,
@@ -6619,7 +6631,9 @@ export class ClaudeRuntimeService
         : {
             type: 'preset' as const,
             preset: 'claude_code' as const,
-            append: SESSION_TOOL_INSTRUCTIONS,
+            append: artefactDirectory
+              ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
+              : SESSION_TOOL_INSTRUCTIONS,
           },
       mcpServers: {
         elevenex: {

@@ -1,4 +1,10 @@
-import { elevenexMcpUrl } from './session-tool-context.js';
+import { elevenexMcpUrl, SESSION_TOOL_INSTRUCTIONS } from './session-tool-context.js';
+
+it('tells coding harnesses how to publish and follow a revision without tool discovery first', () => {
+  for (const term of ['publish_artefact', 'source "managed"', 'chatLink', 'read_artefact', 'expectedRevision']) {
+    expect(SESSION_TOOL_INSTRUCTIONS).toContain(term);
+  }
+});
 
 describe('shared harness MCP URL', () => {
   beforeEach(() => {
