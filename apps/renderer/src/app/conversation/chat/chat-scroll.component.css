@@ -105,7 +105,6 @@ button:focus-visible {
   border: 1px solid color-mix(in oklab, var(--line) 80%, transparent);
   border-radius: var(--radius-lg);
   background: color-mix(in oklab, var(--surface-raised) 80%, transparent);
-  backdrop-filter: blur(var(--blur-pop)) saturate(1.3);
   box-shadow: var(--shadow-pop);
   color: var(--ink);
   text-align: left;
