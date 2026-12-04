@@ -21,7 +21,8 @@ export class TerminalStreamDemoComponent {
   readonly browserOpens = signal(0);
   readonly copiedUrl = signal('');
   constructor() {
-    if (inject(ActivatedRoute).snapshot.queryParamMap.has('agent')) this.platform.propose();
+    const agent = inject(ActivatedRoute).snapshot.queryParamMap.get('agent');
+    if (agent !== null) this.platform.startAgent(agent === 'legacy');
   }
   openBrowser(terminalId: number): void {
     this.browserOpens.update(count => count + 1);

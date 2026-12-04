@@ -412,7 +412,7 @@ export function registerTaskTerminalIpc(
         id = integer(value["terminalId"], 1),
         gen = generation(value["generation"]),
         type = value["type"];
-      if (type !== "interrupt" && type !== "rerun" && type !== 'approve-command' && type !== 'approve-interactive' && type !== 'take-control' && type !== 'hand-back' && type !== 'share-read' && type !== 'share-input' && type !== 'unshare')
+      if (type !== "interrupt" && type !== "rerun" && type !== 'take-control' && type !== 'hand-back' && type !== 'share-read' && type !== 'share-input' && type !== 'unshare')
         throw new Error("Invalid terminal action");
       const share = type === 'share-read' || type === 'share-input';
       if (!share && value['sessionId'] !== undefined) throw new Error('Unexpected terminal session');

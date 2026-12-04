@@ -73,7 +73,6 @@ export interface TerminalBrowserState {
 export class TaskTerminalComponent {
   readonly machineId = input("local");
   readonly sessionId = input<number | null>(null);
-  readonly machineName = input("this machine");
   readonly link = input<(TerminalSelection & { readonly runId: string }) | null>(null);
   readonly restoreOnly = input(false);
   readonly restored = output<void>();

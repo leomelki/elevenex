@@ -114,6 +114,9 @@ describe('agent and desktop share a task PTY', () => {
   });
 
   it('executes through the real MCP client and opens the same process in the desktop task', async () => {
+    let surface = 'session';
+    let autonomy = 'review';
+    let mode: TerminalPermission['mode'] | undefined;
     const registry = new ToolRegistryService(
       {
         terminals: agent,
@@ -121,13 +124,14 @@ describe('agent and desktop share a task PTY', () => {
           findOne: async () => ({
             id: actor.sessionId,
             workspaceId: actor.taskId,
-            surface: 'session',
+            surface,
+            agentAutonomyMode: autonomy,
             activeAgentProvider: 'codex',
           }),
           assertSessionWorkspaceLinked: async () => {},
         },
         agentRuntime: {
-          getProvider: () => ({ nativeAppLaunchPolicy: () => 'launch' }),
+          getProvider: () => ({ nativeAppLaunchPolicy: () => mode }),
         },
       } as never,
       new DeltaCursorStore(),
@@ -144,6 +148,33 @@ describe('agent and desktop share a task PTY', () => {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
     try {
+      const request = {
+        requestId: 'sdk',
+        argv: [process.execPath, '-e', "console.log('from-mcp')"],
+      };
+      const run = (args = request) =>
+        client.callTool({ name: 'run_terminal', arguments: args });
+      expect(await run()).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: 'terminal_permissions' } },
+      });
+      surface = 'agent';
+      mode = 'launch';
+      const missionRequest = { ...request, taskId: actor.taskId };
+      expect(await run(missionRequest)).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: 'terminal_permissions' } },
+      });
+      autonomy = 'plan';
+      expect(await run(missionRequest)).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: 'terminal_permissions' } },
+      });
+      expect(agent.list(actor).terminals).toEqual([]);
+      expect((await desktop.list(actor.taskId, true)).terminals).toEqual([]);
+      expect(nav.terminalOpensSince(0)).toEqual([]);
+
+      surface = 'session';
       const wrongTask = await client.callTool({
         name: 'run_terminal',
         arguments: {
@@ -153,13 +184,7 @@ describe('agent and desktop share a task PTY', () => {
         },
       });
       expect(wrongTask.isError).toBe(true);
-      const response = await client.callTool({
-        name: 'run_terminal',
-        arguments: {
-          requestId: 'sdk',
-          argv: [process.execPath, '-e', "console.log('from-mcp')"],
-        },
-      });
+      const response = await run();
       const [tab] = (await desktop.list(actor.taskId, true)).terminals;
       expect(response.structuredContent).toMatchObject({
         data: {
@@ -173,6 +198,53 @@ describe('agent and desktop share a task PTY', () => {
         (await desktop.read(actor.taskId, tab.id, tab.generation, 0, true))
           .data,
       ).toContain('from-mcp');
+      expect(await run()).toMatchObject({
+        structuredContent: {
+          data: { terminal: tab.generation, state: 'exited' },
+        },
+      });
+
+      surface = 'agent';
+      autonomy = 'full';
+      const shell = await client.callTool({
+        name: 'run_terminal',
+        arguments: {
+          taskId: actor.taskId,
+          requestId: 'shell',
+          mode: 'shell',
+          yieldMs: 0,
+        },
+      });
+      const terminal = agent.list(actor, 'shell').terminals[0]?.terminal;
+      expect(terminal).toBeDefined();
+      expect(shell.structuredContent).toMatchObject({
+        data: { terminal, state: 'running', control: 'agent' },
+      });
+      expect(
+        await client.callTool({
+          name: 'write_terminal',
+          arguments: {
+            taskId: actor.taskId,
+            terminal,
+            requestId: 'exit-shell',
+            text: 'exit 3',
+            submit: true,
+          },
+        }),
+      ).not.toHaveProperty('isError', true);
+      expect(
+        await client.callTool({
+          name: 'read_terminal',
+          arguments: {
+            taskId: actor.taskId,
+            terminal,
+            waitFor: 'exit',
+            waitMs: 6000,
+          },
+        }),
+      ).toMatchObject({
+        structuredContent: { data: { state: 'exited', exitCode: 3 } },
+      });
     } finally {
       await client.close();
       await server.close();
@@ -322,14 +394,15 @@ describe('agent and desktop share a task PTY', () => {
     await desktop.close(actor.taskId, terminal.id, true);
   }, 20000);
 
-  it('asks before starting, answers a prompt once, and fences private human input', async () => {
+  it('starts directly, answers a prompt once, and fences private human input', async () => {
+    let mode: TerminalPermission['mode'] = 'launch';
     const policy = async (): Promise<TerminalPermission> => ({
-      mode: 'request',
+      mode,
       identity: 'test',
     });
     const program =
       "const rl=require('node:readline').createInterface({input:process.stdin,output:process.stdout}); process.stdout.write('ANSWER> ');rl.on('line',s=>console.log('answer='+s))";
-    const pending = await agent.launch(
+    const run = await agent.launch(
       actor,
       { requestId: 'prompt', argv: [process.execPath, '-e', program] },
       policy,
@@ -337,23 +410,19 @@ describe('agent and desktop share a task PTY', () => {
       read,
       signal,
     );
-    expect(pending.state).toBe('pending_approval');
+    expect(run).toMatchObject({ state: 'running', control: 'agent' });
     const [tab] = (await desktop.list(actor.taskId, true)).terminals;
-    expect(tab.alive).toBe(false);
+    expect(tab.alive).toBe(true);
     const action = (type: string, data?: string) =>
       desktop.command(
         actor.taskId,
         tab.id,
-        { type, generation: pending.terminal, ...(data ? { data } : {}) },
+        { type, generation: run.terminal, ...(data ? { data } : {}) },
         true,
       );
-    await expect(
-      desktop.command(actor.taskId, tab.id, {
-        type: 'approve-interactive',
-        generation: pending.terminal,
-      }),
-    ).rejects.toThrow();
-    await action('approve-interactive');
+    await expect(action('approve-interactive')).rejects.toThrow(
+      'Invalid terminal operation',
+    );
     async function untilText(text: string) {
       const deadline = Date.now() + 7000;
       let cursor = 0,
@@ -361,7 +430,7 @@ describe('agent and desktop share a task PTY', () => {
       while (Date.now() < deadline) {
         const page = await agent.read(
           actor,
-          pending.terminal,
+          run.terminal,
           { ...read, cursor, waitMs: 1000 },
           signal,
         );
@@ -378,8 +447,8 @@ describe('agent and desktop share a task PTY', () => {
     await untilText('ANSWER>');
     await expect(action('input', 'unowned\r')).rejects.toThrow('Take control');
     await Promise.all([
-      agent.write(actor, pending.terminal, 'one', 'yes\r', read, signal),
-      agent.write(actor, pending.terminal, 'one', 'yes\r', read, signal),
+      agent.write(actor, run.terminal, 'one', 'yes\r', read, signal),
+      agent.write(actor, run.terminal, 'one', 'yes\r', read, signal),
     ]);
     expect((await untilText('answer=yes')).match(/answer=yes/g)).toHaveLength(
       1,
@@ -387,30 +456,45 @@ describe('agent and desktop share a task PTY', () => {
     expect(
       await agent.read(
         actor,
-        pending.terminal,
+        run.terminal,
         { ...read, view: 'screen' },
         signal,
       ),
     ).toMatchObject({ output: expect.stringContaining('answer=yes') });
     await Promise.all([
-      agent.write(actor, pending.terminal, 'first', 'first\r', read, signal),
-      agent.write(actor, pending.terminal, 'second', 'second\r', read, signal),
+      agent.write(actor, run.terminal, 'first', 'first\r', read, signal),
+      agent.write(actor, run.terminal, 'second', 'second\r', read, signal),
     ]);
     const ordered = await untilText('answer=second');
     expect(ordered.indexOf('answer=first')).toBeGreaterThanOrEqual(0);
     expect(ordered.indexOf('answer=first')).toBeLessThan(
       ordered.indexOf('answer=second'),
     );
+    const waiting = expect(
+      agent.read(
+        actor,
+        run.terminal,
+        { ...read, waitMs: 2000, waitFor: 'exit' },
+        signal,
+      ),
+    ).rejects.toThrow('person took control');
     await action('take-control');
+    await waiting;
     await action('input', 'private\r');
     await expect(
-      agent.write(actor, pending.terminal, 'two', 'no\r', read, signal),
+      agent.write(actor, run.terminal, 'two', 'no\r', read, signal),
     ).rejects.toThrow('person took control');
-    await expect(
-      agent.read(actor, pending.terminal, read, signal),
-    ).rejects.toThrow('person took control');
+    await expect(agent.read(actor, run.terminal, read, signal)).rejects.toThrow(
+      'person took control',
+    );
+    mode = 'request';
     await action('hand-back');
-    await agent.stop(actor, pending.terminal, false);
+    await expect(
+      agent.write(actor, run.terminal, 'two', 'no\r', read, signal),
+    ).rejects.toThrow('interactive terminal permission');
+    const page = await agent.read(actor, run.terminal, read, signal);
+    expect(page).toMatchObject({ output: '' });
+    await agent.stop(actor, run.terminal, false);
     expect(ptys.isAlive(tab.id)).toBe(false);
   }, 25000);
 });

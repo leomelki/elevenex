@@ -14,7 +14,7 @@ occupies the output area until the first tab is available. Startup leaves keyboa
 focus where it is. Launch errors and disconnections use the existing notices.
 Existing tabs (including exited shells) are retained. Each opening
 attempts startup once; polling and reconnect never retry it. Hiding or switching
-tasks cancels a pending opening before startup. The same task list includes authenticated, agent-created terminals on capable engines. A terminal link selects that exact run. Restoring a saved open panel and opening a run link never create a replacement. A private terminal can be shared explicitly with the selected conversation. Agent-created tabs expose a command proposal or an input-control bar. See the [shared terminal contract](../../../../backend/src/user-terminal/agent/README.md).
+tasks cancels a pending opening before startup. The same task list includes authenticated, agent-created terminals on capable engines. A terminal link selects that exact run. Restoring a saved open panel and opening a run link never create a replacement. Agent permissions govern agent launches. Running agent tabs show an input-control bar for taking over and handing back the terminal. A private terminal can be shared explicitly with the selected conversation. See the [shared terminal contract](../../../../backend/src/user-terminal/agent/README.md).
 
 Minimizing the window detaches the visible terminal, releases its WebGL
 renderer and pauses legacy metadata polling. Restoring it resumes from the

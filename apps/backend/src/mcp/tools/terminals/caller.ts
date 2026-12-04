@@ -46,7 +46,7 @@ export async function terminalCaller(ctx: ToolContext, task?: number) {
       mode:
         fresh.planMode || autonomy === 'plan' || native === 'plan'
           ? 'plan'
-          : mission
+          : mission && autonomy !== 'full'
             ? 'request'
             : native,
       identity: JSON.stringify([

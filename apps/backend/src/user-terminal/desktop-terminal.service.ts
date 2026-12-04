@@ -478,7 +478,6 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
       resize: ['type', 'generation', 'cols', 'rows'],
       interrupt: ['type', 'generation'],
       rerun: ['type', 'generation'],
-      'approve-command': ['type', 'generation'], 'approve-interactive': ['type', 'generation'],
       'take-control': ['type', 'generation'], 'hand-back': ['type', 'generation'],
       'share-read': ['type', 'generation', 'sessionId'], 'share-input': ['type', 'generation', 'sessionId'], 'unshare': ['type', 'generation'],
     };
@@ -500,7 +499,7 @@ export class DesktopTerminalService implements OnModuleInit, OnModuleDestroy {
     const shared = this.agents?.shared(id);
     if (shared && (type === 'rerun' || (type === 'input' || type === 'binary') && shared.control === 'agent'))
       throw new ConflictException('Stop sharing control before typing.');
-    if (type === 'approve-command' || type === 'approve-interactive' || type === 'take-control' || type === 'hand-back') {
+    if (type === 'take-control' || type === 'hand-back') {
       if (!this.agents || !terminal.agentRunId || terminal.agentRunId !== generation(input.generation))
         throw new ConflictException('This terminal request has changed.');
       await this.agents.desktopAction(terminal.agentRunId, type);

@@ -176,8 +176,13 @@ export class AgentTerminalService implements OnModuleDestroy {
       this.checkout(actor.taskId),
       policy(),
     ]);
-    if (permission.mode === 'plan')
-      throw new ForbiddenException('Leave plan mode to request a terminal.');
+    if (permission.mode !== 'launch')
+      throw new ForbiddenException({
+        code: 'terminal_permissions',
+        message: permission.mode === 'plan'
+          ? 'Plan mode permits terminal observation only.'
+          : 'The current agent permissions do not allow shared host execution. Use the harness terminal tool for sandboxed execution.',
+      });
     const program = terminalProgram(spec);
     const cwd = await terminalDirectory(task.path, spec.cwd);
     const expected = assignment(task);
@@ -263,16 +268,12 @@ export class AgentTerminalService implements OnModuleDestroy {
       check,
     );
     this.runs.set(id, run);
-    if (reveal || permission.mode === 'request')
+    if (reveal)
       this.navigation.openTerminal(id, actor.taskId, actor.sessionId);
-    if (permission.mode === 'launch')
-      await run.start(false, true).catch((error) => {
-        if (run.state !== 'failed_to_start') throw error;
-      });
-    return run.read(
-      permission.mode === 'request' ? { ...read, waitMs: 0 } : read,
-      signal,
-    );
+    await run.start().catch((error) => {
+      if (run.state !== 'failed_to_start') throw error;
+    });
+    return run.read(read, signal);
   }
   reveal(actor: TerminalActor, id: string): void {
     this.live(actor, id);
@@ -375,21 +376,11 @@ export class AgentTerminalService implements OnModuleDestroy {
   }
   async desktopAction(
     id: string,
-    action:
-      | 'approve-command'
-      | 'approve-interactive'
-      | 'take-control'
-      | 'hand-back',
+    action: 'take-control' | 'hand-back',
   ) {
     const run = this.runs.get(id);
     if (!run) throw unavailable();
-    if (action === 'approve-command' || action === 'approve-interactive') {
-      if (action === 'approve-command' && run.program.shell)
-        throw new ConflictException(
-          'A persistent shell requires interactive consent.',
-        );
-      await run.start(true, action === 'approve-interactive');
-    } else await run.changeControl(action);
+    await run.changeControl(action);
   }
   async closeTab(id: string): Promise<void> {
     const run = this.runs.get(id);

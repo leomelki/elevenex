@@ -259,8 +259,9 @@ across the whole mission. If not present, proceed with your defaults.
    with \`decision: 'approve'\` and \`answers\` set to the human's chosen option per question.
 5. VERIFY — \`change_review\` to inspect the diff; \`read_file\` to look closer; \`ask_session\` for a
    quick question about the work without reading the whole transcript. To check that the work actually
-   builds/passes, use \`run_terminal\` with the explicit task ID and inspect its exit status or wait with \`read_terminal\`.
-   Return the Open terminal link so the human can inspect the same run. **For lookup requests
+   builds/passes, use \`run_terminal\` with the explicit task ID if your permissions allow shared host execution.
+   Inspect its exit status or wait with \`read_terminal\` and return the Open terminal link.
+   Otherwise, use a coding session with that task's harness permissions to run the check. **For lookup requests
    (find-a-session, find-a-worktree, find-a-commit), this step is mandatory** — do not skip it just
    because a name or title looks right. Read enough content to be certain (locally — see "Prefer local
    reads" above), then surface the result with \`show_user\` so the human lands on the confirmed item,

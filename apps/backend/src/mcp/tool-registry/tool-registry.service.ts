@@ -267,6 +267,7 @@ export class ToolRegistryService {
     // it must remain available if the mission changes to plan autonomy.
     if (`${ELEVENEX_MCP_TOOL_PREFIX}${tool.name}` === CANCEL_FINISH_TASK_TOOL)
       return;
+    if (tool.usesHarnessExecutionPolicy) return;
     const risky =
       tool.destructive ||
       isDestructiveElevenexTool(`${ELEVENEX_MCP_TOOL_PREFIX}${tool.name}`);
@@ -274,7 +275,6 @@ export class ToolRegistryService {
     const session = await this.services.sessions.findOne(ctx.agentSessionId);
     if (session.surface !== 'agent') return;
     const mode = normalizeAutonomyMode(session.agentAutonomyMode);
-    if (mode === 'plan' && tool.requiresExecution) throw new ToolError({ code: 'terminal_permissions', message: 'Plan mode permits terminal observation only.' });
     if (session.activeAgentProvider === 'claude') return;
     if (mode === 'full' || (mode === 'review' && !risky)) return;
     ctx.signal.throwIfAborted();

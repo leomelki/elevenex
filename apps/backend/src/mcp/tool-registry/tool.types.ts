@@ -135,8 +135,8 @@ export interface ToolDefinition<Shape extends z.ZodRawShape = z.ZodRawShape> {
   mutates?: boolean;
   /** False for input to an existing resource with its own event stream. */
   invalidatesNavigation?: false;
-  /** Mission plan mode cannot authorize host execution through a generic approval. */
-  requiresExecution?: true;
+  /** The handler uses the harness policy for host execution in place of mission approval. */
+  usesHarnessExecutionPolicy?: true;
   /** Destructive — gated on `caps.canDestroy`. */
   destructive?: boolean;
   /**

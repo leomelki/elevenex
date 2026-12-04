@@ -70,9 +70,9 @@ export const runTerminal = defineTool({
   title: 'Run in task terminal',
   costClass: 'heavy',
   mutates: true,
-  requiresExecution: true,
+  usesHarnessExecutionPolicy: true,
   description:
-    'Run once on the task machine and return output plus exit status or a live terminal handle. Use for shared builds, servers and interactive programs. Keep servers in the foreground and use yieldMs:0. A persistent shell can handle repeated interactive steps. Restricted sessions get a desktop launch proposal. Include the Open terminal link. After an interrupted reply look up the requestId.',
+    'Run once on the task machine and return output plus exit status or a live terminal handle. Requires the active agent permissions to allow unrestricted host execution. Use for shared builds, servers and interactive programs. Keep servers in the foreground and use yieldMs:0. A persistent shell can handle repeated interactive steps. Include the Open terminal link. After an interrupted reply look up the requestId.',
   inputShape: {
     ...scope,
     requestId,
@@ -159,12 +159,6 @@ export const runTerminal = defineTool({
         openTerminal:
           '[Open terminal](elevenex-terminal:' + result.terminal + ')',
       },
-      ...(result.state === 'pending_approval'
-        ? {
-            nextStep:
-              'Show the Open terminal link. The user can approve this exact launch in Terminal.',
-          }
-        : {}),
     };
   },
 });
@@ -213,7 +207,7 @@ export const writeTerminal = defineTool({
   title: 'Send terminal input',
   costClass: 'scoped',
   mutates: true,
-  requiresExecution: true,
+  usesHarnessExecutionPolicy: true,
   invalidatesNavigation: false,
   description:
     'Send literal text or a key to your live shared terminal and return resulting output. Use submit:true for a line answer. Reuse the same input requestId after a lost reply. Respect human takeover.',
@@ -314,7 +308,7 @@ export const stopTerminal = defineTool({
   title: 'Stop terminal',
   costClass: 'scoped',
   mutates: true,
-  requiresExecution: true,
+  usesHarnessExecutionPolicy: true,
   description:
     'Stop your shared terminal, retaining final output. Use Ctrl-C via write_terminal to interrupt only the foreground command in a shell.',
   inputShape: {

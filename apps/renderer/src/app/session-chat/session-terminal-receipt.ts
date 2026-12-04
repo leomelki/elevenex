@@ -54,7 +54,7 @@ export function sessionTerminalReceipt(
   const state = payload["state"];
   const meta =
     state === "pending_approval"
-      ? "Awaiting approval"
+      ? "Launch requested"
       : state === "exited" && Number.isInteger(payload["exitCode"])
         ? "Exit " + String(payload["exitCode"])
         : typeof state === "string"

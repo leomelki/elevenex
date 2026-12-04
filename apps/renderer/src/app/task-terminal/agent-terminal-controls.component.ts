@@ -16,8 +16,6 @@ import { ButtonComponent, IconComponent } from "../ui";
 })
 export class AgentTerminalControlsComponent {
   readonly agent = input.required<TaskTerminalAgent>();
-  readonly machine = input.required<string>();
   readonly disabled = input(false);
   readonly action = output<TaskTerminalAction["type"]>();
-  readonly dismiss = output<void>();
 }

@@ -6,7 +6,7 @@
   @if (inputBlocked() && current()?.alive) { <button #resumeButton terminalActions exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="resumeInput()">Resume typing</button> }
   <div terminalContent class="live-content">
     @if (current(); as terminal) {
-      @if (terminal.agent; as agent) { <ex-agent-terminal-controls [agent]="agent" [machine]="machineName()" [disabled]="disabled()" (action)="agentAction(terminal, $event)" (dismiss)="close('' + terminal.id)" /> }
+      @if (terminal.agent; as agent) { <ex-agent-terminal-controls [agent]="agent" [disabled]="disabled()" (action)="agentAction(terminal, $event)" /> }
     }
     @if (store.error()) { <div class="notice error" role="alert">{{ store.error() }}<button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="store.refresh()">Refresh</button></div> }
     @if (!available()) { <p class="notice" role="status">Reconnect to reattach. Terminals continue on their machine.</p> }

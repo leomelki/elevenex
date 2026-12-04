@@ -65,10 +65,12 @@ test('named terminal IPC keeps credentials/main scope, validates inputs and neve
   const stop = module.registerTaskTerminalIpc(client, (frame, sender) => frame === 'main' && sender.id === 11, lifetime);
   const event = { senderFrame: 'main', sender: { id: 11 } }, scope = client.state(11).scope.id;
   const list = handlers.get('task-terminal:list'), read = handlers.get('task-terminal:read'), input = handlers.get('task-terminal:input');
+  const action = handlers.get('task-terminal:action');
   assert.throws(() => list({ senderFrame: 'sub', sender: { id: 11 } }, scope, 1), /Untrusted/);
   for (const bad of [0, -1, 1.5, '1', Infinity]) assert.throws(() => list(event, scope, bad));
   assert.throws(() => input(event, scope, { taskId: 1, terminalId: 2, generation, data: 'x'.repeat(32769) }));
   assert.throws(() => input(event, scope, { taskId: 1, terminalId: 2, generation, data: 'hi', path: '/evil' }));
+  assert.throws(() => action(event, scope, { taskId: 1, terminalId: 2, generation, type: 'approve-interactive' }), /Invalid terminal action/);
   assert.equal((await list(event, client.state(12).scope.id, 1)).error.code, 'stale-scope'); assert.equal(requests.length, 0);
   assert.equal((await list(event, scope, 1)).value.terminals[0].cwd, '/task/worktree');
   assert.equal((await read(event, scope, { taskId: 1, terminalId: 2, generation: null, after: 0 })).value.next, 4);

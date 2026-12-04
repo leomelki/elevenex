@@ -31,7 +31,6 @@ export class AgentTerminalRun {
   detail?: string;
   viewed = false;
   private epoch = 0;
-  private explicitInput = false;
   private readonly writes = new Map<
     string,
     { hash: string; cursor: number; accepted: boolean }
@@ -44,7 +43,6 @@ export class AgentTerminalRun {
   private startWork?: Promise<void>;
   private stopWork?: Promise<void>;
   private stopping = false;
-  private expiry?: NodeJS.Timeout;
   private stream?: DesktopTerminalStream;
   private readonly fence: number;
 
@@ -65,8 +63,6 @@ export class AgentTerminalRun {
     this.sessionId = receipt.sessionId;
     this.state = receipt.state;
     this.fence = ptys.getGeneration(id);
-    this.expiry = setTimeout(() => this.expire(), 10 * 60_000);
-    this.expiry.unref();
   }
 
   get ended(): boolean {
@@ -84,15 +80,6 @@ export class AgentTerminalRun {
       ...(this.detail ? { detail: this.detail } : {}),
       ...(this.state === 'exited'
         ? { exitCode: this.stream?.termination?.code ?? null }
-        : {}),
-      ...(this.state === 'pending_approval'
-        ? {
-            proposal: {
-              command: this.program.display,
-              cwd: this.cwd,
-              shell: this.program.shell,
-            },
-          }
         : {}),
     };
   }
@@ -129,12 +116,6 @@ export class AgentTerminalRun {
     this.wake();
     this.stream?.changed();
   }
-  private expire(): void {
-    if (this.state === 'pending_approval') {
-      this.detail = 'The terminal request expired before approval.';
-      this.transition('stopped');
-    }
-  }
   private async permission() {
     const current = await this.check();
     if (current.mode === 'plan' || current.identity !== this.initial.identity)
@@ -143,20 +124,14 @@ export class AgentTerminalRun {
       );
     return current;
   }
-  async start(approved: boolean, interactive: boolean): Promise<void> {
-    if (this.startWork) return this.startWork;
-    if (this.state !== 'pending_approval' || this.stopping)
-      throw new ConflictException('This terminal request has ended.');
-    clearTimeout(this.expiry);
-    this.transition('starting');
-    this.startWork = this.spawn(approved, interactive);
-    return this.startWork;
+  start(): Promise<void> {
+    return (this.startWork ??= this.spawn());
   }
-  private async spawn(approved: boolean, interactive: boolean) {
+  private async spawn() {
     const beforeSpawn = async () => {
       const current = await this.permission();
       if (
-        (!approved && current.mode !== 'launch') ||
+        current.mode !== 'launch' ||
         this.stopping ||
         this.state !== 'starting'
       )
@@ -167,8 +142,7 @@ export class AgentTerminalRun {
     try {
       await beforeSpawn();
       await this.journal.authorizeSpawn(this.terminal);
-      this.explicitInput = approved && interactive;
-      this.control = interactive ? 'agent' : 'command';
+      this.control = 'agent';
       await this.ptys.spawnDesktop(
         this.id,
         this.cwd,
@@ -216,8 +190,6 @@ export class AgentTerminalRun {
   }
 
   attachShared(stream: DesktopTerminalStream, interactive: boolean): void {
-    clearTimeout(this.expiry);
-    this.explicitInput = interactive;
     this.control = interactive ? 'agent' : 'command';
     this.stream = stream;
     stream.beginSharing();
@@ -241,7 +213,6 @@ export class AgentTerminalRun {
       await this.permission();
       if (this.control !== 'human' || this.ended || this.stopping)
         throw new ConflictException('Terminal control changed.');
-      this.explicitInput = true;
     } else if (this.control === 'human') return;
     this.epoch++;
     this.control = action === 'take-control' ? 'human' : 'agent';
@@ -250,8 +221,6 @@ export class AgentTerminalRun {
     this.stream?.changed();
   }
   private assertObservable(epoch: number) {
-    if (this.shared && this.ptys.desktopStream(this.id) !== this.stream)
-      throw new ConflictException('This shared terminal generation ended.');
     if (this.shared && this.ptys.desktopStream(this.id) !== this.stream)
       throw new ConflictException('This shared terminal generation ended.');
     if (this.control === 'human' || this.epoch !== epoch)
@@ -312,7 +281,7 @@ export class AgentTerminalRun {
     const log = this.stream?.agentOutput;
     if (
       this.control !== 'agent' ||
-      (!this.explicitInput && permission.mode !== 'launch')
+      (!this.shared && permission.mode !== 'launch')
     )
       throw new ForbiddenException(
         'Agent input requires interactive terminal permission.',
@@ -428,7 +397,6 @@ export class AgentTerminalRun {
     if (this.ended && this.state !== 'outcome_unknown') return;
     if (this.stopWork) return this.stopWork;
     this.stopping = true;
-    clearTimeout(this.expiry);
     this.stopWork = (async () => {
       await this.startWork?.catch(() => {});
       await this.ptys.destroy(this.id, true);
@@ -443,7 +411,6 @@ export class AgentTerminalRun {
     }
   }
   dispose(): void {
-    clearTimeout(this.expiry);
     this.subscription?.();
     this.epoch++;
     this.wake();

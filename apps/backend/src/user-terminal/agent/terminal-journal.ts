@@ -206,7 +206,7 @@ export class TerminalJournal {
           runId: randomUUID(),
           requestId,
           fingerprint,
-          state: 'pending_approval',
+          state: 'starting',
           createdAt: Date.now(),
         })
         .returning()

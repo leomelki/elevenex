@@ -158,7 +158,7 @@ export interface TaskTerminalResize extends TaskTerminalTarget {
 }
 export type TaskTerminalAction = TaskTerminalTarget & { readonly generation: string } & (
   | { readonly type: "share-read" | "share-input"; readonly sessionId: number }
-  | { readonly type: "interrupt" | "rerun" | "approve-command" | "approve-interactive" | "take-control" | "hand-back" | "unshare"; readonly sessionId?: never }
+  | { readonly type: "interrupt" | "rerun" | "take-control" | "hand-back" | "unshare"; readonly sessionId?: never }
 );
 /** Browser owner receives the originating machine and port, never an output-supplied URL. */
 export interface TerminalBrowserIntent {

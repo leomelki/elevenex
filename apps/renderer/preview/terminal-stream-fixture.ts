@@ -14,17 +14,20 @@ export class TerminalStreamFixture {
   private created = false;
   private terminal: TaskTerminal = { id: 1, taskId: 1, title: 'bash', cwd: '/workspace', branch: 'terminal-fix',
     generation: 'preview-generation', sequence: 0, alive: true, status: 'idle', command: '', exitCode: null, port: null, canRerun: false };
-  propose(): void {
+  startAgent(legacyPending: boolean): void {
     this.created = true;
     const runId = 'c2932145-6510-4b6c-a2bf-029f5536081b';
-    this.terminal = { ...this.terminal, title: 'Development server', generation: runId, status: 'unavailable', alive: false,
-      agent: { runId, sessionId: 7, state: 'pending_approval', control: 'command',
-        proposal: { command: 'pnpm dev', cwd: '/workspace', shell: false } } };
+    this.terminal = { ...this.terminal, title: 'Development server', generation: runId,
+      status: legacyPending ? 'unavailable' : 'running', alive: !legacyPending,
+      agent: legacyPending
+        ? { runId, sessionId: 7, state: 'pending_approval', control: 'command',
+            proposal: { command: 'pnpm dev', cwd: '/workspace', shell: false } }
+        : { runId, sessionId: 7, state: 'running', control: 'agent' } };
   }
   taskTerminalAction = async (_scope: string, value: TaskTerminalAction) => {
     const current = this.terminal.agent;
     if (!current) return accepted;
-    const control = value.type === 'take-control' ? 'human' : value.type === 'approve-command' ? 'command' : 'agent';
+    const control = value.type === 'take-control' ? 'human' : 'agent';
     this.terminal = { ...this.terminal, alive: true, status: 'running',
       agent: { runId: current.runId, sessionId: current.sessionId, state: 'running', control } };
     this.emit({ type: 'metadata', list: this.list() });
