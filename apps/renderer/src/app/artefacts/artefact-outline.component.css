@@ -18,6 +18,7 @@
   gap: var(--space-2);
   height: 36px;
   padding: 0 var(--space-3);
+  padding-inline-start: calc(var(--space-2) + var(--space-8));
 }
 .head h2 { margin: 0; color: var(--ink-muted); }
 .count {

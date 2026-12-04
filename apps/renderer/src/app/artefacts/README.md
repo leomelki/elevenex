@@ -35,8 +35,11 @@ documents and releasing them. Desktop supplies these operations through preload.
 
 - A 36px toolbar and one viewport. Below 720px container width the folder
   switcher (a CDK menu grouped by folder) opens artefacts and a quiet part
-  dropdown lists `parts`; from 720px a 228px folder outline replaces both, with
-  parts hanging under the open artefact. Below 420px zoom folds into one menu.
+  dropdown lists `parts`. From 720px the 228px folder outline opens by default,
+  with parts under the open artefact. The sidebar button at the top left hides
+  the outline to give the viewport more room and brings back the two pickers.
+  Reopening the outline restores its position in the catalogue. Below 420px
+  zoom folds into one menu.
 - A compact mono version chip showing the ordinal (`v3`, accent while an older version is open)
   sits after the title at every width and opens a CDK menu of versions, latest
   first, with *Latest*, publish time and a check on the version being read.

@@ -8,7 +8,11 @@ is released, or a conversation is archived. Deleting the task deletes its
 publications.
 
 Open an artefact from the panel or from a chat button. Use the zoom controls,
-the part picker and the document's scroll area. Charts have a point readout,
+the part picker and the document's scroll area. In a wide Artefacts view, use
+**Collapse artefact sidebar** in the top-left corner to give the document more
+room. Choose artefacts and parts from the toolbar while the sidebar is
+collapsed, or use **Expand artefact sidebar** to bring back the folder outline.
+Charts have a point readout,
 keyboard inspection and a data table. Select document text or a chart point, then
 choose **Mention in chat** to stage a revision link in the current draft. You
 can edit the reference and quote before sending. **Copy reference** copies the

@@ -1,3 +1,4 @@
+import { _IdGenerator } from '@angular/cdk/a11y';
 import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu';
 import { NgTemplateOutlet } from '@angular/common';
 import {
@@ -67,7 +68,7 @@ interface HeldReference extends ArtefactReference {
 }
 
 /**
- * The Artefacts side view: a folder switcher (an outline from 720px), one viewport
+ * The Artefacts side view: a folder switcher, a collapsible outline from 720px, one viewport
  * and a token toolbar. Presentational: the owner supplies pages and the open view,
  * and applies selection, paging, retry, mention and copy intents.
  */
@@ -146,6 +147,8 @@ export class ArtefactsComponent {
   private readonly image = signal<{ readonly src: string; readonly width: number; readonly height: number } | null>(null);
   protected readonly frameStatus = signal<ArtefactFrameStatus>('opening');
   protected readonly zoomNotice = signal('');
+  protected readonly outlineId = inject(_IdGenerator).getId('ex-artefact-outline-');
+  protected readonly outlineOpen = signal(true);
   private pan: { x: number; y: number; left: number; top: number; pointer: number } | null = null;
 
   protected readonly formats = ARTEFACT_FORMAT_LABELS;

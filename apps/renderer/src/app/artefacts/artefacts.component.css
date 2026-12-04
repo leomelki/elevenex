@@ -1,4 +1,5 @@
 :host {
+  --outline-width: 228px;
   position: relative;
   display: flex;
   flex: 1;
@@ -9,6 +10,7 @@
 }
 
 .layout {
+  position: relative;
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr);
@@ -16,7 +18,7 @@
   min-height: 0;
 }
 
-.outline { display: none; }
+.outline-pane, .outline-toggle { display: none; }
 
 .main {
   display: flex;
@@ -342,12 +344,34 @@
   white-space: nowrap;
 }
 
-/* Wide: a persistent folder outline replaces the switcher. */
+/* Wide: the open folder outline replaces the switcher and part picker. */
 @container artefacts (min-width: 720px) {
-  .layout { grid-template-columns: 228px minmax(0, 1fr); }
-  .outline { display: flex; border-right: 1px solid var(--line); }
-  .switcher, .part-picker { display: none; }
-  .heading { display: flex; }
+  .layout {
+    grid-template-columns: 0px minmax(0, 1fr);
+    transition: grid-template-columns var(--dur-slow) var(--ease-in-out);
+  }
+  .layout.outline-open { grid-template-columns: var(--outline-width) minmax(0, 1fr); }
+  .outline-pane { display: flex; min-height: 0; overflow: clip; }
+  .outline-pane ex-artefact-outline {
+    flex: none;
+    width: var(--outline-width);
+    border-right: 1px solid var(--line);
+  }
+  .outline-toggle {
+    position: absolute;
+    z-index: 1;
+    inset-block-start: var(--space-1);
+    inset-inline-start: var(--space-2);
+    display: inline-flex;
+  }
+  /* The toggle stays anchored while the main toolbar slides into its row. */
+  .toolbar {
+    padding-inline-start: calc(var(--space-2) + var(--space-8));
+    transition: padding-inline-start var(--dur-slow) var(--ease-in-out);
+  }
+  .outline-open .toolbar { padding-inline-start: var(--space-2); }
+  .outline-open .switcher, .outline-open .part-picker { display: none; }
+  .outline-open .heading { display: flex; }
 }
 
 /* Narrow: zoom folds into one compact control and the folder gives way. */
@@ -359,6 +383,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .switcher, .version { transition: none; }
+  .layout, .toolbar, .switcher, .version { transition: none; }
   .selection, .notice, .view-latest { animation: none; }
 }

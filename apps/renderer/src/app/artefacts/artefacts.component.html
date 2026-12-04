@@ -1,17 +1,26 @@
-<div class="layout">
-  <ex-artefact-outline
-    class="outline"
-    [groups]="groups()"
-    [selected]="selected()"
-    [parts]="parts()"
-    [count]="items().length"
-    [more]="more()"
-    [loading]="loading()"
-    [olderWindow]="olderWindow()"
-    (chosen)="outlineChosen($event)"
-    (loadMore)="loadMore.emit()"
-    (latestRequested)="latestRequested.emit()"
+<div class="layout" [class.outline-open]="outlineOpen()">
+  <ex-icon-button
+    class="outline-toggle"
+    icon="sidebar"
+    [label]="outlineOpen() ? 'Collapse artefact sidebar' : 'Expand artefact sidebar'"
+    [expanded]="outlineOpen()"
+    [controls]="outlineId"
+    (pressed)="outlineOpen.set(!outlineOpen())"
   />
+  <div class="outline-pane" [id]="outlineId" [attr.inert]="outlineOpen() ? null : ''">
+    <ex-artefact-outline
+      [groups]="groups()"
+      [selected]="selected()"
+      [parts]="parts()"
+      [count]="items().length"
+      [more]="more()"
+      [loading]="loading()"
+      [olderWindow]="olderWindow()"
+      (chosen)="outlineChosen($event)"
+      (loadMore)="loadMore.emit()"
+      (latestRequested)="latestRequested.emit()"
+    />
+  </div>
 
   <section class="main" [attr.aria-label]="current()?.title ?? 'Artefacts'">
     <div class="toolbar" role="group" aria-label="Artefact controls">

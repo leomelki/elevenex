@@ -109,6 +109,30 @@ describe('Artefacts panel', () => {
     expect(rows.map(row => row.tabIndex)).toEqual([-1, 0]);
   });
 
+  it('collapses the sidebar without reopening the document or losing the selected part', () => {
+    const fixture = render({ selected: { taskId: 4, id: 'doc', part: 'latency' }, document: docView });
+    const chosen = vi.fn();
+    fixture.componentInstance.selectedChange.subscribe(chosen);
+    const toggle = button(fixture, 'Collapse artefact sidebar');
+    const outline = element(fixture).querySelector(`[id="${toggle.getAttribute('aria-controls')}"]`)!;
+    const viewport = element(fixture).querySelector('.viewport');
+
+    toggle.click();
+    fixture.detectChanges();
+    expect(button(fixture, 'Expand artefact sidebar')).toBe(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(outline.hasAttribute('inert')).toBe(true);
+
+    toggle.click();
+    fixture.detectChanges();
+    expect(button(fixture, 'Collapse artefact sidebar')).toBe(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(outline.hasAttribute('inert')).toBe(false);
+    expect(outline.querySelector('[aria-current="true"]')?.textContent).toContain('Latency');
+    expect(element(fixture).querySelector('.viewport')).toBe(viewport);
+    expect(chosen).not.toHaveBeenCalled();
+  });
+
   it('references the selected part, or the selected text and its part', () => {
     const fixture = render({ selected: { taskId: 4, id: 'doc', part: 'overview' }, document: docView, canMention: true });
     const mention = vi.fn();

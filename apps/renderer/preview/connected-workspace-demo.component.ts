@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
+import { ARTEFACT_CLIENT } from '../src/app/artefacts';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../src/app/backend/backend-client.service';
 import { SessionChatLoadingPolicy, SESSION_CHAT_PROGRESSIVE_LOADING } from '../src/app/session-chat/session-chat-loading';
 import { MachineWorkspaceComponent } from '../src/app/machines/application/machine-workspace.component';
@@ -15,6 +16,7 @@ import { ConnectedWorkspaceFixture } from './connected-workspace-fixture';
     BackendClientService,
     SessionChatLoadingPolicy,
     { provide: ELEVENEX_BRIDGE, useExisting: ConnectedWorkspaceFixture },
+    { provide: ARTEFACT_CLIENT, useExisting: ConnectedWorkspaceFixture },
     {
       provide: SESSION_CHAT_PROGRESSIVE_LOADING,
       useFactory: () => inject(ActivatedRoute).snapshot.queryParamMap.get('chatLoading') === 'window'
