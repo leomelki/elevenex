@@ -22,7 +22,7 @@ import { documentStyle } from '../../../task-artefacts/document-v1.js';
 import { artefactIntents, artefactRecipes } from './recipes.js';
 
 const positive = z.number().int().positive().safe();
-const scope = { taskId: positive.optional().describe('Defaults to the authenticated coding session’s task.') };
+const scope = { taskId: positive.optional().describe('Defaults to the authenticated coding session’s own task ID. An explicit ID must match.') };
 // caller() resolves and enforces the owning task, including when a taskId is explicit.
 const currentTask = { requiresAgent: true, costClass: 'scoped' as const };
 const read = { ...currentTask, annotations: { readOnlyHint: true } };
@@ -53,7 +53,7 @@ export const writeArtefactFileTool = defineTool({
   title: 'Save a managed artefact file',
   mutates: true,
   annotations: { idempotentHint: true },
-  description: 'Save a draft or bundle file in the current task’s Elevenex-managed directory outside Git. Returns its directory, relative path and file revision. Call publish_artefact with source "managed" to share it. For a short self-contained document, publish inline in one call.',
+  description: 'Save a draft or bundle file in the current task’s Elevenex-managed directory outside Git. Returns its directory, relative path and file revision. Call save_task_artefact with source "managed" to add a snapshot to the task’s Artefacts tab. For a short self-contained document, save inline in one call.',
   inputShape: {
     ...scope,
     path: z.string().refine(isTaskArtefactFilePath).describe('File path relative to the managed directory. Parent directories are created automatically.'),
@@ -107,14 +107,14 @@ const publicationShape = {
   expectedRevision: positive.optional().describe('Required when changing an existing ID. Use the current revision from list_artefacts or read_artefact.'),
 };
 
-export const publishArtefactTool = defineTool({
+export const saveTaskArtefactTool = defineTool({
   ...currentTask,
-  name: 'publish_artefact',
-  title: 'Publish artefact',
+  name: 'save_task_artefact',
+  title: 'Save artefact to the current task',
   mutates: true,
-  annotations: { idempotentHint: true },
+  annotations: { idempotentHint: true, openWorldHint: false },
   description:
-    'Share a snapshot in the task’s Artefacts tab. For HTML, body adds optional Elevenex styling; content or path preserves your design. Reuse the ID and expectedRevision for updates. Return chatLink to the user.',
+    'Save a versioned snapshot to the authenticated coding session’s own task in the Elevenex SQLite database on the task machine. The result appears in the task’s Artefacts tab. The internal elevenex-artefact: chatLink requires existing task access and grants no permissions. Use body for styled HTML, content for inline data or path for a file. Reuse the ID and expectedRevision for updates.',
   inputShape: publicationShape,
   handler: async (args, ctx) => {
     const { taskId, sessionId } = await caller(ctx, args.taskId);
@@ -124,6 +124,12 @@ export const publishArtefactTool = defineTool({
       nextStep: 'Include chatLink in your reply so the user can open the artefact. Add #part-id to the link destination to open a specific part.',
     };
   },
+});
+
+export const publishArtefactTool = defineTool({
+  ...saveTaskArtefactTool,
+  name: 'publish_artefact',
+  description: 'Compatibility alias for save_task_artefact. ' + saveTaskArtefactTool.description,
 });
 
 export const artefactFormatGuideTool = defineTool({
@@ -137,7 +143,7 @@ export const artefactFormatGuideTool = defineTool({
   handler: async ({ intent }) => ({
     data: intent ? { recipe: artefactRecipes[intent] } : {
       intents: artefactIntents,
-      authoring: 'The normal side panel is 440px wide and can expand. Use HTML body for offline document styles, or content/path for your own design. To reuse the styles in a bundle, call write_artefact_file with asset "document-v1.css" and a .css path. check_artefact offers a static draft check.',
+      authoring: 'The normal side panel is 440px wide and can expand. Use save_task_artefact with an HTML body for offline document styles, or content/path for your own design. To reuse the styles in a bundle, call write_artefact_file with asset "document-v1.css" and a .css path. check_artefact offers a static draft check.',
       html: 'HTML, CSS, inline SVG and JavaScript, including modules and same-origin fetch. A bundle can include HTML, CSS, JavaScript, JSON, images, fonts, audio and video.',
       frames: 'Embedded HTML can use srcdoc or bundled HTML pages addressed by relative URL.',
       previewPolicy: 'The preview serves listed bundle files and public HTTPS resources. Private network access, workers, popups and native permissions are disabled.',
@@ -155,7 +161,7 @@ export const checkArtefactTool = defineTool({
   ...read,
   name: 'check_artefact',
   title: 'Check artefact draft',
-  description: 'Check publish inputs and report saved bytes, missing local HTML references and missing entry-page parts. Takes the same arguments as publish_artefact. Does not publish, render, run scripts or check revision conflicts.',
+  description: 'Check inputs for save_task_artefact and report snapshot size, missing local HTML references and missing entry-page parts. Uses the same arguments. Does not save, render, run scripts or check revision conflicts.',
   inputShape: publicationShape,
   handler: async (args, ctx) => {
     const { taskId, sessionId } = await caller(ctx, args.taskId);
@@ -264,5 +270,5 @@ export const listArtefactVersionsTool = defineTool({
 });
 
 export const ARTEFACT_TOOLS = [
-  writeArtefactFileTool, publishArtefactTool, checkArtefactTool, artefactFormatGuideTool, listArtefactsTool, readArtefactTool, listArtefactVersionsTool,
+  writeArtefactFileTool, saveTaskArtefactTool, publishArtefactTool, checkArtefactTool, artefactFormatGuideTool, listArtefactsTool, readArtefactTool, listArtefactVersionsTool,
 ];
