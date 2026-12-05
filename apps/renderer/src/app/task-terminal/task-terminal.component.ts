@@ -27,6 +27,7 @@ import {
 } from "./task-terminal.store";
 import { TerminalInputQueue, TERMINAL_INPUT_INTERRUPTED } from "./terminal-input";
 import type { TerminalSurface } from "./terminal-surface";
+import { prepareTerminalFonts, terminalCellSize, type TerminalCellSize } from './terminal-metrics';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { TerminalStreamAttachment } from './terminal-stream-attachment';
 
@@ -113,6 +114,9 @@ export class TaskTerminalComponent {
   private openingAttempted = false;
   private readonly opening = signal(false);
   private readonly startupDelayElapsed = signal(false);
+  /** Measured xterm cell, so the startup skeleton occupies the cells the shell will paint. */
+  protected readonly startupCell = signal<TerminalCellSize | undefined>(undefined);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly inputBlocked = signal(false);
   readonly searchResult = signal("");
   readonly searchMatches = signal<number | null>(null);
@@ -175,8 +179,13 @@ export class TaskTerminalComponent {
     effect(onCleanup => {
       this.startupDelayElapsed.set(false);
       if (!this.startupPending()) return;
+      let active = true;
       const timer = setTimeout(() => this.startupDelayElapsed.set(true), 150);
-      onCleanup(() => clearTimeout(timer));
+      // Measure during the reveal delay, after the bundled font is ready.
+      void prepareTerminalFonts().then(() => {
+        if (active) this.startupCell.set(terminalCellSize(this.element.nativeElement));
+      });
+      onCleanup(() => { active = false; clearTimeout(timer); });
     });
     afterRenderEffect(() => {
       const scope = this.store.selection()?.scopeId ?? '';

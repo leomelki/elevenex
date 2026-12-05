@@ -13,11 +13,8 @@
     @if (notice()) { <ex-toast class="connection-notice" [title]="inputBlocked() ? 'Typing paused' : 'Terminal connection'" [detail]="notice()" glyph="attention" (dismissed)="dismissNotice()" /> }
     <span class="visually-hidden" role="status">{{ showStartup() ? 'Opening terminal…' : '' }}</span>
     @if (showStartup()) {
-      <div class="startup-skeleton" aria-hidden="true">
-        <div class="startup-line"><span class="startup-prompt"></span><span class="startup-command"></span></div>
-        <div class="startup-line"><span class="startup-output"></span></div>
-        <div class="startup-line"><span class="startup-output-short"></span></div>
-        <div class="startup-line"><span class="startup-prompt"></span><span class="startup-caret"></span></div>
+      <div class="startup-skeleton" aria-hidden="true" [style.--cell-width]="startupCell() ? startupCell()!.width + 'px' : null" [style.--cell-height]="startupCell() ? startupCell()!.height + 'px' : null">
+        <div class="startup-line"><span class="startup-prompt"></span><span class="startup-cursor"></span></div>
       </div>
     }
     @if (!current()?.agent && current()?.status === 'unavailable') { <p class="notice" role="status">Terminal history is unavailable for this engine generation. Open a new terminal to continue.</p> }

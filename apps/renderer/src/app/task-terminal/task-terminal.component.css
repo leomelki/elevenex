@@ -8,36 +8,42 @@
 
 .surface[hidden] { display: none; }
 
+/* Mirrors a fresh shell's first frame so the hand-off to xterm barely moves: the
+ * surface's padding plus one prompt row and xterm's accent block cursor, sized in the
+ * measured xterm cells (--cell-*), not the line-height token. Restored history or a
+ * longer prompt only moves the cursor along the first row. */
 .startup-skeleton {
+  --cell-width: 1ch;
+  --cell-height: var(--text-terminal-line);
   position: absolute;
   inset: 0;
   padding: var(--space-2) var(--space-3);
+  font: var(--text-terminal-size)/var(--text-terminal-line) var(--font-mono);
   pointer-events: none;
   animation: startup-in var(--dur-fast) var(--ease-out) both;
 }
 .startup-line {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  max-inline-size: 22rem;
-  block-size: var(--text-terminal-line);
+  block-size: var(--cell-height);
 }
-.startup-line > span {
-  block-size: var(--space-2);
+.startup-prompt {
+  flex: 0 1 auto;
+  inline-size: calc(var(--cell-width) * 24);
+  min-inline-size: 0;
+  /* Roughly the cap height of the glyphs that will replace it. */
+  block-size: 0.75em;
+  margin-inline-end: var(--cell-width);
   border-radius: var(--radius-xs);
   background: color-mix(in srgb, var(--ink-muted) 24%, transparent);
+  animation: startup-pulse calc(var(--dur-slow) * 4) var(--ease-in-out) infinite alternate;
 }
-.startup-line > .startup-prompt {
-  inline-size: var(--space-3);
-  background: color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.startup-command { inline-size: 28%; }
-.startup-output { inline-size: 62%; }
-.startup-output-short { inline-size: 41%; }
-.startup-line > .startup-caret {
-  inline-size: var(--space-2);
-  block-size: var(--space-3);
-  border-radius: 0;
+.startup-cursor {
+  flex: none;
+  inline-size: var(--cell-width);
+  block-size: 100%;
+  background: var(--accent);
 }
 @keyframes startup-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .startup-skeleton { animation: none; } }
+@keyframes startup-pulse { to { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .startup-skeleton, .startup-prompt { animation: none; } }

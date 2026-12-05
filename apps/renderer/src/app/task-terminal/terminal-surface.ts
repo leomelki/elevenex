@@ -7,6 +7,9 @@ import { findTerminalMatches } from "./terminal-search";
 import { TerminalCellRenderer } from "./terminal-cell-renderer";
 import { TerminalLocalEcho } from './terminal-local-echo';
 import { enableTerminalAccessibility } from './terminal-accessibility';
+import { terminalFontFamily } from './terminal-metrics';
+
+export { prepareTerminalFonts } from './terminal-metrics';
 
 /** DOM/ANSI ownership only. No transport, process or Angular output subscriptions. */
 export class TerminalSurface {
@@ -310,8 +313,8 @@ export class TerminalSurface {
       token = (name: string) => style.getPropertyValue("--" + name).trim();
     const fontSize = Number.parseFloat(token("text-terminal-size"));
     const lineHeight = Number.parseFloat(token("text-terminal-line"));
-    if (token("font-mono"))
-      this.terminal.options.fontFamily = `"Elevenex Terminal Symbols", ${token("font-mono")}`;
+    const fontFamily = terminalFontFamily(style);
+    if (fontFamily) this.terminal.options.fontFamily = fontFamily;
     if (Number.isFinite(fontSize) && fontSize > 0) {
       this.terminal.options.fontSize = fontSize;
       if (Number.isFinite(lineHeight) && lineHeight > 0)
@@ -362,22 +365,6 @@ export class TerminalSurface {
       this.styleLease?.release();
       this.styleLease = undefined;
     }
-  }
-}
-
-/** Load bundled prompt glyphs before xterm measures and caches their cell widths. */
-export async function prepareTerminalFonts(): Promise<void> {
-  const style = getComputedStyle(document.documentElement);
-  const size = style.getPropertyValue("--text-terminal-size").trim();
-  const textFamily = style.getPropertyValue("--font-mono").trim();
-  try {
-    await Promise.all([
-      document.fonts.load(`${size} "Elevenex Terminal Symbols"`, String.fromCodePoint(0xe0a0, 0xe718, 0xf0001)),
-      document.fonts.load(`${size} ${textFamily}`, 'MWmw0123'),
-      document.fonts.load(`bold ${size} ${textFamily}`, 'MWmw0123'),
-    ]);
-  } catch {
-    /* A missing font asset must not prevent shell interaction. */
   }
 }
 
