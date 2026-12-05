@@ -1,0 +1,32 @@
+<button type="button" class="trigger" [class.shared]="shared()" [class.typing]="agent()?.control === 'agent'"
+  [attr.aria-label]="label()" [exTooltip]="label()" [disabled]="disabled()" [cdkMenuTriggerFor]="menu">
+  <ex-icon name="agent" [size]="14" />
+  @if (shared()) { <span class="live" aria-hidden="true"></span> }
+</button>
+<ng-template #menu>
+  <ex-dropdown-menu class="share-menu" label="Share terminal with agent">
+    <div class="heading">
+      @if (sharedElsewhere()) {
+        <span class="title">Shared with conversation #{{ agent()?.sessionId }}</span>
+        <span class="caption">Choose an option to share it with {{ conversation() }} instead.</span>
+      } @else {
+        <span class="title">{{ shared() ? 'Shared with' : 'Share with' }} {{ conversation() }}</span>
+        <span class="caption">The agent sees the current screen and new output. The shell keeps running when you stop.</span>
+      }
+    </div>
+    <button exDropdownRadio [checked]="mode() === 'read'" typeaheadLabel="Watch" (triggered)="choose('read')">
+      <ex-icon class="glyph" name="eye" [size]="14" />
+      <span class="option"><span class="name">Watch</span><span class="detail">Read-only. You keep the keyboard.</span></span>
+    </button>
+    <button exDropdownRadio [checked]="mode() === 'input'" typeaheadLabel="Watch and type" (triggered)="choose('input')">
+      <ex-icon class="glyph" name="keyboard" [size]="14" />
+      <span class="option"><span class="name">Watch and type</span><span class="detail">The agent can run commands. Your typing pauses.</span></span>
+    </button>
+    @if (shared()) {
+      <div class="divider" role="separator"></div>
+      <button exDropdownItem [danger]="true" typeaheadLabel="Stop sharing" (triggered)="action.emit('unshare')">
+        <ex-icon class="glyph" name="x" [size]="14" /><span class="name">Stop sharing</span>
+      </button>
+    }
+  </ex-dropdown-menu>
+</ng-template>
