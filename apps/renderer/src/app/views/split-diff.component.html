@@ -1,0 +1,16 @@
+<div class="scroll"><div class="grid" [class.nowrap]="!wrap()">
+  @for (pair of pairs(); track pair.id) {
+    @for (cell of pair.cells; track $index; let old = $first) {
+      @if (cell) {
+        @let anchor = old || cell.kind !== 'context';
+        <div class="cell" [class.anchor-cell]="anchor" [attr.data-kind]="cell.kind" [attr.data-line-id]="anchor ? cell.id : null">
+          <div class="line"><span class="number">{{ old ? cell.oldNumber : cell.newNumber }}</span>
+            <span class="sign">{{ cell.kind === 'add' ? '+' : cell.kind === 'del' ? '−' : '' }}</span>
+            <code>@if (cell.spans; as spans) { @for (span of spans; track $index) { <span [attr.data-token]="span.token" [class.changed-word]="span.changed">{{ span.text }}</span> } } @else {<span>{{ cell.text }}</span>}</code>
+          </div>
+          @if (!old && showLint() && cell.lint) { <div class="lint-note" role="note"><ex-icon name="bug" [size]="13" /><span><span class="visually-hidden">Lint: </span>{{ cell.lint }}</span></div> }
+        </div>
+      } @else { <div class="blank" aria-hidden="true"></div> }
+    }
+  }
+</div></div>

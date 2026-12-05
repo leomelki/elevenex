@@ -2,10 +2,12 @@ import { spawn } from 'node:child_process';
 import { access, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { buildSpawnCommand, findBinary } from '../config/system-paths.js';
+import { buildSpawnCommand, findBinaryAsync } from '../config/system-paths.js';
+import { stopOpenCodeProcess } from './opencode-process.js';
 
 export async function resolveOpenCodeBinary(): Promise<string> {
-  const binary = process.env.OPENCODE_BINARY?.trim() || findBinary('opencode');
+  const binary =
+    process.env.OPENCODE_BINARY?.trim() || (await findBinaryAsync('opencode'));
   if (binary) return binary;
   const candidate = join(homedir(), '.opencode', 'bin', process.platform === 'win32' ? 'opencode.exe' : 'opencode');
   try { await access(candidate); return candidate; } catch { return 'opencode'; }
@@ -16,6 +18,9 @@ const versions = new Map<
   { identity: string | null; result: Promise<number> }
 >();
 const MAX_CACHED_BINARIES = 32;
+// Cold-loading the native Windows CLI can take longer than ten seconds.
+// Callers share this probe; a successful result is reused until the binary changes.
+const VERSION_TIMEOUT_MS = process.platform === 'win32' ? 45_000 : 10_000;
 
 /** Explicit reloads also cover launcher scripts whose native target changed. */
 export function clearOpenCodeVersionCache(): void {
@@ -47,13 +52,14 @@ export async function openCodeMajorVersion(
       cwd,
       env,
       shell: command.shell,
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
     const timer = setTimeout(() => {
-      child.kill();
+      stopOpenCodeProcess(child);
       reject(new Error('OpenCode version check timed out.'));
-    }, 10_000);
+    }, VERSION_TIMEOUT_MS);
     child.stdout.on('data', (chunk: Buffer) => {
       output = (output + chunk.toString()).slice(-1000);
     });
@@ -66,10 +72,10 @@ export async function openCodeMajorVersion(
         ),
       );
     });
-    child.once('exit', () => {
+    child.once('close', (code) => {
       clearTimeout(timer);
       const version = output.match(/(?:^|\s)v?(\d+)\.\d+\.\d+/);
-      if (version) resolve(Number(version[1]));
+      if (code === 0 && version) resolve(Number(version[1]));
       else reject(new Error('Could not read the OpenCode CLI version.'));
     });
   });

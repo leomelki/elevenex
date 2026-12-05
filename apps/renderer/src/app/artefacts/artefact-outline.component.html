@@ -1,0 +1,77 @@
+<nav class="outline" aria-label="Artefacts">
+  <header class="head">
+    <h2 class="ex-text-overline">Artefacts</h2>
+    @if (count()) {
+      <span class="count">{{ count() }}{{ more() ? '+' : '' }}</span>
+    }
+  </header>
+
+  <div class="scroll">
+    @if (olderWindow()) {
+      <button exButton variant="ghost" size="sm" class="latest" [disabled]="loading()" (click)="latestRequested.emit()">
+        <ex-icon name="arrow-up" [size]="14" />
+        Back to latest
+      </button>
+    }
+    @if (loading() && !groups().length) {
+      <ex-skeleton [count]="5" />
+    }
+    @for (group of groups(); track group.key) {
+      <div class="group" role="group" [attr.aria-label]="group.path.length ? folderName(group.path) : 'Artefacts'">
+        @if (group.path.length) {
+          <div class="folder" aria-hidden="true">
+            @for (segment of group.path; track $index; let last = $last) {
+              <span class="segment" [class.leaf]="last">{{ segment }}</span>
+              @if (!last) {
+                <span class="divider">/</span>
+              }
+            }
+          </div>
+        }
+        @for (artefact of group.items; track key(artefact)) {
+          <button
+            type="button"
+            class="row"
+            [attr.data-outline-key]="key(artefact)"
+            [attr.aria-current]="isSelected(artefact) && !selected()?.part ? 'true' : null"
+            [class.open]="isSelected(artefact)"
+            [tabIndex]="tabKey() === key(artefact) ? 0 : -1"
+            (focus)="rowFocused(key(artefact))"
+            (click)="chosen.emit({ artefact })"
+          >
+            <ex-artefact-format-mark [format]="artefact.format" />
+            <span class="title">{{ artefact.title }}</span>
+            @if (artefact.entry) {
+              <span class="entry">Entry</span>
+            }
+            <time class="time" [attr.datetime]="artefact.publishedAt" [title]="fullTime(artefact.publishedAt)">
+              {{ time(artefact.publishedAt) }}
+            </time>
+          </button>
+          @if (isSelected(artefact) && parts().length) {
+            <div class="parts" role="group" [attr.aria-label]="'Parts of ' + artefact.title">
+              @for (part of parts(); track part.id) {
+                <button
+                  type="button"
+                  class="part"
+                  [attr.data-outline-key]="partKey(artefact, part.id)"
+                  [attr.aria-current]="selected()?.part === part.id ? 'true' : null"
+                  [tabIndex]="tabKey() === partKey(artefact, part.id) ? 0 : -1"
+                  (focus)="rowFocused(partKey(artefact, part.id))"
+                  (click)="chosen.emit({ artefact, part: part.id })"
+                >
+                  <span class="title">{{ part.label }}</span>
+                </button>
+              }
+            </div>
+          }
+        }
+      </div>
+    }
+    @if (more()) {
+      <button exButton variant="ghost" size="sm" class="more" [disabled]="loading()" (click)="loadMore.emit()">
+        {{ loading() ? 'Loading…' : 'Show more' }}
+      </button>
+    }
+  </div>
+</nav>

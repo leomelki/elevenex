@@ -9,6 +9,10 @@ import { promises as fs } from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { execFileAsync } from '../terminal/async-process.js';
+import {
+  RegistrationMonitor,
+  type RegistrationScan,
+} from './registration-monitor.js';
 
 export interface PlannotatorSessionInfo {
   pid: number;
@@ -32,7 +36,7 @@ export class PlannotatorSessionWatcher
   implements OnModuleInit, OnModuleDestroy
 {
   private sessionsDir: string;
-  private interval: NodeJS.Timeout | null = null;
+  private monitor?: RegistrationMonitor;
   private pollInFlight = false;
   private destroyed = false;
   private knownSessions: Map<number, PlannotatorSessionInfo> = new Map();
@@ -47,12 +51,14 @@ export class PlannotatorSessionWatcher
   }
 
   onModuleInit() {
-    this.startPolling();
+    if (this.destroyed || this.monitor) return;
+    this.monitor = new RegistrationMonitor(this.sessionsDir, () => this.poll());
+    this.monitor.start();
   }
 
   onModuleDestroy() {
     this.destroyed = true;
-    this.stopPolling();
+    this.monitor?.close();
   }
 
   registerWorktreeSession(worktreePath: string, sessionId: number): void {
@@ -69,21 +75,8 @@ export class PlannotatorSessionWatcher
     );
   }
 
-  private startPolling(): void {
-    if (this.destroyed || this.interval) return;
-    void this.poll();
-    this.interval = setInterval(() => void this.poll(), 500);
-  }
-
-  private stopPolling(): void {
-    if (this.interval) {
-      clearInterval(this.interval);
-      this.interval = null;
-    }
-  }
-
-  private async poll(): Promise<void> {
-    if (this.destroyed || this.pollInFlight) return;
+  private async poll(): Promise<RegistrationScan> {
+    if (this.destroyed || this.pollInFlight) return 'retry';
     this.pollInFlight = true;
 
     try {
@@ -95,12 +88,15 @@ export class PlannotatorSessionWatcher
           }
           throw error;
         });
-      if (this.destroyed || !entries) return;
+      if (this.destroyed) return 'retry';
+      if (!entries) return 'missing';
 
       const currentPids = new Set<number>();
+      let hasRegistrations = false;
 
       for (const entry of entries) {
         if (!entry.endsWith('.json')) continue;
+        hasRegistrations = true;
 
         const filePath = path.join(this.sessionsDir, entry);
         // A producer may truncate and rewrite its registration between polls.
@@ -109,7 +105,7 @@ export class PlannotatorSessionWatcher
         if (previousPid !== undefined) currentPids.add(previousPid);
         try {
           const contents = await fs.readFile(filePath, 'utf-8');
-          if (this.destroyed) return;
+          if (this.destroyed) return 'retry';
           const data: unknown = JSON.parse(contents);
           if (!this.isSessionInfo(data)) continue;
 
@@ -117,10 +113,10 @@ export class PlannotatorSessionWatcher
             // Recheck contents before unlinking a registration the producer
             // may have replaced while we were checking its process.
             const latest = await fs.readFile(filePath, 'utf-8');
-            if (this.destroyed) return;
+            if (this.destroyed) return 'retry';
             if (latest === contents && !this.isProcessAlive(data.pid)) {
               await fs.unlink(filePath).catch(() => undefined);
-              if (this.destroyed) return;
+              if (this.destroyed) return 'retry';
               if (previousPid !== undefined) currentPids.delete(previousPid);
               this.sessionFiles.delete(entry);
             }
@@ -131,7 +127,7 @@ export class PlannotatorSessionWatcher
 
           if (!this.knownSessions.has(data.pid)) {
             const match = await this.matchToElevenexSession(data);
-            if (this.destroyed) return;
+            if (this.destroyed) return 'retry';
             this.knownSessions.set(data.pid, data);
             this.emit('session-started', match);
             this.logger.log(
@@ -148,12 +144,12 @@ export class PlannotatorSessionWatcher
             currentPids.delete(previousPid);
           }
         } catch (err) {
-          if (this.destroyed) return;
+          if (this.destroyed) return 'retry';
           this.logger.warn(`Failed to read session file ${entry}: ${err}`);
         }
       }
 
-      if (this.destroyed) return;
+      if (this.destroyed) return 'retry';
       const presentFiles = new Set(entries);
       for (const entry of this.sessionFiles.keys()) {
         if (!presentFiles.has(entry)) this.sessionFiles.delete(entry);
@@ -165,11 +161,15 @@ export class PlannotatorSessionWatcher
           this.logger.log(`Plannotator session ended: pid=${pid}`);
         }
       }
+      // Check live processes and retry partially written registrations even
+      // when the OS reports no file event.
+      return hasRegistrations ? 'active' : 'empty';
     } catch (error) {
       // Timer callbacks intentionally do not await poll(). Contain failures here
       // so unreadable directories cannot produce unhandled rejections.
       if (!this.destroyed)
         this.logger.warn(`Failed to poll sessions: ${error}`);
+      return 'retry';
     } finally {
       this.pollInFlight = false;
     }

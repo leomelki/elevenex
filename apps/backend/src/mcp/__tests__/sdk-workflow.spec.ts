@@ -106,6 +106,16 @@ describe('MCP SDK session workflow', () => {
     await client.connect(clientTransport);
     try {
       const listed = await client.listTools();
+      expect(listed.tools.map(tool => tool.name)).toEqual(expect.arrayContaining([
+        'publish_artefact', 'read_artefact', 'list_artefacts', 'list_artefact_versions',
+        'run_terminal', 'read_terminal', 'write_terminal', 'list_terminals', 'stop_terminal',
+        'write_artefact_file', 'artefact_format_guide', 'check_artefact',
+      ]));
+      expect(listed.tools.map(tool => tool.name)).not.toContain('run_action');
+      const guide = await client.callTool({ name: 'artefact_format_guide', arguments: {} });
+      expect(guide.structuredContent).toMatchObject({ data: { html: expect.any(String) } });
+      const recipe = await client.callTool({ name: 'artefact_format_guide', arguments: { intent: 'interactive' } });
+      expect(recipe.structuredContent).toMatchObject({ data: { recipe: { example: { format: 'html', body: expect.any(String) } } } });
       expect(
         listed.tools.find((tool) => tool.name === 'remove_repo')?.annotations
           ?.destructiveHint,

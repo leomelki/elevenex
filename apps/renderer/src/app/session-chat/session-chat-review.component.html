@@ -1,0 +1,67 @@
+@if (unreachable() && !page()) {
+  <ex-opens-when-back [machine]="unreachable()!" what="These changes" [compact]="true" (tryRequested)="reconnectRequested.emit()" />
+} @else {
+  <header class="bar">
+    <div class="scope">
+      @if (comparisons().length > 1) {
+        <ex-dropdown label="Comparison" appearance="subtle" [icon]="comparison() === 'turn' ? 'chat' : comparison() === 'last-commit' ? 'commit' : 'branch'"
+          [options]="comparisons()" [value]="comparison()" [disabled]="!!unreachable()" (changed)="selectComparison($event)" />
+      } @else if (comparison() === 'turn') { <span class="turn-label"><ex-icon name="chat" [size]="14" />Turn changes</span> }
+      @if (comparison() === 'turn' && sourceOptions().length > 1) {
+        <ex-dropdown label="Change source" appearance="quiet" [value]="source()" [options]="sourceOptions()" [disabled]="!!unreachable()" (changed)="selectSource($event)" />
+      } @else if (page()?.description; as description) {
+        <span class="description" [title]="description">{{ description }}</span>
+      }
+    </div>
+    @if (summary(); as stats) {
+      <span class="summary" [attr.aria-label]="stats.label">
+        <span>{{ stats.files }} {{ stats.files === 1 ? 'file' : 'files' }}</span>
+        @if (stats.lines; as lines) { <span class="add">+{{ lines.add }}</span><span class="del">−{{ lines.del }}</span> }
+      </span>
+    }
+    <div class="actions">
+      @if (files().length) {
+        @if (review()?.canSplit()) {
+          <ex-segmented size="sm" label="Diff layout" [options]="layouts" [value]="split() ? 'split' : 'unified'" (changed)="split.set($event === 'split')" />
+        }
+        <ex-icon-button icon="wrap" label="Wrap lines" size="sm" [active]="wrap()" (pressed)="wrap.set(!wrap())" />
+      }
+      <ex-icon-button icon="refresh" label="Refresh changes" size="sm" [disabled]="busy() || !!unreachable()" (pressed)="load()" />
+      @if (detachable && !standalone()) {
+        <ex-icon-button icon="window" label="Open in a new window" size="sm" [disabled]="opening() || !!unreachable()" (pressed)="openWindow()" />
+      }
+    </div>
+  </header>
+  @if (windowError()) { <p class="notice" role="alert">{{ windowError() }}</p> }
+  @if (busy() && !page()) {
+    <div class="loading" role="status" aria-label="Loading changed files"><ex-skeleton variant="rows" [count]="4" /></div>
+  } @else if (error()) {
+    <div class="feedback" role="alert"><p>{{ error() }}</p><button exButton variant="secondary" size="sm" (click)="load()">Try again</button></div>
+  } @else if (page(); as result) {
+    @if (result.notice || result.shared) { <p class="notice">{{ result.notice || 'This worktree was shared during the turn. Changes may include edits from other sessions.' }}</p> }
+    @if (result.guard; as guard) {
+      <div class="feedback" role="status"><ex-icon name="layers" [size]="20" /><h3>{{ guard.count }} files changed</h3>
+        <p>{{ guard.canLoad ? 'This is a large comparison.' : 'Narrow the change set to review this comparison.' }}</p>
+        @if (guard.canLoad) { <button exButton size="sm" [disabled]="!!unreachable()" (click)="loadGuarded()">Load files</button> }
+      </div>
+    } @else if (!result.total && !query()) {
+      <div class="feedback" role="status"><ex-icon name="check" [size]="20" />
+        <h3>No changes</h3>
+        @if (comparison() === 'uncommitted') { <p>The working tree is clean.</p> }
+      </div>
+    } @else {
+      @if (metadata.error(); as failure) {
+        <div class="notice" role="alert">{{ failure.message }}
+          <button exButton variant="ghost" size="sm" [disabled]="!!unreachable()" (click)="failure.refresh ? load() : metadata.retry()">{{ failure.refresh ? 'Refresh changes' : 'Try again' }}</button>
+        </div>
+      }
+      <ex-diff-review [class.refreshing]="busy()" [attr.aria-busy]="busy()" [files]="files()" [comparisonKey]="result"
+        [paged]="result.total > result.files.length" [viewedTotal]="metadata.viewedCount()" (viewportChange)="viewportChanged($event)"
+        [contents]="contents()" [activeFileId]="activeFile()" [wide]="wide()" [settledWidth]="settledWidth()" [showWideToggle]="false" [layoutControls]="false"
+        [filter]="repositoryAvailable() ? draft() : null" (filterChange)="filter($event)"
+        [wrap]="wrap()" [fullFilesAvailable]="false" [splitAvailable]="true" [split]="split()" [commentsEnabled]="false" [openFilesAvailable]="!standalone() && !unreachable()"
+        (openFileRequested)="openFileRequested.emit($event)" (fileSelected)="activeFile.set($event)" (fileRequested)="request($event)" (gapRequested)="requestGap($event)" (viewedChange)="viewed($event)"
+        (wideChange)="wideChange.emit($event)" (exitRequested)="exitRequested.emit()" />
+    }
+  }
+}

@@ -10,6 +10,7 @@ import {
 } from '../config/system-paths.js';
 import { execFileQuiet } from '../terminal/async-process.js';
 import { shouldUseTmux } from '../config/backend-runtime-mode.js';
+import { WindowsTerminalPath } from './windows-terminal-path.js';
 
 jest.mock('node-pty', () => ({
   spawn: jest.fn(),
@@ -81,6 +82,7 @@ describe('UserPtyManager', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    jest.spyOn(WindowsTerminalPath.prototype, 'supplement').mockResolvedValue(undefined);
     mockBuildAugmentedEnv.mockReturnValue({ PATH: '/mock/bin' });
     mockBuildAugmentedEnvAsync.mockResolvedValue({ PATH: '/mock/bin' });
     mockFindBinary.mockReturnValue(null);
@@ -99,6 +101,7 @@ describe('UserPtyManager', () => {
     manager.onModuleDestroy();
     for (const process of createdPtys.splice(0))
       process.emit('exit', { exitCode: 0 });
+    jest.restoreAllMocks();
   });
 
   it('does not resolve or invoke tmux when the backend is local', async () => {
@@ -179,6 +182,74 @@ describe('UserPtyManager', () => {
         },
       }),
     );
+  });
+
+  it('waits for a refreshed worktree environment before opening a desktop shell', async () => {
+    const env = createDeferred<NodeJS.ProcessEnv>();
+    mockBuildAugmentedEnvAsync.mockReturnValue(env.promise);
+    const pending = manager.spawnDesktop(
+      3,
+      '/repo/worktree',
+      '/bin/zsh',
+      null,
+      0,
+      false,
+    );
+    await Promise.resolve();
+
+    expect(mockBuildAugmentedEnvAsync).toHaveBeenCalledWith(
+      process.env,
+      '/repo/worktree',
+      { refreshWorktree: true },
+    );
+    expect(mockSpawn).not.toHaveBeenCalled();
+
+    env.resolve({ PATH: '/new-tools/bin:/usr/bin' });
+    await pending;
+    expect(mockSpawn).toHaveBeenCalledWith(
+      '/bin/zsh',
+      [],
+      expect.objectContaining({
+        env: expect.objectContaining({ PATH: '/new-tools/bin:/usr/bin' }),
+      }),
+    );
+  });
+
+  it('refreshes for project scripts and lets custom login shells initialize themselves', async () => {
+    const profile = { executable: '/bin/bash', args: [], env: {}, login: true };
+    const script = { id: 'check', name: 'check', cmd: 'npm run check', file: 'npm', args: ['run', 'check'] };
+
+    await manager.spawnDesktop(7, '/repo/worktree', '/bin/bash', script, 0, true, { profile });
+    await manager.spawnDesktop(8, '/repo/worktree', '/bin/bash', null, 0, true, { profile });
+
+    expect(mockBuildAugmentedEnvAsync).toHaveBeenNthCalledWith(
+      1, process.env, '/repo/worktree', { refreshWorktree: true },
+    );
+    expect(mockBuildAugmentedEnvAsync).toHaveBeenNthCalledWith(
+      2, process.env, '/repo/worktree', { refreshWorktree: false },
+    );
+    expect(mockSpawn).toHaveBeenNthCalledWith(1, 'npm', ['run', 'check'], expect.anything());
+    expect(mockSpawn).toHaveBeenNthCalledWith(2, '/bin/bash', ['-l'], expect.anything());
+  });
+
+  const itWindows = process.platform === 'win32' ? it : it.skip;
+  itWindows('looks up Windows Path only when the profile leaves it inherited', async () => {
+    const supplement = jest.mocked(WindowsTerminalPath.prototype.supplement)
+      .mockImplementation(async (env) => { env.PATH = 'D:\\NewTools'; });
+    mockBuildAugmentedEnvAsync.mockImplementation(async () => ({ PATH: 'C:\\Inherited' }));
+    await manager.spawnDesktop(7, 'C:\\repo', 'cmd.exe');
+    await manager.spawnDesktop(8, 'C:\\repo', 'cmd.exe', null, 0, true, {
+      profile: { executable: 'cmd.exe', args: [], env: { Path: 'C:\\Profile' }, login: false },
+    });
+
+    expect(supplement).toHaveBeenCalledTimes(1);
+    expect(mockSpawn).toHaveBeenNthCalledWith(1, 'cmd.exe', [], expect.objectContaining({
+      env: expect.objectContaining({ PATH: 'D:\\NewTools' }),
+    }));
+    expect(mockSpawn).toHaveBeenNthCalledWith(2, 'cmd.exe', [], expect.objectContaining({
+      env: expect.objectContaining({ Path: 'C:\\Profile' }),
+    }));
+    expect(mockSpawn.mock.calls[1][2]?.env).not.toHaveProperty('PATH');
   });
 
   it('reattaches to an existing tmux shell without another login environment probe', async () => {
@@ -497,7 +568,7 @@ describe('UserPtyManager', () => {
       jest.useRealTimers();
     }
   });
-  it('escalates the retired PTY without signalling its replacement', async () => {
+  it('terminates the retired PTY without killing its replacement', async () => {
     jest.useFakeTimers();
     try {
       const first = createMockPty();
@@ -510,7 +581,7 @@ describe('UserPtyManager', () => {
       expect(manager.isAlive(3)).toBe(false);
       await manager.spawn(3, '/repo/worktree', '/bin/zsh');
       jest.advanceTimersByTime(5000);
-      expect(first.kill.mock.calls).toEqual([['SIGHUP'], ['SIGKILL']]);
+      expect(first.kill.mock.calls).toEqual(process.platform === 'win32' ? [[]] : [['SIGHUP'], ['SIGKILL']]);
       expect(second.kill).not.toHaveBeenCalled();
       first.emit('exit', { exitCode: 137 });
       expect(manager.isAlive(3)).toBe(true);
@@ -540,8 +611,9 @@ describe('UserPtyManager', () => {
       await Promise.resolve();
       expect(stopped).toBe(false);
       jest.advanceTimersByTime(5000);
-      expect(first.kill.mock.calls).toEqual([['SIGHUP']]);
-      expect(second.kill).toHaveBeenLastCalledWith('SIGKILL');
+      const windows = process.platform === 'win32';
+      expect(first.kill.mock.calls).toEqual(windows ? [[]] : [['SIGHUP']]);
+      expect(second.kill.mock.calls).toEqual(windows ? [[]] : [['SIGHUP'], ['SIGKILL']]);
       second.emit('exit', { exitCode: 137 });
       await pending;
       expect(stopped).toBe(true);

@@ -1,0 +1,114 @@
+<section #section class="review" [class.navigator]="navigator()" [class.roomy]="roomy()" [class.layout-motion]="layoutMotion()" aria-label="Changes review" tabindex="0" (keydown)="keydown($event)">
+  <!-- The file navigation folds away as the navigator opens beside it, in the same motion. -->
+  <ex-fold class="toolbar-fold" [open]="!navigator() || layoutControls()">
+    <div class="toolbar">
+      @if (!navigator() || !layoutControls()) {
+        <div class="file-navigation">
+          <button class="jump" type="button" cdkOverlayOrigin #filesOrigin="cdkOverlayOrigin"
+            [attr.aria-expanded]="listOpen()" [title]="current()?.path ?? 'Changed files'"
+            [disabled]="!files().length && !filter()" aria-haspopup="dialog" (click)="listOpen.set(!listOpen())">
+            <span>{{ current() ? names(current()!.path) : 'Changed files' }}</span>
+            <ex-icon name="chevron-down" [size]="12" />
+          </button>
+          <ng-template cdkConnectedOverlay [cdkConnectedOverlayOrigin]="filesOrigin" [cdkConnectedOverlayOpen]="listOpen()"
+            [cdkConnectedOverlayHasBackdrop]="true" cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+            (backdropClick)="listOpen.set(false)" (overlayKeydown)="$event.key === 'Escape' && listOpen.set(false)">
+            <div class="file-menu" role="dialog" aria-label="Jump to a changed file" cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+              @if (filter() !== null) {
+                <label class="filter"><ex-icon name="search" [size]="13" />
+                  <input #menuFilter type="search" maxlength="200" aria-label="Filter changed files" placeholder="Filter files"
+                    [value]="filter()" (input)="filterChange.emit(menuFilter.value)" (keydown)="menuFilterKeydown($event)" />
+                </label>
+              } @else { <h3>Changed files <small>{{ files().length }}</small></h3> }
+              @if (files().length) {
+                <ex-change-list appearance="menu" [items]="files()" [active]="current()?.id" [activeIndex]="selectedIndex()" [grouped]="!paged()"
+                  (rangeChange)="navigatorRange.set($event)" (indexSelected)="goToIndex($event, false)" (selected)="goTo($event, false)" (activated)="listOpen.set(false)" />
+              } @else { <p>No matching files</p> }
+            </div>
+          </ng-template>
+          <ex-icon-button icon="chevron-up" label="Previous file (⌥↑)" size="sm"
+            [disabled]="selectedIndex() === 0" (pressed)="step(-1)" />
+          <ex-icon-button icon="chevron-down" label="Next file (⌥↓)" size="sm"
+            [disabled]="selectedIndex() >= total() - 1" (pressed)="step(1)" />
+          @if (files().length) {
+            <span class="viewed-count" [class.complete]="viewedCount() === files().length" role="status">{{ viewedCount() }} of {{ total() }} viewed</span>
+          }
+        </div>
+      }
+      @if (layoutControls()) {
+        <div class="review-tools">
+          @if (fullFilesAvailable()) { <div class="modes" role="group" aria-label="Review mode">
+            <button type="button" [disabled]="!files().length" [attr.aria-pressed]="mode() === 'changes'"
+              (click)="setMode('changes')">Changes</button>
+            <button type="button" [disabled]="!files().length" [attr.aria-pressed]="mode() === 'full'"
+              (click)="setMode('full')">Full files</button>
+          </div> }
+          @if (canSplit()) {
+            <div class="modes" role="group" aria-label="Diff layout">
+              <button type="button" [attr.aria-pressed]="!sideBySide()" (click)="splitChange.emit(false)">Unified</button>
+              <button type="button" [attr.aria-pressed]="sideBySide()" (click)="splitChange.emit(true)">Split</button>
+            </div>
+          }
+          <ex-icon-button icon="wrap" label="Wrap lines" size="sm" [disabled]="!files().length"
+            [active]="wrap()" (pressed)="toggleWrap()" />
+          @if (showWideToggle()) {
+            <ex-icon-button [icon]="wide() ? 'shrink' : 'expand'" size="sm"
+              [label]="wide() ? 'Leave wider review (⇧⌘R)' : 'Wider review (⇧⌘R)'" (pressed)="wideChange.emit(!wide())" />
+          }
+          <ng-content select="[reviewToolbarEnd]" />
+        </div>
+      }
+    </div>
+  </ex-fold>
+  <div class="main">
+    <aside [attr.inert]="!navigator() ? '' : null" [attr.aria-hidden]="!navigator() ? 'true' : null">
+      <div class="navigator-head">
+        @if (filter() !== null) {
+          <label class="filter"><ex-icon name="search" [size]="13" />
+            <input #asideFilter type="search" maxlength="200" aria-label="Filter changed files" placeholder="Filter files"
+              [value]="filter()" (input)="filterChange.emit(asideFilter.value)" />
+          </label>
+        }
+        @if (files().length) {
+          <div class="progress" role="status">
+            <span>{{ viewedCount() }} of {{ files().length }} viewed</span>
+            <i aria-hidden="true"><b [style.width.%]="100 * viewedCount() / files().length"></b></i>
+          </div>
+        }
+      </div>
+      @if (navigator() && total()) {
+        <ex-change-list [items]="files()" [active]="current()?.id" [activeIndex]="selectedIndex()" [grouped]="!paged()"
+          (rangeChange)="navigatorRange.set($event)" (indexSelected)="goToIndex($event)" (selected)="goTo($event)" />
+      }
+    </aside>
+    <div #scroller class="scroller" tabindex="0" role="region" aria-label="File diffs">
+      <div #stream class="stream" [style.--before.px]="window().before" [style.--after.px]="window().after">
+        @for (slot of visibleFiles(); track slot.file?.id ?? slot.index) {
+          <div #fileCard [attr.data-index]="slot.index" [attr.data-file-id]="slot.file?.id">
+            @if (slot.file; as file) {
+            <ex-diff-file [file]="file" [bookmarks]="bookmarks()" [loadVisible]="true" [content]="contentMap().get(file.id)" [mode]="mode()" [wide]="wide()"
+              [stuck]="stuckFileId() === file.id" [showLint]="showLint()" [split]="sideBySide()"
+              [wrap]="wrap()" [commentsEnabled]="commentsEnabled()" [openFilesAvailable]="openFilesAvailable()" [largeAt]="largeAt()"
+              (viewedChange)="viewFile($event)" (fileRequested)="fileRequested.emit($event)"
+              (collapsing)="prepareCollapse(file.id)"
+              (contextRequested)="requestContext($event)" (gapRequested)="requestGap($event)" (commented)="commented.emit($event)"
+              (openRequested)="openFileRequested.emit($event)" />
+            } @else {
+              <div class="placeholder" [style.height.px]="placeholderHeight" role="status" [attr.aria-label]="'Loading file ' + (slot.index + 1)">
+                <ex-skeleton variant="rows" [count]="3" />
+              </div>
+            }
+          </div>
+        }
+      </div>
+      @if (!files().length) {
+        <div class="empty" role="status">
+          @if (filter()) {
+            <ex-icon name="search" [size]="20" /><p>No files match “{{ filter() }}”</p>
+            @if (!navigator()) { <button exButton variant="secondary" size="sm" type="button" (click)="clearFilter()">Clear filter</button> }
+          } @else { <ex-icon name="changes" [size]="20" /><p>No changes to review</p> }
+        </div>
+      }
+    </div>
+  </div>
+</section>

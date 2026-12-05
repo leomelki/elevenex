@@ -66,6 +66,15 @@ describe('Port forwarding through the MCP SDK', () => {
     await client.connect(clientTransport);
     try {
       const listed = await client.listTools();
+      const create = listed.tools.find(tool => tool.name === 'create_port_forward')!;
+      for (const key of ['remoteHost', 'sshHost']) {
+        const property = create.inputSchema.properties?.[key] as { pattern: string };
+        // Unicode sets reject unescaped nested character classes accepted by legacy JS.
+        const pattern = new RegExp(property.pattern, 'v');
+        expect(pattern.test('[::1]')).toBe(true);
+        expect(pattern.test('dev-machine_1.example.org')).toBe(true);
+        expect(pattern.test('bad host')).toBe(false);
+      }
       const names = ['list', 'get', 'create', 'start', 'stop', 'remove'].map(
         (name) => `${name}_port_forward${name === 'list' ? 's' : ''}`,
       );

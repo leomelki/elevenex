@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { defineTool } from '../../tool-registry/tool.types.js';
+import { terminalCaller } from '../terminals/caller.js';
+import { defineTool, ToolError } from '../../tool-registry/tool.types.js';
 import { resolveDeepLink } from './deep-link-arg.js';
 
 /**
@@ -15,6 +16,8 @@ export const showUserTool = defineTool({
   description:
     'Surface a richer panel card for the human to review (title + body + optional Open link) — e.g. a summary, a diff pointer, a PR. ⚡instant, non-blocking. Use request_approval when you must wait for a decision.',
   inputShape: {
+    terminal: z.string().uuid().optional().describe('Reveal an existing shared terminal by its handle, without executing anything.'),
+    taskId: z.number().int().positive().safe().optional().describe('Target task for a terminal, required for missions.'),
     title: z.string().min(1).describe('Short card title.'),
     body: z
       .string()
@@ -25,7 +28,13 @@ export const showUserTool = defineTool({
     deepLink: z.string().optional().describe('Optional explicit deep link; overrides sessionId/projectId.'),
   },
   handler: async (args, ctx) => {
-    const deepLink = resolveDeepLink(ctx, args);
+    let deepLink = resolveDeepLink(ctx, args);
+    if (args.terminal) {
+      if (deepLink) throw new ToolError({ code: 'terminal_target', message: 'Choose a terminal or a separate deep link.' });
+      const { actor } = await terminalCaller(ctx, args.taskId);
+      ctx.services.terminals.reveal(actor, args.terminal);
+      deepLink = 'elevenex-terminal:' + args.terminal;
+    }
     const { id } = await ctx.human.show({
       title: args.title,
       body: args.body,

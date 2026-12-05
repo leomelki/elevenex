@@ -1,0 +1,128 @@
+<section
+  [class.running]="status() === 'running'"
+  [class.failed]="status() === 'failed'"
+  [class.open]="bodyOpen()"
+>
+  <button
+    #head
+    type="button"
+    class="head"
+    [disabled]="!hasContent()"
+    [attr.aria-label]="headingLabel()"
+    [attr.aria-expanded]="hasContent() ? expanded() : null"
+    [attr.aria-controls]="hasContent() ? bodyId : null"
+    [attr.aria-busy]="waiting() || null"
+    [class.pending]="pending()"
+    (click)="toggle()"
+    (pointerdown)="press($event)"
+    (keydown)="press($event)"
+    (pointerenter)="hover($event, true)"
+    (pointerleave)="hover($event, false)"
+    (focus)="focusHead(true)"
+    (blur)="focusHead(false)"
+  >
+    <ex-icon class="tool-icon" [name]="icon()" [size]="14" />
+    <span class="label">
+      <span class="verb" [title]="verb()">{{ verb() }}</span>
+      @if (detail()) {
+        <code class="target" [title]="detail()">
+          @if (pathTarget(); as path) {
+            <span class="directory"><bdi dir="ltr">{{ path.directory }}</bdi></span>
+            <span class="filename"><bdi dir="ltr">{{ path.filename }}</bdi></span>
+          } @else {
+            <span [class.truncate-start]="detailTruncation() === 'start'"><bdi dir="ltr">{{ detail() }}</bdi></span>
+          }
+        </code>
+      }
+    </span>
+    @if (rowMeta(); as meta) {
+      <span class="meta" [title]="meta">{{ meta }}</span>
+    }
+    @let toolStatus = status();
+    <span class="state">
+      @if (toolStatus === "unknown") {
+        <span role="img" aria-label="Completion unknown"><ex-icon name="clock" [size]="14" /></span>
+        <span class="state-text" aria-hidden="true">No result</span>
+      } @else {
+        <ex-status-glyph [status]="toolStatus" [size]="14" />
+        @if (toolStatus === "running") {
+          <span class="state-text" aria-hidden="true">Running</span>
+        } @else if (toolStatus === "failed" && rowMeta() !== "Interrupted") {
+          <span class="state-text" aria-hidden="true">Failed</span>
+        }
+      }
+    </span>
+    @if (hasContent()) {
+      <ex-icon
+        class="disclosure"
+        name="chevron-right"
+        [class.turned]="expanded()"
+        [size]="12"
+      />
+    }
+  </button>
+  <ex-fold #fold [id]="bodyId" [open]="bodyOpen()">
+    @if (imagePanel() || (deferred() ? !!painted() : expanded() || contentMounted())) {
+      <div [exAutoHeight]="bodyOpen()">
+        <div class="body-content">
+          @if (imagePanel(); as panel) {
+            <div class="tool-images">
+              @for (image of panel.images; track image.itemId + ':' + image.mediaId) {
+                <ex-markdown-media
+                  [path]="image.path"
+                  [caption]="image.caption"
+                  [showCaption]="image.caption !== 'Image'"
+                  [compact]="true"
+                  [asset]="imageAssets()?.(image)"
+                  [active]="visible()"
+                  (openFile)="openFile.emit($event)"
+                />
+              }
+            </div>
+          }
+          @if (deferred()) {
+            @let panel = painted();
+            @switch (panel?.status) {
+              @case ('error') {
+                <div class="detail-notice">
+                  <span class="detail-status" role="status">
+                    <ex-icon name="clock" [size]="14" />
+                    {{ panel.reason === 'changed' ? 'Tool details have changed.' : 'Couldn’t load tool details.' }}
+                  </span>
+                  <button exButton variant="ghost" size="sm" type="button" (click)="retry()">
+                    {{ panel.reason === 'changed' ? 'Refresh conversation' : 'Retry' }}
+                  </button>
+                </div>
+              }
+              @case ('ready') {
+                <ex-tool-content
+                  [presentation]="panel.evidence.presentation"
+                  [status]="status()"
+                  [copiedCode]="copiedCode()"
+                  [fullContent]="panel.evidence.fullContent"
+                  (copyCode)="copyCode.emit($event)"
+                  (openLink)="openLink.emit($event)"
+                  (openFile)="openFile.emit($event)"
+                  (contentRequested)="contentRequested.emit($event)"
+                />
+              }
+            }
+          } @else if (inlineEvidence()?.presentation; as content) {
+            <ex-tool-content
+              [presentation]="content"
+              [status]="status()"
+              [copiedCode]="copiedCode()"
+              [fullContent]="inlineEvidence()?.fullContent"
+              (copyCode)="copyCode.emit($event)"
+              (openLink)="openLink.emit($event)"
+              (openFile)="openFile.emit($event)"
+              (contentRequested)="contentRequested.emit($event)"
+            />
+          } @else if (inlineEvidence()?.output; as captured) {
+            <pre tabindex="0" aria-label="Tool output">{{ captured }}</pre>
+          }
+        </div>
+      </div>
+    }
+  </ex-fold>
+</section>

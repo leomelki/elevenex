@@ -1,0 +1,106 @@
+<article class="file" [class.open]="open()" [class.wide]="wide()" [class.split]="split()" [class.nowrap]="!wrap()">
+  <header [class.stuck]="stuck()">
+    <button class="fold" type="button" [attr.aria-expanded]="open()" [title]="file().path"
+      [attr.aria-label]="(open() ? 'Collapse ' : 'Expand ') + file().path + ', ' + statusLabels[file().status]" (click)="toggle()">
+      <span class="chevron" [class.open]="open()"><ex-icon name="chevron-right" [size]="13" /></span>
+      <span class="path">@if (folders(file().path)) { <small>{{ folders(file().path) }}/</small> }<b [attr.data-status]="file().status">{{ names(file().path) }}</b></span>
+    </button>
+    @if (file().changedSinceViewed) {
+      <span class="updated" role="img" aria-label="Changed since viewed" title="Changed since viewed">
+        <ex-icon name="refresh" [size]="12" /><span class="visually-hidden">Changed since viewed</span>
+      </span>
+    }
+    @if (showLint() && lintCount()) { <span class="lint-count" [title]="lintCount() + ' lint findings in these lines'" [attr.aria-label]="lintCount() + ' lint findings in these lines'"><ex-icon name="bug" [size]="12" />{{ lintCount() }}</span> }
+    <span class="counts"><span>+{{ file().add }}</span><span>−{{ file().del }}</span></span>
+    <button class="viewed" type="button" [attr.aria-pressed]="viewed()"
+      [attr.aria-label]="(viewed() ? 'Mark as not viewed: ' : 'Mark as viewed: ') + file().path"
+      [title]="viewed() ? 'Mark as not viewed (V)' : 'Mark as viewed (V)'" (click)="markViewed()">
+      <span class="check" [class.on]="viewed()">@if (viewed()) { <ex-icon name="check" [size]="11" /> }</span><span class="viewed-label">Viewed</span>
+    </button>
+    @if (openFilesAvailable()) {
+    <ex-icon-button icon="code" [label]="'Open ' + file().path + ' in Code'" size="sm" (pressed)="openRequested.emit(file().id)" />
+    }
+  </header>
+  <ex-fold #bodyFold [open]="open()">@if (bodyPresent()) { <div class="body" [style.--line-number-width]="lineNumberWidth()">
+    @if (file().oldPath) { <p class="notice">Renamed from <code>{{ file().oldPath }}</code></p> }
+    @if (file().binary) { <p class="notice">Binary file · preview unavailable</p> }
+    @else if (!allowed()) { <div class="load"><p>{{ file().status === 'D' ? 'File deleted · ' : '' }}{{ file().add + file().del }} changed lines</p><button exButton variant="secondary" size="sm" (click)="request(file().status === 'D' ? 'deleted' : 'large')">{{ file().status === 'D' ? 'Show deleted lines' : 'Load the diff' }}</button></div> }
+    @else if (currentContent()?.state === 'error') { <div class="load" role="status"><p>{{ currentContent()?.error || 'This file could not be loaded.' }}</p><button exButton variant="secondary" size="sm" (click)="request('retry')">Try again</button></div> }
+    @else if (currentContent()?.state !== 'ready') { <div class="loading" role="status" aria-label="Loading file"><ex-skeleton [count]="skeletonRows()" variant="rows" /></div> }
+    @else {
+      @if (currentContent()?.hasPreviousLines) { <div class="load"><button exButton size="sm" variant="secondary" (click)="request('previous')">Previous lines</button></div> }
+      @if (currentContent()?.notice; as notice) { <p class="notice">{{ notice }}</p> }
+      @else if (!hunks().length) { <p class="notice">{{ file().status === 'D' ? 'File deleted' : 'No text changes' }}</p> }
+      @if (linePages() > 1) { <div class="line-pages"><button exButton variant="ghost" size="sm" [disabled]="page() === 0" (click)="stepLines(-1)">Previous lines</button><span>Page {{ page() + 1 }} of {{ linePages() }}</span><button exButton variant="ghost" size="sm" [disabled]="page() >= linePages() - 1" (click)="stepLines(1)">Next lines</button></div> }
+      @for (hunk of hunks(); track hunk.id; let index = $index) {
+        @if (hunk.gap; as gap) {
+          @let heading = hunks()[index + 1]?.heading;
+          <ng-container [ngTemplateOutlet]="codeRows" [ngTemplateOutletContext]="{ $implicit: gap.start }" />
+          @if (gap.remaining || gap.start.length || gap.end.length || heading) {
+            @let count = gapCount(gap);
+            @let middle = gap.placement === 'between' && gap.remaining > count && count > 0;
+            @let edge = gap.placement === 'first' ? 'end' : 'start';
+            <div class="expander" [attr.data-gap-row]="gap.row" role="group" aria-label="Unchanged lines" [attr.aria-busy]="!!gap.pending">
+              <span class="gutter">
+                @if (gap.remaining && count) {
+                  <button type="button" class="context-action" [attr.aria-busy]="gap.pending === edge"
+                    [attr.aria-label]="middle ? 'Show ' + count + ' lines below the previous change' : 'Show ' + count + ' more ' + (count === 1 ? 'line' : 'lines') + ' of ' + gap.remaining"
+                    [title]="middle ? 'Show ' + count + ' lines below' : 'Show ' + count + ' of ' + gap.remaining + ' hidden ' + (gap.remaining === 1 ? 'line' : 'lines')"
+                    [attr.aria-disabled]="!!gap.pending" (click)="activateGap(gap, edge, $event)">
+                    <ex-icon [name]="middle || gap.placement === 'last' ? 'expand-down' : gap.placement === 'first' ? 'expand-up' : 'unfold'" [size]="14" />
+                  </button>
+                  @if (middle) {
+                    <button type="button" class="context-action" [attr.aria-busy]="gap.pending === 'end'"
+                      [attr.aria-label]="'Show ' + count + ' lines above the next change'" [title]="'Show ' + count + ' lines above'"
+                      [attr.aria-disabled]="!!gap.pending" (click)="activateGap(gap, 'end', $event)">
+                      <ex-icon name="expand-up" [size]="14" />
+                    </button>
+                  }
+                }
+              </span>
+              <code class="heading">{{ heading }}</code>
+              @if (gap.remaining && !count) { <span class="limit" role="status">Context limit reached</span> }
+              @if (gap.start.length || gap.end.length) {
+                <button type="button" class="hide-context" [attr.aria-label]="'Hide ' + (gap.start.length + gap.end.length) + ' expanded lines'"
+                  title="Hide expanded lines" [attr.aria-disabled]="!!gap.pending" (click)="activateGap(gap, 'hide', $event)">
+                  <ex-icon name="unfold" [size]="13" />
+                </button>
+              }
+              @if (gap.error) { <p class="context-error" role="alert">{{ gap.error }}</p> }
+            </div>
+          }
+          <ng-container [ngTemplateOutlet]="codeRows" [ngTemplateOutletContext]="{ $implicit: gap.end }" />
+        } @else {
+          @if (!hunks()[index - 1]?.gap) {
+            <div class="expander">
+              <span class="gutter">@if (hunk.before) {
+                <button type="button" class="context-action" [attr.aria-label]="'Show ' + (hunk.before < 20 ? hunk.before : 20) + ' lines above'"
+                  [title]="'Show ' + (hunk.before < 20 ? hunk.before : 20) + ' lines above'" (click)="context(hunk.id, 'before', hunk.before)"><ex-icon name="expand-up" [size]="14" /></button>
+              }</span>
+              <code class="heading">{{ hunk.heading }}</code>
+            </div>
+          }
+          <ng-container [ngTemplateOutlet]="codeRows" [ngTemplateOutletContext]="{ $implicit: hunk.lines }" />
+          @if (hunk.after) {
+            <div class="expander"><span class="gutter">
+              <button type="button" class="context-action" [attr.aria-label]="'Show ' + (hunk.after < 20 ? hunk.after : 20) + ' lines below'"
+                [title]="'Show ' + (hunk.after < 20 ? hunk.after : 20) + ' lines below'" (click)="context(hunk.id, 'after', hunk.after)"><ex-icon name="expand-down" [size]="14" /></button>
+            </span></div>
+          }
+        }
+      }
+      @if (currentContent()?.remainingLines || currentContent()?.hasMoreLines) { <div class="load more-lines"><button exButton size="sm" variant="ghost" (click)="request('more')"><ex-icon name="expand-down" [size]="13" />Show more diff lines</button>@if (currentContent()?.remainingLines; as remaining) { <span>{{ remaining }} remaining</span> }</div> }
+    }
+  </div> }</ex-fold>
+</article>
+
+<ng-template #codeRows let-lines>
+        @if (split()) {
+          <ex-split-diff [lines]="lines" [showLint]="showLint()" [wrap]="wrap()" />
+        } @else { <div class="lines">@for (line of lines; track line.id) {
+          <div class="line" [attr.data-kind]="line.kind" [attr.data-line-id]="line.id"><span class="old-number">{{ line.oldNumber }}</span><span class="new-number">{{ line.kind === 'del' && !wide() ? line.oldNumber : line.newNumber }}</span><span class="sign">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : ' ' }}</span><code class="code">@if (line.spans; as spans) { @for (span of spans; track $index) { <span [attr.data-token]="span.token" [class.changed-word]="span.changed">{{ span.text }}</span> } } @else {<span>{{ line.text }}</span>}</code>@if (commentsEnabled() && (line.oldNumber !== undefined || line.newNumber !== undefined)) { <button class="comment" type="button" [attr.aria-label]="'Ask about line ' + (line.newNumber ?? line.oldNumber)" (click)="startComment(line)"><ex-icon name="plus" [size]="12" /></button> }</div>
+          @if (showLint() && line.lint) { <div class="lint-note" role="note"><ex-icon name="bug" [size]="13" /><span><span class="visually-hidden">Lint: </span>{{ line.lint }}</span></div> }
+          @if (currentDraft()?.line?.id === line.id) { <form class="comment-form" (submit)="$event.preventDefault(); sendComment()"><textarea #commentText rows="2" aria-label="Ask about this line" placeholder="Ask about this line…" [value]="draftText()" (input)="draftText.set(commentText.value)" (keydown)="commentKeydown($event)"></textarea><footer><button exButton size="sm" variant="ghost" type="button" (click)="draft.set(null)">Cancel</button><button exButton size="sm" variant="primary" type="submit" [disabled]="!draftText().trim()">Ask</button></footer></form> }
+          @for (note of currentNotes(); track $index) { @if (note.lineId === line.id) { <p class="note">{{ note.text }}</p> } }
+        }</div> }
+</ng-template>

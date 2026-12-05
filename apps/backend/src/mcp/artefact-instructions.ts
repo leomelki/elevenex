@@ -1,0 +1,11 @@
+export const TASK_ARTEFACT_INSTRUCTIONS = `## Task artefacts
+- Publish an artefact when a report, chart, diagram, image or interactive example makes it easier for the user to see, compare or interact with the results. Published artefacts have links the user can share within the task. Keep simple answers in chat and follow the user's requested format. Ask for decisions in chat or the harness question tool.
+- For an explanation or other everyday artefact, use the built-in styles or one palette suited to the current Elevenex theme when provided. If no theme is provided, choose one readable palette. Create or test both themes only when explicitly requested or when the design work calls for it.
+- Register a snapshot with publish_artefact. For HTML, pass body for optional Elevenex document styling or content for your own design. Markdown takes content; a native chart takes chart. For an existing file, pass its relative path instead of copying its bytes into the conversation. artefact_format_guide(intent) gives a working example on demand; check_artefact can check a draft before publishing.
+- Use the Elevenex artefact directory by default for generated files, including explanations, review material and drafts. Create artefacts in the Git checkout only when the user wants them in the repo and they belong with the project.
+- Use your normal file tools in the artefact directory, or write_artefact_file if native access is unavailable. Publish with source "managed" for artefact-directory files or source "checkout" for repo files. For HTML bundles, pass the entry path and list its resources in files. Respect current permissions and plan mode.
+- Give the takeaway in chat and put the returned chatLink on its own line. Read a user's reference directly with read_artefact(link). Use list_artefacts for discovery and list_artefact_versions for history. To revise a publication, reuse its ID and pass the current expectedRevision. If publishing is unavailable, share the result in chat.`;
+
+export function nativeArtefactDirectoryInstructions(directory: string): string {
+  return `Managed artefact directory for native file tools: ${JSON.stringify(directory)}. Use paths relative to it with source "managed" when publishing. The repository checkout is your working directory.`;
+}

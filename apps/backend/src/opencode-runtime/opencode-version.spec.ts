@@ -36,7 +36,7 @@ describe('OpenCode version caching', () => {
       });
       queueMicrotask(() => {
         child.stdout.emit('data', Buffer.from('2.0.26\n'));
-        child.emit('exit', 0);
+        child.emit('close', 0);
       });
       return child as never;
     });
@@ -64,6 +64,40 @@ describe('OpenCode version caching', () => {
       } as never);
     await openCodeMajorVersion('/bin/opencode', '/repo', {});
     expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('accepts a slow Windows cold start and reads the final stdout before caching the version', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      let started!: () => void;
+      const spawned = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      jest.mocked(spawn).mockImplementationOnce(() => {
+        child = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+          stderr: { resume: jest.fn() },
+          kill: jest.fn(),
+        });
+        started();
+        return child as never;
+      });
+      const first = openCodeMajorVersion('/bin/opencode', '/repo/one', {});
+      const second = openCodeMajorVersion('/bin/opencode', '/repo/two', {});
+      await spawned;
+      jest.advanceTimersByTime(process.platform === 'win32' ? 20_000 : 9000);
+      expect(child.kill).not.toHaveBeenCalled();
+      child.emit('exit', 0);
+      child.stdout.emit('data', Buffer.from('opencode v2.4.3\n'));
+      child.emit('close', 0);
+      await expect(Promise.all([first, second])).resolves.toEqual([2, 2]);
+      await expect(
+        openCodeMajorVersion('/bin/opencode', '/repo/one', {}),
+      ).resolves.toBe(2);
+      expect(spawn).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('rechecks launcher targets on explicit refresh', async () => {

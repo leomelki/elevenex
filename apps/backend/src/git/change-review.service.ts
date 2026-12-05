@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import { changeReviewRevision } from './change-review-revision.js';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
@@ -8,6 +9,7 @@ import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { createXXHash3, xxhash3 } from 'hash-wasm/dist/xxhash3.umd.min.js';
 import { diffChars, diffWordsWithSpace, type Change } from 'diff';
 import { SimpleGit, StatusResult } from 'simple-git';
+import { isolateGitEnvironment } from '../config/git-environment.js';
 
 import {
   buildAugmentedEnv,
@@ -105,6 +107,11 @@ const INLINE_CHANGE_MAX_LINE_LENGTH = 2_000;
 const INLINE_CHANGE_MAX_EDIT_LENGTH = 512;
 
 interface FileWindowOptions {
+  expectedRevision?: string;
+  expectedPatch?: string;
+  expandContext?: { skip: number; count: number; edge: 'start' | 'end' };
+  startingCommit?: string | null;
+  includeFingerprint?: boolean;
   offset?: number;
   limit?: number;
   context?: number;
@@ -299,13 +306,14 @@ export class ChangeReviewService {
     scope: ChangeReviewScope,
     refreshBase = false,
     forceLoad = false,
+    startingCommit?: string | null,
   ): Promise<ChangeReviewSummary> {
     this.assertScope(scope);
     const git = scheduledReadGit(
       worktreeSimpleGit(worktreePath, { readOnly: true }),
       worktreePath,
     );
-    const base = await this.resolveBase(git, worktreePath, scope, refreshBase);
+    const base = await this.resolveBase(git, worktreePath, scope, refreshBase, startingCommit);
     const loadCheck = await this.readLoadCheck(
       git,
       worktreePath,
@@ -400,7 +408,7 @@ export class ChangeReviewService {
       worktreePath,
       10,
     );
-    const base = await this.resolveBase(git, worktreePath, scope, false);
+    const base = await this.resolveBase(git, worktreePath, scope, false, options.startingCommit);
     options.signal?.throwIfAborted();
     const loadCheck = await this.readLoadCheck(
       git,
@@ -421,6 +429,11 @@ export class ChangeReviewService {
       false,
       loadCheck.snapshot,
     );
+    if (options.expectedRevision && changeReviewRevision(scope, base, worktreeState.fingerprint) !== options.expectedRevision)
+      throw new ConflictException('Refresh the changes review.');
+    const snapshotVersion = options.expectedRevision ? worktreeState.snapshot?.pathVersions.get(filePath) : undefined;
+    if (snapshotVersion !== undefined && await readPathVersion(path.join(worktreePath, filePath)) !== snapshotVersion)
+      throw new ConflictException('Refresh the changes review.');
     // An "open any file" request targets a path with no diff in this scope, so
     // the diff-driven summary lookup has nothing to return. Fall back to
     // synthesizing a window straight from the worktree contents.
@@ -477,14 +490,29 @@ export class ChangeReviewService {
       fullFile,
     );
     const fingerprintPromise =
-      offset === 0
+      offset === 0 && options.includeFingerprint !== false
         ? this.buildFileFingerprint(git, worktreePath, scope, base, summary)
         : Promise.resolve(null);
     const [full, fingerprintResult] = await Promise.all([
       rowsPromise,
       fingerprintPromise,
     ]);
-    const rows = full.rows.slice(offset, offset + limit);
+    if (options.expectedPatch && options.expectedPatch !== full.changeHash)
+      throw new ConflictException('Refresh the changes review.');
+    let rows = full.rows.slice(offset, offset + limit);
+    if (options.expandContext) {
+      options.signal?.throwIfAborted();
+      const gap = full.rows[offset];
+      const { count, skip, edge } = options.expandContext;
+      if (gap?.type !== 'expand' || gap.count === undefined || gap.oldStart === undefined ||
+          gap.newStart === undefined || skip + count > gap.count)
+        throw new ConflictException('Refresh the changes review.');
+      const start = edge === 'start' ? skip : gap.count - skip - count;
+      const lines = await this.readReviewFileLines(git, worktreePath, scope, base, summary);
+      rows = this.buildContextRows(summary.path, lines, gap.oldStart + start, gap.newStart + start, count);
+    }
+    if (snapshotVersion !== undefined && await readPathVersion(path.join(worktreePath, filePath)) !== snapshotVersion)
+      throw new ConflictException('Refresh the changes review.');
 
     return {
       scope,
@@ -752,8 +780,10 @@ export class ChangeReviewService {
     worktreePath: string,
     scope: ChangeReviewScope,
     refreshBase: boolean,
+    startingCommit?: string | null,
   ): Promise<ReviewBase> {
-    const scopeKey = [worktreePath, scope].join('\0');
+    const fallback = scope === 'branch' && startingCommit && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(startingCommit) ? startingCommit : null;
+    const scopeKey = [worktreePath, scope, fallback ?? ''].join('\0');
     if (refreshBase) {
       // Simultaneous refreshes share the same invalidation and remote fetch.
       const refreshing = this.refreshBuilds.get(scopeKey);
@@ -762,10 +792,10 @@ export class ChangeReviewService {
       clearWorktreeFingerprintCache(worktreePath);
       clearLocalRefState(worktreePath);
       return this.getOrBuild(this.refreshBuilds, scopeKey, () =>
-        this.resolveCurrentBase(git, worktreePath, scope, true),
+        this.resolveCurrentBase(git, worktreePath, scope, true, fallback),
       );
     }
-    return this.resolveCurrentBase(git, worktreePath, scope, false);
+    return this.resolveCurrentBase(git, worktreePath, scope, false, fallback);
   }
 
   private resolveCurrentBase(
@@ -773,9 +803,10 @@ export class ChangeReviewService {
     worktreePath: string,
     scope: ChangeReviewScope,
     refreshBase: boolean,
+    startingCommit?: string | null,
   ): Promise<ReviewBase> {
     const generation = this.scopeGeneration(worktreePath, scope);
-    const buildKey = [worktreePath, scope, generation, 'base'].join('\0');
+    const buildKey = [worktreePath, scope, generation, 'base', startingCommit].join('\0');
     return this.getOrBuild(this.baseBuilds, buildKey, async () => {
       const localRefs = await readLocalRefSnapshot(git, worktreePath);
       const { repoRoot, branch, headSha } = localRefs;
@@ -823,8 +854,9 @@ export class ChangeReviewService {
           pullRequest?.baseRefName ?? null,
           localRefs,
         );
-        baseRef = detected?.ref ?? null;
-        baseSha = detected?.sha ?? null;
+        // A task can branch from a local commit in a repository with no origin.
+        baseRef = detected?.ref ?? startingCommit ?? null;
+        baseSha = detected?.sha ?? startingCommit ?? null;
       }
       const cacheKey = [
         buildKey,
@@ -864,7 +896,7 @@ export class ChangeReviewService {
                 .then((value) => value.trim())
                 .catch(() => baseSha)
             : headSha;
-        originRefAgeSeconds = baseRef
+        originRefAgeSeconds = baseRef && baseRef !== startingCommit
           ? await this.readRefAgeSeconds(git, baseRef)
           : null;
         compareLabel = baseRef
@@ -2915,7 +2947,7 @@ export class ChangeReviewService {
           timeout,
           maxBuffer: 2_000_000,
           env: {
-            ...buildAugmentedEnv(process.env, cwd),
+            ...isolateGitEnvironment(buildAugmentedEnv(process.env, cwd)),
             GH_PROMPT_DISABLED: '1',
             GIT_TERMINAL_PROMPT: '0',
             NO_COLOR: '1',
@@ -3163,7 +3195,7 @@ export class ChangeReviewService {
   releaseWorktree(worktreePath: string): void {
     for (const scope of ['branch', 'uncommitted', 'last-commit'] as const) {
       this.clearScopeCache(worktreePath, scope);
-      this.refreshBuilds.delete([worktreePath, scope].join('\0'));
+      this.clearCacheMap(this.refreshBuilds, [worktreePath, scope, ''].join('\0'));
     }
     this.worktreeRefs.delete(worktreePath);
     clearWorktreeFingerprintCache(worktreePath);

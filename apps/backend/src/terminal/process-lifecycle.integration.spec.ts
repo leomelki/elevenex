@@ -27,6 +27,38 @@ async function until(
   }
 }
 
+const windowsPtyTest =
+  process.env.ELEVENEX_PROCESS_TESTS === '1' && process.platform === 'win32'
+    ? it
+    : it.skip;
+
+windowsPtyTest(
+  'closes a live Windows PTY and waits for the shell to exit',
+  async () => {
+    const child = pty.spawn(process.execPath, [
+      '-e',
+      'console.log("READY"); setInterval(() => {}, 1000)',
+    ]);
+    let ready = false;
+    let exited = false;
+    child.onData((data) => {
+      ready ||= data.includes('READY');
+    });
+    child.onExit(() => {
+      exited = true;
+    });
+    try {
+      await until(() => ready, 10000);
+      await terminatePtyAndWait(child, { signal: 'SIGHUP' });
+      expect(exited).toBe(true);
+      expect(() => process.kill(child.pid, 0)).toThrow();
+    } finally {
+      if (!exited) child.kill();
+    }
+  },
+  20000,
+);
+
 nativeDescribe('native PTY lifecycle', () => {
   jest.setTimeout(60000);
   let dir: string;
@@ -151,7 +183,6 @@ nativeDescribe('native tmux actions', () => {
     actionId = 1000 + Math.floor(Math.random() * 1000000);
     finalized = jest.fn().mockResolvedValue(undefined);
     manager.registerPersistence({
-      markRunning: jest.fn().mockResolvedValue(undefined),
       flushCurrentOutput: jest.fn().mockResolvedValue(undefined),
       finalizeRun: finalized,
     });
@@ -165,52 +196,15 @@ nativeDescribe('native tmux actions', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  it('executes an instant side effect once and captures its output and exit status', async () => {
-    await manager.start({
-      id: actionId,
-      worktreePath: dir,
-      command: 'printf x >> count; printf "first\\nlast\\n"; exit 7',
-    });
-    await until(() => !manager.isRunning(actionId));
-    expect(await fs.readFile(path.join(dir, 'count'), 'utf8')).toBe('x');
-    expect(finalized).toHaveBeenCalledTimes(1);
-    expect(finalized.mock.calls[0][1]).toMatchObject({
-      status: 'failed',
-      lastExitCode: 7,
-      lastOutput: 'first\r\nlast\r\n',
-    });
-    expect(await manager.hasTmuxSessionForAction(actionId)).toBe(false);
-  }, 60000);
-
-  it('does not run the command if pipe setup fails and leaves no orphan session', async () => {
-    const original = await fs.readFile(tmux, 'utf8');
-    await fs.writeFile(
-      tmux,
-      original.replace(
-        'exec ',
-        'case "$*" in *pipe-pane*) exit 1;; esac\nexec ',
-      ),
-      { mode: 0o700 },
-    );
-    await expect(
-      manager.start({
-        id: actionId,
-        worktreePath: dir,
-        command: 'printf x >> count',
-      }),
-    ).rejects.toThrow();
-    await expect(fs.access(path.join(dir, 'count'))).rejects.toThrow();
-    expect(await manager.hasTmuxSessionForAction(actionId)).toBe(false);
-    expect(
-      (await fs.readdir(dir)).some(
-        (file) => file.includes('.launch-') || file.startsWith('action.log'),
-      ),
-    ).toBe(false);
-  }, 60000);
-
   it('caps a chatty action log, reattaches after restart, and persists the final suffix', async () => {
     const command = `${process.execPath} -e 'process.stdout.write(("a".repeat(79)+"\\n").repeat(40000)); setTimeout(()=>process.stdout.write("FINAL\\n"),1200); setTimeout(()=>{},100000)'`;
-    await manager.start({ id: actionId, worktreePath: dir, command });
+    // Seed an existing legacy pane with the old on-disk contract.
+    const script = path.join(dir, 'legacy.sh');
+    await fs.writeFile(script, 'while [ ! -f released ]; do sleep 0.02; done\n(' + command + ')\nprintf %s "$?" > action.exitcode\n');
+    await execFileQuiet(tmux, ['new-session', '-d', '-s', 'elevenex-action-' + actionId, '-c', dir, '/bin/sh ./legacy.sh']);
+    await execFileQuiet(tmux, ['set-option', '-t', 'elevenex-action-' + actionId, 'remain-on-exit', 'on']);
+    expect(await manager.reattach(actionId, dir)).toBe(true);
+    await fs.writeFile(path.join(dir, 'released'), '');
     try {
       await until(
         async () =>
@@ -249,7 +243,6 @@ nativeDescribe('native tmux actions', () => {
       .spyOn(replacement as any, 'getExitCodePath')
       .mockReturnValue(path.join(dir, 'action.exitcode'));
     replacement.registerPersistence({
-      markRunning: jest.fn(),
       flushCurrentOutput: jest.fn(),
       finalizeRun: finalized,
     });

@@ -1,0 +1,5 @@
+<ex-title-bar><span class="title"><ex-icon name="changes" [size]="14" /><span class="title-label">Changes</span> @if (context()?.taskName; as name) { <span class="separator">/</span><strong [title]="name">{{ name }}</strong> }</span></ex-title-bar>
+@if (target(); as selected) {
+  <ex-session-chat-review [target]="selected" [standalone]="true" [wide]="true" [taskName]="context()!.taskName"
+    [repositoryAvailable]="context()!.repositoryAvailable" [initialComparison]="context()!.comparison" [initialSource]="context()!.turn?.source ?? 'net'" />
+} @else { <p role="status">{{ message() }}</p> }

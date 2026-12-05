@@ -111,6 +111,17 @@ describe('agent-tool-normalization', () => {
 
   describe('shell command display', () => {
     it.each([
+      { input: { command: ['C:\\Program Files\\PowerShell\\7\\pwsh.exe', '-NoProfile', '-Command', 'Write-Output "hello"\nGet-Date'] },
+        command: 'Write-Output "hello"\nGet-Date' },
+      { input: { command: ['/bin/bash', '-lc', '"$tool"'] }, command: '"$tool"' },
+      { input: { command: ['node', 'my script.js', ''] }, command: 'node "my script.js" ""' },
+      { input: { command: '', cmd: 'pnpm test' }, command: 'pnpm test' },
+      { input: 'pnpm test', command: 'pnpm test' },
+    ])('preserves the command in $input', ({ input, command }) => {
+      expect(canonicalizeAgentTool('Bash', input).toolInput).toMatchObject({ command });
+    });
+
+    it.each([
       [
         '"C:\\windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Get-ChildItem -Force"',
         'Get-ChildItem -Force',

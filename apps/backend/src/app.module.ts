@@ -1,3 +1,6 @@
+import { TaskAppModule } from './task-apps/task-app.module.js';
+import { CodeWorkspaceModule } from './code-workspace/code-workspace.module.js';
+import { DesktopWorkspaceModule } from './desktop-workspace/desktop-workspace.module.js';
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -35,17 +38,21 @@ import { ElevenexMcpModule } from './mcp/elevenex-mcp.module.js';
 import { ElevenexAgentModule } from './elevenex-agent/elevenex-agent.module.js';
 import { AgentFocusModule } from './agent-focus/agent-focus.module.js';
 import { ShellEnvService } from './config/shell-env.service.js';
+import { RuntimeComponents, runtimeComponents } from './config/runtime-components.js';
 import { TasksModule } from './tasks/tasks.module.js';
 
 @Module({
   imports: [
     DatabaseModule,
+    DesktopWorkspaceModule,
+    CodeWorkspaceModule,
     ProjectsModule,
     ReposModule,
     BranchesModule,
     WorktreesModule,
     WorkspacesModule,
     TasksModule,
+    TaskAppModule,
     SessionsModule,
     NavigationModule,
     TerminalModule,
@@ -75,7 +82,7 @@ import { TasksModule } from './tasks/tasks.module.js';
     AgentFocusModule,
   ],
   controllers: [AppController],
-  providers: [AppService, ShellEnvService],
+  providers: [AppService, ShellEnvService, { provide: RuntimeComponents, useValue: runtimeComponents }],
   exports: [ShellEnvService],
 })
 export class AppModule {}

@@ -1,0 +1,72 @@
+:host {
+  display: contents;
+}
+code {
+  font-family: var(--font-mono);
+  font-size: var(--text-code-size);
+  background: var(--surface-sunken);
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-xs);
+  overflow-wrap: anywhere;
+}
+button {
+  appearance: none;
+  display: inline;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--accent) 40%, transparent);
+  text-underline-offset: 3px;
+}
+button:hover {
+  text-decoration-color: currentColor;
+}
+button:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-xs);
+}
+button.file {
+  font-family: var(--font-mono);
+  font-size: var(--text-code-size);
+  background: var(--surface-sunken);
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-xs);
+  text-decoration: none;
+  color: var(--ink);
+}
+.external {
+  margin-left: var(--space-1);
+}
+button.artefact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: 100%;
+  padding: 1px var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+  text-decoration: none;
+  text-align: start;
+  vertical-align: baseline;
+}
+button.artefact:hover { border-color: var(--accent); }
+button.artefact-card {
+  gap: var(--space-2);
+  width: min(100%, 24rem);
+  min-height: calc(var(--space-6) * 2);
+  padding: var(--space-2) var(--space-3);
+  border-color: var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+.artefact .link-label { min-width: 0; overflow-wrap: anywhere; }
+.artefact ex-icon { flex: none; color: var(--accent); }
+.artefact-action { display: inline-flex; align-items: center; gap: var(--space-1); margin-inline-start: auto; color: var(--accent); }

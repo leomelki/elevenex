@@ -21,6 +21,7 @@ import { ProjectsService } from '../projects/projects.service.js';
 import { isMissingWorktreePath } from '../worktrees/worktree-path.js';
 import { compareWorkspaceOrder } from './workspace-order.js';
 import { mapWorktrees } from '../worktrees/worktree-observation.js';
+import { removeManagedArtefactDirectory } from '../task-artefacts/task-artefact-directory.js';
 import {
   PendingStashStatus,
   WorktreeLinkStatus,
@@ -617,6 +618,7 @@ export class WorkspacesService {
       .delete(schema.workspaces)
       .where(eq(schema.workspaces.id, workspace.id));
 
+    await removeManagedArtefactDirectory([repo.projectId, workspace.repoId, workspace.id]);
     return { success: true };
   }
 

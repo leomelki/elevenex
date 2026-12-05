@@ -1,0 +1,144 @@
+<figure class="chart" [attr.data-type]="chart().type">
+  <figcaption class="summary">{{ summary() }}</figcaption>
+
+  @if (chart().series.length > 1) {
+    <div class="legend" role="group" aria-label="Series">
+      @for (series of geometry().series; track series.index) {
+        <button
+          type="button"
+          class="series"
+          [attr.data-part]="'series-' + series.index"
+          [attr.aria-pressed]="emphasis() === series.index && selectedPart()?.label === null"
+          (click)="selectSeries(series.index)"
+        >
+          <span class="swatch" aria-hidden="true" [style.background]="series.color"></span>
+          <span class="name">{{ series.label }}</span>
+          <span class="range">{{ series.range }}</span>
+        </button>
+      }
+    </div>
+  }
+
+  <div class="readout" aria-live="polite" aria-atomic="true">
+    @if (readout(); as point) {
+      <strong class="readout-label">{{ point.label }}</strong>
+      @for (row of point.rows; track row.index) {
+        <span class="readout-row" [class.focused]="row.focused && point.rows.length > 1">
+          @if (point.rows.length > 1) {
+            <span class="swatch" aria-hidden="true" [style.background]="'var(--chart-series-' + (row.index + 1) + ')'"></span>
+            <span class="readout-name">{{ row.label }}</span>
+          }
+          <span class="readout-value">{{ row.value }}</span>
+        </span>
+      }
+    } @else {
+      <span class="hint">Point at the chart or focus it and use the arrow keys to read values.</span>
+    }
+  </div>
+
+  <div
+    class="plot"
+    tabindex="0"
+    role="group"
+    aria-roledescription="chart"
+    [attr.aria-label]="title() + '. ' + typeLabel() + '. Arrow keys move between values; Enter references the value.'"
+    (focus)="focused()"
+    (blur)="cursor.set(null)"
+    (keydown)="keydown($event)"
+    (pointermove)="hover($event)"
+    (pointerleave)="hovered.set(null)"
+    (click)="choose($event)"
+  >
+    <svg
+      aria-hidden="true"
+      [attr.width]="geometry().width"
+      [attr.height]="geometry().height"
+      [attr.viewBox]="'0 0 ' + geometry().width + ' ' + geometry().height"
+    >
+      <g class="grid">
+        @for (tick of geometry().ticks; track tick.text) {
+          <line [attr.x1]="geometry().left" [attr.x2]="geometry().right" [attr.y1]="tick.y" [attr.y2]="tick.y" [class.zero]="tick.zero" />
+          <text class="tick" [attr.x]="geometry().left - 8" [attr.y]="tick.y" dominant-baseline="middle" text-anchor="end">{{ tick.text }}</text>
+        }
+      </g>
+      <g class="labels">
+        @for (label of geometry().labels; track label.x) {
+          <text class="tick" [attr.x]="label.x" [attr.y]="geometry().bottom + 17" text-anchor="middle">{{ label.text }}</text>
+        }
+      </g>
+
+      @if (readout(); as point) {
+        @if (chart().type === 'line') {
+          <line class="guide" [attr.x1]="point.x" [attr.x2]="point.x" [attr.y1]="geometry().top" [attr.y2]="geometry().bottom" />
+        } @else {
+          <rect
+            class="band"
+            [attr.x]="point.x - geometry().band / 2"
+            [attr.y]="geometry().top"
+            [attr.width]="geometry().band"
+            [attr.height]="geometry().bottom - geometry().top"
+            rx="4"
+          />
+        }
+      }
+
+      @for (series of geometry().series; track series.index) {
+        <g
+          class="series-marks"
+          [style.--series-color]="series.color"
+          [class.muted]="emphasis() !== null && emphasis() !== series.index"
+        >
+          @if (chart().type === 'bar') {
+            @for (mark of series.marks; track mark.label) {
+              <path class="bar" [attr.d]="mark.path" />
+            }
+          } @else {
+            <path class="line" [attr.d]="series.line" />
+            @if (showMarkers()) {
+              @for (mark of series.marks; track mark.label) {
+                <circle class="marker" [attr.cx]="mark.x" [attr.cy]="mark.y" r="4" />
+              }
+            }
+          }
+        </g>
+      }
+
+      @if (activeMark(); as mark) {
+        <circle
+          class="active-mark"
+          [style.--series-color]="'var(--chart-series-' + (mark.series + 1) + ')'"
+          [attr.cx]="mark.x"
+          [attr.cy]="mark.y"
+          r="5"
+        />
+      }
+    </svg>
+  </div>
+
+  <details class="table">
+    <summary>Data table</summary>
+    <div class="table-scroll">
+      <table>
+        <caption>{{ title() }}{{ unit() ? ' (' + unit() + ')' : '' }}</caption>
+        <thead>
+          <tr>
+            <th scope="col">Label</th>
+            @for (series of chart().series; track $index) {
+              <th scope="col">{{ series.label }}</th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (label of chart().labels; track $index; let row = $index) {
+            <tr [class.active]="active()?.label === row">
+              <th scope="row">{{ label }}</th>
+              @for (series of chart().series; track $index) {
+                <td>{{ value(series.values[row]) }}</td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </details>
+</figure>
