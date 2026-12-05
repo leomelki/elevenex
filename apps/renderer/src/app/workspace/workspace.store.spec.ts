@@ -118,14 +118,17 @@ describe('Workspace resume', () => {
 
   it('restores selection and layout before saving, preserving unrelated context fields', async () => {
     const { store, bridge, start } = setup();
+    bridge.workspaceProjects.mockResolvedValue(ok(page([project, { ...project, id: 2, activity: { running: 2, attention: 1 } }])));
     saved(bridge, { workspace: { ...activeView, collapsedTaskIds: [3] } });
     await start(); TestBed.tick(); await settle();
     expect(store.activeProject()).toBe('1'); expect(store.selectedSession()?.id).toBe(5);
     expect(store.collapsedTasks().has('3')).toBe(true);
     expect(store.panel()).toBe('terminal'); expect(store.panelOpen()).toBe(true);
-    expect(store.filter()).toBe('review'); expect(store.focused()).toBe(true);
+    expect(store.filter()).toBe('review');
+    expect(store.projects()[1]).toMatchObject({ id: '2', running: 2, attention: 1 });
+    expect(store.projects()[1]?.muted).toBeFalsy();
     expect(bridge.workspaceSessions).toHaveBeenCalledTimes(1);
-    expect(bridge.saveEnvironmentContext).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 1, taskId: 3, sessionId: 5, draft: 'keep unsent input', cursor: 'keep event cursor' }), { kind: 'local' });
+    expect(bridge.saveEnvironmentContext).toHaveBeenLastCalledWith(expect.objectContaining({ projectId: 1, taskId: 3, sessionId: 5, draft: 'keep unsent input', cursor: 'keep event cursor', workspace: expect.objectContaining({ focused: false }) }), { kind: 'local' });
     expect(bridge.workspaceCreateSession).not.toHaveBeenCalled(); expect(bridge.workspaceRetryTask).not.toHaveBeenCalled();
   });
 
@@ -246,7 +249,7 @@ describe('Workspace resume', () => {
     complete(ok(finishedTask)); await settle(); TestBed.tick(); await settle();
     expect(store.closed()).toBe(false); expect(store.selected()).toBeNull();
     expect(store.activeProject()).toBe('1'); expect(store.tasks().map(row => row.id)).toEqual(['4']);
-    expect(store.taskPage()).toBe(false); expect(store.focused()).toBe(true);
+    expect(store.taskPage()).toBe(false);
     expect(bridge.workspaceSessions).not.toHaveBeenCalledWith('scope', expect.objectContaining({ taskId: 3 }));
     expect(bridge.workspaceReopenTask).not.toHaveBeenCalled();
 
@@ -1280,9 +1283,6 @@ describe('WorkspaceStore', () => {
     expect(store.allProjectActivity().running).toBe(3);
     await store.showClosed(true);
     expect(store.projects()).toBe(tiles);
-    store.focused.set(true);
-    expect(store.projects()[1]).toMatchObject({ muted: true, running: 2 });
-    store.focused.set(false);
 
     bridge.workspaceProjects.mockResolvedValue(ok(projects(0)));
     bridge.workspaceRevision.mockResolvedValue(ok({ revision: 2, version: 1, sessionArchive: true }));

@@ -3,7 +3,6 @@
     @if (store.selectedProject(); as project) {
       <button class="project-title" type="button" [attr.aria-label]="'Project menu for ' + label()" [exTooltip]="label()" [cdkMenuTriggerFor]="projectMenu" [disabled]="store.busy()"><h1>{{ label() }}</h1><ex-icon name="chevron-down" [size]="12" /></button>
       <ng-template #projectMenu><ex-project-menu [project]="projectMark() ?? project" [machine]="store.machine()?.name ?? ''" [disabled]="store.busy()" (action)="projectAction($event)" /></ng-template>
-      <ex-icon-button icon="focus" [label]="store.focused() ? 'Stop focusing this project' : 'Focus project, mute other projects'" [active]="store.focused()" (pressed)="store.focused.set(!store.focused())" />
     } @else { <h1>{{ label() }}</h1> }
     <ex-icon-button icon="plus" label="New task" [disabled]="!store.projects().length || store.busy() || !store.scopeId()" (pressed)="store.openNewTask()" />
   </header>
