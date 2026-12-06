@@ -30,6 +30,7 @@ void bootstrapApplication(PreviewComponent, {
         { path: 'projects', loadComponent: () => import('./project-creation-demo.component').then(module => module.ProjectCreationDemoComponent) },
         { path: 'git-jobs', loadComponent: () => import('./git-jobs-demo.component').then(module => module.GitJobsDemoComponent) },
         { path: 'sidebar-motion', loadComponent: () => import('./sidebar-motion-demo.component').then(module => module.SidebarMotionDemoComponent) },
+        { path: 'leads', loadComponent: () => import('./leads/leads-demo.component').then(module => module.LeadsDemoComponent) },
         { path: 'git-motion', loadComponent: () => import('./git-motion-demo.component').then(module => module.GitMotionDemoComponent) },
         {
           path: "",

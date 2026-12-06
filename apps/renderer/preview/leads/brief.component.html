@@ -1,0 +1,36 @@
+@let item = brief();
+<article class="brief" [attr.aria-labelledby]="item.id + '-title'">
+  <header>
+    <ex-icon name="brief" [size]="13" />
+    <span class="overline">Brief</span>
+    <span class="source">{{ item.source }}</span>
+  </header>
+  <h4 [id]="item.id + '-title'">{{ item.title }}</h4>
+  <ex-markdown class="summary" [source]="item.summary" />
+  @if (item.evidence.length) {
+    <ul class="evidence" aria-label="Evidence">
+      @for (evidence of item.evidence; track evidence.label) {
+        <li>
+          <button type="button" [attr.data-kind]="evidence.kind" (click)="openEvidence.emit(evidence)">
+            <ex-icon [name]="icon(evidence.kind)" [size]="12" />
+            <span class="label">{{ evidence.label }}</span>
+            @if (evidence.detail) {<span class="detail">{{ evidence.detail }}</span>}
+          </button>
+        </li>
+      }
+    </ul>
+  }
+  @if (item.excerpt; as excerpt) {
+    <ex-fold [open]="expanded()">
+      <figure>
+        <figcaption>{{ excerpt.label }}</figcaption>
+        <pre>@for (line of excerpt.lines; track $index) {<span [attr.data-tone]="tone(line)">{{ line }}</span>
+}</pre>
+      </figure>
+    </ex-fold>
+    <button class="toggle" type="button" [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
+      {{ expanded() ? 'Hide the excerpt' : 'Show the excerpt' }}
+      <ex-icon [name]="expanded() ? 'chevron-up' : 'chevron-down'" [size]="12" />
+    </button>
+  }
+</article>

@@ -1,0 +1,48 @@
+<section class="wake" [attr.aria-label]="events().length === 1 ? 'Update from its tasks' : events().length + ' updates from its tasks'">
+  <p class="overline"><ex-icon name="steer" [size]="12" />{{ events().length === 1 ? 'Update' : events().length + ' updates' }}</p>
+  <ul>
+    @for (event of events(); track event.id) {
+      @let open = opened() === event.id;
+      <li [attr.data-kind]="event.kind">
+        <button class="row" type="button" [attr.aria-expanded]="event.report ? open : null" [disabled]="!event.report"
+          (click)="toggle(event.id)">
+          <ex-agent-mark [harness]="event.agent.harness" [mark]="event.agent.mark" appearance="tinted" />
+          <span class="body">
+            <span class="head">
+              <strong>{{ event.task }}</strong>
+              <span class="verb" [attr.data-kind]="event.kind">
+                @switch (event.kind) {
+                  @case ('reported') {<ex-status-glyph status="done" [size]="12" />}
+                  @case ('failed') {<ex-status-glyph status="failed" [size]="12" />}
+                  @case ('asked') {<svg class="asked" width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.6l5.4 5.4L7 12.4 1.6 7z" /></svg>}
+                  @case ('quiet') {<ex-icon name="clock" [size]="12" />}
+                  @case ('you') {<ex-icon name="chat" [size]="12" />}
+                  @case ('handed') {<ex-icon name="lead" [size]="12" />}
+                  @case ('took') {<ex-icon name="hand" [size]="12" />}
+                }
+                {{ verb(event.kind) }}
+              </span>
+              <time>{{ event.time }}</time>
+            </span>
+            <span class="summary">{{ event.summary }}</span>
+          </span>
+          @if (event.report) {<ex-icon class="chevron" [name]="open ? 'chevron-up' : 'chevron-down'" [size]="12" />}
+        </button>
+        @if (event.report) {
+          <ex-fold [open]="open">
+            <div class="report">
+              <ex-markdown [source]="event.report" />
+              <div class="foot">
+                @for (fact of event.facts ?? []; track fact) {<span class="fact">{{ fact }}</span>}
+                <span class="grow"></span>
+                <button exButton variant="ghost" size="sm" type="button" (click)="openSession.emit(event)">
+                  Open session<ex-icon name="forward" [size]="13" />
+                </button>
+              </div>
+            </div>
+          </ex-fold>
+        }
+      </li>
+    }
+  </ul>
+</section>

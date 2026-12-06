@@ -98,6 +98,11 @@ export class TaskListComponent {
   readonly deleteRequested = output<{ readonly taskId: string; readonly session: TaskSession }>();
   readonly selected = input<string | null>(null);
   readonly filter = input<SessionStatus | null>(null);
+  /**
+   * Whether this list renders its own Needs you shortcuts. An owner that merges
+   * them with other asks (a lead's decisions) renders one combined area itself.
+   */
+  readonly attentionShortcuts = input(true);
   readonly showProjects = input(true);
   readonly disabled = input(false);
   readonly allowNesting = input(false);
@@ -175,7 +180,7 @@ export class TaskListComponent {
     const rows: OutlineRow[] = [];
     const tasks: OutlineRow[] = [];
     const filter = this.filter();
-    const attention = filter
+    const attention = filter || !this.attentionShortcuts()
       ? []
       : this.attention().map((row, index) => ({
           ...row,

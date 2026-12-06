@@ -1,0 +1,21 @@
+@let item = lead();
+<header>
+  <div class="row">
+    <div class="identity">
+      <ex-lead-mark size="md" [live]="item.status === 'running'" [hue]="item.project.hue ?? 'steel'" />
+      <h1>{{ item.title }}</h1>
+      <span class="checkout" tabindex="0" exTooltip="Reads this checkout and never changes it. Every change happens in a task.">
+        <ex-icon name="repo" [size]="12" />{{ repo() }}<span class="sep">·</span>{{ base() }}
+      </span>
+    </div>
+    <div class="actions">
+      <button class="progress" type="button" [attr.aria-label]="(panelOpen() ? 'Hide tasks: ' : 'Show tasks: ') + item.tasks.length + ' tasks'"
+        [exTooltip]="panelOpen() ? 'Hide tasks' : 'Show tasks'" (click)="panelToggle.emit()">
+        <ex-lead-progress [tasks]="item.tasks" />
+      </button>
+      <span class="divider" aria-hidden="true"></span>
+      <ex-icon-button icon="more" label="Lead actions" (pressed)="menuRequested.emit()" />
+      <ex-icon-button icon="panel" [label]="panelOpen() ? 'Hide side panel' : 'Show side panel'" [active]="panelOpen()" (pressed)="panelToggle.emit()" />
+    </div>
+  </div>
+</header>

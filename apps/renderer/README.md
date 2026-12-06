@@ -251,6 +251,15 @@ seconds by default; a positive finite `duration` overrides that timeout. Zero,
 negative and non-finite durations use the default. Hover and keyboard focus
 pause the countdown, including for asynchronous Undo notifications.
 
+The `/leads` preview is the design study for leads (orchestrator agents) next
+to the tasks you drive yourself: one New with a Task · Lead switch, the
+sidebar's combined Needs you list and Leads section, a lead's chat and Tasks
+side view, the decision queue, and sessions that change hands (Take over, Give
+to a lead), with scripted updates. Its components are preview-only in
+`preview/leads/` until the draft in the design system settles; see
+`docs/leads-orchestration-plan.md` for the promotion plan. `TaskList` accepts
+`attentionShortcuts: false` so an owner can render one combined Needs you list.
+
 The `/agent-picker` preview exercises the agent chip and menu (harness logos,
 model list and filter, thinking track, usage) with every supported state. `Switch` accepts `size="sm"` for its reference 28×16 agent-setting form;
 its default size remains unchanged. Both sizes expose native switch semantics,

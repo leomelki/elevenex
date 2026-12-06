@@ -1,0 +1,66 @@
+@let item = decision();
+<section class="decision" tabindex="-1" [class.answered]="!!answer()" exAutoHeight [attr.aria-label]="'Decision: ' + item.question" (keydown)="keydown($event)">
+  <div class="content">
+    @if (answer(); as result) {
+      <p class="result">
+        <ex-status-glyph status="done" [size]="14" aria-hidden="true" />
+        <span class="choice">
+          {{ result.delegated ? 'Left to the lead:' : 'You chose' }} <strong>{{ result.choice }}</strong>
+          @if (result.note) {<span class="result-note">· “{{ result.note }}”</span>}
+        </span>
+        <span class="sent">{{ result.remember ? 'It decides these next time' : 'Sent to ' + item.leadTitle }}</span>
+      </p>
+    } @else {
+      <header>
+        <ex-status-glyph status="attention" [size]="14" />
+        <span class="who">
+          <button class="lead-link" type="button" (click)="openLead.emit(item.leadId)">{{ item.leadTitle }}</button>
+          @if (item.from; as from) {
+            <span class="via">via</span>
+            <ex-agent-mark [harness]="from.agent.harness" [mark]="from.agent.mark" />
+            <span class="from">{{ from.title }}</span>
+          }
+        </span>
+        <span class="meta">{{ item.age }} · {{ waiting() }}</span>
+      </header>
+      <h3>{{ item.question }}</h3>
+      <ex-brief [brief]="item.brief" (openEvidence)="openEvidence.emit($event)" />
+      <fieldset>
+        <legend class="visually-hidden">{{ item.question }}</legend>
+        @for (option of item.options; track option.label; let index = $index) {
+          <label [class.selected]="picked() === option.label">
+            <input type="radio" [name]="item.id" [checked]="picked() === option.label" (change)="pick(option.label)" />
+            <span class="label">
+              <span class="option">{{ option.label }}@if (option.suggested) {<small>suggested</small>}</span>
+              @if (option.detail) {<span class="detail">{{ option.detail }}</span>}
+            </span>
+            <kbd aria-hidden="true">{{ index + 1 }}</kbd>
+          </label>
+        }
+        <label class="custom" [class.selected]="picked() === custom">
+          <input type="radio" [name]="item.id" [checked]="picked() === custom" (change)="pick(custom)" aria-label="Something else" />
+          <input class="custom-text" type="text" placeholder="Something else…" [value]="customText()"
+            (focus)="pick(custom)" (input)="customText.set(text($event))" />
+        </label>
+      </fieldset>
+      <ex-fold [open]="noting()">
+        <div class="note-wrap"><input #noteField class="note" type="text" placeholder="A note for the lead" [value]="note()" (input)="note.set(text($event))"
+          aria-label="Note for the lead" [attr.tabindex]="noting() ? null : -1" /></div>
+      </ex-fold>
+      <footer>
+        @if (!noting()) {
+          <button class="add-note" type="button" (click)="noting.set(true); focusNote(noteField)"><ex-icon name="pencil" [size]="12" />Note</button>
+        }
+        <label class="remember">
+          <input type="checkbox" [checked]="remember()" (change)="remember.set(!remember())" />
+          Next time, let the lead decide these
+        </label>
+        <span class="grow"></span>
+        <button exButton variant="ghost" size="sm" type="button" (click)="delegate()">Let the lead decide</button>
+        <button exButton variant="primary" size="sm" type="button" [disabled]="!choice()" (click)="send()">
+          <ex-ease-swap [value]="choice() ? 'Send' : 'Pick one'" /><kbd aria-hidden="true">↵</kbd>
+        </button>
+      </footer>
+    }
+  </div>
+</section>

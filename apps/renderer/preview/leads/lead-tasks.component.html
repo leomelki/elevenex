@@ -1,0 +1,69 @@
+@let item = lead();
+<div class="tasks">
+  <p class="summary">
+    <strong>{{ shown().length }} {{ shown().length === 1 ? 'task' : 'tasks' }}</strong>
+    <span><ex-ease-swap [value]="summary()" /></span>
+  </p>
+
+  @if (decisions().length) {
+    <section class="asks" aria-label="Waiting on you">
+      @for (decision of decisions(); track decision.id) {
+        <button class="ask" type="button" (click)="openDecision.emit(decision.id)">
+          <ex-status-glyph status="attention" [size]="14" />
+          <span class="question">{{ decision.question }}</span>
+          <span class="go">Decide<ex-icon name="forward" [size]="12" /></span>
+        </button>
+      }
+    </section>
+  }
+
+  <ol class="cards" aria-label="Tasks">
+    @for (task of shown(); track task.id; let index = $index) {
+      @let state = this.state(task);
+      <li class="card" [class.planned]="task.planned" [class.selected]="selectedTask() === task.id" [attr.data-tone]="state.tone">
+        <button class="open" type="button" [disabled]="task.planned" (click)="openTask.emit(task.id)"
+          [attr.aria-label]="'Open ' + task.title + ', ' + state.label">
+          <span class="top">
+            <ex-agent-mark [harness]="task.agent.harness" [mark]="task.agent.mark" appearance="tinted" />
+            <strong>{{ task.title }}</strong>
+            <span class="state">
+              @if (!task.planned) {
+                @if (task.askedLead && task.status !== 'attention') {
+                  <svg class="asked" width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.6l5.4 5.4L7 12.4 1.6 7z" /></svg>
+                } @else {
+                  <ex-status-glyph [status]="task.status" [size]="12" aria-hidden="true" />
+                }
+              }
+              <ex-ease-swap [value]="state.label" />
+            </span>
+          </span>
+          <span class="now" [class.live]="task.status === 'running'"><ex-ease-swap [value]="task.line" /></span>
+          @if (task.branch || task.diff || task.pr) {
+            <span class="facts">
+              @if (task.branch) {<span class="branch"><ex-icon name="branch" [size]="11" />{{ task.branch }}</span>}
+              @if (task.diff; as diff) {<span class="diff"><span class="add">+{{ diff.add }}</span> <span class="del">−{{ diff.del }}</span></span>}
+              @if (task.pr) {<span class="pr"><ex-icon name="pr" [size]="11" />{{ task.pr }}</span>}
+            </span>
+          }
+        </button>
+        @if (!task.planned) {
+          <div class="actions">
+            <ex-icon-button icon="chat" size="sm" [label]="'Message ' + task.title" [active]="messaging() === task.id"
+              (pressed)="toggleMessage(task.id)" />
+            <ex-icon-button icon="hand" size="sm" [label]="'Take over ' + task.title + ' (it becomes yours)'" (pressed)="takeOver.emit(task.id)" />
+            @if (task.status === 'running' || task.askedLead) {
+              <ex-icon-button icon="stop" size="sm" [label]="'Stop ' + task.title" (pressed)="stop.emit(task.id)" />
+            }
+          </div>
+          <ex-fold [open]="messaging() === task.id">
+            <form class="message" (submit)="$event.preventDefault(); send(task.id)">
+              <input type="text" [placeholder]="'Message ' + task.title + '…'" [value]="draft()" (input)="draft.set(text($event))"
+                [attr.aria-label]="'Message ' + task.title" />
+              <span class="hint">{{ item.title }} sees it too</span>
+            </form>
+          </ex-fold>
+        }
+      </li>
+    }
+  </ol>
+</div>

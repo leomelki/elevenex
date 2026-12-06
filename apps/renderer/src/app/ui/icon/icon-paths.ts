@@ -101,4 +101,8 @@ export const ICON_PATHS: Readonly<Record<string, string>> = {
   window: "M2.5 3.5h11v9h-11zM2.5 6h11M9.5 8.5v3M8 10h3",
   question:
     "M8 14a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM6.25 6.25a1.85 1.85 0 1 1 2.6 1.7c-.5.25-.85.7-.85 1.3v.25M8 11.25v.05",
+  /** A lead: one agent at the hub, coordinating the others. */
+  lead: "M8 6.6a1.9 1.9 0 1 0 0 3.8 1.9 1.9 0 0 0 0-3.8zM8 1.75a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5zM3.25 11.25a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5zM12.75 11.25a1.25 1.25 0 1 0 0 2.5 1.25 1.25 0 0 0 0-2.5zM8 4.25v2.35M6.4 9.65l-2.25 1.9M9.6 9.65l2.25 1.9",
+  /** A brief: the short document a lead attaches to a decision. */
+  brief: "M9.5 2.5h-5a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1v-7zM9.5 2.5v3h3M5.75 8.5h4.5M5.75 11h3",
 };

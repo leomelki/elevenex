@@ -1,0 +1,49 @@
+<div class="start">
+  <ex-segmented class="switch" label="Who drives it" size="sm" [options]="modes" [value]="mode()" (changed)="change($event)" />
+  <span class="mark" aria-hidden="true">
+    <span class="tile task"><ex-icon name="task" [size]="20" /></span>
+    <ex-lead-mark class="tile lead" size="lg" [hue]="hue()" />
+  </span>
+  <h1><ex-ease-swap [value]="heading()" /></h1>
+  <p class="lede">
+    <span class="line task" [attr.aria-hidden]="mode() !== 'task'">You and one agent, on a new branch. You steer it as it goes.</span>
+    <span class="line lead" [attr.aria-hidden]="mode() !== 'lead'">A lead plans it, runs tasks side by side and answers its agents. You get only the decisions, each with a brief.</span>
+  </p>
+  <p class="where">
+    <span>{{ project() }}</span>
+    <span class="chip"><ex-icon name="repo" [size]="12" />{{ repo() }}</span>
+    @if (mode() === 'task') {
+      <button class="pick" type="button" (click)="request($event, 'branch')"
+        [attr.aria-label]="'Branch: ' + (branch() || 'a new branch') + ' from ' + base() + '. Change'">
+        <ex-icon name="branch" [size]="12" />
+        <span class="mono">{{ branch() || 'new branch' }}</span>
+        <span>from {{ base() }}</span>
+        <ex-icon name="chevron-down" [size]="12" />
+      </button>
+    } @else {
+      <span class="chip mono">{{ base() }}</span>
+      <span>read only</span>
+      <span class="dot" aria-hidden="true">·</span>
+      <button class="pick" type="button" (click)="request($event, 'crew')">
+        Agents on <strong>{{ crew().label }}</strong><ex-icon name="chevron-down" [size]="12" />
+      </button>
+    }
+  </p>
+  <div class="composer"><ng-content /></div>
+  <ex-fold [open]="mode() === 'task' && suggestLead()">
+    <p class="hint">
+      <ex-lead-mark [hue]="hue()" />
+      <span>This reads like several tasks.</span>
+      <button type="button" class="hand" [attr.tabindex]="mode() === 'task' && suggestLead() ? null : -1" (click)="modeChange.emit('lead')">
+        Give it to a lead<ex-kbd>⌘L</ex-kbd>
+      </button>
+    </p>
+  </ex-fold>
+  <ex-fold [open]="mode() === 'lead' && examples().length > 0">
+    <ul class="examples" aria-label="Examples">
+      @for (text of examples(); track text) {
+        <li><button type="button" [attr.tabindex]="mode() === 'lead' ? null : -1" (click)="example.emit(text)">{{ text }}</button></li>
+      }
+    </ul>
+  </ex-fold>
+</div>

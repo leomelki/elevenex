@@ -313,6 +313,15 @@ describe('task outline ownership', () => {
     expect(more.getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('leaves the Needs you area to an owner that renders a combined one', () => {
+    const fixture = TestBed.createComponent(TaskListComponent);
+    fixture.componentRef.setInput('tasks', tasks);
+    fixture.componentRef.setInput('attentionShortcuts', false);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('button.with-context')).toHaveLength(0);
+    expect(fixture.nativeElement.querySelector('[data-task-id="first"]')?.querySelectorAll('ex-session-row')).toHaveLength(3);
+  });
+
   it('removes resolved shortcuts without moving the canonical sessions and hides shortcuts under a filter', () => {
     const fixture = TestBed.createComponent(TaskListComponent);
     fixture.componentRef.setInput('tasks', tasks);
