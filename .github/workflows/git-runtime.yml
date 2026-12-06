@@ -7,6 +7,7 @@ on:
       - "packages/**"
       - "scripts/test-git-runtime.mjs"
       - ".github/workflows/git-runtime.yml"
+      - ".github/workflows/reusable-select-linux-runner.yml"
       - "pnpm-lock.yaml"
   workflow_dispatch:
 
@@ -14,8 +15,15 @@ permissions:
   contents: read
 
 jobs:
+  select-runner:
+    uses: ./.github/workflows/reusable-select-linux-runner.yml
+    secrets:
+      BUILD_RUNNER_READ_TOKEN: ${{ secrets.BUILD_RUNNER_READ_TOKEN }}
+
   git-runtime:
-    runs-on: ubuntu-24.04
+    needs: select-runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ matrix.git == 'legacy' && needs.select-runner.outputs.label || 'ubuntu-24.04' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false

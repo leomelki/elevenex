@@ -1,4 +1,5 @@
 import { AgentTerminalControlsComponent } from './agent-terminal-controls.component';
+import { TerminalShareMenuComponent, type TerminalShareAction } from './terminal-share-menu.component';
 import { TerminalStylePolicy } from "./terminal-style-nonce";
 import {
   afterRenderEffect,
@@ -20,13 +21,14 @@ import {
 import type { TaskTerminal, TaskTerminalAction, TerminalBrowserIntent, TaskTerminalPreferences } from "@elevenex/shared";
 import { TerminalViewComponent, type TerminalTab } from "../views";
 import { WindowVisibilityService } from '../shell/window-visibility.service';
-import { ButtonComponent, ToastComponent, TooltipDirective } from "../ui";
+import { ButtonComponent, ToastComponent } from "../ui";
 import {
   TaskTerminalStore,
   type TerminalSelection,
 } from "./task-terminal.store";
 import { TerminalInputQueue, TERMINAL_INPUT_INTERRUPTED } from "./terminal-input";
 import type { TerminalSurface } from "./terminal-surface";
+import { prepareTerminalFonts, terminalCellSize, type TerminalCellSize } from './terminal-metrics';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { TerminalStreamAttachment } from './terminal-stream-attachment';
 
@@ -65,7 +67,7 @@ export interface TerminalBrowserState {
 @Component({
   selector: "ex-task-terminal",
   providers: [TaskTerminalStore],
-  imports: [TerminalViewComponent, ButtonComponent, ToastComponent, TooltipDirective, AgentTerminalControlsComponent],
+  imports: [TerminalViewComponent, ButtonComponent, ToastComponent, AgentTerminalControlsComponent, TerminalShareMenuComponent],
   templateUrl: "./task-terminal.component.html",
   styleUrl: "./task-terminal.component.css",
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -73,6 +75,8 @@ export interface TerminalBrowserState {
 export class TaskTerminalComponent {
   readonly machineId = input("local");
   readonly sessionId = input<number | null>(null);
+  /** Display name of the selected conversation for sharing labels. */
+  readonly sessionTitle = input("");
   readonly link = input<(TerminalSelection & { readonly runId: string }) | null>(null);
   readonly restoreOnly = input(false);
   readonly restored = output<void>();
@@ -113,6 +117,9 @@ export class TaskTerminalComponent {
   private openingAttempted = false;
   private readonly opening = signal(false);
   private readonly startupDelayElapsed = signal(false);
+  /** Measured xterm cell, so the startup skeleton occupies the cells the shell will paint. */
+  protected readonly startupCell = signal<TerminalCellSize | undefined>(undefined);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly inputBlocked = signal(false);
   readonly searchResult = signal("");
   readonly searchMatches = signal<number | null>(null);
@@ -171,12 +178,23 @@ export class TaskTerminalComponent {
       this.store.loading() ||
       (this.opening() && !this.current()),
   );
+  /** A live private shell, or one already shared, can be offered to the selected conversation. */
+  readonly shareTarget = computed(() => {
+    const terminal = this.current(), sessionId = this.sessionId();
+    if (!terminal?.alive || !sessionId || !this.store.snapshot()?.agentSharing) return null;
+    return !terminal.agent || terminal.agent.shared ? { terminal, sessionId } : null;
+  });
   constructor() {
     effect(onCleanup => {
       this.startupDelayElapsed.set(false);
       if (!this.startupPending()) return;
+      let active = true;
       const timer = setTimeout(() => this.startupDelayElapsed.set(true), 150);
-      onCleanup(() => clearTimeout(timer));
+      // Measure during the reveal delay, after the bundled font is ready.
+      void prepareTerminalFonts().then(() => {
+        if (active) this.startupCell.set(terminalCellSize(this.element.nativeElement));
+      });
+      onCleanup(() => { active = false; clearTimeout(timer); });
     });
     afterRenderEffect(() => {
       const scope = this.store.selection()?.scopeId ?? '';
@@ -655,6 +673,9 @@ export class TaskTerminalComponent {
       this.store.snapshot()?.terminals.length !== 0
     ) return;
     await this.create(undefined, signal);
+  }
+  share(terminal: TaskTerminal, sessionId: number, type: TerminalShareAction): Promise<void> {
+    return this.store.action(terminal.id, type, type === 'unshare' ? undefined : sessionId);
   }
   async agentAction(terminal: TaskTerminal, type: TaskTerminalAction['type']): Promise<void> {
     await this.store.action(terminal.id, type, type === 'share-input' ? terminal.agent?.sessionId : undefined);

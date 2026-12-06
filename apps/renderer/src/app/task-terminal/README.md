@@ -9,12 +9,15 @@ The workspace projects it through `WorkspacePanels[workspaceTerminal]`; task ide
 is independent of the selected conversation. The workspace loads and mounts the
 terminal component when its panel first becomes visible. The same component owns
 the cached surfaces across subsequent tab switches. Opening Terminal checks the current task's backend list and starts one shell
-if it is empty. When opening takes more than 150 ms, a terminal-shaped skeleton
-occupies the output area until the first tab is available. Startup leaves keyboard
+if it is empty. When opening takes more than 150 ms, a skeleton of a fresh shell's
+first frame (one prompt row and the accent block cursor) occupies the output area
+until the first tab is available. `terminal-metrics.ts` sizes it in the cells xterm
+will paint, mirroring xterm 6's device-pixel snapping, so the hand-off only moves the
+cursor along the first row; revisit that mirror when upgrading xterm. Startup leaves keyboard
 focus where it is. Launch errors and disconnections use the existing notices.
 Existing tabs (including exited shells) are retained. Each opening
 attempts startup once; polling and reconnect never retry it. Hiding or switching
-tasks cancels a pending opening before startup. The same task list includes authenticated, agent-created terminals on capable engines. A terminal link selects that exact run. Restoring a saved open panel and opening a run link never create a replacement. Agent permissions govern agent launches. Running agent tabs show an input-control bar for taking over and handing back the terminal. A private terminal can be shared explicitly with the selected conversation. See the [shared terminal contract](../../../../backend/src/user-terminal/agent/README.md).
+tasks cancels a pending opening before startup. The same task list includes authenticated, agent-created terminals on capable engines. A terminal link selects that exact run. Restoring a saved open panel and opening a run link never create a replacement. Agent permissions govern agent launches. Running agent tabs show an input-control bar for taking over and handing back the terminal. A private terminal can be shared explicitly with the selected conversation through the agent button in the tab strip (`TerminalShareMenu`). Its menu offers **Watch** (screen and new output) or **Watch and type** (also the keyboard), marks the current mode, and adds **Stop sharing** once shared; the button stays tinted with a live marker while shared, amber when the agent holds the keyboard. Re-selecting the current mode is a no-op because each grant replaces the agent's handle. See the [shared terminal contract](../../../../backend/src/user-terminal/agent/README.md).
 
 Minimizing the window detaches the visible terminal, releases its WebGL
 renderer and pauses legacy metadata polling. Restoring it resumes from the

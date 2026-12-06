@@ -12,6 +12,9 @@ export class TerminalStreamFixture {
   private target?: TaskTerminalAttach;
   private delivery = 0;
   private created = false;
+  /** Advertises private-terminal sharing, as capable engines do. */
+  sharing = false;
+  private shares = 0;
   private terminal: TaskTerminal = { id: 1, taskId: 1, title: 'bash', cwd: '/workspace', branch: 'terminal-fix',
     generation: 'preview-generation', sequence: 0, alive: true, status: 'idle', command: '', exitCode: null, port: null, canRerun: false };
   startAgent(legacyPending: boolean): void {
@@ -25,6 +28,17 @@ export class TerminalStreamFixture {
         : { runId, sessionId: 7, state: 'running', control: 'agent' } };
   }
   taskTerminalAction = async (_scope: string, value: TaskTerminalAction) => {
+    if (value.type === 'unshare') {
+      this.terminal = { ...this.terminal, agent: undefined };
+      this.emit({ type: 'metadata', list: this.list() });
+      return accepted;
+    }
+    if (value.type === 'share-read' || value.type === 'share-input') {
+      this.terminal = { ...this.terminal, agent: { shared: true, runId: `share-${++this.shares}`,
+        sessionId: value.sessionId, state: 'running', control: value.type === 'share-input' ? 'agent' : 'command' } };
+      this.emit({ type: 'metadata', list: this.list() });
+      return accepted;
+    }
     const current = this.terminal.agent;
     if (!current) return accepted;
     const control = value.type === 'take-control' ? 'human' : 'agent';
@@ -33,7 +47,8 @@ export class TerminalStreamFixture {
     this.emit({ type: 'metadata', list: this.list() });
     return accepted;
   };
-  private list() { return { taskId: 1, terminals: this.created ? [this.terminal] : [], scripts: [], limit: 16 as const, streamVersion: 1 as const, shellIntegrationControl: true as const }; }
+  private list() { return { taskId: 1, terminals: this.created ? [this.terminal] : [], scripts: [], limit: 16 as const, streamVersion: 1 as const, shellIntegrationControl: true as const,
+    ...(this.sharing ? { agentSharing: true as const } : {}) }; }
   taskTerminalList = async () => ({ ok: true as const, value: this.list() });
   taskTerminalCreate = async () => { this.created = true; this.counts.create++; return { ok: true as const, value: this.terminal }; };
   taskTerminalPreferences = async () => ({ ok: true as const, value: { profile: null, prediction: 'off' } });

@@ -5,7 +5,9 @@ agents in the same task. The compact picker and the expanded folder outline
 show published titles and virtual folders. A publication saves a snapshot on the
 task's machine. It remains available when the source file changes, the checkout
 is released, or a conversation is archived. Deleting the task deletes its
-publications.
+publications. An `elevenex-artefact:` link identifies a saved revision.
+Opening the link uses the reader's existing Elevenex access to the task.
+All conversations in that task can refer to the same snapshot.
 
 Open an artefact from the panel or from a chat button. Use the zoom controls,
 the part picker and the document's scroll area. In a wide Artefacts view, use
@@ -25,18 +27,18 @@ latest publication in the folder catalogue.
 
 ## Agent quick start
 
-Call `publish_artefact` from a coding session. Choose the human-facing title,
+Call `save_task_artefact` from a coding session. Choose the human-facing title,
 a stable ID and optional virtual folder. Set `entry: true` for the document a
 reader should start with in that folder. Send the returned `chatLink` on its own
 line to give the user an **Open** button.
 
-Publish short explanations, decision briefs and self-contained diagrams inline.
+Save short explanations, decision briefs and self-contained diagrams inline.
 For generated files, including explanations, review material and drafts, use
 your normal editor, shell or file tools in the task's managed directory by
 default. Elevenex supplies the absolute path and
 adds it to the native working directories for Codex and Claude coding sessions.
 The checkout remains the current directory and each harness still applies its
-current permissions. Publish with `source: "managed"` and a relative `path`.
+current permissions. Save with `source: "managed"` and a relative `path`.
 Use chat or the harness question tool to collect a decision.
 
 In a harness without native directory integration, `write_artefact_file` can
@@ -52,7 +54,7 @@ managed files. Published snapshots live in SQLite and stay at their saved
 revision when the source changes.
 
 Create artefacts in the checkout only when the user wants them in Git and they
-belong with the project. Publish a snapshot with
+belong with the project. Save a snapshot with
 `source: "checkout"` and a checkout-relative path. Existing calls that omit
 `source` retain checkout-relative path handling.
 

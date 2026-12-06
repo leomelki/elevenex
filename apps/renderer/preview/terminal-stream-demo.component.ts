@@ -9,19 +9,23 @@ import { TerminalStreamFixture } from './terminal-stream-fixture';
   imports: [TaskTerminalComponent],
   providers: [TerminalStreamFixture, { provide: ELEVENEX_BRIDGE, useExisting: TerminalStreamFixture },
     { provide: BackendClientService, useExisting: TerminalStreamFixture }],
-  template: '<ex-task-terminal [selection]="selection" [visible]="visible()" [browserState]="browserState()" (browserRequested)="openBrowser($event.terminalId)" (browserCopyRequested)="copyBrowser($event.terminalId)" />',
+  template: '<ex-task-terminal [selection]="selection" [visible]="visible()" [sessionId]="sessionId" sessionTitle="Fix login redirect" [browserState]="browserState()" (browserRequested)="openBrowser($event.terminalId)" (browserCopyRequested)="copyBrowser($event.terminalId)" />',
   styles: ':host { display: flex; height: 100%; min-height: 0; padding: var(--space-2); } ex-task-terminal { flex: 1; min-width: 0; }',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TerminalStreamDemoComponent {
   readonly platform = inject(TerminalStreamFixture);
   readonly selection = { scopeId: 'terminal-preview', taskId: 1 };
+  /** `?share` advertises sharing to the selected conversation. */
+  readonly sessionId = 7;
   readonly visible = signal(!inject(ActivatedRoute).snapshot.queryParamMap.has('closed'));
   readonly browserState = signal<TerminalBrowserState | null>(null);
   readonly browserOpens = signal(0);
   readonly copiedUrl = signal('');
   constructor() {
-    const agent = inject(ActivatedRoute).snapshot.queryParamMap.get('agent');
+    const query = inject(ActivatedRoute).snapshot.queryParamMap;
+    this.platform.sharing = query.has('share');
+    const agent = query.get('agent');
     if (agent !== null) this.platform.startAgent(agent === 'legacy');
   }
   openBrowser(terminalId: number): void {

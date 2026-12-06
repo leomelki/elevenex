@@ -136,7 +136,6 @@ export class WorkspaceStore {
   readonly activeProject = signal('all');
   readonly filter = signal<SummaryStatus | null>(null);
   readonly closed = signal(false);
-  readonly focused = signal(false);
   readonly loading = signal(false);
   readonly pendingTask = signal<WorkspaceTask | null>(null);
   readonly preparationPaused = signal(false);
@@ -223,7 +222,6 @@ export class WorkspaceStore {
     id: String(project.id),
     ...projectFace({ name: project.name, ...project.appearance }),
     ...(project.activity ?? this.legacyProjectActivity().get(project.id)),
-    muted: this.focused() && this.activeProject() !== String(project.id),
   })));
   readonly allProjectActivity = computed(() => this.projectWindow().totalActivity ?? this.counts());
   readonly selectedProject = computed(() => this.projectRecords().find(project => String(project.id) === this.activeProject()) ?? null);
@@ -499,7 +497,7 @@ export class WorkspaceStore {
     this.restoreTerminal.set(view.panel === 'terminal' && view.panelOpen);
     this.setPanel(view.panel === 'artefacts' && !this.taskArtefactsAvailable() ? 'changes' : view.panel, context.taskId ?? undefined);
     this.panelOpen.set(view.panelOpen); this.wideReview.set(view.panelOpen && view.wideReview);
-    this.focused.set(view.focused); this.filter.set(view.closed ? null : view.filter);
+    this.filter.set(view.closed ? null : view.filter);
     this.currentProjectCursor = view.projectCursor ?? undefined;
   }
 
@@ -514,7 +512,8 @@ export class WorkspaceStore {
   private viewState(): WorkspaceViewState {
     return {
       panel: this.panel(), panelOpen: this.panelOpen(), wideReview: this.panelOpen() && this.wideReview(),
-      closed: this.closed(), focused: this.focused(), filter: this.filter(),
+      // Older clients still expect the project focus field in saved layouts.
+      closed: this.closed(), focused: false, filter: this.filter(),
       projectCursor: this.currentProjectCursor ?? null, taskCursor: this.currentTaskCursor ?? null,
       collapsedTaskIds: [...this.collapsedTasks()].map(Number), projectSessions: this.projectSessions(),
     };
@@ -601,7 +600,7 @@ export class WorkspaceStore {
     const task = this.selectedTask();
     const retainedTask = task && workspaceTaskStage(task) !== 'closed' && (id === 'all' || String(task.projectId) === id) ? task : null;
     this.projectCreated.set(null);
-    this.stopPreparation(); this.activeProject.set(id); this.focused.set(false); this.filter.set(null); this.closed.set(false); this.detail.set(null);
+    this.stopPreparation(); this.activeProject.set(id); this.filter.set(null); this.closed.set(false); this.detail.set(null);
     if (!retainedTask) this.chosen.set(null);
     // Keep every matching row mounted while loading, including unselected tasks.
     // Removing survivors here makes Fold exit/re-enter and can lose local state
@@ -1707,7 +1706,7 @@ export class WorkspaceStore {
     this.archiveUndo.set(null);
     this.mutationUncertain.set(false); this.uncertainSetup = null;
     this.stopBranchSearch(); this.baseBranches.set(new Map()); this.defaultBranches.set(new Map());
-    this.revision++; this.listRevision++; this.scopeId.set(scope); this.projectWindow.set({ items: [], nextCursor: null }); this.taskRecords.set([]); this.sessionRecords.set(new Map()); this.sessionCursors.set(new Map()); this.detail.set(null); this.chosen.set(null); this.activeProject.set('all'); this.focused.set(false); this.dialogOpen.set(false); this.busy.set(false); this.error.set(null); this.loading.set(false); this.branches.set(new Map()); this.tasksCursor.set(null); this.taskPage.set(false);
+    this.revision++; this.listRevision++; this.scopeId.set(scope); this.projectWindow.set({ items: [], nextCursor: null }); this.taskRecords.set([]); this.sessionRecords.set(new Map()); this.sessionCursors.set(new Map()); this.detail.set(null); this.chosen.set(null); this.activeProject.set('all'); this.dialogOpen.set(false); this.busy.set(false); this.error.set(null); this.loading.set(false); this.branches.set(new Map()); this.tasksCursor.set(null); this.taskPage.set(false);
   }
 }
 

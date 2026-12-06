@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import * as schema from '../database/schema/index.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import type { ToolContext } from '../mcp/tool-registry/tool.types.js';
-import { publishArtefactTool, readArtefactTool, writeArtefactFileTool } from '../mcp/tools/artefacts/index.js';
+import { publishArtefactTool, readArtefactTool, saveTaskArtefactTool, writeArtefactFileTool } from '../mcp/tools/artefacts/index.js';
 import { removeManagedArtefactDirectory } from './task-artefact-directory.js';
 import { resolveNativeArtefactDirectory } from './task-artefact-target.js';
 import { TaskArtefactsService, type ArtefactPublication } from './task-artefacts.service.js';
@@ -74,7 +74,7 @@ describe('task artefact snapshots', () => {
 
   it('accepts each guide example through the publication schema and snapshots document styling offline', async () => {
     for (const { example } of Object.values(artefactRecipes)) {
-      const input = z.object(publishArtefactTool.inputShape).parse(example);
+      const input = z.object(saveTaskArtefactTool.inputShape).parse(example);
       const check = await artefacts.check(1, 1, input, signal);
       expect(artefacts.versions(1, input.id).items).toHaveLength(0);
       const saved = await artefacts.publish(1, 1, input, signal);
@@ -258,7 +258,7 @@ describe('task artefact snapshots', () => {
     expect(artefacts.list(1).items).toEqual([]);
   });
 
-  it('gives the publishing agent a revision link and resolves a referenced chart point in the same task', async () => {
+  it('saves through both tool names and resolves revision links within the same task', async () => {
     const ctx = {
       agentSessionId: 1, signal,
       services: {
@@ -267,7 +267,7 @@ describe('task artefact snapshots', () => {
         tasks: { record: async (id: number) => ({ id }) },
       },
     } as unknown as ToolContext;
-    const result = await publishArtefactTool.handler({
+    const result = await saveTaskArtefactTool.handler({
       ...markdown, format: 'chart', content: undefined,
       chart: { type: 'bar', unit: 'ms', labels: ['First', 'Second'], series: [{ label: 'After', values: [12, 9] }] },
     }, ctx);
@@ -275,7 +275,8 @@ describe('task artefact snapshots', () => {
     expect(result.data).toMatchObject({ chatLink: `[Benchmark](elevenex-artefact:1/benchmark@${revision})` });
     expect((await readArtefactTool.handler({ id: 'benchmark', part: 'point-0-1', offset: 0, revision }, ctx)).data)
       .toMatchObject({ point: { series: 'After', label: 'Second', value: 9, unit: 'ms' } });
-    await artefacts.publish(1, 1, { ...markdown, expectedRevision: revision }, signal);
+    const update = await publishArtefactTool.handler({ ...markdown, expectedRevision: revision }, ctx);
+    expect(update.data).toMatchObject({ artefact: { taskId: 1, id: 'benchmark', version: 2 } });
     const target = `elevenex-artefact:1/benchmark@${revision}#point-0-1`;
     for (const link of [target, `[Benchmark](${target})`]) {
       expect((await readArtefactTool.handler({ link, offset: 0 }, ctx)).data).toMatchObject({
