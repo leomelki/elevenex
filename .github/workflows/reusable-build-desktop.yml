@@ -11,7 +11,13 @@ on:
         description: Release containing the matching runtimes (empty for CI)
         type: string
         default: ''
+      allow-custom-runner:
+        description: Allow routing the Linux checks for this source revision
+        type: boolean
+        default: false
     secrets:
+      BUILD_RUNNER_READ_TOKEN:
+        required: false
       APPLE_CERT_BASE64:
         required: false
       APPLE_CERT_PASSWORD:
@@ -35,9 +41,17 @@ env:
   ELEVENEX_RELEASE_TAG: ${{ inputs.release-tag || format('runtime-{0}', inputs.source-sha) }}
 
 jobs:
+  select-runner:
+    if: inputs.allow-custom-runner && inputs.source-sha == github.sha
+    uses: ./.github/workflows/reusable-select-linux-runner.yml
+    secrets:
+      BUILD_RUNNER_READ_TOKEN: ${{ secrets.BUILD_RUNNER_READ_TOKEN }}
+
   checks:
     name: Lint and test desktop and renderer
-    runs-on: ubuntu-22.04
+    needs: select-runner
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.select-runner.outputs.label || 'ubuntu-22.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -54,7 +68,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/elevenex-electron
-          key: electron-ubuntu-22.04-X64-${{ hashFiles('apps/desktop/package.json') }}
+          key: electron-${{ runner.environment == 'self-hosted' && 'custom-linux' || 'ubuntu-22.04' }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
       - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts
       - run: pnpm desktop:lint
       # The backend archive test launches the bundled binary after extraction.

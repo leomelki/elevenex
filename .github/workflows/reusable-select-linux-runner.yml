@@ -1,0 +1,47 @@
+name: Select optional Linux runner
+
+on:
+  workflow_call:
+    outputs:
+      label:
+        description: Label of an idle Linux runner, or empty for GitHub-hosted
+        value: ${{ jobs.select.outputs.label }}
+    secrets:
+      BUILD_RUNNER_READ_TOKEN:
+        required: false
+
+permissions: {}
+
+jobs:
+  select:
+    # Only route builds from the default branch or the explicitly opted-in branch.
+    if: >-
+      vars.BUILD_RUNNER_LABEL != '' && github.event.deleted != true
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+          || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      label: ${{ steps.lookup.outputs.label }}
+    steps:
+      - id: lookup
+        env:
+          POOL_LABEL: ${{ vars.BUILD_RUNNER_LABEL }}
+          GH_TOKEN: ${{ secrets.BUILD_RUNNER_READ_TOKEN }}
+        shell: bash
+        run: |
+          if [[ ! "$POOL_LABEL" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]*$ || -z "$GH_TOKEN" ]]; then
+            exit 0
+          fi
+
+          # A failed lookup leaves the caller's GitHub-hosted default in place.
+          if runners=$(timeout 15s gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100") &&
+            jq -s -e --arg label "$POOL_LABEL" '
+              any(.[].runners[];
+                .status == "online" and .busy == false and (.os | ascii_downcase) == "linux"
+                and any(.labels[]; .type == "custom" and (.name | ascii_downcase) == ($label | ascii_downcase))
+              )
+            ' <<< "$runners" >/dev/null; then
+            echo "label=$POOL_LABEL" >> "$GITHUB_OUTPUT"
+          fi

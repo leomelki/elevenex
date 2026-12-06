@@ -21,6 +21,7 @@ on:
       - '.github/scripts/**'
       - '.github/workflows/release-assets.yml'
       - '.github/workflows/reusable-build-*.yml'
+      - '.github/workflows/reusable-select-linux-runner.yml'
   workflow_dispatch:
     inputs:
       pull_request:
@@ -96,7 +97,9 @@ jobs:
     with:
       source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
       release-tag: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
+      allow-custom-runner: ${{ !inputs.pull_request }}
     secrets:
+      BUILD_RUNNER_READ_TOKEN: ${{ secrets.BUILD_RUNNER_READ_TOKEN }}
       APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
       APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
       APPLE_ID_EMAIL: ${{ secrets.APPLE_ID_EMAIL }}

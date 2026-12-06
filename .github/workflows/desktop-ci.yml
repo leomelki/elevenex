@@ -29,3 +29,6 @@ jobs:
     uses: ./.github/workflows/reusable-build-desktop.yml
     with:
       source-sha: ${{ github.sha }}
+      allow-custom-runner: ${{ github.event_name == 'workflow_dispatch' }}
+    secrets:
+      BUILD_RUNNER_READ_TOKEN: ${{ secrets.BUILD_RUNNER_READ_TOKEN }}
