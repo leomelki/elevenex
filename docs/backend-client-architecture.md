@@ -464,10 +464,11 @@ validates arity, scope and reply/task identity. Backend recovery reads the saved
 failed task and delegates to the existing consent/checkout rules; raw errors,
 configuration, caller-chosen paths and arbitrary setup patches stay outside this
 operation. Uncertain setup writes require durable reconciliation.
-Quota failures expose a safe count/limit explanation and optional
-`canExceedWorktreeLimit` flag while retaining the existing `other` issue code for
-older desktop clients. Explicit quota recovery delegates to `confirmOverLimit`
-on the saved task; it does not change the configured repository limit.
+Worktree allocation has no per-repository count cap. Tasks saved with a quota
+failure can retry normally, and the named recovery remains accepted for older
+clients. The legacy settings and quota replies report `0` for unlimited.
+Legacy limit settings and confirmation fields are accepted for compatibility
+and have no effect on allocation.
 
 Session rows may include `canDelete`, an optional engine-owned eligibility flag.
 The named `workspaceDeleteSession(scope, {taskId, sessionId})` permanently removes

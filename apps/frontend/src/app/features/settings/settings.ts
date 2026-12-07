@@ -14,23 +14,19 @@ import {
   lucideGitPullRequest,
   lucideGlobe,
   lucideGripVertical,
-  lucideMinus,
   lucideMonitor,
   lucideNotebookPen,
   lucidePanelRight,
   lucidePlay,
-  lucidePlus,
   lucideRotateCcw,
   lucideSettings,
   lucideSparkles,
   lucideSquareTerminal,
-  lucideTriangleAlert,
 } from '@ng-icons/lucide';
 import { toast } from 'ngx-sonner';
 import { AppSettingsService } from '@/shared/services/app-settings.service';
 import {
   DefaultClaudeSessionSurface,
-  MAX_WORKTREES_PER_REPO_CEILING,
   MAX_RUN_TIME_LIMIT_HOURS,
 } from '@/shared/models/app-settings.model';
 import { ZardButtonComponent } from '@/shared/components/button';
@@ -75,17 +71,14 @@ import {
       lucideGitPullRequest,
       lucideGlobe,
       lucideGripVertical,
-      lucideMinus,
       lucideMonitor,
       lucideNotebookPen,
       lucidePanelRight,
       lucidePlay,
-      lucidePlus,
       lucideRotateCcw,
       lucideSettings,
       lucideSparkles,
       lucideSquareTerminal,
-      lucideTriangleAlert,
     }),
   ],
 })
@@ -96,13 +89,6 @@ export class Settings {
 
   readonly frontendSha = FRONTEND_GIT_SHA.slice(0, 7);
   readonly backendSha = signal('...');
-  readonly maxWorktreesCeiling = MAX_WORKTREES_PER_REPO_CEILING;
-  readonly maxWorktreesPerRepo = computed(() => this.appSettings.settings().maxWorktreesPerRepo);
-  /**
-   * Kept separate from `appSettings.error()` so a rejected keystroke ("101")
-   * reads as feedback on this field rather than as a failed save.
-   */
-  readonly maxWorktreesError = signal<string | null>(null);
   readonly maxRunTimeLimitHours = MAX_RUN_TIME_LIMIT_HOURS;
   readonly runTimeLimitHours = computed(() => this.appSettings.settings().runTimeLimitHours);
   readonly runTimeLimitError = signal<string | null>(null);
@@ -130,25 +116,6 @@ export class Settings {
     void this.appSettings
       .saveDefaultClaudeSessionSurface(surface)
       .catch(() => toast.error('Could not save settings.'));
-  }
-
-  stepMaxWorktrees(delta: -1 | 1): void {
-    void this.saveMaxWorktrees(this.maxWorktreesPerRepo() + delta);
-  }
-
-  /**
-   * Saves on every accepted edit — like the rest of this page, which has no
-   * save button. An out-of-range or half-typed value is reported inline and
-   * left unsaved rather than clamped, so the field never silently disagrees
-   * with what the user meant.
-   */
-  onMaxWorktreesInput(value: number | string | null): void {
-    const parsed = typeof value === 'string' ? Number(value.trim()) : value;
-    if (parsed === null || parsed === undefined || Number.isNaN(parsed)) {
-      this.maxWorktreesError.set('Enter a whole number (0 removes the limit).');
-      return;
-    }
-    void this.saveMaxWorktrees(parsed);
   }
 
   async onRunTimeLimitChange(value: string): Promise<void> {
@@ -235,26 +202,6 @@ export class Settings {
     }
 
     window.open(url, '_blank', 'noopener,noreferrer');
-  }
-
-  private saveMaxWorktrees(value: number): Promise<void> {
-    if (this.appSettings.saving() || value === this.maxWorktreesPerRepo()) {
-      return Promise.resolve();
-    }
-    if (!Number.isInteger(value) || value < 0 || value > this.maxWorktreesCeiling) {
-      this.maxWorktreesError.set(
-        `Pick a whole number between 0 and ${this.maxWorktreesCeiling} (0 removes the limit).`,
-      );
-      return Promise.resolve();
-    }
-
-    this.maxWorktreesError.set(null);
-    return this.appSettings
-      .saveMaxWorktreesPerRepo(value)
-      .then(() => undefined)
-      .catch(() => {
-        toast.error('Could not save the worktree limit.');
-      });
   }
 
   private saveToolbarButtons(buttons: SessionToolbarButtonPreference[]): Promise<void> {

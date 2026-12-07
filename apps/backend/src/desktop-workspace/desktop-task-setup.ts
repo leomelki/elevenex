@@ -72,21 +72,11 @@ export function desktopTaskSetupIssue(
       closeFailed: true,
     };
   if (code === 'worktree_limit_reached') {
-    const { count, limit } = error;
-    const validQuota =
-      typeof count === 'number' &&
-      Number.isSafeInteger(count) &&
-      typeof limit === 'number' &&
-      Number.isSafeInteger(limit) &&
-      limit > 0 &&
-      count >= limit;
     return {
-      // Keep the existing code vocabulary for older desktop clients.
       code: 'other',
-      message: validQuota
-        ? `This repository has ${count} workspaces, meeting or exceeding the configured limit of ${limit}. Your task has been saved. Free a workspace and retry, or create one above the limit for this task.`
-        : 'This repository has reached its workspace limit. Your task has been saved. Free a workspace and retry, or create one above the limit for this task.',
+      message: 'Your task was saved when this repository still had a workspace limit. Retry setup to prepare its workspace.',
       canUseSnapshot: false,
+      // Older clients can still submit their named retry action for this failure.
       canExceedWorktreeLimit: true,
     };
   }

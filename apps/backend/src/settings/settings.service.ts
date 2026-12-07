@@ -21,7 +21,6 @@ import {
   DEFAULT_AGENT_PROVIDER,
   DEFAULT_AGENT_PROVIDERS,
   DEFAULT_CLAUDE_SESSION_SURFACE,
-  DEFAULT_MAX_WORKTREES_PER_REPO,
   DEFAULT_RUN_TIME_LIMIT_HOURS,
   MAX_RUN_TIME_LIMIT_HOURS,
   DEFAULT_SPEECH_TO_TEXT_SETTINGS,
@@ -144,7 +143,7 @@ export class SettingsService implements OnModuleInit {
         defaultModelByProvider: {},
         defaultReasoningEffortByProvider: {},
         agentModelPresets: [],
-        maxWorktreesPerRepo: DEFAULT_MAX_WORKTREES_PER_REPO,
+        maxWorktreesPerRepo: 0,
         leadsMaxRunningAgents:12,
         runTimeLimitHours: DEFAULT_RUN_TIME_LIMIT_HOURS,
         speechToText,
@@ -533,17 +532,6 @@ export class SettingsService implements OnModuleInit {
     return next.change;
   }
 
-  /**
-   * Worktrees a repo may hold before creating another one needs the human's
-   * go-ahead. `0` means the cap is off. Read fresh rather than cached: it is
-   * only consulted on worktree creation, never on a hot path, and a stale cap
-   * would be read as the human's answer to a question they never saw.
-   */
-  async getMaxWorktreesPerRepo(): Promise<number> {
-    const settings = await this.findOne();
-    return settings.maxWorktreesPerRepo;
-  }
-
   async update(input: UpdateAppSettingsInput): Promise<AppSettings> {
     const current = await this.findOne();
     const defaultClaudeSessionSurface =
@@ -615,10 +603,8 @@ export class SettingsService implements OnModuleInit {
 
     const leadsMaxRunningAgents=input.leadsMaxRunningAgents??current.leadsMaxRunningAgents??12;
     if(!Number.isSafeInteger(leadsMaxRunningAgents)||leadsMaxRunningAgents<1||leadsMaxRunningAgents>100)throw new BadRequestException('Choose a machine limit between 1 and 100 lead agents.');
-    const maxWorktreesPerRepo =
-      input.maxWorktreesPerRepo === undefined
-        ? current.maxWorktreesPerRepo
-        : this.assertMaxWorktreesPerRepo(input.maxWorktreesPerRepo);
+    if (input.maxWorktreesPerRepo !== undefined)
+      this.assertMaxWorktreesPerRepo(input.maxWorktreesPerRepo);
 
     const speechToText = this.mergeSpeechToTextSettings(
       current.speechToText,
@@ -634,7 +620,6 @@ export class SettingsService implements OnModuleInit {
     const row = {
       defaultClaudeSessionSurface,
       defaultAgentProvider,
-      maxWorktreesPerRepo,
       leadsMaxRunningAgents,
       runTimeLimitHours,
       sessionToolbarButtons: this.serializeSessionToolbarButtons(
@@ -693,7 +678,6 @@ export class SettingsService implements OnModuleInit {
     const row = {
       defaultClaudeSessionSurface,
       defaultAgentProvider: input.defaultAgentProvider,
-      maxWorktreesPerRepo: current.maxWorktreesPerRepo,
       runTimeLimitHours: current.runTimeLimitHours,
       sessionToolbarButtons: this.serializeSessionToolbarButtons(
         current.sessionToolbarButtons,
@@ -813,9 +797,7 @@ export class SettingsService implements OnModuleInit {
       defaultReasoningEffortByProvider,
       agentModelPresets,
       leadsMaxRunningAgents:row.leadsMaxRunningAgents??12,
-      maxWorktreesPerRepo: this.parseMaxWorktreesPerRepo(
-        row.maxWorktreesPerRepo,
-      ),
+      maxWorktreesPerRepo: 0,
       runTimeLimitHours: this.runTimeLimitHours,
       speechToText,
       // Only ever a boolean — `row.speechToTextApiKey` must not appear in the
@@ -1106,7 +1088,7 @@ export class SettingsService implements OnModuleInit {
     }
   }
 
-  private assertMaxWorktreesPerRepo(value: number): number {
+  private assertMaxWorktreesPerRepo(value: number): void {
     if (
       typeof value !== 'number' ||
       !Number.isInteger(value) ||
@@ -1114,10 +1096,9 @@ export class SettingsService implements OnModuleInit {
       value > MAX_WORKTREES_PER_REPO_CEILING
     ) {
       throw new BadRequestException(
-        `Worktree limit must be a whole number between 0 and ${MAX_WORKTREES_PER_REPO_CEILING} (0 disables the limit).`,
+        `Deprecated maxWorktreesPerRepo must be a whole number between 0 and ${MAX_WORKTREES_PER_REPO_CEILING}.`,
       );
     }
-    return value;
   }
 
   private isValidRunTimeLimitHours(value: unknown): value is number {
@@ -1134,19 +1115,6 @@ export class SettingsService implements OnModuleInit {
       throw new BadRequestException(
         `Run time limit must be between 0 and ${MAX_RUN_TIME_LIMIT_HOURS} hours (0 disables the limit).`,
       );
-    }
-    return value;
-  }
-
-  /** Tolerant of hand-edited rows: an unusable value falls back to the default. */
-  private parseMaxWorktreesPerRepo(value: number | null | undefined): number {
-    if (
-      typeof value !== 'number' ||
-      !Number.isInteger(value) ||
-      value < 0 ||
-      value > MAX_WORKTREES_PER_REPO_CEILING
-    ) {
-      return DEFAULT_MAX_WORKTREES_PER_REPO;
     }
     return value;
   }

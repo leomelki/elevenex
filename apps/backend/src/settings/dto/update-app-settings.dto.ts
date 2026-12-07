@@ -85,7 +85,7 @@ export class UpdateAppSettingsDto {
   @Type(() => SessionToolbarButtonDto)
   sessionToolbarButtons?: SessionToolbarButtonDto[] | null;
 
-  /** Worktrees allowed per repo before creation must be confirmed; 0 = no cap. */
+  /** @deprecated Accepted for older clients and ignored. */
   @IsOptional()
   @IsInt()
   @Min(0)

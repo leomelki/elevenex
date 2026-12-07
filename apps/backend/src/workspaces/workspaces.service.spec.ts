@@ -123,7 +123,6 @@ describe('WorkspacesService', () => {
       sessionsServiceMock as unknown as SessionsService,
       projectsServiceMock as unknown as ProjectsService,
       { getStatus: jest.fn() } as never,
-      { getMaxWorktreesPerRepo: jest.fn() } as never,
     );
     service = new WorkspacesService(
       db,

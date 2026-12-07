@@ -4,7 +4,6 @@ import { UpdateAppSettingsDto } from './dto/update-app-settings.dto.js';
 import { SettingsService } from './settings.service.js';
 import { createTestDb } from '../database/testing/create-test-db.js';
 import {
-  DEFAULT_MAX_WORKTREES_PER_REPO,
   DEFAULT_SPEECH_TO_TEXT_SETTINGS,
   MAX_WORKTREES_PER_REPO_CEILING,
 } from './settings.types.js';
@@ -326,7 +325,7 @@ describe('SettingsService', () => {
       defaultModelByProvider: {},
       defaultReasoningEffortByProvider: {},
       agentModelPresets: [],
-      maxWorktreesPerRepo: DEFAULT_MAX_WORKTREES_PER_REPO,
+      maxWorktreesPerRepo: 0,
       leadsMaxRunningAgents: 12,
       runTimeLimitHours: 0,
       speechToText: DEFAULT_SPEECH_TO_TEXT_SETTINGS,
@@ -1124,28 +1123,22 @@ describe('SettingsService', () => {
     });
   });
 
-  describe('worktree limit', () => {
-    it('stores a new limit and reads it back', async () => {
-      const { db, getRows } = createDbMock();
+  describe('legacy worktree limit settings', () => {
+    it('reports unlimited and preserves stored values through writes and onboarding', async () => {
+      const { db, getRows } = createDbMock([{ id: 1, maxWorktreesPerRepo: 5 }]);
       const service = new SettingsService(db);
 
-      const settings = await service.update({ maxWorktreesPerRepo: 12 });
-
-      expect(settings.maxWorktreesPerRepo).toBe(12);
-      expect(getRows()[0]).toMatchObject({ maxWorktreesPerRepo: 12 });
-      await expect(service.getMaxWorktreesPerRepo()).resolves.toBe(12);
-    });
-
-    it('accepts 0 as "no limit"', async () => {
-      const { db } = createDbMock();
-      const service = new SettingsService(db);
-
+      await expect(service.findOne()).resolves.toMatchObject({ maxWorktreesPerRepo: 0 });
+      await expect(service.update({ maxWorktreesPerRepo: 12 })).resolves.toMatchObject({
+        maxWorktreesPerRepo: 0,
+      });
       await expect(
-        service.update({ maxWorktreesPerRepo: 0 }),
+        service.completeOnboarding({ defaultAgentProvider: 'claude' }),
       ).resolves.toMatchObject({ maxWorktreesPerRepo: 0 });
+      expect(getRows()[0]).toMatchObject({ maxWorktreesPerRepo: 5 });
     });
 
-    it('rejects negative, fractional and absurd limits', async () => {
+    it('preserves validation of legacy patches', async () => {
       const { db } = createDbMock();
       const service = new SettingsService(db);
 
@@ -1154,39 +1147,6 @@ describe('SettingsService', () => {
           service.update({ maxWorktreesPerRepo: value }),
         ).rejects.toBeInstanceOf(BadRequestException);
       }
-    });
-
-    it('keeps the stored limit when another setting is patched', async () => {
-      const { db } = createDbMock();
-      const service = new SettingsService(db);
-
-      await service.update({ maxWorktreesPerRepo: 3 });
-      const settings = await service.update({ defaultAgentProvider: 'codex' });
-
-      expect(settings.maxWorktreesPerRepo).toBe(3);
-    });
-
-    it('preserves the limit through onboarding', async () => {
-      const { db } = createDbMock();
-      const service = new SettingsService(db);
-
-      await service.update({ maxWorktreesPerRepo: 2 });
-      const settings = await service.completeOnboarding({
-        defaultAgentProvider: 'claude',
-      });
-
-      expect(settings.maxWorktreesPerRepo).toBe(2);
-    });
-
-    it('falls back to the default for a hand-edited row', async () => {
-      const { db } = createDbMock([
-        { id: 1, maxWorktreesPerRepo: -7, createdAt: 'c', updatedAt: 'u' },
-      ]);
-      const service = new SettingsService(db);
-
-      await expect(service.getMaxWorktreesPerRepo()).resolves.toBe(
-        DEFAULT_MAX_WORKTREES_PER_REPO,
-      );
     });
   });
 });

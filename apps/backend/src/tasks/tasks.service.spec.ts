@@ -115,7 +115,7 @@ describe('Task lifecycle with real Git and migrations', () => {
   let stopSession: jest.Mock;
   let releaseSession: jest.Mock;
   let reactivateRuntime: jest.Mock;
-  let assertWithinWorktreeLimit: jest.Mock;
+  let allocator: TaskWorktreeAllocator;
   let assertProjectIsActive: jest.Mock;
 
   beforeEach(async () => {
@@ -211,14 +211,10 @@ describe('Task lifecycle with real Git and migrations', () => {
     stopSession = sessions.archiveAndStop;
     releaseSession = sessions.stopForWorktreeRelease;
     reactivateRuntime = sessions.reactivateRuntime;
-    assertWithinWorktreeLimit = jest.fn();
-    const allocator = new TaskWorktreeAllocator(
+    allocator = new TaskWorktreeAllocator(
       db,
       gitService,
       new WorktreesService(),
-      {
-        assertWithinWorktreeLimit,
-      } as unknown as WorktreePoolService,
       hooks as unknown as ClaudeHooksService,
       terminals as unknown as UserPtyManager,
       actions as unknown as ActionsService,
@@ -877,7 +873,7 @@ describe('Task lifecycle with real Git and migrations', () => {
   });
 
   it('rejects consent for an old failure if setup changed before the recovery acquired its lock', async () => {
-    assertWithinWorktreeLimit.mockRejectedValueOnce(new Error('Initial failure'));
+    jest.spyOn(allocator, 'allocate').mockRejectedValueOnce(new Error('Initial failure'));
     const task = await create('stale-recovery');
     await db.update(schema.workspaces).set({ taskError: JSON.stringify({ code: 'environment_busy' }) }).where(eq(schema.workspaces.id, task.id));
     await expect(service.retry(task.id, { confirmExternal: true }, task.taskError)).rejects.toThrow('setup changed');
@@ -1003,7 +999,7 @@ describe('Task lifecycle with real Git and migrations', () => {
   );
 
   it('preserves new-branch setup when an availability failure occurred during preparation', async () => {
-    assertWithinWorktreeLimit.mockRejectedValueOnce(
+    jest.spyOn(allocator, 'allocate').mockRejectedValueOnce(
       new ConflictException({
         code: 'environment_missing',
         message: 'Storage unavailable during setup',
@@ -1529,13 +1525,9 @@ describe('Task lifecycle with real Git and migrations', () => {
   it.each([undefined, null])(
     'preserves saved setup when a validated confirmation retry contains absent fields (%s)',
     async (absent) => {
-      assertWithinWorktreeLimit.mockImplementation(async (_repo, confirmed) => {
-        if (!confirmed)
-          throw new ConflictException({
-            code: 'worktree_limit_reached',
-            message: 'Confirm to create another worktree.',
-          });
-      });
+      jest.spyOn(allocator, 'allocate').mockRejectedValueOnce(
+        new ConflictException({ code: 'worktree_limit_reached', count: 5, limit: 5 }),
+      );
       const task = await create('confirmed-task', {
         environment: 'new',
         useSavedRef: true,
@@ -1701,9 +1693,6 @@ describe('Task lifecycle with real Git and migrations', () => {
       {} as SessionsService,
       {} as ProjectsService,
       hooks as unknown as ClaudeHooksService,
-      {
-        getMaxWorktreesPerRepo: jest.fn(async () => 0),
-      } as unknown as SettingsService,
     );
     const task = await service.create(repo.id, {
       requestId: randomUUID(),
@@ -1727,6 +1716,26 @@ describe('Task lifecycle with real Git and migrations', () => {
       linkStatus: 'linked',
       error: null,
     });
+  });
+
+
+  it('allocates a sixth worktree without confirmation when five are already registered', async () => {
+    await db.insert(schema.appSettings).values({ id: 1, maxWorktreesPerRepo: 5 });
+    const git = worktreeSimpleGit(repoPath);
+    for (let index = 1; index <= 5; index++) {
+      await git.raw(['worktree', 'add', '--detach', join(root, 'existing-' + index), 'main']);
+    }
+
+    const task = await create('sixth-worktree');
+
+    expect(task).toMatchObject({
+      taskState: 'ready',
+      taskBranch: 'sixth-worktree',
+      error: null,
+    });
+    const worktrees = await new WorktreesService().listWorktrees(repoPath);
+    expect(worktrees).toHaveLength(7); // Main checkout plus six linked worktrees.
+    expect(worktrees.find((worktree) => worktree.branch === 'sixth-worktree')).toBeDefined();
   });
 
   it('creates one task per request, with a stopped initial session and independent display name', async () => {
