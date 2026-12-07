@@ -234,7 +234,7 @@ export class OrchestratorLaunches
               name: entry.title,
               branch,
               ...(base ? { base: `refs/heads/${base}` } : {}),
-              preset: lead.taskPreset,
+              preset: entry.agent ?? lead.taskPreset,
             },
             prompt: assignmentText(
               entry.title,
@@ -584,6 +584,10 @@ export class OrchestratorLaunches
       await this.runtime
         .getProviderFeature(setup.preset.provider, 'setReasoningEffort')
         .setReasoningEffort(session.id, setup.preset.reasoningEffort);
+    if ('fastMode' in setup.preset && setup.preset.fastMode !== undefined)
+      await this.runtime
+        .getProviderFeature(setup.preset.provider, 'setFastMode')
+        .setFastMode(session.id, setup.preset.fastMode);
     if (!isHost && setup.permissions)
       await this.runtime
         .getProviderFeature(setup.preset.provider, 'setPermissionMode')

@@ -98,6 +98,7 @@ export class ComposerComponent implements OnChanges {
   }
   readonly mode = input<ConversationMode>("code");
   readonly agent = input<AgentConfig>();
+  readonly agentPurpose = input('');
   readonly harnesses = input<readonly AgentHarness[]>([]);
   readonly hideAgent = input(false);
   readonly agentLocked = input(true);

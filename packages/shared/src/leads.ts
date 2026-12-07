@@ -23,10 +23,13 @@ const host = record({
   provider: choice('codex'),
   model: optional(string(128, 1)),
 });
+export const LEAD_WORKER_PROVIDERS = ['claude', 'codex', 'opencode', 'pi'] as const;
+const workerProvider = choice(...LEAD_WORKER_PROVIDERS);
 const agent = record({
-  provider: choice('claude', 'codex', 'opencode', 'pi'),
-  model: optional(string(128, 1)),
-  reasoningEffort: optional(string(32, 1)),
+  provider: workerProvider,
+  model: optional(string(200, 1)),
+  reasoningEffort: optional(string(100, 1)),
+  fastMode: optional(bool),
 });
 const pageQuery = {
   limit: optional(integer(1, 100)),
@@ -79,6 +82,7 @@ const entry = record({
   scope: list(string(256, 1), 20),
   after: list(string(80, 1), 40),
   base: choice('default', 'stacked', 'after_merge'),
+  agent: optional(agent),
   origin: choice('planned', 'adopted'),
   taskId: nullable(id),
   agentSessionId: nullable(id),
@@ -277,6 +281,22 @@ export const leadOperations = {
     true,
   ),
   briefsGet: operation(id, brief),
+  workStartAgentCatalog: operation(
+    record({ provider: optional(workerProvider), refresh: optional(bool) }),
+    record({
+      provider: workerProvider,
+      models: list(record({
+        id: string(200, 1), label: string(200),
+        reasoningEfforts: list(string(100, 1), 20), supportsFastMode: bool,
+      }), 100),
+      model: nullable(string(200, 1)),
+      reasoning: nullable(string(100, 1)),
+      fast: bool,
+      reasoningAvailable: bool,
+      fastAvailable: bool,
+      error: nullable(string(300)),
+    }),
+  ),
   tasksCreateWithSession: operation(
     record({
       projectId: id,

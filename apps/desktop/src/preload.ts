@@ -104,6 +104,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   decisionsAnswer: (...args) => invoke('orchestrators:decisionsAnswer', ...args),
   briefsGet: (...args) => invoke('orchestrators:briefsGet', ...args),
   tasksCreateWithSession: (...args) => invoke('orchestrators:tasksCreateWithSession', ...args),
+  workStartAgentCatalog: (...args) => invoke('orchestrators:workStartAgentCatalog', ...args),
   taskReviewList: (...args) => invoke('task-review:list', ...args),
   taskReviewFile: (...args) => invoke('task-review:file', ...args),
   taskReviewCancel: (...args) => invoke('task-review:cancel', ...args),

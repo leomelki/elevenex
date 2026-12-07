@@ -1,12 +1,17 @@
 @let task = mode() === 'task';
 @let busy = start.busy();
+@let worker = start.worker;
 <ex-work-start [mode]="mode()" (modeChange)="modeChange.emit($event)" [project]="start.project()"
   [suggestLead]="task && start.suggestLead()" [busy]="busy" [error]="start.error()" [notice]="notice()"
   (retry)="submit(start.draft())" (example)="example($event)">
   <ex-composer [draft]="start.draft()" (draftChange)="start.setDraft($event)" [clearOnSubmit]="false"
     [submitLabel]="label()" [submitLabelVisible]="false" [placeholder]="placeholder()"
     [sending]="busy" [submissionDisabled]="!startable() || !start.draft().trim()"
-    [hideAgent]="true" [showSettings]="false" [showTools]="false" [showFork]="false" [showSavePreset]="false"
+    [agent]="worker.agent()" [harnesses]="worker.harnesses()" [agentLocked]="false" [agentPurpose]="task ? '' : 'Default worker'"
+    [settingsDisabled]="busy" [modelsLoading]="worker.loading()" [modelsError]="worker.error()" [modelsRefreshAvailable]="worker.available"
+    [reasoningAvailable]="worker.catalog()?.reasoningAvailable ?? false" [fastAvailable]="worker.catalog()?.fastAvailable ?? false"
+    (agentChanged)="worker.change($event)" (modelsRefreshRequested)="worker.refresh()"
+    [showSettings]="false" [showTools]="false" [showFork]="false" [showSavePreset]="false"
     [mentionsEnabled]="false" [showDictation]="false" [stoppable]="false" [modeAvailable]="false"
     (submitted)="submit($event.text)">
     <div composerSettings class="settings" role="group" [attr.aria-label]="task ? 'Where the task runs' : 'Where the lead works'">
@@ -32,14 +37,7 @@
           [disabled]="busy || !start.repository()"
           (opened)="start.searchBranches('')" (closed)="start.cancelBranchSearch()" (searched)="start.searchBranches($event)"
           (existingChosen)="chooseExisting($event)" (newChosen)="start.chooseNewBranch()" />
-        <ex-dropdown class="agent" label="Agent" appearance="quiet" icon="agent"
-          [options]="harnessOptions" [value]="start.harness().provider" [disabled]="busy" (changed)="chooseHarness($event)" />
       } @else {
-        <span class="readonly" title="The lead reads the repository’s default branch in a read-only checkout.">
-          <ex-icon name="lock" [size]="12" />Read-only checkout
-        </span>
-        <ex-dropdown class="agent" label="Tasks run on" prefix="Tasks on" appearance="quiet"
-          [options]="harnessOptions" [value]="start.harness().provider" [disabled]="busy" (changed)="chooseHarness($event)" />
         <ex-dropdown class="autonomy" label="Autonomy" prefix="Autonomy:" appearance="quiet"
           [options]="autonomyOptions" [value]="start.autonomy()" [disabled]="busy" (changed)="setAutonomy($event)" />
       }

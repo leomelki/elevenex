@@ -27,6 +27,7 @@ own attention shortcuts and the header **+** opens the ordinary New task dialog.
 | `DecisionsStore` | Open decision pages, side cache for settled/focused decisions, brief LRU, per-decision answer lifecycle (`saving → sent → acted`, `error`, `conflict`, `withdrawn`). |
 | `LeadsWorkspace` | Pure derivations: your tasks vs led tasks, lead rows, header view, merged Needs you list, a 30 s clock. |
 | `WorkStartController` | The shared Task and Lead draft, launch project and repository, branch search, harness choice and start requests. |
+| `WorkStartAgent` | The session composer’s agent picker configuration before a session exists. Reads the machine’s default and per-harness catalogs, then keeps per-harness choices within the scoped draft. |
 | `WorkStartView` | Composes `WorkStart`, the ordinary `Composer` and its toolbar controls over `WorkStartController`; activates the controller for its lifetime. |
 | `lead-views.ts` | Pure mapping from `@elevenex/shared` lead records to the family view models. |
 | `*.component.ts` | Containers composing the family components into the sidebar, main area, side panel, task header and toasts. |
@@ -53,6 +54,10 @@ connected workspace (window) has its own instances and cleans them up with it.
   The branch picker requests a bounded search for the selected repository and
   submits the chosen full ref when the engine supplies one. A new task uses
   the repository's configured base when available.
+- Task mode applies the chosen harness, model and supported settings to its
+  first session. Lead mode stores them as the default worker. The lead can
+  set an optional per-entry agent override through `set_plan` or `start_tasks`.
+  The launch records the effective worker when the entry starts.
 - Ownership moves expect the task's ownership version. The override is shown
   at once and retired when the task window reports that version; a failure
   rolls it back. Undo is offered only while the version is unchanged; otherwise

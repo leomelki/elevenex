@@ -6,11 +6,12 @@ import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-cli
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { LeadsStore } from './leads.store';
 import { WorkStartController } from './work-start.controller';
+import { WorkStartAgent } from './work-start-agent';
 
 const ok = <T>(value: T): BackendResult<T> => ({ ok: true, value });
 async function flush(): Promise<void> { for (let index = 0; index < 20; index++) await Promise.resolve(); }
 
-function setup() {
+function setup(withAgentCatalog = false) {
   const created: LeadInput<'tasksCreateWithSession'>[] = [];
   const branches: WorkspaceBranch[] = [{
     name: 'origin/feat/x', ref: 'refs/remotes/origin/feat/x', remoteBranch: 'feat/x',
@@ -23,24 +24,30 @@ function setup() {
       : { id: 3, projectId: 2, name: 'mobile', path: '/mobile', defaultBase: null }], nextCursor: null },
   }));
   const workspaceBranches = vi.fn(async () => ok<readonly WorkspaceBranch[]>(branches));
+  const catalog = vi.fn(async (_scope: string, input: LeadInput<'workStartAgentCatalog'>) => ok<LeadResult<'workStartAgentCatalog'>>({
+    provider: input.provider ?? 'codex',
+    models: [{ id: 'default', label: 'Default', reasoningEfforts: ['medium'], supportsFastMode: false }],
+    model: 'default', reasoning: 'medium', fast: false, reasoningAvailable: true, fastAvailable: true, error: null,
+  }));
   const bridge: Partial<ElevenexBridge> = {
     tasksCreateWithSession: vi.fn(async (_scope: string, input: LeadInput<'tasksCreateWithSession'>): Promise<BackendResult<LeadResult<'tasksCreateWithSession'>>> => {
       created.push(input); return ok({ taskId: 9, sessionId: null });
     }),
     workspaceProject,
     workspaceBranches,
+    ...(withAgentCatalog ? { workStartAgentCatalog: catalog } : {}),
   };
   const workspace = {
     activeProject: signal('all'), projects: signal([{ id: '1', name: 'Web' }, { id: '2', name: 'Mobile' }]),
     openSession: vi.fn(async () => null), loadTasks: vi.fn(async () => undefined),
   };
-  const leads = { scopeId: signal<string | null>('scope'), closeMain: vi.fn(), create: vi.fn(), creating: signal(null) };
-  TestBed.configureTestingModule({ providers: [WorkStartController,
+  const leads = { scopeId: signal<string | null>('scope'), main: signal(null), closeMain: vi.fn(), create: vi.fn(), creating: signal(null) };
+  TestBed.configureTestingModule({ providers: [WorkStartController, WorkStartAgent,
     { provide: ELEVENEX_BRIDGE, useValue: bridge }, { provide: WorkspaceStore, useValue: workspace }, { provide: LeadsStore, useValue: leads },
     { provide: BackendClientService, useValue: { state: signal({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' } } }) } }] });
   const start = TestBed.inject(WorkStartController);
   start.activate();
-  return { start, created, workspaceBranches, workspaceProject };
+  return { start, created, workspaceBranches, workspaceProject, catalog, leads };
 }
 
 async function settleProject(): Promise<void> { TestBed.tick(); await flush(); }
@@ -48,6 +55,25 @@ async function settleProject(): Promise<void> { TestBed.tick(); await flush(); }
 afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); });
 
 describe('WorkStartController', () => {
+  it('uses the session default and sends the selected configuration for both task and lead workers', async () => {
+    const { start, created, catalog, leads } = setup(true);
+    await settleProject();
+    expect(catalog).toHaveBeenCalledWith('scope', {});
+    expect(start.worker.agent().harness).toBe('codex');
+    start.worker.change({ harness: 'claude', mark: 'claude', model: '' });
+    await settleProject();
+    expect(catalog).toHaveBeenCalledWith('scope', { provider: 'claude' });
+    start.worker.change({ harness: 'claude', mark: 'claude', model: 'opus', thinking: 'high', fast: true });
+    const preset = { provider: 'claude', model: 'opus', reasoningEffort: 'high', fastMode: true };
+    expect(await start.start('task', 'Check the release')).toBe(true);
+    expect(created[0]?.preset).toEqual(preset);
+    leads.create.mockResolvedValue({ id: 8 });
+    expect(await start.start('lead', 'Coordinate the release')).toBe(true);
+    expect(leads.create).toHaveBeenCalledWith(expect.objectContaining({
+      taskPreset: preset, leadAgent: { provider: 'codex' },
+    }));
+  });
+
   it('starts a new branch from the repository base ref', async () => {
     const { start, created } = setup();
     await settleProject();

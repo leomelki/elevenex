@@ -84,7 +84,7 @@ export default async function* (capture) {
   assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), branchTrigger), true, 'the branch trigger regains focus');
   yield { name: 'light-task-existing-branch', inspect: ['ex-work-start ex-composer', branchTrigger] };
   await capture.click('ex-work-start ex-composer .send');
-  await capture.waitFor(() => !document.querySelector('ex-work-start'));
+  await capture.waitFor(() => !document.querySelector('ex-work-start') && document.querySelector('ex-session-chat'));
   const taskStart = await demo(component => component.fixture.sentTaskStarts.at(-1));
   assert.equal(taskStart.mode, 'existing');
   assert.equal(taskStart.branch, 'refs/remotes/origin/release/candidate');
@@ -95,8 +95,16 @@ export default async function* (capture) {
   await capture.fill('ex-work-start ex-composer textarea', draft); await finish();
   assert.match(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer .send:not(.labelled)')?.getAttribute('aria-label') ?? ''), /Start task/);
   yield { name: 'light-workstart-task', inspect: ['ex-work-start'] };
+  await capture.click('ex-work-start ex-agent-picker .trigger');
+  await capture.waitFor(() => document.querySelector('ex-agent-menu [role="option"][data-label="Opus"]'));
+  await finish();
+  yield { name: 'light-workstart-agent-picker', inspect: ['ex-work-start ex-agent-picker', 'ex-agent-menu'] };
+  await capture.click('ex-agent-menu [role="option"][data-label="Opus"]');
+  await capture.press('Escape');
+  await finish();
   await clickText('ex-work-start .switch button', 'Lead'); await finish();
   assert.equal(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer textarea')?.value), draft, 'the draft survives the switch');
+  assert.match(await capture.evaluate(() => document.querySelector('ex-work-start ex-agent-picker .trigger')?.getAttribute('aria-label') ?? ''), /default worker.*Opus/);
   assert.match(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer .send:not(.labelled)')?.getAttribute('aria-label') ?? ''), /Start lead/);
 
   // A failed start keeps the draft, says why and offers Retry; Retry starts it.
@@ -117,6 +125,8 @@ export default async function* (capture) {
     return !!caption && caption.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1;
   }), true, 'the selected lead surface contains its caption');
   assert.equal(await demo(component => component.fixture.sentLeadCreates.length), 2, 'one failed and one retried create');
+  assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.taskPreset.model), 'opus', 'the selected model becomes the lead’s default worker');
+  assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.leadAgent.provider), 'codex', 'the lead keeps its own host');
   assert.equal(await demo(component => component.fixture.sentLeadCreates[0].requestId === component.fixture.sentLeadCreates[1].requestId), true, 'Retry reuses the request ID');
   yield { name: 'light-lead-started', inspect: ['ex-lead-outline', 'ex-machine-workspace main'] };
 
@@ -179,6 +189,12 @@ export default async function* (capture) {
   await capture.hover('ex-work-start h1');
   await finish();
   yield { name: 'dark-narrow-workstart-lead', inspect: ['ex-work-start'] };
+  await capture.click('ex-work-start ex-agent-picker .trigger');
+  await capture.waitFor(() => document.querySelector('ex-agent-menu [role="option"][data-label="Opus"]'));
+  await finish();
+  yield { name: 'dark-lead-worker-picker', inspect: ['ex-work-start ex-agent-picker', 'ex-agent-menu'] };
+  await capture.press('Escape');
+  await finish();
   await clickText('ex-lead-outline .lead-row .select', 'Checkout revamp'); await finish();
   await capture.waitFor(() => document.querySelector('ex-lead-header h1')?.textContent?.includes('Checkout revamp'));
   await finish();

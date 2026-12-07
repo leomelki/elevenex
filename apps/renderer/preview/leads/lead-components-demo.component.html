@@ -63,7 +63,9 @@
         [busy]="startBusy()" [error]="startError()" (example)="draft.set($event)" (retry)="submitStart(draft())">
         <ex-composer [(draft)]="draft" [clearOnSubmit]="false" [submitLabel]="startLabel()" [submitLabelVisible]="false"
           [sending]="startBusy()" [submissionDisabled]="!draft().trim()"
-          [hideAgent]="true" [showSettings]="false" [showTools]="false" [showFork]="false" [showSavePreset]="false"
+          [agent]="agent()" [harnesses]="harnesses" [agentLocked]="false" [agentPurpose]="task ? '' : 'Default worker'"
+          (agentChanged)="agent.set($event)" [settingsDisabled]="startBusy()"
+          [showSettings]="false" [showTools]="false" [showFork]="false" [showSavePreset]="false"
           [mentionsEnabled]="false" [showDictation]="false" [stoppable]="false" [modeAvailable]="false"
           [placeholder]="task ? 'Describe the task' : 'Describe the goal. The lead plans it and starts the tasks.'"
           (submitted)="submitStart($event.text)">
@@ -75,10 +77,7 @@
                 [results]="branchResults()" [loading]="branchLoading()" [error]="branchError()" [disabled]="startBusy()"
                 (opened)="searchBranches('')" (closed)="cancelBranchSearch()" (searched)="searchBranches($event)"
                 (existingChosen)="existingBranch.set($event.name)" (newChosen)="existingBranch.set(null)" />
-              <ex-dropdown label="Agent" appearance="quiet" icon="agent" [options]="harnessOptions" [value]="harness()" [disabled]="startBusy()" (changed)="harness.set($event)" />
             } @else {
-              <span class="start-readonly" title="The lead reads the repository’s default branch in a read-only checkout."><ex-icon name="lock" [size]="12" />Read-only checkout</span>
-              <ex-dropdown label="Tasks run on" prefix="Tasks on" appearance="quiet" [options]="harnessOptions" [value]="harness()" [disabled]="startBusy()" (changed)="harness.set($event)" />
               <ex-dropdown label="Autonomy" prefix="Autonomy:" appearance="quiet" [options]="autonomyOptions" [value]="startAutonomy()" [disabled]="startBusy()" (changed)="setStartAutonomy($event)" />
             }
           </div>

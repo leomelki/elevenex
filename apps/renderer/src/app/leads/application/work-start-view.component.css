@@ -11,7 +11,7 @@
   font-size: var(--text-caption-size);
 }
 .settings > * { min-width: 0; }
-.readonly, .repo-label, .loading, .retry {
+.repo-label, .loading, .retry {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);

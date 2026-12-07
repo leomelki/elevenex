@@ -1,19 +1,13 @@
 import { DestroyRef, Injectable, computed, effect, inject, linkedSignal, signal } from '@angular/core';
-import type { BackendResult, LeadAgentPreset, WorkspaceProjectDetail, WorkspaceRepository } from '@elevenex/shared';
+import type { BackendResult, WorkspaceProjectDetail, WorkspaceRepository } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { branchFromTitle, branchRef, shortBranchName, type BranchInfo } from '../../tasks';
 import { WorkspaceStore } from '../../workspace/workspace.store';
-import type { LeadAgentMark, LeadAutonomy, WorkMode } from '../lead.models';
+import type { LeadAutonomy, WorkMode } from '../lead.models';
 import { LeadsStore } from './leads.store';
 import { callLead, outcomeUnknown } from './leads-client';
 
-/** Harnesses that can run a lead's tasks (the lead itself runs on Codex, verified read-only). */
-export const TASK_HARNESSES: readonly (LeadAgentMark & { readonly provider: LeadAgentPreset['provider'] })[] = [
-  { provider: 'claude', harness: 'claude', mark: 'claude', label: 'Claude Code' },
-  { provider: 'codex', harness: 'codex', mark: 'codex', label: 'Codex' },
-  { provider: 'opencode', harness: 'opencode', mark: 'opencode', label: 'OpenCode' },
-  { provider: 'pi', harness: 'pi', mark: 'pi', label: 'Pi' },
-];
+import { WorkStartAgent } from './work-start-agent';
 
 const draftLimit = 16_000;
 const branchLimit = 50;
@@ -47,7 +41,7 @@ export class WorkStartController {
 
   readonly draft = signal('');
   readonly autonomy = signal<LeadAutonomy>('auto');
-  readonly harness = signal(TASK_HARNESSES[0]!);
+  readonly worker = inject(WorkStartAgent);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   /** The last successful start; WorkStart is gone by then, so the workspace moves focus into what replaced it. */
@@ -115,9 +109,11 @@ export class WorkStartController {
   }
 
   activate(): () => void {
+    const deactivateWorker = this.worker.activate();
     this.active.set(true);
     this.retryProjectRead.update(revision => revision + 1);
     return () => {
+      deactivateWorker();
       this.active.set(false);
       this.projectRead.set(null);
       this.cancelBranchSearch();
@@ -206,21 +202,22 @@ export class WorkStartController {
 
   async start(mode: WorkMode, text: string): Promise<boolean> {
     const scope = this.leads.scopeId(), project = this.project(), repo = this.repository(), prompt = text.trim();
-    if (!scope || this.busy() || !prompt) return false;
+    if (!scope || this.busy() || this.worker.initializing() || !prompt) return false;
     if (!project || !repo) { this.error.set('Choose a project with a repository first.'); return false; }
     const submittedDraft = this.draft();
     this.busy.set(true); this.error.set(null);
-    const taskPreset: LeadAgentPreset = { provider: this.harness().provider };
+    const taskPreset = this.worker.preset();
     try {
       if (mode === 'lead') {
         const lead = await this.leads.create({ projectId: Number(project.id), repoId: repo.id, goal: prompt, autonomy: this.autonomy(), taskPreset, leadAgent: { provider: 'codex' } });
         if (this.backend.state().scope?.id !== scope) return false;
         if (!lead) { this.error.set(this.leads.creating()?.error ?? 'The lead could not start.'); return false; }
       } else {
+        const view = this.leads.main();
         const existing = this.existing();
         const branch = existing?.ref ?? branchFromTitle(firstLine(prompt));
         const base = existing ? null : repo.defaultBase;
-        const key = JSON.stringify([prompt, project.id, repo.id, taskPreset.provider, existing?.ref ?? null, base]);
+        const key = JSON.stringify([prompt, project.id, repo.id, taskPreset, existing?.ref ?? null, base]);
         // A retry of the same draft reuses the request so the platform deduplicates it.
         const requestId = this.request?.key === key ? this.request.id : crypto.randomUUID();
         this.request = { key, id: requestId };
@@ -236,12 +233,14 @@ export class WorkStartController {
           this.error.set(outcomeUnknown(result.error) ? 'The machine did not confirm the new task. Try again to check; it will not start twice.' : result.error.message);
           return false;
         }
-        this.leads.closeMain();
         // The session may still be preparing: the task row appears and selection follows once it exists.
-        if (result.value.sessionId !== null) await this.workspace.openSession(scope, {
-          taskId: result.value.taskId, sessionId: result.value.sessionId, projectId: Number(project.id),
-        });
-        else await this.workspace.loadTasks();
+        if (this.leads.main() === view) {
+          if (result.value.sessionId !== null) await this.workspace.openSession(scope, {
+            taskId: result.value.taskId, sessionId: result.value.sessionId, projectId: Number(project.id),
+          });
+          else await this.workspace.loadTasks();
+          if (this.leads.main() === view) this.leads.closeMain();
+        }
       }
       if (mode === 'task') this.request = null;
       if (this.draft() === submittedDraft) this.draft.set('');

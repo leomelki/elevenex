@@ -105,6 +105,7 @@ export const orchestratorPlanEntries = sqliteTable(
     scope: text('scope', { mode: 'json' }).$type<readonly string[]>().notNull(),
     after: text('after', { mode: 'json' }).$type<readonly string[]>().notNull(),
     base: text('base').$type<LeadPlanEntry['base']>().notNull(),
+    agent: text('agent', { mode: 'json' }).$type<LeadAgentPreset>(),
     origin: text('origin')
       .$type<LeadPlanEntry['origin']>()
       .notNull()

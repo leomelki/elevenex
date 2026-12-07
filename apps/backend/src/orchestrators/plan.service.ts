@@ -4,7 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import type { LeadPlanEntry } from '@elevenex/shared';
+import type { LeadAgentPreset, LeadPlanEntry } from '@elevenex/shared';
 import {
   orchestratorPlanEntries as entries,
   orchestratorLaunches as launches,
@@ -24,6 +24,7 @@ export interface PlanDraft {
   scope: readonly string[];
   after: readonly string[];
   base?: LeadPlanEntry['base'];
+  agent?: LeadAgentPreset;
 }
 export function validatePlan(
   rows: readonly Pick<PlanDraft, 'entryKey' | 'after' | 'base' | 'scope'>[],
@@ -143,7 +144,7 @@ export class OrchestratorPlan {
         let next = (old.at(-1)?.position ?? -1) + 1;
         for (const draft of drafts) {
           const prior = old.find((row) => row.entryKey === draft.entryKey);
-          const values = { ...draft, base: draft.base ?? ('default' as const) };
+          const values = { ...draft, base: draft.base ?? ('default' as const), agent: draft.agent ?? null };
           if (prior) {
             if (prior.stage !== 'planned') {
               if (

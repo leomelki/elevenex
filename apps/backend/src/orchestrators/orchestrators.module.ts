@@ -9,6 +9,7 @@ import { TasksModule } from '../tasks/tasks.module.js';
 import { SessionsModule } from '../sessions/sessions.module.js';
 import { NavigationEventsModule } from '../navigation/navigation-events.module.js';
 import { AgentRuntimeModule } from '../agent-runtime/agent-runtime.module.js';
+import { SettingsModule } from '../settings/settings.module.js';
 import { OrchestratorBoard } from './board.service.js';
 import { OrchestratorDecisions } from './decisions.service.js';
 import { OrchestratorOwnership } from './ownership.service.js';
@@ -30,6 +31,7 @@ import {
     SessionsModule,
     NavigationEventsModule,
     AgentRuntimeModule,
+    SettingsModule,
   ],
   controllers: [OrchestratorsController],
   providers: [

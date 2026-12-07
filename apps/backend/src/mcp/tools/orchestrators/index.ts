@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
+import { LEAD_WORKER_PROVIDERS } from '@elevenex/shared';
 import {
   defineTool,
   type ToolContext,
@@ -34,6 +35,12 @@ const draft = z.object({
   scope: z.array(z.string().min(1).max(256)).max(20).default([]),
   after: z.array(key).max(40).default([]),
   base: z.enum(['default', 'stacked', 'after_merge']).optional(),
+  agent: z.object({
+    provider: z.enum(LEAD_WORKER_PROVIDERS),
+    model: z.string().trim().min(1).max(200).optional(),
+    reasoningEffort: z.string().trim().min(1).max(100).optional(),
+    fastMode: z.boolean().optional(),
+  }).optional().describe('Worker override for this entry. Omit to use the lead’s default worker settings.'),
 });
 const evidence = z
   .array(
@@ -82,16 +89,29 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...tool,
     name: 'lead_board',
     description:
-      'Recover the goal, owners, pending questions and decisions. Pass entryKey for a full assignment, scope and dependency bases. End the turn while waiting for an update.',
-    inputShape: { since: version.optional(), entryKey: key.optional() },
-    handler: (args, ctx) =>
-      Promise.resolve({
+      'Recover the goal, default worker, owners, questions and decisions. Pass entryKey for a full assignment, or workerProvider to look up that harness’s model IDs for an override.',
+    inputShape: { since: version.optional(), entryKey: key.optional(), workerProvider: z.enum(LEAD_WORKER_PROVIDERS).optional() },
+    handler: async (args, ctx) => {
+      if (args.workerProvider) {
+        lead(ctx);
+        const [catalog] = await ctx.services.agentRuntime.listModelCatalogs(false, args.workerProvider);
+        return { data: {
+          provider: args.workerProvider,
+          defaultModel: catalog?.providerDefaultModelId ?? null,
+          models: catalog?.models.slice(0, 100).map(model => ({
+            id: model.id, name: model.displayName, reasoningEfforts: model.reasoningEfforts,
+            fastMode: model.supportsFastMode === true,
+          })) ?? [],
+        } };
+      }
+      return {
         data: ctx.services.orchestrators.readBoard(
           ctx.agentSessionId!,
           args.since,
           args.entryKey,
         ),
-      }),
+      };
+    },
   }),
   defineTool({
     ...mutation,
@@ -115,7 +135,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'start_tasks',
     description:
-      'Start entries in isolated task workspaces. Ask first creates a plan decision. Returns immediately with queue state.',
+      'Start entries in isolated task workspaces. An inline draft can override the default worker for that entry. Ask first creates a plan decision. Returns immediately with queue state.',
     inputShape: {
       entries: z
         .array(z.union([key, draft]))

@@ -114,6 +114,7 @@
       @if (!hideAgent()) {
         <ex-agent-picker
           [value]="value"
+          [purpose]="agentPurpose()"
           [harnesses]="harnesses()"
           [locked]="agentLocked()"
           [disabled]="disabled() || settingsDisabled() || agentReadOnly()"

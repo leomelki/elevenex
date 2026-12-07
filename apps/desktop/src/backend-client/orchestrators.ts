@@ -41,6 +41,10 @@ export function registerOrchestratorIpc(
           );
           try {
             const result = contract.result(value);
+            if (name === 'workStartAgentCatalog' && input && typeof input === 'object' &&
+                'provider' in input && input.provider !== undefined &&
+                (!result || typeof result !== 'object' || !('provider' in result) || result.provider !== input.provider))
+              throw invalidResponse();
             if (
               typeof input === 'number' &&
               ['leadsGet', 'decisionsGet', 'briefsGet'].includes(name) &&
@@ -61,6 +65,11 @@ export function registerOrchestratorIpc(
     };
   }
   const cleanups = [
+    handleForWindow(
+      'orchestrators:workStartAgentCatalog',
+      trusted,
+      handler('workStartAgentCatalog', leadOperations.workStartAgentCatalog),
+    ),
     handleForWindow(
       'orchestrators:leadsList',
       trusted,

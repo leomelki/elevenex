@@ -68,6 +68,14 @@ test('every lead operation verifies its input, uses a scoped lease and removes i
   );
   response = { items: Array(101).fill({}), nextCursor: null };
   await assert.rejects(list(42, scope, {}), /invalid-response/);
+  const catalog = handlers.get('orchestrators:workStartAgentCatalog');
+  response = {
+    provider: 'claude', models: [], model: null, reasoning: null, fast: false,
+    reasoningAvailable: true, fastAvailable: true, error: null,
+  };
+  assert.throws(() => catalog(42, scope, { provider: '../settings' }));
+  assert.equal((await catalog(42, scope, { provider: 'claude' })).value.provider, 'claude');
+  await assert.rejects(catalog(42, scope, { provider: 'codex' }), /invalid-response/);
   stop();
   assert.equal(handlers.size, 0);
 });

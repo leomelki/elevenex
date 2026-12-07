@@ -308,6 +308,7 @@ describe('Task lifecycle with real Git and migrations', () => {
     const sends: number[] = [];
     const provider = Object.assign(new EventEmitter(), {
       getRuntimeState: async () => ({ runPhase: 'idle', sessionState: 'idle' }),
+      setSelectedModel: jest.fn(async (_id: number, _model: string) => undefined),
       getHistory: async (id: number) => [
         { id: 'prompt', kind: 'user', content: 'Assignment' },
         { id: 'reply', kind: 'assistant', content: 'Finished task ' + id },
@@ -393,6 +394,7 @@ describe('Task lifecycle with real Git and migrations', () => {
           reportSpec: 'Checks',
           scope: [entryKey],
           after: [],
+          ...(entryKey === 'docs' ? { agent: { provider: 'claude' as const, model: 'opus' } } : {}),
         })),
       );
       plan.start(lead.id, keys);
@@ -402,6 +404,12 @@ describe('Task lifecycle with real Git and migrations', () => {
           board.entries(lead.id).some((e) => e.stage === 'failed'),
       );
       const started = board.entries(lead.id);
+      const docs = started.find(entry => entry.entryKey === 'docs')!;
+      const apiAgent = started.find(entry => entry.entryKey === 'api')!;
+      expect(docs.agent).toEqual({ provider: 'claude', model: 'opus' });
+      expect(provider.setSelectedModel).toHaveBeenCalledWith(docs.agentSessionId, 'opus');
+      expect((await sessions.findOne(docs.agentSessionId!)).activeAgentProvider).toBe('claude');
+      expect((await sessions.findOne(apiAgent.agentSessionId!)).activeAgentProvider).toBe('codex');
       expect(started.map((e) => e.stage)).toEqual([
         'working',
         'working',

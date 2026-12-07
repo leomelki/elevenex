@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { ComposerComponent } from '../../src/app/conversation/composer/composer.component';
+import type { AgentConfig, AgentHarness } from '../../src/app/conversation';
 import { branchFromTitle, type BranchInfo } from '../../src/app/tasks';
-import { DropdownComponent, IconComponent, SegmentedComponent, type DropdownOption, type SegmentOption } from '../../src/app/ui';
+import { DropdownComponent, SegmentedComponent, type DropdownOption, type SegmentOption } from '../../src/app/ui';
 import {
   LeadHeaderComponent,
   LeadOutlineComponent,
@@ -37,7 +38,7 @@ const SCENES: readonly SegmentOption[] = [
  */
 @Component({
   selector: 'ex-lead-components-demo',
-  imports: [ComposerComponent, DropdownComponent, IconComponent, SegmentedComponent, WorkStartBranchMenuComponent, LeadHeaderComponent, LeadOutlineComponent, LeadPlanComponent, LeadTasksComponent, WorkStartComponent],
+  imports: [ComposerComponent, DropdownComponent, SegmentedComponent, WorkStartBranchMenuComponent, LeadHeaderComponent, LeadOutlineComponent, LeadPlanComponent, LeadTasksComponent, WorkStartComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-components-demo.component.html',
   styleUrl: './lead-components-demo.component.css',
@@ -51,8 +52,12 @@ export class LeadComponentsDemoComponent {
   protected readonly autonomyOptions: readonly DropdownOption[] = LEAD_AUTONOMY_LEVELS.map(id => ({ id, label: AUTONOMY_LABELS[id], detail: AUTONOMY_DETAILS[id] }));
   protected readonly projectOptions: readonly DropdownOption[] = START_PROJECTS.map(project => ({ id: project.id, label: project.name }));
   protected readonly repoOptions: readonly DropdownOption[] = [{ id: 'api', label: 'payments-api' }, { id: 'web', label: 'checkout-web' }];
-  protected readonly harnessOptions: readonly DropdownOption[] = [
-    { id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'opencode', label: 'OpenCode' }, { id: 'pi', label: 'Pi' },
+  protected readonly harnesses: readonly AgentHarness[] = [
+    { id: 'claude', label: 'Claude Code', mark: 'claude', models: [
+      { id: 'sonnet', label: 'Sonnet', thinking: ['medium', 'high'] },
+      { id: 'opus', label: 'Opus', thinking: ['high', 'max'], supportsFastMode: true },
+    ] },
+    { id: 'codex', label: 'Codex', mark: 'codex', models: [{ id: 'default', label: 'Default model', thinking: ['medium', 'high'] }] },
   ];
   protected readonly scene = signal<Scene>('lead');
   protected readonly leads = signal<readonly LeadRowView[]>(LEADS);
@@ -75,7 +80,7 @@ export class LeadComponentsDemoComponent {
   protected readonly projectId = signal(START_PROJECTS[0]!.id);
   protected readonly project = computed(() => START_PROJECTS.find(project => project.id === this.projectId()) ?? null);
   protected readonly repoId = signal('api');
-  protected readonly harness = signal('claude');
+  protected readonly agent = signal<AgentConfig>({ harness: 'claude', mark: 'claude', model: 'sonnet', thinking: 'medium' });
   protected readonly existingBranch = signal<string | null>(null);
   protected readonly newBranch = computed(() => branchFromTitle(this.draft().trim().split('\n', 1)[0] ?? ''));
   protected readonly branchQuery = signal('');

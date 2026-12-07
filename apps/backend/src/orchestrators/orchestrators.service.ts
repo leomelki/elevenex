@@ -434,6 +434,7 @@ export class OrchestratorsService {
     return {
       version: lead.version,
       goal: lead.goal,
+      defaultWorker: lead.taskPreset,
       autonomy: lead.autonomy,
       taskLimit: lead.taskLimit,
       checkout: {
@@ -450,6 +451,7 @@ export class OrchestratorsService {
         ownershipVersion: e.ownershipVersion,
         ...(e.pr ? { pr: e.pr } : {}),
         queueReason: e.queueReason,
+        ...(e.agent ? { agent: e.agent } : {}),
         ...(e.lastReport
           ? { report: e.lastReport.split('\n')[0].slice(0, 120) }
           : {}),

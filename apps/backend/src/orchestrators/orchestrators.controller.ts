@@ -12,6 +12,9 @@ import {
 import type { Request } from 'express';
 import { leadOperations } from '@elevenex/shared';
 import { hasAppViewerAccess } from '../config/desktop-access.js';
+import { chatCatalog } from '../desktop-workspace/desktop-chat-catalog.js';
+import { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
+import { SettingsService } from '../settings/settings.service.js';
 import { OrchestratorsService } from './orchestrators.service.js';
 
 /** Only the paired desktop can speak for the user or broaden lead authority. */
@@ -37,7 +40,17 @@ function parse<T>(body: unknown, read: (value: unknown) => T): T {
 @Controller('desktop-workspace/orchestrators')
 @UseGuards(OrchestratorDesktopGuard)
 export class OrchestratorsController {
-  constructor(private readonly service: OrchestratorsService) {}
+  constructor(
+    private readonly service: OrchestratorsService,
+    private readonly registry: AgentRuntimeRegistryService,
+    private readonly settings: SettingsService,
+  ) {}
+  @Post('workStartAgentCatalog') async workStartAgentCatalog(@Body() body: unknown) {
+    const input = parse(body, leadOperations.workStartAgentCatalog.input);
+    const provider = input.provider ??
+      this.settings.getInitialAgentProvider((await this.settings.findOne()).defaultAgentProvider);
+    return chatCatalog(this.registry, this.settings, provider, input.refresh);
+  }
   @Post('leadsList') leadsList(@Body() body: unknown) {
     const input = parse(body, leadOperations.leadsList.input);
     return this.service.board.list(input);

@@ -264,6 +264,7 @@ export class OrchestratorBoard {
         scope: entry.scope,
         after: entry.after,
         base: entry.base,
+        ...(entry.agent ? { agent: entry.agent } : {}),
         origin: entry.origin,
         taskId: entry.taskId,
         agentSessionId: entry.agentSessionId,

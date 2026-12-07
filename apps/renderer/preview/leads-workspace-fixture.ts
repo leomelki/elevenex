@@ -51,6 +51,20 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
 
   failLeadStartOnce(): void { this.failNextLeadStart = true; }
 
+  workStartAgentCatalog: Handler<'workStartAgentCatalog'> = async (_scope, input) => {
+    const provider = input.provider ?? 'claude';
+    const models = provider === 'claude'
+      ? [
+          { id: 'sonnet', label: 'Sonnet', reasoningEfforts: ['medium', 'high'], supportsFastMode: false },
+          { id: 'opus', label: 'Opus', reasoningEfforts: ['high', 'max'], supportsFastMode: true },
+        ]
+      : [{ id: 'default', label: 'Default model', reasoningEfforts: ['medium'], supportsFastMode: false }];
+    return ok({
+      provider, models, model: models[0]!.id, reasoning: 'medium', fast: false,
+      reasoningAvailable: true, fastAvailable: provider === 'claude', error: null,
+    });
+  };
+
   /** Publish a lead change through the revision wait, as the engine does. */
   private bump(): void {
     this.leadsRevision++;
