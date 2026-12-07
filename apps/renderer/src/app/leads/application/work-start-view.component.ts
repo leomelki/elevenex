@@ -13,7 +13,7 @@ const AUTONOMY_OPTIONS: readonly DropdownOption[] = LEAD_AUTONOMY_LEVELS.map(lev
  * Main-area WorkStart: one draft in the ordinary composer, a Task · Lead switch
  * and Send named for what it starts. Where the work runs is chosen from the
  * composer's own toolbar (`composerSettings`): project and repository menus,
- * the Task branch dialog and agent, or the Lead's task agent and autonomy.
+ * the Task branch dialog and agent, or the Lead's session model and autonomy.
  * Each control is anchored to its trigger and returns focus to it.
  */
 @Component({
@@ -39,7 +39,7 @@ export class WorkStartViewComponent {
     if (this.start.projectLoading()) return null;
     if (this.start.projectError()) return null;
     if (!this.start.repository()) return 'Add a repository to this project to start work.';
-    if (this.start.worker.initializing()) return 'Loading default agent settings…';
+    if (this.start.agentInitializing(this.mode())) return 'Loading agent settings…';
     if (this.mode() === 'task' && !this.start.canTaskStart()) return 'This machine can’t start tasks from here yet. Update it to start a task.';
     return null;
   });
@@ -47,7 +47,7 @@ export class WorkStartViewComponent {
   private readonly composer = viewChild.required(ComposerComponent);
 
   constructor() {
-    inject(DestroyRef).onDestroy(this.start.activate());
+    inject(DestroyRef).onDestroy(this.start.activate(this.mode));
     afterNextRender({ write: () => this.composer().focusEditor() });
   }
 

@@ -49,7 +49,7 @@ export class OrchestratorsController {
     const input = parse(body, leadOperations.workStartAgentCatalog.input);
     const provider = input.provider ??
       this.settings.getInitialAgentProvider((await this.settings.findOne()).defaultAgentProvider);
-    return chatCatalog(this.registry, this.settings, provider, input.refresh);
+    return { ...await chatCatalog(this.registry, this.settings, provider, input.refresh), leadSettings: true };
   }
   @Post('leadsList') leadsList(@Body() body: unknown) {
     const input = parse(body, leadOperations.leadsList.input);

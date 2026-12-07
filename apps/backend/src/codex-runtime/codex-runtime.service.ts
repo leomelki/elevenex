@@ -1601,11 +1601,22 @@ export class CodexRuntimeService
   ): Promise<CodexRuntimeStatePayload> {
     const session = await this.sessionsService.findOne(sessionId);
     const state = this.ensureRuntimeState(sessionId, session.codexSessionId, undefined, session.agentSelection);
-    if (session.agentSelection?.provider === 'codex')
-      this.sessionsService.updateSessionAgentSelection(sessionId, 'codex', { model });
+    const lead = session.workspaceRole === 'lead_checkout';
+    const option = lead ? this.codexModels.find(option => option.id === model) : undefined;
+    const disableFast = option?.supportsFastMode !== true && option !== undefined;
+    const effort = option && state.reasoningEffort && !option.reasoningEfforts?.includes(state.reasoningEffort)
+      ? option.reasoningEfforts?.[0] ?? null
+      : undefined;
+    if (session.agentSelection?.provider === 'codex' || lead)
+      this.sessionsService.updateSessionAgentSelection(sessionId, 'codex', {
+        model, ...(disableFast ? { fastMode: false } : {}),
+        ...(effort !== undefined ? { reasoningEffort: effort } : {}),
+      });
     state.selectedModel = model;
     state.modelExplicitlySelected = Boolean(model);
     state.pendingFastModeDefault = false;
+    if (disableFast) state.fastMode = false;
+    if (effort !== undefined) state.reasoningEffort = effort;
     this.emitRunState(sessionId);
     return this.toRuntimeStatePayload(sessionId, state);
   }
@@ -1698,7 +1709,7 @@ export class CodexRuntimeService
   ): Promise<CodexRuntimeStatePayload> {
     const session = await this.sessionsService.findOne(sessionId);
     const state = this.ensureRuntimeState(sessionId, session.codexSessionId, undefined, session.agentSelection);
-    if (session.agentSelection?.provider === 'codex')
+    if (session.agentSelection?.provider === 'codex' || session.workspaceRole === 'lead_checkout')
       this.sessionsService.updateSessionAgentSelection(sessionId, 'codex', { reasoningEffort: effort });
     state.reasoningEffort = effort;
     this.emitRunState(sessionId);
@@ -1711,6 +1722,8 @@ export class CodexRuntimeService
   ): Promise<CodexRuntimeStatePayload> {
     const session = await this.sessionsService.findOne(sessionId);
     const state = this.ensureRuntimeState(sessionId, session.codexSessionId, undefined, session.agentSelection);
+    if (session.workspaceRole === 'lead_checkout')
+      this.sessionsService.updateSessionAgentSelection(sessionId, 'codex', { fastMode: enabled });
     state.fastMode = enabled;
     state.pendingFastModeDefault = false;
     if (state.sessionMetadata) {
@@ -3293,15 +3306,16 @@ export class CodexRuntimeService
       this.codexDefaultModel,
       selection,
     );
+    const fast = selection?.fastMode ?? defaults.fastMode;
 
     return {
       ...startup,
       persistedSelectionLoaded: selection !== undefined,
       modelExplicitlySelected: Boolean(selection?.model === undefined ? defaults.model : selection.model),
       pendingFastModeDefault:
-        availableModels.length === 0 && defaults.fastMode === true,
+        availableModels.length === 0 && fast === true,
       fastMode:
-        defaults.fastMode === true &&
+        fast === true &&
         availableModels.find((model) => model.id === startup.selectedModel)
           ?.supportsFastMode === true,
     };

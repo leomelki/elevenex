@@ -104,7 +104,18 @@ export default async function* (capture) {
   await finish();
   await clickText('ex-work-start .switch button', 'Lead'); await finish();
   assert.equal(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer textarea')?.value), draft, 'the draft survives the switch');
-  assert.match(await capture.evaluate(() => document.querySelector('ex-work-start ex-agent-picker .trigger')?.getAttribute('aria-label') ?? ''), /default worker.*Opus/);
+  const startPicker = 'ex-work-start ex-agent-picker .trigger';
+  await capture.waitFor(sel => document.querySelector(sel)?.getAttribute('aria-label') === 'Adjust agent: Codex, GPT-6', startPicker);
+  await capture.click(startPicker);
+  const miniModel = 'ex-agent-menu [role="option"][data-label="GPT-6 Mini"]';
+  const fullModel = 'ex-agent-menu [role="option"][data-label="GPT-6"]';
+  await capture.waitFor(sel => document.querySelector(sel + ':not(:disabled)'), miniModel);
+  await finish();
+  yield { name: 'light-lead-model-picker', inspect: [startPicker, 'ex-agent-menu'] };
+  await capture.click(miniModel);
+  await capture.press('Escape');
+  await finish();
+  assert.equal(await capture.evaluate(sel => document.activeElement?.matches(sel), startPicker), true, 'the lead picker restores focus');
   assert.match(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer .send:not(.labelled)')?.getAttribute('aria-label') ?? ''), /Start lead/);
 
   // A failed start keeps the draft, says why and offers Retry; Retry starts it.
@@ -126,8 +137,8 @@ export default async function* (capture) {
     return !!caption && caption.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1;
   }), true, 'the selected lead surface contains its caption');
   assert.equal(await demo(component => component.fixture.sentLeadCreates.length), 2, 'one failed and one retried create');
-  assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.taskPreset.model), 'opus', 'the selected model becomes the lead’s default worker');
-  assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.leadAgent.provider), 'codex', 'the lead keeps its own host');
+  assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.taskPreset.provider), 'claude', 'delegated tasks use the default provider');
+  assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.leadAgent.model), 'gpt-6-mini', 'the chosen model starts the lead conversation');
   assert.equal(await demo(component => component.fixture.sentLeadCreates[0].requestId === component.fixture.sentLeadCreates[1].requestId), true, 'Retry reuses the request ID');
   const stage = label => capture.waitFor(text => document.querySelector('.startup-status h2')?.textContent?.trim() === text, label);
   await stage('Starting Codex');
@@ -155,6 +166,17 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('ex-lead-view ex-session-chat'));
   await finish();
   yield { name: 'light-lead-started', inspect: ['ex-lead-outline', 'ex-machine-workspace main'] };
+  const chatPicker = 'ex-lead-view ex-agent-picker .trigger';
+  await capture.waitFor(sel => document.querySelector(sel)?.getAttribute('aria-label') === 'Adjust agent: Codex, GPT-6 Mini', chatPicker);
+  await capture.theme('dark'); await capture.viewport(1000, 760); await capture.reducedMotion(true); await finish();
+  await capture.click(chatPicker);
+  await capture.waitFor(sel => document.querySelector(sel + ':not(:disabled)'), fullModel);
+  yield { name: 'dark-narrow-lead-chat-model-picker', inspect: [chatPicker, 'ex-agent-menu'] };
+  await capture.click(fullModel); await finish();
+  await capture.waitFor(sel => document.querySelector(sel)?.getAttribute('aria-label') === 'Adjust agent: Codex, GPT-6', chatPicker);
+  await capture.press('Escape'); await finish();
+  assert.equal(await capture.evaluate(sel => document.activeElement?.matches(sel), chatPicker), true, 'the chat picker restores focus');
+  await capture.theme('light'); await capture.viewport(1440, 900); await capture.reducedMotion(false); await finish();
 
   // 3. Needs you → the decision alone in the queue; answer with the NON-suggested option by keyboard.
   await clickText('ex-machine-workspace button', 'Keep /v1/coupons'); await finish();
@@ -216,9 +238,9 @@ export default async function* (capture) {
   await finish();
   yield { name: 'dark-narrow-workstart-lead', inspect: ['ex-work-start'] };
   await capture.click('ex-work-start ex-agent-picker .trigger');
-  await capture.waitFor(() => document.querySelector('ex-agent-menu [role="option"][data-label="Opus"]'));
+  await capture.waitFor(sel => document.querySelector(sel), miniModel);
   await finish();
-  yield { name: 'dark-lead-worker-picker', inspect: ['ex-work-start ex-agent-picker', 'ex-agent-menu'] };
+  yield { name: 'dark-lead-model-picker', inspect: ['ex-work-start ex-agent-picker', 'ex-agent-menu'] };
   await capture.press('Escape');
   await finish();
   await clickText('ex-lead-outline .lead-row .select', 'Checkout revamp'); await finish();

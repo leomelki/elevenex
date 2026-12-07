@@ -59,12 +59,13 @@
   } @else {
     <main class="start glass">
       @let task = mode() === 'task';
+      @let selectedAgent = task ? agent : leadAgent;
       <ex-work-start [(mode)]="mode" [project]="project()" [suggestLead]="task && suggestLead()" [examples]="examples"
         [busy]="startBusy()" [error]="startError()" (example)="draft.set($event)" (retry)="submitStart(draft())">
         <ex-composer [(draft)]="draft" [clearOnSubmit]="false" [submitLabel]="startLabel()" [submitLabelVisible]="false"
           [sending]="startBusy()" [submissionDisabled]="!draft().trim()"
-          [agent]="agent()" [harnesses]="harnesses" [agentLocked]="false" [agentPurpose]="task ? '' : 'Default worker'"
-          (agentChanged)="agent.set($event)" [settingsDisabled]="startBusy()"
+          [agent]="selectedAgent()" [harnesses]="harnesses" [agentLocked]="!task"
+          (agentChanged)="selectedAgent.set($event)" [settingsDisabled]="startBusy()"
           [showSettings]="false" [showTools]="false" [showFork]="false" [showSavePreset]="false"
           [mentionsEnabled]="false" [showDictation]="false" [stoppable]="false" [modeAvailable]="false"
           [placeholder]="task ? 'Describe the task' : 'Describe the goal. The lead plans it and starts the tasks.'"

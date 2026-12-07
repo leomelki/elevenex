@@ -29,7 +29,6 @@ import { DecisionsStore } from '../../leads/application/decisions.store';
 import { LeadsWorkspace } from '../../leads/application/leads-workspace';
 import { LeadNotifier } from '../../leads/application/lead-notifier';
 import { WorkStartController } from '../../leads/application/work-start.controller';
-import { WorkStartAgent } from '../../leads/application/work-start-agent';
 import { LeadViewComponent } from '../../leads/application/lead-view.component';
 import { LeadPanelComponent } from '../../leads/application/lead-panel.component';
 import { LeadMoveReceiptComponent, LeadOwnerLineComponent } from '../../leads/application/lead-ownership.component';
@@ -40,7 +39,7 @@ import type { SourceTarget } from '../../leads';
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, LeadsStore, DecisionsStore, LeadsWorkspace, LeadNotifier, WorkStartAgent, WorkStartController],
+  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, LeadsStore, DecisionsStore, LeadsWorkspace, LeadNotifier, WorkStartController],
   imports: [LeadViewComponent, LeadPanelComponent, LeadOwnerLineComponent, LeadMoveReceiptComponent, DecisionQueueViewComponent, WorkStartViewComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, AutoHeightDirective, FoldComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',

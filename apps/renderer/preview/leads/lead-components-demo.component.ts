@@ -57,7 +57,10 @@ export class LeadComponentsDemoComponent {
       { id: 'sonnet', label: 'Sonnet', thinking: ['medium', 'high'] },
       { id: 'opus', label: 'Opus', thinking: ['high', 'max'], supportsFastMode: true },
     ] },
-    { id: 'codex', label: 'Codex', mark: 'codex', models: [{ id: 'default', label: 'Default model', thinking: ['medium', 'high'] }] },
+    { id: 'codex', label: 'Codex', mark: 'codex', models: [
+      { id: 'gpt-6', label: 'GPT-6', thinking: ['medium', 'high'], supportsFastMode: true },
+      { id: 'gpt-6-mini', label: 'GPT-6 Mini', thinking: ['medium', 'high'] },
+    ] },
   ];
   protected readonly scene = signal<Scene>('lead');
   protected readonly leads = signal<readonly LeadRowView[]>(LEADS);
@@ -81,6 +84,7 @@ export class LeadComponentsDemoComponent {
   protected readonly project = computed(() => START_PROJECTS.find(project => project.id === this.projectId()) ?? null);
   protected readonly repoId = signal('api');
   protected readonly agent = signal<AgentConfig>({ harness: 'claude', mark: 'claude', model: 'sonnet', thinking: 'medium' });
+  protected readonly leadAgent = signal<AgentConfig>({ harness: 'codex', mark: 'codex', model: 'gpt-6', thinking: 'medium' });
   protected readonly existingBranch = signal<string | null>(null);
   protected readonly newBranch = computed(() => branchFromTitle(this.draft().trim().split('\n', 1)[0] ?? ''));
   protected readonly branchQuery = signal('');

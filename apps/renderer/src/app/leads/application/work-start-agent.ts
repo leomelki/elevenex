@@ -1,4 +1,4 @@
-import { Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
+import { computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { LEAD_WORKER_PROVIDERS, type LeadAgentPreset, type LeadResult } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import type { AgentConfig, AgentHarness } from '../../conversation';
@@ -29,21 +29,20 @@ function defaultAgent(provider: Provider, catalog?: Catalog): AgentConfig {
 }
 
 /** Draft agent configuration and bounded, scoped catalogs for the shared picker. */
-@Injectable()
 export class WorkStartAgent {
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private readonly scope = inject(LeadsStore).scopeId;
   readonly available = !!this.bridge.workStartAgentCatalog;
-  private readonly active = signal(false);
   private readonly selected = linkedSignal<Provider | null>(() => { this.scope(); return null; });
   private readonly initial = linkedSignal<Catalog | null>(() => { this.scope(); return null; });
   private readonly catalogs = linkedSignal(() => { this.scope(); return new Map<Provider, Catalog>(); });
   private readonly configs = linkedSignal(() => { this.scope(); return new Map<Provider, AgentConfig>(); });
   private readonly refreshRevision = signal(0);
-  readonly provider = computed<Provider>(() => this.selected() ?? this.initial()?.provider ?? 'claude');
+  readonly defaultProvider = computed<Provider>(() => this.initial()?.provider ?? 'claude');
+  readonly provider = computed<Provider>(() => this.fixedProvider ?? this.selected() ?? this.defaultProvider());
   readonly catalog = computed(() => this.catalogs().get(this.provider()));
   readonly agent = computed(() => this.configs().get(this.provider()) ?? defaultAgent(this.provider(), this.catalog()));
-  readonly harnesses = computed<readonly AgentHarness[]>(() => LEAD_WORKER_PROVIDERS.map(provider => ({
+  readonly harnesses = computed<readonly AgentHarness[]>(() => (this.fixedProvider ? [this.fixedProvider] : LEAD_WORKER_PROVIDERS).map(provider => ({
     ...harnesses[provider],
     models: this.catalogs().get(provider)?.models.map(model => ({
       id: model.id, label: model.label, thinking: model.reasoningEfforts, supportsFastMode: model.supportsFastMode,
@@ -51,21 +50,31 @@ export class WorkStartAgent {
   })));
   readonly loading = signal(false);
   readonly error = signal('');
-  readonly initializing = computed(() => this.available && !this.selected() && !this.initial() && !this.error());
-  readonly preset = computed<LeadAgentPreset>(() => {
+  readonly defaultInitializing = computed(() => this.available && !this.initial() && !this.error());
+  readonly initializing = computed(() => this.available && !this.catalog() && !this.error());
+  private readonly supportsTuning = computed(() => !this.fixedProvider || this.catalog()?.leadSettings === true);
+  readonly reasoningAvailable = computed(() => this.supportsTuning() && this.catalog()?.reasoningAvailable === true);
+  readonly fastAvailable = computed(() => this.supportsTuning() && this.catalog()?.fastAvailable === true &&
+    this.catalog()?.models.some(model => model.id === this.agent().model && model.supportsFastMode) === true);
+  readonly settings = computed<Omit<LeadAgentPreset, 'provider'>>(() => {
     const agent = this.agent();
     return {
-      provider: this.provider(),
       ...(agent.model ? { model: agent.model } : {}),
-      ...(agent.thinking ? { reasoningEffort: agent.thinking } : {}),
-      ...(agent.fast !== undefined && this.catalog()?.fastAvailable ? { fastMode: agent.fast } : {}),
+      ...(agent.thinking && this.reasoningAvailable() ? { reasoningEffort: agent.thinking } : {}),
+      ...(this.supportsTuning() && this.catalog()?.fastAvailable && agent.fast !== undefined
+        ? { fastMode: this.fastAvailable() && agent.fast }
+        : {}),
     };
   });
 
-  constructor() {
+  constructor(private readonly active: () => boolean, private readonly fixedProvider?: 'codex') {
     effect(onCleanup => {
-      const scope = this.scope(), selected = this.selected(), revision = this.refreshRevision();
-      if (!this.active() || !this.available || !scope) return;
+      if (!this.active()) {
+        this.loading.set(false);
+        return;
+      }
+      const scope = this.scope(), selected = this.fixedProvider ?? this.selected(), revision = this.refreshRevision();
+      if (!this.available || !scope) return;
       const cached = untracked(() => selected ? this.catalogs().get(selected) : this.initial());
       const refresh = revision !== this.appliedRefresh;
       this.appliedRefresh = revision;
@@ -79,16 +88,13 @@ export class WorkStartAgent {
   }
   private appliedRefresh = 0;
 
-  activate(): () => void {
-    this.active.set(true);
-    return () => { this.active.set(false); this.loading.set(false); };
-  }
-
   change(agent: AgentConfig): void {
     const provider = agent.harness;
-    if (!isProvider(provider)) return;
+    if (!isProvider(provider) || (this.fixedProvider && provider !== this.fixedProvider)) return;
     if (provider === this.provider()) {
-      this.configs.update(values => new Map(values).set(provider, agent));
+      const model = this.catalog()?.models.find(model => model.id === agent.model);
+      const config = model && !model.supportsFastMode ? { ...agent, fast: false } : agent;
+      this.configs.update(values => new Map(values).set(provider, config));
     } else {
       // Each harness starts with its actual defaults or its previous local
       // selection, rather than the first model in the picker’s rail.
@@ -102,7 +108,7 @@ export class WorkStartAgent {
     const result = await callLead(this.bridge, 'workStartAgentCatalog', scope, {
       ...(provider ? { provider } : {}), ...(refresh ? { refresh: true } : {}),
     });
-    if (!current() || !this.active() || this.scope() !== scope || this.selected() !== provider) return;
+    if (!current() || !this.active() || this.scope() !== scope || (this.fixedProvider ?? this.selected()) !== provider) return;
     this.loading.set(false);
     if (!result.ok) { this.error.set(result.error.message); return; }
     const catalog = result.value;

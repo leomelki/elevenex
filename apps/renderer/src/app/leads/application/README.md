@@ -59,9 +59,11 @@ connected workspace (window) has its own instances and cleans them up with it.
   engines. Chat opens after Codex accepts the initial goal. Startup continues
   when the user switches views.
 - Task mode applies the chosen harness, model and supported settings to its
-  first session. Lead mode stores them as the default worker. The lead can
-  set an optional per-entry agent override through `set_plan` or `start_tasks`.
-  The launch records the effective worker when the entry starts.
+  first session. Lead mode applies the chosen Codex model, thinking level and
+  fast mode to the lead conversation. Older engines accept the model at launch.
+  The ordinary chat picker updates supported settings on the same session.
+  Delegated tasks use the machine's default worker harness. The lead can set a
+  per-entry override through `set_plan` or `start_tasks`.
 - Ownership moves expect the task's ownership version. The override is shown
   at once and retired when the task window reports that version; a failure
   rolls it back. Undo is offered only while the version is unchanged; otherwise

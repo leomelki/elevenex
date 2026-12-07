@@ -1681,6 +1681,29 @@ describe("connected composer controls", () => {
     expect(composer.fastAvailable()).toBe(false);
     expect(composer.agentLocked()).toBe(true);
   });
+  it("uses the ordinary editable model picker alongside lead autonomy", async () => {
+    const { fixture, root, bridge, complete } = setup([], {
+      ...capabilities, models: [...capabilities.models, { id: "mini", label: "Mini" }],
+    });
+    fixture.componentRef.setInput("hostControls", {
+      label: "Autonomy", value: "auto", choices: [{ id: "auto", label: "Auto" }], busy: false,
+    });
+    await settle(fixture);
+    expect(fixture.componentInstance.composer()!.agentLocked()).toBe(true);
+    expect(root.querySelector("ex-permission-picker button")?.getAttribute("aria-label")).toContain("Autonomy");
+    const trigger = root.querySelector<HTMLButtonElement>("ex-agent-picker > button")!;
+    expect(trigger.disabled).toBe(false);
+    trigger.click();
+    await settle(fixture);
+    const model = Array.from(document.querySelectorAll<HTMLButtonElement>('.agent-settings [role="option"]'))
+      .find(option => option.getAttribute("aria-selected") === "false")!;
+    model.click();
+    expect(bridge.sessionChatCommand).toHaveBeenCalledWith("scope", expect.objectContaining({
+      action: { type: "model", model: "mini" },
+    }));
+    complete();
+    await settle(fixture);
+  });
   it("makes archived agent settings read only", async () => {
     const { fixture, root, bridge } = setup([], capabilities);
     fixture.componentRef.setInput("archived", true);

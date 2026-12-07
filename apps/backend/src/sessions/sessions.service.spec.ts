@@ -138,6 +138,11 @@ describe('SessionsService', () => {
       workspaceId: workspace.id, worktreePath: workspace.path, transcriptWorktreePath: workspace.path,
     });
     await expect(service.start(session.id)).resolves.toMatchObject({ success: true });
+    service.updateSessionAgentSelection(session.id, 'codex', { model: 'selected' });
+    service.updateSessionAgentSelection(session.id, 'codex', { reasoningEffort: 'high', fastMode: true });
+    await expect(service.findOne(session.id)).resolves.toMatchObject({
+      agentSelection: { provider: 'codex', model: 'selected', reasoningEffort: 'high', fastMode: true },
+    });
   });
 
   it('reactivates the provider when restarting an ordinarily stopped session', async () => {

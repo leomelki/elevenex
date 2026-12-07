@@ -436,7 +436,6 @@
       [agent]="agent()"
       [harnesses]="harnesses()"
       [agentLocked]="!!hostControls() || store.state()?.providerLocked !== false"
-      [agentReadOnly]="!!hostControls()"
       [settingsDisabled]="
         store.offline() || store.waitingPending() || !!store.uncertain() || !store.state() ||
         (store.state()?.provider === 'antigravity' && store.state()?.canInterrupt === true)

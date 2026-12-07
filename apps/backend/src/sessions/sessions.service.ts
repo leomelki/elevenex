@@ -214,20 +214,24 @@ export class SessionsService extends EventEmitter {
     if (result.changes) this.emit('session-launch-delivery', { sessionId, delivery });
   }
 
-  /** Keep edits to an opted-in session's selection durable across cold starts. */
+  /** Keep edits to opted-in sessions and lead sessions durable across cold starts. */
   updateSessionAgentSelection(
     id: number,
     provider: AgentProviderId,
     patch: Omit<schema.SessionAgentSelection, 'provider'>,
   ): void {
     const changed = this.db.transaction(tx => {
-      const session = tx.select({ selection: schema.sessions.agentSelection })
-        .from(schema.sessions).where(eq(schema.sessions.id, id)).get();
-      if (session?.selection?.provider !== provider) return;
-      const { model, reasoningEffort } = session.selection;
+      const session = tx.select({ selection: schema.sessions.agentSelection, role: schema.workspaces.role })
+        .from(schema.sessions)
+        .leftJoin(schema.workspaces, eq(schema.workspaces.id, schema.sessions.workspaceId))
+        .where(eq(schema.sessions.id, id)).get();
+      const selection = session?.selection ?? (session?.role === 'lead_checkout' && provider === 'codex' ? { provider } : null);
+      if (selection?.provider !== provider) return;
+      const { model, reasoningEffort, fastMode } = selection;
       if (('model' in patch ? patch.model === model : true) &&
-          ('reasoningEffort' in patch ? patch.reasoningEffort === reasoningEffort : true)) return;
-      tx.update(schema.sessions).set({ agentSelection: { ...session.selection, ...patch } })
+          ('reasoningEffort' in patch ? patch.reasoningEffort === reasoningEffort : true) &&
+          ('fastMode' in patch ? patch.fastMode === fastMode : true)) return;
+      tx.update(schema.sessions).set({ agentSelection: { ...selection, ...patch } })
         .where(eq(schema.sessions.id, id)).run();
       return true;
     }, { behavior: 'immediate' });

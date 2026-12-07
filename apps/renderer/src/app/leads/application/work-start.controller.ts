@@ -41,14 +41,20 @@ export class WorkStartController {
 
   readonly draft = signal('');
   readonly autonomy = signal<LeadAutonomy>('auto');
-  readonly worker = inject(WorkStartAgent);
+  private readonly activeMode = signal<(() => WorkMode) | null>(null);
+  readonly taskAgent = new WorkStartAgent(() => !!this.activeMode());
+  readonly leadAgent = new WorkStartAgent(() => this.activeMode()?.() === 'lead', 'codex');
+  agentInitializing(mode: WorkMode): boolean {
+    return mode === 'lead'
+      ? this.taskAgent.defaultInitializing() || this.leadAgent.initializing()
+      : this.taskAgent.initializing();
+  }
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
   /** The last successful start; WorkStart is gone by then, so the workspace moves focus into what replaced it. */
   readonly started = signal<{ readonly mode: WorkMode; readonly id: number } | null>(null);
   private request: { readonly key: string; readonly id: string } | null = null;
 
-  private readonly active = signal(false);
   readonly projects = computed(() => {
     const projects = this.workspace.projects(), active = this.workspace.activeProject();
     return active === 'all' ? projects : projects.filter(project => project.id === active);
@@ -98,7 +104,7 @@ export class WorkStartController {
   constructor() {
     inject(DestroyRef).onDestroy(() => { clearTimeout(this.branchTimer); this.branchRevision++; });
     effect(onCleanup => {
-      if (!this.active()) return;
+      if (!this.activeMode()) return;
       const scope = this.leads.scopeId(), projectId = this.project()?.id;
       const revision = this.retryProjectRead();
       if (!scope || !projectId) return;
@@ -108,13 +114,11 @@ export class WorkStartController {
     });
   }
 
-  activate(): () => void {
-    const deactivateWorker = this.worker.activate();
-    this.active.set(true);
+  activate(mode: () => WorkMode): () => void {
+    this.activeMode.set(mode);
     this.retryProjectRead.update(revision => revision + 1);
     return () => {
-      deactivateWorker();
-      this.active.set(false);
+      this.activeMode.set(null);
       this.projectRead.set(null);
       this.cancelBranchSearch();
     };
@@ -142,7 +146,7 @@ export class WorkStartController {
     let result: BackendResult<WorkspaceProjectDetail> | null;
     try { result = await this.bridge.workspaceProject(scope, Number(projectId)); }
     catch { result = null; }
-    if (!current() || !this.active() || this.leads.scopeId() !== scope || this.project()?.id !== projectId) return;
+    if (!current() || !this.activeMode() || this.leads.scopeId() !== scope || this.project()?.id !== projectId) return;
     this.projectRead.set({
       scope, projectId,
       repositories: result?.ok ? result.value.repositories.items : [],
@@ -202,17 +206,21 @@ export class WorkStartController {
 
   async start(mode: WorkMode, text: string): Promise<boolean> {
     const scope = this.leads.scopeId(), project = this.project(), repo = this.repository(), prompt = text.trim();
-    if (!scope || this.busy() || this.worker.initializing() || !prompt) return false;
+    if (!scope || this.busy() || this.agentInitializing(mode) || !prompt) return false;
     if (!project || !repo) { this.error.set('Choose a project with a repository first.'); return false; }
     const submittedDraft = this.draft();
     this.busy.set(true); this.error.set(null);
-    const taskPreset = this.worker.preset();
     try {
       if (mode === 'lead') {
-        const lead = await this.leads.create({ projectId: Number(project.id), repoId: repo.id, goal: prompt, autonomy: this.autonomy(), taskPreset, leadAgent: { provider: 'codex' } });
+        const lead = await this.leads.create({
+          projectId: Number(project.id), repoId: repo.id, goal: prompt, autonomy: this.autonomy(),
+          taskPreset: { provider: this.taskAgent.defaultProvider() },
+          leadAgent: { provider: 'codex', ...this.leadAgent.settings() },
+        });
         if (this.backend.state().scope?.id !== scope) return false;
         if (!lead) { this.error.set(this.leads.creating()?.error ?? 'The lead could not start.'); return false; }
       } else {
+        const taskPreset = { provider: this.taskAgent.provider(), ...this.taskAgent.settings() };
         const view = this.leads.main();
         const existing = this.existing();
         const branch = existing?.ref ?? branchFromTitle(firstLine(prompt));

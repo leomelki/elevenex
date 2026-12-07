@@ -2125,6 +2125,7 @@ describe('CodexRuntimeService', () => {
         .mockResolvedValue({}),
       replaceEditedConversation: jest.fn(),
       updatePlanMode: jest.fn<() => Promise<unknown>>().mockResolvedValue({}),
+      updateSessionAgentSelection: jest.fn(),
     };
     const authService = {
       getFastStatus: jest.fn<() => Promise<unknown>>().mockResolvedValue({
@@ -4119,6 +4120,30 @@ describe('CodexRuntimeService', () => {
     expect(state.selectedModel).toBe('gpt-5.5');
     expect(state.reasoningEffort).toBe('low');
     expect(state.fastMode).toBe(true);
+  });
+
+  it('restores saved lead settings and updates them when changing to a model with different capabilities', async () => {
+    const { service, appServer, sessionsService } = createService();
+    const lead = {
+      ...session, workspaceRole: 'lead_checkout',
+      agentSelection: { provider: 'codex', model: 'lead-model', reasoningEffort: 'high', fastMode: true },
+    };
+    sessionsService.findOne.mockResolvedValue(lead);
+    appServer.request.mockResolvedValueOnce({ data: [
+      { id: 'lead-model', supportedReasoningEfforts: ['high'], additionalSpeedTiers: ['fast'] },
+      { id: 'mini-model', supportedReasoningEfforts: ['low'] },
+    ] });
+    await service.getModelCatalog();
+    expect(await service.getRuntimeState(7, { initialize: false })).toMatchObject({
+      selectedModel: 'lead-model', reasoningEffort: 'high', fastMode: true,
+    });
+    expect(await service.setSelectedModel(7, 'mini-model')).toMatchObject({
+      selectedModel: 'mini-model', reasoningEffort: 'low', fastMode: false,
+    });
+    expect(sessionsService.updateSessionAgentSelection).toHaveBeenCalledWith(
+      7, 'codex', { model: 'mini-model', reasoningEffort: 'low', fastMode: false },
+    );
+    service.onModuleDestroy();
   });
 
   it('applies preset Fast after cold discovery without overriding a user change', async () => {

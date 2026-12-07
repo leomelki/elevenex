@@ -6,12 +6,12 @@ import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-cli
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { LeadsStore } from './leads.store';
 import { WorkStartController } from './work-start.controller';
-import { WorkStartAgent } from './work-start-agent';
+import type { WorkMode } from '../lead.models';
 
 const ok = <T>(value: T): BackendResult<T> => ({ ok: true, value });
 async function flush(): Promise<void> { for (let index = 0; index < 20; index++) await Promise.resolve(); }
 
-function setup(withAgentCatalog = false) {
+function setup(agentCatalog?: 'current' | 'legacy') {
   const created: LeadInput<'tasksCreateWithSession'>[] = [];
   const branches: WorkspaceBranch[] = [{
     name: 'origin/feat/x', ref: 'refs/remotes/origin/feat/x', remoteBranch: 'feat/x',
@@ -26,8 +26,12 @@ function setup(withAgentCatalog = false) {
   const workspaceBranches = vi.fn(async () => ok<readonly WorkspaceBranch[]>(branches));
   const catalog = vi.fn(async (_scope: string, input: LeadInput<'workStartAgentCatalog'>) => ok<LeadResult<'workStartAgentCatalog'>>({
     provider: input.provider ?? 'codex',
-    models: [{ id: 'default', label: 'Default', reasoningEfforts: ['medium'], supportsFastMode: false }],
+    models: [
+      { id: 'default', label: 'Default', reasoningEfforts: ['medium'], supportsFastMode: false },
+      { id: 'selected', label: 'Selected', reasoningEfforts: ['medium', 'high'], supportsFastMode: true },
+    ],
     model: 'default', reasoning: 'medium', fast: false, reasoningAvailable: true, fastAvailable: true, error: null,
+    ...(agentCatalog === 'current' ? { leadSettings: true } : {}),
   }));
   const bridge: Partial<ElevenexBridge> = {
     tasksCreateWithSession: vi.fn(async (_scope: string, input: LeadInput<'tasksCreateWithSession'>): Promise<BackendResult<LeadResult<'tasksCreateWithSession'>>> => {
@@ -35,19 +39,20 @@ function setup(withAgentCatalog = false) {
     }),
     workspaceProject,
     workspaceBranches,
-    ...(withAgentCatalog ? { workStartAgentCatalog: catalog } : {}),
+    ...(agentCatalog ? { workStartAgentCatalog: catalog } : {}),
   };
   const workspace = {
     activeProject: signal('all'), projects: signal([{ id: '1', name: 'Web' }, { id: '2', name: 'Mobile' }]),
     openSession: vi.fn(async () => null), loadTasks: vi.fn(async () => undefined),
   };
   const leads = { scopeId: signal<string | null>('scope'), main: signal(null), closeMain: vi.fn(), create: vi.fn(), creating: signal(null) };
-  TestBed.configureTestingModule({ providers: [WorkStartController, WorkStartAgent,
+  TestBed.configureTestingModule({ providers: [WorkStartController,
     { provide: ELEVENEX_BRIDGE, useValue: bridge }, { provide: WorkspaceStore, useValue: workspace }, { provide: LeadsStore, useValue: leads },
     { provide: BackendClientService, useValue: { state: signal({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' } } }) } }] });
   const start = TestBed.inject(WorkStartController);
-  start.activate();
-  return { start, created, workspaceBranches, workspaceProject, catalog, leads };
+  const mode = signal<WorkMode>('task');
+  start.activate(mode);
+  return { start, created, workspaceBranches, workspaceProject, catalog, leads, mode };
 }
 
 async function settleProject(): Promise<void> { TestBed.tick(); await flush(); }
@@ -55,22 +60,44 @@ async function settleProject(): Promise<void> { TestBed.tick(); await flush(); }
 afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); });
 
 describe('WorkStartController', () => {
-  it('uses the session default and sends the selected configuration for both task and lead workers', async () => {
-    const { start, created, catalog, leads } = setup(true);
+  it('keeps task and lead session choices independent and gives delegated tasks the default provider', async () => {
+    const { start, created, catalog, leads, mode } = setup('current');
     await settleProject();
     expect(catalog).toHaveBeenCalledWith('scope', {});
-    expect(start.worker.agent().harness).toBe('codex');
-    start.worker.change({ harness: 'claude', mark: 'claude', model: '' });
+    expect(start.taskAgent.agent().harness).toBe('codex');
+    start.taskAgent.change({ harness: 'claude', mark: 'claude', model: '' });
     await settleProject();
     expect(catalog).toHaveBeenCalledWith('scope', { provider: 'claude' });
-    start.worker.change({ harness: 'claude', mark: 'claude', model: 'opus', thinking: 'high', fast: true });
-    const preset = { provider: 'claude', model: 'opus', reasoningEffort: 'high', fastMode: true };
+    start.taskAgent.change({ harness: 'claude', mark: 'claude', model: 'selected', thinking: 'high', fast: true });
+    const preset = { provider: 'claude', model: 'selected', reasoningEffort: 'high', fastMode: true };
     expect(await start.start('task', 'Check the release')).toBe(true);
     expect(created[0]?.preset).toEqual(preset);
+    mode.set('lead');
+    await settleProject();
+    expect(catalog).toHaveBeenLastCalledWith('scope', { provider: 'codex' });
+    expect(start.leadAgent.agent().model).toBe('default');
+    expect(start.leadAgent.harnesses().map(harness => harness.id)).toEqual(['codex']);
+    start.leadAgent.change({ harness: 'codex', mark: 'codex', model: 'selected', thinking: 'high', fast: true });
     leads.create.mockResolvedValue({ id: 8 });
     expect(await start.start('lead', 'Coordinate the release')).toBe(true);
     expect(leads.create).toHaveBeenCalledWith(expect.objectContaining({
-      taskPreset: preset, leadAgent: { provider: 'codex' },
+      taskPreset: { provider: 'codex' },
+      leadAgent: { ...preset, provider: 'codex' },
+    }));
+    expect(start.taskAgent.agent().harness).toBe('claude');
+  });
+
+  it('sends the lead model to an older engine without unsupported launch options', async () => {
+    const { start, leads, mode } = setup('legacy');
+    mode.set('lead');
+    await settleProject();
+    start.leadAgent.change({ harness: 'codex', mark: 'codex', model: 'selected', thinking: 'high', fast: true });
+    expect(start.leadAgent.reasoningAvailable()).toBe(false);
+    expect(start.leadAgent.fastAvailable()).toBe(false);
+    leads.create.mockResolvedValue({ id: 8 });
+    expect(await start.start('lead', 'Coordinate the release')).toBe(true);
+    expect(leads.create).toHaveBeenCalledWith(expect.objectContaining({
+      leadAgent: { provider: 'codex', model: 'selected' },
     }));
   });
 

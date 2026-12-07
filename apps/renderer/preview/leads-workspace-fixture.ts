@@ -17,6 +17,10 @@ const missing = <T>(message: string): BackendResult<T> => ({ ok: false, error: {
 /** Lead checkout workspaces and lead sessions sit outside the task list, as `lead_checkout` rows do. */
 const CHECKOUT_TASK = 90;
 const LEAD_SESSION = 901;
+const leadModels = [
+  { id: 'gpt-6', label: 'GPT-6', reasoningEfforts: ['medium', 'high'], supportsFastMode: true },
+  { id: 'gpt-6-mini', label: 'GPT-6 Mini', reasoningEfforts: ['medium', 'high'], supportsFastMode: false },
+] as const;
 
 /**
  * Isolated platform data for the production Leads workspace: the connected
@@ -73,10 +77,11 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
           { id: 'sonnet', label: 'Sonnet', reasoningEfforts: ['medium', 'high'], supportsFastMode: false },
           { id: 'opus', label: 'Opus', reasoningEfforts: ['high', 'max'], supportsFastMode: true },
         ]
-      : [{ id: 'default', label: 'Default model', reasoningEfforts: ['medium'], supportsFastMode: false }];
+      : provider === 'codex' ? leadModels
+        : [{ id: 'default', label: 'Default model', reasoningEfforts: ['medium'], supportsFastMode: false }];
     return ok({
       provider, models, model: models[0]!.id, reasoning: 'medium', fast: false,
-      reasoningAvailable: true, fastAvailable: provider === 'claude', error: null,
+      reasoningAvailable: true, fastAvailable: provider === 'claude' || provider === 'codex', leadSettings: true, error: null,
     });
   };
 
@@ -133,7 +138,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
       rulesCount: 0, spendUsd: 0, version: 1, createdAt: stamp, updatedAt: stamp, taskPreset: input.taskPreset, leadAgent: input.leadAgent,
     };
     this.leads = [...this.leads, lead];
-    this.chat.seed(sessionId, { items: [item(`goal-${id}`, 'user', input.goal, 1)], state: { ...previewChatState(), provider: 'codex', providerLocked: true } });
+    this.chat.seed(sessionId, { items: [item(`goal-${id}`, 'user', input.goal, 1)], state: leadChatState(input.leadAgent) });
     this.bump();
     return ok(this.summary(lead));
   };
@@ -294,9 +299,16 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
         { ...item('wake-coupons', 'user', '', 4), leadUpdate: { notable: true, events: [{ id: 77, kind: 'asked', entryKey: 'coupons', taskId: 22, sessionId: 221, title: 'Remove legacy coupon flow', summary: 'Mobile 3.2 still calls /v1/coupons. Keep a shim, or remove it?', at: ago(4) }], actions: ['wrote_brief'] } },
         item('coupon-reply', 'assistant', 'Mobile support is a product call, so I brought it to you with a brief.', 4),
       ],
-      state: { ...previewChatState(), provider: 'codex', providerLocked: true },
+      state: leadChatState(),
     });
   }
+}
+
+function leadChatState(agent?: Summary['leadAgent']) {
+  return {
+    ...previewChatState(), providerLocked: true, models: leadModels,
+    model: agent?.model ?? leadModels[0].id, reasoning: agent?.reasoningEffort ?? 'medium', fast: agent?.fastMode ?? false,
+  };
 }
 
 function titleFrom(text: string): string {

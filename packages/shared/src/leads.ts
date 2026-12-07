@@ -22,6 +22,8 @@ const autonomy = choice('ask', 'auto', 'full');
 const host = record({
   provider: choice('codex'),
   model: optional(string(128, 1)),
+  reasoningEffort: optional(string(100, 1)),
+  fastMode: optional(bool),
 });
 export const LEAD_WORKER_PROVIDERS = ['claude', 'codex', 'opencode', 'pi'] as const;
 const workerProvider = choice(...LEAD_WORKER_PROVIDERS);
@@ -299,6 +301,7 @@ export const leadOperations = {
       fast: bool,
       reasoningAvailable: bool,
       fastAvailable: bool,
+      leadSettings: optional(bool),
       error: nullable(string(300)),
     }),
   ),
