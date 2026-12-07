@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, output } from '@angular/core';
 import { IconButtonComponent } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { LeadTasksComponent } from '../lead-tasks.component';
@@ -13,9 +13,9 @@ import { LeadsWorkspace } from './leads-workspace';
   selector: 'ex-lead-panel',
   imports: [LeadTasksComponent, IconButtonComponent],
   template: `
-    @if (chrome()) { <header><h2>Tasks</h2><ex-icon-button icon="close" label="Close side panel" size="sm" (pressed)="closed.emit()" /></header> }
+    @if (chrome()) { <header><h2>Tasks</h2><ex-icon-button icon="x" label="Close side panel" size="sm" (pressed)="closed.emit()" /></header> }
     @if (lead(); as lead) {
-      <ex-lead-tasks [lead]="lead" [entries]="entries()" [selectedTask]="selectedTask()" [messageStates]="leads.messageStates()"
+      <ex-lead-tasks [lead]="lead" [entries]="entries()" [loading]="loading()" [selectedTask]="selectedTask()" [messageStates]="leads.messageStates()"
         (openTask)="openTask($event)" (openDecision)="openDecision($event)" (messageRequested)="message($event)"
         (takeOver)="takeOver($event)" (stopRequested)="stop($event)" (retryLead)="retryLead()" />
     }`,
@@ -44,6 +44,19 @@ export class LeadPanelComponent {
     return { id: row.id, title: row.title, health: row.health, ...(row.health !== 'ok' && summary ? { stoppedAt: new Date(summary.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) } : {}) };
   });
   protected readonly entries = computed<readonly LeadEntryView[]>(() => this.row()?.entries ?? []);
+  /** Entries come with the lead's detail; until it arrives the plan is unknown, not empty. */
+  protected readonly loading = computed(() => {
+    const id = this.id();
+    return id !== null && !this.leads.details().has(id) && !this.leads.detailErrors().has(id);
+  });
+
+  constructor() {
+    // The panel can show a lead the sidebar keeps folded (the queue's current decision); it keeps that detail loaded while shown.
+    effect(onCleanup => {
+      const id = this.id();
+      if (id !== null) onCleanup(this.leads.watchDetail(id));
+    });
+  }
   protected readonly selectedTask = computed(() => { const task = this.workspace.taskSelection(); return task && !this.leads.main() ? String(task.taskId) : null; });
 
   protected openTask(taskId: string): void {

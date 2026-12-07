@@ -93,4 +93,16 @@ describe('LeadTasks', () => {
     root.querySelector<HTMLButtonElement>('.banner button')!.click();
     expect(retries).toHaveLength(1);
   });
+
+  it('explains an empty plan, and shows skeleton cards while the plan is still loading', () => {
+    set('entries', []);
+    expect(root.querySelector('.summary')).toBeNull();
+    expect(root.querySelector('.empty')?.textContent).toContain('No tasks yet');
+    set('loading', true);
+    expect(root.querySelector('.empty')).toBeNull();
+    expect(root.querySelector('ex-skeleton')).not.toBeNull();
+    set('entries', ENTRIES);
+    expect(root.querySelector('ex-skeleton')).toBeNull();
+    expect(root.querySelectorAll('.card')).toHaveLength(5);
+  });
 });

@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { orchestratorToolNames } from '../../codex-runtime/codex-orchestrator-policy.js';
 import {
   orchestratorAuthority,
@@ -57,4 +58,29 @@ it('restricts tools at execution even when the connection has an older catalog',
       ctx,
     ),
   ).toThrow();
+});
+it('passes an optional short goal title from set_plan to the plan', async () => {
+  const setPlan = orchestratorCatalog('lead').find(
+    (t) => t.name === 'set_plan',
+  )!;
+  const input = z.object(setPlan.inputShape);
+  expect(input.safeParse({ entries: [], title: 'x'.repeat(61) }).success).toBe(
+    false,
+  );
+  const args = input.parse({ entries: [], title: '  Checkout revamp ' });
+  const set = jest.fn().mockReturnValue({ title: 'Checkout revamp' });
+  // The handler only needs the lead lookup and plan service from the context.
+  const ctx = {
+    agentSessionId: 5,
+    services: {
+      orchestrators: {
+        board: { forSession: () => ({ id: 9 }) },
+        plan: { set },
+      },
+    },
+  } as unknown as ToolContext;
+  await setPlan.handler(args, ctx);
+  expect(set).toHaveBeenCalledWith(9, [], undefined, 'Checkout revamp');
+  await setPlan.handler(input.parse({ entries: [] }), ctx);
+  expect(set).toHaveBeenLastCalledWith(9, [], undefined, undefined);
 });

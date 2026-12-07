@@ -33,6 +33,7 @@ import {
 import { reportRoute } from './report-route.js';
 import { SessionCompletionOutbox } from '../sessions/session-completion-outbox.js';
 import { enqueue } from './orchestrator-events.js';
+import { defaultLeadTitle } from './lead-title.js';
 
 function setup() {
   const sqlite = new Database(':memory:');
@@ -530,6 +531,52 @@ describe('durable orchestration', () => {
         'Deployment region',
       ),
     ).toHaveLength(1);
+  });
+  it('lets the lead name its goal with a plan until the person renames it', () => {
+    const goal =
+      'Make refunds idempotent, add a refund limit per merchant, and document both for integrators';
+    h.db
+      .update(schema.orchestrators)
+      .set({ goal, title: defaultLeadTitle(goal) })
+      .where(eq(schema.orchestrators.id, h.lead.id))
+      .run();
+    const before = h.board.row(h.lead.id).version,
+      revision = h.events.revision;
+    expect(h.plan.set(h.lead.id, [draft], [], 'Refund safety').title).toBe(
+      'Refund safety',
+    );
+    const named = h.board.row(h.lead.id);
+    expect(named.title).toBe('Refund safety');
+    expect(named.version).toBeGreaterThan(before);
+    expect(h.events.orchestratorChangesSince(revision)?.ids).toContain(
+      h.lead.id,
+    );
+    expect(
+      leadOperations.leadsGet.result(h.board.detail(h.lead.id)).title,
+    ).toBe('Refund safety');
+
+    // A later plan cannot rename it again, and a person's rename is kept.
+    h.plan.set(h.lead.id, [draft], [], 'Refunds');
+    expect(h.board.row(h.lead.id).title).toBe('Refund safety');
+    h.db
+      .update(schema.orchestrators)
+      .set({ title: 'Merchant refunds' })
+      .where(eq(schema.orchestrators.id, h.lead.id))
+      .run();
+    expect(h.plan.set(h.lead.id, [draft], [], 'Refunds').title).toBe(
+      'Merchant refunds',
+    );
+  });
+  it('applies a plan title to a lead named by an earlier engine', () => {
+    const goal =
+      'Build the merchant dashboard with refunds, payouts and dispute timelines\nKeep exports working.';
+    h.db
+      .update(schema.orchestrators)
+      .set({ goal, title: goal.split('\n')[0] })
+      .where(eq(schema.orchestrators.id, h.lead.id))
+      .run();
+    h.plan.set(h.lead.id, [draft], [], 'Merchant dashboard');
+    expect(h.board.row(h.lead.id).title).toBe('Merchant dashboard');
   });
   it('requires an exact batch approval and leaves later entries unapproved', () => {
     h.plan.set(h.lead.id, [

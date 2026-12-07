@@ -296,14 +296,21 @@ export class MachineWorkspaceComponent {
       startFocus = requestAnimationFrame(focus);
       onCleanup(() => { if (startFocus !== undefined) cancelAnimationFrame(startFocus); });
     });
-    // Opening a lead shows its Tasks side view on wide windows (plan §4.5).
-    let shownLead: number | null = null;
+    // Opening a lead shows its Tasks side view on wide windows (plan §4.5). An empty plan
+    // keeps the chat's room; the panel opens once, when the lead's first task appears.
+    // Below 1280px the chat keeps the room; the header's progress opens the panel on demand.
+    let shownLead: number | null = null, awaitingTasks = false;
     effect(() => {
       const view = this.leadsMain(), leadId = view?.kind === 'lead' ? view.leadId : null;
-      if (leadId === shownLead) return;
-      shownLead = leadId;
-      // Below 1280px the chat keeps the room; the header's progress opens the panel on demand.
-      if (leadId !== null) untracked(() => { this.wideReview.set(false); this.panelOpen.set(matchMedia('(min-width: 1280px)').matches); });
+      const hasTasks = leadId !== null && (this.leads.details().get(leadId)?.entries.length ?? 0) > 0;
+      if (leadId !== shownLead) {
+        shownLead = leadId;
+        awaitingTasks = leadId !== null && !hasTasks;
+        if (leadId !== null) untracked(() => { this.wideReview.set(false); this.panelOpen.set(hasTasks && matchMedia('(min-width: 1280px)').matches); });
+      } else if (awaitingTasks && hasTasks) {
+        awaitingTasks = false;
+        untracked(() => { if (!this.panelOpen()) this.panelOpen.set(matchMedia('(min-width: 1280px)').matches); });
+      }
     });
     effect(() => {
       const target = this.store.taskArtefactsAvailable() && !this.store.offline() ? this.store.taskSelection() : null;

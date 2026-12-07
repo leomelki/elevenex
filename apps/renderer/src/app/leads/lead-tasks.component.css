@@ -2,6 +2,21 @@
 .tasks { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); }
 .summary { margin: 0; padding: 0 var(--space-1); color: var(--ink-muted); font-size: var(--text-caption-size); line-height: var(--text-caption-line); }
 .summary:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); border-radius: var(--radius-xs); }
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  margin: var(--space-8) auto 0;
+  max-width: 30ch;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  text-align: center;
+}
+.empty ex-icon { margin-bottom: var(--space-1); }
+.empty p { margin: 0; overflow-wrap: anywhere; }
+.empty .empty-title { color: var(--ink); font-size: var(--text-ui-size); font-weight: 600; }
+.loading { padding: 0 var(--space-1); }
 .banner {
   display: flex;
   align-items: center;
@@ -145,3 +160,4 @@
 @media (prefers-reduced-motion: reduce) {
   .card, .state, .actions { transition: none; }
 }
+.empty:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }

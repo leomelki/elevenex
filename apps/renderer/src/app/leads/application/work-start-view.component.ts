@@ -28,7 +28,7 @@ export class WorkStartViewComponent {
   readonly modeChange = output<WorkMode>();
   protected readonly start = inject(WorkStartController);
   protected readonly label = computed(() => workStartLabel(this.mode()));
-  protected readonly placeholder = computed(() => this.mode() === 'lead' ? 'Describe the goal. The lead plans it and starts the tasks.' : 'Describe the task');
+  protected readonly placeholder = computed(() => this.mode() === 'lead' ? 'Describe the goal and what done looks like' : 'Describe the task');
   protected readonly autonomyOptions = AUTONOMY_OPTIONS;
   protected readonly projectOptions = computed<readonly DropdownOption[]>(() => this.start.projects().map(project => ({ id: project.id, label: project.name })));
   protected readonly repositoryOptions = computed<readonly DropdownOption[]>(() => this.start.repositories().map(repo => ({ id: String(repo.id), label: repo.name })));

@@ -6,6 +6,7 @@ import {
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { LeadAgentPreset, LeadPlanEntry } from '@elevenex/shared';
 import {
+  orchestrators as leads,
   orchestratorPlanEntries as entries,
   orchestratorLaunches as launches,
 } from '../database/schema/index.js';
@@ -14,6 +15,7 @@ import { OrchestratorBoard } from './board.service.js';
 import { OrchestratorDecisions } from './decisions.service.js';
 import { annotateTurn, planCard } from './chat-records.js';
 import { fingerprint, touch } from './orchestrator-events.js';
+import { hasDefaultLeadTitle } from './lead-title.js';
 
 export interface PlanDraft {
   entryKey: string;
@@ -92,11 +94,12 @@ export class OrchestratorPlan {
     leadId: number,
     drafts: readonly PlanDraft[],
     remove: readonly string[] = [],
+    goalTitle?: string,
   ) {
     const db = this.board.db;
     const warnings = db.transaction(
       (tx) => {
-        this.board.active(leadId);
+        const lead = this.board.active(leadId);
         if (remove.length) {
           if (remove.some((k) => drafts.some((d) => d.entryKey === k)))
             throw new BadRequestException(
@@ -168,17 +171,23 @@ export class OrchestratorPlan {
               .values({ ...values, orchestratorId: leadId, position: next++ })
               .run();
         }
+        // The lead may name its goal once; a person's rename always wins.
+        if (goalTitle && goalTitle !== lead.title && hasDefaultLeadTitle(lead))
+          tx.update(leads)
+            .set({ title: goalTitle })
+            .where(eq(leads.id, leadId))
+            .run();
         touch(tx, leadId);
         return warnings;
       },
       { behavior: 'immediate' },
     );
     const savedEntries = this.board.entries(leadId);
-    const sessionId = this.board.row(leadId).sessionId;
+    const { sessionId, title } = this.board.row(leadId);
     if (sessionId)
       annotateTurn(db, sessionId, { plan: planCard(savedEntries) });
     this.navigation.orchestratorChanged(leadId);
-    return { warnings, entries: savedEntries };
+    return { warnings, entries: savedEntries, title };
   }
   start(leadId: number, keys: readonly string[]) {
     const lead = this.board.active(leadId);

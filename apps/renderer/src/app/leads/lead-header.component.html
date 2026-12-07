@@ -10,7 +10,9 @@
     }
   </div>
   <div class="actions">
-    @if (readOnly()) {
+    @if (!hasPlan()) {
+      <!-- No plan yet (or every task was taken over): nothing to count. -->
+    } @else if (readOnly()) {
       <ex-lead-progress [entries]="item.entries" [leadTitle]="item.title" />
     } @else if (tasksAvailable()) {
     <button class="progress" type="button" [attr.aria-expanded]="panelOpen()"

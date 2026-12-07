@@ -30,6 +30,7 @@ import { OrchestratorBoard } from './board.service.js';
 import { enqueue, fingerprint, touch } from './orchestrator-events.js';
 import { sessionAgentPrompt } from '../sessions/session-agent-message.js';
 import { assignmentText } from './instructions.js';
+import { defaultLeadTitle } from './lead-title.js';
 
 type Launch = typeof launches.$inferSelect;
 type Lead = typeof leads.$inferSelect;
@@ -311,7 +312,7 @@ export class OrchestratorLaunches
             );
           return prior;
         }
-        const title = input.goal.trim().split(/\r?\n/)[0].slice(0, 100);
+        const title = defaultLeadTitle(input.goal);
         const row = tx
           .insert(leads)
           .values({

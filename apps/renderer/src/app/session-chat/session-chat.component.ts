@@ -191,6 +191,8 @@ export class SessionChatComponent {
   readonly hostControlChange = output<string>();
   /** Why an archived conversation can't take messages, when restoring it isn't the way back. */
   readonly archivedPlaceholder = input('');
+  /** The idle composer's placeholder; empty keeps the agent wording (hosts such as a lead name who reads it). */
+  readonly messagePlaceholder = input('');
   /** One quiet line above the composer, such as who else sees what you send. */
   readonly composerNote = input('');
   readonly exchangeProjection = input<((exchanges: readonly ChatExchange[]) => readonly ChatExchange[]) | null>(null);

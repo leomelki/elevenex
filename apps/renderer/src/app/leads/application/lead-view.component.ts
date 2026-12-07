@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRender
 import type { LeadDetail, LeadResult } from '@elevenex/shared';
 import { SessionChatComponent } from '../../session-chat/session-chat.component';
 import type { ChatSelection } from '../../session-chat/session-chat.store';
-import { ButtonComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
+import { ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { DecisionCardComponent } from '../decisions/decision-card.component';
 import { LeadActivityComponent } from '../activity/lead-activity.component';
@@ -12,22 +12,27 @@ import { LeadPlanComponent } from '../lead-plan.component';
 import type { LeadEntryView } from '../lead.models';
 import type { SessionChatLeadGoal, SessionChatLeadPlan } from '@elevenex/shared';
 import { LeadChatProjection, placedDecisions } from './lead-chat-projection';
-import type { DecisionAnswerIntent, SourceTarget } from '../decisions/decision.models';
+import type { DecisionAnswerIntent, DecisionPhase, SourceTarget } from '../decisions/decision.models';
 import { LeadHeaderComponent } from '../lead-header.component';
 import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeaderAction } from '../lead.models';
 import { LeadsWorkspace } from './leads-workspace';
 
 type LeadEditor = 'rename' | 'taskLimit' | 'budget' | 'rules' | 'close';
 const taskLimits = [1, 2, 3, 4, 6, 8, 12] as const;
+/** What the person sees while a lead starts: what is happening, in their words, never the engine's. */
 const startupSteps: Record<NonNullable<LeadDetail['startup']>, { readonly label: string; readonly detail: string }> = {
-  finding_ref: { label: 'Finding the default branch', detail: 'Elevenex is finding the Git revision for the read-only checkout.' },
-  refreshing_ref: { label: 'Checking the latest revision', detail: 'For a remote branch, Elevenex fetches its latest commits before creating the checkout.' },
-  waiting_for_checkout: { label: 'Waiting for the repository', detail: 'Another operation may be preparing a checkout in this repository.' },
-  preparing_checkout: { label: 'Preparing the read-only checkout', detail: 'Elevenex is reusing a clean worktree or writing the files for this revision.' },
-  restoring_sessions: { label: 'Linking the checkout', detail: 'Elevenex is preparing the workspace for the lead’s conversation.' },
-  starting_agent: { label: 'Starting Codex', detail: 'Elevenex is setting up the conversation and verifying its read-only access.' },
-  sending_goal: { label: 'Sending your goal', detail: 'The conversation opens once Codex accepts the goal.' },
+  // Older engines prepare a read-only snapshot first.
+  finding_ref: { label: 'Finding the default branch', detail: 'The lead reads a snapshot of it and never changes it.' },
+  refreshing_ref: { label: 'Fetching the latest commits', detail: 'The lead reads a snapshot of the newest revision.' },
+  waiting_for_checkout: { label: 'Waiting for the repository', detail: 'Another task is preparing a workspace in it.' },
+  preparing_checkout: { label: 'Preparing a snapshot', detail: 'The lead reads it and never changes it; every change happens in a task.' },
+  restoring_sessions: { label: 'Almost ready', detail: 'Opening the lead’s conversation.' },
+  starting_agent: { label: 'Starting the lead', detail: 'It reads your goal, then plans the work. This takes a few seconds.' },
+  sending_goal: { label: 'Sending your goal', detail: 'The chat opens as soon as the lead has it.' },
 };
+const settledPhases: ReadonlySet<DecisionPhase> = new Set(['sent', 'acted', 'conflict', 'withdrawn']);
+/** How long an answered decision's one-line record stays above the chat before it folds away. */
+const settledHoldMs = 4000;
 
 /**
  * The main area while a lead is selected: its header, settings strip, the
@@ -36,7 +41,7 @@ const startupSteps: Record<NonNullable<LeadDetail['startup']>, { readonly label:
  */
 @Component({
   selector: 'ex-lead-view',
-  imports: [SessionChatComponent, LeadHeaderComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadPlanComponent, ButtonComponent, SkeletonComponent, StatusGlyphComponent],
+  imports: [SessionChatComponent, LeadHeaderComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadPlanComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
   templateUrl: './lead-view.component.html',
   styleUrl: './lead-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -72,10 +77,7 @@ export class LeadViewComponent {
   protected readonly detailError = computed(() => { const id = this.leads.selectedLeadId(); return id === null ? null : this.leads.detailErrors().get(id) ?? null; });
   protected readonly startupStep = computed(() => {
     const stage = this.detail()?.startup;
-    return stage ? startupSteps[stage] : {
-      label: 'Preparing the lead',
-      detail: 'Elevenex is setting up the lead’s conversation.',
-    };
+    return stage ? startupSteps[stage] : startupSteps.starting_agent;
   });
 
   /** The host workspace scopes chat and its history, including after close. */
@@ -90,17 +92,22 @@ export class LeadViewComponent {
   /** Decisions rendered inline, keyed to the first visible turn that raised them. */
   protected readonly placed = computed(() => placedDecisions(this.chatView()?.exchanges() ?? []),
     { equal: (a, b) => a.size === b.size && [...a].every(([id, turn]) => b.get(id) === turn) });
+  /** Decisions answered while this view watched; their one-line record shows briefly, then folds away. */
+  private readonly settling = signal<ReadonlySet<number>>(new Set());
   /**
    * Fallback placement above the chat for this lead's decisions whose raising
    * turn isn't in the loaded window (or has no marker): still exactly one card.
+   * An answered decision isn't pinned above the chat for good: it stays while
+   * saving or failed, and for a moment after it settles.
    */
   protected readonly leadDecisions = computed(() => {
-    const id = this.leads.selectedLeadId(), placed = this.placed();
+    const id = this.leads.selectedLeadId(), placed = this.placed(), settling = this.settling();
     if (id === null) return [];
     const lifecycles = this.decisions.lifecycles();
     const ids = new Set([
       ...this.decisions.open().filter(decision => decision.leadId === id).map(decision => decision.id),
-      ...[...lifecycles.keys()].filter(decisionId => this.decisions.record(decisionId)?.leadId === id),
+      ...[...lifecycles].filter(([decisionId, lifecycle]) => this.decisions.record(decisionId)?.leadId === id
+        && (!settledPhases.has(lifecycle.phase) || settling.has(decisionId))).map(([decisionId]) => decisionId),
     ].filter(decisionId => !placed.has(decisionId)));
     return [...ids].slice(0, 10).flatMap(decisionId => {
       const view = this.decisions.view(decisionId);
@@ -108,13 +115,11 @@ export class LeadViewComponent {
     });
   });
 
+  /** One line under the composer for what the lead does now; states shown elsewhere (closed, stopped, starting) say it once there. */
   protected readonly nowLine = computed(() => {
     const lead = this.lead();
-    if (!lead) return '';
-    if (lead.state === 'closed') return 'Closed';
-    if (lead.health !== 'ok') return 'Stopped responding';
+    if (!lead || !this.chat() || lead.state === 'closed' || lead.health !== 'ok') return '';
     if (lead.state === 'paused') return 'Paused';
-    if (!this.chat()) return '';
     if (lead.openDecisions > 0) return 'Waiting for your decision';
     if (lead.goalState === 'planning') return 'Planning the work';
     if (lead.working > 0) return `Watching ${lead.working} ${lead.working === 1 ? 'task' : 'tasks'} · wakes when one reports or asks`;
@@ -172,7 +177,25 @@ export class LeadViewComponent {
       for (const card of cards) if (!observed.has(card)) observer.observe(card);
       observed = cards;
     });
-    inject(DestroyRef).onDestroy(() => observer.disconnect());
+    // An answer settling here keeps its one-line record for a moment; a decision already settled elsewhere never pins.
+    const holds = new Map<number, ReturnType<typeof setTimeout>>();
+    let phases = new Map<number, DecisionPhase>();
+    effect(() => {
+      const lifecycles = this.decisions.lifecycles();
+      untracked(() => {
+        for (const [decisionId, lifecycle] of lifecycles) {
+          const before = phases.get(decisionId);
+          if (!settledPhases.has(lifecycle.phase) || before === undefined || settledPhases.has(before) || holds.has(decisionId)) continue;
+          this.settling.update(ids => new Set([...ids, decisionId]));
+          holds.set(decisionId, setTimeout(() => {
+            holds.delete(decisionId);
+            this.settling.update(ids => { const next = new Set(ids); next.delete(decisionId); return next; });
+          }, settledHoldMs));
+        }
+        phases = new Map([...lifecycles].map(([decisionId, lifecycle]) => [decisionId, lifecycle.phase]));
+      });
+    });
+    inject(DestroyRef).onDestroy(() => { observer.disconnect(); for (const hold of holds.values()) clearTimeout(hold); });
   }
 
   /** Reads a decision a turn raised but the queue page doesn't hold (answered, or later pages). */
@@ -230,6 +253,7 @@ export class LeadViewComponent {
     if (!lead || !value || value === lead.title) { this.closeEditor(); return; }
     if (await this.leads.update(lead.id, { title: value.slice(0, 200) })) this.closeEditor();
   }
+  protected readonly taskLimitOptions = taskLimits.map(limit => ({ id: String(limit), label: `${limit} at once` }));
   protected async setTaskLimit(value: string): Promise<void> {
     const lead = this.lead(), limit = Number(value);
     if (lead && taskLimits.some(option => option === limit) && await this.leads.update(lead.id, { taskLimit: limit })) this.closeEditor();

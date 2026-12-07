@@ -61,6 +61,8 @@ export class LeadsStore {
   private readonly detailTickets = new Map<number, number>();
   private detailTicket = 0;
   readonly detailErrors = signal<ReadonlyMap<number, string>>(new Map());
+  /** Leads a mounted view (the Tasks panel beside the queue) shows outside the sidebar's own choice. */
+  private readonly watchedDetails = signal<readonly number[]>([]);
 
   readonly main = signal<LeadsMainView | null>(null);
   readonly selectedLeadId = computed(() => { const view = this.main(); return view?.kind === 'lead' && view.scopeId === this.scopeId() ? view.leadId : null; });
@@ -188,12 +190,22 @@ export class LeadsStore {
     const task = this.workspace.taskSelection();
     const owner = task ? this.owners().get(String(task.taskId))?.leadId : undefined;
     if (owner !== undefined && !ids.includes(owner)) ids.push(owner);
+    for (const id of this.watchedDetails()) if (!ids.includes(id)) ids.push(id);
     for (const [id, open] of this.folds()) {
       const leadId = Number(id);
       if (open && !ids.includes(leadId) && this.summaryRecords().some(lead => lead.id === leadId)) ids.push(leadId);
     }
     return ids.slice(0, detailLimit);
   }, { equal: (a, b) => a.length === b.length && a.every((id, index) => id === b[index]) });
+
+  /**
+   * Keeps a lead's detail loaded while the caller shows it; the returned
+   * function releases it. The caller owns the lifetime (an effect's cleanup).
+   */
+  watchDetail(leadId: number): () => void {
+    this.watchedDetails.update(ids => [...ids, leadId]);
+    return () => this.watchedDetails.update(ids => { const at = ids.indexOf(leadId); return at < 0 ? ids : [...ids.slice(0, at), ...ids.slice(at + 1)]; });
+  }
 
   open(view: LeadsMainView['kind'], options: { readonly leadId?: number; readonly key?: string | null; readonly mode?: 'task' | 'lead' } = {}): void {
     const scopeId = this.scopeId();

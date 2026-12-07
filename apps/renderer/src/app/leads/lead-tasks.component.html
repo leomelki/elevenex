@@ -1,6 +1,8 @@
 @let item = lead();
 <div class="tasks">
-  <p class="summary" tabindex="-1"><ex-ease-swap [value]="summary()" /></p>
+  @if (cards().length) {
+    <p class="summary" tabindex="-1"><ex-ease-swap [value]="summary()" /></p>
+  }
 
   @if (item.health !== 'ok') {
     <div class="banner" role="status">
@@ -10,7 +12,19 @@
     </div>
   }
 
-  <ol class="cards" [attr.aria-label]="'Tasks of ' + item.title">
+  @if (!cards().length) {
+    @if (loading()) {
+      <ex-skeleton class="loading" [count]="3" aria-label="Loading tasks" />
+    } @else {
+      <div class="empty" role="status" tabindex="-1">
+        <ex-icon name="task" [size]="18" />
+        <p class="empty-title">No tasks yet</p>
+        <p>They appear here, in plan order, as the lead starts them.</p>
+      </div>
+    }
+  }
+
+  <ol class="cards" [attr.aria-label]="'Tasks of ' + item.title" [hidden]="!cards().length">
     @for (card of cards(); track card.entry.entryKey) {
       @let entry = card.entry;
       @let sending = messageState(card) === 'sending';

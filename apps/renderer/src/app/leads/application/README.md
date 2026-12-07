@@ -54,7 +54,8 @@ connected workspace (window) has its own instances and cleans them up with it.
   The branch picker requests a bounded search for the selected repository and
   submits the chosen full ref when the engine supplies one. A new task uses
   the repository's configured base when available.
-- Lead startup displays the saved goal while Codex starts in the lead directory.
+- Lead startup displays the saved goal, laid out as the chat will be, while the
+  lead's agent starts in the lead directory. Its copy names what happens, not the engine.
   The optional `startup` field also supports Git preparation steps from older
   engines. Chat opens after Codex accepts the initial goal. Startup continues
   when the user switches views.
@@ -68,6 +69,21 @@ connected workspace (window) has its own instances and cleans them up with it.
   at once and retired when the task window reports that version; a failure
   rolls it back. Undo is offered only while the version is unchanged; otherwise
   the receipt offers **Give back**.
+
+## Lead view layout
+
+- The Tasks side view opens with a lead on windows 1280px and wider once the
+  lead has at least one task; an empty plan keeps the chat's room, and the panel
+  opens when the first task appears. The panel keeps its lead's detail loaded
+  while shown (`LeadsStore.watchDetail`), so the queue's side panel shows the
+  current decision's tasks even when that lead is folded in the sidebar.
+- Each state is said once. A closed lead says so in its read-only composer; a
+  stopped lead in its notice with Retry; startup in its startup panel. The line
+  under the composer only says what a working lead does now.
+- Closing a lead offers a choice only when tasks are still open (Make mine and
+  close, Stop and close); otherwise it is one Close lead.
+- After a task is taken over, its owner line offers Give back and the task
+  header hides Give to a lead.
 
 ## Answer choice encoding
 
@@ -100,7 +116,8 @@ Each decision has one interactive placement. A turn's prompt lists the
 decisions it raised (`SessionChatRecord.leadDecisionIds`); the card renders
 after the first visible turn that lists it. Decisions whose raising turn isn't
 in the loaded window (or older engines without the marker) render above the
-chat instead. While an inline card is scrolled out of view, a pinned
+chat instead; an answer there keeps its one-line record for a few seconds, then
+folds away, so settled decisions never stay pinned above the chat. While an inline card is scrolled out of view, a pinned
 “N decisions waiting · Answer” line scrolls to it and focuses its question. A
 decision that can't be loaded shows Try again. Approval copy uses the engine's
 checked `approvalAction` (merge, force-push and delete are deliberate-only);

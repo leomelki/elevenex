@@ -12,7 +12,7 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { ButtonComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent } from '../ui';
+import { ButtonComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent } from '../ui';
 import { AgentMarkComponent } from '../conversation/composer/agent-mark.component';
 import { LeadSignalComponent } from './lead-signal.component';
 import { count, entrySignal, joinWords, type LeadSignal } from './lead-signal';
@@ -63,7 +63,7 @@ export function cardState(entry: LeadEntryView, signal: LeadSignal, numberOf: (e
  */
 @Component({
   selector: 'ex-lead-tasks',
-  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, AgentMarkComponent, LeadSignalComponent],
+  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent, AgentMarkComponent, LeadSignalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-tasks.component.html',
   styleUrl: './lead-tasks.component.css',
@@ -74,6 +74,8 @@ export class LeadTasksComponent {
   /** Plan order. Released entries are left out: they are yours now. */
   readonly entries = input<readonly LeadEntryView[]>([]);
   readonly selectedTask = input<string | null>(null);
+  /** The owner is still reading the entries: skeleton cards instead of an empty plan. */
+  readonly loading = input(false);
   /** Messages in flight or failed, by task ID. A settled message is absent. */
   readonly messageStates = input<ReadonlyMap<string, LeadMessageState>>(new Map());
   readonly openTask = output<string>();
@@ -220,6 +222,6 @@ export class LeadTasksComponent {
     const active = this.host.ownerDocument.activeElement;
     if (active && active !== this.host.ownerDocument.body && !this.host.contains(active)) return;
     const card = key ? this.host.querySelector<HTMLElement>(`[data-entry-key="${CSS.escape(key)}"] .open`) : null;
-    (card ?? this.host.querySelector<HTMLElement>('.summary'))?.focus();
+    (card ?? this.host.querySelector<HTMLElement>('.summary, .empty'))?.focus();
   }
 }

@@ -34,6 +34,8 @@ export class LeadHeaderComponent {
     this.actionsTrigger().nativeElement.focus({ preventScroll: true });
   }
 
+  /** Progress counts the plan's tasks; tasks you took over leave it. */
+  protected readonly hasPlan = computed(() => this.lead().entries.some(entry => entry.stage !== 'released'));
   protected readonly levels = LEAD_AUTONOMY_LEVELS;
   protected readonly autonomyLabels = AUTONOMY_LABELS;
   protected readonly autonomyDetails = AUTONOMY_DETAILS;

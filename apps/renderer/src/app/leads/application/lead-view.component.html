@@ -5,9 +5,6 @@
     <header class="lead-loading"><h1>{{ lead.title }}</h1>@if (detailError(); as error) { <span role="alert">{{ error }}</span><button exButton size="sm" (click)="leads.loadDetail(lead.id, true)">Try again</button> }</header>
   }
 
-  @if (closed()) {
-    <div class="lead-notice" role="status"><span>Closed · read only. Its chat and plan stay here.</span></div>
-  }
   @if (leads.uncertain(); as message) {
     <div class="lead-notice attention" role="alert"><span>{{ message }}</span><button exButton size="sm" (click)="leads.reconcile()">Check now</button></div>
   } @else if (leads.error(); as error) {
@@ -28,17 +25,15 @@
     }
     @case ('taskLimit') {
       <div class="lead-editor" data-lead-editor>
-        <label for="lead-limit">Agents at once</label>
-        <select #limitSelect id="lead-limit" [value]="'' + (detail()?.taskLimit ?? 6)" [disabled]="leads.busy()" (change)="setTaskLimit(limitSelect.value)">
-          @for (limit of taskLimits; track limit) { <option [value]="'' + limit">{{ limit }}</option> }
-        </select>
-        <span class="hint">Entries beyond the limit wait in order. Your own tasks are never counted.</span>
-        <button exButton size="sm" variant="ghost" type="button" (click)="closeEditor()">Done</button>
+        <span class="label" id="lead-limit-label">Task limit</span>
+        <ex-dropdown label="Task limit" [options]="taskLimitOptions" [value]="'' + (detail()?.taskLimit ?? 6)" [disabled]="leads.busy()" (changed)="setTaskLimit($event)" />
+        <span class="hint">Tasks beyond the limit wait their turn in plan order. Your own tasks never count.</span>
+        <button exButton size="sm" variant="ghost" type="button" class="end" (click)="closeEditor()">Done</button>
       </div>
     }
     @case ('budget') {
       <form class="lead-editor" data-lead-editor (submit)="$event.preventDefault(); setBudget(budget.value)">
-        <label for="lead-budget">Budget (USD)</label>
+        <label for="lead-budget">Budget in USD</label>
         <input #budget id="lead-budget" type="number" min="0" max="1000000" step="1" inputmode="decimal" [value]="detail()?.budgetUsd ?? ''" placeholder="No budget" />
         <span class="hint">The lead pauses and asks you when it reaches the budget.</span>
         <button exButton size="sm" variant="primary" type="submit" [disabled]="leads.busy()">Save</button>
@@ -47,28 +42,44 @@
     }
     @case ('rules') {
       <section class="lead-editor rules" data-lead-editor aria-labelledby="lead-rules-title">
-        <h2 id="lead-rules-title">Rules for {{ lead.title }}</h2>
+        <div class="editor-head">
+          <h2 id="lead-rules-title">Rules</h2>
+          <button exButton size="sm" variant="ghost" (click)="closeEditor()">Done</button>
+        </div>
         @if (leads.rules(); as rules) {
           @if (rules.loading && !rules.items.length) { <p role="status">Loading rules…</p> }
-          @for (rule of rules.items; track rule.id) {
-            <div class="rule"><span><b>{{ rule.text }}</b> · {{ rule.scope }}</span>@if (!closed()) { <button exButton size="sm" variant="ghost" (click)="leads.revokeRule(lead.id, rule.id)">Revoke</button> }</div>
-          } @empty { @if (!rules.loading) { <p>No rules yet. Answer a question with “Next time, let the lead decide these” to add one.</p> } }
-          @if (rules.error; as error) { <p role="alert">{{ error }}</p> }
+          @if (rules.items.length) {
+            <ul class="rules-list">
+              @for (rule of rules.items; track rule.id) {
+                <li class="rule"><span><b>{{ rule.text }}</b><span class="scope">{{ rule.scope }}</span></span>@if (!closed()) { <button exButton size="sm" variant="ghost" (click)="leads.revokeRule(lead.id, rule.id)">Revoke</button> }</li>
+              }
+            </ul>
+          } @else if (!rules.loading) {
+            <p>The lead decides these questions itself. Check “Next time, let the lead decide these” when you answer one to add a rule.</p>
+          }
+          @if (rules.error; as error) { <p class="error" role="alert">{{ error }}</p> }
         }
-        <button exButton size="sm" variant="ghost" (click)="closeEditor()">Done</button>
       </section>
     }
     @case ('close') {
       <section class="lead-editor close" data-lead-editor aria-labelledby="lead-close-title">
-        <h2 id="lead-close-title">Close {{ lead.title }}?</h2>
+        <h2 id="lead-close-title">Close this lead?</h2>
         @if (closePreview(); as preview) {
-          <p>{{ preview.running }} running · {{ preview.openTasks }} open {{ preview.openTasks === 1 ? 'task' : 'tasks' }} · {{ preview.openDecisions }} open {{ preview.openDecisions === 1 ? 'decision' : 'decisions' }}. The chat, tasks and branches stay under Closed.</p>
-          <div class="actions">
-            <button exButton size="sm" [disabled]="leads.busy()" (click)="close('release')">Make open tasks mine</button>
-            <button exButton size="sm" variant="danger" [disabled]="leads.busy()" (click)="close('stop')">Stop open tasks</button>
-            <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button>
-          </div>
-        } @else { <p role="status">Checking what is still open…</p> <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button> }
+          @if (preview.openTasks) {
+            <p>{{ preview.openTasks }} {{ preview.openTasks === 1 ? 'task is' : 'tasks are' }} still open@if (preview.running) {, {{ preview.running }} running}. Make {{ preview.openTasks === 1 ? 'it' : 'them' }} yours to keep working, or stop {{ preview.openTasks === 1 ? 'it' : 'them' }}.@if (preview.openDecisions) { {{ preview.openDecisions }} {{ preview.openDecisions === 1 ? 'decision is' : 'decisions are' }} still waiting on you.} Its chat and branches stay under Closed.</p>
+            <div class="actions">
+              <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button>
+              <button exButton size="sm" variant="danger" [disabled]="leads.busy()" (click)="close('stop')">Stop and close</button>
+              <button exButton size="sm" variant="primary" [disabled]="leads.busy()" (click)="close('release')">Make mine and close</button>
+            </div>
+          } @else {
+            <p>@if (preview.openDecisions) { {{ preview.openDecisions }} {{ preview.openDecisions === 1 ? 'decision is' : 'decisions are' }} still waiting on you. }Its chat, tasks and branches stay under Closed.</p>
+            <div class="actions">
+              <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button>
+              <button exButton size="sm" variant="primary" [disabled]="leads.busy()" (click)="close('release')">Close lead</button>
+            </div>
+          }
+        } @else { <p role="status">Checking what is still open…</p> <div class="actions"><button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button></div> }
       </section>
     }
   }
@@ -76,18 +87,17 @@
   @if (pinned(); as pin) {
     <p class="decision-pin" role="status"><ex-status-glyph status="attention" [size]="12" aria-hidden="true" /><span>{{ pin.count }} {{ pin.count === 1 ? 'decision' : 'decisions' }} waiting</span><button exButton size="sm" variant="ghost" (click)="revealDecision(pin.decisionId)">Answer</button></p>
   }
-  @if (leadDecisions().length) {
-    <section class="lead-decisions" aria-label="Decisions for you">
-      @for (item of leadDecisions(); track item.id) {
-        <ex-decision-card [decision]="item.view" [lifecycle]="item.lifecycle" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + item.id"
-          (answer)="answer($event)" (openSource)="sourceRequested.emit($event)" (addNote)="addNote($event)" />
-      }
-    </section>
-  }
+  <!-- Always present (hidden by CSS while empty) so the last card's leave animation can play. -->
+  <section class="lead-decisions" aria-label="Decisions for you">
+    @for (item of leadDecisions(); track item.id) {
+      <ex-decision-card animate.leave="decision-leave" [decision]="item.view" [lifecycle]="item.lifecycle" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + item.id"
+        (answer)="answer($event)" (openSource)="sourceRequested.emit($event)" (addNote)="addNote($event)" />
+    }
+  </section>
 
   @if (chat(); as selection) {
     <ex-session-chat [selection]="selection" [active]="active()" [machineName]="machineName()" [streamAvailable]="workspace.chatStreamScopeId() === selection.scopeId"
-      [sessionTitle]="lead.title" [archived]="closed()" [hostControls]="autonomyControl()" (hostControlChange)="setAutonomy($event)" archivedPlaceholder="This lead is closed · its chat is read only" [artefactsAvailable]="false" [nativeSidebar]="false" [mentionItems]="workspace.sessionMentionItems()"
+      [sessionTitle]="lead.title" [archived]="closed()" [hostControls]="autonomyControl()" (hostControlChange)="setAutonomy($event)" archivedPlaceholder="This lead is closed · its chat is read only" messagePlaceholder="Message the lead…" [artefactsAvailable]="false" [nativeSidebar]="false" [mentionItems]="workspace.sessionMentionItems()"
       [exchangeProjection]="projection.project" [exchangeBefore]="leadBefore" [exchangeAfter]="leadAfter" />
   } @else {
     <section #startupPanel class="lead-preparing" aria-label="Lead startup" tabindex="-1" data-lead-focus>

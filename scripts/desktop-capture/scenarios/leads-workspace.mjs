@@ -141,21 +141,21 @@ export default async function* (capture) {
   assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.leadAgent.model), 'gpt-6-mini', 'the chosen model starts the lead conversation');
   assert.equal(await demo(component => component.fixture.sentLeadCreates[0].requestId === component.fixture.sentLeadCreates[1].requestId), true, 'Retry reuses the request ID');
   const stage = label => capture.waitFor(text => document.querySelector('.startup-status h2')?.textContent?.trim() === text, label);
-  await stage('Starting Codex');
+  await stage('Starting the lead');
   assert.equal(await capture.evaluate(() => document.querySelector('.startup-goal')?.textContent?.trim()), draft);
   assert.equal(await capture.evaluate(() => !!document.querySelector('ex-lead-panel')), false, 'no empty tasks panel during startup');
   yield { name: 'light-lead-starting-codex', inspect: ['.lead-preparing'] };
   await clickText('ex-lead-outline .lead-row .select', 'Checkout revamp'); await finish();
   await capture.waitFor(() => document.querySelector('ex-lead-view ex-session-chat'));
   await clickText('ex-lead-outline .lead-row .select', 'Make refunds idempotent'); await finish();
-  await stage('Starting Codex');
+  await stage('Starting the lead');
   await demo(component => component.fixture.advanceLeadStartup('failed'));
   await stage('Couldn’t start the lead');
   assert.match(await capture.evaluate(() => document.querySelector('.startup-status p')?.textContent ?? ''), /Could not start the Codex conversation/);
   assert.equal(await capture.evaluate(() => !!document.querySelector('.startup-status [data-status="running"]')), false);
   yield { name: 'light-lead-start-failed', inspect: ['.lead-preparing'] };
   await clickText('.lead-preparing button', 'Retry');
-  await stage('Starting Codex');
+  await stage('Starting the lead');
   await capture.theme('dark'); await capture.viewport(1000, 760); await capture.reducedMotion(true); await finish();
   yield { name: 'dark-narrow-lead-starting-codex', inspect: ['.lead-preparing'] };
   await capture.theme('light'); await capture.viewport(1440, 900); await capture.reducedMotion(false); await finish();
@@ -296,9 +296,11 @@ export default async function* (capture) {
   yield { name: 'light-lead-host-autonomy', inspect: ['ex-lead-view ex-composer'] };
   await capture.click('ex-lead-header button.more'); await finish();
   await clickText('.cdk-overlay-container [role^=menuitem]', 'Close lead'); await finish();
-  await capture.waitFor(() => Array.from(document.querySelectorAll('ex-lead-view .lead-editor.close button')).some(node => node.textContent.includes('Make open tasks mine')));
+  // With no open tasks there is nothing to choose: one Close lead.
+  await capture.waitFor(() => Array.from(document.querySelectorAll('ex-lead-view .lead-editor.close button')).some(node => node.textContent.trim() === 'Close lead'));
+  assert.equal(await capture.evaluate(() => Array.from(document.querySelectorAll('ex-lead-view .lead-editor.close button')).some(node => /mine|Stop/.test(node.textContent))), false, 'no open-task choice without open tasks');
   yield { name: 'light-close-lead-preview', inspect: ['ex-lead-view .lead-editor'] };
-  await clickText('ex-lead-view .lead-editor.close button', 'Make open tasks mine'); await finish();
+  await clickText('ex-lead-view .lead-editor.close button', 'Close lead'); await finish();
   await capture.waitFor(() => !Array.from(document.querySelectorAll('ex-lead-outline .lead-row .title')).some(node => node.textContent.includes('Make refunds idempotent')));
   await expectFocus('after closing a lead');
 
@@ -315,8 +317,7 @@ export default async function* (capture) {
   assert.equal(await capture.evaluate(() => Array.from(document.querySelectorAll('ex-closed-leads button')).some(node => node.textContent.includes('More closed leads'))), false, 'no more pages');
 
   await clickText('ex-closed-leads .row', 'Make refunds idempotent'); await finish();
-  await capture.waitFor(() => document.querySelector('ex-lead-view .lead-notice')?.textContent?.includes('read only'));
-  await capture.waitFor(() => document.querySelector('ex-lead-view ex-composer textarea'));
+  await capture.waitFor(() => document.querySelector('ex-lead-view ex-composer textarea')?.getAttribute('placeholder')?.includes('read only'));
   await finish();
   const archived = await capture.evaluate(() => ({
     composerDisabled: document.querySelector('ex-lead-view ex-composer textarea')?.disabled === true || document.querySelector('ex-lead-view ex-composer textarea')?.readOnly === true,

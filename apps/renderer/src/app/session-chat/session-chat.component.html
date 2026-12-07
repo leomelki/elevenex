@@ -491,9 +491,11 @@
           ? (archivedPlaceholder() || 'Restore this session to send messages')
           : !store.offline() && store.running()
             ? (store.state()?.canSteer === false ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
-            : store.state()?.sessionMentions
-              ? 'Message the agent, or @ to mention a session…'
-              : 'Message the agent…'
+            : messagePlaceholder()
+              ? messagePlaceholder()
+              : store.state()?.sessionMentions
+                ? 'Message the agent, or @ to mention a session…'
+                : 'Message the agent…'
       "
       (submitted)="submit($event)"
       (stop)="store.perform({ type: 'stop' })"

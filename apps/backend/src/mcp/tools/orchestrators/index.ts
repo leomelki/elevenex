@@ -117,10 +117,19 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'set_plan',
     description:
-      'Save up to 40 entries by stable key. Use start_tasks for accepted entries. Dependencies require a base.',
+      'Save up to 40 entries by stable key. Use start_tasks for accepted entries. Dependencies require a base. Returns the goal’s current title.',
     inputShape: {
       entries: z.array(draft).max(40),
       remove: z.array(key).max(40).optional(),
+      title: z
+        .string()
+        .trim()
+        .min(1)
+        .max(60)
+        .optional()
+        .describe(
+          'A short name for the goal, 2–5 words, sentence case, no trailing period (e.g. “Checkout revamp”). Set it with your first plan. It replaces only the automatic name; a title the person chose is kept.',
+        ),
     },
     handler: (a, ctx) =>
       Promise.resolve({
@@ -128,6 +137,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
           lead(ctx).id,
           a.entries,
           a.remove,
+          a.title,
         ),
       }),
   }),

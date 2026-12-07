@@ -22,8 +22,8 @@ import { LeadsWorkspace } from './leads-workspace';
       </p>
     } @else if (released(); as released) {
       <p class="owner" role="note">
-        <span>Yours now · taken over from {{ released.leadTitle }}</span>
-        <button exButton size="sm" variant="ghost" data-owner-action [disabled]="leads.moving().has(released.taskId)" (click)="giveBack()">Give back to {{ released.leadTitle }}</button>
+        <span>Yours now · you took it over from <b>{{ released.leadTitle }}</b></span>
+        <button exButton size="sm" variant="ghost" data-owner-action [disabled]="leads.moving().has(released.taskId)" [attr.aria-label]="'Give back to ' + released.leadTitle" (click)="giveBack()">Give back</button>
       </p>
     }`,
   styles: `
@@ -96,7 +96,8 @@ export class GiveToLeadComponent {
   private readonly workspace = inject(WorkspaceStore);
   protected readonly task = computed(() => {
     const task = this.workspace.selectedTask(), model = this.model;
-    return model && task && task.state === 'ready' && model.enabled() && !model.leads.owners().has(String(task.id)) ? task : null;
+    // A task you just took over offers Give back on its owner line; one way to hand it on is enough.
+    return model && task && task.state === 'ready' && model.enabled() && !model.leads.owners().has(String(task.id)) && !model.leads.takenOver().has(task.id) ? task : null;
   });
   protected readonly moving = computed(() => this.model?.leads.moving() ?? new Set<number>());
   protected readonly candidates = computed(() => {

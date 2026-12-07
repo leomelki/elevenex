@@ -49,4 +49,13 @@ describe('LeadHeader', () => {
     expect(document.activeElement).toBe(root.querySelector('.more'));
     root.remove();
   });
+
+  it('shows no progress before the lead has a plan, while keeping the panel toggle', () => {
+    const fixture = TestBed.createComponent(LeadHeaderComponent);
+    fixture.componentRef.setInput('lead', { ...LEAD, entries: [{ entryKey: 'e', title: 'Mine now', stage: 'released', taskId: 'te' }] });
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('ex-lead-progress')).toBeNull();
+    expect(root.querySelector('ex-icon-button')).not.toBeNull();
+  });
 });
