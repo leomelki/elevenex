@@ -656,6 +656,19 @@ describe('WorkspaceStore', () => {
     expect(store.selectedSession()?.id).toBe(5);
   });
 
+  it('opens a newly started session outside the loaded task window with no prior chat', async () => {
+    const { store, bridge, start } = setup();
+    await start();
+    const created = { ...task, id: 8 };
+    const first = { ...session, taskId: 8, id: 9 };
+    expect(store.selected()).toBeNull();
+    bridge.workspaceTask.mockResolvedValue(ok(created));
+    bridge.workspaceTasks.mockImplementation(async (_scope, query) => ok(page(query.cursor === '9' ? [created] : [task])));
+    bridge.workspaceSessions.mockImplementation(async (_scope, query) => ok(page(query.taskId === 8 ? [first] : [session])));
+    expect(await store.openSession('scope', { taskId: 8, sessionId: 9 })).toMatchObject({ taskId: 8, sessionId: 9 });
+    expect(store.selectedSession()?.id).toBe(9);
+  });
+
   it('opens an explicit agent link to a finished task as a read-only conversation', async () => {
     const { store, bridge, start } = setup(true); await start();
     const finished = { ...finishedTask, id: 2 };

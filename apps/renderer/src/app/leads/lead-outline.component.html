@@ -24,7 +24,7 @@
       @if (finished().length) {
         <li>
           <button class="fold-row" type="button" data-focus-key="done-leads" [attr.aria-expanded]="doneLeadsOpen()" (click)="doneLeadsOpen.set(!doneLeadsOpen())">
-            <ex-icon class="chevron" name="chevron-down" [size]="11" [class.closed]="!doneLeadsOpen()" />
+            <ex-icon class="chevron" name="chevron-down" [size]="12" [class.closed]="!doneLeadsOpen()" />
             <span class="fold-label"><ex-ticker [value]="finished().length" /> done</span>
           </button>
           <ex-fold [open]="doneLeadsOpen()">
@@ -45,20 +45,21 @@
   @let signal = leadSignal(lead);
   @let group = groups().get(lead.id);
   <li class="lead" [class.open]="open" [attr.data-lead-id]="lead.id">
-    <div class="lead-row">
+    <div class="lead-row" [class.current]="selectedLead() === lead.id">
       <button class="fold" type="button" [attr.aria-expanded]="open" [attr.aria-label]="(open ? 'Hide tasks of ' : 'Show tasks of ') + lead.title"
         (click)="toggle(lead)">
-        <ex-icon name="chevron-right" [size]="12" />
+        <ex-icon class="chevron" name="chevron-down" [size]="12" [class.closed]="!open" />
       </button>
       <button class="select" type="button" [attr.data-focus-key]="'lead:' + lead.id" [attr.aria-current]="selectedLead() === lead.id ? 'true' : null"
         [attr.aria-label]="rowLabel(lead)" [exTooltip]="rowTooltip(lead)" (click)="leadSelected.emit(lead.id)">
         <ex-lead-mark [live]="lead.thinking" [hue]="lead.project.hue ?? 'steel'" />
         <strong class="title">{{ lead.title }}</strong>
         <ex-lead-signal [signal]="signal" />
+        <!-- The caption folds in inside the row, so the selection and hover surfaces hold it. -->
+        @if (lead.caption) {<span class="caption-fold" aria-hidden="true"><span class="caption"><ex-ease-swap [value]="lead.caption" /></span></span>}
       </button>
     </div>
     <ex-fold [open]="open">
-      <p class="caption"><ex-ease-swap [value]="lead.caption" /></p>
       @if (group; as entries) {
         <ul class="entries" [attr.aria-label]="'Tasks of ' + lead.title">
           @for (row of entries.rows; track row.key) {
@@ -76,7 +77,7 @@
           @if (entries.done.length) {
             <li>
               <button class="fold-row entry-fold" type="button" [attr.aria-expanded]="doneOpen(lead)" (click)="toggleDone(lead)">
-                <ex-icon class="chevron" name="chevron-down" [size]="11" [class.closed]="!doneOpen(lead)" />
+                <ex-icon class="chevron" name="chevron-down" [size]="12" [class.closed]="!doneOpen(lead)" />
                 <span class="fold-label"><ex-ticker [value]="entries.done.length" /> done</span>
               </button>
               <ex-fold [open]="doneOpen(lead)">

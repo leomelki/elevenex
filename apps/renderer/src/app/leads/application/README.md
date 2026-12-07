@@ -26,7 +26,8 @@ own attention shortcuts and the header **+** opens the ordinary New task dialog.
 | `LeadsStore` | Bounded lead summary pages per project, detail for visible/selected leads only (max 8), sidebar folds, main-area view (`lead`/`queue`/`start`), versioned lead edits, optimistic ownership moves with rollback and receipts, agent messages, rules. |
 | `DecisionsStore` | Open decision pages, side cache for settled/focused decisions, brief LRU, per-decision answer lifecycle (`saving → sent → acted`, `error`, `conflict`, `withdrawn`). |
 | `LeadsWorkspace` | Pure derivations: your tasks vs led tasks, lead rows, header view, merged Needs you list, a 30 s clock. |
-| `WorkStartController` | The single WorkStart draft (kept across Task · Lead), repository and task harness choice, start requests. |
+| `WorkStartController` | The shared Task and Lead draft, launch project and repository, branch search, harness choice and start requests. |
+| `WorkStartView` | Composes `WorkStart`, the ordinary `Composer` and its toolbar controls over `WorkStartController`; activates the controller for its lifetime. |
 | `lead-views.ts` | Pure mapping from `@elevenex/shared` lead records to the family view models. |
 | `*.component.ts` | Containers composing the family components into the sidebar, main area, side panel, task header and toasts. |
 
@@ -47,6 +48,11 @@ connected workspace (window) has its own instances and cleans them up with it.
   request ID when the same draft is retried, so an unconfirmed start or answer
   is never recorded twice. An unconfirmed answer is first reconciled with
   `decisionsGet`.
+- Work Start reads the launch project's bounded repository page when the
+  composer is open. In All projects the project choice applies to the launch.
+  The branch picker requests a bounded search for the selected repository and
+  submits the chosen full ref when the engine supplies one. A new task uses
+  the repository's configured base when available.
 - Ownership moves expect the task's ownership version. The override is shown
   at once and retired when the task window reports that version; a failure
   rolls it back. Undo is offered only while the version is unchanged; otherwise

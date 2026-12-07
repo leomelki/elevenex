@@ -12,54 +12,94 @@ async function flush(): Promise<void> { for (let index = 0; index < 20; index++)
 
 function setup() {
   const created: LeadInput<'tasksCreateWithSession'>[] = [];
-  const branches: WorkspaceBranch[] = [{ name: 'feat/x', current: false, isDefault: false, defaultBase: 'refs/remotes/origin/main', heldTaskName: null }];
+  const branches: WorkspaceBranch[] = [{
+    name: 'origin/feat/x', ref: 'refs/remotes/origin/feat/x', remoteBranch: 'feat/x',
+    current: false, isDefault: false, defaultBase: 'refs/remotes/origin/trunk', heldTaskName: null,
+  }];
+  const workspaceProject = vi.fn(async (_scope: string, id: number) => ok({
+    project: { id, name: id === 1 ? 'Web' : 'Mobile', agentInstructions: null },
+    repositories: { items: [id === 1
+      ? { id: 2, projectId: 1, name: 'web', path: '/web', defaultBase: 'refs/heads/trunk' }
+      : { id: 3, projectId: 2, name: 'mobile', path: '/mobile', defaultBase: null }], nextCursor: null },
+  }));
+  const workspaceBranches = vi.fn(async () => ok<readonly WorkspaceBranch[]>(branches));
   const bridge: Partial<ElevenexBridge> = {
     tasksCreateWithSession: vi.fn(async (_scope: string, input: LeadInput<'tasksCreateWithSession'>): Promise<BackendResult<LeadResult<'tasksCreateWithSession'>>> => {
       created.push(input); return ok({ taskId: 9, sessionId: null });
     }),
-    workspaceBranches: vi.fn(async () => ok(branches)),
+    workspaceProject,
+    workspaceBranches,
   };
   const workspace = {
-    activeProject: signal('1'), projects: signal([{ id: '1', name: 'Web' }]), repositories: signal([{ id: 2, projectId: 1, name: 'web', path: '/web', defaultBase: 'main' }]),
-    draftTaskRepository: signal<string | undefined>(undefined), taskRepositories: signal([{ id: '2', name: 'web', path: '/web', base: 'refs/remotes/origin/main' }]),
+    activeProject: signal('all'), projects: signal([{ id: '1', name: 'Web' }, { id: '2', name: 'Mobile' }]),
     openSession: vi.fn(async () => null), loadTasks: vi.fn(async () => undefined),
   };
   const leads = { scopeId: signal<string | null>('scope'), closeMain: vi.fn(), create: vi.fn(), creating: signal(null) };
   TestBed.configureTestingModule({ providers: [WorkStartController,
     { provide: ELEVENEX_BRIDGE, useValue: bridge }, { provide: WorkspaceStore, useValue: workspace }, { provide: LeadsStore, useValue: leads },
     { provide: BackendClientService, useValue: { state: signal({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' } } }) } }] });
-  return { start: TestBed.inject(WorkStartController), created };
+  const start = TestBed.inject(WorkStartController);
+  start.activate();
+  return { start, created, workspaceBranches, workspaceProject };
 }
+
+async function settleProject(): Promise<void> { TestBed.tick(); await flush(); }
 
 afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); });
 
 describe('WorkStartController', () => {
   it('starts a new branch from the repository base ref', async () => {
     const { start, created } = setup();
+    await settleProject();
     expect(await start.start('task', 'Fix the refund rounding')).toBe(true);
-    expect(created[0]).toMatchObject({ mode: 'new', branch: start.branch() === '' ? expect.anything() : expect.any(String), base: 'refs/remotes/origin/main', prompt: 'Fix the refund rounding' });
-    expect(start.base()).toBe('main');
+    expect(created[0]).toMatchObject({ mode: 'new', branch: 'fix-the-refund-rounding', base: 'refs/heads/trunk', prompt: 'Fix the refund rounding' });
+    expect(start.base()).toBe('trunk');
   });
 
   it('starts on a picked existing branch without a base and forgets it afterwards', async () => {
     vi.useFakeTimers();
     const { start, created } = setup();
+    await settleProject();
     start.searchBranches('feat');
     await vi.advanceTimersByTimeAsync(200);
     await flush();
-    expect(start.branchResults().map(branch => branch.name)).toEqual(['feat/x']);
+    expect(start.branchResults().map(branch => branch.name)).toEqual(['origin/feat/x']);
     start.chooseExisting(start.branchResults()[0]!);
-    expect(start.branch()).toBe('feat/x');
+    expect(start.branch()).toBe('origin/feat/x');
     vi.useRealTimers();
     expect(await start.start('task', 'Continue the migration')).toBe(true);
-    expect(created[0]).toMatchObject({ mode: 'existing', branch: 'feat/x' });
+    expect(created[0]).toMatchObject({ mode: 'existing', branch: 'refs/remotes/origin/feat/x' });
     expect(created[0]).not.toHaveProperty('base');
     expect(start.existing()).toBeNull();
   });
 
-  it('refuses a branch already held by another task', () => {
+  it('refuses a branch already held by another task', async () => {
     const { start } = setup();
+    await settleProject();
     start.chooseExisting({ name: 'feat/held', task: 'Other task' });
     expect(start.existing()).toBeNull();
+  });
+
+  it('loads the chosen project from All projects and drops the previous repo branch and late lookup', async () => {
+    vi.useFakeTimers();
+    const { start, created, workspaceBranches, workspaceProject } = setup();
+    await settleProject();
+    expect(workspaceProject).toHaveBeenCalledWith('scope', 1);
+    start.chooseExisting({ name: 'feat/local', ref: 'refs/heads/feat/local' });
+    let respond!: (result: BackendResult<readonly WorkspaceBranch[]>) => void;
+    workspaceBranches.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+    start.searchBranches('old');
+    await vi.advanceTimersByTimeAsync(200);
+    start.chooseProject('2');
+    await settleProject();
+    respond(ok([{ name: 'stale', current: false, isDefault: true, defaultBase: 'refs/heads/stale', heldTaskName: null }]));
+    await flush();
+    expect(start.existing()).toBeNull();
+    expect(start.branchResults()).toEqual([]);
+    expect(start.base()).toBe('default branch');
+    expect(await start.start('task', '移行')).toBe(true);
+    expect(created[0]).toMatchObject({ mode: 'new', repoId: 3, projectId: 2 });
+    expect(created[0]).not.toHaveProperty('branch');
+    expect(created[0]).not.toHaveProperty('base');
   });
 });

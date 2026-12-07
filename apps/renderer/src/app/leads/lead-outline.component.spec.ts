@@ -29,7 +29,7 @@ describe('LeadOutline', () => {
   it('shows one line per lead, caps at six and carries the hidden signal in “N more leads”', () => {
     const leads = Array.from({ length: 9 }, (_, index) => row(`${index}`, index === 7 ? { decisions: 2 } : index === 8 ? { working: 4 } : {}));
     set('leads', leads);
-    expect(leadButtons().map(button => button.textContent?.trim())).toEqual(['Lead 0', 'Lead 1', 'Lead 2', 'Lead 3', 'Lead 4', 'Lead 5']);
+    expect(leadButtons().map(button => button.querySelector('.title')?.textContent?.trim())).toEqual(['Lead 0', 'Lead 1', 'Lead 2', 'Lead 3', 'Lead 4', 'Lead 5']);
     const more = root.querySelector<HTMLButtonElement>('[data-focus-key="more-leads"]')!;
     expect(more.getAttribute('aria-label')).toBe('Show 3 more leads, 2 need you, 4 working');
     more.click(); fixture.detectChanges();
@@ -56,7 +56,10 @@ describe('LeadOutline', () => {
     expect(folds().map(fold => fold.classList.contains('open'))).toEqual([false, false]);
     set('selectedLead', 'a');
     expect(folds()[0]!.classList.contains('open')).toBe(true);
-    expect(folds()[0]!.querySelector('.caption')?.textContent).toContain('Caption a');
+    // The caption sits inside the selected row's surface, under the title.
+    const selected = root.querySelector<HTMLElement>('.lead-row.current')!;
+    expect(selected.querySelector('.select[aria-current="true"] .caption')?.textContent).toContain('Caption a');
+    expect(selected.closest('.lead')?.classList.contains('open')).toBe(true);
     const entries = folds()[0]!.querySelector('.entries')!;
     expect(entries.querySelectorAll('ex-task-group')).toHaveLength(1);
     expect(entries.querySelector('ex-task-group')?.textContent).toContain('Task t1');

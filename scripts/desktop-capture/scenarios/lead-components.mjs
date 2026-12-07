@@ -63,12 +63,12 @@ export default async function* (capture) {
 
     await demo(component => { component.scene.set('start'); component.mode.set('task'); component.draft.set('Fix the flaky test, and update the docs, and add a refund limit'); });
     await capture.viewport(1440, 900); await capture.reducedMotion(false); await finish();
-    assert.equal(await capture.evaluate(() => document.querySelector('ex-composer .send')?.textContent?.includes('Start task')), true);
+    assert.match(await capture.evaluate(() => document.querySelector('ex-composer .send:not(.labelled)')?.getAttribute('aria-label') ?? ''), /Start task/);
     yield { name: `${theme}-workstart-task`, inspect: ['ex-work-start'] };
     await capture.click('ex-work-start .hint .link'); await finish();
     assert.equal(await capture.evaluate(() => document.activeElement?.closest('.switch') !== null && document.activeElement?.getAttribute('aria-checked')), 'true', 'focus moves to the Lead switch');
     assert.equal(await capture.evaluate(() => document.querySelector('ex-composer textarea')?.value), 'Fix the flaky test, and update the docs, and add a refund limit', 'the draft survives the switch');
-    assert.equal(await capture.evaluate(() => document.querySelector('ex-composer .send')?.textContent?.includes('Start lead')), true);
+    assert.match(await capture.evaluate(() => document.querySelector('ex-composer .send:not(.labelled)')?.getAttribute('aria-label') ?? ''), /Start lead/);
     yield { name: `${theme}-workstart-lead`, inspect: ['ex-work-start'] };
   }
 }

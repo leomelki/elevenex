@@ -18,7 +18,7 @@
     </button>
     }
     <span class="divider" aria-hidden="true"></span>
-    <button class="more" type="button" aria-label="Lead actions" exTooltip="Lead actions" [cdkMenuTriggerFor]="menu">
+    <button #actionsTrigger class="more" type="button" aria-label="Lead actions" exTooltip="Lead actions" [cdkMenuTriggerFor]="menu">
       <ex-icon name="more" [size]="16" />
     </button>
     @if (!readOnly()) {

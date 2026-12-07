@@ -459,6 +459,16 @@ describe('Task lifecycle with real Git and migrations', () => {
         expect(board.entries(lead.id).find(e=>e.entryKey==='integration')?.baseCommit).toBe(apiHead);
         expect(board.entries(lead.id).find(e=>e.entryKey==='api')?.stage).toBe('merged');
       }finally{observer.onModuleDestroy();}
+
+      const branch = 'refs/heads/continue-release';
+      await worktreeSimpleGit(repoPath).raw(['branch', 'continue-release', host.startingCommit!]);
+      const existing = await launches.createTask({
+        projectId: repo.projectId, repoId: repo.id, prompt: 'Continue the release',
+        mode: 'existing', branch, preset: { provider: 'codex' }, requestId: 'continue-release',
+      });
+      expect(await service.record(existing.taskId)).toMatchObject({
+        taskBranch: 'continue-release', sourceRef: branch, startingCommit: host.startingCommit,
+      });
     } finally {
       health.onModuleDestroy();
       monitor.onModuleDestroy();

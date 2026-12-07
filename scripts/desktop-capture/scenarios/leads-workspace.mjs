@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
  * (`preview/leads-workspace-fixture.ts`: an isolated mock of the named lead
  * bridge methods and the engine's `leads` capability; no backend, no user data).
  * Covers the device opt-in, New → WorkStart Task/Lead with a kept draft and a
- * failed start, answering a decision with the non-suggested option, the lead
+ * failed start, keyboard branch selection and launch on the exact Git ref,
+ * answering a decision with the non-suggested option, the lead
  * view, taking over a led task and keyboard focus at each step.
  * Run against the component preview: `--url http://127.0.0.1:<port>`.
  */
@@ -66,13 +67,37 @@ export default async function* (capture) {
   await capture.click('ex-workspace-navigation header button[aria-label="New task or lead"]'); await finish();
   await capture.waitFor(() => document.querySelector('ex-work-start'));
   assert.equal(await capture.evaluate(() => document.querySelector('ex-work-start')?.getAttribute('data-mode')), 'task');
+  assert.equal(await capture.evaluate(() => document.activeElement?.matches('ex-work-start textarea')), true, 'New focuses the draft');
+  const branchTrigger = 'ex-work-start-branch-menu .trigger';
+  const branchSearch = '.cdk-overlay-container input[aria-label="Search existing branches"]';
+  await capture.waitFor(() => document.querySelector('ex-work-start-branch-menu .trigger:not(:disabled)'));
+  await capture.fill('ex-work-start ex-composer textarea', 'Verify the release candidate');
+  await capture.click(branchTrigger);
+  await capture.waitFor(() => document.activeElement?.getAttribute('aria-label') === 'Search existing branches');
+  await capture.fill(branchSearch, 'release/candidate');
+  await capture.waitFor(() => document.querySelector('.cdk-overlay-container [role="option"]')?.textContent?.includes('origin/release/candidate'));
+  await finish();
+  yield { name: 'light-task-branch-picker', inspect: [branchTrigger, '.cdk-overlay-container [role="dialog"]'] };
+  await capture.press('Enter');
+  await capture.waitFor(() => !document.querySelector('.cdk-overlay-container [role="dialog"]'));
+  assert.match(await capture.evaluate(selector => document.querySelector(selector)?.getAttribute('aria-label'), branchTrigger), /origin\/release\/candidate, existing branch/);
+  assert.equal(await capture.evaluate(selector => document.activeElement === document.querySelector(selector), branchTrigger), true, 'the branch trigger regains focus');
+  yield { name: 'light-task-existing-branch', inspect: ['ex-work-start ex-composer', branchTrigger] };
+  await capture.click('ex-work-start ex-composer .send');
+  await capture.waitFor(() => !document.querySelector('ex-work-start'));
+  const taskStart = await demo(component => component.fixture.sentTaskStarts.at(-1));
+  assert.equal(taskStart.mode, 'existing');
+  assert.equal(taskStart.branch, 'refs/remotes/origin/release/candidate');
+  assert.equal(taskStart.base, undefined);
+  await capture.click('ex-workspace-navigation header button[aria-label="New task or lead"]'); await finish();
+  await capture.waitFor(() => document.querySelector('ex-work-start-branch-menu .trigger:not(:disabled)'));
   const draft = 'Make refunds idempotent, add a refund limit per merchant, and document both for integrators';
   await capture.fill('ex-work-start ex-composer textarea', draft); await finish();
-  assert.match(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer .send')?.textContent ?? ''), /Start task/);
+  assert.match(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer .send:not(.labelled)')?.getAttribute('aria-label') ?? ''), /Start task/);
   yield { name: 'light-workstart-task', inspect: ['ex-work-start'] };
   await clickText('ex-work-start .switch button', 'Lead'); await finish();
   assert.equal(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer textarea')?.value), draft, 'the draft survives the switch');
-  assert.match(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer .send')?.textContent ?? ''), /Start lead/);
+  assert.match(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer .send:not(.labelled)')?.getAttribute('aria-label') ?? ''), /Start lead/);
 
   // A failed start keeps the draft, says why and offers Retry; Retry starts it.
   await demo(component => component.fixture.failLeadStartOnce());
@@ -86,6 +111,11 @@ export default async function* (capture) {
   await capture.waitFor(() => Array.from(document.querySelectorAll('ex-lead-outline .lead-row .title')).some(node => node.textContent.includes('Make refunds idempotent')));
   await finish();
   await expectFocus('after Start lead');
+  assert.equal(await capture.evaluate(() => {
+    const row = document.querySelector('ex-lead-outline .lead-row.current');
+    const caption = row?.querySelector('.caption');
+    return !!caption && caption.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1;
+  }), true, 'the selected lead surface contains its caption');
   assert.equal(await demo(component => component.fixture.sentLeadCreates.length), 2, 'one failed and one retried create');
   assert.equal(await demo(component => component.fixture.sentLeadCreates[0].requestId === component.fixture.sentLeadCreates[1].requestId), true, 'Retry reuses the request ID');
   yield { name: 'light-lead-started', inspect: ['ex-lead-outline', 'ex-machine-workspace main'] };
@@ -146,6 +176,7 @@ export default async function* (capture) {
   yield { name: 'dark-narrow-queue-shortcut', inspect: ['ex-decision-queue'] };
   await capture.press('l', CTRL);
   await capture.waitFor(() => document.querySelector('ex-work-start')?.getAttribute('data-mode') === 'lead');
+  await capture.hover('ex-work-start h1');
   await finish();
   yield { name: 'dark-narrow-workstart-lead', inspect: ['ex-work-start'] };
   await clickText('ex-lead-outline .lead-row .select', 'Checkout revamp'); await finish();

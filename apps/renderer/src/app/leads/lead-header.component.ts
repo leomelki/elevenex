@@ -1,5 +1,5 @@
 import { CdkMenuTrigger } from '@angular/cdk/menu';
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, input, output, viewChild } from '@angular/core';
 import { DropdownItemComponent, DropdownMenuComponent, DropdownRadioComponent, IconButtonComponent, IconComponent, TooltipDirective } from '../ui';
 import { LeadMarkComponent } from './lead-mark.component';
 import { LeadProgressComponent } from './lead-progress.component';
@@ -25,6 +25,13 @@ export class LeadHeaderComponent {
   readonly readOnly = input(false);
   readonly panelToggle = output<void>();
   readonly action = output<LeadHeaderAction>();
+
+  private readonly actionsTrigger = viewChild.required<ElementRef<HTMLButtonElement>>('actionsTrigger');
+
+  /** Returns focus to ⋯ after an owner's editor opened from it closes, so it never falls to `<body>`. */
+  focusActions(): void {
+    this.actionsTrigger().nativeElement.focus({ preventScroll: true });
+  }
 
   protected readonly levels = LEAD_AUTONOMY_LEVELS;
   protected readonly autonomyLabels = AUTONOMY_LABELS;

@@ -44,38 +44,9 @@ h1 {
 }
 .line { grid-area: 1 / 1; transition: opacity var(--dur-base) var(--ease-out), visibility var(--dur-base); }
 :host([data-mode='task']) .line.lead, :host([data-mode='lead']) .line.task { opacity: 0; visibility: hidden; }
-.where {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 28px;
-  margin: var(--space-4) 0 var(--space-6);
-  color: var(--ink-muted);
-  font-size: var(--text-caption-size);
-}
-.chip, .pick {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 24px;
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: var(--surface-sunken);
-  color: var(--ink-muted);
-  font: inherit;
-}
-.pick { color: var(--ink); cursor: pointer; transition: background var(--dur-fast) var(--ease-out); }
-.pick:hover { background: color-mix(in oklab, var(--surface-sunken) 70%, var(--line)); }
-.pick ex-icon:last-child { color: var(--ink-muted); }
-.mono { font: var(--text-mono-meta-weight) var(--text-mono-meta-size) / var(--text-mono-meta-line) var(--font-mono); }
-.strong, .pick strong { color: var(--ink); font-weight: 500; }
-.swatch { width: 8px; height: 8px; border-radius: 2px; }
-.composer { width: 100%; text-align: left; }
+.composer { width: 100%; margin-top: var(--space-6); text-align: left; }
 ex-fold { width: 100%; }
-.hint, .error {
+.hint, .error, .notice {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -99,7 +70,8 @@ ex-fold { width: 100%; }
   font-weight: 600;
   cursor: pointer;
 }
-.link:hover { background: var(--accent-soft); }
+.link:hover:not(:disabled) { background: var(--accent-soft); }
+.link:disabled { opacity: 0.45; cursor: default; }
 .examples { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin: 0; padding: var(--space-4) 0 0; list-style: none; }
 .examples button {
   padding: var(--space-1) var(--space-3);
@@ -113,8 +85,8 @@ ex-fold { width: 100%; }
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
 .examples button:hover { background: var(--surface-sunken); color: var(--ink); }
-.pick:focus-visible, .link:focus-visible, .examples button:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+.link:focus-visible, .examples button:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
 @media (prefers-reduced-motion: reduce) {
   .start { animation: none; }
-  .tile, .line, .pick, .examples button { transition: none; }
+  .tile, .line, .examples button { transition: none; }
 }

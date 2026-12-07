@@ -1,4 +1,5 @@
 import type { BackendResult } from './backend-client';
+import { WORKSPACE_BRANCH_REF_LIMIT } from './workspace';
 import {
   bool,
   choice,
@@ -281,7 +282,7 @@ export const leadOperations = {
       projectId: id,
       repoId: id,
       prompt: string(16000, 1),
-      branch: optional(string(240, 1)),
+      branch: optional(string(WORKSPACE_BRANCH_REF_LIMIT, 1)),
       base: optional(string(256, 1)),
       mode: optional(choice('new', 'existing')),
       preset: agent,

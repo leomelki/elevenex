@@ -46,6 +46,18 @@ describe("Composer public interactions", () => {
     );
     fixture.detectChanges();
   }
+  it("names a labelled action on the icon-only Send when its label is hidden", () => {
+    fixture.componentRef.setInput("submitLabel", "Start task");
+    fixture.detectChanges();
+    const send = fixture.nativeElement.querySelector(".send") as HTMLButtonElement;
+    expect(send.classList.contains("labelled")).toBe(true);
+    fixture.componentRef.setInput("submitLabelVisible", false);
+    fixture.detectChanges();
+    expect(send.classList.contains("labelled")).toBe(false);
+    expect(send.textContent?.trim()).toBe("");
+    expect(send.getAttribute("aria-label")).toBe("Start task (Enter)");
+    expect(send.title).toBe("Start task · ↵");
+  });
   it("ties an ephemeral origin only to a direct send and keeps the input focused", () => {
     const textarea = type("Fly from here");
     press(textarea);

@@ -90,11 +90,10 @@
           }
 
           @case ('start') {
-            <ex-work-start [(mode)]="startMode" [(autonomy)]="startAutonomy" [project]="null" [projectPickable]="true" repo="payments-api"
-              [crew]="crew" [examples]="examples" [branch]="draft() ? 'feat/' + draft().toLowerCase().split(' ').slice(0, 4).join('-') : ''"
-              (example)="draft.set($event)">
+            <!-- The study keeps the agent chip; /lead-components composes the production where-it-runs controls. -->
+            <ex-work-start [(mode)]="startMode" [project]="null" [examples]="examples" (example)="draft.set($event)">
               <ex-composer [agent]="startMode() === 'lead' ? leadAgent : taskAgent" [modeAvailable]="false" [showFork]="false" [showSavePreset]="false"
-                [(draft)]="draft" [submitLabel]="workStartLabel(startMode())"
+                [(draft)]="draft" [submitLabel]="workStartLabel(startMode())" [submitLabelVisible]="false"
                 [placeholder]="startMode() === 'lead' ? 'Describe the goal. Your lead takes it from there.' : 'Describe the task. The agent starts on a new branch.'"
                 (submitted)="submitStart($event.text)" />
             </ex-work-start>

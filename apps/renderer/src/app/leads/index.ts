@@ -8,5 +8,6 @@ export * from './lead-header.component';
 export * from './lead-tasks.component';
 export * from './lead-plan.component';
 export * from './work-start.component';
+export * from './work-start-branch-menu.component';
 export * from './decisions';
 export * from './activity';

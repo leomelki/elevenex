@@ -16,3 +16,7 @@
   .workspace.panel-open { grid-template-columns: 240px minmax(0, 1fr); }
   .panel { display: none; }
 }
+.start-settings { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; color: var(--ink-muted); font-size: var(--text-caption-size); }
+.start-settings > * { min-width: 0; }
+.start-readonly { display: inline-flex; align-items: center; gap: var(--space-1); height: var(--control-height); padding: 0 var(--space-2); white-space: nowrap; }
+.start-readonly .mono { color: var(--ink); font: var(--text-mono-meta-weight) var(--text-mono-meta-size) / var(--text-mono-meta-line) var(--font-mono); }

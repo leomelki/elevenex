@@ -402,6 +402,9 @@ navigation, copy, changes review and other intents.
 accepting an intent, avoiding a child reset overtaking failure recovery.
 Use `writeDraft(text)` to reflect immediate consumption or restoration in the
 editor when both can occur before the next Angular render.
+`Composer.submitLabel` names the primary action (“Start task”) on a labelled
+button; with `submitLabelVisible=false` Send keeps its standard icon and the label
+names it only in its accessible name and tooltip.
 `Composer.sending` disables submission/queue operations while keeping the draft
 editable; `stoppable` controls stop availability. `showSettings`, `showTools`,
 `showDictation` and `mentionsEnabled` default to true for existing consumers.

@@ -25,7 +25,7 @@ import {
   type NeedsYouItem, type SourceTarget, type StuckLead, type WorkMode,
 } from '../../src/app/leads';
 import {
-  ACTIVITY, ATTENTION_SINCE, CHECKOUT_ENTRIES, CHECKOUT_HEADER, CLAUDE, COUPON_STEPS, COUPONS_ASK, DECISIONS, LEADS, MANUAL_TASKS,
+  ACTIVITY, ATTENTION_SINCE, CHECKOUT_ENTRIES, CHECKOUT_HEADER, COUPON_STEPS, COUPONS_ASK, DECISIONS, LEADS, MANUAL_TASKS,
   LEAD_TASKS, MORE_ACTIVITY, NOW, PLAN_STEPS, PROJECTS, STUCK,
 } from './leads.fixture';
 
@@ -67,7 +67,6 @@ export class LeadsDemoComponent {
   readonly planSteps = PLAN_STEPS;
   readonly couponSteps = COUPON_STEPS;
   readonly couponsAsk = COUPONS_ASK;
-  readonly crew = CLAUDE;
   readonly examples = ['Make checkout retries safe and drop legacy coupons', 'Upgrade to Angular 22', 'Triage this week’s Sentry crashes'];
   readonly leadAgent: AgentConfig = { mark: 'CC', harness: 'Claude Code', model: 'Opus', thinking: 'High', context: 0.18 };
   readonly taskAgent: AgentConfig = { mark: 'CC', harness: 'Claude Code', model: 'Sonnet', thinking: 'Medium', context: 0.08 };
@@ -91,7 +90,6 @@ export class LeadsDemoComponent {
   readonly collapsedTasks = signal<ReadonlySet<string>>(new Set(LEAD_TASKS.keys()));
   readonly autonomy = signal<ReadonlyMap<string, LeadAutonomy>>(new Map());
   readonly startMode = signal<WorkMode>('lead');
-  readonly startAutonomy = signal<LeadAutonomy>('auto');
   readonly draft = signal('');
   readonly toasts = signal<readonly ToastNotice[]>([]);
   readonly theme = signal<'light' | 'dark'>(this.document.documentElement.dataset['theme'] === 'dark' ? 'dark' : 'light');

@@ -954,7 +954,10 @@ export class WorkspaceStore {
     const taskId = target.taskId ?? source.taskId, sessionId = target.sessionId;
     if (!this.valid(scopeId) || this.offline() || this.chosen() !== source) return null;
     if (taskId === source.taskId && sessionId === source.sessionId) return source;
+    return this.resolveSession(scopeId, source, taskId, sessionId);
+  }
 
+  private async resolveSession(scopeId: string, source: WorkspaceSelection | null, taskId: number, sessionId: number, targetProject: number | null = null): Promise<WorkspaceSelection | null> {
     const request = ++this.linkedSessionRequest;
     const project = this.activeProject(), closed = this.closed();
     const current = () => this.valid(scopeId) && this.chosen() === source && project === this.activeProject() &&
@@ -962,8 +965,8 @@ export class WorkspaceStore {
     const task = this.taskRecords().find(row => row.id === taskId);
     if (!task) {
       const result = await this.restoration.tasks(scopeId, {
-        saved: { taskId, sessionId, projectId: null },
-        projectId: null, archiveHistory: this.sessionArchiveHistoryAvailable(), view: 'linked',
+        saved: { taskId, sessionId, projectId: targetProject },
+        projectId: targetProject, archiveHistory: this.sessionArchiveHistoryAvailable(), view: 'linked',
       }, current);
       if (!current()) return null;
       if (!result.ok || !result.value.selection) {
@@ -972,7 +975,8 @@ export class WorkspaceStore {
       }
       const window = result.value;
       this.leaveResume(); this.stopPreparation();
-      this.activeProject.set('all'); this.filter.set(null); this.closed.set(window.closed);
+      this.activeProject.set(targetProject === null ? 'all' : String(targetProject));
+      this.filter.set(null); this.closed.set(window.closed);
       this.currentTaskCursor = window.cursor;
       const revision = ++this.listRevision;
       await this.hydrateTasks(scopeId, revision, window.page, { cursor: window.cursor, restored: window });
@@ -1014,20 +1018,15 @@ export class WorkspaceStore {
   }
   /**
    * Opens a session named by another surface (a lead's task, a Needs you item,
-   * a task WorkStart just created). It reuses linked-session restoration when a
-   * chat is open, and otherwise reloads the visible task window once. A newer
-   * user selection wins over this late navigation.
+   * a task WorkStart just created). Resolve it even when the sidebar is on an
+   * older page and no chat is selected. A newer selection wins over pending reads.
    */
-  async openSession(scopeId: string, target: { readonly taskId: number; readonly sessionId: number }): Promise<WorkspaceSelection | null> {
-    const origin = this.chosen();
-    if (origin?.scopeId === scopeId) return this.openLinkedSession(origin, target);
-    if (!this.valid(scopeId) || this.offline() || origin) return null;
-    const loaded = () => this.navigationSessions().get(target.taskId)?.some(session => session.id === target.sessionId) === true;
-    if (!loaded()) await this.loadTasks(this.currentTaskCursor);
-    if (!this.valid(scopeId) || this.chosen() !== null || !loaded()) return null;
-    this.selectSession({ taskId: String(target.taskId), sessionId: String(target.sessionId) });
-    const selected = this.chosen();
-    return selected?.taskId === target.taskId && selected.sessionId === target.sessionId ? selected : null;
+  async openSession(scopeId: string, target: { readonly taskId: number; readonly sessionId: number; readonly projectId?: number }): Promise<WorkspaceSelection | null> {
+    const source = this.chosen();
+    if (!this.valid(scopeId) || this.offline() || (source && source.scopeId !== scopeId)) return null;
+    if (source?.taskId === target.taskId && source.sessionId === target.sessionId) return source;
+    const project = this.activeProjectId();
+    return this.resolveSession(scopeId, source, target.taskId, target.sessionId, target.projectId === project ? project : null);
   }
   openEmptyTask(id: string): void {
     const task = this.taskRecords().find(task => String(task.id) === id), scope = this.scopeId();

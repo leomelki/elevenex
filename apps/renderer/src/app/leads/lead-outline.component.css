@@ -49,28 +49,44 @@ h3 {
 button:focus-visible, [tabindex='-1']:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
 
 .leads { display: flex; flex-direction: column; gap: 1px; }
-.lead-row { display: flex; align-items: stretch; min-width: 0; height: 34px; }
+/*
+ * One surface per lead: hover and selection cover the chevron, the mark, the
+ * title and the caption alike. Columns (from the row's left edge): chevron
+ * 4–16, mark 22–42, text from 50. Entries and fold rows below reuse the text
+ * column, so every title in the section starts on the same line.
+ */
+.lead-row {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  transition: background var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+.lead-row:hover { background: var(--surface-sunken); }
+.lead-row.current { background: var(--surface-raised); box-shadow: var(--shadow-raised); }
 .fold {
   flex: none;
   display: grid;
   place-items: center;
-  width: 18px;
+  width: 20px;
+  height: 34px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-muted);
   cursor: pointer;
 }
-.fold ex-icon { transition: transform var(--dur-glide) var(--ease-glide); }
-.lead.open > .lead-row .fold ex-icon { transform: rotate(90deg); }
-.fold:hover { color: var(--ink); }
+.fold:hover, .fold:hover .chevron { color: var(--ink); }
 .select {
   flex: 1;
-  display: flex;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-rows: 20px auto;
   align-items: center;
-  gap: var(--space-2);
+  column-gap: var(--space-2);
   min-width: 0;
-  padding: 0 var(--space-2) 0 6px;
+  padding: 7px var(--space-2) 7px 2px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -78,12 +94,10 @@ button:focus-visible, [tabindex='-1']:focus-visible { outline: 2px solid transpa
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
-.select:hover { background: var(--surface-sunken); }
-.select[aria-current='true'] { background: var(--surface-raised); box-shadow: var(--shadow-raised); }
+.select ex-lead-mark { grid-area: 1 / 1; }
 .title {
-  flex: 1;
+  grid-area: 1 / 2;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -92,48 +106,45 @@ button:focus-visible, [tabindex='-1']:focus-visible { outline: 2px solid transpa
   font-weight: 600;
   line-height: 20px;
 }
-/* The caption sits under the title, aligned with it, only while the lead is open. */
+.select ex-lead-signal { grid-area: 1 / 3; }
+/* The caption folds in under the title, inside the row, only while the lead is open. */
+.caption-fold {
+  grid-area: 2 / 2 / 3 / 4;
+  display: grid;
+  grid-template-rows: 0fr;
+  min-width: 0;
+  transition: grid-template-rows var(--dur-glide) var(--ease-glide);
+}
+.lead.open > .lead-row .caption-fold { grid-template-rows: 1fr; }
 .caption {
   display: flex;
   min-width: 0;
-  margin: -6px var(--space-2) 2px 52px;
+  min-height: 0;
   overflow: hidden;
   color: var(--ink-muted);
   font-size: var(--text-caption-size);
   line-height: var(--text-caption-line);
   white-space: nowrap;
+  /* EaseSwap keeps its words unbroken, so a long caption fades at the edge; the full text is in the row's tooltip and name. */
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--space-4)), transparent);
 }
-/* EaseSwap keeps its words unbroken, so a long caption fades at the edge; the full text is in the row's tooltip and name. */
-.caption { mask-image: linear-gradient(to right, #000 calc(100% - var(--space-4)), transparent); }
 
 .entries {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 0 0 var(--space-1) 24px;
+  padding: 2px 0 var(--space-1) 28px;
 }
-/* The guide runs down from the lead's mark, like a task's sessions. */
-.entries::before {
-  content: '';
-  position: absolute;
-  left: 34px;
-  top: 0;
-  bottom: var(--space-1);
-  width: 1px;
-  background: var(--line);
-}
-.entries.done { padding-left: 0; }
-.entries.done::before { display: none; }
+.entries.done { padding: 0; }
 .task-entry { position: relative; border-radius: var(--radius-sm); }
 .planned, .fold-row {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 6px;
   width: 100%;
   min-width: 0;
   height: 28px;
-  padding: 0 var(--space-2) 0 var(--space-2);
+  padding: 0 var(--space-2) 0 4px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -146,6 +157,8 @@ button:focus-visible, [tabindex='-1']:focus-visible { outline: 2px solid transpa
 }
 .planned:hover, .fold-row:hover { background: var(--surface-sunken); color: var(--ink); }
 .planned[aria-current='true'] { background: var(--surface-raised); box-shadow: var(--shadow-raised); color: var(--ink); }
+/* A planned entry's glyph sits in the task rows' chevron column, its title on the text column. */
+.planned .glyph { width: 12px; justify-content: center; }
 .entry-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trailing {
   flex: none;
@@ -155,11 +168,10 @@ button:focus-visible, [tabindex='-1']:focus-visible { outline: 2px solid transpa
   white-space: nowrap;
   font-size: var(--text-caption-size);
 }
-.fold-row { padding-left: 24px; }
-.fold-row .chevron { margin-left: -16px; }
-/* Entry rows start past the guide line, level with the task rows' chevrons. */
-.entries .planned, .entry-fold { padding-left: 18px; }
-.entry-fold .chevron { margin-left: 0; }
+/* Fold rows without a chevron start on the mark's column (section) or the text column (entries). */
+.fold-row:not(:has(.chevron)) { padding-left: 22px; }
+.fold-row .chevron { width: 12px; }
+.entry-fold { height: 26px; }
 .fold-label { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; }
 .combined { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; font-size: var(--text-caption-size); font-variant-numeric: tabular-nums; }
 .part { display: inline-flex; align-items: center; gap: 3px; }
@@ -168,5 +180,5 @@ button:focus-visible, [tabindex='-1']:focus-visible { outline: 2px solid transpa
 .part.running { color: var(--running); }
 
 @media (prefers-reduced-motion: reduce) {
-  .chevron, .fold ex-icon, .add, .select, .planned, .fold-row { transition: none; }
+  .chevron, .add, .lead-row, .caption-fold, .planned, .fold-row { transition: none; }
 }

@@ -120,6 +120,7 @@ export class LeadsStore {
   readonly messageStates = signal<ReadonlyMap<string, 'sending' | { readonly error: string }>>(new Map());
   readonly rules = signal<{ readonly leadId: number; readonly items: readonly LeadRule[]; readonly loading: boolean; readonly error: string | null } | null>(null);
   readonly creating = signal<{ readonly requestId: string; readonly error: string | null; readonly uncertain: boolean } | null>(null);
+  private creationKey: string | null = null;
   private disposed = false;
 
   constructor() {
@@ -326,7 +327,10 @@ export class LeadsStore {
   async create(input: { readonly projectId: number; readonly repoId: number; readonly goal: string; readonly autonomy: LeadAutonomy; readonly taskPreset: LeadAgentPreset; readonly leadAgent: LeadInput<'leadsCreate'>['leadAgent'] }): Promise<LeadSummary | null> {
     const scope = this.scopeId();
     if (!scope || this.creating()?.error === null) return null;
-    const requestId = this.creating()?.requestId ?? crypto.randomUUID();
+    const key = JSON.stringify([input.projectId, input.repoId, input.goal, input.autonomy, input.taskPreset, input.leadAgent]);
+    const previous = this.creating();
+    const requestId = previous && key === this.creationKey ? previous.requestId : crypto.randomUUID();
+    this.creationKey = key;
     this.creating.set({ requestId, error: null, uncertain: false });
     const generation = this.generation;
     const result = await callLead(this.bridge, 'leadsCreate', scope, { ...input, requestId });

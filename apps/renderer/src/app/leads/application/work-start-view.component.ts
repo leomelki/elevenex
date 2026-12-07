@@ -1,104 +1,73 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output, signal } from '@angular/core';
-import { ComposerComponent, type ComposerSubmission } from '../../conversation';
-import { ButtonComponent } from '../../ui';
-import { BranchPickerComponent, type BranchRow } from '../../tasks';
-import { WorkspaceStore } from '../../workspace/workspace.store';
+import { ChangeDetectionStrategy, Component, DestroyRef, afterNextRender, computed, inject, input, output, viewChild } from '@angular/core';
+import { ComposerComponent } from '../../conversation';
+import type { BranchInfo } from '../../tasks';
+import { DropdownComponent, IconComponent, type DropdownOption } from '../../ui';
+import { WorkStartBranchMenuComponent } from '../work-start-branch-menu.component';
 import { WorkStartComponent } from '../work-start.component';
-import { workStartLabel, type LeadAutonomy, type WorkMode } from '../lead.models';
+import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, workStartLabel, type WorkMode } from '../lead.models';
 import { TASK_HARNESSES, WorkStartController } from './work-start.controller';
 
-type WorkStartChooser = 'branch' | 'repo' | 'crew';
+const AUTONOMY_OPTIONS: readonly DropdownOption[] = LEAD_AUTONOMY_LEVELS.map(level => ({ id: level, label: AUTONOMY_LABELS[level], detail: AUTONOMY_DETAILS[level] }));
+const HARNESS_OPTIONS: readonly DropdownOption[] = TASK_HARNESSES.map(harness => ({ id: harness.provider, label: harness.label }));
 
 /**
- * Main-area WorkStart: one draft, a Task · Lead switch, and labelled Start.
- * The where-line chips are the only controls for repository, branch and task
- * harness; each opens one inline chooser below the composer, which returns
- * focus to the composer when it closes.
+ * Main-area WorkStart: one draft in the ordinary composer, a Task · Lead switch
+ * and Send named for what it starts. Where the work runs is chosen from the
+ * composer's own toolbar (`composerSettings`): project and repository menus,
+ * the Task branch dialog and agent, or the Lead's task agent and autonomy.
+ * Each control is anchored to its trigger and returns focus to it.
  */
 @Component({
   selector: 'ex-work-start-view',
-  imports: [WorkStartComponent, ComposerComponent, ButtonComponent, BranchPickerComponent],
-  template: `
-    <ex-work-start [mode]="mode()" (modeChange)="modeChange.emit($event)" [autonomy]="start.autonomy()" (autonomyChange)="setAutonomy($event)"
-      [project]="start.project()" [projectPickable]="false" [repo]="start.repository()?.name ?? null" [repoPickable]="workspace.repositories().length > 1"
-      [branch]="start.branch()" [base]="start.base()" [existingBranch]="!!start.existing()" [crew]="start.harness()" [suggestLead]="mode() === 'task' && start.suggestLead()"
-      [busy]="start.busy()" [error]="start.error()" (retry)="submit({ text: start.draft(), intent: 'send', context: [] })"
-      (repoRequested)="open('repo')" (branchRequested)="open('branch')" (crewRequested)="open('crew')" (example)="start.setDraft($event)">
-      <ex-composer [draft]="start.draft()" (draftChange)="start.setDraft($event)" [submitLabel]="label()" [placeholder]="placeholder()"
-        [hideAgent]="true" [showSettings]="false" [showTools]="false" [showFork]="false" [showSavePreset]="false" [mentionsEnabled]="false"
-        [showDictation]="false" [stoppable]="false" [modeAvailable]="false" [clearOnSubmit]="false" [submissionDisabled]="start.busy() || !start.draft().trim()"
-        (submitted)="submit($event)" />
-    </ex-work-start>
-    @switch (chooser()) {
-      @case ('branch') {
-        @if (mode() === 'task') {
-          <section class="chooser" aria-label="Branch for the new task">
-            <div class="head">
-              <label for="work-start-branch">Start from</label>
-              <input id="work-start-branch" data-chooser-focus type="search" autocomplete="off" placeholder="Search existing branches" [value]="start.branchQuery()" (input)="start.searchBranches(branchSearch.value)" (keydown.escape)="close()" #branchSearch />
-              <button exButton size="sm" variant="ghost" type="button" (click)="useNewBranch()">New branch from {{ start.base() }}</button>
-            </div>
-            @if (start.branchError(); as error) { <p role="alert">{{ error }}</p> }
-            @else if (start.branchLoading() && !start.branchResults().length) { <p role="status">Searching branches…</p> }
-            <ex-branch-picker label="Existing branches" [query]="start.branchQuery()" [branches]="start.branchResults()" [base]="start.base()" [disabled]="start.busy()" (pick)="pickBranch($event)" />
-          </section>
-        }
-      }
-      @case ('repo') {
-        <fieldset class="chooser">
-          <legend>Repository</legend>
-          @for (repo of workspace.repositories(); track repo.id) {
-            <label><input type="radio" name="work-start-repo" [attr.data-chooser-focus]="repo.id === start.repository()?.id ? '' : null" [checked]="repo.id === start.repository()?.id" (change)="chooseRepo(repo.id)" (keydown.escape)="close()" />{{ repo.name }}</label>
-          }
-          <button exButton size="sm" variant="ghost" type="button" (click)="close()">Done</button>
-        </fieldset>
-      }
-      @case ('crew') {
-        <fieldset class="chooser">
-          <legend>Tasks run on</legend>
-          @for (harness of harnesses; track harness.provider) {
-            <label><input type="radio" name="work-start-crew" [attr.data-chooser-focus]="harness.provider === start.harness().provider ? '' : null" [checked]="harness.provider === start.harness().provider" (change)="start.harness.set(harness)" (keydown.escape)="close()" />{{ harness.label }}</label>
-          }
-          <button exButton size="sm" variant="ghost" type="button" (click)="close()">Done</button>
-        </fieldset>
-      }
-    }`,
-  styles: `
-    :host { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: auto; }
-    .chooser { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0 var(--space-6) var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); font-size: var(--text-caption-size); }
-    section.chooser { flex-direction: column; align-items: stretch; }
-    .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-    .head label, legend { color: var(--ink-muted); }
-    legend { float: left; margin-right: var(--space-2); padding: 0; }
-    fieldset label { display: inline-flex; align-items: center; gap: var(--space-1); }
-    .head input { flex: 1 1 20ch; min-width: 0; padding: var(--space-1) var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; }
-    .chooser p { margin: 0; color: var(--ink-muted); }`,
+  imports: [WorkStartComponent, ComposerComponent, DropdownComponent, IconComponent, WorkStartBranchMenuComponent],
+  templateUrl: './work-start-view.component.html',
+  styleUrl: './work-start-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WorkStartViewComponent {
   readonly mode = input<WorkMode>('task');
   readonly modeChange = output<WorkMode>();
   protected readonly start = inject(WorkStartController);
-  protected readonly workspace = inject(WorkspaceStore);
   protected readonly label = computed(() => workStartLabel(this.mode()));
   protected readonly placeholder = computed(() => this.mode() === 'lead' ? 'Describe the goal. The lead plans it and starts the tasks.' : 'Describe the task');
-  protected readonly harnesses = TASK_HARNESSES;
-  protected readonly chooser = signal<WorkStartChooser | null>(null);
-  private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  protected readonly autonomyOptions = AUTONOMY_OPTIONS;
+  protected readonly harnessOptions = HARNESS_OPTIONS;
+  protected readonly projectOptions = computed<readonly DropdownOption[]>(() => this.start.projects().map(project => ({ id: project.id, label: project.name })));
+  protected readonly repositoryOptions = computed<readonly DropdownOption[]>(() => this.start.repositories().map(repo => ({ id: String(repo.id), label: repo.name })));
+  /** Why Send is unavailable, so a disabled Start never goes unexplained. */
+  protected readonly notice = computed(() => {
+    if (!this.start.projects().length) return 'Add a project to start work.';
+    if (!this.start.project()) return 'Choose a project to start work.';
+    if (this.start.projectLoading()) return null;
+    if (this.start.projectError()) return null;
+    if (!this.start.repository()) return 'Add a repository to this project to start work.';
+    if (this.mode() === 'task' && !this.start.canTaskStart()) return 'This machine can’t start tasks from here yet. Update it to start a task.';
+    return null;
+  });
+  protected readonly startable = computed(() => !this.notice() && !this.start.projectLoading() && !this.start.projectError());
+  private readonly composer = viewChild.required(ComposerComponent);
 
-  protected open(chooser: WorkStartChooser): void {
-    this.chooser.set(chooser);
-    if (chooser === 'branch' && !this.start.branchResults().length) this.start.searchBranches(this.start.branchQuery());
-    requestAnimationFrame(() => this.root.querySelector<HTMLElement>('[data-chooser-focus]')?.focus());
+  constructor() {
+    inject(DestroyRef).onDestroy(this.start.activate());
+    afterNextRender({ write: () => this.composer().focusEditor() });
   }
-  protected close(): void {
-    if (this.chooser() === 'branch') this.start.cancelBranchSearch();
-    this.chooser.set(null);
-    requestAnimationFrame(() => this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus());
+
+  protected chooseProject(id: string): void { this.start.chooseProject(id); }
+  protected chooseRepository(id: string): void { this.start.chooseRepository(Number(id)); }
+  protected chooseHarness(provider: string): void {
+    const harness = TASK_HARNESSES.find(candidate => candidate.provider === provider);
+    if (harness) this.start.harness.set(harness);
   }
-  protected chooseRepo(repoId: number): void { this.workspace.draftTaskRepository.set(String(repoId)); }
-  protected pickBranch(row: BranchRow): void { if (row.kind === 'branch' && !row.task) { this.start.chooseExisting(row); this.close(); } }
-  protected useNewBranch(): void { this.start.chooseNewBranch(); this.close(); }
-  protected setAutonomy(autonomy: LeadAutonomy): void { this.start.autonomy.set(autonomy); }
-  protected submit(submission: Pick<ComposerSubmission, 'text' | 'intent' | 'context'>): void { void this.start.start(this.mode(), submission.text); }
+  protected setAutonomy(id: string): void {
+    const level = LEAD_AUTONOMY_LEVELS.find(candidate => candidate === id);
+    if (level) this.start.autonomy.set(level);
+  }
+  protected chooseExisting(branch: BranchInfo): void { this.start.chooseExisting(branch); }
+  protected example(text: string): void {
+    this.start.setDraft(text);
+    this.composer().focusEditor();
+  }
+  protected submit(text: string): void {
+    if (this.startable()) void this.start.start(this.mode(), text);
+  }
 }

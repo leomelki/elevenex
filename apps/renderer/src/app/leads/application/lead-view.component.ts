@@ -31,6 +31,8 @@ const taskLimits = [1, 2, 3, 4, 6, 8, 12] as const;
   templateUrl: './lead-view.component.html',
   styleUrl: './lead-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  // Escape closes a settings strip from any of its controls; one listener keeps the strips' containers non-interactive.
+  host: { '(keydown.escape)': 'escapeEditor($event)' },
 })
 export class LeadViewComponent {
   readonly active = input(true);
@@ -52,6 +54,7 @@ export class LeadViewComponent {
   protected readonly detail = this.leads.selectedDetail;
   protected readonly header = this.model.header;
   private readonly chatView = viewChild(SessionChatComponent);
+  private readonly headerView = viewChild(LeadHeaderComponent);
   /** One projection per mounted lead view; it folds silent update turns (plan §4.4). */
   protected readonly projection = new LeadChatProjection();
   private readonly planViews = new WeakMap<SessionChatLeadPlan, readonly LeadEntryView[]>();
@@ -197,21 +200,21 @@ export class LeadViewComponent {
 
   protected async rename(title: string): Promise<void> {
     const lead = this.lead(), value = title.trim();
-    if (!lead || !value || value === lead.title) { this.editor.set(null); return; }
-    if (await this.leads.update(lead.id, { title: value.slice(0, 200) })) this.editor.set(null);
+    if (!lead || !value || value === lead.title) { this.closeEditor(); return; }
+    if (await this.leads.update(lead.id, { title: value.slice(0, 200) })) this.closeEditor();
   }
   protected async setTaskLimit(value: string): Promise<void> {
     const lead = this.lead(), limit = Number(value);
-    if (lead && taskLimits.some(option => option === limit) && await this.leads.update(lead.id, { taskLimit: limit })) this.editor.set(null);
+    if (lead && taskLimits.some(option => option === limit) && await this.leads.update(lead.id, { taskLimit: limit })) this.closeEditor();
   }
   protected async setBudget(value: string): Promise<void> {
     const lead = this.lead(), text = value.trim(), budget = text === '' ? null : Number(text);
     if (!lead || (budget !== null && (!Number.isFinite(budget) || budget < 0 || budget > 1e6))) return;
-    if (await this.leads.update(lead.id, { budgetUsd: budget })) this.editor.set(null);
+    if (await this.leads.update(lead.id, { budgetUsd: budget })) this.closeEditor();
   }
   protected async close(openTasks: 'stop' | 'release'): Promise<void> {
     const lead = this.lead();
-    if (lead && await this.leads.close(lead.id, openTasks)) this.editor.set(null);
+    if (lead && await this.leads.close(lead.id, openTasks)) this.closeEditor();
   }
   protected retry(): void { const lead = this.lead(); if (lead) void this.leads.retry(lead.id); }
 
@@ -274,6 +277,23 @@ export class LeadViewComponent {
   }
   /** Keep open is the default; it only moves focus back to the composer. */
   protected keepOpen(): void { this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true }); }
+
+  /**
+   * Closes the settings strip. When focus was inside it (Escape, Cancel, Done or
+   * a saved change), it returns to ⋯, which opened the strip, rather than `<body>`.
+   */
+  protected closeEditor(): void {
+    const active = this.root.ownerDocument.activeElement;
+    const hadFocus = !!active && !!this.root.querySelector('[data-lead-editor]')?.contains(active);
+    this.editor.set(null);
+    if (hadFocus) requestAnimationFrame(() => this.headerView()?.focusActions());
+  }
+
+  protected escapeEditor(event: Event): void {
+    if (!this.editor() || !(event.target instanceof Element) || !event.target.closest('[data-lead-editor]')) return;
+    event.preventDefault();
+    this.closeEditor();
+  }
 
   private focusEditor(): void {
     requestAnimationFrame(() => this.root.querySelector<HTMLElement>('[data-lead-editor] input, [data-lead-editor] select, [data-lead-editor] button')?.focus({ preventScroll: true }));

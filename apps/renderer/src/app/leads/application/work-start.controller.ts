@@ -1,7 +1,7 @@
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
-import type { LeadAgentPreset } from '@elevenex/shared';
+import { DestroyRef, Injectable, computed, effect, inject, linkedSignal, signal } from '@angular/core';
+import type { BackendResult, LeadAgentPreset, WorkspaceProjectDetail, WorkspaceRepository } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
-import { branchFromTitle, type BranchInfo } from '../../tasks';
+import { branchFromTitle, branchRef, shortBranchName, type BranchInfo } from '../../tasks';
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import type { LeadAgentMark, LeadAutonomy, WorkMode } from '../lead.models';
 import { LeadsStore } from './leads.store';
@@ -19,7 +19,19 @@ const draftLimit = 16_000;
 const branchLimit = 50;
 
 /** An existing branch picked for Task mode, bound to the repository it came from. */
-export interface WorkStartExistingBranch { readonly repoId: number; readonly name: string }
+interface WorkStartExistingBranch {
+  readonly scope: string;
+  readonly repoId: number;
+  readonly name: string;
+  readonly ref: string;
+}
+
+interface WorkStartProjectRead {
+  readonly scope: string;
+  readonly projectId: string;
+  readonly repositories: readonly WorkspaceRepository[];
+  readonly error: string | null;
+}
 
 /**
  * Owns the one WorkStart draft for a connected workspace: its text survives the
@@ -42,22 +54,46 @@ export class WorkStartController {
   readonly started = signal<{ readonly mode: WorkMode; readonly id: number } | null>(null);
   private request: { readonly key: string; readonly id: string } | null = null;
 
-  readonly project = computed(() => {
+  private readonly active = signal(false);
+  readonly projects = computed(() => {
+    const projects = this.workspace.projects(), active = this.workspace.activeProject();
+    return active === 'all' ? projects : projects.filter(project => project.id === active);
+  });
+  private readonly projectChoice = linkedSignal(() => {
     const active = this.workspace.activeProject();
-    return this.workspace.projects().find(project => project.id === active) ?? null;
+    return active === 'all' ? null : active;
   });
+  readonly project = computed(() =>
+    this.projects().find(project => project.id === this.projectChoice()) ?? this.projects()[0] ?? null);
+  private readonly projectRead = signal<WorkStartProjectRead | null>(null);
+  private readonly retryProjectRead = signal(0);
+  private readonly currentProjectRead = computed(() => {
+    const read = this.projectRead();
+    return read && read.scope === this.leads.scopeId() && read.projectId === this.project()?.id ? read : null;
+  });
+  readonly repositories = computed(() => this.currentProjectRead()?.repositories ?? []);
+  readonly projectError = computed(() => this.currentProjectRead()?.error ?? null);
+  readonly projectLoading = computed(() => !!this.leads.scopeId() && !!this.project() && !this.currentProjectRead());
+  private readonly repositoryChoice = signal<number | null>(null);
   readonly repository = computed(() => {
-    const repos = this.workspace.repositories(), chosen = this.workspace.draftTaskRepository();
-    return repos.find(repo => String(repo.id) === chosen) ?? repos[0] ?? null;
+    const repos = this.repositories();
+    return repos.find(repo => repo.id === this.repositoryChoice()) ?? repos[0] ?? null;
   });
-  readonly branch = computed(() => this.existing()?.name ?? branchFromTitle(firstLine(this.draft()) || 'new task'));
-  /** The repository's default base ref, as the ordinary New task dialog resolves it. */
-  private readonly baseRef = computed(() => this.workspace.taskRepositories().find(repo => repo.id === String(this.repository()?.id))?.base);
-  readonly base = computed(() => this.baseRef()?.replace(/^refs\/remotes\/[^/]+\//, '').replace(/^refs\/heads\//, '') ?? 'main');
+  readonly newBranch = computed(() => branchFromTitle(firstLine(this.draft())));
+  readonly branch = computed(() => this.existing()?.name ?? this.newBranch());
+  private readonly branchDefault = signal<{ readonly scope: string; readonly repoId: number; readonly ref: string } | null>(null);
+  readonly base = computed(() => {
+    const repo = this.repository(), observed = this.branchDefault();
+    const ref = repo?.defaultBase ?? (observed && observed.scope === this.leads.scopeId() && observed.repoId === repo?.id ? observed.ref : null);
+    return ref ? shortBranchName(ref) : 'default branch';
+  });
 
   /** Task mode starts on a new branch unless an existing one is picked for this repository. */
   private readonly existingChoice = signal<WorkStartExistingBranch | null>(null);
-  readonly existing = computed(() => { const choice = this.existingChoice(); return choice && choice.repoId === this.repository()?.id ? choice : null; });
+  readonly existing = computed(() => {
+    const choice = this.existingChoice();
+    return choice && choice.scope === this.leads.scopeId() && choice.repoId === this.repository()?.id ? choice : null;
+  });
   readonly branchQuery = signal('');
   readonly branchResults = signal<readonly BranchInfo[]>([]);
   readonly branchLoading = signal(false);
@@ -67,6 +103,55 @@ export class WorkStartController {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => { clearTimeout(this.branchTimer); this.branchRevision++; });
+    effect(onCleanup => {
+      if (!this.active()) return;
+      const scope = this.leads.scopeId(), projectId = this.project()?.id;
+      const revision = this.retryProjectRead();
+      if (!scope || !projectId) return;
+      let current = true;
+      onCleanup(() => { current = false; });
+      void this.readProject(scope, projectId, () => current && revision === this.retryProjectRead());
+    });
+  }
+
+  activate(): () => void {
+    this.active.set(true);
+    this.retryProjectRead.update(revision => revision + 1);
+    return () => {
+      this.active.set(false);
+      this.projectRead.set(null);
+      this.cancelBranchSearch();
+    };
+  }
+
+  chooseProject(id: string): void {
+    if (this.busy() || id === this.project()?.id || !this.projects().some(project => project.id === id)) return;
+    this.chooseNewBranch();
+    this.repositoryChoice.set(null);
+    this.projectChoice.set(id);
+  }
+
+  chooseRepository(id: number): void {
+    if (this.busy() || id === this.repository()?.id || !this.repositories().some(repo => repo.id === id)) return;
+    this.chooseNewBranch();
+    this.repositoryChoice.set(id);
+  }
+
+  retryProject(): void {
+    this.projectRead.set(null);
+    this.retryProjectRead.update(revision => revision + 1);
+  }
+
+  private async readProject(scope: string, projectId: string, current: () => boolean): Promise<void> {
+    let result: BackendResult<WorkspaceProjectDetail> | null;
+    try { result = await this.bridge.workspaceProject(scope, Number(projectId)); }
+    catch { result = null; }
+    if (!current() || !this.active() || this.leads.scopeId() !== scope || this.project()?.id !== projectId) return;
+    this.projectRead.set({
+      scope, projectId,
+      repositories: result?.ok ? result.value.repositories.items : [],
+      error: result?.ok ? null : result?.error.message ?? 'Repositories could not be loaded.',
+    });
   }
 
   /** Bounded, debounced branch search for the selected repository; a newer query wins. */
@@ -74,6 +159,7 @@ export class WorkStartController {
     clearTimeout(this.branchTimer);
     const revision = ++this.branchRevision, scope = this.leads.scopeId(), repo = this.repository();
     this.branchQuery.set(query.slice(0, 200)); this.branchError.set(null);
+    this.branchResults.set([]);
     if (!scope || !repo) { this.branchLoading.set(false); return; }
     this.branchLoading.set(true);
     this.branchTimer = setTimeout(() => void this.readBranches(scope, repo.id, query.trim().slice(0, 200), revision), 160);
@@ -82,9 +168,12 @@ export class WorkStartController {
     let result: Awaited<ReturnType<typeof this.bridge.workspaceBranches>> | null;
     try { result = await this.bridge.workspaceBranches(scope, { repoId, query, limit: branchLimit, includeRemote: true }); }
     catch { result = null; }
-    if (revision !== this.branchRevision || this.leads.scopeId() !== scope) return;
+    if (revision !== this.branchRevision || this.leads.scopeId() !== scope || this.repository()?.id !== repoId) return;
     this.branchLoading.set(false);
     if (!result?.ok) { this.branchError.set(result?.error.message ?? 'Branches could not be loaded.'); return; }
+    const preferred = result.value.find(branch => branch.isDefault);
+    const base = preferred?.ref ?? result.value[0]?.defaultBase ?? preferred?.name;
+    if (base) this.branchDefault.set({ scope, repoId, ref: base });
     this.branchResults.set(result.value.map(branch => ({
       name: branch.name, isDefault: branch.isDefault,
       ...(branch.ref ? { ref: branch.ref, remote: branch.ref.startsWith('refs/remotes/') } : {}),
@@ -92,12 +181,17 @@ export class WorkStartController {
       ...(branch.heldTaskName ? { task: branch.heldTaskName } : {}),
     })));
   }
-  cancelBranchSearch(): void { clearTimeout(this.branchTimer); this.branchRevision++; this.branchLoading.set(false); }
+  cancelBranchSearch(): void {
+    clearTimeout(this.branchTimer);
+    this.branchRevision++;
+    this.branchLoading.set(false);
+    this.branchResults.set([]);
+  }
   /** A branch held by another task can't be checked out again; the picker shows why. */
   chooseExisting(branch: BranchInfo): void {
-    const repo = this.repository();
-    if (!repo || branch.task) return;
-    this.existingChoice.set({ repoId: repo.id, name: branch.remoteBranch ?? branch.name });
+    const scope = this.leads.scopeId(), repo = this.repository();
+    if (!scope || !repo || branch.task || this.busy()) return;
+    this.existingChoice.set({ scope, repoId: repo.id, name: branch.name, ref: branchRef(branch) });
     this.cancelBranchSearch();
   }
   chooseNewBranch(): void { this.existingChoice.set(null); this.cancelBranchSearch(); }
@@ -114,23 +208,28 @@ export class WorkStartController {
     const scope = this.leads.scopeId(), project = this.project(), repo = this.repository(), prompt = text.trim();
     if (!scope || this.busy() || !prompt) return false;
     if (!project || !repo) { this.error.set('Choose a project with a repository first.'); return false; }
-    const existing = mode === 'task' ? this.existing() : null, baseRef = this.baseRef();
-    const key = JSON.stringify([mode, prompt, project.id, repo.id, this.autonomy(), this.harness().provider, existing?.name ?? null]);
-    // A retry of the same draft reuses the request so the platform deduplicates it.
-    const requestId = this.request?.key === key ? this.request.id : crypto.randomUUID();
-    this.request = { key, id: requestId };
+    const submittedDraft = this.draft();
     this.busy.set(true); this.error.set(null);
     const taskPreset: LeadAgentPreset = { provider: this.harness().provider };
     try {
       if (mode === 'lead') {
         const lead = await this.leads.create({ projectId: Number(project.id), repoId: repo.id, goal: prompt, autonomy: this.autonomy(), taskPreset, leadAgent: { provider: 'codex' } });
+        if (this.backend.state().scope?.id !== scope) return false;
         if (!lead) { this.error.set(this.leads.creating()?.error ?? 'The lead could not start.'); return false; }
       } else {
+        const existing = this.existing();
+        const branch = existing?.ref ?? branchFromTitle(firstLine(prompt));
+        const base = existing ? null : repo.defaultBase;
+        const key = JSON.stringify([prompt, project.id, repo.id, taskPreset.provider, existing?.ref ?? null, base]);
+        // A retry of the same draft reuses the request so the platform deduplicates it.
+        const requestId = this.request?.key === key ? this.request.id : crypto.randomUUID();
+        this.request = { key, id: requestId };
         const result = await callLead(this.bridge, 'tasksCreateWithSession', scope, {
           projectId: Number(project.id), repoId: repo.id, prompt, preset: taskPreset, requestId,
           // An existing branch is checked out as is; a new one starts from the repository's base ref.
-          ...(existing ? { branch: existing.name, mode: 'existing' as const }
-            : { branch: this.branch(), mode: 'new' as const, ...(baseRef ? { base: baseRef } : {}) }),
+          mode: existing ? 'existing' : 'new',
+          ...(branch ? { branch } : {}),
+          ...(base ? { base } : {}),
         });
         if (this.backend.state().scope?.id !== scope) return false;
         if (!result.ok) {
@@ -139,10 +238,14 @@ export class WorkStartController {
         }
         this.leads.closeMain();
         // The session may still be preparing: the task row appears and selection follows once it exists.
-        if (result.value.sessionId !== null) await this.workspace.openSession(scope, { taskId: result.value.taskId, sessionId: result.value.sessionId });
+        if (result.value.sessionId !== null) await this.workspace.openSession(scope, {
+          taskId: result.value.taskId, sessionId: result.value.sessionId, projectId: Number(project.id),
+        });
         else await this.workspace.loadTasks();
       }
-      this.request = null; this.draft.set(''); this.existingChoice.set(null);
+      if (mode === 'task') this.request = null;
+      if (this.draft() === submittedDraft) this.draft.set('');
+      this.existingChoice.set(null);
       this.started.set({ mode, id: (this.started()?.id ?? 0) + 1 });
       return true;
     } finally { this.busy.set(false); }

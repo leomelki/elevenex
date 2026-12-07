@@ -21,28 +21,28 @@
     @case ('rename') {
       <form class="lead-editor" data-lead-editor (submit)="$event.preventDefault(); rename(title.value)">
         <label for="lead-rename">Lead name</label>
-        <input #title id="lead-rename" type="text" maxlength="200" [value]="lead.title" (keydown.escape)="editor.set(null)" />
+        <input #title id="lead-rename" type="text" maxlength="200" [value]="lead.title" />
         <button exButton size="sm" variant="primary" type="submit" [disabled]="leads.busy()">Rename</button>
-        <button exButton size="sm" variant="ghost" type="button" (click)="editor.set(null)">Cancel</button>
+        <button exButton size="sm" variant="ghost" type="button" (click)="closeEditor()">Cancel</button>
       </form>
     }
     @case ('taskLimit') {
       <div class="lead-editor" data-lead-editor>
         <label for="lead-limit">Agents at once</label>
-        <select #limitSelect id="lead-limit" [value]="'' + (detail()?.taskLimit ?? 6)" [disabled]="leads.busy()" (change)="setTaskLimit(limitSelect.value)" (keydown.escape)="editor.set(null)">
+        <select #limitSelect id="lead-limit" [value]="'' + (detail()?.taskLimit ?? 6)" [disabled]="leads.busy()" (change)="setTaskLimit(limitSelect.value)">
           @for (limit of taskLimits; track limit) { <option [value]="'' + limit">{{ limit }}</option> }
         </select>
         <span class="hint">Entries beyond the limit wait in order. Your own tasks are never counted.</span>
-        <button exButton size="sm" variant="ghost" type="button" (click)="editor.set(null)">Done</button>
+        <button exButton size="sm" variant="ghost" type="button" (click)="closeEditor()">Done</button>
       </div>
     }
     @case ('budget') {
       <form class="lead-editor" data-lead-editor (submit)="$event.preventDefault(); setBudget(budget.value)">
         <label for="lead-budget">Budget (USD)</label>
-        <input #budget id="lead-budget" type="number" min="0" step="1" inputmode="decimal" [value]="detail()?.budgetUsd ?? ''" placeholder="No budget" (keydown.escape)="editor.set(null)" />
+        <input #budget id="lead-budget" type="number" min="0" max="1000000" step="1" inputmode="decimal" [value]="detail()?.budgetUsd ?? ''" placeholder="No budget" />
         <span class="hint">The lead pauses and asks you when it reaches the budget.</span>
         <button exButton size="sm" variant="primary" type="submit" [disabled]="leads.busy()">Save</button>
-        <button exButton size="sm" variant="ghost" type="button" (click)="editor.set(null)">Cancel</button>
+        <button exButton size="sm" variant="ghost" type="button" (click)="closeEditor()">Cancel</button>
       </form>
     }
     @case ('rules') {
@@ -55,7 +55,7 @@
           } @empty { @if (!rules.loading) { <p>No rules yet. Answer a question with “Next time, let the lead decide these” to add one.</p> } }
           @if (rules.error; as error) { <p role="alert">{{ error }}</p> }
         }
-        <button exButton size="sm" variant="ghost" (click)="editor.set(null)">Done</button>
+        <button exButton size="sm" variant="ghost" (click)="closeEditor()">Done</button>
       </section>
     }
     @case ('close') {
@@ -66,15 +66,15 @@
           <div class="actions">
             <button exButton size="sm" [disabled]="leads.busy()" (click)="close('release')">Make open tasks mine</button>
             <button exButton size="sm" variant="danger" [disabled]="leads.busy()" (click)="close('stop')">Stop open tasks</button>
-            <button exButton size="sm" variant="ghost" (click)="editor.set(null)">Cancel</button>
+            <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button>
           </div>
-        } @else { <p role="status">Checking what is still open…</p> <button exButton size="sm" variant="ghost" (click)="editor.set(null)">Cancel</button> }
+        } @else { <p role="status">Checking what is still open…</p> <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button> }
       </section>
     }
   }
 
   @if (pinned(); as pin) {
-    <p class="decision-pin" role="status"><span>◆ {{ pin.count }} {{ pin.count === 1 ? 'decision' : 'decisions' }} waiting</span><button exButton size="sm" variant="ghost" (click)="revealDecision(pin.decisionId)">Answer</button></p>
+    <p class="decision-pin" role="status"><ex-status-glyph status="attention" [size]="12" aria-hidden="true" /><span>{{ pin.count }} {{ pin.count === 1 ? 'decision' : 'decisions' }} waiting</span><button exButton size="sm" variant="ghost" (click)="revealDecision(pin.decisionId)">Answer</button></p>
   }
   @if (leadDecisions().length) {
     <section class="lead-decisions" aria-label="Decisions for you">

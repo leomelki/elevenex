@@ -1,5 +1,5 @@
 /** Synthetic data for the lead component preview. Preview-only; never imported by the app. */
-import type { ProjectMark, TaskOutline } from '../../src/app/tasks/task.models';
+import type { BranchInfo, ProjectMark, TaskOutline } from '../../src/app/tasks/task.models';
 import type { LeadAgentMark, LeadEntryView, LeadHeaderView, LeadRowView } from '../../src/app/leads';
 
 export const CLAUDE: LeadAgentMark = { harness: 'claude', mark: 'CC', label: 'Claude Code · Sonnet' };
@@ -93,4 +93,19 @@ export const PROPOSED_PLAN: readonly LeadEntryView[] = [
   { entryKey: 'tokens', title: 'Theme tokens pass', stage: 'planned', brief: 'Map hard-coded colors to tokens.' },
   { entryKey: 'contrast', title: 'Contrast audit', stage: 'planned', brief: 'Check 18 settings screens in both themes.' },
   { entryKey: 'screens', title: 'Screenshots for the changelog', stage: 'planned', brief: 'Both themes, every settings page.', after: ['tokens', 'contrast'] },
+];
+
+/** WorkStart's project menu and simulated bounded branch search. */
+export const START_PROJECTS: readonly (ProjectMark & { readonly id: string })[] = [
+  { id: 'payments', ...PAYMENTS },
+  { id: 'storefront', ...STOREFRONT },
+  { id: 'ios', ...IOS },
+];
+export const START_BRANCHES: readonly BranchInfo[] = [
+  { name: 'main', isDefault: true },
+  { name: 'feat/checkout-retries', when: '2h ago' },
+  { name: 'feat/coupon-cleanup', task: 'Remove legacy coupon flow' },
+  { name: 'fix/idempotency-keys', when: 'yesterday' },
+  { name: 'release/2026-12', ref: 'refs/remotes/origin/release/2026-12', remote: true, remoteBranch: 'origin/release/2026-12' },
+  { name: 'chore/upgrade-angular', when: '3d ago' },
 ];

@@ -494,12 +494,16 @@ export class OrchestratorLaunches
     if (lead && lead.state !== 'active') return;
     const repo = await this.tasks.repo(row.repoId);
     const isHost = row.kind === 'lead';
-    const base = setup.base ?? (await this.git.defaultBase(repo.path));
-    if (!base) throw new BadRequestException('Create a default branch first.');
-    const branchName = isHost
-      ? base
-      : (setup.branch ??
-        (await this.tasks.defaults(row.repoId, setup.name)).branchName);
+    const mode = isHost ? 'existing' : (setup.mode ?? 'new');
+    let base = setup.base;
+    let branchName = setup.branch;
+    if (isHost || mode === 'new') {
+      const configuredBase = row.kind === 'task' ? repo.taskBaseRef : null;
+      base = base ?? configuredBase ?? (await this.git.defaultBase(repo.path)) ?? undefined;
+      if (!base) throw new BadRequestException('Create a default branch first.');
+      if (isHost) branchName = base;
+    }
+    branchName ??= (await this.tasks.defaults(row.repoId, setup.name)).branchName;
     this.lifetime.signal.throwIfAborted();
     if (this.row(key).state !== 'preparing') return;
     const task = await this.tasks.create(
@@ -509,7 +513,7 @@ export class OrchestratorLaunches
         name: setup.name,
         branchName,
         baseRef: base,
-        mode: isHost ? 'existing' : (setup.mode ?? 'new'),
+        mode,
         checkoutMode: isHost ? 'snapshot' : 'branch',
       },
       undefined,
@@ -526,7 +530,7 @@ export class OrchestratorLaunches
         .run();
       if (isHost)
         tx.update(leads)
-          .set({ checkoutWorkspaceId: task.id, checkoutRef: base })
+          .set({ checkoutWorkspaceId: task.id, checkoutRef: branchName })
           .where(eq(leads.id, lead!.id))
           .run();
       if (row.entryId)

@@ -38,4 +38,15 @@ describe('LeadHeader', () => {
     progress.click();
     expect(toggles).toHaveLength(1);
   });
+
+  it('returns focus to ⋯ for an owner whose editor closes', () => {
+    const fixture = TestBed.createComponent(LeadHeaderComponent);
+    fixture.componentRef.setInput('lead', LEAD);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    document.body.append(root);
+    fixture.componentInstance.focusActions();
+    expect(document.activeElement).toBe(root.querySelector('.more'));
+    root.remove();
+  });
 });

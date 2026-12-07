@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { ComposerComponent } from '../../src/app/conversation/composer/composer.component';
-import type { AgentConfig, PermissionChoice } from '../../src/app/conversation/conversation.models';
-import { SegmentedComponent, type SegmentOption } from '../../src/app/ui';
+import { branchFromTitle, type BranchInfo } from '../../src/app/tasks';
+import { DropdownComponent, IconComponent, SegmentedComponent, type DropdownOption, type SegmentOption } from '../../src/app/ui';
 import {
   LeadHeaderComponent,
   LeadOutlineComponent,
@@ -10,6 +10,7 @@ import {
   AUTONOMY_LABELS,
   LEAD_AUTONOMY_LEVELS,
   LeadTasksComponent,
+  WorkStartBranchMenuComponent,
   WorkStartComponent,
   workStartLabel,
   type LeadAutonomy,
@@ -19,7 +20,7 @@ import {
   type LeadRowView,
   type WorkMode,
 } from '../../src/app/leads';
-import { CHECKOUT_HEADER, CHECKOUT_TASKS, CLAUDE, LEADS, PAYMENTS, PROPOSED_PLAN } from './lead-components.fixture';
+import { CHECKOUT_HEADER, CHECKOUT_TASKS, LEADS, PROPOSED_PLAN, START_BRANCHES, START_PROJECTS } from './lead-components.fixture';
 
 type Scene = 'lead' | 'start';
 
@@ -36,7 +37,7 @@ const SCENES: readonly SegmentOption[] = [
  */
 @Component({
   selector: 'ex-lead-components-demo',
-  imports: [ComposerComponent, SegmentedComponent, LeadHeaderComponent, LeadOutlineComponent, LeadPlanComponent, LeadTasksComponent, WorkStartComponent],
+  imports: [ComposerComponent, DropdownComponent, IconComponent, SegmentedComponent, WorkStartBranchMenuComponent, LeadHeaderComponent, LeadOutlineComponent, LeadPlanComponent, LeadTasksComponent, WorkStartComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-components-demo.component.html',
   styleUrl: './lead-components-demo.component.css',
@@ -46,14 +47,13 @@ export class LeadComponentsDemoComponent {
   protected readonly scenes = SCENES;
   protected readonly tasks = CHECKOUT_TASKS;
   protected readonly proposedPlan = PROPOSED_PLAN;
-  protected readonly payments = PAYMENTS;
-  protected readonly crew = CLAUDE;
   protected readonly examples = ['Make checkout retries safe and drop legacy coupons', 'Upgrade to Angular 22', 'Triage this week’s Sentry crashes'];
-  protected readonly leadAgent: AgentConfig = { mark: 'CC', harness: 'Claude Code', model: 'Opus', thinking: 'High', context: 0.18 };
-  protected readonly taskAgent: AgentConfig = { mark: 'CC', harness: 'Claude Code', model: 'Sonnet', thinking: 'Medium', context: 0.08 };
-
-  /** In Lead mode the composer's permission picker sets the lead's autonomy, as the labelled picker does. */
-  protected readonly autonomyChoices: readonly PermissionChoice[] = LEAD_AUTONOMY_LEVELS.map(id => ({ id, label: AUTONOMY_LABELS[id], detail: AUTONOMY_DETAILS[id] }));
+  protected readonly autonomyOptions: readonly DropdownOption[] = LEAD_AUTONOMY_LEVELS.map(id => ({ id, label: AUTONOMY_LABELS[id], detail: AUTONOMY_DETAILS[id] }));
+  protected readonly projectOptions: readonly DropdownOption[] = START_PROJECTS.map(project => ({ id: project.id, label: project.name }));
+  protected readonly repoOptions: readonly DropdownOption[] = [{ id: 'api', label: 'payments-api' }, { id: 'web', label: 'checkout-web' }];
+  protected readonly harnessOptions: readonly DropdownOption[] = [
+    { id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex' }, { id: 'opencode', label: 'OpenCode' }, { id: 'pi', label: 'Pi' },
+  ];
   protected readonly scene = signal<Scene>('lead');
   protected readonly leads = signal<readonly LeadRowView[]>(LEADS);
   protected readonly entries = signal<readonly LeadEntryView[]>(LEADS[0]!.entries ?? []);
@@ -71,6 +71,18 @@ export class LeadComponentsDemoComponent {
   protected readonly startAutonomy = signal<LeadAutonomy>('auto');
   protected readonly draft = signal('');
   protected readonly startError = signal<string | null>(null);
+  protected readonly startBusy = signal(false);
+  protected readonly projectId = signal(START_PROJECTS[0]!.id);
+  protected readonly project = computed(() => START_PROJECTS.find(project => project.id === this.projectId()) ?? null);
+  protected readonly repoId = signal('api');
+  protected readonly harness = signal('claude');
+  protected readonly existingBranch = signal<string | null>(null);
+  protected readonly newBranch = computed(() => branchFromTitle(this.draft().trim().split('\n', 1)[0] ?? ''));
+  protected readonly branchQuery = signal('');
+  protected readonly branchResults = signal<readonly BranchInfo[]>([]);
+  protected readonly branchLoading = signal(false);
+  protected readonly branchError = signal<string | null>(null);
+  private branchSearch: ReturnType<typeof setTimeout> | undefined;
   protected readonly log = signal<readonly string[]>([]);
   private messagesSent = 0;
 
@@ -137,13 +149,46 @@ export class LeadComponentsDemoComponent {
     if (level) this.startAutonomy.set(level);
   }
 
+  protected chooseProject(id: string): void {
+    this.projectId.set(id);
+    this.existingBranch.set(null);
+  }
+
+  /** Simulated bounded search: “slow” stays loading, “fail” reports an error, a newer query wins. */
+  protected searchBranches(query: string): void {
+    this.cancelBranchSearch();
+    this.branchQuery.set(query);
+    this.branchError.set(null);
+    this.branchLoading.set(true);
+    if (query.includes('slow')) return;
+    const search = setTimeout(() => {
+      this.timers.delete(search);
+      this.branchLoading.set(false);
+      if (query.includes('fail')) { this.branchError.set('Branches could not be loaded.'); return; }
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+      this.branchResults.set(START_BRANCHES.filter(branch => words.every(word => branch.name.includes(word))));
+    }, 350);
+    this.timers.add(search);
+    this.branchSearch = search;
+  }
+
+  protected cancelBranchSearch(): void {
+    if (this.branchSearch) { clearTimeout(this.branchSearch); this.timers.delete(this.branchSearch); }
+    this.branchSearch = undefined;
+    this.branchLoading.set(false);
+  }
+
+  /** “fail” in the draft shows the start error with Retry; every start is busy for a moment first. */
   protected submitStart(text: string): void {
-    if (text.toLowerCase().includes('fail')) {
-      this.startError.set('the engine is offline');
-      return;
-    }
+    if (this.startBusy() || !text.trim()) return;
+    this.startBusy.set(true);
     this.startError.set(null);
-    this.note(`${this.startLabel()}: ${text}${this.mode() === 'lead' ? ` (autonomy ${this.startAutonomy()})` : ''}`);
+    this.later(() => {
+      this.startBusy.set(false);
+      if (text.toLowerCase().includes('fail')) { this.startError.set('the engine is offline'); return; }
+      const branch = this.existingBranch() ?? `${this.newBranch() || 'new branch'} from main`;
+      this.note(`${this.startLabel()}: ${text}${this.mode() === 'lead' ? ` (autonomy ${this.startAutonomy()})` : ` on ${branch}`}`);
+    }, 800);
   }
 
   protected note(text: string): void {

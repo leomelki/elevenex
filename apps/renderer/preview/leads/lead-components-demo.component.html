@@ -58,18 +58,31 @@
     </div>
   } @else {
     <main class="start glass">
-      <ex-work-start [(mode)]="mode" [(autonomy)]="startAutonomy" [project]="payments" [projectPickable]="true" repo="payments-api" [repoPickable]="true"
-        [branch]="draft() ? 'feat/' + draft().toLowerCase().split(' ').slice(0, 3).join('-') : ''" base="main" [crew]="crew"
-        [suggestLead]="suggestLead()" [examples]="examples" [error]="startError()"
-        (example)="draft.set($event)" (retry)="submitStart(draft())"
-        (projectRequested)="note('Pick a project')" (repoRequested)="note('Pick a repository')"
-        (branchRequested)="note('Pick a branch')" (crewRequested)="note('Pick the task preset')">
-        <ex-composer [agent]="mode() === 'lead' ? leadAgent : taskAgent" [showFork]="false" [showSavePreset]="false" [(draft)]="draft"
-          [submitLabel]="startLabel()" [clearOnSubmit]="false"
-          [permissionChoices]="mode() === 'lead' ? autonomyChoices : undefined" [permission]="mode() === 'lead' ? startAutonomy() : 'ask'"
-          (permissionChanged)="mode() === 'lead' && setStartAutonomy($event)"
-          [placeholder]="mode() === 'lead' ? 'Describe the goal. Your lead takes it from there.' : 'Describe the task. The agent starts on a new branch.'"
-          (submitted)="submitStart($event.text)" />
+      @let task = mode() === 'task';
+      <ex-work-start [(mode)]="mode" [project]="project()" [suggestLead]="task && suggestLead()" [examples]="examples"
+        [busy]="startBusy()" [error]="startError()" (example)="draft.set($event)" (retry)="submitStart(draft())">
+        <ex-composer [(draft)]="draft" [clearOnSubmit]="false" [submitLabel]="startLabel()" [submitLabelVisible]="false"
+          [sending]="startBusy()" [submissionDisabled]="!draft().trim()"
+          [hideAgent]="true" [showSettings]="false" [showTools]="false" [showFork]="false" [showSavePreset]="false"
+          [mentionsEnabled]="false" [showDictation]="false" [stoppable]="false" [modeAvailable]="false"
+          [placeholder]="task ? 'Describe the task' : 'Describe the goal. The lead plans it and starts the tasks.'"
+          (submitted)="submitStart($event.text)">
+          <div composerSettings class="start-settings" role="group" [attr.aria-label]="task ? 'Where the task runs' : 'Where the lead works'">
+            <ex-dropdown label="Project" appearance="quiet" icon="folder" [options]="projectOptions" [value]="projectId()" [disabled]="startBusy()" (changed)="chooseProject($event)" />
+            <ex-dropdown label="Repository" appearance="quiet" icon="repo" [mono]="true" [options]="repoOptions" [value]="repoId()" [disabled]="startBusy()" (changed)="repoId.set($event)" />
+            @if (task) {
+              <ex-work-start-branch-menu [branch]="newBranch()" [existing]="existingBranch()" base="main" [query]="branchQuery()"
+                [results]="branchResults()" [loading]="branchLoading()" [error]="branchError()" [disabled]="startBusy()"
+                (opened)="searchBranches('')" (closed)="cancelBranchSearch()" (searched)="searchBranches($event)"
+                (existingChosen)="existingBranch.set($event.name)" (newChosen)="existingBranch.set(null)" />
+              <ex-dropdown label="Agent" appearance="quiet" icon="agent" [options]="harnessOptions" [value]="harness()" [disabled]="startBusy()" (changed)="harness.set($event)" />
+            } @else {
+              <span class="start-readonly" title="The lead reads the repository’s default branch in a read-only checkout."><ex-icon name="lock" [size]="12" />Read-only checkout</span>
+              <ex-dropdown label="Tasks run on" prefix="Tasks on" appearance="quiet" [options]="harnessOptions" [value]="harness()" [disabled]="startBusy()" (changed)="harness.set($event)" />
+              <ex-dropdown label="Autonomy" prefix="Autonomy:" appearance="quiet" [options]="autonomyOptions" [value]="startAutonomy()" [disabled]="startBusy()" (changed)="setStartAutonomy($event)" />
+            }
+          </div>
+        </ex-composer>
       </ex-work-start>
     </main>
   }

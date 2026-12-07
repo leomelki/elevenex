@@ -296,6 +296,11 @@ export class ComposerComponent implements OnChanges {
   readonly placeholder = input("Ask anything, or @ to mention");
   /** Optional text label for the primary button, such as “Start task”. Omit for the icon-only Send. */
   readonly submitLabel = input<string>();
+  /**
+   * False keeps the standard icon-only Send while `submitLabel` still names the
+   * action in its accessible name and tooltip.
+   */
+  readonly submitLabelVisible = input(true);
   readonly dropping = signal<'session' | 'files' | null>(null);
   readonly dropAnnouncement = signal('');
   readonly mentionQuery = signal<string | null>(null);

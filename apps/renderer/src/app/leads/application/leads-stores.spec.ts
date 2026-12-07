@@ -147,6 +147,17 @@ describe('LeadsStore', () => {
     expect(ids[0]).toBe(ids[1]);
     expect(test.leads.selectedLeadId()).toBe(8);
   });
+
+  it('uses a fresh request ID when the lead draft changes after a failed start', async () => {
+    const test = setup();
+    await test.start();
+    test.handlers.leadsCreate = async () => fail('outcome-unknown');
+    const input = { projectId: 1, repoId: 2, goal: 'Draft goal', autonomy: 'ask' as const, taskPreset: { provider: 'claude' as const }, leadAgent: { provider: 'codex' as const } };
+    expect(await test.leads.create(input)).toBeNull();
+    const requestId = test.leads.creating()?.requestId;
+    await test.leads.create({ ...input, goal: 'Revised goal' });
+    expect(test.leads.creating()?.requestId).not.toBe(requestId);
+  });
 });
 
 describe('LeadsStore closed history', () => {
