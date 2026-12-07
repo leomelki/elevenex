@@ -54,10 +54,9 @@ connected workspace (window) has its own instances and cleans them up with it.
   The branch picker requests a bounded search for the selected repository and
   submits the chosen full ref when the engine supplies one. A new task uses
   the repository's configured base when available.
-- Lead startup displays the saved goal and the current Git or Codex step from
-  the optional detail field `startup`. Checkout stage changes reuse the
-  navigation revision stream. Codex model discovery overlaps Git preparation,
-  and the chat opens after the initial goal is accepted. Startup continues
+- Lead startup displays the saved goal while Codex starts in the lead directory.
+  The optional `startup` field also supports Git preparation steps from older
+  engines. Chat opens after Codex accepts the initial goal. Startup continues
   when the user switches views.
 - Task mode applies the chosen harness, model and supported settings to its
   first session. Lead mode stores them as the default worker. The lead can

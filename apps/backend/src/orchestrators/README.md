@@ -1,12 +1,12 @@
 # Leads in the desktop workspace
 
-A lead coordinates a project goal. Its conversation runs on a private, detached worktree. Started entries are ordinary tasks with their own branches, worktrees and conversations. The workspace row owns the current lead ID and ownership version. Transferring a task retains its Git branch, task ID, sessions and running work.
+A lead coordinates a project goal. Its conversation runs in `leads/<lead-id>` under the engine data directory. This stable working directory lets the harness resume the conversation. Starting a lead needs no Git fetch, default branch or pool allocation. Research and implementation run in ordinary tasks with their own branches, worktrees and conversations. The workspace row owns the current lead ID and ownership version. Transferring a task retains its Git branch, task ID, sessions and running work.
 
 ## Starting and steering work
 
 Enable **Project settings → Tasks → Show leads** on the connected desktop. The preference is device-local and requires an engine advertising `WorkspaceRevision.leads`. Use **New** to start a task or lead, **⌘/Ctrl+L** to start a lead, and **⌘/Ctrl+I** to open Needs you. A draft survives switching between Task and Lead. Ask first requires a plan decision. Auto starts accepted entries when a slot is available. Full auto also permits pushing the task branch and opening a draft pull request.
 
-Codex is the enabled lead host. The machine needs a signed-in Codex CLI supporting its app-server, per-tool MCP approval settings and a working read-only sandbox. Claude Code, Codex, Pi and OpenCode can run assignments. The host refreshes the default branch through the task Git coordinator, preserves the private checkout path and refuses to discard local changes. Existing task sessions keep their own harness and permission settings.
+Codex is the enabled lead host. The machine needs a signed-in Codex CLI supporting its app-server, per-tool MCP approval settings and a working read-only sandbox. Claude Code, Codex, Pi and OpenCode can run assignments. A lead that already owns a snapshot from an earlier engine keeps that checkout until it closes. Closing archives the conversation and releases an eligible legacy snapshot through the task lifecycle.
 
 ## Engine boundaries
 

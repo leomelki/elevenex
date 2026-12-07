@@ -7,7 +7,7 @@ import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeade
 
 /**
  * Above a lead's chat, in `TaskHeader`'s place and 47px shape (§4.3): its mark
- * and goal, the read-only checkout chip, `LeadProgress` (which also toggles the
+ * and goal, the repository chip, `LeadProgress` (which also toggles the
  * Tasks side view), ⋯ and the panel toggle. Shrink order: the progress label
  * goes first, then the chip collapses to its icon, and the title shrinks last.
  * The ⋯ menu emits typed intents; the owner applies them.
@@ -39,10 +39,12 @@ export class LeadHeaderComponent {
   protected readonly autonomyDetails = AUTONOMY_DETAILS;
   protected readonly chip = computed(() => {
     const checkout = this.lead().checkout;
+    if (!checkout) return this.lead().repository ?? '';
     return `${checkout.repo} · ${checkout.ref} @ ${checkout.commit} · read only`;
   });
   protected readonly chipTooltip = computed(() => {
     const checkout = this.lead().checkout;
+    if (!checkout) return 'Repository for this lead’s tasks';
     const behind = checkout.behindBy ? `, ${checkout.behindBy} behind ${checkout.ref}` : '';
     return `A private snapshot of ${checkout.ref} @ ${checkout.commit}, ${checkout.freshness}${behind}. The lead reads it and never changes it; every change happens in a task.`;
   });

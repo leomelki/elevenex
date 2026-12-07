@@ -60,7 +60,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
       sessionId: stage === undefined || stage === 'sending_goal' ? LEAD_SESSION + lead.id : null,
       startup: stage === 'failed' ? undefined : stage,
       health: stage === 'failed' ? 'failed' : 'ok',
-      error: stage === 'failed' ? 'Could not refresh refs/remotes/origin/main.' : null,
+      error: stage === 'failed' ? 'Could not start the Codex conversation.' : null,
       version: lead.version + 1,
     });
     this.bump();
@@ -128,7 +128,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
     this.holdNextLeadStartup = false;
     const lead: Summary = {
       ...this.leads[0]!, id, projectId: input.projectId, repoId: input.repoId, title: titleFrom(input.goal), goal: input.goal, autonomy: input.autonomy,
-      sessionId: hold ? null : sessionId, ...(hold ? { startup: 'refreshing_ref' as const } : {}),
+      sessionId: hold ? null : sessionId, ...(hold ? { startup: 'starting_agent' as const } : {}),
       goalState: 'planning', thinking: true, entries: [], openDecisions: 0, working: 0, ready: 0, done: 0, total: 0, unread: false,
       rulesCount: 0, spendUsd: 0, version: 1, createdAt: stamp, updatedAt: stamp, taskPreset: input.taskPreset, leadAgent: input.leadAgent,
     };
@@ -144,7 +144,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
   leadsPause: Handler<'leadsPause'> = async (_scope, input) => this.edit(input.leadId, input.expectedVersion, lead => ({ ...lead, state: 'paused', goalState: 'paused' }));
   leadsResume: Handler<'leadsResume'> = async (_scope, input) => this.edit(input.leadId, input.expectedVersion, lead => ({ ...lead, state: 'active', goalState: 'working' }));
   leadsRetry: Handler<'leadsRetry'> = async (_scope, input) => this.edit(input.leadId, input.expectedVersion, lead => ({
-    ...lead, health: 'ok', error: null, ...(lead.sessionId === null ? { startup: 'refreshing_ref' as const } : {}),
+    ...lead, health: 'ok', error: null, ...(lead.sessionId === null ? { startup: 'starting_agent' as const } : {}),
   }));
   leadsPreviewClose: Handler<'leadsPreviewClose'> = async (_scope, id) => {
     const lead = this.leads.find(item => item.id === id);
@@ -263,7 +263,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
       state: 'active', health: 'ok', goalState: 'waiting_on_you', thinking: false, pendingUpdates: 0, openDecisions: 0, working: 0, ready: 0, done: 0, total: 0,
       unread: false, caption: '', version: 3, createdAt: ago(52), updatedAt: stamp, goal: 'Make checkout retries safe and drop the legacy coupon flow.',
       entries, taskLimit: 6, taskPreset: { provider: 'claude', model: 'sonnet' }, leadAgent: { provider: 'codex', model: 'gpt-5' },
-      checkoutRef: 'main', checkoutCommit: '3f2a1c9', checkoutRefreshedAt: ago(2), budgetUsd: null, spendUsd: 4.2, rulesCount: 1, error: null,
+      checkoutRef: null, checkoutCommit: null, checkoutRefreshedAt: null, budgetUsd: null, spendUsd: 4.2, rulesCount: 1, error: null,
     }];
     this.briefs.set(41, {
       id: 41, leadId: 7, title: 'Who still calls /v1/coupons', version: 1, source: 'From 2 sessions · 40 s read',

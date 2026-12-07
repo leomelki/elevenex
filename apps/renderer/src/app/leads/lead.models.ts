@@ -132,7 +132,9 @@ export interface LeadHeaderView {
   readonly title: string;
   readonly project: ProjectMark;
   readonly thinking: boolean;
-  readonly checkout: LeadCheckoutView;
+  readonly repository?: string;
+  /** Present for leads launched with a Git snapshot on an older engine. */
+  readonly checkout?: LeadCheckoutView;
   readonly entries: readonly LeadEntryView[];
   readonly autonomy: LeadAutonomy;
   readonly paused: boolean;

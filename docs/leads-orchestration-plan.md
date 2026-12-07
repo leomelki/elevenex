@@ -84,7 +84,7 @@ Two qualities are as important as the features:
 | Focus is lost on moves | Every move, answer and fold has a focus rule and one live-region announcement (§4.12). |
 | WorkStart hides what Send does | The primary button says **Start task** or **Start lead**. Autonomy is labelled and per lead. The repository and project are chips (§4.10). |
 | The title is truncated first in headers | `TaskHeader` shrinks in priority order: the diff stat first, then the branch to its icon, then the title (§9.6). |
-| The lead plans from a stale or dirty checkout | Each lead reads its own **managed read-only snapshot** of the freshly fetched default branch, refreshed on wake (§6.4). |
+| An investigation needs repository files | Start a task at the appropriate revision and use its findings to plan the work (§6.4). |
 | Dependent tasks have no base rule | A plan entry with `after` must declare `base`. The assignment states the base commit (§6.5). |
 | Quiet fires during long builds | Quiet means no transcript activity **and** no tool or command running. A separate, longer budget applies to one long-running command (§6.7). |
 | Escalating takes too many calls | `ask_user` accepts an inline or asynchronously drafted brief. `start_tasks` accepts inline entries (§7.1). |
@@ -225,9 +225,8 @@ and 8 of your own tasks, your first task row must be visible without scrolling. 
 
 ### 4.3 The lead view (main area)
 
-- **`LeadHeader`** (in `TaskHeader`'s place and shape, 47px): `LeadMark` md, goal, the checkout
-  chip (“web · main @ 3f2a1c9 · read only”, whose tooltip says how fresh it is and that the lead
-  never changes it), then `LeadProgress`, ⋯ and the panel toggle. Shrink order: the progress label
+- **`LeadHeader`** (in `TaskHeader`'s place and shape, 47px): `LeadMark` md, goal, the repository
+  chip naming the repository for this lead's tasks, then `LeadProgress`, ⋯ and the panel toggle. Shrink order: the progress label
   goes first, then the chip collapses to its icon, then the title shrinks.
 - **`LeadProgress`**: one pill per entry in plan order. Colors: running, attention, danger,
   **review (ready for review)**, done in muted ink, planned as a dashed outline. The label reads
@@ -272,7 +271,7 @@ Every element in the chat, top to bottom as it occurs:
 ### 4.5 The Tasks side view (`LeadTasks`)
 
 It is the first panel tab for a lead or for any of its tasks. Terminal and Browser follow, on the
-lead's read-only checkout. It opens with the lead at 1280px and wider; otherwise `LeadProgress`
+lead's working directory. It opens with the lead at 1280px and wider; otherwise `LeadProgress`
 opens it.
 
 1. A one-line summary with count nouns: “4 tasks · 1 waiting on you · 1 working · 1 ready ·
@@ -489,7 +488,7 @@ Paths are under `apps/backend/src` unless stated.
   `machines/application/machine-workspace.component.*`. The study is in
   `apps/renderer/preview/leads/`.
 
-Gaps this plan closes: cross-task delegation and owner-based report routing; a lead checkout;
+Gaps this plan closes: cross-task delegation and owner-based report routing; a lead workspace;
 persisted decisions, briefs and the human channel; stall and long-command detection; routing of
 agents' questions to their lead; ownership transfer; the authority gate; and lead-facing tools.
 
@@ -505,7 +504,7 @@ Keep the controller, gateway and MCP adapters thin. Each file has one reason to 
 | --- | --- |
 | `orchestrators.module.ts` | Nest wiring |
 | `orchestrators.service.ts` | create, rename, pause, resume, close (with preview), autonomy, limits |
-| `lead-checkout.service.ts` | the lead's managed snapshot worktree: create, refresh on wake, release |
+| `checkout.service.ts` | active host validation and refresh for legacy snapshots |
 | `plan.service.ts` | plan entries: upsert, validation, overlap of declared scopes, dependency and base resolution |
 | `task-starter.service.ts` | starting entries: task, branch and agent session, then the assignment; limits, queueing, slot-free auto-start |
 | `ownership.service.ts` | adopt and release with `ownershipVersion`, run transactionally |
@@ -638,28 +637,11 @@ enforcement, native question detection and resolution, and settle detection. Exp
 the capability `canHostLead` in `list_agent_harnesses` and the agent picker. A harness that fails
 read-only or settle detection cannot host a lead, though it can still run a lead's tasks.
 
-### 6.4 The lead's checkout (read-only, fresh)
+### 6.4 The lead’s working directory
 
-- Each lead owns one **managed snapshot worktree** (`workspaces.role = 'lead_checkout'`). It comes
-  from the existing pool with `checkoutMode: 'snapshot'`, detached at the freshly fetched
-  `origin/<default>`. The lead's session is an ordinary session in that workspace, so there is
-  **no exception for the default workspace** in `TasksService.record()` or `insertTaskSession`.
-- **Refresh on wake**, only while the lead is idle and at most once every 2 minutes: reuse the
-  repository's coalesced remote refresh (never a fetch per lead), then `checkout --detach` the new
-  commit. If the worktree is dirty (a read-only violation), record a policy event, reset it (it is
-  the lead's private managed checkout) and tell the lead in its next update.
-- The path stays stable for the session's lifetime, so harness resume keyed by cwd keeps working.
-- `lead_board` and the header chip report `{ ref, commit, behindBy, refreshedAt }`, always truthful.
-- **Read-only enforcement** happens at two layers:
-  - the harness: Claude Code gets a permission mode denying edit and write tools plus a read-only
-    Bash allowlist; Codex gets the read-only sandbox; others get their verified plan or read-only
-    mode;
-  - Elevenex: actions, apps and terminals that *the lead* starts run read-only commands only. Your
-    own Terminal tab on that checkout is unaffected.
-- The checkout is released (returned to the pool, cleaned) when the lead closes.
-- Cost: one checkout per lead. Git worktrees share the object store, so the cost is the checkout
-  files. Revisit a shared generation-based snapshot only if measurements on large repositories
-  require it.
+Each new lead runs in `leads/<lead-id>` under the engine data root. The host workspace scopes chat, history and the read-only harness. The repository association selects where worker tasks run. Starting or waking the lead requires no Git allocation or fetch. A task supplies the checkout for repository analysis or implementation.
+
+The `checkoutWorkspaceId` field identifies the conversation workspace for desktop compatibility. Revision fields are null for directory-backed hosts. Older leads keep their managed snapshots and refresh behavior until closed.
 
 ### 6.5 Plans, dependencies and bases
 
@@ -794,8 +776,7 @@ description names the next likely tool. There are few tools, and each does one c
 | `notify_user` | `text` (a milestone; rare) | ok |
 | `finish_goal` | `walkthrough` (or `draft: true`), `requestId` | a walkthrough brief, the goal state, the close proposal |
 
-Leads keep read-only observation tools: native file reads and search on their checkout,
-`read_session` and `read_session_range` restricted to their own agents' sessions, and
+Leads keep read-only observation tools: `read_session` and `read_session_range` restricted to their own agents' sessions, and
 `find_branches`. Leads **don't** get `create_task`, `create_session`, `prompt_session`,
 `resolve_action`, `finish_task` or `escalate_to_user`. For a lead caller, `await_session_event`
 returns at once with “You will be woken by an update; end your turn.”
@@ -805,7 +786,7 @@ returns at once with “You will be woken by an update; end your turn.”
 The text is compact and lists actions first. Every line names its next tool:
 
 ```
-<elevenex-update board="v42" checkout="main@3f2a1c9 (0 behind)">
+<elevenex-update board="v42">
 asked     coupons  task 813 · “Remove the legacy coupon flow now, or keep a shim?”
           pendingAction=pa_19 · answer_agent, or ask_user(pendingActionKey)
 reported  retries  task 812 · done · “Retries are idempotent; 14 tests pass.” · PR #1931 checks ✓
@@ -823,8 +804,7 @@ The update carries no transcripts. Report summaries are their first sentence, an
 
 `lead-instructions.ts` succeeds `elevenex-agent/meta-agent-prompt.ts` and states:
 
-- **Role**: you coordinate and never edit files. Every change happens in a task you start. Simple
-  read-only work (answering, investigating, triaging CI) you may do yourself on your checkout.
+- **Role**: you coordinate and never edit files. Start tasks for repository inspection and changes. Answer questions using task reports and the lead board.
 - **Planning**: split the work by files so tasks don't collide (declare `scope`). Give each entry a
   brief, **Done when** and **Report**. Choose `base` for every dependency. Start at most the task
   limit at once.
@@ -932,7 +912,7 @@ promotion (phase 0); don't promote the study as it stands.
 | Component | Changes from the study |
 | --- | --- |
 | `LeadOutline` | One-line rows. The caption shows only while open. A lead cap with “N more leads”. Children rendered with **`TaskGroup`** for started tasks and a light row for planned entries. A fold row with a combined signal. “N done”. |
-| `LeadHeader` / `LeadProgress` | A checkout chip with the commit. A review color. The “1 of 4 done · 2 ready” label. Shrink order. |
+| `LeadHeader` / `LeadProgress` | A repository chip, with a commit for legacy snapshots. A review color. The “1 of 4 done · 2 ready” label. Shrink order. |
 | `LeadTasks` | No waiting strip. States from §3. Banners for stuck or failed. Queue reasons. |
 | `LeadPlan` | No live glyphs after start. The `adopted` row copy. |
 | `LeadWake` + **`LeadActivity`** (new) | The collapsed Activity line, which expands into `LeadWake` rows and the one-line answers |
@@ -1023,7 +1003,7 @@ couldn't run.
 
 - The schema (§6.2) with generated migrations: orchestrators, plan entries, workspace ownership and
   role columns, notice extensions.
-- The lead checkout (§6.4), `report-route`, cross-task report delivery, `report-builder`, the
+- The lead workspace (§6.4), `report-route`, cross-task report delivery, `report-builder`, the
   activity monitor (quiet, long command, stuck), plans with bases and limits, slot-free auto-start,
   ownership adopt and release (service and tests), and the authority gate.
 - MCP: `lead_board`, `set_plan`, `start_tasks`, `message_agent`, `answer_agent`, `stop_agent`,
@@ -1148,9 +1128,9 @@ couldn't run.
 | Leads decide too much or too little | The authority gate; scoped and revocable rules; Activity shows what the lead answered alone |
 | File collisions across tasks | Declared `scope`, overlap warnings, base rules, merges through the existing git jobs |
 | The lead's context grows | State lives in the database; `lead_board` is authoritative; briefs and reports by id; compaction is safe |
-| Read-only differs by harness | The harness matrix and `canHostLead`; a private snapshot checkout, so a violation can't touch your files |
+| Read-only differs by harness | The harness matrix and `canHostLead`; a separate engine-owned directory for each lead |
 | 40 leads overwhelm the sidebar | One-line rows, caps, fold signals, “N done”, paging; the density capture is a phase exit |
-| Disk use from many lead checkouts | Shared object store; release on close; measure, and revisit a shared snapshot only if needed |
+| Disk use from concurrent leads | Each lead uses a small working directory. Worker tasks share the repository worktree pool. |
 
 ## 14. Out of scope (follow-ups)
 
@@ -1165,8 +1145,7 @@ couldn't run.
 14. Name: **Lead** in the interface, `orchestrator` in code.
 15. **One New** button with a Task · Lead switch. Task mode is the default way to start a task, and
     `NewTask` sits behind the branch chip.
-16. A lead **never changes** a checkout. It reads a private, fresh snapshot, and every edit is a
-    task.
+16. A lead delegates repository analysis and edits to its tasks.
 17. **No nested leads.**
 18. An agent question unanswered by its lead goes to you **after 10 minutes**, once, with an
     Elevenex brief, and the lead is told.

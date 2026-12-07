@@ -73,6 +73,14 @@ describe('confirmed desktop project deletion', () => {
         .where(eq(schema.projects.id, projectId))
     ).length === 1;
 
+  it('archives the lead workspace during confirmed project cleanup', async () => {
+    const host = database.db.insert(schema.workspaces).values({
+      repoId, name: 'Lead', role: 'lead_checkout', checkoutMode: 'directory', path: '/data/leads/1',
+    }).returning().get();
+    await service.delete(projectId);
+    expect(finish).toHaveBeenCalledWith(host.id, true, undefined, { allowArchivedProject: true, leadCheckout: true });
+  });
+
   it('finishes bounded pages across repositories, including preparing, failed and released tasks, before the cascade', async () => {
     const [secondRepo] = await database.db
       .insert(schema.repos)

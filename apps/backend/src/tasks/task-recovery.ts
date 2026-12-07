@@ -56,6 +56,7 @@ export async function* taskRecoveryCandidates(
   const query = db
     .select({
       id: workspaces.id,
+      role: workspaces.role,
       taskState: workspaces.taskState,
       taskError: workspaces.taskError,
       taskFinishRequest: workspaces.taskFinishRequest,

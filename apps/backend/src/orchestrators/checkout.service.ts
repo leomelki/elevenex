@@ -9,6 +9,7 @@ import {
 } from '../database/schema/index.js';
 import { TaskGitModule } from '../tasks/task-git.module.js';
 import { TaskGitService } from '../tasks/task-git.service.js';
+import { isLeadDirectory } from '../workspaces/lead-directory.js';
 
 @Injectable()
 export class OrchestratorCheckout {
@@ -30,10 +31,16 @@ export class OrchestratorCheckout {
       !row ||
       row.lead.state !== 'active' ||
       row.workspace.role !== 'lead_checkout' ||
-      row.workspace.checkoutMode !== 'snapshot' ||
+      row.workspace.linkStatus !== 'linked' ||
+      row.workspace.taskState !== 'ready' ||
       row.workspace.archivedAt
     )
       throw new ConflictException('This lead is not active.');
+    // Current hosts have a private data directory. Refresh Git only for a
+    // pre-upgrade lead that still owns its original snapshot.
+    if (isLeadDirectory(row.workspace)) return;
+    if (row.workspace.checkoutMode !== 'snapshot' || row.workspace.poolWorktreeId === null)
+      throw new ConflictException('The lead checkout changed.');
     if (
       row.lead.checkoutRefreshedAt &&
       Date.now() - Date.parse(row.lead.checkoutRefreshedAt) < 120000

@@ -130,26 +130,20 @@ export default async function* (capture) {
   assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.leadAgent.provider), 'codex', 'the lead keeps its own host');
   assert.equal(await demo(component => component.fixture.sentLeadCreates[0].requestId === component.fixture.sentLeadCreates[1].requestId), true, 'Retry reuses the request ID');
   const stage = label => capture.waitFor(text => document.querySelector('.startup-status h2')?.textContent?.trim() === text, label);
-  await stage('Checking the latest revision');
+  await stage('Starting Codex');
   assert.equal(await capture.evaluate(() => document.querySelector('.startup-goal')?.textContent?.trim()), draft);
   assert.equal(await capture.evaluate(() => !!document.querySelector('ex-lead-panel')), false, 'no empty tasks panel during startup');
-  yield { name: 'light-lead-fetching', inspect: ['.lead-preparing'] };
-  await demo(component => component.fixture.advanceLeadStartup('waiting_for_checkout'));
-  await stage('Waiting for the repository');
+  yield { name: 'light-lead-starting-codex', inspect: ['.lead-preparing'] };
   await clickText('ex-lead-outline .lead-row .select', 'Checkout revamp'); await finish();
   await capture.waitFor(() => document.querySelector('ex-lead-view ex-session-chat'));
   await clickText('ex-lead-outline .lead-row .select', 'Make refunds idempotent'); await finish();
-  await stage('Waiting for the repository');
+  await stage('Starting Codex');
   await demo(component => component.fixture.advanceLeadStartup('failed'));
   await stage('Couldn’t start the lead');
-  assert.match(await capture.evaluate(() => document.querySelector('.startup-status p')?.textContent ?? ''), /Could not refresh refs\/remotes\/origin\/main/);
+  assert.match(await capture.evaluate(() => document.querySelector('.startup-status p')?.textContent ?? ''), /Could not start the Codex conversation/);
   assert.equal(await capture.evaluate(() => !!document.querySelector('.startup-status [data-status="running"]')), false);
-  yield { name: 'light-lead-checkout-failed', inspect: ['.lead-preparing'] };
+  yield { name: 'light-lead-start-failed', inspect: ['.lead-preparing'] };
   await clickText('.lead-preparing button', 'Retry');
-  await stage('Checking the latest revision');
-  await demo(component => component.fixture.advanceLeadStartup('preparing_checkout'));
-  await stage('Preparing the read-only checkout');
-  await demo(component => component.fixture.advanceLeadStartup('starting_agent'));
   await stage('Starting Codex');
   await capture.theme('dark'); await capture.viewport(1000, 760); await capture.reducedMotion(true); await finish();
   yield { name: 'dark-narrow-lead-starting-codex', inspect: ['.lead-preparing'] };
@@ -185,7 +179,7 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('ex-lead-header h1')?.textContent?.includes('Checkout revamp'));
   await capture.waitFor(() => document.querySelector('ex-lead-view ex-lead-plan, ex-lead-view ex-session-chat'));
   await finish();
-  assert.equal(await capture.evaluate(() => document.querySelector('ex-lead-header .chip-text')?.textContent), 'payments-api · main @ 3f2a1c9 · read only');
+  assert.equal(await capture.evaluate(() => document.querySelector('ex-lead-header .chip-text')?.textContent), 'payments-api');
   yield { name: 'light-lead-view', inspect: ['ex-lead-header', 'ex-lead-view', 'ex-lead-outline'] };
 
   // 5. Take over a led task from its owner line; it moves to your Tasks and focus stays on the new action.

@@ -74,11 +74,11 @@ export class LeadViewComponent {
     const stage = this.detail()?.startup;
     return stage ? startupSteps[stage] : {
       label: 'Preparing the lead',
-      detail: 'Elevenex is setting up its read-only checkout and conversation.',
+      detail: 'Elevenex is setting up the lead’s conversation.',
     };
   });
 
-  /** The lead's own conversation, in its private read-only checkout. */
+  /** The host workspace scopes chat and its history, including after close. */
   protected readonly chat = computed<ChatSelection | null>(() => {
     const lead = this.lead(), scopeId = this.leads.scopeId();
     const pending = lead?.startupPending ?? !!this.detail()?.startup;

@@ -8,6 +8,10 @@ import {
 } from '@nestjs/common';
 import { and, asc, count, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
 import type { LeadInput } from '@elevenex/shared';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { getElevenexDataRoot } from '../config/app-data-paths.js';
+import { isLeadDirectory } from '../workspaces/lead-directory.js';
 import { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import {
   appSettings,
@@ -494,6 +498,53 @@ export class OrchestratorLaunches
     });
     this.navigation.orchestratorChanged(row.orchestratorId ?? undefined);
   }
+  private async hostWorkspace(lead: Lead, requestId: string) {
+    // The workspace ID scopes chat, history and permissions. Only older hosts
+    // have a Git checkout behind that ID. Recover those with their original cwd.
+    const workspace = this.db.transaction(tx => {
+      this.repository(lead.projectId, lead.repoId);
+      const saved = tx.select().from(workspaces)
+        .where(eq(workspaces.taskRequestId, requestId)).get();
+      if (saved && (saved.role !== 'lead_checkout' || saved.repoId !== lead.repoId))
+        throw new ConflictException('This request belongs to another workspace.');
+      const host = saved ?? tx.insert(workspaces).values({
+        repoId: lead.repoId,
+        name: lead.title,
+        role: 'lead_checkout',
+        path: join(getElevenexDataRoot(), 'leads', String(lead.id)),
+        checkoutMode: 'directory',
+        taskRequestId: requestId,
+      }).returning().get();
+      tx.update(leads).set({ checkoutWorkspaceId: host.id, checkoutRef: host.sourceRef })
+        .where(eq(leads.id, lead.id)).run();
+      tx.update(launches).set({ taskId: host.id }).where(eq(launches.key, `lead:${lead.id}`)).run();
+      return host;
+    }, { behavior: 'immediate' });
+    if (isLeadDirectory(workspace))
+      await mkdir(workspace.path, { recursive: true, mode: 0o700 });
+    this.lifetime.signal.throwIfAborted();
+    this.board.active(lead.id);
+    return this.tasks.get(workspace.id);
+  }
+
+  private async taskWorkspace(row: Launch, requestId: string) {
+    const { setup } = row;
+    const repo = await this.tasks.repo(row.repoId);
+    const mode = setup.mode ?? 'new';
+    let base = setup.base;
+    if (mode === 'new') {
+      const configuredBase = row.kind === 'task' ? repo.taskBaseRef : null;
+      base = base ?? configuredBase ?? (await this.git.defaultBase(repo.path)) ?? undefined;
+      if (!base) throw new BadRequestException('Create a default branch first.');
+    }
+    const branchName = setup.branch ?? (await this.tasks.defaults(row.repoId, setup.name)).branchName;
+    this.lifetime.signal.throwIfAborted();
+    if (this.row(row.key).state !== 'preparing') throw new ConflictException('Launch already settled.');
+    return this.tasks.create(row.repoId, {
+      requestId, name: setup.name, branchName, baseRef: base, mode, checkoutMode: 'branch',
+    }, undefined, row.orchestratorId ?? undefined);
+  }
+
   private async prepare(key: string) {
     const row = this.row(key);
     if (row.state !== 'preparing') return;
@@ -503,49 +554,18 @@ export class OrchestratorLaunches
     const isHost = row.kind === 'lead';
     const hostRuntime = isHost ? this.runtime.getProvider(setup.preset.provider) : undefined;
     // Codex uses the same coalesced catalog on first dispatch. Start discovery
-    // alongside Git without starting a thread or accepting any prompt.
+    // alongside workspace preparation without starting a thread or accepting a prompt.
     if (hostRuntime?.getModelCatalog)
       void hostRuntime.getModelCatalog().catch(() => this.log.debug('Lead model catalog warmup failed.'));
-    const repo = await this.tasks.repo(row.repoId);
-    const mode = isHost ? 'existing' : (setup.mode ?? 'new');
-    let base = setup.base;
-    let branchName = setup.branch;
-    if (isHost || mode === 'new') {
-      const configuredBase = row.kind === 'task' ? repo.taskBaseRef : null;
-      base = base ?? configuredBase ?? (await this.git.defaultBase(repo.path)) ?? undefined;
-      if (!base) throw new BadRequestException('Create a default branch first.');
-      if (isHost) branchName = base;
-    }
-    branchName ??= (await this.tasks.defaults(row.repoId, setup.name)).branchName;
-    this.lifetime.signal.throwIfAborted();
-    if (this.row(key).state !== 'preparing') return;
-    const task = await this.tasks.create(
-      row.repoId,
-      {
-        requestId: `orchestrator-${fingerprint(key)}`,
-        name: setup.name,
-        branchName,
-        baseRef: base,
-        mode,
-        checkoutMode: isHost ? 'snapshot' : 'branch',
-      },
-      undefined,
-      isHost
-        ? { role: 'lead_checkout' }
-        : lead
-          ? { role: 'task', ownerId: lead.id }
-          : undefined,
-    );
-    this.db.transaction((tx) => {
+    const requestId = `orchestrator-${fingerprint(key)}`;
+    const task = isHost
+      ? await this.hostWorkspace(lead!, requestId)
+      : await this.taskWorkspace(row, requestId);
+    if (!isHost) this.db.transaction((tx) => {
       tx.update(launches)
         .set({ taskId: task.id })
         .where(eq(launches.key, key))
         .run();
-      if (isHost)
-        tx.update(leads)
-          .set({ checkoutWorkspaceId: task.id, checkoutRef: branchName })
-          .where(eq(leads.id, lead!.id))
-          .run();
       if (row.entryId)
         tx.update(entries)
           .set({ taskId: task.id })
@@ -558,7 +578,7 @@ export class OrchestratorLaunches
     }
     let prepared = task;
     try {
-      if (row.taskId && prepared.taskState === 'failed')
+      if (row.taskId && prepared.taskState === 'failed' && !isLeadDirectory(prepared))
         prepared = await this.tasks.retry(task.id);
       while (prepared.taskState === 'preparing')
         prepared = (
@@ -626,7 +646,7 @@ export class OrchestratorLaunches
           .set({
             sessionId: session.id,
             checkoutCommit: prepared.startingCommit,
-            checkoutRefreshedAt: new Date().toISOString(),
+            checkoutRefreshedAt: prepared.startingCommit ? new Date().toISOString() : null,
             health: 'ok',
             error: null,
           })

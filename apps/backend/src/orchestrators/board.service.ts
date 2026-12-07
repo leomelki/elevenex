@@ -327,7 +327,7 @@ export class OrchestratorBoard {
       .get();
     if (launch?.state === 'dispatching') return 'sending_goal';
     if (launch?.state !== 'preparing') return undefined;
-    if (launch.taskId === null) return 'finding_ref';
+    if (launch.taskId === null) return 'starting_agent';
     if (launch.taskState === 'ready') return 'starting_agent';
     const setup: TaskSetup | null = launch.config ? JSON.parse(launch.config) : null;
     return setup?.preparationStage ?? 'finding_ref';

@@ -3,9 +3,11 @@
   <div class="identity">
     <ex-lead-mark size="md" [live]="item.thinking" [hue]="item.project.hue ?? 'steel'" />
     <h1 [exTooltip]="item.title">{{ item.title }}</h1>
+    @if (chip()) {
     <span class="checkout" tabindex="0" role="note" [attr.aria-label]="chip() + '. ' + chipTooltip()" [exTooltip]="chipTooltip()">
       <ex-icon name="repo" [size]="12" /><span class="chip-text">{{ chip() }}</span>
     </span>
+    }
   </div>
   <div class="actions">
     @if (readOnly()) {

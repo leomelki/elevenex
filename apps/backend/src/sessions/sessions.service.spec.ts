@@ -128,6 +128,18 @@ describe('SessionsService', () => {
     expect(session).toEqual(await service.findOne(session.id));
   });
 
+  it('starts the Codex lead conversation using its directory without resolving a branch', async () => {
+    const workspace = db.insert(schema.workspaces).values({
+      repoId, name: 'Lead', role: 'lead_checkout', checkoutMode: 'directory', path: __dirname,
+    }).returning().get();
+    const session = await service.create({ repoId, workspaceId: workspace.id });
+    expect(session).toMatchObject({
+      activeAgentProvider: 'codex', workspaceRole: 'lead_checkout', branchName: '',
+      workspaceId: workspace.id, worktreePath: workspace.path, transcriptWorktreePath: workspace.path,
+    });
+    await expect(service.start(session.id)).resolves.toMatchObject({ success: true });
+  });
+
   it('reactivates the provider when restarting an ordinarily stopped session', async () => {
     const session = await service.create({
       repoId,

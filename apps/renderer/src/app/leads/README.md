@@ -34,6 +34,9 @@ Import from `leads/index.ts`. Components take readonly view models and emit type
 
 ## Preview and tests
 
+The lead header's `repository` names the repository used by its tasks. A legacy
+host can supply `checkout` to show the revision of its existing snapshot.
+
 - `/lead-components` (`preview/leads/lead-components-demo.*`, fixture `lead-components.fixture.ts`) exercises the outline with 40 leads across three projects, every entry state, the header and its menu, proposed and recorded plans, the Tasks view with message success/failure and take over, a stuck banner, and WorkStart in both modes with the composer-toolbar controls. In its branch search, “slow” stays loading and “fail” returns an error; a draft containing “fail” shows the start error after a busy moment.
 - `/leads` composes the whole study, including decisions and activity.
 - Specs: `lead-signal.spec.ts` and one spec per component in this folder.

@@ -27,6 +27,7 @@ import {
 } from 'drizzle-orm';
 import { EventEmitter } from 'events';
 import { assertWorkspaceCanExecute } from '../workspaces/workspace-ownership.js';
+import { isLeadDirectory } from '../workspaces/lead-directory.js';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import * as schema from '../database/schema/index.js';
 import { PtyManager } from '../terminal/pty-manager.service.js';
@@ -260,11 +261,10 @@ export class SessionsService extends EventEmitter {
       }
       const workspace = await this.assertWorkspaceLinked(rows[0]);
 
-      const branchName = await this.resolveCurrentBranch(workspace.path);
       return {
         workspaceId: workspace.id,
         role:workspace.role,
-        branchName: branchName ?? 'detached',
+        branchName: await this.workspaceBranchName(workspace),
         worktreePath: workspace.path,
       };
     }
@@ -284,8 +284,7 @@ export class SessionsService extends EventEmitter {
       return {
         workspaceId: current.id,
         role:current.role,
-        branchName:
-          (await this.resolveCurrentBranch(current.path)) ?? 'detached',
+        branchName: await this.workspaceBranchName(current),
         worktreePath: current.path,
       };
     }
@@ -1592,17 +1591,16 @@ export class SessionsService extends EventEmitter {
     }
   }
 
-  private async resolveCurrentBranch(
-    worktreePath: string,
-  ): Promise<string | null> {
+  private async workspaceBranchName(workspace: typeof schema.workspaces.$inferSelect): Promise<string> {
+    if (isLeadDirectory(workspace)) return '';
     try {
-      const branch = await worktreeSimpleGit(worktreePath).revparse([
+      const branch = await worktreeSimpleGit(workspace.path).revparse([
         '--abbrev-ref',
         'HEAD',
       ]);
-      return branch.trim() === 'HEAD' ? null : branch.trim();
+      return branch.trim() === 'HEAD' ? 'detached' : branch.trim();
     } catch {
-      return null;
+      return 'detached';
     }
   }
 }

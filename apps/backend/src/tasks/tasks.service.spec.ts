@@ -5,6 +5,7 @@ import { OrchestratorHealth } from '../orchestrators/health.service.js';
 import { OrchestratorBoard } from '../orchestrators/board.service.js';
 import { OrchestratorPlan } from '../orchestrators/plan.service.js';
 import { OrchestratorLaunches } from '../orchestrators/launch.service.js';
+import { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
 import { OrchestratorDecisions } from '../orchestrators/decisions.service.js';
 import { OrchestratorActivity } from '../orchestrators/activity.service.js';
 import { OrchestratorOwnership } from '../orchestrators/ownership.service.js';
@@ -167,7 +168,7 @@ describe('Task lifecycle with real Git and migrations', () => {
               workspaceId,
               worktreePath: task.path,
               transcriptWorktreePath: task.path,
-              branchName: task.taskBranch!,
+              branchName: task.taskBranch ?? '',
               name: 'Conversation',
             })
             .returning()
@@ -279,7 +280,7 @@ describe('Task lifecycle with real Git and migrations', () => {
     return settled(task.id);
   }
 
-  it('runs a lead and three isolated assignments, receives silent completions and protects the host checkout', async () => {
+  it('runs leads without Git allocation and receives completions from isolated task checkouts', async () => {
     const nav = navigation;
     const board = new OrchestratorBoard(db),
       decisions = new OrchestratorDecisions(board, nav),
@@ -363,13 +364,11 @@ describe('Task lifecycle with real Git and migrations', () => {
     };
     launches.onApplicationBootstrap();
     monitor.onApplicationBootstrap();
-    const refresh = gitService.refresh.bind(gitService);
-    let releaseFetch = () => {};
-    const fetchGate = new Promise<void>(resolve => { releaseFetch = resolve; });
-    const heldFetch = jest.spyOn(gitService, 'refresh').mockImplementationOnce(async (...args) => {
-      await fetchGate;
-      return refresh(...args);
-    });
+    const dataRoot = join(root, 'engine-data');
+    const env = jest.replaceProperty(process, 'env', { ...process.env, ELEVENEX_DATA_ROOT: dataRoot });
+    const refresh = jest.spyOn(gitService, 'refresh');
+    const defaultBase = jest.spyOn(gitService, 'defaultBase');
+    const initialHead = await gitService.resolve(repoPath, 'HEAD');
     try {
       const input = {
         projectId: repo.projectId,
@@ -381,27 +380,35 @@ describe('Task lifecycle with real Git and migrations', () => {
         requestId: 'release',
       } as const;
       const lead = launches.createLead(input);
-      expect(board.detail(lead.id).startup).toBe('finding_ref');
-      await until(() => board.detail(lead.id).startup === 'refreshing_ref');
+      expect(board.detail(lead.id).startup).toBe('starting_agent');
       expect(provider.getModelCatalog).toHaveBeenCalledTimes(1);
       const progress = new Set<string>();
       nav.on('tree-invalidated', () => {
         const stage = board.detail(lead.id).startup;
         if (stage) progress.add(stage);
       });
-      releaseFetch();
       expect(launches.createLead(input).id).toBe(lead.id);
       await until(
         () => sends.length === 1 || board.row(lead.id).health === 'failed',
       );
       expect(board.row(lead.id).error).toBeNull();
       expect([...progress]).toEqual(expect.arrayContaining([
-        'waiting_for_checkout', 'preparing_checkout', 'starting_agent', 'sending_goal',
+        'starting_agent', 'sending_goal',
       ]));
       expect(board.detail(lead.id).startup).toBeUndefined();
       const host = await service.record(board.row(lead.id).checkoutWorkspaceId!);
-      expect(host.role).toBe('lead_checkout');
-      expect((await gitService.status(host.path)).branch).toBeNull();
+      expect(host).toMatchObject({
+        role: 'lead_checkout', path: join(dataRoot, 'leads', String(lead.id)),
+        poolWorktreeId: null, startingCommit: null, taskBranch: null,
+      });
+      expect(await fs.readdir(host.path)).toEqual([]);
+      const sessionId = board.row(lead.id).sessionId!;
+      expect(await sessions.findOne(sessionId)).toMatchObject({ worktreePath: host.path });
+      await new OrchestratorCheckout(db, gitService).refresh(sessionId, new AbortController().signal);
+      expect(refresh).not.toHaveBeenCalled();
+      expect(defaultBase).not.toHaveBeenCalled();
+      expect(db.select().from(schema.repoWorktrees).all()).toHaveLength(0);
+      expect(db.select().from(schema.taskReservations).all()).toHaveLength(0);
       expect(await service.list(repo.id)).toHaveLength(0);
       await expect(service.finish(host.id)).rejects.toThrow('Close the lead');
       const keys = ['api', 'docs', 'ui'];
@@ -490,17 +497,35 @@ describe('Task lifecycle with real Git and migrations', () => {
       }finally{observer.onModuleDestroy();}
 
       const branch = 'refs/heads/continue-release';
-      await worktreeSimpleGit(repoPath).raw(['branch', 'continue-release', host.startingCommit!]);
+      await worktreeSimpleGit(repoPath).raw(['branch', 'continue-release', initialHead]);
       const existing = await launches.createTask({
         projectId: repo.projectId, repoId: repo.id, prompt: 'Continue the release',
         mode: 'existing', branch, preset: { provider: 'codex' }, requestId: 'continue-release',
       });
       expect(await service.record(existing.taskId)).toMatchObject({
-        taskBranch: 'continue-release', sourceRef: branch, startingCommit: host.startingCommit,
+        taskBranch: 'continue-release', sourceRef: branch, startingCommit: initialHead,
       });
+      const retryRoot = join(root, 'recoverable-engine-directory');
+      await writeFile(retryRoot, 'directory unavailable');
+      process.env.ELEVENEX_DATA_ROOT = retryRoot;
+      const second = launches.createLead({ ...input, requestId: 'second' });
+      await until(() => board.row(second.id).health === 'failed');
+      const workspaceId = board.row(second.id).checkoutWorkspaceId!;
+      expect(board.row(second.id).sessionId).toBeNull();
+      await rm(retryRoot);
+      launches.retryLead(second.id);
+      await until(() => board.row(second.id).sessionId !== null);
+      const secondHost = await service.record(workspaceId);
+      expect(board.row(second.id).checkoutWorkspaceId).toBe(workspaceId);
+      expect(secondHost.path).toBe(join(retryRoot, 'leads', String(second.id)));
+      const finished = await service.finish(host.id, false, undefined, { leadCheckout: true });
+      expect(finished.sessions[0]).toMatchObject({ id: sessionId, status: 'archived' });
+      expect(finished).toMatchObject({ linkStatus: 'unlinked', taskError: null, finalCommit: null });
+      expect((await service.get(secondHost.id)).linkStatus).toBe('linked');
     } finally {
-      releaseFetch();
-      heldFetch.mockRestore();
+      defaultBase.mockRestore();
+      refresh.mockRestore();
+      env.restore();
       health.onModuleDestroy();
       monitor.onModuleDestroy();
       launches.onModuleDestroy();
