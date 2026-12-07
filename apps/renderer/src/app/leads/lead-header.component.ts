@@ -23,6 +23,7 @@ export class LeadHeaderComponent {
   readonly lead = input.required<LeadHeaderView>();
   readonly panelOpen = input(false);
   readonly readOnly = input(false);
+  readonly tasksAvailable = input(true);
   readonly panelToggle = output<void>();
   readonly action = output<LeadHeaderAction>();
 

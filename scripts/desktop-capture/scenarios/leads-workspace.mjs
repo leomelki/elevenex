@@ -114,6 +114,7 @@ export default async function* (capture) {
   await finish();
   assert.equal(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer textarea')?.value), draft);
   yield { name: 'light-workstart-lead-error', inspect: ['ex-work-start'] };
+  await demo(component => component.fixture.holdLeadStartup());
   await capture.evaluate(() => document.querySelector('ex-work-start .error .link').focus());
   await capture.press('Enter');
   await capture.waitFor(() => Array.from(document.querySelectorAll('ex-lead-outline .lead-row .title')).some(node => node.textContent.includes('Make refunds idempotent')));
@@ -128,6 +129,37 @@ export default async function* (capture) {
   assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.taskPreset.model), 'opus', 'the selected model becomes the lead’s default worker');
   assert.equal(await demo(component => component.fixture.sentLeadCreates.at(-1)?.leadAgent.provider), 'codex', 'the lead keeps its own host');
   assert.equal(await demo(component => component.fixture.sentLeadCreates[0].requestId === component.fixture.sentLeadCreates[1].requestId), true, 'Retry reuses the request ID');
+  const stage = label => capture.waitFor(text => document.querySelector('.startup-status h2')?.textContent?.trim() === text, label);
+  await stage('Checking the latest revision');
+  assert.equal(await capture.evaluate(() => document.querySelector('.startup-goal')?.textContent?.trim()), draft);
+  assert.equal(await capture.evaluate(() => !!document.querySelector('ex-lead-panel')), false, 'no empty tasks panel during startup');
+  yield { name: 'light-lead-fetching', inspect: ['.lead-preparing'] };
+  await demo(component => component.fixture.advanceLeadStartup('waiting_for_checkout'));
+  await stage('Waiting for the repository');
+  await clickText('ex-lead-outline .lead-row .select', 'Checkout revamp'); await finish();
+  await capture.waitFor(() => document.querySelector('ex-lead-view ex-session-chat'));
+  await clickText('ex-lead-outline .lead-row .select', 'Make refunds idempotent'); await finish();
+  await stage('Waiting for the repository');
+  await demo(component => component.fixture.advanceLeadStartup('failed'));
+  await stage('Couldn’t start the lead');
+  assert.match(await capture.evaluate(() => document.querySelector('.startup-status p')?.textContent ?? ''), /Could not refresh refs\/remotes\/origin\/main/);
+  assert.equal(await capture.evaluate(() => !!document.querySelector('.startup-status [data-status="running"]')), false);
+  yield { name: 'light-lead-checkout-failed', inspect: ['.lead-preparing'] };
+  await clickText('.lead-preparing button', 'Retry');
+  await stage('Checking the latest revision');
+  await demo(component => component.fixture.advanceLeadStartup('preparing_checkout'));
+  await stage('Preparing the read-only checkout');
+  await demo(component => component.fixture.advanceLeadStartup('starting_agent'));
+  await stage('Starting Codex');
+  await capture.theme('dark'); await capture.viewport(1000, 760); await capture.reducedMotion(true); await finish();
+  yield { name: 'dark-narrow-lead-starting-codex', inspect: ['.lead-preparing'] };
+  await capture.theme('light'); await capture.viewport(1440, 900); await capture.reducedMotion(false); await finish();
+  await demo(component => component.fixture.advanceLeadStartup('sending_goal'));
+  await stage('Sending your goal');
+  assert.equal(await capture.evaluate(() => !!document.querySelector('ex-lead-view ex-session-chat')), false, 'chat waits for goal acceptance');
+  await demo(component => component.fixture.advanceLeadStartup());
+  await capture.waitFor(() => document.querySelector('ex-lead-view ex-session-chat'));
+  await finish();
   yield { name: 'light-lead-started', inspect: ['ex-lead-outline', 'ex-machine-workspace main'] };
 
   // 3. Needs you → the decision alone in the queue; answer with the NON-suggested option by keyboard.

@@ -89,6 +89,7 @@ describe('Task lifecycle with real Git and migrations', () => {
   let sqlite: InstanceType<typeof Database>;
   let service: TasksService;
   let gitService: TaskGitService;
+  let navigation: NavigationEventsService;
   let worktreeContext: WorktreeContextService;
   let repo: typeof schema.repos.$inferSelect;
   const hooks = Object.assign(new EventEmitter(), {
@@ -149,6 +150,7 @@ describe('Task lifecycle with real Git and migrations', () => {
     terminals.isAlive.mockReturnValue(false);
     terminals.hasTmuxSessionForTerminal.mockResolvedValue(false);
     gitService = new TaskGitService();
+    navigation = new NavigationEventsService();
     const sessions = {
       create: jest.fn(async ({ workspaceId }: { workspaceId: number }) => {
         const task = (
@@ -242,11 +244,13 @@ describe('Task lifecycle with real Git and migrations', () => {
       actions as unknown as ActionsService,
       worktreeContext,
       apps as unknown as TaskAppHost,
+      navigation,
     );
     service.onModuleInit();
   });
   afterEach(async () => {
     service?.onModuleDestroy();
+    navigation?.onModuleDestroy();
     if (service)
       await Promise.allSettled([
         ...(service as any).operations.values(),
@@ -280,7 +284,7 @@ describe('Task lifecycle with real Git and migrations', () => {
   }
 
   it('runs a lead and three isolated assignments, receives silent completions and protects the host checkout', async () => {
-    const nav = new NavigationEventsService();
+    const nav = navigation;
     const board = new OrchestratorBoard(db),
       decisions = new OrchestratorDecisions(board, nav),
       plan = new OrchestratorPlan(board, decisions, nav);
@@ -307,6 +311,7 @@ describe('Task lifecycle with real Git and migrations', () => {
     const sessions = chats as unknown as SessionsService;
     const sends: number[] = [];
     const provider = Object.assign(new EventEmitter(), {
+      getModelCatalog: jest.fn(async () => undefined),
       getRuntimeState: async () => ({ runPhase: 'idle', sessionState: 'idle' }),
       setSelectedModel: jest.fn(async (_id: number, _model: string) => undefined),
       getHistory: async (id: number) => [
@@ -362,6 +367,13 @@ describe('Task lifecycle with real Git and migrations', () => {
     };
     launches.onApplicationBootstrap();
     monitor.onApplicationBootstrap();
+    const refresh = gitService.refresh.bind(gitService);
+    let releaseFetch = () => {};
+    const fetchGate = new Promise<void>(resolve => { releaseFetch = resolve; });
+    const heldFetch = jest.spyOn(gitService, 'refresh').mockImplementationOnce(async (...args) => {
+      await fetchGate;
+      return refresh(...args);
+    });
     try {
       const input = {
         projectId: repo.projectId,
@@ -373,11 +385,24 @@ describe('Task lifecycle with real Git and migrations', () => {
         requestId: 'release',
       } as const;
       const lead = launches.createLead(input);
+      expect(board.detail(lead.id).startup).toBe('finding_ref');
+      await until(() => board.detail(lead.id).startup === 'refreshing_ref');
+      expect(provider.getModelCatalog).toHaveBeenCalledTimes(1);
+      const progress = new Set<string>();
+      nav.on('tree-invalidated', () => {
+        const stage = board.detail(lead.id).startup;
+        if (stage) progress.add(stage);
+      });
+      releaseFetch();
       expect(launches.createLead(input).id).toBe(lead.id);
       await until(
         () => sends.length === 1 || board.row(lead.id).health === 'failed',
       );
       expect(board.row(lead.id).error).toBeNull();
+      expect([...progress]).toEqual(expect.arrayContaining([
+        'waiting_for_checkout', 'preparing_checkout', 'starting_agent', 'sending_goal',
+      ]));
+      expect(board.detail(lead.id).startup).toBeUndefined();
       const host = await service.record(board.row(lead.id).checkoutWorkspaceId!);
       expect(host.role).toBe('lead_checkout');
       expect((await gitService.status(host.path)).branch).toBeNull();
@@ -478,6 +503,8 @@ describe('Task lifecycle with real Git and migrations', () => {
         taskBranch: 'continue-release', sourceRef: branch, startingCommit: host.startingCommit,
       });
     } finally {
+      releaseFetch();
+      heldFetch.mockRestore();
       health.onModuleDestroy();
       monitor.onModuleDestroy();
       launches.onModuleDestroy();

@@ -1021,7 +1021,11 @@ export class TasksService
         setup.localBranch = remote
           ? remote.branch
           : setup.branchName.replace(/^refs\/heads\//, '');
-        await this.git.validateBranch(repo.path, setup.localBranch);
+        // A lead starts from a fully qualified default ref and checks out the
+        // resolved commit detached. Its bookkeeping name is never attached.
+        const leadSnapshot = task.role === 'lead_checkout' && setup.mode === 'existing' && setup.checkoutMode === 'snapshot' &&
+          (base.startsWith('refs/heads/') || (base.startsWith('refs/remotes/') && remote !== null));
+        if (!leadSnapshot) await this.git.validateBranch(repo.path, setup.localBranch);
         if (setup.mode === 'new') setup.baseRef = base;
         if (
           remote &&
@@ -1041,7 +1045,7 @@ export class TasksService
               canSnapshot: true,
             });
         }
-        if (setup.mode === 'existing' && !remote) {
+        if (setup.mode === 'existing' && !remote && !leadSnapshot) {
           if (!(await this.git.hasLocalBranch(repo.path, setup.localBranch)))
             throw new ConflictException({
               code: 'branch_missing',
@@ -1170,6 +1174,12 @@ export class TasksService
         desiredBranch: null,
         taskConfig: JSON.stringify(setup),
       });
+      // The lead launcher opens and configures its host conversation. Keep
+      // that work outside the repository checkout lease.
+      if (current.role === 'lead_checkout') {
+        this.branches.invalidateCache(repo.path);
+        return;
+      }
       const sessions = await this.db
         .select()
         .from(schema.sessions)
@@ -2239,6 +2249,7 @@ export class TasksService
   ) {
     setup.preparationStage = stage;
     await this.update(id, { taskConfig: JSON.stringify(setup) }, 'preparing');
+    this.navigationEvents?.emit('task-preparation-stage', id);
     this.navigationEvents?.invalidate();
   }
 

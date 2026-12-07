@@ -38,6 +38,7 @@ export class OrchestratorLaunches
   private readonly log = new Logger(OrchestratorLaunches.name);
   private readonly lifetime = new AbortController();
   private readonly preparing = new Map<string, Promise<void>>();
+  private readonly leadCheckouts = new Map<number, number>();
   private queueTimer?: ReturnType<typeof setTimeout>;
   private get db() {
     return this.board.db;
@@ -52,13 +53,20 @@ export class OrchestratorLaunches
   ) {}
   onApplicationBootstrap() {
     this.navigation.on('orchestrator-changed', this.schedule);
+    this.navigation.on('task-preparation-stage', this.checkoutProgress);
     this.recover().catch((e) => this.log.error(e));
   }
   onModuleDestroy() {
     this.lifetime.abort();
     this.navigation.off('orchestrator-changed', this.schedule);
+    this.navigation.off('task-preparation-stage', this.checkoutProgress);
+    this.leadCheckouts.clear();
     clearTimeout(this.queueTimer);
   }
+  private readonly checkoutProgress = (taskId: number) => {
+    const leadId = this.leadCheckouts.get(taskId);
+    if (leadId !== undefined) this.navigation.orchestratorPreparationChanged(leadId);
+  };
   private async recover() {
     let last = '';
     for (;;) {
@@ -492,8 +500,13 @@ export class OrchestratorLaunches
     const { setup } = row,
       lead = row.orchestratorId ? this.board.row(row.orchestratorId) : null;
     if (lead && lead.state !== 'active') return;
-    const repo = await this.tasks.repo(row.repoId);
     const isHost = row.kind === 'lead';
+    const hostRuntime = isHost ? this.runtime.getProvider(setup.preset.provider) : undefined;
+    // Codex uses the same coalesced catalog on first dispatch. Start discovery
+    // alongside Git without starting a thread or accepting any prompt.
+    if (hostRuntime?.getModelCatalog)
+      void hostRuntime.getModelCatalog().catch(() => this.log.debug('Lead model catalog warmup failed.'));
+    const repo = await this.tasks.repo(row.repoId);
     const mode = isHost ? 'existing' : (setup.mode ?? 'new');
     let base = setup.base;
     let branchName = setup.branch;
@@ -539,22 +552,31 @@ export class OrchestratorLaunches
           .where(eq(entries.id, row.entryId))
           .run();
     });
+    if (isHost && lead) {
+      this.leadCheckouts.set(task.id, lead.id);
+      this.checkoutProgress(task.id);
+    }
     let prepared = task;
-    if (row.taskId && prepared.taskState === 'failed')
-      prepared = await this.tasks.retry(task.id);
-    while (prepared.taskState === 'preparing')
-      prepared = (
-        await this.tasks.waitForPreparation(
-          task.id,
-          30000,
-          this.lifetime.signal,
-        )
-      ).task;
+    try {
+      if (row.taskId && prepared.taskState === 'failed')
+        prepared = await this.tasks.retry(task.id);
+      while (prepared.taskState === 'preparing')
+        prepared = (
+          await this.tasks.waitForPreparation(
+            task.id,
+            30000,
+            this.lifetime.signal,
+          )
+        ).task;
+    } finally {
+      if (isHost) this.leadCheckouts.delete(task.id);
+    }
     if (prepared.taskState !== 'ready' || prepared.archivedAt)
       throw new ConflictException(
         prepared.error?.message ??
           'Task setup failed. Inspect its workspace and retry.',
       );
+    if (isHost && lead) this.navigation.orchestratorPreparationChanged(lead.id);
     const session = await this.tasks.openConversation(task.id);
     const canLaunch = () => {
       this.lifetime.signal.throwIfAborted();
@@ -577,7 +599,7 @@ export class OrchestratorLaunches
         session.id,
         setup.preset.provider,
       );
-    const runtime = this.runtime.getProvider(setup.preset.provider);
+    const runtime = hostRuntime ?? this.runtime.getProvider(setup.preset.provider);
     if (setup.preset.model)
       await runtime.setSelectedModel(session.id, setup.preset.model);
     if (setup.preset.reasoningEffort)
@@ -640,6 +662,7 @@ export class OrchestratorLaunches
           .set({ state: 'dispatching' })
           .where(eq(launches.key, key))
           .run();
+        if (isHost && lead) this.navigation.orchestratorPreparationChanged(lead.id);
       },
       onAccepted: () => {
         this.db.transaction((tx) => {

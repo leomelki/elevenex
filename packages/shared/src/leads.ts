@@ -58,6 +58,7 @@ const summaryFields = {
     'closed',
   ),
   thinking: optional(bool),
+  startupPending: optional(bool),
   pendingUpdates: optional(count),
   openDecisions: count,
   working: count,
@@ -124,6 +125,10 @@ const detail = record({
   checkoutRef: nullable(string(300)),
   checkoutCommit: nullable(string(64)),
   checkoutRefreshedAt: nullable(string(64)),
+  startup: optional(choice(
+    'finding_ref', 'refreshing_ref', 'waiting_for_checkout', 'preparing_checkout',
+    'restoring_sessions', 'starting_agent', 'sending_goal',
+  )),
   budgetUsd: nullable(money),
   spendUsd: nullable(money),
   rulesCount: count,

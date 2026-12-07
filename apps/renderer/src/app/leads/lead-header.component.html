@@ -10,7 +10,7 @@
   <div class="actions">
     @if (readOnly()) {
       <ex-lead-progress [entries]="item.entries" [leadTitle]="item.title" />
-    } @else {
+    } @else if (tasksAvailable()) {
     <button class="progress" type="button" [attr.aria-expanded]="panelOpen()"
       [attr.aria-label]="(panelOpen() ? 'Hide tasks: ' : 'Show tasks: ') + progress.summary()"
       [exTooltip]="progress.summary()" (click)="panelToggle.emit()">
@@ -21,7 +21,7 @@
     <button #actionsTrigger class="more" type="button" aria-label="Lead actions" exTooltip="Lead actions" [cdkMenuTriggerFor]="menu">
       <ex-icon name="more" [size]="16" />
     </button>
-    @if (!readOnly()) {
+    @if (!readOnly() && tasksAvailable()) {
     <ex-icon-button icon="panel" [label]="panelOpen() ? 'Hide side panel' : 'Show side panel'" [active]="panelOpen()" (pressed)="panelToggle.emit()" />
     }
   </div>

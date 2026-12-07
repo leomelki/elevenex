@@ -37,6 +37,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
   private readonly briefs = new Map<number, Brief>();
   /** Fail the next lead start once, to exercise WorkStart's error and Retry. */
   private failNextLeadStart = false;
+  private holdNextLeadStartup = false;
 
   constructor() {
     super();
@@ -50,6 +51,20 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
   }
 
   failLeadStartOnce(): void { this.failNextLeadStart = true; }
+  holdLeadStartup(): void { this.holdNextLeadStartup = true; }
+
+  advanceLeadStartup(stage: Summary['startup'] | 'failed'): void {
+    const id = this.leads.at(-1)?.id;
+    this.leads = this.leads.map(lead => lead.id !== id ? lead : {
+      ...lead,
+      sessionId: stage === undefined || stage === 'sending_goal' ? LEAD_SESSION + lead.id : null,
+      startup: stage === 'failed' ? undefined : stage,
+      health: stage === 'failed' ? 'failed' : 'ok',
+      error: stage === 'failed' ? 'Could not refresh refs/remotes/origin/main.' : null,
+      version: lead.version + 1,
+    });
+    this.bump();
+  }
 
   workStartAgentCatalog: Handler<'workStartAgentCatalog'> = async (_scope, input) => {
     const provider = input.provider ?? 'claude';
@@ -78,9 +93,10 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
     const working = entries.filter(entry => entry.stage === 'working' || entry.stage === 'starting').length;
     const ready = entries.filter(entry => entry.stage === 'ready').length;
     const done = entries.filter(entry => entry.stage === 'merged' || entry.stage === 'closed').length;
-    const caption = lead.goalState === 'planning' ? 'Planning the work'
+    const caption = lead.health === 'failed' ? 'Stopped responding · Retry'
+      : lead.goalState === 'planning' ? lead.startup ? 'Starting lead' : 'Planning the work'
       : [open && `${open} ${open === 1 ? 'decision' : 'decisions'}`, working && `${working} working`, ready && `${ready} ready for review`].filter(Boolean).join(' · ') || 'Watching its tasks';
-    return { ...lead, openDecisions: open, working, ready, done, total: entries.filter(entry => entry.stage !== 'released').length, caption };
+    return { ...lead, startupPending: !!lead.startup, openDecisions: open, working, ready, done, total: entries.filter(entry => entry.stage !== 'released').length, caption };
   }
 
   /**
@@ -108,9 +124,12 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
     if (existing) return ok(this.summary(existing));
     const id = Math.max(...this.leads.map(lead => lead.id)) + 1;
     const sessionId = LEAD_SESSION + id;
+    const hold = this.holdNextLeadStartup;
+    this.holdNextLeadStartup = false;
     const lead: Summary = {
       ...this.leads[0]!, id, projectId: input.projectId, repoId: input.repoId, title: titleFrom(input.goal), goal: input.goal, autonomy: input.autonomy,
-      sessionId, goalState: 'planning', thinking: true, entries: [], openDecisions: 0, working: 0, ready: 0, done: 0, total: 0, unread: false,
+      sessionId: hold ? null : sessionId, ...(hold ? { startup: 'refreshing_ref' as const } : {}),
+      goalState: 'planning', thinking: true, entries: [], openDecisions: 0, working: 0, ready: 0, done: 0, total: 0, unread: false,
       rulesCount: 0, spendUsd: 0, version: 1, createdAt: stamp, updatedAt: stamp, taskPreset: input.taskPreset, leadAgent: input.leadAgent,
     };
     this.leads = [...this.leads, lead];
@@ -124,7 +143,9 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
   }));
   leadsPause: Handler<'leadsPause'> = async (_scope, input) => this.edit(input.leadId, input.expectedVersion, lead => ({ ...lead, state: 'paused', goalState: 'paused' }));
   leadsResume: Handler<'leadsResume'> = async (_scope, input) => this.edit(input.leadId, input.expectedVersion, lead => ({ ...lead, state: 'active', goalState: 'working' }));
-  leadsRetry: Handler<'leadsRetry'> = async (_scope, input) => this.edit(input.leadId, input.expectedVersion, lead => ({ ...lead, health: 'ok' }));
+  leadsRetry: Handler<'leadsRetry'> = async (_scope, input) => this.edit(input.leadId, input.expectedVersion, lead => ({
+    ...lead, health: 'ok', error: null, ...(lead.sessionId === null ? { startup: 'refreshing_ref' as const } : {}),
+  }));
   leadsPreviewClose: Handler<'leadsPreviewClose'> = async (_scope, id) => {
     const lead = this.leads.find(item => item.id === id);
     return lead ? ok({ leadId: id, version: lead.version, openTasks: lead.entries.filter(entry => entry.taskId && entry.stage === 'working').length, running: 1, openDecisions: 1 }) : missing('Lead not found.');

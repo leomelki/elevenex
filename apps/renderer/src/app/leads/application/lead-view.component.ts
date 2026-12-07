@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
-import type { LeadResult } from '@elevenex/shared';
+import type { LeadDetail, LeadResult } from '@elevenex/shared';
 import { SessionChatComponent } from '../../session-chat/session-chat.component';
 import type { ChatSelection } from '../../session-chat/session-chat.store';
 import { ButtonComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
@@ -19,6 +19,15 @@ import { LeadsWorkspace } from './leads-workspace';
 
 type LeadEditor = 'rename' | 'taskLimit' | 'budget' | 'rules' | 'close';
 const taskLimits = [1, 2, 3, 4, 6, 8, 12] as const;
+const startupSteps: Record<NonNullable<LeadDetail['startup']>, { readonly label: string; readonly detail: string }> = {
+  finding_ref: { label: 'Finding the default branch', detail: 'Elevenex is finding the Git revision for the read-only checkout.' },
+  refreshing_ref: { label: 'Checking the latest revision', detail: 'For a remote branch, Elevenex fetches its latest commits before creating the checkout.' },
+  waiting_for_checkout: { label: 'Waiting for the repository', detail: 'Another operation may be preparing a checkout in this repository.' },
+  preparing_checkout: { label: 'Preparing the read-only checkout', detail: 'Elevenex is reusing a clean worktree or writing the files for this revision.' },
+  restoring_sessions: { label: 'Linking the checkout', detail: 'Elevenex is preparing the workspace for the lead’s conversation.' },
+  starting_agent: { label: 'Starting Codex', detail: 'Elevenex is setting up the conversation and verifying its read-only access.' },
+  sending_goal: { label: 'Sending your goal', detail: 'The conversation opens once Codex accepts the goal.' },
+};
 
 /**
  * The main area while a lead is selected: its header, settings strip, the
@@ -61,11 +70,19 @@ export class LeadViewComponent {
   protected readonly editor = signal<LeadEditor | null>(null);
   protected readonly closePreview = signal<LeadResult<'leadsPreviewClose'> | null>(null);
   protected readonly detailError = computed(() => { const id = this.leads.selectedLeadId(); return id === null ? null : this.leads.detailErrors().get(id) ?? null; });
+  protected readonly startupStep = computed(() => {
+    const stage = this.detail()?.startup;
+    return stage ? startupSteps[stage] : {
+      label: 'Preparing the lead',
+      detail: 'Elevenex is setting up its read-only checkout and conversation.',
+    };
+  });
 
   /** The lead's own conversation, in its private read-only checkout. */
   protected readonly chat = computed<ChatSelection | null>(() => {
     const lead = this.lead(), scopeId = this.leads.scopeId();
-    return lead && scopeId && lead.sessionId !== null && lead.checkoutWorkspaceId !== null
+    const pending = lead?.startupPending ?? !!this.detail()?.startup;
+    return lead && scopeId && !pending && lead.sessionId !== null && lead.checkoutWorkspaceId !== null
       ? { scopeId, taskId: lead.checkoutWorkspaceId, sessionId: lead.sessionId } : null;
   }, { equal: (a, b) => a?.scopeId === b?.scopeId && a?.taskId === b?.taskId && a?.sessionId === b?.sessionId });
 
@@ -97,6 +114,7 @@ export class LeadViewComponent {
     if (lead.state === 'closed') return 'Closed';
     if (lead.health !== 'ok') return 'Stopped responding';
     if (lead.state === 'paused') return 'Paused';
+    if (!this.chat()) return '';
     if (lead.openDecisions > 0) return 'Waiting for your decision';
     if (lead.goalState === 'planning') return 'Planning the work';
     if (lead.working > 0) return `Watching ${lead.working} ${lead.working === 1 ? 'task' : 'tasks'} · wakes when one reports or asks`;
@@ -116,6 +134,15 @@ export class LeadViewComponent {
   }, { equal: (a, b) => a?.count === b?.count && a?.decisionId === b?.decisionId });
 
   constructor() {
+    effect(onCleanup => {
+      if (!this.chat() || !this.active()) return;
+      const document = this.root.ownerDocument;
+      if (!document.activeElement?.closest('[data-lead-focus]')) return;
+      const frame = requestAnimationFrame(() => {
+        if (document.activeElement === document.body) this.chatView()?.focusComposer();
+      });
+      onCleanup(() => cancelAnimationFrame(frame));
+    });
     // A different lead resets local editing; a brief is fetched for each visible decision.
     effect(() => { this.leads.selectedLeadId(); untracked(() => { this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); }); });
     effect(() => {

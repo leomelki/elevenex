@@ -18,6 +18,7 @@ import {
   orchestratorPlanEntries as entries,
   orchestratorDecisions as decisions,
   orchestratorRules as rules,
+  orchestratorLaunches as launches,
   sessionCompletionNotices as notices,
   projects,
   sessions,
@@ -25,6 +26,7 @@ import {
 } from '../database/schema/index.js';
 
 import { reportRoute } from './report-route.js';
+import type { TaskSetup } from '../tasks/task.types.js';
 
 export function pageWindow(query: { cursor?: string; limit?: number }) {
   const after = query.cursor === undefined ? 0 : Number(query.cursor);
@@ -51,6 +53,7 @@ const fields = {
   sessionId: leads.sessionId,
   checkoutWorkspaceId: leads.checkoutWorkspaceId,
   thinking: leads.thinking,
+  startupPending: sql<number>`exists(select 1 from ${launches} where ${launches.key}='lead:' || ${leads.id} and ${launches.state} in ('preparing','dispatching'))`,
   pendingUpdates: sql<number>`(select count(*) from ${notices} where ${notices.orchestratorId}=${leads.id} and ${notices.state} in ('ready','dispatching','accepted','unconfirmed'))`,
   state: leads.state,
   health: leads.health,
@@ -65,8 +68,9 @@ const fields = {
   total: sql<number>`(select count(*) from ${entries} where ${entries.orchestratorId}=${leads.id} and ${entries.stage} not in ('released','cancelled'))`,
 };
 function projectSummary(
-  row: Omit<LeadSummary, 'goalState' | 'caption' | 'unread'> & {
+  row: Omit<LeadSummary, 'goalState' | 'caption' | 'unread' | 'startupPending'> & {
     unread: number;
+    startupPending: number;
   },
 ): LeadSummary {
   const goalState =
@@ -99,8 +103,8 @@ function projectSummary(
             : counts ||
               (row.total
                 ? `${row.done} of ${row.total} done`
-                : 'Planning the work');
-  return { ...row, unread: !!row.unread, goalState, caption };
+                : row.startupPending ? 'Starting lead' : 'Planning the work');
+  return { ...row, unread: !!row.unread, startupPending: row.state !== 'closed' && !!row.startupPending, goalState, caption };
 }
 
 @Injectable()
@@ -295,8 +299,10 @@ export class OrchestratorBoard {
   }
   detail(id: number): LeadDetail {
     const row = this.row(id);
+    const summary = this.summary(id);
+    const startup = summary.startupPending && row.state !== 'closed' ? this.startup(id) : undefined;
     return {
-      ...this.summary(id),
+      ...summary,
       goal: row.goal,
       entries: this.entries(id),
       taskLimit: row.taskLimit,
@@ -305,10 +311,25 @@ export class OrchestratorBoard {
       checkoutRef: row.checkoutRef,
       checkoutCommit: row.checkoutCommit,
       checkoutRefreshedAt: row.checkoutRefreshedAt,
+      ...(startup ? { startup } : {}),
       budgetUsd: row.budgetCents === null ? null : row.budgetCents / 100,
       spendUsd: row.costMicros === null ? null : row.costMicros / 1000000,
       rulesCount: this.rules(id).length,
       error: row.error,
     };
+  }
+
+  private startup(id: number): LeadDetail['startup'] {
+    const launch = this.db.select({ state: launches.state, taskId: launches.taskId, taskState: workspaces.taskState, config: workspaces.taskConfig })
+      .from(launches)
+      .leftJoin(workspaces, eq(workspaces.id, launches.taskId))
+      .where(eq(launches.key, `lead:${id}`))
+      .get();
+    if (launch?.state === 'dispatching') return 'sending_goal';
+    if (launch?.state !== 'preparing') return undefined;
+    if (launch.taskId === null) return 'finding_ref';
+    if (launch.taskState === 'ready') return 'starting_agent';
+    const setup: TaskSetup | null = launch.config ? JSON.parse(launch.config) : null;
+    return setup?.preparationStage ?? 'finding_ref';
   }
 }

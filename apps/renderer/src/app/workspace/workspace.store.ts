@@ -382,7 +382,7 @@ export class WorkspaceStore {
           }, () => this.valid(next) && this.navigationReady(), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: async (after, requestId) => {
             const wait = () => this.bridge.workspaceWait(next, { after, requestId });
             const result = await (this.canRevealRun() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait());
-            if (result.ok && this.valid(next)) this.artefacts?.invalidate(next, result.value.artefactChanges);
+            if (result.ok) this.applyCapabilities(next, result.value);
             return result;
           }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) }, this.visibility.nativeHidden);
         }

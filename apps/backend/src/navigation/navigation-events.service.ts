@@ -22,11 +22,18 @@ export class NavigationEventsService
     return {from:changes[0].domainVersion-1,ids:[...new Set(changes.map(e=>e.id!))],decisions:changes.some(e=>e.decisions),closed:changes.some(e=>e.closed)};
   }
   orchestratorChanged(id?:number, decisions=false, closed=false): void {
+    this.publishOrchestratorChange(id, decisions, closed);
+    this.emit('orchestrator-changed');
+  }
+  /** Progress wakes the desktop without rerunning the lead scheduler or delivery workers. */
+  orchestratorPreparationChanged(id: number): void {
+    this.publishOrchestratorChange(id, false, false);
+  }
+  private publishOrchestratorChange(id: number | undefined, decisions: boolean, closed: boolean): void {
     this.orchestratorRevision++;
     this.leadChanges.push({revision:this.currentRevision+1,domainVersion:this.orchestratorRevision,id,decisions,closed});
     if(this.leadChanges.length>128)this.droppedLeadRevision=this.leadChanges.shift()!.revision;
     this.invalidate();
-    this.emit('orchestrator-changed');
   }
   private destroyed = false;
   private readonly appOpens = new Map<string, { revision: number; runId: string; taskId: number; sessionId: number }>();

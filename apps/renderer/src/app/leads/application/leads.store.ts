@@ -502,9 +502,10 @@ function mergeById<T extends { readonly id: number }>(previous: readonly T[], ne
 }
 
 function summaryOf(detail: LeadDetail): LeadSummary {
-  const { id, projectId, repoId, title, autonomy, sessionId, checkoutWorkspaceId, state, health, goalState, thinking, pendingUpdates, openDecisions, working, ready, done, total, unread, caption, version, createdAt, updatedAt } = detail;
+  const { id, projectId, repoId, title, autonomy, sessionId, checkoutWorkspaceId, state, health, goalState, thinking, pendingUpdates, startupPending, openDecisions, working, ready, done, total, unread, caption, version, createdAt, updatedAt } = detail;
   return { id, projectId, repoId, title, autonomy, sessionId, checkoutWorkspaceId, state, health, goalState, openDecisions, working, ready, done, total, unread, caption, version, createdAt, updatedAt,
-    ...(thinking !== undefined ? { thinking } : {}), ...(pendingUpdates !== undefined ? { pendingUpdates } : {}) };
+    ...(thinking !== undefined ? { thinking } : {}), ...(pendingUpdates !== undefined ? { pendingUpdates } : {}),
+    ...(startupPending !== undefined ? { startupPending } : {}) };
 }
 
 

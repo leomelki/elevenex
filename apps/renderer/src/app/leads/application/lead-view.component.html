@@ -1,6 +1,6 @@
 @if (lead(); as lead) {
   @if (header(); as header) {
-    <ex-lead-header [lead]="header" [readOnly]="closed()" [panelOpen]="panelOpen()" (panelToggle)="panelToggle.emit()" (action)="act($event)" />
+    <ex-lead-header [lead]="header" [readOnly]="closed()" [tasksAvailable]="!!chat()" [panelOpen]="panelOpen()" (panelToggle)="panelToggle.emit()" (action)="act($event)" />
   } @else {
     <header class="lead-loading"><h1>{{ lead.title }}</h1>@if (detailError(); as error) { <span role="alert">{{ error }}</span><button exButton size="sm" (click)="leads.loadDetail(lead.id, true)">Try again</button> }</header>
   }
@@ -13,8 +13,8 @@
   } @else if (leads.error(); as error) {
     <div class="lead-notice attention" role="alert"><span>{{ error }}</span></div>
   }
-  @if (lead.health !== 'ok' && !closed()) {
-    <div class="lead-notice attention" role="status"><ex-status-glyph status="failed" [size]="14" /><span>{{ lead.title }} stopped responding. Nothing is lost; its updates are waiting.</span><button exButton size="sm" [disabled]="leads.busy()" (click)="retry()">Retry</button></div>
+  @if (lead.health !== 'ok' && !closed() && chat()) {
+    <div class="lead-notice attention" role="status"><ex-status-glyph status="failed" [size]="14" /><span>{{ detail()?.error || 'The lead stopped responding.' }}</span><button exButton size="sm" [disabled]="leads.busy()" (click)="retry()">Retry</button></div>
   }
 
   @switch (editor()) {
@@ -90,12 +90,39 @@
       [sessionTitle]="lead.title" [archived]="closed()" [hostControls]="autonomyControl()" (hostControlChange)="setAutonomy($event)" archivedPlaceholder="This lead is closed · its chat is read only" [artefactsAvailable]="false" [nativeSidebar]="false" [mentionItems]="workspace.sessionMentionItems()"
       [exchangeProjection]="projection.project" [exchangeBefore]="leadBefore" [exchangeAfter]="leadAfter" />
   } @else {
-    <section class="lead-preparing" role="status" tabindex="-1" data-lead-focus>
+    <section #startupPanel class="lead-preparing" aria-label="Lead startup" tabindex="-1" data-lead-focus>
       @if (closed()) {
-        <p><b>{{ lead.title }}</b> closed before its conversation started, so there is no chat to show.</p>
+        <p>{{ lead.title }} closed before its conversation started.</p>
       } @else {
-        <ex-status-glyph status="running" [size]="16" />
-        <p><b>{{ lead.title }}</b> · Preparing its read-only checkout. The chat opens when it is ready.</p>
+        <div class="startup">
+          @if (detail()?.goal; as goal) {
+            <p class="startup-goal" aria-label="Your goal">{{ goal }}</p>
+          }
+          <div class="startup-status" role="status">
+            @if (lead.state === 'paused') {
+              <ex-status-glyph status="queued" [size]="16" />
+              <h2>Lead paused</h2>
+              <p>Resume to continue starting this lead.</p>
+            } @else if (lead.health !== 'ok') {
+              <ex-status-glyph status="failed" [size]="16" />
+              <h2>Couldn’t start the lead</h2>
+              <p>{{ detail()?.error || 'Try again to continue with the same goal.' }}</p>
+            } @else {
+              <ex-status-glyph status="running" [size]="16" />
+              <h2>{{ startupStep().label }}</h2>
+              <p>{{ startupStep().detail }}</p>
+            }
+          </div>
+          @if (lead.state === 'paused') {
+            <button exButton size="sm" [disabled]="leads.busy()" (click)="startupPanel.focus(); leads.resume(lead.id)">Resume</button>
+          } @else if (lead.health !== 'ok') {
+            <button exButton size="sm" [disabled]="leads.busy() || !!leads.uncertain()" (click)="startupPanel.focus(); retry()">Retry</button>
+          } @else if (detailError()) {
+            <button exButton size="sm" (click)="leads.loadDetail(lead.id, true)">Check progress</button>
+          } @else {
+            <p class="startup-note">You can switch tasks while the lead starts.</p>
+          }
+        </div>
       }
     </section>
   }

@@ -45,8 +45,10 @@ function setup(history = false) {
     workspaceFinishTask: vi.fn(async (): Promise<BackendResult<WorkspaceTask>> => ok({ ...task, state: 'finished', archivedAt: 'now' })),
     workspaceReopenTask: vi.fn(async (): Promise<BackendResult<WorkspaceTask>> => ok(task)),
     workspaceDeleteProject: vi.fn(async (): Promise<BackendResult<{readonly accepted: true}>> => ok({ accepted: true })),
-    workspaceRevision: vi.fn(async () => ok({ revision: 1, version: 1 as const, sessionArchive: true as const, ...(history ? { sessionArchiveHistory: true as const } : {}) })),
-  } satisfies Pick<ElevenexBridge, 'environmentStatus' | 'saveEnvironmentContext' | 'workspaceProjectNameAvailability' | 'backendClientState' | 'onBackendClientChanged' | 'workspaceProjects' | 'workspaceTasks' | 'workspaceSessions' | 'workspaceProject' | 'workspaceCreateProject' | 'workspaceBranches' | 'workspaceCreateTask' | 'workspaceTask' | 'workspaceCreateSession' | 'workspaceDeleteSession' | 'workspaceArchiveSession' | 'workspaceMoveSession' | 'workspaceRestoreSession' | 'workspaceSetStage' | 'workspaceRevision' | 'workspaceFolders' | 'workspaceRetryTask' | 'workspaceKeepTaskOpen' | 'workspaceFinishTask' | 'workspaceReopenTask' | 'workspaceDeleteProject'>;
+    workspaceRevision: vi.fn<ElevenexBridge['workspaceRevision']>(async () => ok({ revision: 1, version: 1, sessionArchive: true, ...(history ? { sessionArchiveHistory: true } : {}) })),
+    workspaceWait: vi.fn<ElevenexBridge['workspaceWait']>(() => new Promise(() => {})),
+    workspaceCancelWait: vi.fn<ElevenexBridge['workspaceCancelWait']>(async () => {}),
+  } satisfies Pick<ElevenexBridge, 'environmentStatus' | 'saveEnvironmentContext' | 'workspaceProjectNameAvailability' | 'backendClientState' | 'onBackendClientChanged' | 'workspaceProjects' | 'workspaceTasks' | 'workspaceSessions' | 'workspaceProject' | 'workspaceCreateProject' | 'workspaceBranches' | 'workspaceCreateTask' | 'workspaceTask' | 'workspaceCreateSession' | 'workspaceDeleteSession' | 'workspaceArchiveSession' | 'workspaceMoveSession' | 'workspaceRestoreSession' | 'workspaceSetStage' | 'workspaceRevision' | 'workspaceWait' | 'workspaceCancelWait' | 'workspaceFolders' | 'workspaceRetryTask' | 'workspaceKeepTaskOpen' | 'workspaceFinishTask' | 'workspaceReopenTask' | 'workspaceDeleteProject'>;
   TestBed.configureTestingModule({ providers: [WorkspaceStore, SessionChatDrafts, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
   const store = TestBed.inject(WorkspaceStore);
   store.connect({ id: 'local', name: 'This Mac', kind: 'local', conn: 'live' }, true);
@@ -120,6 +122,20 @@ it('asks for lead-aware project badges only while this window shows Leads', asyn
     TestBed.tick(); await settle();
     expect(bridge.workspaceProjects.mock.calls.at(-1)).toEqual(['scope', { limit: 50 }]);
   } finally { localStorage.removeItem('elevenex.leads.enabled'); }
+});
+
+it('publishes the lead revision and its targeted changes from a live navigation reply', async () => {
+  vi.useFakeTimers();
+  const { store, bridge, start } = setup();
+  const initial = { revision: 1, version: 1, revisionWait: true, leads: true, leadsRevision: 4 } as const;
+  const changes = { from: 4, ids: [7], decisions: false, closed: false };
+  bridge.workspaceRevision.mockResolvedValue(ok(initial));
+  bridge.workspaceWait.mockResolvedValueOnce(ok({ ...initial, revision: 2, leadsRevision: 5, leadChanges: changes }));
+  await start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(bridge.workspaceWait).toHaveBeenCalledWith('scope', expect.objectContaining({ after: 1 }));
+  expect(store.leadsRevision()).toBe(5);
+  expect(store.leadChanges()).toEqual(changes);
 });
 
 describe('Workspace resume', () => {

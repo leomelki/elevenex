@@ -62,8 +62,12 @@ export class MachineWorkspaceComponent {
   protected readonly leads = inject(LeadsStore);
   /** Lead, queue or WorkStart replaces the session chat while it belongs to the current scope. */
   protected readonly leadsMain = computed(() => { const view = this.leads.main(); return view && view.scopeId === this.leads.scopeId() ? view : null; });
-  // A closed lead has no live plan to act on; its view stays read only without the Tasks panel.
-  protected readonly leadPanel = computed(() => (this.leadsMain()?.kind === 'lead' && this.leads.selectedLead()?.state !== 'closed') || this.queueLead() !== null);
+  protected readonly leadPanel = computed(() => {
+    if (this.queueLead() !== null) return true;
+    const lead = this.leadsMain()?.kind === 'lead' ? this.leads.selectedLead() : null;
+    const pending = lead?.startupPending ?? !!this.leads.selectedDetail()?.startup;
+    return !!lead && lead.state !== 'closed' && lead.sessionId !== null && !pending;
+  });
   /** While the queue is open, the side panel follows its current decision's lead (plan §4.5). */
   protected readonly queueLead = computed(() => this.leadsMain()?.kind === 'queue' ? this.leadsModel.queueLeadId() : null);
   /** Task panels say nothing about a queue item without a lead, or WorkStart; keep the panel closed meanwhile. */
