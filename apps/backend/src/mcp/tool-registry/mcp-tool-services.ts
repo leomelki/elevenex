@@ -2,6 +2,7 @@ import { TaskAppHost } from '../../task-apps/task-app-host.js';
 import { TaskArtefactsService } from '../../task-artefacts/task-artefacts.service.js';
 import { DesktopBrowserService } from '../../desktop-browser/desktop-browser.service.js';
 import { BranchesService } from '../../branches/branches.service.js';
+import { OrchestratorsService } from '../../orchestrators/orchestrators.service.js';
 import { Injectable } from '@nestjs/common';
 import { TasksService } from '../../tasks/tasks.service.js';
 import { ProjectsService } from '../../projects/projects.service.js';
@@ -63,5 +64,6 @@ export class McpToolServices {
     readonly apps: TaskAppHost,
     readonly artefacts: TaskArtefactsService,
     readonly terminals: AgentTerminalService,
+    readonly orchestrators: OrchestratorsService,
   ) {}
 }

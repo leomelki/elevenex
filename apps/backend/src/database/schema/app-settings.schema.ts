@@ -16,6 +16,7 @@ export const appSettings = sqliteTable('app_settings', {
   ),
   // Ordered JSON array of named provider/model/thinking combinations.
   agentModelPresets: text('agent_model_presets'),
+  leadsMaxRunningAgents: integer('leads_max_running_agents').notNull().default(12),
   // One bounded config snapshot; never promoted to an explicit preset default.
   lastUsedAgentConfig: text('last_used_agent_config'),
   sessionToolbarButtons: text('session_toolbar_buttons'),

@@ -611,7 +611,7 @@ export class PiRuntimeService
       this.initializingRuns.has(sessionId) ||
       this.runtimeStates.get(sessionId)?.queuePaused
     ) {
-      options.beforeDispatch?.();
+      options.beforeDispatch?.('queued');
       this.queuePendingPrompt(sessionId, trimmedPrompt, images);
       options.onAccepted?.('queued');
       return;

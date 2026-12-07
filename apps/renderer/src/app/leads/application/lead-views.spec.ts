@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import type { LeadDecision, LeadPlanEntry, LeadSummary } from '@elevenex/shared';
+import type { TaskOutline } from '../../tasks';
+import type { ChatExchange } from '../../conversation';
+import { placedDecisions, LeadChatProjection } from './lead-chat-projection';
+import { decisionView, leadEntryView, stuckLeads } from './lead-views';
+
+const decision: LeadDecision = {
+  id: 20, leadId: 7, leadTitle: 'Checkout revamp', projectId: 1, entryId: null, taskId: 3, sourceSessionId: 30,
+  kind: 'approval', question: 'May I merge?', options: [], state: 'open', briefId: null, version: 1, escalatedBy: 'lead',
+  withdrawReason: null, answer: null, delivery: 'pending', createdAt: '2020-01-01T00:00:00Z', answeredAt: null,
+};
+const entry: LeadPlanEntry = {
+  id: 1, entryKey: 'retries', position: 0, title: 'Idempotent retries', brief: '', doneWhen: '', reportSpec: '', scope: [], after: [],
+  base: 'default', origin: 'planned', taskId: 3, agentSessionId: 30, ownershipVersion: 1, stage: 'ready', queueReason: null,
+  lastReport: null, branch: 'feat/retries', baseCommit: null, pr: { number: 1931, url: 'https://example.test/pr/1931', state: 'open' },
+};
+const task: TaskOutline = { id: '3', title: 'Idempotent retries', sessions: [{ id: '30', title: 'Agent', status: 'running' }] };
+
+describe('lead views', () => {
+  it('uses the engine-checked approval target and marks merges deliberate', () => {
+    const merge = decisionView({ ...decision, approvalAction: { action: 'merge', target: '#1931 into main', summary: '3 files · checks passed' } }, null, [], []);
+    expect(merge.approval).toEqual({ action: 'Merge #1931 into main', summary: '3 files · checks passed', primaryLabel: 'Merge #1931', deliberate: true });
+    const push = decisionView({ ...decision, approvalAction: { action: 'push', target: 'feat/retries', summary: '2 commits' } }, null, [], []);
+    expect(push.approval?.deliberate).toBe(false);
+    // Without a checked target, nothing is treated as one-keystroke safe.
+    expect(decisionView(decision, null, [], []).approval?.deliberate).toBe(true);
+  });
+
+  it('shows linked review status, quiet agents, long commands and routed questions', () => {
+    const now = Date.parse('2020-01-01T01:00:00Z');
+    const context = (facts: Parameters<typeof leadEntryView>[2]['facts']) => ({ tasks: new Map([['3', task]]), facts, now });
+    expect(leadEntryView(entry, [entry], context(new Map()))).toMatchObject({ pr: '#1931', execution: 'running', waitingOn: 'none' });
+    expect(leadEntryView(entry, [entry], context(new Map([[30, { quietSinceMs: now - 14 * 60_000 }]])))).toMatchObject({ execution: 'quiet', quietFor: '14m' });
+    expect(leadEntryView(entry, [entry], context(new Map([[30, { longCommand: { command: 'pnpm test', startedAt: '2020-01-01T00:38:00Z' } }]]))))
+      .toMatchObject({ longCommand: { command: 'pnpm test', elapsed: '22m' } });
+    expect(leadEntryView(entry, [entry], context(new Map([[30, { waitingOn: 'lead' as const }]])))).toMatchObject({ waitingOn: 'lead' });
+  });
+
+  it('offers one stuck shortcut per lead', () => {
+    const lead = { id: 7, projectId: 1, title: 'Checkout revamp', health: 'stuck', state: 'active', updatedAt: '2020-01-01T00:00:00Z', pendingUpdates: 3 } as LeadSummary;
+    expect(stuckLeads([lead], [])).toMatchObject([{ pendingUpdates: 3 }]);
+    expect(stuckLeads([lead], [], [{ ...decision, kind: 'stuck', taskId: null }])).toEqual([]);
+  });
+});
+
+describe('inline decision placement', () => {
+  const turn = (id: string, decisionIds?: number[]): ChatExchange => ({ id, prompt: '', status: 'done', steps: [], answer: '', ...(decisionIds ? { lead: { decisionIds } } : {}) });
+
+  it('renders each decision once, in the first visible turn that raised it', () => {
+    const projected = new LeadChatProjection().project([turn('a', [20]), turn('b', [20, 21]), turn('c')]);
+    expect(projected[0]!.projection).toEqual({ after: true });
+    expect([...placedDecisions(projected)]).toEqual([[20, 'a'], [21, 'b']]);
+  });
+});

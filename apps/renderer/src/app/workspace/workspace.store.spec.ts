@@ -103,6 +103,25 @@ it('keeps identical provider agent IDs scoped to their respective parent convers
   expect(store.selectedNativeAgent()?.title).toBe('Review 6');
 });
 
+it('asks for lead-aware project badges only while this window shows Leads', async () => {
+  localStorage.setItem('elevenex.leads.enabled', 'on');
+  try {
+    const { store, bridge, start } = setup();
+    Object.assign(bridge, { leadsList: vi.fn() });
+    await start();
+    // The engine hasn't advertised Leads yet: ordinary attention.
+    expect(bridge.workspaceProjects.mock.calls.every(([, query]) => !('leadAttention' in query))).toBe(true);
+    const reads = bridge.workspaceProjects.mock.calls.length;
+    store.leadsAvailable.set(true);
+    TestBed.tick(); await settle();
+    // Turning it on re-reads only the visible project window, now lead-aware.
+    expect(bridge.workspaceProjects.mock.calls.slice(reads)).toEqual([['scope', { limit: 50, leadAttention: true }]]);
+    store.leadsAvailable.set(false);
+    TestBed.tick(); await settle();
+    expect(bridge.workspaceProjects.mock.calls.at(-1)).toEqual(['scope', { limit: 50 }]);
+  } finally { localStorage.removeItem('elevenex.leads.enabled'); }
+});
+
 describe('Workspace resume', () => {
   const activeView: WorkspaceViewState = { panel: 'terminal', panelOpen: true, wideReview: false, closed: false, focused: true, filter: 'review', projectCursor: null, taskCursor: null };
   const savedClosedView: WorkspaceViewState = { ...activeView, closed: true, taskCursor: '2' };

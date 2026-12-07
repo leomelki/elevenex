@@ -1,3 +1,4 @@
+import type { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
 import { readFile } from 'node:fs/promises';
 import { SESSION_TOOL_INSTRUCTIONS } from '../mcp/session-tool-context.js';
 import * as artefactTarget from '../task-artefacts/task-artefact-target.js';
@@ -2110,6 +2111,7 @@ describe('CodexRuntimeService', () => {
       fastMode?: boolean;
     } = { model: null, reasoningEffort: null },
     turnChanges?: Pick<TurnChangesService, 'begin' | 'finish'>,
+    leadCheckout?: OrchestratorCheckout,
   ) {
     const sessionsService = {
       assertSessionWorkspaceLinked: jest.fn().mockResolvedValue(undefined),
@@ -2210,6 +2212,7 @@ describe('CodexRuntimeService', () => {
         mcpAgentTokens as never,
         db as never,
         turnChanges as never,
+        leadCheckout,
       ),
       sessionsService,
       authService,
@@ -2242,6 +2245,8 @@ describe('CodexRuntimeService', () => {
       async (method: string, params: unknown) => {
         if (method === 'model/list')
           return { data: [{ id: 'gpt-test', isDefault: true }] };
+        if (method === 'config/read') return { config: { mcp_servers: { external: {} } } };
+        if (method === 'mcpServerStatus/list') return { data: [{name:'elevenex',tools:{lead_board:{}}}] };
         if (method === 'thread/start') {
           return { thread: { id: 'thread-1' } };
         }
@@ -4385,6 +4390,44 @@ describe('CodexRuntimeService', () => {
         ([method]) => method === 'thread/start',
       ),
     ).toHaveLength(1);
+  });
+
+  it('keeps the lead host read-only even when the ordinary session selection would grant unrestricted execution', async () => {
+    const refresh = jest.fn(async () => undefined);
+    const { service, appServer, sessionsService } = createService(
+      undefined,
+      undefined,
+      { refresh } as unknown as OrchestratorCheckout,
+    );
+    sessionsService.findOne.mockResolvedValue({
+      ...session,
+      workspaceRole: 'lead_checkout',
+    } as never);
+    const wire = wireAppServerTurn(appServer);
+    const iterator = await startAppServerTurn(
+      service,
+      'bypassPermissions',
+      false,
+    );
+    try {
+      expect(refresh).toHaveBeenCalledWith(7, expect.any(AbortSignal));
+      expect(appServer.request).toHaveBeenCalledWith(
+        'thread/start',
+        expect.objectContaining({
+          sandbox: 'read-only',
+          approvalPolicy: 'never',
+          config: expect.objectContaining({
+            'mcp_servers.external.enabled': false,
+          }),
+        }),
+      );
+      expect(wire.turnStartParams).toMatchObject({
+        sandboxPolicy: { type: 'readOnly' },
+        approvalPolicy: 'never',
+      });
+    } finally {
+      await iterator.return(undefined);
+    }
   });
 
   it('uses native Codex collaboration mode for plan turns without injecting a prompt', async () => {

@@ -1,3 +1,5 @@
+import { leadChatCards } from '../orchestrators/chat-records.js';
+import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import { readChatAgent } from './desktop-chat-agents.js';
 import { chatMedia, readChatMedia } from './desktop-chat-media.js';
 import { chatCatalog } from './desktop-chat-catalog.js';
@@ -17,6 +19,7 @@ import {
   ConflictException,
   GoneException,
   HttpException,
+  Inject,
   Injectable,
   Logger,
   OnModuleDestroy,
@@ -179,6 +182,7 @@ export class DesktopChatService implements OnModuleDestroy {
     private readonly conversationExports: ConversationExportService,
     @Optional() private readonly turnCaptures?: TurnChangesService,
     @Optional() private readonly delegates?: DesktopSessionDelegates,
+    @Optional() @Inject(DRIZZLE) private readonly leadDatabase?:DrizzleDB,
   ) {
     this.sessions.on('session-completion-changed', this.completionChanged);
     this.sessions.on('session-status-changed', this.sessionChanged);
@@ -261,6 +265,10 @@ export class DesktopChatService implements OnModuleDestroy {
     };
   }
 
+  private leadProjection(session:{id:number;workspaceRole?:string}) {
+    const db=this.leadDatabase;
+    return session.workspaceRole==='lead_checkout'&&db?{leadCards:(id:string)=>leadChatCards(db,session.id,id)}:{};
+  }
   private async target(taskId: number, sessionId: number) {
     const session = await this.sessions.findOne(sessionId);
     if (session.workspaceId !== taskId || session.surface !== 'session')
@@ -506,6 +514,7 @@ export class DesktopChatService implements OnModuleDestroy {
           const toolDetails = this.toolDetails(feed);
           const projectedLive: SessionChatItem[] = [];
           const options = {
+            ...this.leadProjection(session),
             loadingMode, changesCache: feed.changesCache, mediaCache: feed.mediaCache,
             toolDetails, projectedLive,
             promptEditing: feed.provider.info.capabilities.rewindConversation && !!feed.provider.rewindConversation,
@@ -613,6 +622,7 @@ export class DesktopChatService implements OnModuleDestroy {
       const history = await this.history(archivedFeed, sessionId);
       if (signal.aborted) return;
       const window = chatWindow(history, [], {
+        ...this.leadProjection(session),
         before, following, loadingMode: mode, historyIndex,
         opening: opening === '1',
         changesCache: archivedFeed.changesCache, mediaCache: archivedFeed.mediaCache,
@@ -686,6 +696,7 @@ export class DesktopChatService implements OnModuleDestroy {
       let live = runtimeChatItems(raw);
       const projectedLive: SessionChatItem[] = [];
       const options = {
+        ...this.leadProjection(session),
         loadingMode: mode, projectedLive, changesCache: feed.changesCache, mediaCache: feed.mediaCache,
         toolDetails: deferDetails ? this.toolDetails(feed) : undefined,
         promptEditing: feed.provider.info.capabilities.rewindConversation && !!feed.provider.rewindConversation,
@@ -986,7 +997,8 @@ export class DesktopChatService implements OnModuleDestroy {
             action,
             this.conversationExports,
           );
-      if (action.type === 'stop') this.sessions.emit('session-turn-interrupted', { sessionId });
+      if ((action.type==='answer'||action.type==='permission') && typeof action.id==='string')this.sessions.emit('orchestrator-user-answered',{sessionId,actionId:action.id});
+    if (action.type === 'stop') this.sessions.emit('session-turn-interrupted', { sessionId });
       if ([
         'provider', 'model', 'reasoning', 'fast', 'preset', 'save-preset',
         'preset-default', 'send',

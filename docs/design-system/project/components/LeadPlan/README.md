@@ -1,9 +1,14 @@
-# LeadPlan (draft)
+# LeadPlan
 
-A lead's plan inside its reply: a raised card with “Plan · 3 tasks now, 1 after”, then one row per task: its number, title and one-line brief. In **Ask first** the header holds Change and **Start 3 tasks**. Once started, the card is a **record**: each row ends with a status glyph only (planned rows say what they wait for, a task you took over says “yours now”), and a row opens its task. The live detail lives in the Tasks side view and the sidebar, so the chat never repeats it.
+A lead's plan, inside the reply that proposes it. Implementation: `apps/renderer/src/app/leads/lead-plan.component.*`; plan §4.4.
 
-**Provide:** `tasks`, `proposed`; `start()`, `changeRequested()`, `openTask(id)`.
+A raised card: “Plan · 2 tasks now, 1 after”, then one row per entry: its number, title, one-line brief and its dependencies by number (“after 1 and 2”). A task you gave the lead appears as “Given by you: *title*”.
 
-- Do keep a plan to the tasks that can run now plus what follows; the lead re-plans in a later reply, with a new card, instead of editing history. A task you give the lead joins its plan as a new row (“Handed over by you: …”).
-- Do give every planned task a brief a person can read: the agent's assignment comes from it.
-- Don't add agent names or status words here: the Tasks side view carries them.
+- **Proposed** (Ask first): the header holds Change and **Start N tasks**; `starting` disables both and reads “Starting…”. Rows don't open anything yet.
+- **Started**: the card is a **record**. It carries no live status glyphs or status words; a row whose entry has a task opens it (a native button named “Open 1. *title*, *brief*, *after …*”). Re-planning adds a new card in a later reply; history is never edited.
+
+**Provide:** `entries: LeadEntryView[]`, `proposed`, `starting`.
+**Handle:** `start()`, `changeRequested()`, `openTask(taskId)`.
+
+- Do give every entry a brief a person can read: the agent's assignment comes from it.
+- Don't add agent names or status here: the sidebar and the Tasks side view carry them.

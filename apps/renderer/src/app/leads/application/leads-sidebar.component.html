@@ -1,0 +1,17 @@
+@if (model.needsYou().length) {
+  <ex-needs-you-list [items]="model.needsYou()" [selectedKey]="queueKey()" [now]="model.now()" (selected)="openItem($event)" (focusExit)="focusNextSection()" />
+}
+@if (model.rows().length || leads.loading()) {
+  <ex-lead-outline
+    [leads]="model.rows()" [tasks]="model.ledTasks()" [hasMoreLeads]="leads.hasMore()"
+    [selectedLead]="selectedLead()" [selectedTask]="selectedTask()" [selectedSession]="store.selectedSessionId()" [reveal]="reveal()"
+    [showProjects]="store.activeProject() === 'all'" [folds]="leads.folds()" [taskFolds]="leads.taskFolds()"
+    [(sessionDisclosures)]="store.sessionDisclosures" [sectionCollapsed]="leads.sectionCollapsed()" [sessionCap]="preferences.sessionCap()"
+    (leadSelected)="openLead($event)" (foldChange)="leads.setFold($event.leadId, $event.open)" (sectionCollapsedChange)="leads.sectionCollapsed.set($event)"
+    (selectSession)="selectSession($event)" (addSession)="store.createSession($event)" (moreSessionsRequested)="store.loadOlderSessions($event)"
+    (emptyTaskRequested)="store.openEmptyTask($event)" (taskCollapseChange)="leads.setTaskFold($event.taskId, $event.collapsed)"
+    (plannedSelected)="openLead($event.leadId)" (moreLeadsRequested)="leads.loadMore()" (newLead)="leads.open('start', { mode: 'lead' })" />
+}
+@if (leads.error(); as error) {
+  <p class="leads-error" role="alert">{{ error }}</p>
+}

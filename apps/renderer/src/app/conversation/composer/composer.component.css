@@ -37,6 +37,15 @@
   width: var(--control-height);
   padding-inline: 0;
 }
+.send.labelled {
+  width: auto;
+  padding-inline: var(--space-3);
+  gap: var(--space-2);
+}
+.send-hint {
+  opacity: 0.7;
+  font-size: var(--text-caption-size);
+}
 .composer:focus-within {
   box-shadow:
     var(--shadow-raised),

@@ -1,0 +1,257 @@
+import { TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BackendClientState, BackendResult, ElevenexBridge, LeadDecision, LeadInput, LeadOperation, LeadResult, LeadSummary } from '@elevenex/shared';
+import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
+import type { TaskOutline } from '../../tasks';
+import { WorkspaceStore, type TaskOwner } from '../../workspace/workspace.store';
+import type { WorkspaceSelection } from '../../workspace/workspace.models';
+import { DecisionsStore } from './decisions.store';
+import { LeadsStore } from './leads.store';
+import { answerChoice, decisionView } from './lead-views';
+
+const ok = <T>(value: T): BackendResult<T> => ({ ok: true, value });
+const fail = (code: 'http' | 'outcome-unknown', message = 'Nope'): BackendResult<never> => ({ ok: false, error: { code, message } });
+async function settle(): Promise<void> {
+  for (let pass = 0; pass < 3; pass++) { TestBed.tick(); for (let index = 0; index < 20; index++) await Promise.resolve(); }
+}
+
+const lead: LeadSummary = {
+  id: 7, projectId: 1, repoId: 2, title: 'Checkout revamp', autonomy: 'auto', sessionId: 70, checkoutWorkspaceId: 71,
+  state: 'active', health: 'ok', goalState: 'working', openDecisions: 1, working: 2, ready: 0, done: 0, total: 3,
+  unread: false, caption: '', version: 4, createdAt: '2026-12-07T10:00:00Z', updatedAt: '2026-12-07T10:00:00Z',
+};
+const decision: LeadDecision = {
+  id: 12, leadId: 7, leadTitle: 'Checkout revamp', projectId: 1, entryId: null, taskId: 3, sourceSessionId: 5,
+  kind: 'question', question: 'Remove the legacy coupon flow now, or keep a shim?',
+  options: [{ label: 'Keep it behind a shim', suggested: true }, { label: 'Remove it now' }],
+  state: 'open', briefId: null, version: 2, escalatedBy: 'lead', withdrawReason: null, answer: null, delivery: 'pending',
+  createdAt: '2026-12-07T10:05:00Z', answeredAt: null,
+};
+
+type Handler<K extends LeadOperation> = (input: LeadInput<K>) => Promise<BackendResult<LeadResult<K>>>;
+
+function setup(options: { readonly enabled?: boolean; readonly capability?: boolean } = {}) {
+  // The workspace scope becomes current only after the backend lease is known, as in the app.
+  const scope = signal<string | null>(null);
+  const owners = signal<ReadonlyMap<string, TaskOwner>>(new Map([['3', { leadId: 7, version: 1 }]]));
+  const workspace = {
+    scopeId: scope, offline: signal(false), activeProject: signal('all'),
+    leadsAvailable: signal(options.capability ?? true), leadsRevision: signal<number | null>(1), closed: signal(false),
+    taskOwners: owners, selected: signal<WorkspaceSelection | null>(null), taskSelection: signal<{ scopeId: string; taskId: number } | null>(null),
+    taskOwnershipVersion: () => 0, refresh: vi.fn(async () => undefined),
+    tasks: signal<readonly TaskOutline[]>([{ id: '3', title: 'Remove v1 coupons', sessions: [] }]), projects: signal([]),
+  };
+  let backendListener!: (state: BackendClientState) => void;
+  const handlers: { [K in LeadOperation]?: Handler<K> } = {
+    leadsList: async () => ok({ items: [lead], nextCursor: null }),
+    leadsGet: async () => ok({ ...lead, goal: 'Make checkout retries safe', entries: [], taskLimit: 6, taskPreset: { provider: 'claude' }, leadAgent: { provider: 'codex' },
+      checkoutRef: 'main', checkoutCommit: '3f2a1c9aa', checkoutRefreshedAt: null, budgetUsd: null, spendUsd: null, rulesCount: 0, error: null }),
+    decisionsList: async () => ok({ items: [decision], nextCursor: null }),
+  };
+  const calls: { operation: LeadOperation; input: unknown }[] = [];
+  const method = <K extends LeadOperation>(operation: K) => vi.fn(async (_scope: string, input: LeadInput<K>) => {
+    calls.push({ operation, input });
+    const handler = handlers[operation] as Handler<K> | undefined;
+    return handler ? handler(input) : fail('http', 'unhandled');
+  });
+  const bridge: Partial<ElevenexBridge> = {
+    backendClientState: vi.fn(async () => ({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' as const } } })),
+    onBackendClientChanged: vi.fn((listener: (state: BackendClientState) => void) => { backendListener = listener; return vi.fn(); }),
+    leadsList: method('leadsList'), leadsGet: method('leadsGet'), leadsCreate: method('leadsCreate'),
+    leadsReleaseTask: method('leadsReleaseTask'), leadsAdoptTask: method('leadsAdoptTask'),
+    decisionsList: method('decisionsList'), decisionsGet: method('decisionsGet'), decisionsAnswer: method('decisionsAnswer'),
+  };
+  localStorage.setItem('elevenex.leads.enabled', options.enabled === false ? 'off' : 'on');
+  TestBed.configureTestingModule({ providers: [LeadsStore, DecisionsStore, { provide: WorkspaceStore, useValue: workspace }, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
+  const leads = TestBed.inject(LeadsStore), decisions = TestBed.inject(DecisionsStore);
+  return { leads, decisions, workspace, handlers, calls, scope, owners, emitBackend: (state: BackendClientState) => backendListener(state),
+    async start() { await settle(); scope.set('scope'); await settle(); } };
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => { TestBed.resetTestingModule(); localStorage.clear(); });
+
+describe('LeadsStore', () => {
+  it('stays hidden and reads nothing until the device opt-in and engine capability agree', async () => {
+    const off = setup({ enabled: false });
+    await off.start();
+    expect(off.leads.enabled()).toBe(false);
+    expect(off.calls).toEqual([]);
+    TestBed.resetTestingModule();
+    const old = setup({ capability: false });
+    await old.start();
+    expect(old.leads.enabled()).toBe(false);
+    expect(old.calls).toEqual([]);
+  });
+
+  it('loads a bounded page for the scope and drops a reply that arrives after the scope changed', async () => {
+    const test = setup();
+    let release!: (value: BackendResult<LeadResult<'leadsList'>>) => void;
+    test.handlers.leadsList = () => new Promise(resolve => { release = resolve; });
+    await test.start();
+    expect(test.calls[0]).toEqual({ operation: 'leadsList', input: { limit: 24 } });
+    test.scope.set('other');
+    await settle();
+    release(ok({ items: [lead], nextCursor: null }));
+    await settle();
+    expect(test.leads.summaries()).toEqual([]);
+  });
+
+  it('refetches only when the engine reports a new leads revision', async () => {
+    const test = setup();
+    await test.start();
+    const reads = () => test.calls.filter(call => call.operation === 'leadsList').length;
+    const before = reads();
+    test.workspace.leadsRevision.set(1);
+    await settle();
+    expect(reads()).toBe(before);
+    test.workspace.leadsRevision.set(2);
+    await settle();
+    expect(reads()).toBe(before + 1);
+  });
+
+  it('takes over optimistically, rolls back on failure and keeps an exact Undo receipt', async () => {
+    const test = setup();
+    await test.start();
+    test.handlers.leadsReleaseTask = async () => fail('http', 'ownership_changed');
+    const failed = test.leads.releaseTask(3, { task: 'Remove v1 coupons', lead: 'Checkout revamp' });
+    expect(test.leads.owners().has('3')).toBe(false);
+    expect(await failed).toBe(false);
+    expect(test.leads.owners().get('3')).toEqual({ leadId: 7, version: 1 });
+    expect(test.leads.moveError()).toBe('ownership_changed');
+
+    test.handlers.leadsReleaseTask = async input => ok({ taskId: input.taskId, ownerOrchestratorId: null, ownershipVersion: 2, withdrawnDecisions: 1, droppedQueuedMessages: 1 });
+    expect(await test.leads.releaseTask(3, { task: 'Remove v1 coupons', lead: 'Checkout revamp' })).toBe(true);
+    expect(test.calls.at(-1)?.input).toMatchObject({ taskId: 3, expectedOwnershipVersion: 1 });
+    const move = test.leads.lastMove()!;
+    expect(move.previous).toEqual({ leadId: 7, version: 1 });
+    expect(test.leads.canUndo(move)).toBe(true);
+    // Another change to ownership makes Undo inexact; the receipt offers Give back instead.
+    test.owners.set(new Map([['3', { leadId: 9, version: 3 }]]));
+    await settle();
+    expect(test.leads.canUndo(move)).toBe(false);
+  });
+
+  it('reuses the request ID when an unconfirmed lead creation is retried', async () => {
+    const test = setup();
+    await test.start();
+    test.handlers.leadsCreate = async () => fail('outcome-unknown');
+    const input = { projectId: 1, repoId: 2, goal: 'Make retries safe', autonomy: 'ask' as const, taskPreset: { provider: 'claude' as const }, leadAgent: { provider: 'codex' as const } };
+    expect(await test.leads.create(input)).toBeNull();
+    expect(test.leads.creating()?.uncertain).toBe(true);
+    test.handlers.leadsCreate = async () => ok({ ...lead, id: 8, autonomy: 'ask' });
+    expect((await test.leads.create(input))?.id).toBe(8);
+    const ids = test.calls.filter(call => call.operation === 'leadsCreate').map(call => (call.input as { requestId: string }).requestId);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBe(ids[1]);
+    expect(test.leads.selectedLeadId()).toBe(8);
+  });
+});
+
+describe('LeadsStore closed history', () => {
+  const closedLead: LeadSummary = { ...lead, id: 9, title: 'Old goal', state: 'closed', health: 'ok', goalState: 'closed', updatedAt: '2020-01-02T00:00:00Z' };
+
+  it('reads closed leads only in the Closed view, apart from the open list, and rereads on reopening', async () => {
+    const test = setup();
+    test.handlers.leadsList = async input => ok({ items: input.state === 'closed' ? [closedLead, lead] : [lead], nextCursor: input.state === 'closed' && !input.cursor ? 'c2' : null });
+    await test.start();
+    const closedReads = () => test.calls.filter(call => call.operation === 'leadsList' && (call.input as { state?: string }).state === 'closed');
+    expect(closedReads()).toHaveLength(0);
+    expect(test.leads.summaries().map(item => item.id)).toEqual([7]);
+
+    test.workspace.closed.set(true);
+    await settle();
+    expect(closedReads()[0]?.input).toEqual({ state: 'closed', limit: 24 });
+    // An engine that ignored the filter can't leak open leads into history.
+    expect(test.leads.closedLeads().map(item => item.id)).toEqual([9]);
+    expect(test.leads.summaries().map(item => item.id)).toEqual([7]);
+    expect(test.leads.closedHasMore()).toBe(true);
+    await test.leads.loadMoreClosed();
+    expect(closedReads()[1]?.input).toEqual({ state: 'closed', limit: 24, cursor: 'c2' });
+
+    // Opening a closed lead resolves it from history; its detail is read by ID as usual.
+    test.leads.open('lead', { leadId: 9 });
+    await settle();
+    expect(test.leads.selectedLead()?.state).toBe('closed');
+    expect(test.calls.some(call => call.operation === 'leadsGet' && call.input === 9)).toBe(true);
+
+    test.workspace.closed.set(false);
+    await settle();
+    expect(test.leads.closedLeads()).toEqual([]);
+    test.workspace.closed.set(true);
+    await settle();
+    expect(closedReads()).toHaveLength(3);
+    expect(closedReads()[2]?.input).toEqual({ state: 'closed', limit: 24 });
+    expect(test.leads.closedLeads().map(item => item.id)).toEqual([9]);
+  });
+
+  it('keeps a failed closed read retryable without touching the open list', async () => {
+    const test = setup();
+    await test.start();
+    test.handlers.leadsList = async input => input.state === 'closed' ? fail('http', 'History unavailable') : ok({ items: [lead], nextCursor: null });
+    test.workspace.closed.set(true);
+    await settle();
+    expect(test.leads.closedError()).toBe('History unavailable');
+    expect(test.leads.summaries().map(item => item.id)).toEqual([7]);
+  });
+});
+
+describe('DecisionsStore', () => {
+  const draft = (label: string, optionId: string) => ({ choice: { kind: 'option' as const, optionId, label }, note: '', delegated: false, remember: false });
+
+  it('records exactly the non-suggested choice at the current version', async () => {
+    const test = setup();
+    await test.start();
+    test.handlers.decisionsAnswer = async input => ok({ status: 'answered', decision: { ...decision, state: 'answered', version: 3, delivery: 'sent',
+      answer: { choice: input.choice, note: input.note, delegated: input.delegated, remember: input.remember } } });
+    await test.decisions.answer(12, draft('Remove it now', '1'));
+    expect(test.calls.at(-1)?.input).toMatchObject({ decisionId: 12, expectedVersion: 2, choice: 'Remove it now', delegated: false });
+    expect(test.decisions.lifecycles().get(12)).toMatchObject({ phase: 'sent', answer: { label: 'Remove it now' } });
+    expect(test.decisions.open()).toEqual([]);
+  });
+
+  it('shows a conflict with the other answer instead of recording a second one', async () => {
+    const test = setup();
+    await test.start();
+    test.handlers.decisionsAnswer = async () => ok({ status: 'conflict', decision: { ...decision, state: 'answered', version: 3, delivery: 'sent',
+      answer: { choice: 'Keep it behind a shim', note: '', delegated: false, remember: false } } });
+    await test.decisions.answer(12, draft('Remove it now', '1'));
+    expect(test.decisions.lifecycles().get(12)).toEqual({ phase: 'conflict', conflict: { label: 'Keep it behind a shim', delegated: false, remember: false } });
+  });
+
+  it('keeps the draft on failure and retries the same draft with the same request ID', async () => {
+    const test = setup();
+    await test.start();
+    test.handlers.decisionsAnswer = async () => fail('http', 'Server busy');
+    await test.decisions.answer(12, draft('Remove it now', '1'));
+    expect(test.decisions.lifecycles().get(12)).toMatchObject({ phase: 'error', error: 'Server busy' });
+    test.handlers.decisionsAnswer = async () => ok({ status: 'answered', decision: { ...decision, state: 'answered', version: 3, delivery: 'acted',
+      answer: { choice: 'Remove it now', note: '', delegated: false, remember: false } } });
+    await test.decisions.answer(12, draft('Remove it now', '1'));
+    const ids = test.calls.filter(call => call.operation === 'decisionsAnswer').map(call => (call.input as { requestId: string }).requestId);
+    expect(ids[0]).toBe(ids[1]);
+    expect(test.decisions.lifecycles().get(12)?.phase).toBe('acted');
+  });
+
+  it('reconciles an unconfirmed answer from durable state before offering Retry', async () => {
+    const test = setup();
+    await test.start();
+    test.handlers.decisionsAnswer = async () => fail('outcome-unknown');
+    test.handlers.decisionsGet = async () => ok({ ...decision, state: 'answered', version: 3, delivery: 'sent', answer: { choice: 'Remove it now', note: '', delegated: false, remember: false } });
+    await test.decisions.answer(12, draft('Remove it now', '1'));
+    expect(test.decisions.lifecycles().get(12)).toMatchObject({ phase: 'sent', answer: { label: 'Remove it now' } });
+  });
+});
+
+describe('lead view mappings', () => {
+  it('marks default-branch merges as deliberate approvals and records options by exact label', () => {
+    const approval = decisionView({ ...decision, kind: 'approval', question: 'Merge #1931 into main', options: [{ label: 'Merge #1931', detail: '3 files · checks passed' }] }, null, [], []);
+    expect(approval.approval).toEqual({ action: 'Merge #1931 into main', primaryLabel: 'Merge #1931', deliberate: true, summary: '3 files · checks passed' });
+    const question = decisionView(decision, null, [{ id: '3', title: 'Remove v1 coupons', sessions: [] }], []);
+    expect(question.source).toEqual({ taskId: '3', sessionId: '5', title: 'Remove v1 coupons' });
+    expect(question.options.map(option => [option.id, option.suggested === true])).toEqual([['0', true], ['1', false]]);
+    expect(answerChoice(question, { choice: { kind: 'option', optionId: '1', label: 'stale label' }, note: '', delegated: false, remember: false })).toBe('Remove it now');
+    expect(answerChoice(question, { choice: null, note: '', delegated: true, remember: false })).toBe('');
+  });
+});

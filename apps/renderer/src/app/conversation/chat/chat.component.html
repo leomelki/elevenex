@@ -8,7 +8,13 @@
     (latestRequested)="latestRequested.emit()">
     <ng-content select="[chatHistory]" />
     @for (exchange of exchanges(); track exchange.renderId ?? exchange.id) {
-      @if (exchange.prompt || exchange.attachments?.length || exchange.mentions?.length) {
+      @let projection = exchange.projection;
+      @if (projection?.hidden) {
+      } @else if ((projection?.replace || projection?.before) && exchangeBefore()) {
+        <div class="exchange-projection" [attr.data-chat-anchor]="exchange.id + ':prompt'">
+          <ng-container [ngTemplateOutlet]="exchangeBefore()" [ngTemplateOutletContext]="{ $implicit: exchange }" />
+        </div>
+      } @else if (exchange.prompt || exchange.attachments?.length || exchange.mentions?.length) {
         <ng-template #promptBody>
           <ex-element-prose [text]="exchange.prompt" [resolve]="resolve()" [attachments]="exchange.attachments ?? []" (openLink)="openLink.emit($event)" />
           @if (exchange.mentions?.length) {
@@ -58,6 +64,7 @@
           </ex-message>
         }
       }
+      @if (!projection?.hidden && !(projection?.replace && exchangeBefore())) {
       <ex-turn
         [attr.data-chat-anchor]="exchange.id + ':reply'"
         [reach]="reach()"
@@ -109,6 +116,10 @@
         (stop)="stop.emit(exchange.id)"
         (retry)="retry.emit(exchange.id)"
       />
+      @if (projection?.after && exchangeAfter()) {
+        <ng-container [ngTemplateOutlet]="exchangeAfter()" [ngTemplateOutletContext]="{ $implicit: exchange }" />
+      }
+      }
     }
     <ng-content select="[chatContent]" /></ex-chat-scroll
   ><ex-turn-nav

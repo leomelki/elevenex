@@ -1,0 +1,281 @@
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
+import type { LeadResult } from '@elevenex/shared';
+import { SessionChatComponent } from '../../session-chat/session-chat.component';
+import type { ChatSelection } from '../../session-chat/session-chat.store';
+import { ButtonComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
+import { WorkspaceStore } from '../../workspace/workspace.store';
+import { DecisionCardComponent } from '../decisions/decision-card.component';
+import { LeadActivityComponent } from '../activity/lead-activity.component';
+import { LeadWakeComponent } from '../activity/lead-wake.component';
+import type { WakeEvent } from '../activity/activity.models';
+import { LeadPlanComponent } from '../lead-plan.component';
+import type { LeadEntryView } from '../lead.models';
+import type { SessionChatLeadGoal, SessionChatLeadPlan } from '@elevenex/shared';
+import { LeadChatProjection, placedDecisions } from './lead-chat-projection';
+import type { DecisionAnswerIntent, SourceTarget } from '../decisions/decision.models';
+import { LeadHeaderComponent } from '../lead-header.component';
+import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeaderAction } from '../lead.models';
+import { LeadsWorkspace } from './leads-workspace';
+
+type LeadEditor = 'rename' | 'taskLimit' | 'budget' | 'rules' | 'close';
+const taskLimits = [1, 2, 3, 4, 6, 8, 12] as const;
+
+/**
+ * The main area while a lead is selected: its header, settings strip, the
+ * decisions it brought you, and its real conversation. Every intent goes to the
+ * stores with the lead's own scope and version; nothing here is window-global.
+ */
+@Component({
+  selector: 'ex-lead-view',
+  imports: [SessionChatComponent, LeadHeaderComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadPlanComponent, ButtonComponent, SkeletonComponent, StatusGlyphComponent],
+  templateUrl: './lead-view.component.html',
+  styleUrl: './lead-view.component.css',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class LeadViewComponent {
+  readonly active = input(true);
+  readonly panelOpen = input(false);
+  readonly machineName = input('the machine');
+  readonly panelToggle = output<void>();
+  /** An answer card's link to the agent session that asked. */
+  readonly sourceRequested = output<SourceTarget>();
+
+  protected readonly model = inject(LeadsWorkspace);
+  protected readonly leads = this.model.leads;
+  protected readonly decisions = this.model.decisions;
+  protected readonly workspace = inject(WorkspaceStore);
+  private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  protected readonly autonomyLabels = AUTONOMY_LABELS;
+  protected readonly taskLimits = taskLimits;
+
+  protected readonly lead = this.leads.selectedLead;
+  protected readonly detail = this.leads.selectedDetail;
+  protected readonly header = this.model.header;
+  private readonly chatView = viewChild(SessionChatComponent);
+  /** One projection per mounted lead view; it folds silent update turns (plan §4.4). */
+  protected readonly projection = new LeadChatProjection();
+  private readonly planViews = new WeakMap<SessionChatLeadPlan, readonly LeadEntryView[]>();
+  protected readonly editor = signal<LeadEditor | null>(null);
+  protected readonly closePreview = signal<LeadResult<'leadsPreviewClose'> | null>(null);
+  protected readonly detailError = computed(() => { const id = this.leads.selectedLeadId(); return id === null ? null : this.leads.detailErrors().get(id) ?? null; });
+
+  /** The lead's own conversation, in its private read-only checkout. */
+  protected readonly chat = computed<ChatSelection | null>(() => {
+    const lead = this.lead(), scopeId = this.leads.scopeId();
+    return lead && scopeId && lead.sessionId !== null && lead.checkoutWorkspaceId !== null
+      ? { scopeId, taskId: lead.checkoutWorkspaceId, sessionId: lead.sessionId } : null;
+  }, { equal: (a, b) => a?.scopeId === b?.scopeId && a?.taskId === b?.taskId && a?.sessionId === b?.sessionId });
+
+  /** Open decisions this lead brought you, oldest first; also answered ones while they settle. */
+  /** Decisions rendered inline, keyed to the first visible turn that raised them. */
+  protected readonly placed = computed(() => placedDecisions(this.chatView()?.exchanges() ?? []),
+    { equal: (a, b) => a.size === b.size && [...a].every(([id, turn]) => b.get(id) === turn) });
+  /**
+   * Fallback placement above the chat for this lead's decisions whose raising
+   * turn isn't in the loaded window (or has no marker): still exactly one card.
+   */
+  protected readonly leadDecisions = computed(() => {
+    const id = this.leads.selectedLeadId(), placed = this.placed();
+    if (id === null) return [];
+    const lifecycles = this.decisions.lifecycles();
+    const ids = new Set([
+      ...this.decisions.open().filter(decision => decision.leadId === id).map(decision => decision.id),
+      ...[...lifecycles.keys()].filter(decisionId => this.decisions.record(decisionId)?.leadId === id),
+    ].filter(decisionId => !placed.has(decisionId)));
+    return [...ids].slice(0, 10).flatMap(decisionId => {
+      const view = this.decisions.view(decisionId);
+      return view ? [{ id: decisionId, view, lifecycle: lifecycles.get(decisionId) ?? null }] : [];
+    });
+  });
+
+  protected readonly nowLine = computed(() => {
+    const lead = this.lead();
+    if (!lead) return '';
+    if (lead.state === 'closed') return 'Closed';
+    if (lead.health !== 'ok') return 'Stopped responding';
+    if (lead.state === 'paused') return 'Paused';
+    if (lead.openDecisions > 0) return 'Waiting for your decision';
+    if (lead.goalState === 'planning') return 'Planning the work';
+    if (lead.working > 0) return `Watching ${lead.working} ${lead.working === 1 ? 'task' : 'tasks'} · wakes when one reports or asks`;
+    return lead.goalState === 'done' ? 'Goal done' : 'Waiting for updates';
+  });
+
+  /** Inline decisions whose card is on screen; the pin points to the others. */
+  private readonly visibleDecisions = signal<ReadonlySet<number>>(new Set());
+  protected readonly decisionErrors = signal<ReadonlySet<number>>(new Set());
+  protected readonly pinned = computed(() => {
+    const visible = this.visibleDecisions(), id = this.leads.selectedLeadId();
+    const waiting = [...this.placed().keys()].filter(decisionId => {
+      const record = this.decisions.record(decisionId);
+      return record?.state === 'open' && record.leadId === id && !visible.has(decisionId);
+    });
+    return waiting.length ? { count: waiting.length, decisionId: waiting[0]! } : null;
+  }, { equal: (a, b) => a?.count === b?.count && a?.decisionId === b?.decisionId });
+
+  constructor() {
+    // A different lead resets local editing; a brief is fetched for each visible decision.
+    effect(() => { this.leads.selectedLeadId(); untracked(() => { this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); }); });
+    effect(() => {
+      const ids = [...this.leadDecisions().map(item => item.id), ...this.placed().keys()];
+      untracked(() => {
+        for (const id of ids) {
+          if (!this.decisions.record(id) && !this.decisionErrors().has(id)) void this.loadDecision(id);
+          const briefId = this.decisions.record(id)?.briefId;
+          if (briefId != null) void this.decisions.loadBrief(briefId);
+        }
+      });
+    });
+    // Track which inline cards are on screen. The observer belongs to this view.
+    const observer = new IntersectionObserver(entries => {
+      const next = new Set(this.visibleDecisions());
+      for (const entry of entries) {
+        const id = Number((entry.target as HTMLElement).dataset['leadDecision']);
+        if (entry.isIntersecting) next.add(id); else next.delete(id);
+      }
+      this.visibleDecisions.set(next);
+    });
+    let observed = new Set<Element>();
+    afterRenderEffect(() => {
+      this.placed();
+      const cards = new Set(this.root.querySelectorAll('[data-lead-decision]'));
+      for (const card of observed) if (!cards.has(card)) observer.unobserve(card);
+      for (const card of cards) if (!observed.has(card)) observer.observe(card);
+      observed = cards;
+    });
+    inject(DestroyRef).onDestroy(() => observer.disconnect());
+  }
+
+  /** Reads a decision a turn raised but the queue page doesn't hold (answered, or later pages). */
+  protected async loadDecision(decisionId: number): Promise<void> {
+    this.decisionErrors.update(errors => { const next = new Set(errors); next.delete(decisionId); return next; });
+    if (!await this.decisions.load(decisionId) && !this.decisions.record(decisionId))
+      this.decisionErrors.update(errors => new Set([...errors, decisionId].slice(-20)));
+  }
+
+  /** The pin scrolls to the raising turn's card and focuses its question. */
+  protected revealDecision(decisionId: number): void {
+    const card = this.root.querySelector<HTMLElement>(`[data-lead-decision="${decisionId}"]`);
+    if (!card) { this.leads.open('queue', { key: 'decision:' + decisionId }); return; }
+    card.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    card.querySelector<HTMLElement>('[tabindex="-1"], h2, h3, [role="radiogroup"] input')?.focus({ preventScroll: true });
+  }
+  protected changePlanDecision(decisionId: string): void { this.addNote(decisionId); }
+
+  /** The lead's persisted autonomy in its composer, labelled; never a window-global mode. */
+  protected readonly autonomyControl = computed(() => {
+    const lead = this.lead();
+    return lead ? { label: 'Autonomy', value: lead.autonomy, busy: this.leads.busy(),
+      choices: LEAD_AUTONOMY_LEVELS.map(level => ({ id: level, label: AUTONOMY_LABELS[level], detail: AUTONOMY_DETAILS[level] })) } : null;
+  });
+  protected setAutonomy(value: string): void {
+    const lead = this.lead(), level = LEAD_AUTONOMY_LEVELS.find(item => item === value);
+    if (lead && level && level !== lead.autonomy && !this.closed()) void this.leads.update(lead.id, { autonomy: level });
+  }
+
+  /** A closed lead keeps its chat, plan and rules readable; nothing can change it. */
+  protected readonly closed = computed(() => this.lead()?.state === 'closed');
+
+  protected async act(action: LeadHeaderAction): Promise<void> {
+    const lead = this.lead();
+    if (!lead) return;
+    if (this.closed() && action.kind !== 'rules') return;
+    switch (action.kind) {
+      case 'autonomy': await this.leads.update(lead.id, { autonomy: action.autonomy }); return;
+      case 'pause': await this.leads.pause(lead.id); return;
+      case 'resume': await this.leads.resume(lead.id); return;
+      case 'rules': this.editor.set('rules'); await this.leads.loadRules(lead.id); if (this.editor() === 'rules') this.focusEditor(); return;
+      case 'close': {
+        this.editor.set('close'); this.closePreview.set(null);
+        const preview = await this.leads.previewClose(lead.id);
+        if (this.lead()?.id === lead.id && this.editor() === 'close') this.closePreview.set(preview);
+        return;
+      }
+      default: this.editor.set(action.kind);
+    }
+    this.focusEditor();
+  }
+
+  protected async rename(title: string): Promise<void> {
+    const lead = this.lead(), value = title.trim();
+    if (!lead || !value || value === lead.title) { this.editor.set(null); return; }
+    if (await this.leads.update(lead.id, { title: value.slice(0, 200) })) this.editor.set(null);
+  }
+  protected async setTaskLimit(value: string): Promise<void> {
+    const lead = this.lead(), limit = Number(value);
+    if (lead && taskLimits.some(option => option === limit) && await this.leads.update(lead.id, { taskLimit: limit })) this.editor.set(null);
+  }
+  protected async setBudget(value: string): Promise<void> {
+    const lead = this.lead(), text = value.trim(), budget = text === '' ? null : Number(text);
+    if (!lead || (budget !== null && (!Number.isFinite(budget) || budget < 0 || budget > 1e6))) return;
+    if (await this.leads.update(lead.id, { budgetUsd: budget })) this.editor.set(null);
+  }
+  protected async close(openTasks: 'stop' | 'release'): Promise<void> {
+    const lead = this.lead();
+    if (lead && await this.leads.close(lead.id, openTasks)) this.editor.set(null);
+  }
+  protected retry(): void { const lead = this.lead(); if (lead) void this.leads.retry(lead.id); }
+
+  protected answer(intent: DecisionAnswerIntent): void { void this.decisions.answer(Number(intent.decisionId), intent.draft); }
+
+  /** “Add a note” stages the decision, quoted, in the lead's composer draft. */
+  protected addNote(decisionId: string): void {
+    const view = this.decisions.view(Number(decisionId)), lifecycle = this.decisions.lifecycles().get(Number(decisionId));
+    if (!view) return;
+    const chosen = lifecycle?.answer?.label ?? view.answer?.label;
+    const quote = [`> ${view.question}`, ...(chosen ? [`> You chose: ${chosen}`] : [])].join('\n');
+    if (!this.chatView()?.stageArtefactReference(quote)) return;
+    requestAnimationFrame(() => this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true }));
+  }
+
+  /** A plan card is a record: no live state, only order, briefs and dependencies. */
+  protected planEntries(plan: SessionChatLeadPlan): readonly LeadEntryView[] {
+    let entries = this.planViews.get(plan);
+    if (!entries) {
+      entries = plan.entries.map(entry => ({
+        entryKey: entry.entryKey, title: entry.title, stage: 'planned' as const,
+        ...(entry.origin ? { origin: entry.origin } : {}), taskId: entry.taskId === undefined ? null : String(entry.taskId),
+        ...(entry.brief ? { brief: entry.brief } : {}), ...(entry.after?.length ? { after: entry.after } : {}),
+      }));
+      this.planViews.set(plan, entries);
+    }
+    return entries;
+  }
+  /** Start and Change act through the plan decision, the one interactive source. */
+  protected planAwaitingStart(plan: SessionChatLeadPlan): boolean {
+    return plan.proposed && plan.decisionId !== undefined && this.decisions.record(plan.decisionId)?.state === 'open';
+  }
+  protected planStarting(plan: SessionChatLeadPlan): boolean {
+    return plan.decisionId !== undefined && this.decisions.lifecycles().get(plan.decisionId)?.phase === 'saving';
+  }
+  protected async startPlan(plan: SessionChatLeadPlan): Promise<void> {
+    if (plan.decisionId === undefined) return;
+    if (!this.decisions.record(plan.decisionId)) await this.decisions.load(plan.decisionId);
+    await this.decisions.answer(plan.decisionId, { choice: { kind: 'start' }, note: '', delegated: false, remember: false });
+  }
+  protected changePlan(plan: SessionChatLeadPlan): void {
+    if (plan.decisionId !== undefined) this.addNote(String(plan.decisionId));
+    else requestAnimationFrame(() => this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true }));
+  }
+  protected openTask(taskId: string): void {
+    const task = this.model.ledTasks().get(taskId), session = task?.sessions.find(item => !item.local && !item.parentId) ?? task?.sessions[0];
+    if (task && session) this.sourceRequested.emit({ taskId, sessionId: session.id });
+  }
+  protected openWake(event: WakeEvent): void {
+    if (event.task.taskId && event.sessionId) this.sourceRequested.emit({ taskId: event.task.taskId, sessionId: event.sessionId });
+  }
+  protected goalLine(goal: SessionChatLeadGoal): string {
+    const minutes = Math.max(1, Math.round(goal.durationSec / 60));
+    const parts = goal.state === 'done'
+      ? ['Goal done', `${goal.tasks} ${goal.tasks === 1 ? 'task' : 'tasks'}`, `${goal.merged} ${goal.merged === 1 ? 'PR' : 'PRs'} merged`]
+      : ['Ready for your review', `${goal.tasks - goal.merged} ${goal.tasks - goal.merged === 1 ? 'PR' : 'PRs'}`];
+    if (goal.decisions) parts.push(`${goal.decisions} ${goal.decisions === 1 ? 'decision' : 'decisions'} from you`);
+    parts.push(minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`);
+    return parts.join(' · ');
+  }
+  /** Keep open is the default; it only moves focus back to the composer. */
+  protected keepOpen(): void { this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true }); }
+
+  private focusEditor(): void {
+    requestAnimationFrame(() => this.root.querySelector<HTMLElement>('[data-lead-editor] input, [data-lead-editor] select, [data-lead-editor] button')?.focus({ preventScroll: true }));
+  }
+}

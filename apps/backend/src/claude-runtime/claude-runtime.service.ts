@@ -2896,7 +2896,7 @@ export class ClaudeRuntimeService
     prompt: string,
     images: ClaudeImageInput[],
     human = false,
-    beforeDispatch?: () => void,
+    beforeDispatch?: AgentPromptOptions['beforeDispatch'],
   ): Promise<void> {
     const generation = this.sessionGenerations.get(sessionId);
     const existingSession = await this.sessionsService.findOne(sessionId);
@@ -2905,7 +2905,7 @@ export class ClaudeRuntimeService
         existingSession.status === 'archived')
       throw new ConflictException('This session was closed. Reopen its task before continuing.');
     const existingState = this.ensureSessionState(sessionId, existingSession);
-    beforeDispatch?.();
+    beforeDispatch?.('queued');
     existingState.pendingPrompts = [
       ...existingState.pendingPrompts,
       {
@@ -4631,6 +4631,9 @@ export class ClaudeRuntimeService
         ? resultUsage.total_tokens
         : null;
     const runId = run?.runId ?? 'unknown';
+    if (message.uuid && Number.isFinite(message.total_cost_usd) && message.total_cost_usd >= 0) {
+      this.emitEvent({type:'turn_usage',payload:{sessionId,eventId:message.uuid,costUsd:message.total_cost_usd,tokens:totalTokens ?? 0}});
+    }
     this.logger.log(
       `Claude result complete session=${sessionId} run=${runId} totalTokens=${totalTokens ?? 'n/a'} runCount=${state.llmRunCount} isError=${Boolean(message.is_error)}`,
     );

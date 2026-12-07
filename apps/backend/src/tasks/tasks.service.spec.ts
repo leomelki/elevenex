@@ -1,3 +1,17 @@
+import { OrchestratorGitObserver } from '../orchestrators/git-observer.service.js';
+import { GhCommandRunnerService } from '../github/gh-command-runner.service.js';
+import { RepoContextResolverService } from '../github/repo-context-resolver.service.js';
+import { OrchestratorHealth } from '../orchestrators/health.service.js';
+import { OrchestratorBoard } from '../orchestrators/board.service.js';
+import { OrchestratorPlan } from '../orchestrators/plan.service.js';
+import { OrchestratorLaunches } from '../orchestrators/launch.service.js';
+import { OrchestratorDecisions } from '../orchestrators/decisions.service.js';
+import { OrchestratorActivity } from '../orchestrators/activity.service.js';
+import { OrchestratorOwnership } from '../orchestrators/ownership.service.js';
+import { OrchestratorAgentActions } from '../orchestrators/agent-actions.service.js';
+import { NavigationEventsService } from '../navigation/navigation-events.service.js';
+import type { AgentPromptOptions } from '../agent-runtime/agent-runtime.types.js';
+import type { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import Database from 'better-sqlite3';
 import { ConflictException, ValidationPipe } from '@nestjs/common';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -264,6 +278,194 @@ describe('Task lifecycle with real Git and migrations', () => {
     }, creatorId);
     return settled(task.id);
   }
+
+  it('runs a lead and three isolated assignments, receives silent completions and protects the host checkout', async () => {
+    const nav = new NavigationEventsService();
+    const board = new OrchestratorBoard(db),
+      decisions = new OrchestratorDecisions(board, nav),
+      plan = new OrchestratorPlan(board, decisions, nav);
+    const chats = Object.assign(new EventEmitter(), {
+      start: async (id: number) =>
+        db
+          .update(schema.sessions)
+          .set({ status: 'active' })
+          .where(eq(schema.sessions.id, id))
+          .run(),
+      findOne: async (id: number) =>
+        db
+          .select()
+          .from(schema.sessions)
+          .where(eq(schema.sessions.id, id))
+          .get()!,
+      updateActiveAgentProvider: async (id: number, provider: string) =>
+        db
+          .update(schema.sessions)
+          .set({ activeAgentProvider: provider })
+          .where(eq(schema.sessions.id, id))
+          .run(),
+    });
+    const sessions = chats as unknown as SessionsService;
+    const sends: number[] = [];
+    const provider = Object.assign(new EventEmitter(), {
+      getRuntimeState: async () => ({ runPhase: 'idle', sessionState: 'idle' }),
+      getHistory: async (id: number) => [
+        { id: 'prompt', kind: 'user', content: 'Assignment' },
+        { id: 'reply', kind: 'assistant', content: 'Finished task ' + id },
+      ],
+      submitPrompt: async (
+        id: number,
+        _text: string,
+        _title: undefined,
+        _media: undefined,
+        options: AgentPromptOptions,
+      ) => {
+        options.beforeDispatch?.();
+        sends.push(id);
+        options.onAccepted?.('running');
+      },
+    });
+    const registry = {
+      getProvider: () => provider,
+      listProviders: () => [{ id: 'codex' }],
+    } as unknown as AgentRuntimeRegistryService;
+    const launches = new OrchestratorLaunches(
+      board,
+      service,
+      gitService,
+      sessions,
+      registry,
+      nav,
+    );
+    const actions = new OrchestratorAgentActions(
+      board,
+      new OrchestratorOwnership(board, nav),
+      sessions,
+      registry,
+    );
+    const health = new OrchestratorHealth(board, decisions, actions, nav);
+    const monitor = new OrchestratorActivity(
+      board,
+      registry,
+      sessions,
+      actions,
+      decisions,
+      nav,
+      gitService,
+      health,
+    );
+    const until = async (test: () => boolean) => {
+      const end = Date.now() + 45000;
+      while (!test() && Date.now() < end)
+        await new Promise((r) => setTimeout(r, 25));
+      expect(test()).toBe(true);
+    };
+    launches.onApplicationBootstrap();
+    monitor.onApplicationBootstrap();
+    try {
+      const input = {
+        projectId: repo.projectId,
+        repoId: repo.id,
+        goal: 'Split the release work',
+        autonomy: 'auto',
+        taskPreset: { provider: 'codex' },
+        leadAgent: { provider: 'codex' },
+        requestId: 'release',
+      } as const;
+      const lead = launches.createLead(input);
+      expect(launches.createLead(input).id).toBe(lead.id);
+      await until(
+        () => sends.length === 1 || board.row(lead.id).health === 'failed',
+      );
+      expect(board.row(lead.id).error).toBeNull();
+      const host = await service.record(board.row(lead.id).checkoutWorkspaceId!);
+      expect(host.role).toBe('lead_checkout');
+      expect((await gitService.status(host.path)).branch).toBeNull();
+      expect(await service.list(repo.id)).toHaveLength(0);
+      await expect(service.finish(host.id)).rejects.toThrow('Close the lead');
+      const keys = ['api', 'docs', 'ui'];
+      plan.set(
+        lead.id,
+        keys.map((entryKey) => ({
+          entryKey,
+          title: entryKey,
+          brief: 'Work on ' + entryKey,
+          doneWhen: 'Validated',
+          reportSpec: 'Checks',
+          scope: [entryKey],
+          after: [],
+        })),
+      );
+      plan.start(lead.id, keys);
+      await until(
+        () =>
+          sends.length === 4 ||
+          board.entries(lead.id).some((e) => e.stage === 'failed'),
+      );
+      const started = board.entries(lead.id);
+      expect(started.map((e) => e.stage)).toEqual([
+        'working',
+        'working',
+        'working',
+      ]);
+      const tasks = await service.list(repo.id);
+      expect(tasks).toHaveLength(3);
+      expect(
+        new Set([...tasks.map((t) => t.path), host.path, repoPath]).size,
+      ).toBe(5);
+      for (const entry of started) {
+        const id = entry.agentSessionId!;
+        db.update(schema.sessions)
+          .set({ lastCompletionAt: new Date().toISOString() })
+          .where(eq(schema.sessions.id, id))
+          .run();
+        chats.emit('session-completion-changed', { sessionId: id });
+      }
+      await until(() =>
+        board.entries(lead.id).every((e) => e.stage === 'reported'),
+      );
+      const reports = db
+        .select()
+        .from(schema.sessionCompletionNotices)
+        .all()
+        .filter((n) => n.kind === 'completed');
+      expect(reports.map((n) => n.recipientId)).toEqual(
+        Array(3).fill(board.row(lead.id).sessionId),
+      );
+      expect(reports.every((n) => n.payload?.includes('Finished task'))).toBe(
+        true,
+      );
+      expect(sends).toHaveLength(4);
+
+      const api = tasks.find(t => t.id === started[0].taskId)!;
+      const checkout = worktreeSimpleGit(api.path);
+      await writeFile(join(api.path, 'api.txt'), 'Release API');
+      await checkout.add(['api.txt']);
+      await checkout.raw(['commit', '-m', 'API ready']);
+      const apiHead = await gitService.resolve(api.path,'HEAD');
+      const dependents = [
+        {entryKey:'stack',base:'stacked' as const},
+        {entryKey:'integration',base:'after_merge' as const}
+      ].map(e=>({...e,title:e.entryKey,brief:'Use the API',doneWhen:'Validated',reportSpec:'Checks',scope:[e.entryKey],after:['api']}));
+      plan.set(lead.id,dependents);
+      plan.start(lead.id,dependents.map(e=>e.entryKey));
+      await until(()=>board.entries(lead.id).some(e=>e.entryKey==='stack'&&e.stage==='working'));
+      expect(board.entries(lead.id).find(e=>e.entryKey==='stack')?.baseCommit).toBe(apiHead);
+      expect(board.entries(lead.id).find(e=>e.entryKey==='integration')?.queueReason).toBe('waiting_for:api');
+      await worktreeSimpleGit(repoPath).raw(['merge','--ff-only',api.taskBranch!]);
+      const observer=new OrchestratorGitObserver(board,gitService,new GhCommandRunnerService(),new RepoContextResolverService(),nav);
+      try{
+        observer.onApplicationBootstrap();
+        await until(()=>board.entries(lead.id).some(e=>e.entryKey==='integration'&&e.stage==='working'));
+        expect(board.entries(lead.id).find(e=>e.entryKey==='integration')?.baseCommit).toBe(apiHead);
+        expect(board.entries(lead.id).find(e=>e.entryKey==='api')?.stage).toBe('merged');
+      }finally{observer.onModuleDestroy();}
+    } finally {
+      health.onModuleDestroy();
+      monitor.onModuleDestroy();
+      launches.onModuleDestroy();
+      nav.onModuleDestroy();
+    }
+  });
 
   it('retains the checkout when an app is still starting or its stop fails', async () => {
     const task = await create('release-app');

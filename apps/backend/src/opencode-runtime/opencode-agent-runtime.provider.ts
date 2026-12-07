@@ -1036,7 +1036,7 @@ export class OpenCodeAgentRuntimeProvider
       this.interrupts.has(sessionId) ||
       active?.run
     ) {
-      options?.beforeDispatch?.();
+      options?.beforeDispatch?.('queued');
       state.pendingPrompts = [
         ...state.pendingPrompts,
         {

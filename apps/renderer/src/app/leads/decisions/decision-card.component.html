@@ -1,0 +1,161 @@
+@let item = decision();
+@let base = idPrefix() + '-' + item.id;
+<section class="decision" exAutoHeight [attr.aria-labelledby]="base + '-question'" [attr.aria-busy]="saving()">
+  <div class="content">
+    @if (open()) {
+      <header>
+        <ex-status-glyph status="attention" [size]="14" aria-hidden="true" />
+        <span class="who">
+          <button class="lead-link" type="button" (click)="openLead.emit(item.lead.id)">
+            <ex-lead-mark size="sm" [hue]="item.lead.project?.hue ?? 'steel'" />
+            <span class="lead-title">{{ item.lead.title }}</span>
+          </button>
+          @if (item.source; as from) {
+            <span class="via">via</span>
+            <button class="source-link" type="button" [attr.aria-label]="'Open ' + from.title + ' at the turn that asked'"
+              (click)="openSource.emit({ taskId: from.taskId, sessionId: from.sessionId })">
+              @if (from.agent; as agent) {<ex-agent-mark [harness]="agent.harness" [mark]="agent.mark" />}
+              <span class="from">{{ from.title }}</span>
+            </button>
+          }
+          @if (item.escalatedBy === 'elevenex') {<span class="tag">lead didn't answer</span>}
+        </span>
+        <span class="meta"><time [attr.aria-label]="ageName()">{{ age() }}</time> · {{ waiting() }}</span>
+      </header>
+      <h3 #question [id]="base + '-question'" tabindex="-1">{{ item.question }}</h3>
+      @if (item.brief; as brief) {
+        <ex-brief [brief]="brief" [idPrefix]="base" [excerptOpen]="variant() === 'focus'"
+          (openEvidence)="openEvidence.emit($event)" (openFile)="openFile.emit($event)" (openLink)="openLink.emit($event)" />
+      }
+
+      @switch (item.kind) {
+        @case ('approval') {
+          @if (item.approval; as approval) {
+            <p class="action"><ex-icon name="shield" [size]="14" /><span><strong>{{ approval.action }}</strong>@if (approval.summary) {<span> · {{ approval.summary }}</span>}</span></p>
+          }
+        }
+        @case ('plan') {
+          <ol class="plan" [attr.aria-label]="(item.plan?.length ?? 0) + ' tasks to start'">
+            @for (entry of item.plan ?? []; track entry.key; let index = $index) {
+              <li>
+                <span class="number">{{ index + 1 }}</span>
+                <span class="entry">
+                  <span class="entry-title">{{ entry.title }}</span>
+                  @if (entry.brief) {<span class="detail">{{ entry.brief }}</span>}
+                </span>
+                @if (entry.after) {<span class="after">{{ entry.after }}</span>}
+              </li>
+            }
+          </ol>
+        }
+        @default {
+          <fieldset [disabled]="saving()">
+            <legend class="visually-hidden">{{ item.question }}</legend>
+            @for (option of pickables(); track option.id; let index = $index) {
+              <label [class.selected]="picked() === option.id" [class.retry]="option.id === 'retry'">
+                <input type="radio" [name]="base + '-choice'" [attr.data-option]="option.id" [checked]="picked() === option.id" (change)="pick(option.id)" />
+                <span class="label">
+                  <span class="option">{{ option.label }}@if (option.suggested) {<small>suggested</small>}</span>
+                  @if (option.detail) {<span class="detail">{{ option.detail }}</span>}
+                </span>
+                @if (index < 9) {<ex-kbd aria-hidden="true">{{ index + 1 }}</ex-kbd>}
+              </label>
+            }
+            <label class="custom" [class.selected]="picked() === custom">
+              <input type="radio" [name]="base + '-choice'" [attr.data-option]="custom" [checked]="picked() === custom" (change)="pick(custom)" aria-label="Something else" />
+              <input class="custom-text" type="text" placeholder="Something else…" aria-label="Something else: your answer" [value]="customText()"
+                (focus)="pick(custom)" (input)="setCustom(text($event))" />
+            </label>
+          </fieldset>
+        }
+      }
+
+      @if (item.kind !== 'plan') {
+        <ex-fold [open]="noting()">
+          <div class="note-wrap"><input #noteField class="note" type="text" [placeholder]="'A note for ' + item.lead.title" [value]="note()"
+            (input)="setNote(text($event))" [attr.aria-label]="'Note for ' + item.lead.title" [attr.tabindex]="noting() ? null : -1" [disabled]="saving()" /></div>
+        </ex-fold>
+      }
+
+      @if (phase() === 'error') {
+        <p class="error" role="alert">
+          <ex-status-glyph status="failed" [size]="14" aria-hidden="true" />
+          <span>Couldn't send. {{ lifecycle()?.error }}</span>
+          <button exButton variant="secondary" size="sm" type="button" (click)="retry()">Retry</button>
+        </p>
+      }
+
+      <footer>
+        @if (item.kind !== 'plan' && !noting()) {
+          <button class="quiet-action" type="button" [disabled]="saving()" (click)="openNote()"><ex-icon name="pencil" [size]="12" />Note</button>
+        }
+        @if (canRemember()) {
+          <label class="remember">
+            <input type="checkbox" [checked]="remember()" [disabled]="saving()" (change)="toggleRemember()" />
+            Next time, let the lead decide these
+          </label>
+        }
+        <span class="actions">
+        @switch (item.kind) {
+          @case ('approval') {
+            <button exButton variant="ghost" size="sm" type="button" data-answer="decline" [disabled]="saving()" (click)="respond({ kind: 'decline' })">
+              Decline<ex-kbd aria-hidden="true">2</ex-kbd>
+            </button>
+            <button exButton variant="primary" size="sm" type="button" data-answer="approve" [disabled]="saving()" (click)="respond({ kind: 'approve' })">
+              <ex-ease-swap [value]="saving() ? 'Sending…' : item.approval?.primaryLabel ?? 'Approve'" />
+              @if (!item.approval?.deliberate) {<ex-kbd aria-hidden="true">1</ex-kbd>}
+            </button>
+          }
+          @case ('plan') {
+            <button exButton variant="ghost" size="sm" type="button" [disabled]="saving()" (click)="changePlan.emit(item.id)">Change</button>
+            <button exButton variant="primary" size="sm" type="button" [disabled]="saving()" (click)="respond({ kind: 'start' })">
+              <ex-ease-swap [value]="saving() ? 'Starting…' : 'Start ' + (item.plan?.length ?? 0) + ((item.plan?.length ?? 0) === 1 ? ' task' : ' tasks')" /><ex-kbd aria-hidden="true">↵</ex-kbd>
+            </button>
+          }
+          @default {
+            <button exButton variant="ghost" size="sm" type="button" [disabled]="saving()" (click)="delegate()">
+              Let the lead decide<ex-kbd aria-hidden="true">L</ex-kbd>
+            </button>
+            <button exButton variant="primary" size="sm" type="button" [disabled]="!choice() || saving()" (click)="send()">
+              <ex-ease-swap [value]="sendLabel()" /><ex-kbd aria-hidden="true">↵</ex-kbd>
+            </button>
+          }
+        }
+        </span>
+      </footer>
+    } @else {
+      <p #settledLine class="settled-line" tabindex="-1" [attr.data-phase]="phase()" [id]="base + '-question'">
+        @switch (phase()) {
+          @case ('withdrawn') {
+            <ex-icon name="x" [size]="14" />
+            <span class="line"><span class="visually-hidden">{{ item.question }}. </span>Withdrawn: {{ lifecycle()?.withdrawnReason ?? item.withdrawnReason ?? 'it no longer needs you' }}</span>
+          }
+          @case ('conflict') {
+            <ex-icon name="chat" [size]="14" />
+            <span class="line"><span class="visually-hidden">{{ item.question }}. </span>Answered in another window: <strong>{{ settled()?.label }}</strong></span>
+          }
+          @default {
+            <ex-status-glyph status="done" [size]="14" aria-hidden="true" />
+            <span class="line">
+              <span class="visually-hidden">{{ item.question }}. </span>
+              @if (settled(); as result) {
+                @if (result.by === 'lead') {<span>{{ item.lead.title }} decided </span><strong>{{ result.label }}</strong>}
+                @else if (result.by === 'timeout') {Answered for you: <strong>{{ result.label }}</strong>}
+                @else if (result.delegated) {Left to the lead: <strong>{{ result.label }}</strong>}
+                @else {You chose <strong>{{ result.label }}</strong>}
+                @if (result.note) {<span class="result-note"> · “{{ result.note }}”</span>}
+              }
+            </span>
+            <span class="sent">
+              @if (settled()?.remember) {<span>It decides these next time</span>@if (settled()?.ruleScope; as scope) {<span> · {{ scope }}</span>}}
+              @else {<span>Sent to {{ item.lead.title }}</span>}
+              @if (phase() === 'acted') {<span> · acted {{ actedAge() === 'now' ? 'just now' : actedAge() + ' ago' }}</span>}
+            </span>
+            <button class="quiet-action" type="button" (click)="addNote.emit(item.id)">Add a note</button>
+          }
+        }
+      </p>
+    }
+    <p class="visually-hidden" role="status">{{ announcement() }}</p>
+  </div>
+</section>

@@ -1,0 +1,72 @@
+@let lead = mode() === 'lead';
+<div class="start">
+  <ex-segmented class="switch" label="Who drives it" size="sm" [options]="modes" [value]="mode()" (changed)="change($event)" />
+  <span class="mark" aria-hidden="true">
+    <span class="tile task"><ex-icon name="task" [size]="20" /></span>
+    <ex-lead-mark class="tile lead" size="lg" [hue]="hue()" />
+  </span>
+  <h1><ex-ease-swap [value]="heading()" /></h1>
+  <p class="lede">
+    <span class="line task" [attr.aria-hidden]="lead">You and one agent, on a new branch. You steer it as it goes.</span>
+    <span class="line lead" [attr.aria-hidden]="!lead">A lead plans it, runs tasks side by side and answers its agents. You get only the decisions, each with a brief.</span>
+  </p>
+  <div class="where" role="group" aria-label="Where it runs">
+    @if (project(); as item) {
+      @if (projectPickable()) {
+        <button class="pick" type="button" [attr.aria-label]="'Project: ' + item.name + '. Change'" (click)="request($event, 'project')">
+          <span class="swatch" [style.background]="'var(--project-' + (item.hue ?? 'steel') + ')'"></span>{{ item.name }}<ex-icon name="chevron-down" [size]="12" />
+        </button>
+      } @else {
+        <span class="chip plain">{{ item.name }}</span>
+      }
+    }
+    @if (repo(); as name) {
+      @if (repoPickable()) {
+        <button class="pick mono" type="button" [attr.aria-label]="'Repository: ' + name + '. Change'" (click)="request($event, 'repo')">
+          <ex-icon name="repo" [size]="12" />{{ name }}<ex-icon name="chevron-down" [size]="12" />
+        </button>
+      } @else {
+        <span class="chip mono"><ex-icon name="repo" [size]="12" />{{ name }}</span>
+      }
+    }
+    @if (!lead) {
+      <button class="pick" type="button" (click)="request($event, 'branch')"
+        [attr.aria-label]="existingBranch() ? 'Branch: ' + branch() + ', existing branch. Change' : 'Branch: ' + (branch() || 'a new branch') + ' from ' + base() + '. Change'">
+        <ex-icon name="branch" [size]="12" />
+        <span class="mono strong">{{ branch() || 'new branch' }}</span>
+        <span>@if (existingBranch()) {· existing} @else {from {{ base() }}}</span>
+        <ex-icon name="chevron-down" [size]="12" />
+      </button>
+    } @else {
+      <span class="chip mono" [attr.aria-label]="base() + ', read only'">{{ base() }} · read only</span>
+      @if (crew(); as preset) {
+        <button class="pick" type="button" [attr.aria-label]="'Tasks run on ' + preset.label + '. Change'" (click)="request($event, 'crew')">
+          Tasks on <strong>{{ preset.label }}</strong><ex-icon name="chevron-down" [size]="12" />
+        </button>
+      }
+      <ex-dropdown class="autonomy" label="Autonomy" prefix="Autonomy:" appearance="quiet" [options]="autonomyOptions" [value]="autonomy()" (changed)="setAutonomy($event)" />
+    }
+  </div>
+  <div class="composer"><ng-content /></div>
+  <ex-fold [open]="!!error()">
+    <p class="error" [attr.role]="error() ? 'alert' : null">
+      <ex-icon name="x" [size]="13" />
+      <span>Couldn't {{ startLabel().toLowerCase() }}: {{ error() }}</span>
+      <button type="button" class="link" (click)="retry.emit()">Retry</button>
+    </p>
+  </ex-fold>
+  <ex-fold [open]="!lead && suggestLead()">
+    <p class="hint">
+      <ex-lead-mark [hue]="hue()" />
+      <span>This reads like several tasks.</span>
+      <button type="button" class="link" (click)="giveToLead()">Give it to a lead<ex-kbd>⌘L</ex-kbd></button>
+    </p>
+  </ex-fold>
+  <ex-fold [open]="lead && examples().length > 0">
+    <ul class="examples" aria-label="Example goals">
+      @for (text of examples().slice(0, 3); track text) {
+        <li><button type="button" (click)="example.emit(text)">{{ text }}</button></li>
+      }
+    </ul>
+  </ex-fold>
+</div>

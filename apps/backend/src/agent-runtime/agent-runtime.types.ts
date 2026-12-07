@@ -182,7 +182,7 @@ export interface AgentPromptOptions {
   /** Pass false to return once the harness owns this specific prompt. */
   waitForCompletion?: boolean;
   /** Desktop persists its dispatch fence immediately before the runtime accepts or writes this prompt. */
-  beforeDispatch?: () => void;
+  beforeDispatch?: (disposition?: AgentPromptDisposition) => void;
   onAccepted?: (disposition: AgentPromptDisposition) => void;
 }
 

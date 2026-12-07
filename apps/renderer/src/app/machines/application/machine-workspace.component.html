@@ -1,5 +1,5 @@
 <div class="workspace-frame" [class.ex-offline]="store.offline() || !active()" [class.onboarding]="onboarding() && launch() !== 'flying'" [attr.inert]="onboarding() && launch() !== 'flying' ? '' : null" [attr.aria-hidden]="onboarding() && launch() !== 'flying' ? 'true' : null">
-  <ex-app-shell #shell [titleBar]="false" [panelOpen]="panelOpen()" [wideReview]="wideReview()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (panelExpandRequested)="wideReview.set(true)" (reviewExited)="wideReview.set(false)">
+  <ex-app-shell #shell [titleBar]="false" [panelOpen]="shellPanelOpen()" [wideReview]="wideReview()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (panelExpandRequested)="wideReview.set(true)" (reviewExited)="wideReview.set(false)">
     <ex-workspace-project-rail shellRail />
     <ex-workspace-navigation shellSidebar />
     <div shellMain class="main-content">
@@ -13,8 +13,15 @@
       }
       </div></div></div></ex-fold>
       <ex-fold class="snapshot-region" [open]="store.offline()"><p class="as-of" role="status">As of {{ store.asOfLabel() }} · updates resume when {{ machine().name }} is back</p></ex-fold>
-      @if (store.chatOpen()) {
+      @if (leadsMain(); as view) {
+        @switch (view.kind) {
+          @case ('lead') { <ex-lead-view [active]="active()" [panelOpen]="panelOpen()" [machineName]="machine().name" (panelToggle)="togglePanel()" (sourceRequested)="openLeadSource($event)" /> }
+          @case ('queue') { <ex-decision-queue-view /> }
+          @case ('start') { <ex-work-start-view [mode]="view.kind === 'start' ? view.mode : 'task'" (modeChange)="setStartMode($event)" /> }
+        }
+      } @else if (store.chatOpen()) {
         <ex-workspace-task-header [panelOpen]="panelOpen()" (panelToggle)="togglePanel()" (changesRequested)="reviewWorkingTree()" />
+        <ex-lead-owner-line />
         @if (workspaceNotice(); as notice) {
           <div class="workspace-recovery" [class.attention]="notice.tone === 'attention'" role="status">
             @if (notice.tone === 'working') { <ex-status-glyph status="running" [size]="14" /> } @else { <ex-icon name="workspace" [size]="16" /> }
@@ -30,7 +37,8 @@
           [nativeSidebar]="true" [nativeAgent]="store.selectedNativeAgent()"
           (nativeAgentsObserved)="store.observeNativeAgents($event)" (nativeAgentRequested)="store.openNativeAgent($event)"
           (nativeAgentClosed)="backFromNativeAgent()"
-          [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)" />
+          [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)"
+          [composerNote]="leadsModel.composerNote()" [requestNote]="leadsModel.requestNote()" (requestNoteAction)="openSessionDecision()" />
       } @else if (store.pendingTask(); as task) {
         @if (task.setupIssue?.closeFailed) {
           <ex-workspace-task-header #closeRecovery [closeRecovery]="task" />
@@ -64,7 +72,9 @@
         </section>
       }
     </div>
-    <ex-workspace-panels [codeActions]="workspaceCode.actions() ?? null" [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" shellPanel [panel]="panel()" [appsVisible]="panel() === 'apps' || (taskApps()?.hasActiveApp() ?? false)" [artefactsVisible]="store.taskArtefactsAvailable()" [artefactsUnread]="artefacts.unread()" (panelChange)="store.selectPanel($event)" [wide]="shell.panelWide()" (wideChange)="wideReview.set($event)" (closed)="closePanel()">
+    @if (leadPanel()) { <ex-lead-panel shellPanel class="lead-panel" [leadId]="queueLead()" (closed)="closePanel()" /> }
+    <ex-workspace-panels [hidden]="leadPanel()" [codeActions]="workspaceCode.actions() ?? null" [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" shellPanel [panel]="panelView()" [tasksVisible]="selectedTaskLead() !== null" [appsVisible]="panel() === 'apps' || (taskApps()?.hasActiveApp() ?? false)" [artefactsVisible]="store.taskArtefactsAvailable()" [artefactsUnread]="artefacts.unread()" (panelChange)="choosePanel($event)" [wide]="shell.panelWide()" (wideChange)="wideReview.set($event)" (closed)="closePanel()">
+      @if (selectedTaskLead(); as leadId) { <ex-lead-panel workspaceTasks #workspaceTasks [leadId]="leadId" [chrome]="false" /> }
       <ex-code-panel workspaceCode #workspaceCode [target]="codeTarget()" [file]="codeFile()" [taskName]="store.selectedTask()?.name ?? ''" [branch]="store.selectedTask()?.branchName ?? ''" [active]="panelOpen() && panel() === 'code' && active()" [retained]="shell.panelPresent() && panel() === 'code' && active()" [panelResizing]="shell.panelResizing()" [connected]="!store.offline()" [wide]="shell.panelWide()" (wideChange)="wideReview.set($event)" />
       <ng-container workspaceTerminal #workspaceTerminal>
         @defer (when terminalVisible()) {
@@ -102,3 +112,4 @@
   <div class="onboarding-layer" [class.flying]="launch() === 'flying'"><ex-workspace-onboarding [launching]="launch() === 'flying'" (projectSubmitted)="projectSubmitted($event)" /></div>
 }
 <ex-workspace-dialogs />
+<ex-lead-move-receipt />

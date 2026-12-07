@@ -1,4 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { OrchestratorCheckoutModule } from '../orchestrators/checkout.service.js';
 import { ClaudeHooksModule } from '../claude-hooks/claude-hooks.module.js';
 import { SessionsModule } from '../sessions/sessions.module.js';
 import { SessionTitleModule } from '../session-title/session-title.module.js';
@@ -14,6 +15,7 @@ import { TurnChangesModule } from '../agent-runtime/turn-changes.module.js';
 
 @Module({
   imports: [
+    OrchestratorCheckoutModule,
     TurnChangesModule,
     forwardRef(() => SessionsModule),
     ClaudeHooksModule,

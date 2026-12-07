@@ -686,6 +686,14 @@ test('project reads validate names, activity summaries, scope and sender', async
     reply = { ...legacy, totalActivity };
     assert.equal((await list()).error.code, 'invalid-response');
   });
+  await context.test('forwards only an explicit lead-attention opt-in', async () => {
+    reply = { items: [], nextCursor: null };
+    await list();
+    assert.equal(new URL(requests.at(-1), url).searchParams.has('leadAttention'), false);
+    await handlers.get('workspace:projects')(event, scope, { limit: 1, leadAttention: true });
+    assert.equal(new URL(requests.at(-1), url).searchParams.get('leadAttention'), 'true');
+    for (const invalid of [false, 'true', 1]) assert.throws(() => handlers.get('workspace:projects')(event, scope, { limit: 1, leadAttention: invalid }));
+  });
   const reads = requests.length;
   client.reset(42);
   assert.equal((await check(event, scope, 'Stale')).error.code, 'stale-scope');

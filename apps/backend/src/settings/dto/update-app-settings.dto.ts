@@ -64,6 +64,12 @@ class SessionToolbarButtonDto implements SessionToolbarButtonSetting {
 
 export class UpdateAppSettingsDto {
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  leadsMaxRunningAgents?:number;
+
+  @IsOptional()
   @IsString()
   @IsIn(CLAUDE_SESSION_SURFACES)
   defaultClaudeSessionSurface?: DefaultClaudeSessionSurface;

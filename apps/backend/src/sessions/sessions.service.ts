@@ -115,9 +115,8 @@ export class SessionsService extends EventEmitter {
     const resolved = await this.resolveSessionWorkspace(dto);
     let sessionName = dto.name;
     const surface = this.normalizeSurface(dto.surface);
-    const activeAgentProvider = await this.resolveInitialAgentProvider(
-      dto.activeAgentProvider,
-    );
+    const hostCheckout = resolved.role === 'lead_checkout';
+    const activeAgentProvider = hostCheckout ? 'codex' : await this.resolveInitialAgentProvider(dto.activeAgentProvider);
     await this.assertFolderAcceptsSession(
       dto.folderId,
       dto.repoId,
@@ -244,6 +243,7 @@ export class SessionsService extends EventEmitter {
     worktreePath?: string;
   }): Promise<{
     workspaceId: number | null;
+    role?: 'task'|'lead_checkout';
     branchName: string;
     worktreePath: string;
   }> {
@@ -263,6 +263,7 @@ export class SessionsService extends EventEmitter {
       const branchName = await this.resolveCurrentBranch(workspace.path);
       return {
         workspaceId: workspace.id,
+        role:workspace.role,
         branchName: branchName ?? 'detached',
         worktreePath: workspace.path,
       };
@@ -282,6 +283,7 @@ export class SessionsService extends EventEmitter {
       const current = await this.assertWorkspaceLinked(workspace);
       return {
         workspaceId: current.id,
+        role:current.role,
         branchName:
           (await this.resolveCurrentBranch(current.path)) ?? 'detached',
         worktreePath: current.path,
@@ -496,6 +498,7 @@ export class SessionsService extends EventEmitter {
         workspaceName: schema.workspaces.name,
         workspaceArchivedAt: schema.workspaces.archivedAt,
         workspaceTaskState: schema.workspaces.taskState,
+        workspaceRole: schema.workspaces.role,
       })
       .from(schema.sessions)
       .innerJoin(schema.repos, eq(schema.sessions.repoId, schema.repos.id))
@@ -515,7 +518,7 @@ export class SessionsService extends EventEmitter {
       repoColor,
       workspaceName,
       workspaceArchivedAt,
-      workspaceTaskState,
+      workspaceTaskState, workspaceRole,
     } = rows[0];
     return this.withInferredActiveAgentProvider({
       ...session,
@@ -524,6 +527,7 @@ export class SessionsService extends EventEmitter {
       workspaceName,
       workspaceArchivedAt,
       workspaceTaskState,
+      ...(workspaceRole === 'lead_checkout' ? {workspaceRole} : {}),
     });
   }
 
@@ -810,6 +814,7 @@ export class SessionsService extends EventEmitter {
     }
 
     const session = await this.findOne(id);
+    if (normalized !== 'codex' && session.workspaceRole === 'lead_checkout') throw new ConflictException('This checkout requires a read-only lead harness.');
     if (session.activeAgentProvider === normalized) {
       return session;
     }

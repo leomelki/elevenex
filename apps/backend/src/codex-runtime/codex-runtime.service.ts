@@ -33,6 +33,10 @@ import { randomUUID } from 'crypto';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import { claudeToolInteractions, type SessionAgentSelection } from '../database/schema/index.js';
+import { orchestratorThreadConfig, verifyOrchestratorTools } from './codex-orchestrator-policy.js';
+import { bindOrchestratorTurn } from '../orchestrators/chat-records.js';
+import { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
+import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -261,6 +265,7 @@ export class CodexRuntimeService
     private readonly mcpAgentTokens: McpAgentTokenService,
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Optional() private readonly turnChanges?: TurnChangesService,
+    @Optional() private readonly leadCheckout?: OrchestratorCheckout,
   ) {
     super();
     this.backgroundTerminals = new CodexBackgroundTerminals(
@@ -1758,7 +1763,7 @@ export class CodexRuntimeService
   }
 
   private queuePromptIfBusy(
-    sessionId: number, prompt: string, images: AgentImageInput[], beforeDispatch?: () => void,
+    sessionId: number, prompt: string, images: AgentImageInput[], beforeDispatch?: AgentPromptOptions['beforeDispatch'],
   ): boolean {
     if (this.unconfirmedStops.has(sessionId)) {
       this.emitRunState(sessionId);
@@ -1768,7 +1773,7 @@ export class CodexRuntimeService
       this.activeRuns.has(sessionId) ||
       this.runtimeStates.get(sessionId)?.queuePaused
     ) {
-      beforeDispatch?.();
+      beforeDispatch?.('queued');
       const state = this.ensureRuntimeState(sessionId);
       state.pendingPrompts = [
         ...state.pendingPrompts,
@@ -2680,6 +2685,7 @@ export class CodexRuntimeService
     cwd: string,
   ): void {
     if (event.type === 'user.message') {
+      if(this.activeRuns.get(sessionId)?.orchestratorHost)bindOrchestratorTurn(this.db,sessionId,event.message.id,event.message.text);
       const existing = state.liveItems.find(item => item.id === event.message.id);
       if (existing?.content === event.message.text) return;
       // Explicitly submitted answers remain tool receipts, including when an
@@ -4460,7 +4466,14 @@ export class CodexRuntimeService
         state.selectedPermissionMode = policy.permissionMode;
         state.planMode = policy.planMode;
       }
-      const permissionOptions = state.planMode
+      const isLead = session.workspaceRole === 'lead_checkout';
+      const hostRun=this.activeRuns.get(sessionId);
+      if (hostRun) hostRun.orchestratorHost = isLead;
+      if (isLead) {
+        if (!this.leadCheckout) throw new Error('Lead checkout not available.');
+        await this.leadCheckout.refresh(sessionId, signal);
+      }
+      const permissionOptions = isLead || state.planMode
         ? {
             sandboxMode: 'read-only' as const,
             approvalPolicy: 'never' as const,
@@ -4474,7 +4487,7 @@ export class CodexRuntimeService
           })
         : undefined;
       if (signal.aborted) return;
-      const instructions = isMission
+      const instructions = isLead ? ORCHESTRATOR_INSTRUCTIONS : isMission
         ? buildMetaAgentPrompt(session.agentAutonomyMode)
         : artefactDirectory
           ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
@@ -4512,7 +4525,7 @@ export class CodexRuntimeService
         sandbox: permissionOptions.sandboxMode,
         approvalPolicy: approvalMap[permissionOptions.approvalPolicy],
         approvalsReviewer,
-        config: this.elevenexMcpConfig(mcpAgentToken),
+        config: isLead ? await orchestratorThreadConfig(this.appServer,worktreePath,this.elevenexMcpConfig(mcpAgentToken)) : this.elevenexMcpConfig(mcpAgentToken),
       };
 
       const startFreshThread = async (): Promise<string> => {
@@ -4570,6 +4583,7 @@ export class CodexRuntimeService
       // right thread.
       const activeRun = this.activeRuns.get(sessionId);
       if (activeRun) activeRun.threadId = threadIdFilter;
+      if(isLead)await verifyOrchestratorTools(this.appServer,threadIdFilter);
 
       // Now start the turn.
       if (signal.aborted || activeRun?.interruptRequested) return;

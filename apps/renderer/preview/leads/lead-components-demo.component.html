@@ -1,0 +1,76 @@
+<div class="demo" [attr.data-scene]="scene()">
+  <div class="toolbar">
+    <ex-segmented label="Scene" size="sm" [options]="scenes" [value]="scene()" (changed)="scene.set($event === 'start' ? 'start' : 'lead')" />
+    <span class="log" aria-live="polite">{{ log()[0] ?? '' }}</span>
+  </div>
+
+  @if (scene() === 'lead') {
+    <div class="workspace" [class.panel-open]="panelOpen()">
+      <nav class="sidebar glass" aria-label="Sidebar">
+        <ex-lead-outline
+          [leads]="shownLeads()"
+          [tasks]="tasks"
+          [selectedLead]="selectedLead()"
+          [selectedTask]="selectedTask()"
+          [selectedSession]="selectedSession()"
+          [folds]="folds()"
+          [sectionCollapsed]="sectionCollapsed()"
+          [hasMoreLeads]="false"
+          (leadSelected)="selectLead($event)"
+          (foldChange)="fold($event)"
+          (sectionCollapsedChange)="sectionCollapsed.set($event)"
+          (selectSession)="selectSession($event)"
+          (plannedSelected)="note('Planned entry ' + $event.entryKey)"
+          (addSession)="note('New session in ' + $event)"
+          (newLead)="scene.set('start'); mode.set('lead')"
+        />
+      </nav>
+
+      <main class="main glass">
+        <ex-lead-header [lead]="header()" [panelOpen]="panelOpen()" (panelToggle)="panelOpen.set(!panelOpen())" (action)="headerAction($event)" />
+        <div class="chat">
+          <p class="turn">I split the settings work into three tasks by file, so they never collide.</p>
+          <ex-lead-plan [entries]="recordPlan()" [proposed]="!planStarted()" [starting]="planStarting()"
+            (start)="startPlan()" (changeRequested)="note('Change the plan')" (openTask)="selectSession({ taskId: $event, sessionId: $event + '-0' })" />
+          <p class="turn">The checkout plan, as a record (no live state):</p>
+          <ex-lead-plan [entries]="entries()" (openTask)="selectSession({ taskId: $event, sessionId: $event + '-0' })" />
+        </div>
+      </main>
+
+      @if (panelOpen()) {
+        <aside class="panel glass" aria-label="Tasks">
+          <ex-lead-tasks
+            [lead]="{ id: 'checkout', title: 'Checkout revamp', health: 'ok' }"
+            [entries]="entries()"
+            [selectedTask]="selectedTask()"
+            [messageStates]="messageStates()"
+            (openTask)="selectSession({ taskId: $event, sessionId: $event + '-0' })"
+            (openDecision)="note('Open decision for ' + $event)"
+            (messageRequested)="message($event)"
+            (takeOver)="takeOver($event)"
+            (stopRequested)="note('Stop ' + $event)"
+            (retryLead)="note('Retry lead')"
+          />
+          <ex-lead-tasks class="stuck" [lead]="{ id: 'stuck', title: 'Checkout revamp for mobile web', health: 'stuck', stoppedAt: '14:02' }"
+            [entries]="entries().slice(0, 2)" (retryLead)="note('Retry the stuck lead')" />
+        </aside>
+      }
+    </div>
+  } @else {
+    <main class="start glass">
+      <ex-work-start [(mode)]="mode" [(autonomy)]="startAutonomy" [project]="payments" [projectPickable]="true" repo="payments-api" [repoPickable]="true"
+        [branch]="draft() ? 'feat/' + draft().toLowerCase().split(' ').slice(0, 3).join('-') : ''" base="main" [crew]="crew"
+        [suggestLead]="suggestLead()" [examples]="examples" [error]="startError()"
+        (example)="draft.set($event)" (retry)="submitStart(draft())"
+        (projectRequested)="note('Pick a project')" (repoRequested)="note('Pick a repository')"
+        (branchRequested)="note('Pick a branch')" (crewRequested)="note('Pick the task preset')">
+        <ex-composer [agent]="mode() === 'lead' ? leadAgent : taskAgent" [showFork]="false" [showSavePreset]="false" [(draft)]="draft"
+          [submitLabel]="startLabel()" [clearOnSubmit]="false"
+          [permissionChoices]="mode() === 'lead' ? autonomyChoices : undefined" [permission]="mode() === 'lead' ? startAutonomy() : 'ask'"
+          (permissionChanged)="mode() === 'lead' && setStartAutonomy($event)"
+          [placeholder]="mode() === 'lead' ? 'Describe the goal. Your lead takes it from there.' : 'Describe the task. The agent starts on a new branch.'"
+          (submitted)="submitStart($event.text)" />
+      </ex-work-start>
+    </main>
+  }
+</div>

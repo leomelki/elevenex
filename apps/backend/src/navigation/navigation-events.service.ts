@@ -11,6 +11,23 @@ export class NavigationEventsService
   implements OnModuleDestroy
 {
   private currentRevision = 0;
+  private orchestratorRevision = 0;
+  get leadsRevision(): number { return this.orchestratorRevision; }
+  private readonly leadChanges: { revision:number; domainVersion:number; id?:number; decisions:boolean; closed:boolean }[]=[];
+  private droppedLeadRevision=0;
+  orchestratorChangesSince(after:number) {
+    if(after<this.droppedLeadRevision || after>this.currentRevision)return undefined;
+    const changes=this.leadChanges.filter(e=>e.revision>after);
+    if(!changes.length || changes.some(e=>e.id===undefined))return undefined;
+    return {from:changes[0].domainVersion-1,ids:[...new Set(changes.map(e=>e.id!))],decisions:changes.some(e=>e.decisions),closed:changes.some(e=>e.closed)};
+  }
+  orchestratorChanged(id?:number, decisions=false, closed=false): void {
+    this.orchestratorRevision++;
+    this.leadChanges.push({revision:this.currentRevision+1,domainVersion:this.orchestratorRevision,id,decisions,closed});
+    if(this.leadChanges.length>128)this.droppedLeadRevision=this.leadChanges.shift()!.revision;
+    this.invalidate();
+    this.emit('orchestrator-changed');
+  }
   private destroyed = false;
   private readonly appOpens = new Map<string, { revision: number; runId: string; taskId: number; sessionId: number }>();
   private readonly terminalOpens = new Map<string, { revision: number; runId: string; taskId: number; sessionId: number }>();

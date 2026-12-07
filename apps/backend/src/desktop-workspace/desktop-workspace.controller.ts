@@ -68,6 +68,7 @@ export class DesktopWorkspaceController {
       ...(terminalOpens.length ? { terminalOpens } : {}),
       ...(appOpens.length ? { appOpens } : {}),
       ...(artefactChanges.length ? { artefactChanges } : {}),
+      ...(response.req && hasAppViewerAccess(response.req) ? { leads: true, leadsRevision: this.navigation.leadsRevision, ...(after!==undefined?{leadChanges:this.navigation.orchestratorChangesSince(Number(after))}:{}) } : {}),
       revision: this.navigation.revision,
       version: 1,
       revisionWait: true,

@@ -5,6 +5,7 @@ export function needsDesktopViewerAccess(line: string): boolean {
   if (!match) return false;
   const [, method, target] = match;
   if (!target) return false;
+  if (method === 'POST' && /^\/api\/desktop-workspace\/orchestrators\/[A-Za-z]+$/.test(target)) return true;
   if (
     method !== "DELETE" &&
     /^\/api\/(?:task-apps\/[1-9]\d*(?:\/[a-f0-9-]{36}\/(?:approve|stop|output|stream|watch|setup-settings|setup-helper))?|desktop-workspace\/revision(?:\?after=\d+)?)$/i.test(

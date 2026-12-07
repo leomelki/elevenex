@@ -7,7 +7,7 @@ import { BranchesModule } from '../branches/branches.module.js';
 import { ClaudeHooksModule } from '../claude-hooks/claude-hooks.module.js';
 import { UserTerminalModule } from '../user-terminal/user-terminal.module.js';
 import { ActionsModule } from '../actions/actions.module.js';
-import { TaskGitService } from './task-git.service.js';
+import { TaskGitModule } from './task-git.module.js';
 import { TaskWorktreeAllocator } from './task-worktree-allocator.service.js';
 import { RuntimeVideoHost } from '../desktop-browser/runtime-video-host.js';
 import { TaskAppJournal } from '../task-apps/task-app-journal.js';
@@ -18,6 +18,7 @@ import { WorktreeContextModule } from '../worktree-context/worktree-context.modu
 
 @Module({
   imports: [
+    TaskGitModule,
     ProjectsModule,
     SessionsModule,
     WorktreeContextModule,
@@ -33,10 +34,9 @@ import { WorktreeContextModule } from '../worktree-context/worktree-context.modu
     { provide: RuntimeVideoHost, useFactory: () => new RuntimeVideoHost() },
     TaskAppJournal,
     TaskAppHost,
-    TaskGitService,
     TaskWorktreeAllocator,
     TasksService,
   ],
-  exports: [TasksService, TaskGitService, TaskAppHost, RuntimeVideoHost],
+  exports: [TasksService, TaskGitModule, TaskAppHost, RuntimeVideoHost],
 })
 export class TasksModule {}

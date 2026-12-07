@@ -1,6 +1,6 @@
 # Leads (orchestrator agents): final product model and implementation plan
 
-Status: **ready to implement**. This document supersedes the earlier draft of this plan. It merges
+Status: **opt-in implementation**. See the [current workflow and supported engine capabilities](../apps/backend/src/orchestrators/README.md). This document supersedes the earlier draft of this plan. It merges
 that draft with two audits of the design (gallery v16 and the `/leads` study), and it settles each
 point where they disagreed. When this plan conflicts with the brand book's Leads section, the
 component specifications or the `/leads` study, **this plan wins**. Phase 0 brings those documents

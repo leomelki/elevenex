@@ -9,6 +9,8 @@
   [inspectTool]="store.tools.provider()"
   [toolImages]="media.toolImages()"
   [exchanges]="exchanges()"
+  [exchangeBefore]="exchangeBefore()"
+  [exchangeAfter]="exchangeAfter()"
   [agentNavigationDisabled]="agentNavigationDisabled()"
   (agentRequested)="agentIntent($event)"
   [promptEditing]="!archived() && !workspaceUnavailable()"
@@ -70,6 +72,14 @@
         <span role="alert">{{ error }}</span>
         <button exButton variant="ghost" size="sm" [disabled]="store.loading() || store.offline()" (click)="latest()">Refresh</button>
       </div>
+    }
+    @if (requestNote(); as note) {
+      @if (store.state()?.permission || store.state()?.question) {
+        <p class="request-note" role="note">
+          <span>{{ note.text }}</span>
+          @if (note.action) { <button exButton variant="ghost" size="sm" type="button" (click)="requestNoteAction.emit()">{{ note.action }}</button> }
+        </p>
+      }
     }
     @if (store.state()?.permission; as request) {
       <ex-approval-card
@@ -402,6 +412,7 @@
         </div>
       }
     }
+    @if (composerNote()) { <p class="composer-note">{{ composerNote() }}</p> }
     <ex-composer
       [attr.inert]="presetEditing() ? '' : null"
       [clearOnSubmit]="false"
@@ -420,22 +431,23 @@
       (waitingEditing)="store.outbox?.setEditing($event)"
       (reconnectRequested)="reconnectRequested.emit()"
       [stoppable]="!store.confirmingLiveState() && !!store.state()?.canInterrupt"
-      [mode]="store.state()?.plan ? 'plan' : 'code'"
-      [modeAvailable]="store.state()?.controls?.plan !== false"
+      [mode]="hostControls() || !store.state()?.plan ? 'code' : 'plan'"
+      [modeAvailable]="!hostControls() && store.state()?.controls?.plan !== false"
       [agent]="agent()"
       [harnesses]="harnesses()"
-      [agentLocked]="store.state()?.providerLocked !== false"
+      [agentLocked]="!!hostControls() || store.state()?.providerLocked !== false"
+      [agentReadOnly]="!!hostControls()"
       [settingsDisabled]="
         store.offline() || store.waitingPending() || !!store.uncertain() || !store.state() ||
         (store.state()?.provider === 'antigravity' && store.state()?.canInterrupt === true)
       "
-      [settingsBusy]="!!store.busy() || store.sending() || store.loading()"
       [modelsLoading]="modelCatalog.loading()"
       [modelsRefreshAvailable]="canRefreshModels()"
       [modelsError]="modelCatalog.error()"
       (modelsRefreshRequested)="refreshModels()"
       [showFork]="false"
       [showSavePreset]="
+        !hostControls() &&
         store.state()?.presets !== undefined &&
         store.state()?.providerLocked === false &&
         presetFlow.presets().length < 24
@@ -443,14 +455,17 @@
       (savePreset)="presetFlow.createPresetFromAgent($event)"
       [reasoningAvailable]="!!store.state()?.controls?.reasoning"
       [fastAvailable]="fastAvailable()"
-      [permission]="store.state()?.permissionMode || ''"
-      [permissionChoices]="permissions()"
+      [permission]="hostControls()?.value ?? (store.state()?.permissionMode || '')"
+      [permissionChoices]="hostControls()?.choices ?? permissions()"
+      [permissionAriaLabel]="hostControls()?.label ?? 'Permissions'"
+      [permissionVisibleLabel]="hostControls()?.label ?? ''"
+      [settingsBusy]="!!hostControls()?.busy || !!store.busy() || store.sending() || store.loading()"
       (modeChanged)="
         store.perform({ type: 'plan', enabled: $event === 'plan' })
       "
       (agentChanged)="agentChanged($event)"
       (permissionChanged)="
-        store.perform({ type: 'permission-mode', mode: $event })
+        hostControls() ? hostControlChange.emit($event) : store.perform({ type: 'permission-mode', mode: $event })
       "
       [showTools]="false"
       [attachmentsEnabled]="!!store.state()?.attachments"
@@ -474,7 +489,7 @@
       [queueDisabled]="store.offline() || !!store.busy() || store.sending() || !!store.uncertain()"
       [placeholder]="
         workspaceUnavailable() ? 'Prepare the workspace to continue' : archived()
-          ? 'Restore this session to send messages'
+          ? (archivedPlaceholder() || 'Restore this session to send messages')
           : !store.offline() && store.running()
             ? (store.state()?.canSteer === false ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
             : store.state()?.sessionMentions

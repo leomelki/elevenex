@@ -1,0 +1,172 @@
+:host { display: block; min-width: 0; }
+ul { list-style: none; margin: 0; padding: 0; }
+h3 {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: var(--space-4) var(--space-1) var(--space-1);
+}
+.heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-overline-size);
+  font-weight: var(--text-overline-weight);
+  line-height: var(--text-overline-line);
+  letter-spacing: var(--text-overline-tracking);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.heading:hover { color: var(--ink); }
+.count { font-weight: 500; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.chevron { flex: none; color: var(--ink-muted); transition: transform var(--dur-glide) var(--ease-glide); }
+.chevron.closed { transform: rotate(-90deg); }
+.add {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.add:hover { background: var(--surface-sunken); color: var(--ink); }
+/* The sidebar head's New is the main way in; this + appears on hover and focus. */
+@media (hover: hover) {
+  .add { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+  section:hover .add, section:focus-within .add { opacity: 1; }
+}
+button:focus-visible, [tabindex='-1']:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+
+.leads { display: flex; flex-direction: column; gap: 1px; }
+.lead-row { display: flex; align-items: stretch; min-width: 0; height: 34px; }
+.fold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.fold ex-icon { transition: transform var(--dur-glide) var(--ease-glide); }
+.lead.open > .lead-row .fold ex-icon { transform: rotate(90deg); }
+.fold:hover { color: var(--ink); }
+.select {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: 0 var(--space-2) 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+.select:hover { background: var(--surface-sunken); }
+.select[aria-current='true'] { background: var(--surface-raised); box-shadow: var(--shadow-raised); }
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+/* The caption sits under the title, aligned with it, only while the lead is open. */
+.caption {
+  display: flex;
+  min-width: 0;
+  margin: -6px var(--space-2) 2px 52px;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+/* EaseSwap keeps its words unbroken, so a long caption fades at the edge; the full text is in the row's tooltip and name. */
+.caption { mask-image: linear-gradient(to right, #000 calc(100% - var(--space-4)), transparent); }
+
+.entries {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 0 var(--space-1) 24px;
+}
+/* The guide runs down from the lead's mark, like a task's sessions. */
+.entries::before {
+  content: '';
+  position: absolute;
+  left: 34px;
+  top: 0;
+  bottom: var(--space-1);
+  width: 1px;
+  background: var(--line);
+}
+.entries.done { padding-left: 0; }
+.entries.done::before { display: none; }
+.task-entry { position: relative; border-radius: var(--radius-sm); }
+.planned, .fold-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 var(--space-2) 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-base) var(--ease-out);
+}
+.planned:hover, .fold-row:hover { background: var(--surface-sunken); color: var(--ink); }
+.planned[aria-current='true'] { background: var(--surface-raised); box-shadow: var(--shadow-raised); color: var(--ink); }
+.entry-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trailing {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption-size);
+}
+.fold-row { padding-left: 24px; }
+.fold-row .chevron { margin-left: -16px; }
+/* Entry rows start past the guide line, level with the task rows' chevrons. */
+.entries .planned, .entry-fold { padding-left: 18px; }
+.entry-fold .chevron { margin-left: 0; }
+.fold-label { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; }
+.combined { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; font-size: var(--text-caption-size); font-variant-numeric: tabular-nums; }
+.part { display: inline-flex; align-items: center; gap: 3px; }
+.part.attention { color: var(--attention); }
+.part.failed { color: var(--danger); }
+.part.running { color: var(--running); }
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron, .fold ex-icon, .add, .select, .planned, .fold-row { transition: none; }
+}

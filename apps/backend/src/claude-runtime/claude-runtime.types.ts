@@ -711,6 +711,7 @@ export interface ClaudeSessionSnapshotPayload extends ClaudeRuntimeStatePayload 
 }
 
 export type ClaudeRuntimeEvent =
+  | { type: 'turn_usage'; payload: { sessionId:number; eventId:string; costUsd:number; tokens:number } }
   | { type: 'session_snapshot'; payload: ClaudeSessionSnapshotPayload }
   | { type: 'runtime_snapshot'; payload: ClaudeRuntimeStatePayload }
   | {

@@ -14,7 +14,6 @@ import {
 import { FlipDirective, FoldComponent, TickerComponent } from "../../ui";
 import {
   matchesSessionFilter,
-  unloadedChildCounts,
   type SessionStatus,
   type TaskOutline,
   type TaskSession,
@@ -22,6 +21,7 @@ import {
   type TaskSessionHistoryRequest,
 } from "../task.models";
 import { TaskGroupComponent } from "./task-group.component";
+import { deriveTaskAttention, orderByArrival } from "./task-attention";
 import { SessionRowComponent } from "./session-row.component";
 import { ListPresence } from "../../ui/motion/list-presence";
 type OutlineRow =
@@ -129,51 +129,11 @@ export class TaskListComponent {
     readonly AttentionRow[],
     readonly AttentionRow[]
   >({
-    source: () => {
-      const rows: AttentionRow[] = [];
-      for (const task of this.tasks()) {
-        if (task.stage === "closed") continue;
-        const context = [
-          this.showProjects() ? task.project?.name : null,
-          task.title,
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        const hidden = unloadedChildCounts(task.sessions);
-        const visit = (session: TaskSession, sessionContext: string): void => {
-          const childNeedsYou = session.childSummary && matchesSessionFilter(session.childSummary.status, 'attention') &&
-            (hidden.get(session.id) ?? 0) > 0;
-          if (matchesSessionFilter(session.status, "attention") || childNeedsYou)
-            rows.push({
-              kind: "attention",
-              key: `attention:${task.id}:${session.id}`,
-              taskId: task.id,
-              session,
-              context: childNeedsYou ? sessionContext + ' · Agent needs you' : sessionContext,
-              visible: true,
-            });
-        };
-        for (const session of task.sessions) visit(session, context);
-        for (const subtask of task.subtasks ?? []) {
-          if (!subtask.merged)
-            for (const session of subtask.sessions ?? [])
-              visit(session, `${context} › ${subtask.title}`);
-        }
-      }
-      return rows;
-    },
-    computation: (rows, previous) => {
-      const remaining = new Map(rows.map((row) => [row.key, row]));
-      const ordered: AttentionRow[] = [];
-      for (const row of previous?.value ?? []) {
-        const current = remaining.get(row.key);
-        if (current) {
-          ordered.push(current);
-          remaining.delete(row.key);
-        }
-      }
-      return [...ordered, ...remaining.values()];
-    },
+    source: () =>
+      deriveTaskAttention(this.tasks(), { showProjects: this.showProjects() }).map(
+        (item): AttentionRow => ({ kind: "attention", ...item, visible: true }),
+      ),
+    computation: (rows, previous) => orderByArrival(previous?.value, rows),
   });
   /** Attention shortcuts leave the canonical task order and local folds intact. */
   protected readonly rows = computed<readonly OutlineRow[]>(() => {

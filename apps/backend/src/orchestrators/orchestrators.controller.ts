@@ -1,0 +1,123 @@
+import {
+  BadRequestException,
+  Body,
+  CanActivate,
+  Controller,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { leadOperations } from '@elevenex/shared';
+import { hasAppViewerAccess } from '../config/desktop-access.js';
+import { OrchestratorsService } from './orchestrators.service.js';
+
+/** Only the paired desktop can speak for the user or broaden lead authority. */
+@Injectable()
+export class OrchestratorDesktopGuard implements CanActivate {
+  canActivate(ctx: ExecutionContext) {
+    if (!hasAppViewerAccess(ctx.switchToHttp().getRequest<Request>()))
+      throw new ForbiddenException(
+        'Open this operation in the connected desktop.',
+      );
+    return true;
+  }
+}
+function parse<T>(body: unknown, read: (value: unknown) => T): T {
+  if (!body || typeof body !== 'object' || !Object.hasOwn(body, 'input'))
+    throw new BadRequestException('Missing Leads input.');
+  try {
+    return read(Reflect.get(body, 'input'));
+  } catch {
+    throw new BadRequestException('Invalid Leads request.');
+  }
+}
+@Controller('desktop-workspace/orchestrators')
+@UseGuards(OrchestratorDesktopGuard)
+export class OrchestratorsController {
+  constructor(private readonly service: OrchestratorsService) {}
+  @Post('leadsList') leadsList(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsList.input);
+    return this.service.board.list(input);
+  }
+  @Post('leadsGet') leadsGet(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsGet.input);
+    return this.service.board.detail(input);
+  }
+  @Post('leadsCreate') leadsCreate(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsCreate.input);
+    return this.service.launches.createLead(input);
+  }
+  @Post('leadsUpdate') leadsUpdate(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsUpdate.input);
+    return this.service.update(input);
+  }
+  @Post('leadsPause') leadsPause(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsPause.input);
+    return this.service.lifecycle('pause', input);
+  }
+  @Post('leadsResume') leadsResume(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsResume.input);
+    return this.service.lifecycle('resume', input);
+  }
+  @Post('leadsRetry') leadsRetry(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsRetry.input);
+    return this.service.lifecycle('retry', input);
+  }
+  @Post('leadsPreviewClose') leadsPreviewClose(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsPreviewClose.input);
+    return this.service.previewClose(input);
+  }
+  @Post('leadsClose') leadsClose(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsClose.input);
+    return this.service.close(input);
+  }
+  @Post('leadsAdoptTask') leadsAdoptTask(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsAdoptTask.input);
+    return this.service.ownership.move(input, input.leadId);
+  }
+  @Post('leadsReleaseTask') leadsReleaseTask(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsReleaseTask.input);
+    return this.service.ownership.move(input, null);
+  }
+  @Post('leadsMessageAgent') leadsMessageAgent(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsMessageAgent.input);
+    return this.service.agents.message(input);
+  }
+  @Post('leadsStopAgent') leadsStopAgent(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsStopAgent.input);
+    return this.service.agents.stop(input);
+  }
+  @Post('leadsRules') leadsRules(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsRules.input);
+    return this.service.board.rules(input);
+  }
+  @Post('leadsRevokeRule') leadsRevokeRule(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsRevokeRule.input);
+    return this.service.decisions.revoke(input.leadId, input.ruleId);
+  }
+  @Post('decisionsList') decisionsList(@Body() body: unknown) {
+    const input = parse(body, leadOperations.decisionsList.input);
+    return this.service.decisions.list(input);
+  }
+  @Post('decisionsGet') decisionsGet(@Body() body: unknown) {
+    const input = parse(body, leadOperations.decisionsGet.input);
+    return this.service.decisions.get(input);
+  }
+  @Post('decisionsAnswer') decisionsAnswer(@Body() body: unknown) {
+    const input = parse(body, leadOperations.decisionsAnswer.input);
+    return this.service.answer(input);
+  }
+  @Post('briefsGet') briefsGet(@Body() body: unknown) {
+    const input = parse(body, leadOperations.briefsGet.input);
+    return this.service.decisions.brief(input);
+  }
+  @Post('tasksCreateWithSession') tasksCreateWithSession(
+    @Body() body: unknown,
+  ) {
+    const input = parse(body, leadOperations.tasksCreateWithSession.input);
+    return this.service.launches.createTask(input);
+  }
+}

@@ -1,0 +1,20 @@
+@let panelId = idPrefix() + '-updates';
+<section class="activity">
+  <button class="line" type="button" [attr.aria-expanded]="expanded()" [attr.aria-controls]="panelId" [attr.aria-label]="label()" (click)="expanded.set(!expanded())">
+    <span class="ring" aria-hidden="true"></span>
+    <span class="count"><ex-ticker [value]="count()" /> {{ count() === 1 ? 'update' : 'updates' }}</span>
+    @for (action of actions(); track action) {<span class="part">· {{ action }}</span>}
+    @if (last()) {<span class="part">· {{ last() }}</span>}
+    <ex-icon class="chevron" [name]="expanded() ? 'chevron-up' : 'chevron-down'" [size]="12" />
+  </button>
+  <ex-fold [open]="expanded()">
+    <ol class="updates" [id]="panelId" [attr.inert]="expanded() ? null : ''" aria-label="Updates the lead handled">
+      @for (update of updates(); track update.id) {
+        <li>
+          <ex-lead-wake [events]="update.events" [bare]="true" [idPrefix]="idPrefix() + '-' + update.id" (openSession)="openSession.emit($event)" />
+          <p class="answer">{{ update.answer }}</p>
+        </li>
+      }
+    </ol>
+  </ex-fold>
+</section>

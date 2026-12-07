@@ -5,10 +5,13 @@ import { StatusSummaryComponent, TaskGroupComponent, TaskListComponent, type Tas
 import { ButtonComponent, IconButtonComponent, IconComponent, TooltipDirective } from '../ui';
 import { SidebarPreferencesService } from './sidebar-preferences.service';
 import { WorkspaceStore } from './workspace.store';
+import { LeadsSidebarComponent } from '../leads/application/leads-sidebar.component';
+import { ClosedLeadsComponent } from '../leads/application/closed-leads.component';
+import { LeadsWorkspace } from '../leads/application/leads-workspace';
 
 @Component({
   selector: 'ex-workspace-navigation',
-  imports: [StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
+  imports: [LeadsSidebarComponent, ClosedLeadsComponent, StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
   templateUrl: './workspace-navigation.component.html',
   styleUrl: './workspace-navigation.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -23,6 +26,22 @@ export class WorkspaceNavigationComponent {
   }
   protected readonly preferences = inject(SidebarPreferencesService);
   protected readonly store = inject(WorkspaceStore);
+  /** Present in the connected workspace; absent where navigation is composed without Leads. */
+  protected readonly leads = inject(LeadsWorkspace, { optional: true });
+  /** Tasks a lead drives appear under that lead, not in your task list. */
+  protected readonly ownTasks = computed(() => this.leads?.ownTasks() ?? this.store.tasks());
+  protected readonly leadsShown = computed(() => this.leads?.enabled() === true && !this.store.closed());
+  /** Closed leads share the Closed view, behind the same opt-in. */
+  protected readonly closedLeadsShown = computed(() => this.leads?.enabled() === true && this.store.closed());
+  /**
+   * With Leads, Needs you is the one count of what waits on you: your sessions'
+   * asks, open decisions and failing leads, each once. Led agents' routed
+   * questions are their lead's (plan §3.2, §9.3).
+   */
+  protected readonly summaryCounts = computed(() => {
+    const counts = this.store.counts();
+    return this.leadsShown() && this.leads ? { ...counts, attention: this.leads.needsYou().length } : counts;
+  });
   // Mount initial history after its first read, then let the outline own exits
   // even when a project switch temporarily has no matching tasks.
   protected readonly taskListMounted = linkedSignal({
@@ -86,6 +105,16 @@ export class WorkspaceNavigationComponent {
       };
       focus();
     }, { injector: this.injector });
+  }
+  /** One New: WorkStart when Leads are on (type first, then Task or Lead); otherwise the task dialog. */
+  protected newWork(): void {
+    if (this.leadsShown()) this.leads?.leads.open('start', { mode: 'task' });
+    else void this.store.openNewTask();
+  }
+  /** A session row always returns the main area to that chat, even when it is already selected. */
+  protected selectSession(selection: { readonly taskId: string; readonly sessionId: string }): void {
+    this.leads?.leads.closeMain();
+    this.store.selectSession(selection);
   }
   protected projectAction(action: ProjectMenuAction): void {
     if (action === 'settings') void this.store.openSettings();

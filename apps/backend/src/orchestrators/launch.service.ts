@@ -1,0 +1,674 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  OnApplicationBootstrap,
+  OnModuleDestroy,
+} from '@nestjs/common';
+import { and, asc, count, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
+import type { LeadInput } from '@elevenex/shared';
+import { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
+import {
+  appSettings,
+  orchestratorLaunches as launches,
+  orchestrators as leads,
+  orchestratorPlanEntries as entries,
+  repos,
+  projects,
+  workspaces,
+} from '../database/schema/index.js';
+import { TasksService } from '../tasks/tasks.service.js';
+import { TaskGitService, taskBranchSlug } from '../tasks/task-git.service.js';
+import { SessionsService } from '../sessions/sessions.service.js';
+import { NavigationEventsService } from '../navigation/navigation-events.service.js';
+import { OrchestratorBoard } from './board.service.js';
+import { enqueue, fingerprint, touch } from './orchestrator-events.js';
+import { sessionAgentPrompt } from '../sessions/session-agent-message.js';
+import { assignmentText } from './instructions.js';
+
+type Launch = typeof launches.$inferSelect;
+type Lead = typeof leads.$inferSelect;
+type Entry = typeof entries.$inferSelect;
+const activeStages = ['starting', 'working'] as const;
+@Injectable()
+export class OrchestratorLaunches
+  implements OnApplicationBootstrap, OnModuleDestroy
+{
+  private readonly log = new Logger(OrchestratorLaunches.name);
+  private readonly lifetime = new AbortController();
+  private readonly preparing = new Map<string, Promise<void>>();
+  private queueTimer?: ReturnType<typeof setTimeout>;
+  private get db() {
+    return this.board.db;
+  }
+  constructor(
+    private readonly board: OrchestratorBoard,
+    private readonly tasks: TasksService,
+    private readonly git: TaskGitService,
+    private readonly sessions: SessionsService,
+    private readonly runtime: AgentRuntimeRegistryService,
+    private readonly navigation: NavigationEventsService,
+  ) {}
+  onApplicationBootstrap() {
+    this.navigation.on('orchestrator-changed', this.schedule);
+    this.recover().catch((e) => this.log.error(e));
+  }
+  onModuleDestroy() {
+    this.lifetime.abort();
+    this.navigation.off('orchestrator-changed', this.schedule);
+    clearTimeout(this.queueTimer);
+  }
+  private async recover() {
+    let last = '';
+    for (;;) {
+      const rows = this.db
+        .select()
+        .from(launches)
+        .where(
+          and(
+            gt(launches.key, last),
+            inArray(launches.state, ['dispatching', 'preparing']),
+          ),
+        )
+        .orderBy(asc(launches.key))
+        .limit(12)
+        .all();
+      if (!rows.length || this.lifetime.signal.aborted) break;
+      last = rows[rows.length - 1].key;
+      const preparing: Promise<void>[] = [];
+      for (const row of rows) {
+        if (row.state === 'preparing') preparing.push(this.start(row.key));
+        else
+          this.failed(
+            row,
+            'Prompt acceptance is unknown after restart. Inspect the conversation before retrying.',
+            true,
+          );
+      }
+      await Promise.all(preparing);
+    }
+    this.schedule();
+  }
+  private readonly schedule = () => {
+    if (this.queueTimer || this.lifetime.signal.aborted) return;
+    this.queueTimer = setTimeout(() => {
+      this.queueTimer = undefined;
+      this.drain().catch((e) => this.log.error(e));
+    }, 20);
+    this.queueTimer.unref();
+  };
+  private async drain() {
+    // Keyset windows avoid starving later leads behind a paused or dependency-blocked batch.
+    let after = 0;
+    for (;;) {
+      if (this.lifetime.signal.aborted) return;
+      const rows = this.db
+        .select({ entry: entries, lead: leads })
+        .from(entries)
+        .innerJoin(leads, eq(leads.id, entries.orchestratorId))
+        .where(
+          and(
+            eq(entries.stage, 'queued'),
+            eq(entries.approved, true),
+            eq(leads.state, 'active'),
+            gt(entries.id, after),
+          ),
+        )
+        .orderBy(asc(entries.id))
+        .limit(64)
+        .all();
+      if (!rows.length) return;
+      for (const row of rows) this.reserve(row.entry, row.lead);
+      if (rows.length < 64) return;
+      after = rows[rows.length - 1].entry.id;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  }
+  private reserve(entry: Entry, lead: Lead) {
+    const key = `assignment:${lead.id}:${entry.id}`;
+    const accepted = this.db.transaction(
+      (tx) => {
+        const current = tx
+          .select()
+          .from(entries)
+          .where(
+            and(
+              eq(entries.id, entry.id),
+              eq(entries.approved, true),
+              eq(entries.stage, 'queued'),
+            ),
+          )
+          .get();
+        if (!current || this.board.row(lead.id).state !== 'active')
+          return false;
+        const dependencies = entry.after.length
+          ? tx
+              .select()
+              .from(entries)
+              .where(
+                and(
+                  eq(entries.orchestratorId, lead.id),
+                  inArray(entries.entryKey, [...entry.after]),
+                ),
+              )
+              .limit(40)
+              .all()
+          : [];
+        const waiting = dependencies.filter((dep) =>
+          entry.base === 'after_merge'
+            ? dep.stage !== 'merged'
+            : !['reported', 'ready', 'merged', 'closed'].includes(dep.stage),
+        );
+        const active = tx
+          .select({ n: count() })
+          .from(entries)
+          .where(
+            and(
+              eq(entries.orchestratorId, lead.id),
+              inArray(entries.stage, [...activeStages]),
+            ),
+          )
+          .get()!.n;
+        const machine = tx
+          .select({ n: count() })
+          .from(entries)
+          .where(inArray(entries.stage, [...activeStages]))
+          .get()!.n;
+        const maximum =
+          tx
+            .select({ n: appSettings.leadsMaxRunningAgents })
+            .from(appSettings)
+            .limit(1)
+            .get()?.n ?? 12;
+        const reason = waiting.length
+          ? `waiting_for:${waiting.map((r) => r.entryKey).join(',')}`
+          : active >= lead.taskLimit
+            ? 'lead_limit'
+            : machine >= maximum
+              ? 'machine_limit'
+              : null;
+        if (reason) {
+          if (reason !== current.queueReason) {
+            tx.update(entries)
+              .set({ queueReason: reason })
+              .where(eq(entries.id, entry.id))
+              .run();
+            this.navigation.orchestratorChanged(lead.id);
+          }
+          return false;
+        }
+        const branch = `lead-${lead.id}/${taskBranchSlug(entry.entryKey)}-${entry.id}`;
+        const base =
+          entry.base === 'stacked' && dependencies[0]?.taskId
+            ? tx
+                .select({ branch: workspaces.taskBranch })
+                .from(workspaces)
+                .where(
+                  and(
+                    eq(workspaces.id, dependencies[0].taskId),
+                    eq(workspaces.repoId, lead.repoId),
+                  ),
+                )
+                .get()?.branch
+            : undefined;
+        if (entry.base === 'stacked' && !base) {
+          tx.update(entries)
+            .set({
+              stage: 'failed',
+              lastReport: 'The dependency branch is unavailable.',
+            })
+            .where(eq(entries.id, entry.id))
+            .run();
+          return false;
+        }
+        tx.insert(launches)
+          .values({
+            key,
+            kind: 'assignment',
+            fingerprint: fingerprint(entry.id),
+            orchestratorId: lead.id,
+            entryId: entry.id,
+            repoId: lead.repoId,
+            setup: {
+              name: entry.title,
+              branch,
+              ...(base ? { base: `refs/heads/${base}` } : {}),
+              preset: lead.taskPreset,
+            },
+            prompt: assignmentText(
+              entry.title,
+              entry.brief,
+              entry.doneWhen,
+              entry.reportSpec,
+              base ?? 'default branch',
+              lead.title,
+            ),
+          })
+          .onConflictDoUpdate({
+            target: launches.key,
+            set: { state: 'preparing', error: null },
+            setWhere: eq(launches.state, 'failed'),
+          })
+          .run();
+        tx.update(entries)
+          .set({ stage: 'starting', startRequestId: key, queueReason: null })
+          .where(eq(entries.id, entry.id))
+          .run();
+        touch(tx, lead.id);
+        return true;
+      },
+      { behavior: 'immediate' },
+    );
+    if (accepted) {
+      this.navigation.orchestratorChanged(lead.id);
+      void this.start(key);
+    }
+  }
+  repository(projectId: number, repoId: number) {
+    const repo = this.db
+      .select({ id: repos.id })
+      .from(repos)
+      .innerJoin(projects, eq(projects.id, repos.projectId))
+      .where(
+        and(
+          eq(repos.id, repoId),
+          eq(projects.id, projectId),
+          eq(projects.hidden, false),
+          isNull(projects.archivedAt),
+        ),
+      )
+      .get();
+    if (!repo)
+      throw new BadRequestException('Choose an active project repository.');
+  }
+  createLead(input: LeadInput<'leadsCreate'>) {
+    this.repository(input.projectId, input.repoId);
+    const hash = fingerprint(input);
+    const lead = this.db.transaction(
+      (tx) => {
+        const prior = tx
+          .select()
+          .from(leads)
+          .where(eq(leads.requestId, input.requestId))
+          .get();
+        if (prior) {
+          if (prior.fingerprint !== hash)
+            throw new ConflictException(
+              'This request already created a different lead.',
+            );
+          return prior;
+        }
+        const title = input.goal.trim().split(/\r?\n/)[0].slice(0, 100);
+        const row = tx
+          .insert(leads)
+          .values({
+            projectId: input.projectId,
+            repoId: input.repoId,
+            title,
+            goal: input.goal,
+            autonomy: input.autonomy,
+            taskPreset: input.taskPreset,
+            leadAgent: input.leadAgent,
+            requestId: input.requestId,
+            fingerprint: hash,
+          })
+          .returning()
+          .get();
+        tx.insert(launches)
+          .values({
+            key: `lead:${row.id}`,
+            fingerprint: hash,
+            kind: 'lead',
+            orchestratorId: row.id,
+            repoId: row.repoId,
+            setup: { name: title, preset: input.leadAgent },
+            prompt: input.goal,
+          })
+          .run();
+        return row;
+      },
+      { behavior: 'immediate' },
+    );
+    void this.start(`lead:${lead.id}`);
+    this.navigation.orchestratorChanged(lead.id);
+    return this.board.summary(lead.id);
+  }
+  async createTask(input: LeadInput<'tasksCreateWithSession'>) {
+    this.repository(input.projectId, input.repoId);
+    const key = `work:${input.requestId}`,
+      hash = fingerprint(input);
+    const row = this.db.transaction((tx) => {
+      const prior = tx
+        .select()
+        .from(launches)
+        .where(eq(launches.key, key))
+        .get();
+      if (prior) {
+        if (prior.fingerprint !== hash)
+          throw new ConflictException(
+            'Request already used for a different task.',
+          );
+        return prior;
+      }
+      return tx
+        .insert(launches)
+        .values({
+          key,
+          kind: 'task',
+          fingerprint: hash,
+          repoId: input.repoId,
+          setup: {
+            name: input.prompt.trim().split(/\r?\n/)[0].slice(0, 100),
+            branch: input.branch,
+            base: input.base,
+            mode: input.mode,
+            preset: input.preset,
+            permissions: input.permissions,
+          },
+          prompt: input.prompt,
+        })
+        .returning()
+        .get();
+    });
+    if (row.state === 'failed' || row.state === 'unconfirmed')
+      throw new ConflictException(row.error);
+    await this.start(key);
+    const saved = this.row(key);
+    if (!saved.taskId || saved.state !== 'accepted')
+      throw new ConflictException(
+        saved.error ?? 'Open the task to inspect its setup.',
+      );
+    return { taskId: saved.taskId, sessionId: saved.sessionId };
+  }
+  resume(leadId: number): void {
+    const pending = this.db
+      .select({ key: launches.key })
+      .from(launches)
+      .where(
+        and(
+          eq(launches.orchestratorId, leadId),
+          eq(launches.state, 'preparing'),
+        ),
+      )
+      .limit(41)
+      .all();
+    for (const row of pending) void this.start(row.key);
+    this.schedule();
+  }
+  retryLead(leadId: number) {
+    const row = this.row(`lead:${leadId}`);
+    if (row.state === 'unconfirmed')
+      throw new ConflictException(
+        'Open the conversation to reconcile the last prompt.',
+      );
+    if (row.state === 'failed') {
+      this.db
+        .update(launches)
+        .set({ state: 'preparing', error: null })
+        .where(eq(launches.key, row.key))
+        .run();
+      void this.start(row.key);
+    } else if (row.state === 'accepted') {
+      enqueue(this.db, this.board.row(leadId), {
+        kind: 'retry',
+        key: `retry:${this.board.row(leadId).version}`,
+        summary:
+          'The user asked you to resume. Read lead_board and reconcile pending updates.',
+      });
+    }
+  }
+  private row(key: string) {
+    const row = this.db
+      .select()
+      .from(launches)
+      .where(eq(launches.key, key))
+      .get();
+    if (!row) throw new ConflictException('The launch no longer exists.');
+    return row;
+  }
+  private start(key: string): Promise<void> {
+    const existing = this.preparing.get(key);
+    if (existing) return existing;
+    const job = this.prepare(key)
+      .catch((e) => {
+        if (!this.lifetime.signal.aborted) {
+          const row = this.row(key);
+          if (
+            row.state === 'preparing' &&
+            row.orchestratorId &&
+            this.board.row(row.orchestratorId).state === 'paused'
+          )
+            return;
+          if (row.state === 'preparing' || row.state === 'dispatching')
+            this.failed(
+              row,
+              e instanceof Error
+                ? e.message
+                : 'Could not start this conversation.',
+              row.state === 'dispatching',
+            );
+        }
+      })
+      .finally(() => this.preparing.delete(key));
+    this.preparing.set(key, job);
+    return job;
+  }
+  private failed(row: Launch, error: string, uncertain: boolean) {
+    this.db.transaction((tx) => {
+      tx.update(launches)
+        .set({
+          state: uncertain ? 'unconfirmed' : 'failed',
+          error: error.slice(0, 1000),
+        })
+        .where(eq(launches.key, row.key))
+        .run();
+      if (row.kind === 'lead' && row.orchestratorId)
+        tx.update(leads)
+          .set({ health: 'failed', error: error.slice(0, 1000) })
+          .where(eq(leads.id, row.orchestratorId))
+          .run();
+      if (row.entryId && row.orchestratorId) {
+        tx.update(entries)
+          .set({ stage: 'failed', lastReport: error.slice(0, 1500) })
+          .where(
+            and(eq(entries.id, row.entryId), ne(entries.stage, 'released')),
+          )
+          .run();
+        enqueue(tx, this.board.row(row.orchestratorId), {
+          kind: 'failed',
+          key: `launch-error:${row.entryId}`,
+          entryId: row.entryId,
+          summary: error,
+        });
+      }
+      if (row.orchestratorId) touch(tx, row.orchestratorId);
+    });
+    this.navigation.orchestratorChanged(row.orchestratorId ?? undefined);
+  }
+  private async prepare(key: string) {
+    const row = this.row(key);
+    if (row.state !== 'preparing') return;
+    const { setup } = row,
+      lead = row.orchestratorId ? this.board.row(row.orchestratorId) : null;
+    if (lead && lead.state !== 'active') return;
+    const repo = await this.tasks.repo(row.repoId);
+    const isHost = row.kind === 'lead';
+    const base = setup.base ?? (await this.git.defaultBase(repo.path));
+    if (!base) throw new BadRequestException('Create a default branch first.');
+    const branchName = isHost
+      ? base
+      : (setup.branch ??
+        (await this.tasks.defaults(row.repoId, setup.name)).branchName);
+    this.lifetime.signal.throwIfAborted();
+    if (this.row(key).state !== 'preparing') return;
+    const task = await this.tasks.create(
+      row.repoId,
+      {
+        requestId: `orchestrator-${fingerprint(key)}`,
+        name: setup.name,
+        branchName,
+        baseRef: base,
+        mode: isHost ? 'existing' : (setup.mode ?? 'new'),
+        checkoutMode: isHost ? 'snapshot' : 'branch',
+      },
+      undefined,
+      isHost
+        ? { role: 'lead_checkout' }
+        : lead
+          ? { role: 'task', ownerId: lead.id }
+          : undefined,
+    );
+    this.db.transaction((tx) => {
+      tx.update(launches)
+        .set({ taskId: task.id })
+        .where(eq(launches.key, key))
+        .run();
+      if (isHost)
+        tx.update(leads)
+          .set({ checkoutWorkspaceId: task.id, checkoutRef: base })
+          .where(eq(leads.id, lead!.id))
+          .run();
+      if (row.entryId)
+        tx.update(entries)
+          .set({ taskId: task.id })
+          .where(eq(entries.id, row.entryId))
+          .run();
+    });
+    let prepared = task;
+    if (row.taskId && prepared.taskState === 'failed')
+      prepared = await this.tasks.retry(task.id);
+    while (prepared.taskState === 'preparing')
+      prepared = (
+        await this.tasks.waitForPreparation(
+          task.id,
+          30000,
+          this.lifetime.signal,
+        )
+      ).task;
+    if (prepared.taskState !== 'ready' || prepared.archivedAt)
+      throw new ConflictException(
+        prepared.error?.message ??
+          'Task setup failed. Inspect its workspace and retry.',
+      );
+    const session = await this.tasks.openConversation(task.id);
+    const canLaunch = () => {
+      this.lifetime.signal.throwIfAborted();
+      if (this.row(key).state !== 'preparing')
+        throw new ConflictException('Launch already settled.');
+      if (lead) this.board.active(lead.id);
+      if (
+        row.entryId &&
+        this.db
+          .select({ owner: workspaces.ownerOrchestratorId })
+          .from(workspaces)
+          .where(eq(workspaces.id, task.id))
+          .get()?.owner !== lead!.id
+      )
+        throw new ConflictException('Task changed owner before launch.');
+    };
+    canLaunch();
+    if (session.activeAgentProvider !== setup.preset.provider)
+      await this.sessions.updateActiveAgentProvider(
+        session.id,
+        setup.preset.provider,
+      );
+    const runtime = this.runtime.getProvider(setup.preset.provider);
+    if (setup.preset.model)
+      await runtime.setSelectedModel(session.id, setup.preset.model);
+    if (setup.preset.reasoningEffort)
+      await this.runtime
+        .getProviderFeature(setup.preset.provider, 'setReasoningEffort')
+        .setReasoningEffort(session.id, setup.preset.reasoningEffort);
+    if (!isHost && setup.permissions)
+      await this.runtime
+        .getProviderFeature(setup.preset.provider, 'setPermissionMode')
+        .setPermissionMode(session.id, setup.permissions);
+    if (session.status !== 'active') await this.sessions.start(session.id);
+    canLaunch();
+    this.db.transaction((tx) => {
+      tx.update(launches)
+        .set({ sessionId: session.id })
+        .where(eq(launches.key, key))
+        .run();
+      if (isHost)
+        tx.update(leads)
+          .set({
+            sessionId: session.id,
+            checkoutCommit: prepared.startingCommit,
+            checkoutRefreshedAt: new Date().toISOString(),
+            health: 'ok',
+            error: null,
+          })
+          .where(eq(leads.id, lead!.id))
+          .run();
+      if (row.entryId)
+        tx.update(entries)
+          .set({
+            agentSessionId: session.id,
+            lastActivityAt: new Date().toISOString(),
+          })
+          .where(eq(entries.id, row.entryId))
+          .run();
+    });
+    const text =
+      row.kind === 'assignment' && lead?.sessionId
+        ? sessionAgentPrompt(
+            `${row.prompt}\nBase commit: ${prepared.startingCommit}\nTask #${task.id} · session #${session.id}`,
+            {
+              sessionId: lead.sessionId,
+              taskId: lead.checkoutWorkspaceId ?? undefined,
+              title: lead.title,
+            },
+            'assignment',
+          )
+        : row.prompt;
+    await runtime.submitPrompt(session.id, text, undefined, undefined, {
+      waitForCompletion: false,
+      beforeDispatch: () => {
+        canLaunch();
+        this.db
+          .update(launches)
+          .set({ state: 'dispatching' })
+          .where(eq(launches.key, key))
+          .run();
+      },
+      onAccepted: () => {
+        this.db.transaction((tx) => {
+          tx.update(launches)
+            .set({ state: 'accepted' })
+            .where(eq(launches.key, key))
+            .run();
+          if (row.entryId && lead) {
+            tx.update(entries)
+              .set({ stage: 'working' })
+              .where(
+                and(eq(entries.id, row.entryId), eq(entries.stage, 'starting')),
+              )
+              .run();
+            enqueue(tx, lead, {
+              kind: 'task_started',
+              key: `start:${row.entryId}`,
+              entryId: row.entryId,
+              sessionId: session.id,
+              summary: `Started ${setup.name}, task #${task.id}, session #${session.id} at ${prepared.startingCommit}.`,
+            });
+          }
+          if (lead) touch(tx, lead.id);
+        });
+        this.navigation.orchestratorChanged(lead?.id);
+      },
+    });
+    if (this.row(key).state !== 'accepted') {
+      const state = await runtime.getRuntimeState(session.id, {
+        initialize: false,
+      });
+      const error: unknown = Reflect.get(state, 'lastError');
+      throw new ConflictException(
+        typeof error === 'string'
+          ? error.slice(0, 1000)
+          : 'The provider did not confirm the launch.',
+      );
+    }
+  }
+}

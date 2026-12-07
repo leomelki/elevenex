@@ -1,0 +1,124 @@
+# Leads application layer
+
+Feature orchestration for Leads inside the connected workspace. The lead
+family's presentational components (`../`, `../decisions`, `../activity`)
+receive readonly views from here; nothing in this folder renders platform
+data without mapping it first, and no presentational component calls the
+bridge. See `docs/leads-orchestration-plan.md` §8–9 for the product contract.
+
+## Visibility gate
+
+Lead surfaces appear only when all of these hold:
+
+- the device preference `elevenex.leads.enabled` is on (`LeadsPreferenceService`,
+  default off, toggled in Project settings → Tasks → Leads);
+- the engine advertises `WorkspaceRevision.leads` (`WorkspaceStore.leadsAvailable`);
+- the desktop exposes the optional `leadsList` bridge method.
+
+Otherwise `LeadsWorkspace.ownTasks()` is the full task list, `TaskList` keeps its
+own attention shortcuts and the header **+** opens the ordinary New task dialog.
+
+## Owners
+
+| Module | Owns |
+| --- | --- |
+| `leads-client.ts` | One named call per operation on the scope that supplied its IDs; missing methods are `unavailable`, thrown IPC failures are `outcome-unknown`. |
+| `LeadsStore` | Bounded lead summary pages per project, detail for visible/selected leads only (max 8), sidebar folds, main-area view (`lead`/`queue`/`start`), versioned lead edits, optimistic ownership moves with rollback and receipts, agent messages, rules. |
+| `DecisionsStore` | Open decision pages, side cache for settled/focused decisions, brief LRU, per-decision answer lifecycle (`saving → sent → acted`, `error`, `conflict`, `withdrawn`). |
+| `LeadsWorkspace` | Pure derivations: your tasks vs led tasks, lead rows, header view, merged Needs you list, a 30 s clock. |
+| `WorkStartController` | The single WorkStart draft (kept across Task · Lead), repository and task harness choice, start requests. |
+| `lead-views.ts` | Pure mapping from `@elevenex/shared` lead records to the family view models. |
+| `*.component.ts` | Containers composing the family components into the sidebar, main area, side panel, task header and toasts. |
+
+All four injectables are provided by `MachineWorkspaceComponent`, so each
+connected workspace (window) has its own instances and cleans them up with it.
+
+## Data flow and recovery
+
+- Reads carry the scope and a generation; a reply for an older scope, project
+  or detail request is dropped. Detail reads are coalesced per lead.
+- Refetches happen only when `WorkspaceRevision.leadsRevision` changes (from the
+  existing revision wait). The first revision of a scope is covered by the
+  initial read.
+- Mutations are never replayed. Lead edits send the lead's `version`; an
+  unknown outcome sets `uncertain` and the view offers **Check now**
+  (`reconcile()`), never a blind retry.
+- `leadsCreate`, `tasksCreateWithSession` and `decisionsAnswer` reuse their
+  request ID when the same draft is retried, so an unconfirmed start or answer
+  is never recorded twice. An unconfirmed answer is first reconciled with
+  `decisionsGet`.
+- Ownership moves expect the task's ownership version. The override is shown
+  at once and retired when the task window reports that version; a failure
+  rolls it back. Undo is offered only while the version is unchanged; otherwise
+  the receipt offers **Give back**.
+
+## Answer choice encoding
+
+`decisionsAnswer.choice` is the exact option label for `question`/`stuck`
+options, the typed text for “Something else”, and the reserved words
+`approve`, `decline`, `start` and `retry` for those actions. Let the lead decide
+without a pick sends an empty choice with `delegated: true`.
+
+## Lead chat projection
+
+The lead's conversation is the ordinary `SessionChat`. `LeadView` passes a
+`LeadChatProjection` and two templates; Chat only places them
+(`ChatExchange.projection`), so the conversation family never imports Leads.
+Projection reads durable markers only (`SessionChatRecord.leadUpdate`,
+`leadPlan`, `leadGoal`, carried on the turn's prompt so compact history keeps
+them), never transcript text:
+
+- consecutive settled `leadUpdate.notable === false` turns fold into one
+  `LeadActivity` row; a live update stays in full until it settles;
+- a notable update shows `LeadWake` in place of the update message, then the turn;
+- `leadPlan` renders a `LeadPlan` record after its turn. Start and Change act
+  through the plan decision, so decisions keep one interactive source;
+- `leadGoal` renders the goal row with Keep open and Close lead.
+
+Chats without these markers render exactly as before.
+
+## Decisions in the lead's chat
+
+Each decision has one interactive placement. A turn's prompt lists the
+decisions it raised (`SessionChatRecord.leadDecisionIds`); the card renders
+after the first visible turn that lists it. Decisions whose raising turn isn't
+in the loaded window (or older engines without the marker) render above the
+chat instead. While an inline card is scrolled out of view, a pinned
+“N decisions waiting · Answer” line scrolls to it and focuses its question. A
+decision that can't be loaded shows Try again. Approval copy uses the engine's
+checked `approvalAction` (merge, force-push and delete are deliberate-only);
+without it every approval is treated as deliberate.
+
+## Ownership in task views
+
+Led sessions report `waitingOn: 'lead'`; their rows use the queued glyph with
+“Asked its lead” and never count as your attention. In a led session the
+question card stays answerable under “X is on it · you can still answer here”
+(or “X brought this to you as a decision · Open decision” once escalated), and
+the composer says “X sees what you send here”. The owner line above a led
+task's chat offers Take over; afterwards it keeps “Yours now · Give back”
+until ownership changes again. Your own ready tasks get “Give to a lead” in the
+task header. A led task's side panel starts on its lead's Tasks tab; the queue's
+side panel follows the current decision's lead. Quiet agents and long commands
+keep the running glyph with “quiet 14m” or “pnpm test · 22m”.
+
+## Attention counts and notifications
+
+- **Counts.** With Leads shown, `StatusSummary`'s attention is `LeadsWorkspace.needsYou().length`: your own sessions' asks, open decisions and failing leads without a lead-level stuck decision, each once. Led agents' routed questions are `queued` and never count. Rail badges come from the engine: `WorkspaceStore` adds `leadAttention: true` to every project read while Leads are shown (capability + opt-in + bridge), and the backend then excludes routed questions and adds open decisions and failing leads (`desktop-project-activity.ts`). Older engines and leads-off windows keep ordinary session attention.
+- **Notifications** (plan §4.14, `LeadNotifier`). The first successful decisions and leads reads of a scope are a baseline; afterwards a decision that is new and not older than that baseline, or a lead whose health leaves `ok`, is reported through the optional `notifyLeadAttention(scope, notices)` bridge method — unless this window is focused and showing it (its queue item, or its lead, whose open decisions show above the chat). Main validates the typed notices, ignores a window whose scope moved on, shows each decision/lead failure once per machine across windows, and folds notices for one lead within 30 s into one quiet notification (`apps/desktop/src/lead-notifications/`). A click focuses the originating window and sends `leads:notification-activated`; `LeadNotifier` opens the decision (`LeadsStore.openDecision`) or the lead (`openLead`, switching project). Lead failures are observed from the loaded lead pages (the active project); a stuck lead's Elevenex-raised decision is reported from the cross-project decision queue.
+
+## Closed leads
+
+Closed leads live in the existing Closed view, behind the same opt-in. While
+that view is open, the store reads `leadsList({ state: 'closed' })` in bounded
+pages (newest closed first) into a list kept apart from the open window; leaving
+the view drops it and reopening reads a fresh first page. A closed lead opens in
+the ordinary lead view, read only: its archived chat (same session IDs) has a
+disabled composer, header actions and rule revocation are ignored, the plan has
+no Start, and there is no Tasks panel. A lead closed before its conversation
+started says so instead of showing a chat.
+
+## Known limits
+
+- Focus and live-region announcements for every move follow plan §4.12 where
+  implemented here; notifications (§4.14) are owned by `lead-notifier.ts`.

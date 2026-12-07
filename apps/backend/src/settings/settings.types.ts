@@ -248,6 +248,7 @@ export interface AppSettings {
   agentModelPresets: AgentModelPreset[];
   /** Worktrees allowed per repo before creation needs confirming; 0 = no cap. */
   maxWorktreesPerRepo: number;
+  leadsMaxRunningAgents?: number;
   runTimeLimitHours: number;
   speechToText: SpeechToTextSettings;
   /**
@@ -276,6 +277,7 @@ export interface UpdateAppSettingsInput {
   agentModelPresets?: AgentModelPreset[];
   /** `0` clears the cap; omitted keeps the stored value. */
   maxWorktreesPerRepo?: number;
+  leadsMaxRunningAgents?: number;
   runTimeLimitHours?: number;
   /** Partial patch; omitted keys keep their stored value. */
   speechToText?: Partial<SpeechToTextSettings> | null;

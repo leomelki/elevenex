@@ -1,0 +1,56 @@
+:host { display: block; max-width: var(--chat-max); min-width: 0; }
+:host(.is-new) .activity { animation: arrive var(--dur-slow) var(--ease-out); }
+@keyframes arrive { from { opacity: 0; transform: translateY(4px); } }
+.line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.line:hover { background: var(--surface-sunken); color: var(--ink); }
+.line:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+/* ◌: a dotted ring, the quiet mark of updates the lead handled alone. */
+.ring {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1.5px dotted currentColor;
+  border-radius: var(--radius-full);
+}
+.count { display: inline-flex; align-items: center; gap: 3px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.part { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.chevron { flex: none; }
+.updates {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  list-style: none;
+}
+.updates li + li { padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.answer {
+  margin: 2px 0 0 36px;
+  color: var(--ink);
+  font-size: var(--text-ui-size);
+  line-height: var(--text-ui-line);
+}
+@media (prefers-reduced-motion: reduce) {
+  :host(.is-new) .activity { animation: none; }
+  .line { transition: none; }
+}

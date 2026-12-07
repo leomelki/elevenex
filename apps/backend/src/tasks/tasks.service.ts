@@ -484,6 +484,7 @@ export class TasksService
         and(
           eq(schema.workspaces.repoId, repoId),
           eq(schema.workspaces.isDefault, false),
+          eq(schema.workspaces.role, 'task'),
           state === 'finished'
             ? isNotNull(schema.workspaces.archivedAt)
             : isNull(schema.workspaces.archivedAt),
@@ -592,7 +593,8 @@ export class TasksService
     return { task, timedOut: timedOut && task.taskState === 'preparing' };
   }
 
-  async create(repoId: number, input: TaskSetup, temporaryCreatorId?: number) {
+  async create(repoId: number, input: TaskSetup, temporaryCreatorId?: number,
+    orchestration?: { role: 'lead_checkout' } | { role: 'task'; ownerId: number }) {
     const repo = await this.repo(repoId);
     await this.projects.assertProjectIsActive(repo.projectId);
     const existing = (
@@ -603,6 +605,7 @@ export class TasksService
     )[0];
     const creatorId = temporaryCreatorId ?? null;
     if (existing) {
+      if (existing.role !== (orchestration?.role ?? 'task')) throw new ConflictException('This request belongs to a different workflow.');
       if (existing.repoId !== repoId)
         throw new ConflictException('This request belongs to another repository.');
       if (existing.taskCreatedBySessionId !== creatorId)
@@ -628,6 +631,8 @@ export class TasksService
         linkStatus: 'unlinked',
         taskState: 'preparing',
         taskRequestId: input.requestId,
+        role: orchestration?.role ?? 'task',
+        ...(orchestration?.role === 'task' ? { ownerOrchestratorId: orchestration.ownerId, ownershipVersion: 1 } : {}),
         taskCreatedBySessionId: creatorId,
         taskTemporary: creatorId !== null,
         taskConfig: JSON.stringify(setup),
@@ -1288,6 +1293,7 @@ export class TasksService
   /** MCP self-finish: consent is checked by the tool; no caller is stopped here. */
   async finishAfterTurn(id: number, sessionId: number, confirmStop = false) {
     const task = await this.record(id);
+    if(task.role==='lead_checkout')throw new ConflictException('Close the lead to release its checkout.');
     const repo = await this.repo(task.repoId);
     await this.projects.assertProjectIsActive(repo.projectId);
     const key = await this.git.repositoryKey(repo.path);
@@ -1450,12 +1456,14 @@ export class TasksService
     afterTurn?: FinishRequest,
     options: {
       readonly allowArchivedProject?: boolean;
+      readonly leadCheckout?: boolean;
       readonly confirmedApps?: number;
       readonly agent?: { readonly sessionId: number; readonly userRequested: boolean };
     } = {},
   ) {
     const afterSessionId = afterTurn?.sessionId;
     const task = await this.record(id);
+    if (task.role === 'lead_checkout' && !options.leadCheckout) throw new ConflictException('Close the lead to release its checkout.');
     if (task.archivedAt) {
       this.finishRequests.delete(id);
       this.idleFinishRequests.delete(id);
@@ -2264,6 +2272,7 @@ export class TasksService
           .run();
       return result.changes;
     });
+    if(changed && values.archivedAt)this.navigationEvents?.emit('orchestrator-task-closed',id);
     if (
       changed &&
       (values.taskState || 'archivedAt' in values || 'name' in values)

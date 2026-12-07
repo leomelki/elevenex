@@ -14,6 +14,7 @@ import {
 import type { DrizzleDB } from '../database/database.provider.js';
 import {
   sessionCompletionNotices as notices,
+  orchestrators, orchestratorPlanEntries,
   sessionLaunches,
   sessionPromptReceipts as prompts,
   sessionReplyReturns,
@@ -120,6 +121,7 @@ export class SessionCompletionOutbox {
       .set({
         state: returned ? 'consumed' : 'ready',
         outcome,
+        kind: outcome,
         replyId: reply?.id,
         replyText: reply?.content?.trim().slice(0, 8_001),
       })
@@ -131,7 +133,7 @@ export class SessionCompletionOutbox {
   failSession(sessionId: number): void {
     this.db
       .update(notices)
-      .set({ state: 'ready', outcome: 'failed' })
+      .set({ state: 'ready', outcome: 'failed', kind: 'failed' })
       .where(
         and(eq(notices.sessionId, sessionId), eq(notices.state, 'waiting')),
       )
@@ -205,6 +207,7 @@ export class SessionCompletionOutbox {
         replyId: notices.replyId,
         replyText: notices.replyText,
         messageId: notices.messageId,
+        orchestratorId: notices.orchestratorId, kind: notices.kind, payload: notices.payload,
       })
       .from(notices)
       .where(
@@ -242,6 +245,18 @@ export class SessionCompletionOutbox {
     );
   }
 
+  bindWake(ids:number[],wakeId:string):void {this.db.update(notices).set({wakeId}).where(and(inArray(notices.id,ids),eq(notices.state,'dispatching'))).run();}
+
+  mayDeliverLeadEvents(recipientId: number, ids: number[]): boolean {
+    if (!ids.length) return false;
+    const lead = this.db.select().from(orchestrators).where(eq(orchestrators.sessionId, recipientId)).get();
+    if (lead?.state !== 'active') return false;
+    const rows = this.db.select({event: notices, owner: workspaces.ownerOrchestratorId, version: workspaces.ownershipVersion}).from(notices)
+      .leftJoin(orchestratorPlanEntries, eq(orchestratorPlanEntries.id, notices.entryId))
+      .leftJoin(workspaces, eq(workspaces.id, orchestratorPlanEntries.taskId)).where(inArray(notices.id, ids)).all();
+    return rows.length === ids.length && rows.every(({event,owner,version}) => event.orchestratorId === lead.id && event.state === 'dispatching' && (event.ownershipVersion === null || (owner === lead.id && version === event.ownershipVersion)));
+  }
+
   private eligible(
     tx: Pick<DrizzleDB, 'select'>,
     recipientId: number,
@@ -263,6 +278,7 @@ export class SessionCompletionOutbox {
       .innerJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
       .where(eq(sessions.id, recipientId))
       .get();
+    if (recipient?.workspace.role === 'lead_checkout' && tx.select({state: orchestrators.state}).from(orchestrators).where(eq(orchestrators.sessionId,recipientId)).get()?.state !== 'active') return false;
     return (
       !!recipient &&
       sessionAgentProvider(recipient) === provider &&

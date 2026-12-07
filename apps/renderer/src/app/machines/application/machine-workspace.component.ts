@@ -4,7 +4,7 @@ import { ArtefactStore } from '../../artefacts/artefact-store';
 import { CodePanelComponent } from '../../code';
 import { isTaskArtefactFilePath, isTaskArtefactPart, taskArtefactMarkdownLink, type TaskArtefactAddress, type CodeTarget, type CodeFileIntent } from '@elevenex/shared';
 import type { TaskBrowserWindowContext } from '@elevenex/shared';
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, effect, inject, input, linkedSignal, output, signal, untracked, viewChild } from '@angular/core';
 import { TaskBrowserComponent, type BrowserComposerIntent } from '../../task-browser';
 import { TaskTerminalComponent, type TerminalQuestion, type TerminalBrowserState } from '../../task-terminal';
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
@@ -24,12 +24,23 @@ import { WorkspaceWritingJournal } from '../../workspace/workspace-writing-journ
 import { SessionChatOutbox } from '../../session-chat/session-chat-outbox';
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import { SessionChatClient } from '../../backend/session-chat-client.service';
+import { LeadsStore } from '../../leads/application/leads.store';
+import { DecisionsStore } from '../../leads/application/decisions.store';
+import { LeadsWorkspace } from '../../leads/application/leads-workspace';
+import { LeadNotifier } from '../../leads/application/lead-notifier';
+import { WorkStartController } from '../../leads/application/work-start.controller';
+import { LeadViewComponent } from '../../leads/application/lead-view.component';
+import { LeadPanelComponent } from '../../leads/application/lead-panel.component';
+import { LeadMoveReceiptComponent, LeadOwnerLineComponent } from '../../leads/application/lead-ownership.component';
+import { DecisionQueueViewComponent } from '../../leads/application/decision-queue-view.component';
+import { WorkStartViewComponent } from '../../leads/application/work-start-view.component';
+import type { SourceTarget } from '../../leads';
 
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal],
-  imports: [TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, AutoHeightDirective, FoldComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent],
+  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, LeadsStore, DecisionsStore, LeadsWorkspace, LeadNotifier, WorkStartController],
+  imports: [LeadViewComponent, LeadPanelComponent, LeadOwnerLineComponent, LeadMoveReceiptComponent, DecisionQueueViewComponent, WorkStartViewComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, AutoHeightDirective, FoldComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -47,6 +58,38 @@ export class MachineWorkspaceComponent {
   readonly reconnectRequested = output<void>();
   readonly desktopSessionRequested = output<void>();
   readonly store = inject(WorkspaceStore);
+  protected readonly leads = inject(LeadsStore);
+  /** Lead, queue or WorkStart replaces the session chat while it belongs to the current scope. */
+  protected readonly leadsMain = computed(() => { const view = this.leads.main(); return view && view.scopeId === this.leads.scopeId() ? view : null; });
+  // A closed lead has no live plan to act on; its view stays read only without the Tasks panel.
+  protected readonly leadPanel = computed(() => (this.leadsMain()?.kind === 'lead' && this.leads.selectedLead()?.state !== 'closed') || this.queueLead() !== null);
+  /** While the queue is open, the side panel follows its current decision's lead (plan §4.5). */
+  protected readonly queueLead = computed(() => this.leadsMain()?.kind === 'queue' ? this.leadsModel.queueLeadId() : null);
+  /** Task panels say nothing about a queue item without a lead, or WorkStart; keep the panel closed meanwhile. */
+  protected readonly shellPanelOpen = computed(() => this.panelOpen() && !(this.leadsMain() && !this.leadPanel()));
+  protected readonly leadsModel = inject(LeadsWorkspace);
+  private readonly workStart = inject(WorkStartController);
+  /** Starts system notifications for this workspace (plan §4.14); inert on desktops without them. */
+  protected readonly leadNotifier = inject(LeadNotifier);
+  /** The selected task's lead, when the sidebar shows it under one (plan §4.5). */
+  protected readonly selectedTaskLead = computed(() => { const lead = this.leadsModel.selectedSessionLead(); return lead && !this.leadsMain() ? lead.leadId : null; });
+  /** The Tasks tab is a view choice for led tasks; other panels keep the persisted workspace state. */
+  // Opening a different led task shows its lead's plan first; any other panel request (code, review, terminal) wins.
+  private readonly tasksTabChosen = linkedSignal<{ readonly lead: number | null; readonly panel: string }, boolean>({
+    source: () => ({ lead: this.selectedTaskLead(), panel: this.panel() }),
+    computation: (source, previous) => !previous || previous.source.lead !== source.lead ? source.lead !== null
+      : previous.source.panel !== source.panel ? false : previous.value,
+  });
+  protected readonly panelView = computed(() => this.selectedTaskLead() !== null && this.tasksTabChosen() ? 'tasks' : this.panel());
+  choosePanel(panel: string): void {
+    if (panel === 'tasks') { this.tasksTabChosen.set(true); return; }
+    this.tasksTabChosen.set(false);
+    this.store.selectPanel(panel);
+  }
+  openSessionDecision(): void {
+    const decisionId = this.leadsModel.selectedSessionLead()?.decisionId;
+    if (decisionId != null) this.leads.open('queue', { key: 'decision:' + decisionId });
+  }
   /** Lifecycle of the open session's workspace while it isn't simply ready. */
   protected readonly workspaceNotice = computed(() => { const task = this.store.selectedTask(); return task ? workspaceTaskSignal(task) : null; });
   readonly outbox = inject(SessionChatOutbox);
@@ -230,6 +273,34 @@ export class MachineWorkspaceComponent {
       if (selected && target && 'turnId' in target && selected.taskId === target.taskId && selected.sessionId === target.sessionId && selected.scopeId !== target.scopeId && !this.store.offline() && !this.store.restoring()) this.reviewTarget.set({ ...target, scopeId: selected.scopeId });
     });
     effect(() => this.store.connect(this.machine(), this.active() || this.preparing(), this.active()));
+    // WorkStart unmounts on success: focus the new lead's chat, or the new
+    // session's composer, never <body> (plan §4.12). Setup can take a few frames.
+    let startFocus: number | undefined;
+    effect(onCleanup => {
+      const started = this.workStart.started();
+      if (!started) return;
+      let frames = 30;
+      const focus = () => {
+        startFocus = undefined;
+        if (!this.active()) return;
+        const main = this.root.querySelector<HTMLElement>('.main-content');
+        const target = main?.querySelector<HTMLElement>(started.mode === 'lead' ? 'ex-lead-view ex-composer textarea, ex-lead-view [data-lead-focus]' : 'ex-session-chat ex-composer textarea');
+        if (target) { target.focus({ preventScroll: true }); return; }
+        if (frames-- > 0) startFocus = requestAnimationFrame(focus);
+        else this.root.querySelector<HTMLElement>('ex-workspace-navigation header ex-icon-button button')?.focus({ preventScroll: true });
+      };
+      startFocus = requestAnimationFrame(focus);
+      onCleanup(() => { if (startFocus !== undefined) cancelAnimationFrame(startFocus); });
+    });
+    // Opening a lead shows its Tasks side view on wide windows (plan §4.5).
+    let shownLead: number | null = null;
+    effect(() => {
+      const view = this.leadsMain(), leadId = view?.kind === 'lead' ? view.leadId : null;
+      if (leadId === shownLead) return;
+      shownLead = leadId;
+      // Below 1280px the chat keeps the room; the header's progress opens the panel on demand.
+      if (leadId !== null) untracked(() => { this.wideReview.set(false); this.panelOpen.set(matchMedia('(min-width: 1280px)').matches); });
+    });
     effect(() => {
       const target = this.store.taskArtefactsAvailable() && !this.store.offline() ? this.store.taskSelection() : null;
       const visible = this.active() && this.panel() === 'artefacts' && (this.panelOpen() || this.shell()?.panelPresent() === true);
@@ -473,11 +544,25 @@ export class MachineWorkspaceComponent {
   closePanel(): void { this.codeFile.set(null); this.panelOpen.set(false); this.wideReview.set(false); }
   togglePanel(): void { if (this.panelOpen()) this.closePanel(); else this.panelOpen.set(true); }
 
+  /** A decision's source link opens the agent session at the turn that asked. */
+  openLeadSource(target: SourceTarget): void {
+    const scope = this.leads.scopeId();
+    if (!scope) return;
+    this.leads.closeMain();
+    void this.store.openSession(scope, { taskId: Number(target.taskId), sessionId: Number(target.sessionId) });
+  }
+  setStartMode(mode: 'task' | 'lead'): void { this.leads.open('start', { mode }); }
+
   shortcut(event: KeyboardEvent): void {
     if (!this.active() || this.root.closest('[hidden]') || event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) || this.store.dialogOpen() || document.querySelector('.cdk-overlay-container [role="dialog"], ex-commit-panel [role="dialog"]')) return;
     const key = event.key.toLowerCase();
     if ((key === 'n' || event.code === 'KeyN') && event.altKey && !event.shiftKey && this.store.selectedTask() && !this.store.busy() && this.store.selectedTask()?.state === 'ready') {
       event.preventDefault(); void this.store.createSession(String(this.store.selectedTask()!.id));
+    } else if ((key === 'l' || key === 'n') && !event.shiftKey && !event.altKey && this.leads.scopeId() && this.store.projects().length) {
+      // With Leads on, one New opens WorkStart: ⌘N in Task mode, ⌘L in Lead mode (plan §4.10).
+      event.preventDefault(); this.leads.open('start', { mode: key === 'l' ? 'lead' : 'task' });
+    } else if (key === 'i' && !event.shiftKey && !event.altKey && this.leads.scopeId()) {
+      event.preventDefault(); this.leads.open('queue');
     } else if (key === 'n' && !event.shiftKey && !event.altKey && this.store.projects().length) {
       event.preventDefault(); void this.store.openNewTask();
     } else if (event.shiftKey && key === 'r' && this.store.selected()) {

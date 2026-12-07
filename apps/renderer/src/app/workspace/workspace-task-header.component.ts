@@ -1,3 +1,4 @@
+import { GiveToLeadComponent } from '../leads/application/lead-ownership.component';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal } from '@angular/core';
 import { CommitPanelComponent, CloseTaskComponent, TaskHeaderComponent, type CommitIntent, type CommitFileProvider, type CloseTaskIntent, type GitAction } from '../tasks';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
@@ -8,7 +9,7 @@ import type { WorkspaceTask } from '@elevenex/shared';
 
 @Component({
   selector: 'ex-workspace-task-header',
-  imports: [CommitPanelComponent, TaskHeaderComponent, CloseTaskComponent, ButtonComponent, IconComponent, ModalLayerComponent, SetFieldComponent, StatusGlyphComponent, TooltipDirective],
+  imports: [GiveToLeadComponent, CommitPanelComponent, TaskHeaderComponent, CloseTaskComponent, ButtonComponent, IconComponent, ModalLayerComponent, SetFieldComponent, StatusGlyphComponent, TooltipDirective],
   providers: [WorkspaceTaskGitService],
   templateUrl: './workspace-task-header.component.html',
   styleUrl: './workspace-task-header.component.css',

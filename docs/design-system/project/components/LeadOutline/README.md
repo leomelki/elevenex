@@ -1,15 +1,24 @@
-# LeadOutline (draft)
+# LeadOutline
 
-The sidebar's LEADS section, above the tasks: every lead as a group, like a task, whose rows are the tasks it started.
+The sidebar's **LEADS** section, between Needs you and your Tasks, shown when the project has at least one open lead. Implementation: `apps/renderer/src/app/leads/lead-outline.component.*`; product model: `docs/leads-orchestration-plan.md` §4.2.
 
-- **The lead row** (two lines): `LeadMark`, the goal in 13.5 semibold, the signal (`TaskSignal`: ◆ N for decisions, ⟳ N for working agents, the count when folded, or a new-reply dot), then one `ink-muted` caption saying what it does now (“1 decision · 1 working”, “Planning the work”, “3 PRs ready”). The caption eases to each new state; it never turns amber: the ◆ already says it.
-- **Its tasks** fold under a guide line from the mark: open while the lead or one of its tasks is selected, folded otherwise (the chevron toggles; your fold wins). Each is a 28px row: `StageGlyph`, title, one trailing item: time while working, “you” (◆, on `attention-soft`), “lead” (outlined diamond: asked its lead), the PR once done, “next” when planned.
-- **A task has one owner, and its place says which.** A lead's tasks show only here, never again in your Tasks below. Take over moves a task to your Tasks; Give to a lead (the task's actions menu, or dragging it onto a lead row) moves it under the lead. Both confirm with an Undo toast. Closing a lead asks what to do with its open tasks: stop them, or make them yours.
+- **Heading**: a foldable “LEADS” button with its count; the + (New lead · ⌘L) appears on hover and focus. The sidebar head's New stays the main way in.
+- **A lead row is one line, 34px**: a chevron (folds), then one button holding `LeadMark` (`sm`, breathing only while the lead itself thinks), the goal (13.5 semibold, clipped) and the aggregate signal (`leadSignal`): ◆ N decisions → ✕ stopped responding → ⟳ N working → • new reply → “N PRs” → ✓ goal done. Its tooltip is “goal · caption”; its accessible name is the goal, the project (in All projects), the caption and the signal.
+- **Open lead**: the caption folds in as a muted line under the title (`EaseSwap` on change), then its entries in **plan order**:
+  - started entries are the standard `TaskGroup` (34px task row, sessions under it, the same disclosure as your Tasks), folded to that one row unless it holds the selection, so an open lead stays within the density budget;
+  - planned, queued or starting entries without a task are light 28px rows: dashed ○, title, then “next”, “waits for *X*”, “waits for 2” or “queued · 6 of 6 running”; the brief is the tooltip;
+  - **cap 5**, then a fold row “N more” carrying ◆/✕/⟳/• counts of what it hides (+5 per click; focus moves to the first revealed row);
+  - merged, closed and cancelled entries fold into “N done” at the end; released entries (taken over) are not shown.
+- **Default open** while the lead or one of its tasks or sessions is selected; an explicit fold (the `folds` input) wins.
+- **Lead cap 6** in start order, then “N more leads · ◆ 2 · ⟳ 9” (+6 per click). A selected lead or task past either cap is revealed **in place**; nothing reorders on a status change. Leads whose goal is `done` fold into “N done” at the end.
 
-**Provide:** `leads` (`[{ id, title, project, status, line, decisions, tasks: [{ id, title, status, planned, askedLead, time, pr }] }]`), `selectedLead`, `selectedTask`, `showProjects`; `selectLead(id)`, `selectTask({ leadId, taskId })`, `newLead(origin)` (the heading's +, shown on hover or focus: the sidebar head's New is the main way in). Tasks marked `released` are filtered out.
+**Provide:** `leads: LeadRowView[]` (start order; supply `entries` at least for open and selected leads), `tasks: Map<taskId, TaskOutline>` (the outlines `TaskList` renders), `hasMoreLeads`, `selectedLead`, `selectedTask`, `selectedSession`, `reveal`, `showProjects`, `folds: Map<leadId, boolean>`, `taskFolds: Map<taskId, boolean>` (explicit task folds; others fold unless selected), `collapsedTasks` (older all-or-nothing control), `sessionDisclosures` (model), `sectionCollapsed`, `sessionCap`.
+**Handle:** `leadSelected(id)`, `foldChange({ leadId, open })`, `sectionCollapsedChange(collapsed)`, `selectSession({ taskId, sessionId })`, `addSession(taskId)`, `moreSessionsRequested`, `emptyTaskRequested`, `taskCollapseChange`, `plannedSelected({ leadId, entryKey })`, `moreLeadsRequested()` (revealing past the loaded page), `newLead(origin)`.
 
-- Do keep leads in the order they started; nothing moves when a status changes.
-- Do keep captions short enough for one line at 272px.
-- Don't list a lead's sessions here: its conversation is the row itself, and its agents' sessions open from their task rows.
+**Keyboard and focus:** every row is a native button in DOM order. When the focused lead row leaves (closed, filtered), focus moves to the next lead, else the last one, else the heading; it never falls to `<body>`. Revealing more moves focus to the first revealed row.
 
-**Motion:** folds with `Fold`; the caption swaps with `EaseSwap`; new leads grow in like new tasks.
+- Do keep captions to one line at 272px; they show only while open, so a folded section stays one line per lead.
+- Don't tint lead or task rows: only the Needs you row is tinted.
+- Don't list the lead's own sessions: the lead row is its conversation.
+
+**Motion:** folds with `Fold` and `dur-glide`; the caption swaps with `EaseSwap`; counts roll with `Ticker`. Rows never animate position. Reduced motion: states apply at once.

@@ -110,6 +110,10 @@ cache ownership. The backend feed reuses emitted cursor offsets and prompt spans
 within a history revision, and skips transcript projection on idle heartbeats.
 The provider still supplies the complete source snapshot for history reads.
 
+### Leads
+
+The optional `leads` capability on the workspace revision enables named, scope-bound operations for lead creation, ownership, decisions and briefs. The per-window store tracks `leadsRevision` independently of ordinary workspace updates. Bounded `leadChanges` identify affected detail windows and decision or history collections. A client that missed a revision reconciles its visible pages. Lead checkouts stay out of task pages. The [Leads engine guide](../apps/backend/src/orchestrators/README.md) describes the durable records, role boundary and supported host.
+
 ### Task changes review
 
 Engines advertising `taskReview` serve task-scoped file lists and diff pages

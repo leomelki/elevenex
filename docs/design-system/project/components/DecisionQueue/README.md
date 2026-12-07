@@ -1,10 +1,16 @@
-# DecisionQueue (draft)
+# DecisionQueue
 
-**Needs you**, in the main area: the decisions waiting on you, one at a time, across every lead and project. Its header is `TaskHeader`-shaped: ◆, “Needs you”, “1 of 3 decisions”, then previous and next (K, J). Below, the decision alone (`DecisionCard` `focus`, no wider than 680px) and two quiet links: Open *the lead* and Open *the agent's session*.
+Needs you, one item at a time, in the main area (⌘I, or a click on a Needs you row). It walks **every** Needs you item in sidebar order, so there is one keyboard path through everything waiting on you. Implementation: `apps/renderer/src/app/leads/decisions/decision-queue.component.*`; plan §4.6.
 
-- Opens from a decision row in the sidebar's Needs you, from a lead's Tasks side view (Decide →), or with ⌘I (the oldest first).
-- Answering moves on by itself once the card has settled into its answer (about a second); the sidebar row folds out and the counts roll.
-- With no decision left: a done glyph, “No decisions waiting”, what is still running (“4 leads and 6 agents are working”), and, if sessions you drive have questions, one button to the first of them (“2 questions in your own tasks →”). Those open in their session, never here.
-- Don't sort by guessed urgency: oldest first, so nothing starves. A decision that blocks agents says so on the card.
+- **Bar** (47px, sticky): ◆ Needs you · 2 of 5, then Previous (K) and Next (J).
+- **A lead decision**: `DecisionCard` in `focus`, then the links Open *lead* · Open *source session*. While the owner loads the full decision it shows the question over a skeleton; a load error shows Retry.
+- **A question in your own session**: the session's own card, projected by the owner as `[exQueueSessionCard]` with `sessionCard: true`. Otherwise the fallback shows the question and **Open session ↵**; it is never a dead end.
+- **A stuck lead**: ✕ *Lead* stopped responding (or Updates can't reach *Lead*), what is kept (“Nothing is lost.”), Open lead and **Retry** (or Retry delivery).
+- **Moving on**: once the shown decision is Sent, Acted, Conflict or Withdrawn, or the shown item leaves the list, the queue keeps it on screen for about a second (`QUEUE_SETTLE_MS`), then moves to the next item, focuses its question and announces “3 of 5: *question*”. The owner may drop an answered item from `items` at once; the queue retains it.
+- **Empty**: “Nothing waiting on you”, with what is still running (“37 leads, 74 agents working”).
 
-**The sidebar's Needs you area** is one list for both kinds: a lead's decisions (the question, then *lead · task*) and the questions of sessions you drive (the session, then *project · task*), as `SessionRow` two-line rows, oldest first. Three show; “Show N more” reveals the rest. The owner renders it and tells `TaskList` not to render its own (`attentionShortcuts: false`).
+**Provide:** `items: NeedsYouItem[]` (from `mergeNeedsYou`), `currentKey` (null shows the first), `decision` (the full current decision), `decisionLoading`, `decisionError`, `lifecycle`, `runningSummary`, `sessionCard`, `now`. **Outputs:** `currentChange(key | null)`, `answer`, `openLead`, `openSession({ taskId, sessionId })`, `retryLead(leadId)`, `retryDecision(id)`, `addNote`, `openEvidence`, `openFile`, `openLink`, `changePlan`.
+
+**Keys:** J/K next and previous whenever no text field has focus; the focused card owns 1–9, ↵ and L; ↵ on the session fallback opens the session. Merge approvals never answer with ↵.
+
+**Motion:** the card's own settle; nothing slides between items. With reduced motion, states apply at once.

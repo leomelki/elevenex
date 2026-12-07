@@ -22,6 +22,7 @@ export const listAgentHarnessesTool = defineTool({
             provider: info.id,
             name: info.displayName,
             nativeSubagents: info.capabilities.subagents,
+            canHostLead: info.id === 'codex',
           })),
         },
         nextStep:
@@ -40,6 +41,7 @@ export const listAgentHarnessesTool = defineTool({
     return {
       data: {
         provider: catalog.provider,
+        canHostLead: catalog.provider === 'codex',
         providerDefaultModelId: catalog.providerDefaultModelId,
         supportsModelSelection: catalog.supportsModelSelection,
         reasoningEfforts: catalog.reasoningEfforts,

@@ -35,6 +35,10 @@ export const sessionCompletionNotices = sqliteTable(
         'unconfirmed',
       ],
     }).notNull(),
+    orchestratorId: integer('orchestrator_id'),
+    entryId: integer('entry_id'), ownershipVersion: integer('ownership_version'),
+    kind: text('kind').notNull().default('completed'),
+    wakeId: text('wake_id'), eventKey: text('event_key'), payload: text('payload'), createdAt: text('created_at'), processedAt: text('processed_at'),
     actionKey: text('action_key'),
     actionDelivered: integer('action_delivered', { mode: 'boolean' })
       .notNull()
@@ -42,6 +46,9 @@ export const sessionCompletionNotices = sqliteTable(
     outcome: text('outcome', { enum: ['completed', 'failed'] }),
   },
   (table) => [
+    index('notice_wake_idx').on(table.wakeId),
+    uniqueIndex('notice_event_key_idx').on(table.eventKey),
+    index('notice_orchestrator_state_idx').on(table.orchestratorId, table.state, table.id),
     index('session_completion_notices_state_idx').on(table.state, table.id),
     index('session_completion_notices_recipient_idx').on(
       table.recipientId,

@@ -17,6 +17,7 @@ export * from './branches/new-task.component';
 export * from './outline/session-row.component';
 export * from './outline/task-group.component';
 export * from './outline/task-list.component';
+export * from './outline/task-attention';
 export * from './navigation/panel-tabs.component';
 export * from './navigation/git-bar.component';
 export * from './lifecycle/repo-tag.component';

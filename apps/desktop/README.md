@@ -46,6 +46,10 @@ binaries from a previous combined engine on the same machine.
 For SSH hosts, the engine downloads components on the host. For hosts without
 GitHub access, see [offline component setup](REMOTE_DEVELOPMENT.md#offline-component-setup).
 
+## Leads
+
+Enable **Show leads** under **Project settings → Tasks** on a Leads-capable engine. **New** then offers Task and Lead. Leads plan work, start agents in isolated task worktrees, and route decisions to **Needs you**. The first supported lead host is a signed-in Codex CLI. See the [Leads workflow and engine boundaries](../backend/src/orchestrators/README.md).
+
 ## Antigravity
 
 Install the [official Antigravity CLI](https://antigravity.google/docs/getting-started#download-and-install)
