@@ -1,0 +1,19 @@
+name: Set up Elevenex JavaScript tools
+description: Install the pinned pnpm and Node versions with an appropriate package cache.
+
+inputs:
+  node-version:
+    description: Node.js version to install.
+    default: '24.22.3'
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+      with:
+        run_install: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+    # pnpm uses its native user store on persistent runners.
