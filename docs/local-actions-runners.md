@@ -6,8 +6,7 @@ Elevenex can send desktop builds, runtime builds and Git compatibility checks di
 | --- | --- |
 | BUILD_RUNNER_LABEL | WSL Ubuntu x64. Desktop lint and tests, Linux x64 installers and eligible Git compatibility jobs. |
 | LINUX_RUNTIME_RUNNER_LABEL | Linux x64 with Docker Buildx. Can reuse the WSL pool label once every worker in that pool has working Buildx. |
-| WINDOWS_BUILD_RUNNER_LABEL | Native Windows x64. NSIS installer, packaged app launch and Git checks. |
-| WINDOWS_RUNTIME_RUNNER_LABEL | Windows x64 capable of launching the freshly built native capture helper under its code integrity policy. |
+| WINDOWS_BUILD_RUNNER_LABEL | Native Windows x64. NSIS installer, packaged app launch, runtime builds and Git checks. |
 | WINDOWS_RUNTIME_VERIFY_HOSTED | Set to true when local Windows Code Integrity blocks the unsigned runtime helper. GitHub-hosted Windows verifies the same locally built archive before release. |
 | MACOS_BUILD_RUNNER_LABEL | Native Apple Silicon macOS. DMG, packaged smoke test, runtime and Git checks. |
 | BUILD_RUNNER_BRANCH | Optional additional trusted branch. The repository default branch is eligible automatically. |

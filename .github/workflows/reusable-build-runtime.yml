@@ -75,7 +75,7 @@ jobs:
           - target: win32-x64
             desktop-target: windows-x64
             runner: windows-2022
-            local-runner: ${{ vars.WINDOWS_RUNTIME_RUNNER_LABEL }}
+            local-runner: ${{ vars.WINDOWS_BUILD_RUNNER_LABEL }}
             extension: zip
     steps:
       - uses: actions/checkout@v4
