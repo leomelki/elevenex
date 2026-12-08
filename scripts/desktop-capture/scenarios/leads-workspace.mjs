@@ -117,9 +117,11 @@ export default async function* (capture) {
   });
   await leadHarnessNote();
   await capture.click(startPicker);
-  await capture.waitFor(() => document.querySelector('ex-agent-menu [role="radio"][aria-label="Pi"]'));
-  await capture.click('ex-agent-menu [role="radio"][aria-label="Pi"]');
+  await capture.waitFor(() => document.querySelector('ex-agent-menu [role="radio"][aria-label="Antigravity"]'));
+  await capture.click('ex-agent-menu [role="radio"][aria-label="Antigravity"]');
   await capture.waitFor(() => document.querySelector('ex-agent-menu [role="option"][data-label="Default model"]'));
+  await finish();
+  yield { name: 'light-antigravity-lead-picker', inspect: [startPicker, 'ex-agent-menu'] };
   await capture.click('ex-agent-menu [role="radio"][aria-label="Codex"]');
   const miniModel = 'ex-agent-menu [role="option"][data-label="GPT-6 Mini"]';
   const fullModel = 'ex-agent-menu [role="option"][data-label="GPT-6"]';

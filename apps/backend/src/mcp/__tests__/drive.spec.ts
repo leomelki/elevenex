@@ -210,15 +210,14 @@ describe('Drive tool group', () => {
       expect(res.deepLink).toBe('/sessions/7');
     });
 
-    it('rejects Antigravity before restarting or dispatching its interactive turn', async () => {
+    it('dispatches another agent’s message to Antigravity', async () => {
       const { services, runtime } = makeServices({
         session: { id: 7, status: 'active', activeAgentProvider: 'antigravity' },
       });
       await expect(promptSessionTool.handler(
-        { sessionId: 7, prompt: 'go', mode: 'restart' }, makeCtx(services),
-      )).rejects.toMatchObject({ code: 'interactive_provider' });
-      expect(runtime.interrupt).not.toHaveBeenCalled();
-      expect(runtime.submitPrompt).not.toHaveBeenCalled();
+        { sessionId: 7, prompt: 'go' }, makeCtx(services),
+      )).resolves.toMatchObject({ data: { accepted: true, provider: 'antigravity' } });
+      expect(runtime.submitPrompt).toHaveBeenCalledWith(7, expect.stringContaining('go'), 'go', undefined, expect.anything());
       expect(services.sessions.start).not.toHaveBeenCalled();
     });
 

@@ -28,6 +28,11 @@ export function registerOrchestratorIpc(
         throw new Error('Invalid backend scope.');
       const input = contract.input(raw);
       const path = '/api/desktop-workspace/orchestrators/' + name;
+      const body = {
+        input,
+        ...(name === 'leadsGet' && { leadHostVersion: 1 }),
+        ...((name === 'leadsGet' || name === 'workStartAgentCatalog') && { antigravityLeads: true }),
+      };
       return client.execute(
         windowId,
         scope,
@@ -36,7 +41,7 @@ export function registerOrchestratorIpc(
         async (endpoint, signal) => {
           const value = await requestBackendJson(
             endpoint,
-            { path, method: 'POST', body: { input, ...(name === 'leadsGet' && { leadHostVersion: 1 }) }, limit: 512 * 1024 },
+            { path, method: 'POST', body, limit: 512 * 1024 },
             signal,
           );
           try {

@@ -20,6 +20,7 @@ import {
   CompleteOnboardingInput,
   DEFAULT_AGENT_PROVIDER,
   DEFAULT_AGENT_PROVIDERS,
+  TEXT_GENERATION_AGENT_PROVIDERS,
   DEFAULT_CLAUDE_SESSION_SURFACE,
   DEFAULT_RUN_TIME_LIMIT_HOURS,
   MAX_RUN_TIME_LIMIT_HOURS,
@@ -925,7 +926,7 @@ export class SettingsService implements OnModuleInit {
     if (patch.cleanupProvider !== undefined) {
       if (patch.cleanupProvider === null) {
         next.cleanupProvider = null;
-      } else if (!DEFAULT_AGENT_PROVIDERS.includes(patch.cleanupProvider)) {
+      } else if (!TEXT_GENERATION_AGENT_PROVIDERS.some(provider => provider === patch.cleanupProvider)) {
         throw new BadRequestException(
           'Unsupported transcript cleanup provider.',
         );
@@ -986,11 +987,9 @@ export class SettingsService implements OnModuleInit {
         )
           ? (raw.cleanupMode as SpeechCleanupMode)
           : DEFAULT_SPEECH_TO_TEXT_SETTINGS.cleanupMode,
-        cleanupProvider: DEFAULT_AGENT_PROVIDERS.includes(
-          raw.cleanupProvider as DefaultAgentProvider,
-        )
-          ? (raw.cleanupProvider as DefaultAgentProvider)
-          : null,
+        cleanupProvider: TEXT_GENERATION_AGENT_PROVIDERS.find(
+          provider => provider === raw.cleanupProvider,
+        ) ?? null,
         cleanupModel: str('cleanupModel'),
         autoSend: bool('autoSend'),
         silenceAutoStop: bool('silenceAutoStop'),

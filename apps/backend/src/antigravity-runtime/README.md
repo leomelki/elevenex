@@ -1,17 +1,18 @@
 # Antigravity runtime
 
 The backend starts the machine’s official `agy acp` executable in a task’s
-worktree. The CLI owns credentials and tool execution. The runtime accepts
-prompts and manual queue resumes only from the named desktop chat command
-path. The command handler sets the internal origin after validating the action
-and its task/session scope. MCP and workspace automation do not supply that
-origin.
+worktree or Lead directory. The CLI owns credentials, model calls and tool
+execution. Desktop chat, delegated assignments, session messages and automatic
+wakeups all submit turns through the same unmodified CLI and ACP connection.
+Lead turns add the shared Lead instructions to the ACP prompt and use the Lead
+session's full-access policy. The transcript retains the original goal or wake
+message.
 
 `AcpStdio` owns the subprocess and the bounded newline-delimited JSON-RPC
 transport. The provider owns one process per active Elevenex conversation and
 reuses it for adjacent turns. Stop cancels native work and pending decisions,
 with a bounded process shutdown if the CLI does not settle. Idle processes
-expire. Reconnect resumes the saved native session on the next explicit send,
+expire. Reconnect resumes the saved native session on the next turn,
 without redispatching an interrupted turn.
 
 Conversation processes use `agy acp --process-per-session` to enable ACP's HTTP
@@ -108,7 +109,8 @@ tail of each matched transcript. Missing or ambiguous records have unavailable
 status. A child's reply to its parent can be a request for guidance, so it does
 not establish that the child succeeded. Stop targets the whole native session.
 
-On agy 1.5 or later, a queued follow-up can steer an open prompt. ACP supplies the
+On agy 1.5 or later, authorized agent messages and queued follow-ups can steer
+an open prompt. ACP supplies the
 slash commands through the runtime autocomplete endpoint. The conversation
 forwards native commands such as `/compact` and `/goal` when the installed CLI
 advertises them. Images and eligible audio, PDF and UTF-8 text uploads use the

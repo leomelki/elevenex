@@ -7,12 +7,13 @@ export const MAX_RUN_TIME_LIMIT_HOURS = 168;
 
 export const CLAUDE_SESSION_SURFACES = ['claude-ui', 'tui'] as const;
 
-export const DEFAULT_AGENT_PROVIDERS = [
+export const TEXT_GENERATION_AGENT_PROVIDERS = [
   'claude',
   'codex',
   'pi',
   'opencode',
 ] as const;
+export const DEFAULT_AGENT_PROVIDERS = [...TEXT_GENERATION_AGENT_PROVIDERS, 'antigravity'] as const;
 
 export type DefaultClaudeSessionSurface =
   (typeof CLAUDE_SESSION_SURFACES)[number];

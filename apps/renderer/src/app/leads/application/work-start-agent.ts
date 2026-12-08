@@ -13,6 +13,7 @@ const harnesses: Readonly<Record<Provider, Omit<AgentHarness, 'models'>>> = {
   codex: { id: 'codex', label: 'Codex', mark: 'codex' },
   opencode: { id: 'opencode', label: 'OpenCode', mark: 'opencode' },
   pi: { id: 'pi', label: 'Pi', mark: 'pi' },
+  antigravity: { id: 'antigravity', label: 'Antigravity', mark: 'Ag' },
 };
 
 function isProvider(id: string): id is Provider { return Object.hasOwn(harnesses, id); }
@@ -43,7 +44,8 @@ export class WorkStartAgent {
   readonly defaultHarnessLabel = computed(() => harnesses[this.defaultProvider()].label);
   private readonly providers = computed(() => this.preferredLeadProvider
     ? this.advertisedHosts() ?? ['codex'] as const
-    : LEAD_WORKER_PROVIDERS);
+    : LEAD_WORKER_PROVIDERS.filter(provider => provider !== 'antigravity' ||
+      this.initial()?.leadProviders?.includes('antigravity')));
   readonly hostProvider = computed(() => {
     const preference = this.selected() ?? this.preferredLeadProvider?.();
     return LEAD_HOST_PROVIDERS.find(provider => provider === preference && this.providers().some(id => id === provider)) ?? 'codex';

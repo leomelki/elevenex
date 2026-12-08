@@ -31,7 +31,7 @@ function setup(agentCatalog?: 'current' | 'legacy') {
       { id: 'selected', label: 'Selected', reasoningEfforts: ['medium', 'high'], supportsFastMode: true },
     ],
     model: 'default', reasoning: 'medium', fast: false, reasoningAvailable: true, fastAvailable: true, error: null,
-    ...(agentCatalog === 'current' ? { leadSettings: true, leadProviders: ['codex', 'claude', 'pi', 'opencode'] as const } : {}),
+    ...(agentCatalog === 'current' ? { leadSettings: true, leadProviders: ['codex', 'claude', 'pi', 'opencode', 'antigravity'] as const } : {}),
   }));
   const bridge: Partial<ElevenexBridge> = {
     tasksCreateWithSession: vi.fn(async (_scope: string, input: LeadInput<'tasksCreateWithSession'>): Promise<BackendResult<LeadResult<'tasksCreateWithSession'>>> => {
@@ -78,15 +78,15 @@ describe('WorkStartController', () => {
     expect(catalog).toHaveBeenLastCalledWith('scope', { provider: 'claude' });
     expect(start.leadAgent.hostProvider()).toBe('claude');
     expect(start.leadAgent.agent().model).toBe('default');
-    expect(start.leadAgent.harnesses().map(harness => harness.id)).toEqual(['codex', 'claude', 'pi', 'opencode']);
-    start.leadAgent.change({ harness: 'pi', mark: 'pi', model: '' });
+    expect(start.leadAgent.harnesses().map(harness => harness.id)).toEqual(['codex', 'claude', 'pi', 'opencode', 'antigravity']);
+    start.leadAgent.change({ harness: 'antigravity', mark: 'Ag', model: '' });
     await settleProject();
-    start.leadAgent.change({ harness: 'pi', mark: 'pi', model: 'selected', thinking: 'high', fast: true });
+    start.leadAgent.change({ harness: 'antigravity', mark: 'Ag', model: 'selected', thinking: 'high', fast: true });
     leads.create.mockResolvedValue({ id: 8 });
     expect(await start.start('lead', 'Coordinate the release')).toBe(true);
     expect(leads.create).toHaveBeenCalledWith(expect.objectContaining({
       taskPreset: { provider: 'claude' },
-      leadAgent: { ...preset, provider: 'pi' },
+      leadAgent: { ...preset, provider: 'antigravity' },
     }));
     expect(start.taskAgent.agent().harness).toBe('codex');
   });

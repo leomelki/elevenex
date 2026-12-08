@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { sessionAgentProvider } from '../../../sessions/session-provider.js';
 import { DEFAULT_AGENT_PROVIDERS } from '../../../settings/settings.types.js';
 import { defineTool, ToolError } from '../../tool-registry/tool.types.js';
 import { sessionMentionIds } from '../drive/session-prompt-context.js';
@@ -153,7 +152,6 @@ export const createSessionTool = defineTool({
         }
       : undefined;
     const prior = launch && sessions.getSessionLaunch(launch);
-    const canWakeParent = !caller || sessionAgentProvider(caller) !== 'antigravity';
     const create = async () => {
       const task = await tasks.record(args.taskId);
       if (caller && args.prompt) assertCanDelegatePrompt(caller);
@@ -182,7 +180,7 @@ export const createSessionTool = defineTool({
         activeAgentProvider: provider,
         ...(delegatingSessionId !== undefined && { delegatingSessionId }),
         ...(agentSelection && { agentSelection }),
-        ...(launch && { launch: canWakeParent ? launch : { ...launch, notifyOnCompletion: false } }),
+        ...(launch && { launch }),
         signal: ctx.signal,
       });
     };
@@ -214,9 +212,7 @@ export const createSessionTool = defineTool({
     const timedOut = !!outcome && typeof outcome === 'object' &&
       'event' in outcome && outcome.event === 'timeout';
     let nextStep = observed?.nextStep;
-    if (notifyOnCompletion && !canWakeParent && (timedOut || (!observed && accepted)))
-      nextStep = 'Use await_session_event to collect this delegate. Antigravity requires a desktop chat send to start a new turn.';
-    else if (timedOut || (!nextStep && notifyOnCompletion && accepted))
+    if (timedOut || (!nextStep && notifyOnCompletion && accepted))
       nextStep = 'This session wakes when the delegate finishes or needs a decision. Continue independent work and end your turn when none remains. If your next step depends on the result now, use await_session_event.';
     else if (!nextStep && promptStatus)
       nextStep = sessionPromptNextStep(promptStatus, session.id, undefined, promptStatus === 'queued');
@@ -233,7 +229,7 @@ export const createSessionTool = defineTool({
         status: session.status,
         parentSessionId: session.parentSessionId ?? null,
         delegatedBySessionId: session.delegatedBySessionId ?? null,
-        ...(notifyOnCompletion && { completion: canWakeParent ? 'notify' : 'wait' }),
+        ...(notifyOnCompletion && { completion: 'notify' }),
         ...(observed && { result: observed.data }),
         ...(session.agentSelection?.provider ===
           session.activeAgentProvider && {

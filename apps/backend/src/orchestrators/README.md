@@ -6,7 +6,7 @@ A lead coordinates a project goal. Its conversation runs in `leads/<lead-id>` un
 
 Enable **Project settings → Tasks → Show leads** on the connected desktop. The preference is device-local and requires an engine advertising `WorkspaceRevision.leads`. Use **New** to start a task or lead, **⌘/Ctrl+L** to start a lead, and **⌘/Ctrl+I** to open Needs you. A draft survives switching between Task and Lead. Ask first requires a plan decision. Auto starts accepted entries when a slot is available. Full auto also permits pushing the task branch and opening a draft pull request.
 
-Codex, Claude Code, Pi and OpenCode can host a lead. Install and sign in to the chosen CLI on the engine machine. Antigravity accepts explicit desktop chat submissions. A lead that already owns a snapshot from an earlier engine keeps that checkout until it closes. Closing archives the conversation and releases an eligible legacy snapshot through the task lifecycle.
+Codex, Claude Code, Pi, OpenCode and Antigravity can host a lead. Install and sign in to the chosen CLI on the engine machine. Antigravity Leads use the official `agy acp` connector with HTTP MCP support for the Lead tools. A lead that already owns a snapshot from an earlier engine keeps that checkout until it closes. Closing archives the conversation and releases an eligible legacy snapshot through the task lifecycle.
 
 Leads run with the native access of a full-access session. Their native tools can run commands and modify files wherever the engine account and CLI policies permit. The coordination prompt directs all repository work, including one-line changes, into ordinary task sessions. The autonomy picker governs Elevenex task launches and Git approvals.
 

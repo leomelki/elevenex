@@ -2,6 +2,9 @@ import { EventEmitter } from 'node:events';
 import type { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import type { SessionsService } from '../sessions/sessions.service.js';
 import { OrchestratorActivity } from './activity.service.js';
+import { OrchestratorsController } from './orchestrators.controller.js';
+import type { OrchestratorsService } from './orchestrators.service.js';
+import type { SettingsService } from '../settings/settings.service.js';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -229,6 +232,35 @@ describe('durable orchestration', () => {
     expect(h.board.detail(h.lead.id)).toMatchObject({
       state: 'active',
       budgetUsd: 2,
+    });
+  });
+
+  it('offers Antigravity only to lead clients that can read the new provider', async () => {
+    h.db.update(schema.orchestrators).set({
+      leadAgent: { provider: 'antigravity' }, taskPreset: { provider: 'antigravity' },
+    }).where(eq(schema.orchestrators.id, h.lead.id)).run();
+    const registry = {
+      listProviders: () => [{ id: 'claude' }, { id: 'antigravity' }],
+      getProvider: () => ({}),
+      listModelCatalogs: async () => [{ models: [], displayName: 'Harness' }],
+    } as unknown as AgentRuntimeRegistryService;
+    const settings = {
+      findOne: async () => ({ defaultAgentProvider: 'antigravity' }),
+      getInitialAgentProvider: () => 'antigravity',
+      getAgentProviderDefaults: () => ({}),
+    } as unknown as SettingsService;
+    const controller = new OrchestratorsController({ board: h.board } as OrchestratorsService, registry, settings);
+    await expect(controller.workStartAgentCatalog({ input: {} })).resolves.toMatchObject({
+      provider: 'claude', leadProviders: ['claude'],
+    });
+    await expect(controller.workStartAgentCatalog({ input: {}, antigravityLeads: true })).resolves.toMatchObject({
+      provider: 'antigravity', leadProviders: ['claude', 'antigravity'],
+    });
+    expect(controller.leadsGet({ input: h.lead.id, leadHostVersion: 1 })).toMatchObject({
+      leadAgent: { provider: 'codex' }, taskPreset: { provider: 'claude' },
+    });
+    expect(controller.leadsGet({ input: h.lead.id, leadHostVersion: 1, antigravityLeads: true })).toMatchObject({
+      leadAgent: { provider: 'antigravity' }, taskPreset: { provider: 'antigravity' },
     });
   });
 

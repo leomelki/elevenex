@@ -47,13 +47,16 @@ export class OrchestratorsController {
   ) {}
   @Post('workStartAgentCatalog') async workStartAgentCatalog(@Body() body: unknown) {
     const input = parse(body, leadOperations.workStartAgentCatalog.input);
-    const provider = input.provider ??
+    const preferred = input.provider ??
       this.settings.getInitialAgentProvider((await this.settings.findOne()).defaultAgentProvider);
+    const agy = body && typeof body === 'object' && Reflect.get(body, 'antigravityLeads') === true;
+    const provider = !input.provider && preferred === 'antigravity' && !agy ? 'claude' : preferred;
     const installed = this.registry.listProviders();
     return {
       ...await chatCatalog(this.registry, this.settings, provider, input.refresh),
       leadSettings: true,
-      leadProviders: LEAD_HOST_PROVIDERS.filter(id => installed.some(info => info.id === id)),
+      leadProviders: LEAD_HOST_PROVIDERS.filter(id =>
+        (id !== 'antigravity' || agy) && installed.some(info => info.id === id)),
     };
   }
   @Post('leadsList') leadsList(@Body() body: unknown) {
@@ -65,9 +68,18 @@ export class OrchestratorsController {
     const detail = this.service.board.detail(input);
     // Older desktops validate this unused launch field as Codex-only. They
     // still identify the real harness through the ordinary chat state.
-    return detail.leadAgent.provider === 'codex' || (body && typeof body === 'object' && Reflect.get(body, 'leadHostVersion') === 1)
-      ? detail
-      : { ...detail, leadAgent: { provider: 'codex' } };
+    const hostAware = body && typeof body === 'object' && Reflect.get(body, 'leadHostVersion') === 1;
+    const agy = body && typeof body === 'object' && Reflect.get(body, 'antigravityLeads') === true;
+    return {
+      ...detail,
+      leadAgent: detail.leadAgent.provider === 'codex' ||
+        (hostAware && (detail.leadAgent.provider !== 'antigravity' || agy))
+          ? detail.leadAgent : { provider: 'codex' },
+      taskPreset: !agy && detail.taskPreset.provider === 'antigravity'
+        ? { provider: 'claude' } : detail.taskPreset,
+      entries: agy ? detail.entries : detail.entries.map(entry =>
+        entry.agent?.provider === 'antigravity' ? { ...entry, agent: undefined } : entry),
+    };
   }
   @Post('leadsCreate') leadsCreate(@Body() body: unknown) {
     const input = parse(body, leadOperations.leadsCreate.input);

@@ -19,7 +19,7 @@ const id = integer(1),
   title = string(200, 1),
   requestId = string(128, 1);
 const autonomy = choice('ask', 'auto', 'full');
-export const LEAD_HOST_PROVIDERS = ['codex', 'claude', 'pi', 'opencode'] as const;
+export const LEAD_HOST_PROVIDERS = ['codex', 'claude', 'pi', 'opencode', 'antigravity'] as const;
 const hostProvider = choice(...LEAD_HOST_PROVIDERS);
 const host = record({
   provider: hostProvider,
@@ -27,7 +27,7 @@ const host = record({
   reasoningEffort: optional(string(100, 1)),
   fastMode: optional(bool),
 });
-export const LEAD_WORKER_PROVIDERS = ['claude', 'codex', 'opencode', 'pi'] as const;
+export const LEAD_WORKER_PROVIDERS = ['claude', 'codex', 'opencode', 'pi', 'antigravity'] as const;
 const workerProvider = choice(...LEAD_WORKER_PROVIDERS);
 const agent = record({
   provider: workerProvider,

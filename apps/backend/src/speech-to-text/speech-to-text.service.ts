@@ -15,7 +15,7 @@ import {
   type ResolvedSpeechToTextConfig,
 } from '../settings/settings.service.js';
 import {
-  DEFAULT_AGENT_PROVIDERS,
+  TEXT_GENERATION_AGENT_PROVIDERS,
   DEFAULT_OPENAI_COMPATIBLE_BASE_URL,
   DEFAULT_SPEECH_TO_TEXT_MODELS,
   soleSpeechLanguage,
@@ -278,8 +278,6 @@ export class SpeechToTextService {
   private asAgentProvider(
     value: string | undefined,
   ): DefaultAgentProvider | null {
-    return DEFAULT_AGENT_PROVIDERS.includes(value as DefaultAgentProvider)
-      ? (value as DefaultAgentProvider)
-      : null;
+    return TEXT_GENERATION_AGENT_PROVIDERS.find(provider => provider === value) ?? null;
   }
 }

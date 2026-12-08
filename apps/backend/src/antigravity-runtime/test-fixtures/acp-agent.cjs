@@ -108,6 +108,11 @@ input.on('line', line => {
       break;
     case 'session/prompt': {
       let prompt = params.prompt[0].text;
+      if (prompt.startsWith('You are the lead for one Elevenex goal.')) {
+        if (!prompt.includes('including inspection, one-line fixes')) throw new Error('Missing lead delegation instructions');
+        prompt = params.prompt[1].text;
+        if (!prompt.startsWith('lead fixture ')) throw new Error('Missing Lead input');
+      }
       if (prompt.startsWith('Conversation context retained before an edited message.')) {
         deepStrictEqual(JSON.parse(prompt.split('\n').at(-1)), [
           { role: 'user', content: 'keep this' },
