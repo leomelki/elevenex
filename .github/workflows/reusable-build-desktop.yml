@@ -104,6 +104,7 @@ jobs:
             executable: linux-arm64-unpacked/elevenex-desktop
           - target: windows-x64
             runner: windows-2022
+            local-runner: ${{ vars.WINDOWS_INSTALLER_RUNNER_LABEL }}
             arch: x64
             package-args: --win nsis
             installers: elevenex-new-desktop-windows-x64.exe
@@ -157,6 +158,17 @@ jobs:
             hdiutil info > /dev/null
           fi
 
+      # NSIS also opens its template includes using the full dependency path.
+      - name: Create a short Windows dependency path
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        shell: powershell
+        run: |
+          $name = "ex-p-" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
+          $store = Join-Path ([IO.Path]::GetTempPath()) $name
+          New-Item -ItemType Directory -Path $store -ErrorAction Stop | Out-Null
+          "ELEVENEX_WINDOWS_PACKAGE_STORE=$store" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "npm_config_virtual_store_dir=$store" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Install desktop and renderer dependencies
         # pnpm 8 can run lifecycle hooks outside the filter. Electron 45
         # downloads its binary on first use and esbuild ships platform packages.
@@ -167,6 +179,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           PACKAGE_ARGS: ${{ matrix.package-args }}
           RELEASE_BUILD: ${{ inputs.release-tag != '' }}
+          ELEVENEX_NSIS_EXTRACT_UNINSTALLER: ${{ runner.os == 'Windows' && runner.environment == 'self-hosted' && '1' || '' }}
           CSC_LINK: ${{ inputs.release-tag != '' && (runner.os == 'macOS' && secrets.APPLE_CERT_BASE64 || runner.os == 'Windows' && secrets.WINDOWS_CERT_BASE64) || '' }}
           CSC_KEY_PASSWORD: ${{ inputs.release-tag != '' && (runner.os == 'macOS' && secrets.APPLE_CERT_PASSWORD || runner.os == 'Windows' && secrets.WINDOWS_CERT_PASSWORD) || '' }}
           APPLE_ID: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_ID_EMAIL || '' }}
@@ -256,3 +269,19 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: ${{ inputs.release-tag != '' && 30 || 7 }}
+
+      - name: Remove the Windows packaging virtual store
+        if: always() && runner.os == 'Windows' && env.ELEVENEX_WINDOWS_PACKAGE_STORE != ''
+        shell: powershell
+        run: |
+          $cleanup = @"
+          const { realpathSync, rmSync } = require('node:fs');
+          const { relative, toNamespacedPath } = require('node:path');
+          const { tmpdir } = require('node:os');
+          const store = realpathSync(process.env.ELEVENEX_WINDOWS_PACKAGE_STORE);
+          if (!/^ex-p-[a-f0-9]{8}$/.test(relative(realpathSync(tmpdir()), store))) {
+            throw Error('Unexpected Windows packaging store');
+          }
+          rmSync(toNamespacedPath(store), { recursive: true, force: true, maxRetries: 3 });
+          "@
+          node -e $cleanup

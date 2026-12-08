@@ -65,6 +65,15 @@ async function fixture(t, lineEnding = '\n') {
 for (const [architecture, lineEnding] of [['arm64', '\r\n'], ['x64', '\n']]) {
   test(`Linux ${architecture} stages a browser runtime from a checkout with ${lineEnding === '\r\n' ? 'CRLF' : 'LF'} endings`, async t => {
     const root = await fixture(t, lineEnding);
+    const patch = 'patches/build-tool.patch';
+    if (architecture === 'x64') {
+      await mkdir(join(root, 'patches'));
+      await writeFile(join(root, patch), 'pinned build tool patch');
+      await writeFile(join(root, 'package.json'), JSON.stringify({
+        packageManager: 'pnpm@8.15.4',
+        pnpm: { patchedDependencies: { 'build-tool@1.2.3': patch } },
+      }));
+    }
     let context;
     const archiveName = `elevenex-backend-linux-${architecture}.tar.gz`;
     const output = await buildLinuxDevelopmentRuntime(root, version, architecture, async (command, args, cwd) => {
@@ -80,6 +89,9 @@ for (const [architecture, lineEnding] of [['arm64', '\r\n'], ['x64', '\n']]) {
       assert.equal(await readFile(join(cwd, 'runtime/apps/backend/bundle/main.cjs'), 'utf8'), 'apps/backend/bundle/main.cjs');
       assert.equal(await readFile(join(cwd, 'runtime/apps/backend/bundle/browser-setup.cjs'), 'utf8'), 'apps/backend/bundle/browser-setup.cjs');
       assert.equal(await readFile(join(cwd, 'manifests/scripts/install-runtime-ffmpeg.cjs'), 'utf8'), 'scripts/install-runtime-ffmpeg.cjs');
+      if (architecture === 'x64') {
+        assert.equal(await readFile(join(cwd, 'manifests', patch), 'utf8'), 'pinned build tool patch');
+      }
       const lockfile = await readFile(join(cwd, 'manifests/pnpm-lock.yaml'), 'utf8');
       assert.ok(lockfile.includes("      'better-sqlite3':\n        specifier: 1.0.0\n        version: 1.2.3\n"));
       assert.ok(!lockfile.includes('unused-agent-cli'));
