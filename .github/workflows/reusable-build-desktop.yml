@@ -104,7 +104,7 @@ jobs:
             executable: linux-arm64-unpacked/elevenex-desktop
           - target: windows-x64
             runner: windows-2022
-            local-runner: ${{ vars.WINDOWS_INSTALLER_RUNNER_LABEL }}
+            local-runner: ${{ vars.WINDOWS_BUILD_RUNNER_LABEL }}
             arch: x64
             package-args: --win nsis
             installers: elevenex-new-desktop-windows-x64.exe
@@ -168,6 +168,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           PACKAGE_ARGS: ${{ matrix.package-args }}
           RELEASE_BUILD: ${{ inputs.release-tag != '' }}
+          ELEVENEX_NSIS_EXTRACT_UNINSTALLER: ${{ runner.os == 'Windows' && runner.environment == 'self-hosted' && '1' || '' }}
           CSC_LINK: ${{ inputs.release-tag != '' && (runner.os == 'macOS' && secrets.APPLE_CERT_BASE64 || runner.os == 'Windows' && secrets.WINDOWS_CERT_BASE64) || '' }}
           CSC_KEY_PASSWORD: ${{ inputs.release-tag != '' && (runner.os == 'macOS' && secrets.APPLE_CERT_PASSWORD || runner.os == 'Windows' && secrets.WINDOWS_CERT_PASSWORD) || '' }}
           APPLE_ID: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_ID_EMAIL || '' }}
@@ -257,27 +258,3 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: ${{ inputs.release-tag != '' && 30 || 7 }}
-
-  windows-smoke:
-    name: Native Windows packaged launch
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.allow-custom-runner && inputs.source-sha == github.sha
-      && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-          || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH)))
-      && vars.WINDOWS_BUILD_RUNNER_LABEL != '' && vars.WINDOWS_INSTALLER_RUNNER_LABEL == ''
-    runs-on: ${{ vars.WINDOWS_BUILD_RUNNER_LABEL }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source-sha }}
-          persist-credentials: false
-      - uses: ./.github/actions/setup-js
-      - shell: powershell
-        run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts
-      - shell: powershell
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: pnpm desktop:package --win --dir --x64
-      - shell: powershell
-        run: node .github/scripts/smoke-packaged-desktop.cjs "apps/desktop/release/win-unpacked/Elevenex Desktop.exe"

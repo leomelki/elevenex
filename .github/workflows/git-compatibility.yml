@@ -68,12 +68,10 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y zlib1g-dev
           fi
-          curl --fail --location --retry 3 "https://www.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.xz" --output "$RUNNER_TEMP/git.tar.xz"
+          curl --fail --location --connect-timeout 15 --max-time 120 --retry 3 "https://www.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.xz" --output "$RUNNER_TEMP/git.tar.xz"
           tar -xJf "$RUNNER_TEMP/git.tar.xz" -C "$RUNNER_TEMP"
           git_directory="$RUNNER_TEMP/git-$GIT_VERSION"
           make -C "$git_directory" -j2 NO_RUST=YesPlease NO_CURL=YesPlease NO_OPENSSL=YesPlease NO_EXPAT=YesPlease NO_GETTEXT=YesPlease NO_PERL=YesPlease NO_TCLTK=YesPlease git git-upload-pack git-receive-pack
-          echo "$git_directory" >> "$GITHUB_PATH"
-          echo "GIT_EXEC_PATH=$git_directory" >> "$GITHUB_ENV"
           # Per-cwd login-shell refreshes must retain the Git under test.
           cat > "$RUNNER_TEMP/git-compatibility-shell" <<EOF
           #!/bin/sh
@@ -81,6 +79,15 @@ jobs:
           exec /bin/bash --noprofile --norc "\$@"
           EOF
           chmod +x "$RUNNER_TEMP/git-compatibility-shell"
-          echo "SHELL=$RUNNER_TEMP/git-compatibility-shell" >> "$GITHUB_ENV"
       - name: Verify Git discovery, isolation and storage formats
+        if: matrix.git == 'system'
         run: pnpm --dir apps/backend run test:git
+      - name: Verify the isolated Git build
+        if: matrix.git != 'system'
+        shell: bash
+        env:
+          GIT_VERSION: ${{ matrix.git }}
+        run: |
+          git_directory="$RUNNER_TEMP/git-$GIT_VERSION"
+          export PATH="$git_directory:$PATH" GIT_EXEC_PATH="$git_directory" SHELL="$RUNNER_TEMP/git-compatibility-shell"
+          pnpm --dir apps/backend run test:git

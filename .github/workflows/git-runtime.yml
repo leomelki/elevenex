@@ -46,7 +46,7 @@ jobs:
         if: matrix.git == 'legacy'
         shell: bash
         run: |
-          curl --fail --location --retry 3 https://www.kernel.org/pub/software/scm/git/git-2.25.1.tar.xz -o "$RUNNER_TEMP/git.tar.xz"
+          curl --fail --location --connect-timeout 15 --max-time 120 --retry 3 https://www.kernel.org/pub/software/scm/git/git-2.25.1.tar.xz -o "$RUNNER_TEMP/git.tar.xz"
           tar -xJf "$RUNNER_TEMP/git.tar.xz" -C "$RUNNER_TEMP"
           make -C "$RUNNER_TEMP/git-2.25.1" -j2 NO_OPENSSL=YesPlease NO_CURL=YesPlease NO_EXPAT=YesPlease NO_TCLTK=YesPlease NO_PERL=YesPlease NO_PYTHON=YesPlease NO_GETTEXT=YesPlease git
       - name: Test maintained Git and modern storage

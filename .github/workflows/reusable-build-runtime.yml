@@ -95,6 +95,7 @@ jobs:
 
       # pnpm 8 ships node-gyp 9, which still imports distutils on native rebuilds.
       - uses: actions/setup-python@v5
+        if: runner.os != 'macOS' || runner.environment == 'github-hosted'
         with:
           python-version: '3.11'
 
@@ -116,6 +117,8 @@ jobs:
 
       - name: Prepare native runtime dependencies
         if: runner.os != 'Linux'
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && format('{0}/python.exe', env.pythonLocation) || (runner.os == 'macOS' && runner.environment == 'self-hosted' && '/usr/bin/python3' || '') }}
         run: |
           pnpm --filter elevenex-backend rebuild better-sqlite3 node-pty
           node scripts/install-runtime-ffmpeg.cjs

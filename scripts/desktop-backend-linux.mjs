@@ -34,6 +34,7 @@ export async function buildLinuxDevelopmentRuntime(root, version, architecture, 
   };
   try {
     for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) await copy(file, `manifests/${file}`);
+    await copy('patches', 'manifests/patches');
     await copy('apps/backend/package.json', 'manifests/apps/backend/package.json');
     await copy('scripts/install-runtime-ffmpeg.cjs', 'manifests/scripts/install-runtime-ffmpeg.cjs');
     // JS is already bundled on the host. Installing the entire backend again
