@@ -18,7 +18,9 @@ jobs:
     runs-on: >-
       ${{ github.event_name == 'workflow_dispatch'
         && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-            || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH)))
+            || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH))
+            || (matrix.runner == 'macos-15' && vars.MACOS_BUILD_RUNNER_BRANCH != ''
+                && github.ref == format('refs/heads/{0}', vars.MACOS_BUILD_RUNNER_BRANCH)))
         && matrix.local-runner || matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -47,6 +49,7 @@ jobs:
             git: system
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-js
@@ -91,3 +94,9 @@ jobs:
           git_directory="$RUNNER_TEMP/git-$GIT_VERSION"
           export PATH="$git_directory:$PATH" GIT_EXEC_PATH="$git_directory" SHELL="$RUNNER_TEMP/git-compatibility-shell"
           pnpm --dir apps/backend run test:git
+
+      - name: Reclaim Mac runner workspace space
+        if: always() && runner.os == 'macOS' && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
+        run: |
+          git clean -fdx
+          df -h .
