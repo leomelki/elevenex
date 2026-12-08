@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 45
     defaults:
       run:
-        shell: bash
+        shell: bash --noprofile --norc -eo pipefail "{0}"
     strategy:
       fail-fast: false
       matrix:
