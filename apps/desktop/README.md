@@ -234,17 +234,9 @@ tools. The release workflow supplies the signing credentials on the native runne
 We use **electron-builder** because its configuration covers all three
 requested installer formats and the repository already uses it.
 
-The Linux desktop lint and test job can use an optional self-hosted runner.
-Set the repository Actions variable `BUILD_RUNNER_LABEL` to a custom label
-on compatible Linux x64 runners with the desktop test dependencies, including
-Xvfb. Set `BUILD_RUNNER_READ_TOKEN` to a repository Actions secret with
-Administration read access. Pushes and manual runs on the default branch
-can use the pool. Repositories can opt in one additional branch through
-`BUILD_RUNNER_BRANCH`. The shipped pull request and signed preview jobs use
-GitHub-hosted runners. On public repositories, fork workflows can still target
-labels of repository-level runners. The selector uses the hosted default when
-no matching runner is idle or the lookup fails. GitHub can queue the job if
-the selected runner goes offline or becomes busy before assignment.
+Desktop and runtime builds can use local GitHub Actions runner pools on trusted
+branches. See the [local runner guide](../../docs/local-actions-runners.md) for
+the WSL, Windows and macOS labels, prerequisites, and verification workflows.
 
 ## Application icons
 
