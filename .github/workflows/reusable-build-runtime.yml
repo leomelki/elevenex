@@ -11,6 +11,10 @@ on:
         description: Require Developer ID signing and notarization for the Mac agent
         type: boolean
         default: false
+      allow-custom-runner:
+        description: Allow local runners for this source revision
+        type: boolean
+        default: false
       release-tag:
         description: Runtime asset tag for the release or PR preview
         type: string
@@ -41,11 +45,15 @@ env:
 jobs:
   build-runtime:
     name: Build ${{ matrix.target }} runtimes
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ inputs.allow-custom-runner && inputs.source-sha == github.sha
+        && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+            || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH)))
+        && matrix.local-runner || matrix.runner }}
     timeout-minutes: 45
     defaults:
       run:
-        shell: bash
+        shell: bash --noprofile --norc -eo pipefail "{0}"
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +61,7 @@ jobs:
           - target: linux-x64
             desktop-target: linux-x64
             runner: ubuntu-22.04
+            local-runner: ${{ vars.LINUX_RUNTIME_RUNNER_LABEL }}
             extension: tar.gz
           - target: linux-arm64
             desktop-target: linux-arm64
@@ -61,10 +70,12 @@ jobs:
           - target: darwin-arm64
             desktop-target: macos-arm64
             runner: macos-15
+            local-runner: ${{ vars.MACOS_BUILD_RUNNER_LABEL }}
             extension: tar.gz
           - target: win32-x64
             desktop-target: windows-x64
             runner: windows-2022
+            local-runner: ${{ vars.WINDOWS_BUILD_RUNNER_LABEL }}
             extension: zip
     steps:
       - uses: actions/checkout@v4
@@ -72,14 +83,7 @@ jobs:
           ref: ${{ inputs.source-sha }}
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-        with:
-          run_install: false
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.3
-          cache: pnpm
+      - uses: ./.github/actions/setup-js
 
       - name: Install native build toolchain
         if: runner.os == 'Linux'
@@ -91,16 +95,19 @@ jobs:
 
       # pnpm 8 ships node-gyp 9, which still imports distutils on native rebuilds.
       - uses: actions/setup-python@v5
-        if: runner.os == 'macOS' || runner.os == 'Windows'
+        if: runner.os != 'macOS' || runner.environment == 'github-hosted'
         with:
           python-version: '3.11'
 
       - name: Set up Docker Buildx for portable Linux backends
         if: runner.os == 'Linux'
         uses: docker/setup-buildx-action@v3
+        with:
+          name: ${{ runner.environment == 'self-hosted' && 'elevenex-runtime' || '' }}
+          keep-state: ${{ runner.environment == 'self-hosted' }}
 
       - uses: actions/cache@v4
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         with:
           path: ${{ runner.temp }}/elevenex-buildx
           key: runtime-buildx-${{ matrix.target }}-${{ hashFiles('pnpm-lock.yaml', 'package.json', 'pnpm-workspace.yaml', 'apps/backend/package.json', 'scripts/desktop-backend-linux.*', 'scripts/install-runtime-ffmpeg.cjs') }}
@@ -110,6 +117,8 @@ jobs:
 
       - name: Prepare native runtime dependencies
         if: runner.os != 'Linux'
+        env:
+          PYTHON: ${{ runner.os == 'Windows' && format('{0}/python.exe', env.pythonLocation) || (runner.os == 'macOS' && runner.environment == 'self-hosted' && '/usr/bin/python3' || '') }}
         run: |
           pnpm --filter elevenex-backend rebuild better-sqlite3 node-pty
           node scripts/install-runtime-ffmpeg.cjs
@@ -171,7 +180,7 @@ jobs:
 
       - name: Build backend and portable Node archive
         env:
-          ELEVENEX_LINUX_BUILDX_CACHE: ${{ runner.temp }}/elevenex-buildx
+          ELEVENEX_LINUX_BUILDX_CACHE: ${{ runner.environment == 'github-hosted' && format('{0}/elevenex-buildx', runner.temp) || '' }}
           ELEVENEX_RUNTIME_RELEASE_TAG: ${{ inputs.release-tag }}
         run: pnpm desktop:backend
 
@@ -191,12 +200,15 @@ jobs:
           rm -f "$RUNNER_TEMP/elevenex-agent.provisionprofile"
           security delete-keychain "$RUNNER_TEMP/elevenex-agent-signing.keychain-db" || true
 
-      - name: Verify Windows private IPC, packaged app job and desktop capture
+      - name: Verify Windows SSH archives and private IPC
         if: runner.os == 'Windows'
         run: |
           node --test scripts/stage-remote-runtime.test.cjs
           pnpm --dir apps/backend exec jest --runInBand --runTestsByPath src/config/windows-desktop-pipe.spec.ts
-          node scripts/test-task-app-windows.cjs dist-runtime/elevenex-backend-windows-x64.tar.gz
+
+      - name: Verify Windows packaged app job and desktop capture
+        if: runner.os == 'Windows' && (runner.environment == 'github-hosted' || vars.WINDOWS_RUNTIME_VERIFY_HOSTED != 'true')
+        run: node scripts/test-task-app-windows.cjs dist-runtime/elevenex-backend-windows-x64.tar.gz
 
       # Existing SSH consumers use this archive layout and launcher.
       - name: Build SSH runtime
@@ -221,3 +233,31 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  verify-windows-runtime:
+    name: Verify the local Windows runtime on GitHub-hosted Windows
+    needs: build-runtime
+    if: >-
+      inputs.allow-custom-runner && inputs.source-sha == github.sha
+      && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+          || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH)))
+      && vars.WINDOWS_BUILD_RUNNER_LABEL != '' && vars.WINDOWS_RUNTIME_VERIFY_HOSTED == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-js
+      - uses: actions/download-artifact@v4
+        with:
+          name: elevenex-runtimes-win32-x64
+          path: dist-runtime
+      - name: Build the backend used by the desktop capture fixture
+        run: |
+          pnpm --filter elevenex-backend... install --frozen-lockfile --ignore-scripts
+          pnpm --dir apps/backend run build
+          node scripts/install-runtime-ffmpeg.cjs
+      - name: Verify the locally built backend archive
+        run: node scripts/test-task-app-windows.cjs dist-runtime/elevenex-backend-windows-x64.tar.gz

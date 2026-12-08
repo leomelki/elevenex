@@ -18,6 +18,9 @@ Lead surfaces appear only when all of these hold:
 Otherwise `LeadsWorkspace.ownTasks()` is the full task list, `TaskList` keeps its
 own attention shortcuts and the header **+** opens the ordinary New task dialog.
 
+When Leads are visible, the sidebar **+** opens Work Start with **Lead**
+selected. The **Task** tab and the New task shortcut still open Task mode.
+
 ## Owners
 
 | Module | Owns |
@@ -63,8 +66,9 @@ connected workspace (window) has its own instances and cleans them up with it.
   first session. Lead mode applies the chosen Codex model, thinking level and
   fast mode to the lead conversation. Older engines accept the model at launch.
   The ordinary chat picker updates supported settings on the same session.
-  Delegated tasks use the machine's default worker harness. The lead can set a
-  per-entry override through `set_plan` or `start_tasks`.
+  The launch composer identifies Codex as the only lead harness and shows the
+  machine's default harness for assigned tasks. The lead can set a per-entry
+  override through `set_plan` or `start_tasks`.
 - Ownership moves expect the task's ownership version. The override is shown
   at once and retired when the task window reports that version; a failure
   rolls it back. Undo is offered only while the version is unchanged; otherwise

@@ -39,6 +39,7 @@ export class WorkStartAgent {
   private readonly configs = linkedSignal(() => { this.scope(); return new Map<Provider, AgentConfig>(); });
   private readonly refreshRevision = signal(0);
   readonly defaultProvider = computed<Provider>(() => this.initial()?.provider ?? 'claude');
+  readonly defaultHarnessLabel = computed(() => harnesses[this.defaultProvider()].label);
   readonly provider = computed<Provider>(() => this.fixedProvider ?? this.selected() ?? this.defaultProvider());
   readonly catalog = computed(() => this.catalogs().get(this.provider()));
   readonly agent = computed(() => this.configs().get(this.provider()) ?? defaultAgent(this.provider(), this.catalog()));

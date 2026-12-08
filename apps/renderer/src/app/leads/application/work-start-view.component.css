@@ -1,4 +1,11 @@
 :host { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: auto; }
+.lead-harness-note {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  text-align: center;
+}
 /* The where-it-runs controls share the composer's toolbar row and wrap before they clip. */
 .settings {
   display: flex;

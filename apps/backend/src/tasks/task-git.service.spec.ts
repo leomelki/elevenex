@@ -124,8 +124,9 @@ describe('TaskGitService checkout inspection with real Git', () => {
       linked,
       'HEAD',
     ]);
-    await symlink(linked, alias, 'dir');
-    await symlink(nested, nestedAlias, 'dir');
+    const aliasType = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(linked, alias, aliasType);
+    await symlink(nested, nestedAlias, aliasType);
     const key = await realpath(join(root, '.git'));
     for (const checkout of [root, nested, nestedAlias, linked, linkedNested, alias]) {
       expect(await service.repositoryKey(checkout)).toBe(key);

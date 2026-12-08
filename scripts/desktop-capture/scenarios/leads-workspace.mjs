@@ -39,6 +39,7 @@ export default async function* (capture) {
   await capture.evaluate(() => { location.href = '/leads-workspace'; });
   await workspaceReady(); await finish();
   assert.equal(await capture.evaluate(() => !!document.querySelector('ex-lead-outline')), false, 'no lead surface before the opt-in');
+  await capture.waitFor(() => document.querySelector('ex-workspace-navigation header button[aria-label="New task"]:not(:disabled)'));
   await capture.waitFor(() => Array.from(document.querySelectorAll('ex-project-rail button')).some(node => (node.getAttribute('aria-label') ?? '').startsWith('Payments')));
   await finish();
   await clickText('ex-project-rail button', 'Payments'); await finish();
@@ -63,11 +64,13 @@ export default async function* (capture) {
   assert.equal(await capture.evaluate(() => document.querySelector('ex-workspace-navigation header ex-icon-button button')?.getAttribute('aria-label')), 'New task or lead');
   yield { name: 'light-opted-in-sidebar', inspect: ['ex-workspace-navigation'] };
 
-  // 2. New → WorkStart in Task mode; the draft survives switching to Lead.
-  await capture.click('ex-workspace-navigation header button[aria-label="New task or lead"]'); await finish();
-  await capture.waitFor(() => document.querySelector('ex-work-start'));
-  assert.equal(await capture.evaluate(() => document.querySelector('ex-work-start')?.getAttribute('data-mode')), 'task');
+  // 2. The sidebar + opens Lead; the switch offers Task and keeps the draft.
+  const newWork = 'ex-workspace-navigation header button[aria-label="New task or lead"]';
+  await capture.click(newWork); await finish();
+  await capture.waitFor(() => document.querySelector('ex-work-start')?.getAttribute('data-mode') === 'lead');
   assert.equal(await capture.evaluate(() => document.activeElement?.matches('ex-work-start textarea')), true, 'New focuses the draft');
+  yield { name: 'light-new-defaults-to-lead', inspect: ['ex-work-start'] };
+  await clickText('ex-work-start .switch button', 'Task'); await finish();
   const branchTrigger = 'ex-work-start-branch-menu .trigger';
   const branchSearch = '.cdk-overlay-container input[aria-label="Search existing branches"]';
   await capture.waitFor(() => document.querySelector('ex-work-start-branch-menu .trigger:not(:disabled)'));
@@ -89,7 +92,9 @@ export default async function* (capture) {
   assert.equal(taskStart.mode, 'existing');
   assert.equal(taskStart.branch, 'refs/remotes/origin/release/candidate');
   assert.equal(taskStart.base, undefined);
-  await capture.click('ex-workspace-navigation header button[aria-label="New task or lead"]'); await finish();
+  await capture.click(newWork); await finish();
+  await capture.waitFor(() => document.querySelector('ex-work-start')?.getAttribute('data-mode') === 'lead');
+  await clickText('ex-work-start .switch button', 'Task'); await finish();
   await capture.waitFor(() => document.querySelector('ex-work-start-branch-menu .trigger:not(:disabled)'));
   const draft = 'Make refunds idempotent, add a refund limit per merchant, and document both for integrators';
   await capture.fill('ex-work-start ex-composer textarea', draft); await finish();
@@ -105,11 +110,17 @@ export default async function* (capture) {
   await clickText('ex-work-start .switch button', 'Lead'); await finish();
   assert.equal(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer textarea')?.value), draft, 'the draft survives the switch');
   const startPicker = 'ex-work-start ex-agent-picker .trigger';
-  await capture.waitFor(sel => document.querySelector(sel)?.getAttribute('aria-label') === 'Adjust agent: Codex, GPT-6', startPicker);
+  await capture.waitFor(sel => document.querySelector(sel)?.getAttribute('aria-label') === 'Adjust lead model: Codex, GPT-6', startPicker);
+  const leadHarnessNote = () => capture.waitFor(() => {
+    const text = document.querySelector('ex-work-start .lead-harness-note')?.textContent ?? '';
+    return text.includes('Codex is the only lead harness.') && text.includes('Assigned tasks default to Claude Code.');
+  });
+  await leadHarnessNote();
   await capture.click(startPicker);
   const miniModel = 'ex-agent-menu [role="option"][data-label="GPT-6 Mini"]';
   const fullModel = 'ex-agent-menu [role="option"][data-label="GPT-6"]';
   await capture.waitFor(sel => document.querySelector(sel + ':not(:disabled)'), miniModel);
+  assert.equal(await capture.evaluate(() => !!document.querySelector('ex-agent-menu [role="radiogroup"][aria-label="Harness"]')), false, 'the lead picker changes models within Codex');
   await finish();
   yield { name: 'light-lead-model-picker', inspect: [startPicker, 'ex-agent-menu'] };
   await capture.click(miniModel);
@@ -234,6 +245,11 @@ export default async function* (capture) {
   yield { name: 'dark-narrow-queue-shortcut', inspect: ['ex-decision-queue'] };
   await capture.press('l', CTRL);
   await capture.waitFor(() => document.querySelector('ex-work-start')?.getAttribute('data-mode') === 'lead');
+  await capture.press('n', CTRL);
+  await capture.waitFor(() => document.querySelector('ex-work-start')?.getAttribute('data-mode') === 'task');
+  await capture.click(newWork);
+  await capture.waitFor(() => document.querySelector('ex-work-start')?.getAttribute('data-mode') === 'lead');
+  await leadHarnessNote();
   await capture.hover('ex-work-start h1');
   await finish();
   yield { name: 'dark-narrow-workstart-lead', inspect: ['ex-work-start'] };

@@ -3,6 +3,11 @@ name: Desktop CI
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      build-runtimes:
+        description: Build and verify unsigned runtime archives as well as desktop installers
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,5 +35,12 @@ jobs:
     with:
       source-sha: ${{ github.sha }}
       allow-custom-runner: ${{ github.event_name == 'workflow_dispatch' }}
-    secrets:
-      BUILD_RUNNER_READ_TOKEN: ${{ secrets.BUILD_RUNNER_READ_TOKEN }}
+
+  runtimes:
+    name: Build and smoke-test runtimes
+    if: github.event_name == 'workflow_dispatch' && inputs.build-runtimes
+    uses: ./.github/workflows/reusable-build-runtime.yml
+    with:
+      source-sha: ${{ github.sha }}
+      release-tag: ${{ format('runtime-{0}', github.sha) }}
+      allow-custom-runner: true

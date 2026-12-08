@@ -39,7 +39,8 @@ describe('local ref snapshots', () => {
     const nested = path.join(repo, 'nested', 'deeper');
     await fs.mkdir(nested, { recursive: true });
     const alias = path.join(repo, 'nested-alias');
-    await fs.symlink(nested, alias, 'dir');
+    const aliasType = process.platform === 'win32' ? 'junction' : 'dir';
+    await fs.symlink(nested, alias, aliasType);
     const rootIdentity = {
       repoRoot: repo,
       gitDir: path.join(repo, '.git'),

@@ -106,9 +106,8 @@ export class WorkspaceNavigationComponent {
       focus();
     }, { injector: this.injector });
   }
-  /** One New: WorkStart when Leads are on (type first, then Task or Lead); otherwise the task dialog. */
   protected newWork(): void {
-    if (this.leadsShown()) this.leads?.leads.open('start', { mode: 'task' });
+    if (this.leadsShown()) this.leads?.leads.open('start', { mode: 'lead' });
     else void this.store.openNewTask();
   }
   /** A session row always returns the main area to that chat, even when it is already selected. */
