@@ -34,10 +34,6 @@ export async function buildLinuxDevelopmentRuntime(root, version, architecture, 
   };
   try {
     for (const file of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) await copy(file, `manifests/${file}`);
-    const { packageManager, pnpm } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
-    for (const patch of Object.values(pnpm?.patchedDependencies ?? {})) {
-      await copy(patch, join('manifests', patch));
-    }
     await copy('apps/backend/package.json', 'manifests/apps/backend/package.json');
     await copy('scripts/install-runtime-ffmpeg.cjs', 'manifests/scripts/install-runtime-ffmpeg.cjs');
     // JS is already bundled on the host. Installing the entire backend again
@@ -65,6 +61,7 @@ export async function buildLinuxDevelopmentRuntime(root, version, architecture, 
       return entry;
     });
     await writeFile(join(context, 'manifests/pnpm-lock.yaml'), lockfile.replace(importer, `  apps/backend:\n    dependencies:\n${entries.join('')}\n`));
+    const { packageManager } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
     if (!/^pnpm@\d+\.\d+\.\d+$/.test(packageManager)) throw new Error('Expected an exact pnpm version in packageManager');
     for (const file of [
       'apps/backend/bundle', 'apps/backend/drizzle', 'apps/backend/bin', 'apps/frontend/proxy.conf.json',

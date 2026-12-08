@@ -7,11 +7,6 @@ settings:
 overrides:
   '@angular/compiler-cli@22.2.3>@jridgewell/sourcemap-codec': 1.6.0
 
-patchedDependencies:
-  app-builder-lib@26.15.3:
-    hash: bcpy5o74lvajxvzkxuxad74bqy
-    path: patches/app-builder-lib@26.15.3.patch
-
 importers:
 
   .: {}
@@ -8451,7 +8446,7 @@ packages:
       picomatch: 2.3.2
     dev: true
 
-  /app-builder-lib@26.15.3(patch_hash=bcpy5o74lvajxvzkxuxad74bqy)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3):
+  /app-builder-lib@26.15.3(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3):
     resolution: {integrity: sha512-2VnyWkqsP5v5XbBhL3tD5Syx8iNPBYsoU7kY4S2fz7wg8Rj/nztWKCUzGKaFRTv0Xwf3/H058CR1Kvtd/3lRow==}
     engines: {node: '>=14.0.0'}
     peerDependencies:
@@ -8504,7 +8499,6 @@ packages:
     transitivePeerDependencies:
       - supports-color
     dev: true
-    patched: true
 
   /append-field@1.0.0:
     resolution: {integrity: sha512-klpgFSWLW1ZEs8svjfb7g4qWY0YS5imI82dTg+QahUvJ8YqAY0P10Uk8tTyh9ZGuYEZEMaeJYCF5BFuX552hsw==}
@@ -9577,7 +9571,7 @@ packages:
   /dmg-builder@26.15.3(electron-builder-squirrel-windows@26.15.3):
     resolution: {integrity: sha512-O3zJUFUYHJKgzPqioHxfxzBzlSC1eXCSr79gMSBKBP5AgjjpmrydMsMLotEg9fAJF36vdUncb+4ndRNxoPdlSQ==}
     dependencies:
-      app-builder-lib: 26.15.3(patch_hash=bcpy5o74lvajxvzkxuxad74bqy)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
+      app-builder-lib: 26.15.3(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
       builder-util: 26.15.3
       fs-extra: 10.1.0
       js-yaml: 4.1.1
@@ -9812,7 +9806,7 @@ packages:
   /electron-builder-squirrel-windows@26.15.3(dmg-builder@26.15.3):
     resolution: {integrity: sha512-Jc19XPV9y9+2bAdZPkXuVNGNIEFBq9poHC61l8Kv6FdK7DRG3+Ic0rerC0DXOaeHNz8yW0fg/JnF8GQROOF5MA==}
     dependencies:
-      app-builder-lib: 26.15.3(patch_hash=bcpy5o74lvajxvzkxuxad74bqy)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
+      app-builder-lib: 26.15.3(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
       builder-util: 26.15.3
       electron-winstaller: 5.4.0
     transitivePeerDependencies:
@@ -9825,7 +9819,7 @@ packages:
     engines: {node: '>=14.0.0'}
     hasBin: true
     dependencies:
-      app-builder-lib: 26.15.3(patch_hash=bcpy5o74lvajxvzkxuxad74bqy)(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
+      app-builder-lib: 26.15.3(dmg-builder@26.15.3)(electron-builder-squirrel-windows@26.15.3)
       builder-util: 26.15.3
       builder-util-runtime: 9.7.0
       chalk: 4.1.2

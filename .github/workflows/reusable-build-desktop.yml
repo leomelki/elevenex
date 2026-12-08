@@ -104,7 +104,6 @@ jobs:
             executable: linux-arm64-unpacked/elevenex-desktop
           - target: windows-x64
             runner: windows-2022
-            local-runner: ${{ vars.WINDOWS_BUILD_RUNNER_LABEL }}
             arch: x64
             package-args: --win nsis
             installers: elevenex-new-desktop-windows-x64.exe
@@ -158,31 +157,16 @@ jobs:
             hdiutil info > /dev/null
           fi
 
-      # NSIS is spawned with a working directory inside the pnpm virtual store.
-      - name: Set a short Windows dependency path
-        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
-        shell: powershell
-        run: |
-          $store = Join-Path $env:RUNNER_TEMP "p"
-          "npm_config_virtual_store_dir=$store" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
       - name: Install desktop and renderer dependencies
         # pnpm 8 can run lifecycle hooks outside the filter. Electron 45
         # downloads its binary on first use and esbuild ships platform packages.
-        run: |
-          store=()
-          if [[ "$RUNNER_OS" == Windows && "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
-            # NSIS starts with electron-builder's template directory as its working directory.
-            store=(--virtual-store-dir=.pnpm)
-          fi
-          pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts "${store[@]}"
+        run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts
 
       - name: Package desktop
         env:
           ARCH: ${{ matrix.arch }}
           PACKAGE_ARGS: ${{ matrix.package-args }}
           RELEASE_BUILD: ${{ inputs.release-tag != '' }}
-          ELEVENEX_NSIS_EXTRACT_UNINSTALLER: ${{ runner.os == 'Windows' && runner.environment == 'self-hosted' && '1' || '' }}
           CSC_LINK: ${{ inputs.release-tag != '' && (runner.os == 'macOS' && secrets.APPLE_CERT_BASE64 || runner.os == 'Windows' && secrets.WINDOWS_CERT_BASE64) || '' }}
           CSC_KEY_PASSWORD: ${{ inputs.release-tag != '' && (runner.os == 'macOS' && secrets.APPLE_CERT_PASSWORD || runner.os == 'Windows' && secrets.WINDOWS_CERT_PASSWORD) || '' }}
           APPLE_ID: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_ID_EMAIL || '' }}

@@ -40,9 +40,6 @@
   "pnpm": {
     "overrides": {
       "@angular/compiler-cli@22.2.3>@jridgewell/sourcemap-codec": "1.6.0"
-    },
-    "patchedDependencies": {
-      "app-builder-lib@26.15.3": "patches/app-builder-lib@26.15.3.patch"
     }
   }
 }
