@@ -1,5 +1,5 @@
 import { computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
-import { LEAD_WORKER_PROVIDERS, type LeadAgentPreset, type LeadResult } from '@elevenex/shared';
+import { LEAD_HOST_PROVIDERS, LEAD_WORKER_PROVIDERS, type LeadAgentPreset, type LeadResult } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import type { AgentConfig, AgentHarness } from '../../conversation';
 import { callLead } from './leads-client';
@@ -38,12 +38,20 @@ export class WorkStartAgent {
   private readonly catalogs = linkedSignal(() => { this.scope(); return new Map<Provider, Catalog>(); });
   private readonly configs = linkedSignal(() => { this.scope(); return new Map<Provider, AgentConfig>(); });
   private readonly refreshRevision = signal(0);
+  private readonly advertisedHosts = linkedSignal<Catalog['leadProviders']>(() => { this.scope(); return undefined; });
   readonly defaultProvider = computed<Provider>(() => this.initial()?.provider ?? 'claude');
   readonly defaultHarnessLabel = computed(() => harnesses[this.defaultProvider()].label);
-  readonly provider = computed<Provider>(() => this.fixedProvider ?? this.selected() ?? this.defaultProvider());
+  private readonly providers = computed(() => this.preferredLeadProvider
+    ? this.advertisedHosts() ?? ['codex'] as const
+    : LEAD_WORKER_PROVIDERS);
+  readonly hostProvider = computed(() => {
+    const preference = this.selected() ?? this.preferredLeadProvider?.();
+    return LEAD_HOST_PROVIDERS.find(provider => provider === preference && this.providers().some(id => id === provider)) ?? 'codex';
+  });
+  readonly provider = computed<Provider>(() => this.preferredLeadProvider ? this.hostProvider() : this.selected() ?? this.defaultProvider());
   readonly catalog = computed(() => this.catalogs().get(this.provider()));
   readonly agent = computed(() => this.configs().get(this.provider()) ?? defaultAgent(this.provider(), this.catalog()));
-  readonly harnesses = computed<readonly AgentHarness[]>(() => (this.fixedProvider ? [this.fixedProvider] : LEAD_WORKER_PROVIDERS).map(provider => ({
+  readonly harnesses = computed<readonly AgentHarness[]>(() => this.providers().map(provider => ({
     ...harnesses[provider],
     models: this.catalogs().get(provider)?.models.map(model => ({
       id: model.id, label: model.label, thinking: model.reasoningEfforts, supportsFastMode: model.supportsFastMode,
@@ -53,7 +61,7 @@ export class WorkStartAgent {
   readonly error = signal('');
   readonly defaultInitializing = computed(() => this.available && !this.initial() && !this.error());
   readonly initializing = computed(() => this.available && !this.catalog() && !this.error());
-  private readonly supportsTuning = computed(() => !this.fixedProvider || this.catalog()?.leadSettings === true);
+  private readonly supportsTuning = computed(() => !this.preferredLeadProvider || this.catalog()?.leadSettings === true);
   readonly reasoningAvailable = computed(() => this.supportsTuning() && this.catalog()?.reasoningAvailable === true);
   readonly fastAvailable = computed(() => this.supportsTuning() && this.catalog()?.fastAvailable === true &&
     this.catalog()?.models.some(model => model.id === this.agent().model && model.supportsFastMode) === true);
@@ -68,13 +76,13 @@ export class WorkStartAgent {
     };
   });
 
-  constructor(private readonly active: () => boolean, private readonly fixedProvider?: 'codex') {
+  constructor(private readonly active: () => boolean, private readonly preferredLeadProvider?: () => Provider) {
     effect(onCleanup => {
       if (!this.active()) {
         this.loading.set(false);
         return;
       }
-      const scope = this.scope(), selected = this.fixedProvider ?? this.selected(), revision = this.refreshRevision();
+      const scope = this.scope(), selected = this.preferredLeadProvider ? this.hostProvider() : this.selected(), revision = this.refreshRevision();
       if (!this.available || !scope) return;
       const cached = untracked(() => selected ? this.catalogs().get(selected) : this.initial());
       const refresh = revision !== this.appliedRefresh;
@@ -91,7 +99,7 @@ export class WorkStartAgent {
 
   change(agent: AgentConfig): void {
     const provider = agent.harness;
-    if (!isProvider(provider) || (this.fixedProvider && provider !== this.fixedProvider)) return;
+    if (!isProvider(provider) || !this.providers().some(id => id === provider)) return;
     if (provider === this.provider()) {
       const model = this.catalog()?.models.find(model => model.id === agent.model);
       const config = model && !model.supportsFastMode ? { ...agent, fast: false } : agent;
@@ -109,7 +117,8 @@ export class WorkStartAgent {
     const result = await callLead(this.bridge, 'workStartAgentCatalog', scope, {
       ...(provider ? { provider } : {}), ...(refresh ? { refresh: true } : {}),
     });
-    if (!current() || !this.active() || this.scope() !== scope || (this.fixedProvider ?? this.selected()) !== provider) return;
+    if (!current() || !this.active() || this.scope() !== scope ||
+        (this.preferredLeadProvider ? this.hostProvider() : this.selected()) !== provider) return;
     this.loading.set(false);
     if (!result.ok) { this.error.set(result.error.message); return; }
     const catalog = result.value;
@@ -117,5 +126,6 @@ export class WorkStartAgent {
     if (!provider) this.initial.set(catalog);
     this.catalogs.update(values => new Map(values).set(catalog.provider, catalog));
     this.error.set(catalog.error ?? '');
+    if (this.preferredLeadProvider) this.advertisedHosts.set(catalog.leadProviders);
   }
 }

@@ -116,7 +116,7 @@ export interface LeadRowView {
   readonly entries?: readonly LeadEntryView[];
 }
 
-/** The lead's private, read-only checkout. */
+/** The lead's private workspace or legacy snapshot checkout. */
 export interface LeadCheckoutView {
   readonly repo: string;
   readonly ref: string;

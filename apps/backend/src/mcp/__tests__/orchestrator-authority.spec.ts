@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { orchestratorToolNames } from '../../codex-runtime/codex-orchestrator-policy.js';
+import { orchestratorToolNames } from '../../orchestrators/host-tools.js';
 import {
   orchestratorAuthority,
   orchestratorCatalog,

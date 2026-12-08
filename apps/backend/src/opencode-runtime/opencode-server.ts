@@ -86,6 +86,7 @@ export class OpenCodeServer extends EventEmitter {
         cwd: directory,
         env: {
           ...env,
+          ...(major >= 2 && { OPENCODE_PASSWORD: password }),
           OPENCODE_SERVER_USERNAME: 'opencode',
           OPENCODE_SERVER_PASSWORD: password,
           ...(overrides

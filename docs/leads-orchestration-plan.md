@@ -631,15 +631,14 @@ delivered to the new route, or dropped with a `task_released` notice to the old 
 7. **No orphans.** Closing a lead requires a choice for its open tasks. The task limit caps
    concurrent agents, and entries beyond it are queued with a reason.
 
-**Harness matrix (phase 1 exit)**: for each supported harness (Claude Code, Codex, OpenCode, Pi,
-Antigravity), verify with real runtimes: wake while idle, steer or queue while running, read-only
-enforcement, native question detection and resolution, and settle detection. Expose the results as
-the capability `canHostLead` in `list_agent_harnesses` and the agent picker. A harness that fails
-read-only or settle detection cannot host a lead, though it can still run a lead's tasks.
+**Harness matrix (phase 1 exit)**: for each lead harness, verify with real runtimes: wake while idle,
+steer or queue while running, native shell and file access, task delegation, native question
+detection and resolution, and settle detection. Expose the results as `canHostLead` in
+`list_agent_harnesses` and the agent picker.
 
 ### 6.4 The lead’s working directory
 
-Each new lead runs in `leads/<lead-id>` under the engine data root. The host workspace scopes chat, history and the read-only harness. The repository association selects where worker tasks run. Starting or waking the lead requires no Git allocation or fetch. A task supplies the checkout for repository analysis or implementation.
+Each new lead runs in `leads/<lead-id>` under the engine data root. The host workspace scopes chat and history. The harness has the native permissions of a full-access session. The lead prompt directs repository analysis and implementation to tasks, even for one-line edits. The repository association selects where those tasks run. Starting or waking the lead requires no Git allocation or fetch.
 
 The `checkoutWorkspaceId` field identifies the conversation workspace for desktop compatibility. Revision fields are null for directory-backed hosts. Older leads keep their managed snapshots and refresh behavior until closed.
 
@@ -1128,7 +1127,7 @@ couldn't run.
 | Leads decide too much or too little | The authority gate; scoped and revocable rules; Activity shows what the lead answered alone |
 | File collisions across tasks | Declared `scope`, overlap warnings, base rules, merges through the existing git jobs |
 | The lead's context grows | State lives in the database; `lead_board` is authoritative; briefs and reports by id; compaction is safe |
-| Read-only differs by harness | The harness matrix and `canHostLead`; a separate engine-owned directory for each lead |
+| Full-access leads can act directly on repositories | The prompt requires task delegation, even for small changes, and directs approvals through Elevenex. The lead starts in its own engine-owned directory. |
 | 40 leads overwhelm the sidebar | One-line rows, caps, fold signals, “N done”, paging; the density capture is a phase exit |
 | Disk use from concurrent leads | Each lead uses a small working directory. Worker tasks share the repository worktree pool. |
 

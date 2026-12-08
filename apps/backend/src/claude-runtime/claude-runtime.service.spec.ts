@@ -594,6 +594,21 @@ describe('ClaudeRuntimeService', () => {
     expect(baseOptions.env.ELEVENEX_AGENT_TOKEN).toBe('evx_claude_test');
   });
 
+  it('uses Claude full access with the task delegation prompt for leads', async () => {
+    const options = await (service as any).buildQueryOptions(
+      7, '/tmp/lead', 'claude-session-1', null, null, false, 'default',
+      true, jest.fn(), jest.fn(), 'session', null, 42, true,
+    );
+    expect(options).toMatchObject({
+      permissionMode: 'bypassPermissions',
+      allowDangerouslySkipPermissions: true,
+      tools: { type: 'preset', preset: 'claude_code' },
+      settingSources: ['project', 'user', 'local'],
+      systemPrompt: expect.stringContaining('including inspection, one-line fixes'),
+    });
+    expect(options.disallowedTools).toBeUndefined();
+  });
+
   it('adds the managed artefact directory to Claude without moving its cwd', async () => {
     const directory = '/tmp/elevenex-data/artefacts/1/1/42';
     const resolveDirectory = jest.spyOn(artefactTarget, 'resolveNativeArtefactDirectory').mockResolvedValue(directory);

@@ -615,19 +615,21 @@ export class OrchestratorLaunches
         throw new ConflictException('Task changed owner before launch.');
     };
     canLaunch();
-    if (session.activeAgentProvider !== setup.preset.provider)
+    if (isHost && session.activeAgentProvider !== setup.preset.provider)
+      throw new ConflictException('The lead conversation uses a different harness.');
+    if (!isHost && session.activeAgentProvider !== setup.preset.provider)
       await this.sessions.updateActiveAgentProvider(
         session.id,
         setup.preset.provider,
       );
     const runtime = hostRuntime ?? this.runtime.getProvider(setup.preset.provider);
-    if (setup.preset.model)
+    if ((!isHost || !session.agentSelection) && setup.preset.model)
       await runtime.setSelectedModel(session.id, setup.preset.model);
-    if (setup.preset.reasoningEffort)
+    if ((!isHost || !session.agentSelection) && setup.preset.reasoningEffort)
       await this.runtime
         .getProviderFeature(setup.preset.provider, 'setReasoningEffort')
         .setReasoningEffort(session.id, setup.preset.reasoningEffort);
-    if ('fastMode' in setup.preset && setup.preset.fastMode !== undefined)
+    if ((!isHost || !session.agentSelection) && setup.preset.fastMode !== undefined)
       await this.runtime
         .getProviderFeature(setup.preset.provider, 'setFastMode')
         .setFastMode(session.id, setup.preset.fastMode);

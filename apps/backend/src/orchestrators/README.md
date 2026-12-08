@@ -6,7 +6,9 @@ A lead coordinates a project goal. Its conversation runs in `leads/<lead-id>` un
 
 Enable **Project settings → Tasks → Show leads** on the connected desktop. The preference is device-local and requires an engine advertising `WorkspaceRevision.leads`. Use **New** to start a task or lead, **⌘/Ctrl+L** to start a lead, and **⌘/Ctrl+I** to open Needs you. A draft survives switching between Task and Lead. Ask first requires a plan decision. Auto starts accepted entries when a slot is available. Full auto also permits pushing the task branch and opening a draft pull request.
 
-Codex is the enabled lead host. The machine needs a signed-in Codex CLI supporting its app-server, per-tool MCP approval settings and a working read-only sandbox. Claude Code, Codex, Pi and OpenCode can run assignments. A lead that already owns a snapshot from an earlier engine keeps that checkout until it closes. Closing archives the conversation and releases an eligible legacy snapshot through the task lifecycle.
+Codex, Claude Code, Pi and OpenCode can host a lead. Install and sign in to the chosen CLI on the engine machine. Antigravity accepts explicit desktop chat submissions. A lead that already owns a snapshot from an earlier engine keeps that checkout until it closes. Closing archives the conversation and releases an eligible legacy snapshot through the task lifecycle.
+
+Leads run with the native access of a full-access session. Their native tools can run commands and modify files wherever the engine account and CLI policies permit. The coordination prompt directs all repository work, including one-line changes, into ordinary task sessions. The autonomy picker governs Elevenex task launches and Git approvals.
 
 ## Engine boundaries
 
@@ -17,10 +19,12 @@ Codex is the enabled lead host. The machine needs a signed-in Codex CLI supporti
 - `OrchestratorDecisions` stores the brief, exact choices, answer, version and source relationship. Concurrent answers produce a winner and a conflict with the current decision. A remembered answer may create a revocable preference. Rules never grant execution permissions. The brief helper accepts bounded report IDs from the lead and falls back to their evidence if generation is unavailable.
 - `OrchestratorGitJobs` binds an approval to an owned task, repository, branch, commit and operation. It verifies those identities again before dispatch. Merging, force-pushing and remote branch deletion require a human decision in every autonomy mode. GitHub mutations require a matching GitHub origin and the signed-in GitHub CLI. A remote operation of unknown outcome is never automatically repeated.
 - `OrchestratorGitObserver` batches branch and pull-request observations by repository. An open PR is ready for review. Merged and closed are separate terminal outcomes. Spend and budget enforcement use costs reported by providers. A missing cost stays unknown.
-- The Codex host receives a role-specific MCP catalog. Every invocation is authorized again against the current caller. Its named tools still reach the Elevenex authority gate under a read-only shell policy. The desktop's human-decision routes require its authenticated viewer transport. [Codex configuration schema](https://developers.openai.com/codex/config-schema.json)
+- Hosts receive a role-specific Elevenex MCP catalog alongside normal native tools. Every Elevenex tool invocation is authorized against the current caller. The desktop's human-decision routes require its authenticated viewer transport. The lead prompt directs any operation requiring approval through those routes.
 
 ## Desktop contracts and recovery
 
 `packages/shared/src/leads.ts` defines the named operations, input bounds and reply readers. Electron main resolves the endpoint from the verified sender's window lease. It validates transport data before returning it to Angular. Workspace revision waits carry a separate Leads revision and a bounded set of changed lead IDs. Stores reload open decision and closed-history pages only when those collections changed. A missed window of changes falls back to bounded reconciliation. Per-window stores refresh bounded lead and decision pages, reject stale replies and reconcile unknown writes. Provider prompt IDs connect saved plan snapshots, decisions and wake activity to the same turn in live, reopened and compact chat.
 
 The supported surface is opt-in. Older engines and desktops continue to use ordinary tasks. Legacy mission clients can still request a mission during rollout. The engine provisions their workspace and warms a standby only when that workflow is used.
+
+The Work Start catalog advertises the supported lead hosts. Older engines omit that field and accept Codex. The desktop requests host-aware detail with `leadHostVersion: 1`. Earlier desktops use the original Codex-shaped launch field and read the actual runtime identity from chat. Session launch, wake reconciliation and close use the lead's persisted provider.

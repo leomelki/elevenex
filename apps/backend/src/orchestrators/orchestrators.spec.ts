@@ -262,6 +262,49 @@ describe('durable orchestration', () => {
       leadUpdate: { notable: true, events: [{ id: event.id, kind: 'asked' }] },
     });
   });
+  it('records a Pi lead wake and reconciles the turn through the saved harness', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+    const hostId = h.hostSession.id;
+    h.db.update(schema.sessions).set({ activeAgentProvider: 'pi' })
+      .where(eq(schema.sessions.id, hostId)).run();
+    h.db.update(schema.orchestrators).set({ leadAgent: { provider: 'pi' } })
+      .where(eq(schema.orchestrators.id, h.lead.id)).run();
+    const runtime = Object.assign(new EventEmitter(), {
+      getRuntimeState: jest.fn(async () => ({ runPhase: 'running' })),
+    });
+    const getProvider = jest.fn(() => runtime);
+    const registry = { listProviders: () => [{ id: 'pi' }], getProvider } as unknown as AgentRuntimeRegistryService;
+    const actions = {} as OrchestratorAgentActions;
+    const health = new OrchestratorHealth(h.board, h.decisions, actions, h.events);
+    const monitor = new OrchestratorActivity(
+      h.board, registry, new EventEmitter() as SessionsService, actions,
+      h.decisions, h.events, new TaskGitService(), health,
+    );
+    try {
+      monitor.onApplicationBootstrap();
+      enqueue(h.db, h.lead, { kind: 'asked', key: 'pi-wake', summary: 'Which option?' });
+      const outbox = new SessionCompletionOutbox(h.db);
+      const event = outbox.ready(hostId)[0];
+      const wakeId = '10000000-0000-4000-8000-000000000001';
+      outbox.bindWake(outbox.claim(hostId, [event.id], 'pi'), wakeId);
+      runtime.emit('event', {
+        type: 'message_start',
+        payload: { sessionId: hostId, item: { id: 'native-user', kind: 'user', content: `[Elevenex lead update ${wakeId}]` } },
+      });
+      expect(leadChatCards(h.db, hostId, 'native-user')).toMatchObject({
+        leadUpdate: { events: [{ id: event.id }] },
+      });
+      getProvider.mockClear();
+      runtime.emit('event', { type: 'run_state', payload: { sessionId: hostId } });
+      await jest.advanceTimersByTimeAsync(150);
+      expect(getProvider).toHaveBeenCalledWith('pi');
+      expect(h.board.summary(h.lead.id).thinking).toBe(true);
+    } finally {
+      monitor.onModuleDestroy();
+      health.onModuleDestroy();
+      jest.useRealTimers();
+    }
+  });
   it('rechecks the exact push target and current owner before executing a desktop approval', async () => {
     const task = h.task('work');
     h.session(task);

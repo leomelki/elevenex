@@ -19,9 +19,11 @@ const id = integer(1),
   title = string(200, 1),
   requestId = string(128, 1);
 const autonomy = choice('ask', 'auto', 'full');
+export const LEAD_HOST_PROVIDERS = ['codex', 'claude', 'pi', 'opencode'] as const;
+const hostProvider = choice(...LEAD_HOST_PROVIDERS);
 const host = record({
-  provider: choice('codex'),
-  model: optional(string(128, 1)),
+  provider: hostProvider,
+  model: optional(string(200, 1)),
   reasoningEffort: optional(string(100, 1)),
   fastMode: optional(bool),
 });
@@ -302,6 +304,7 @@ export const leadOperations = {
       reasoningAvailable: bool,
       fastAvailable: bool,
       leadSettings: optional(bool),
+      leadProviders: optional(list(hostProvider, LEAD_HOST_PROVIDERS.length)),
       error: nullable(string(300)),
     }),
   ),

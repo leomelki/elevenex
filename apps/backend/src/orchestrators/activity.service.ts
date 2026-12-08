@@ -42,6 +42,7 @@ import { OrchestratorDecisions } from './decisions.service.js';
 import { enqueue, once, touch } from './orchestrator-events.js';
 import { OrchestratorHealth } from './health.service.js';
 import { recordReportedUsage } from './usage.js';
+import { bindOrchestratorTurn } from './chat-records.js';
 
 function firstText(...values: unknown[]): string | undefined {
   return values.find(
@@ -522,8 +523,14 @@ export class OrchestratorActivity
       splitSessionAgentPrompt(item.content).sender
     )
       return;
-    const source = event.payload.sessionId,
-      b = this.board.binding(source);
+    const source = event.payload.sessionId;
+    const host = this.db.select({ id: leads.id }).from(leads)
+      .where(eq(leads.sessionId, source)).get();
+    if (host) {
+      bindOrchestratorTurn(this.db, source, item.id, item.content);
+      return;
+    }
+    const b = this.board.binding(source);
     if (b) {
       this.ensureActivity(b);
       this.db
@@ -720,7 +727,7 @@ export class OrchestratorActivity
   }
   private async reconcileHost(lead: typeof leads.$inferSelect) {
     const state = await this.registry
-      .getProvider('codex')
+      .getProvider(lead.leadAgent.provider)
       .getRuntimeState(lead.sessionId!, { initialize: false });
     if (this.stopped) return;
     const thinking = state.runPhase === 'running';

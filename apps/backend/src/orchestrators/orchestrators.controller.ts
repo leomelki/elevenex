@@ -10,7 +10,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { leadOperations } from '@elevenex/shared';
+import { LEAD_HOST_PROVIDERS, leadOperations } from '@elevenex/shared';
 import { hasAppViewerAccess } from '../config/desktop-access.js';
 import { chatCatalog } from '../desktop-workspace/desktop-chat-catalog.js';
 import { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
@@ -49,7 +49,12 @@ export class OrchestratorsController {
     const input = parse(body, leadOperations.workStartAgentCatalog.input);
     const provider = input.provider ??
       this.settings.getInitialAgentProvider((await this.settings.findOne()).defaultAgentProvider);
-    return { ...await chatCatalog(this.registry, this.settings, provider, input.refresh), leadSettings: true };
+    const installed = this.registry.listProviders();
+    return {
+      ...await chatCatalog(this.registry, this.settings, provider, input.refresh),
+      leadSettings: true,
+      leadProviders: LEAD_HOST_PROVIDERS.filter(id => installed.some(info => info.id === id)),
+    };
   }
   @Post('leadsList') leadsList(@Body() body: unknown) {
     const input = parse(body, leadOperations.leadsList.input);
@@ -57,7 +62,12 @@ export class OrchestratorsController {
   }
   @Post('leadsGet') leadsGet(@Body() body: unknown) {
     const input = parse(body, leadOperations.leadsGet.input);
-    return this.service.board.detail(input);
+    const detail = this.service.board.detail(input);
+    // Older desktops validate this unused launch field as Codex-only. They
+    // still identify the real harness through the ordinary chat state.
+    return detail.leadAgent.provider === 'codex' || (body && typeof body === 'object' && Reflect.get(body, 'leadHostVersion') === 1)
+      ? detail
+      : { ...detail, leadAgent: { provider: 'codex' } };
   }
   @Post('leadsCreate') leadsCreate(@Body() body: unknown) {
     const input = parse(body, leadOperations.leadsCreate.input);

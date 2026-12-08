@@ -4417,7 +4417,7 @@ describe('CodexRuntimeService', () => {
     ).toHaveLength(1);
   });
 
-  it('keeps the lead host read-only even when the ordinary session selection would grant unrestricted execution', async () => {
+  it('uses full native access and the delegation prompt for a lead turn', async () => {
     const refresh = jest.fn(async () => undefined);
     const { service, appServer, sessionsService } = createService(
       undefined,
@@ -4431,25 +4431,24 @@ describe('CodexRuntimeService', () => {
     const wire = wireAppServerTurn(appServer);
     const iterator = await startAppServerTurn(
       service,
-      'bypassPermissions',
-      false,
+      'default',
+      true,
     );
     try {
       expect(refresh).toHaveBeenCalledWith(7, expect.any(AbortSignal));
       expect(appServer.request).toHaveBeenCalledWith(
         'thread/start',
         expect.objectContaining({
-          sandbox: 'read-only',
+          sandbox: 'danger-full-access',
           approvalPolicy: 'never',
-          config: expect.objectContaining({
-            'mcp_servers.external.enabled': false,
-          }),
+          developerInstructions: expect.stringContaining('including inspection, one-line fixes'),
         }),
       );
       expect(wire.turnStartParams).toMatchObject({
-        sandboxPolicy: { type: 'readOnly' },
+        sandboxPolicy: { type: 'dangerFullAccess' },
         approvalPolicy: 'never',
       });
+      expect(wire.turnStartParams?.collaborationMode?.mode).not.toBe('plan');
     } finally {
       await iterator.return(undefined);
     }

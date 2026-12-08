@@ -269,7 +269,7 @@ export class OrchestratorsService {
       }
       if (lead.checkoutWorkspaceId) {
         if (lead.sessionId) {
-          const runtime = this.registry.getProvider('codex'),
+          const runtime = this.registry.getProvider(lead.leadAgent.provider),
             state = await runtime.getRuntimeState(lead.sessionId, {
               initialize: false,
             });

@@ -36,7 +36,7 @@ export function registerOrchestratorIpc(
         async (endpoint, signal) => {
           const value = await requestBackendJson(
             endpoint,
-            { path, method: 'POST', body: { input }, limit: 512 * 1024 },
+            { path, method: 'POST', body: { input, ...(name === 'leadsGet' && { leadHostVersion: 1 }) }, limit: 512 * 1024 },
             signal,
           );
           try {

@@ -43,7 +43,7 @@ export class WorkStartController {
   readonly autonomy = signal<LeadAutonomy>('auto');
   private readonly activeMode = signal<(() => WorkMode) | null>(null);
   readonly taskAgent = new WorkStartAgent(() => !!this.activeMode());
-  readonly leadAgent = new WorkStartAgent(() => this.activeMode()?.() === 'lead', 'codex');
+  readonly leadAgent = new WorkStartAgent(() => this.activeMode()?.() === 'lead', this.taskAgent.defaultProvider);
   agentInitializing(mode: WorkMode): boolean {
     return mode === 'lead'
       ? this.taskAgent.defaultInitializing() || this.leadAgent.initializing()
@@ -215,7 +215,7 @@ export class WorkStartController {
         const lead = await this.leads.create({
           projectId: Number(project.id), repoId: repo.id, goal: prompt, autonomy: this.autonomy(),
           taskPreset: { provider: this.taskAgent.defaultProvider() },
-          leadAgent: { provider: 'codex', ...this.leadAgent.settings() },
+          leadAgent: { provider: this.leadAgent.hostProvider(), ...this.leadAgent.settings() },
         });
         if (this.backend.state().scope?.id !== scope) return false;
         if (!lead) { this.error.set(this.leads.creating()?.error ?? 'The lead could not start.'); return false; }

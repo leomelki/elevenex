@@ -48,7 +48,7 @@ GitHub access, see [offline component setup](REMOTE_DEVELOPMENT.md#offline-compo
 
 ## Leads
 
-Enable **Show leads** under **Project settings → Tasks** on a Leads-capable engine. **New** then offers Task and Lead. Leads plan work, start agents in isolated task worktrees, and route decisions to **Needs you**. The first supported lead host is a signed-in Codex CLI. See the [Leads workflow and engine boundaries](../backend/src/orchestrators/README.md).
+Enable **Show leads** under **Project settings → Tasks** on a Leads-capable engine. **New** opens in Lead mode. Leads plan work, start agents in isolated task worktrees, and route decisions to **Needs you**. Choose Codex, Claude Code, Pi or a compatible OpenCode CLI as the lead agent. See the [Leads workflow and engine boundaries](../backend/src/orchestrators/README.md) for runtime requirements.
 
 ## Antigravity
 

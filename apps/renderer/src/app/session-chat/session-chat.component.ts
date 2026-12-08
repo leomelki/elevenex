@@ -183,9 +183,8 @@ export class SessionChatComponent {
   readonly requestNote = input<{ readonly text: string; readonly action?: string } | null>(null);
   readonly requestNoteAction = output<void>();
   /**
-   * For a lead's host conversation: the native Plan/Code, permission and preset
-   * controls would change a read-only host, so they give way to the lead's own
-   * autonomy, which the owner persists. Ordinary chats leave this null.
+   * A lead's host conversation uses the lead's persisted autonomy in place
+   * of the conversation's native Plan/Code, permission and preset controls.
    */
   readonly hostControls = input<{ readonly label: string; readonly value: string; readonly choices: readonly PermissionChoice[]; readonly busy: boolean } | null>(null);
   readonly hostControlChange = output<string>();

@@ -117,7 +117,16 @@ export class SessionsService extends EventEmitter {
     let sessionName = dto.name;
     const surface = this.normalizeSurface(dto.surface);
     const hostCheckout = resolved.role === 'lead_checkout';
-    const activeAgentProvider = hostCheckout ? 'codex' : await this.resolveInitialAgentProvider(dto.activeAgentProvider);
+    const hostPreset = hostCheckout && resolved.workspaceId
+      ? this.db.select({ agent: schema.orchestrators.leadAgent })
+        .from(schema.orchestrators)
+        .where(eq(schema.orchestrators.checkoutWorkspaceId, resolved.workspaceId))
+        .get()?.agent
+      : undefined;
+    const activeAgentProvider = hostCheckout
+      ? hostPreset?.provider ?? 'codex'
+      : await this.resolveInitialAgentProvider(dto.activeAgentProvider);
+    const agentSelection = hostCheckout ? hostPreset : dto.agentSelection;
     await this.assertFolderAcceptsSession(
       dto.folderId,
       dto.repoId,
@@ -151,10 +160,10 @@ export class SessionsService extends EventEmitter {
       codexSessionId: '-1',
       piSessionPath: '-1',
       hasInjectedWorktreeContext: false,
-      ...(dto.agentSelection && {
-        agentSelection: dto.agentSelection,
-        ...(activeAgentProvider === 'claude' && dto.agentSelection.model !== undefined
-          ? { claudeModelSelection: { model: dto.agentSelection.model } }
+      ...(agentSelection && {
+        agentSelection,
+        ...(activeAgentProvider === 'claude' && agentSelection.model !== undefined
+          ? { claudeModelSelection: { model: agentSelection.model } }
           : {}),
       }),
     };
@@ -817,10 +826,11 @@ export class SessionsService extends EventEmitter {
     }
 
     const session = await this.findOne(id);
-    if (normalized !== 'codex' && session.workspaceRole === 'lead_checkout') throw new ConflictException('This checkout requires a read-only lead harness.');
     if (session.activeAgentProvider === normalized) {
       return session;
     }
+    if (session.workspaceRole === 'lead_checkout')
+      throw new ConflictException('The harness is fixed for this lead conversation.');
 
     if (this.hasStartedAgentRuntime(session)) {
       throw new BadRequestException(

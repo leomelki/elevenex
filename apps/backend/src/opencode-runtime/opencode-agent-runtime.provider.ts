@@ -53,6 +53,7 @@ import { buildMetaAgentPrompt } from '../elevenex-agent/meta-agent-prompt.js';
 import { resolveAgentStartupSelection } from '../agent-runtime/agent-model-defaults.js';
 import { contextPercentage } from '../agent-runtime/context-usage.js';
 import { OpenCodeServer } from './opencode-server.js';
+import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
 import { OpenCodeCatalogService } from './opencode-catalog.service.js';
 import { loadOpenCodeModels } from './opencode-model-catalog.js';
 import {
@@ -89,6 +90,7 @@ interface RuntimeEntry {
   lastUsedAt: number;
   cwd: string;
   system?: string;
+  lead: boolean;
   models: Map<string, Model>;
   resources?: Awaited<ReturnType<NonNullable<OpenCodeClient['resources']>>>;
   agent?: string;
@@ -320,7 +322,12 @@ export class OpenCodeAgentRuntimeProvider
         },
       },
     };
-    const system =
+    const lead = session.workspaceRole === 'lead_checkout';
+    if (lead) {
+      state.permissionMode = 'bypassPermissions';
+      state.planMode = false;
+    }
+    const system = lead ? ORCHESTRATOR_INSTRUCTIONS :
       session.surface === 'agent'
         ? buildMetaAgentPrompt(session.agentAutonomyMode)
         : SESSION_TOOL_INSTRUCTIONS;
@@ -348,6 +355,7 @@ export class OpenCodeAgentRuntimeProvider
       lastUsedAt: Date.now(),
       cwd: session.worktreePath,
       system,
+      lead,
       models: new Map(),
       interruptRequested: false,
     };
@@ -362,6 +370,10 @@ export class OpenCodeAgentRuntimeProvider
       entry.client = await server.start();
       if (entry.controller.signal.aborted)
         throw new Error('OpenCode session closed.');
+      if (lead && state.claudeSessionId) await entry.client.session.update({
+        sessionID: state.claudeSessionId,
+        permission: openCodePermissionRules('bypassPermissions'),
+      });
       const [loaded, resources, commands, health] = await Promise.all([
         loadOpenCodeModels(entry.client),
         entry.client.resources?.(),
@@ -1241,13 +1253,13 @@ export class OpenCodeAgentRuntimeProvider
         mime: image.mediaType,
         url: `data:${image.mediaType};base64,${image.data}`,
       }));
-      const command = prompt.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
+      const command = entry.lead ? null : prompt.match(/^\/([^\s]+)(?:\s+([\s\S]*))?$/);
       const knownCommands = command
         ? ((await client.command.list()).data ?? [])
         : [];
       const common = {
         sessionID: state.claudeSessionId,
-        agent: state.planMode
+        agent: !entry.lead && state.planMode
           ? 'plan'
           : entry.agent === 'plan'
             ? 'build'
@@ -1534,6 +1546,9 @@ export class OpenCodeAgentRuntimeProvider
     return state;
   }
   async setPermissionMode(sessionId: number, mode: string | null) {
+    const session = await this.sessions.findOne(sessionId);
+    if (session.workspaceRole === 'lead_checkout')
+      throw new ConflictException('Lead tool permissions are fixed.');
     if (
       mode &&
       ![
@@ -1545,7 +1560,7 @@ export class OpenCodeAgentRuntimeProvider
       ].includes(mode)
     )
       throw new BadRequestException('Unsupported OpenCode permission mode.');
-    const state = await this.state(sessionId);
+    const state = await this.state(sessionId, session);
     if (state.canInterrupt)
       throw new ConflictException(
         'Change permissions after the current turn finishes.',

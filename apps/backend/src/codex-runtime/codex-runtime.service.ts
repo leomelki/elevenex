@@ -33,7 +33,7 @@ import { randomUUID } from 'crypto';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import { claudeToolInteractions, type SessionAgentSelection } from '../database/schema/index.js';
-import { orchestratorThreadConfig, verifyOrchestratorTools } from './codex-orchestrator-policy.js';
+import { orchestratorThreadConfig } from './codex-orchestrator-policy.js';
 import { bindOrchestratorTurn } from '../orchestrators/chat-records.js';
 import { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
 import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
@@ -4486,14 +4486,16 @@ export class CodexRuntimeService
       if (isLead) {
         if (!this.leadCheckout) throw new Error('Lead checkout not available.');
         await this.leadCheckout.refresh(sessionId, signal);
+        state.planMode = false;
+        state.selectedPermissionMode = 'bypassPermissions';
       }
-      const permissionOptions = isLead || state.planMode
+      const permissionOptions = state.planMode
         ? {
             sandboxMode: 'read-only' as const,
             approvalPolicy: 'never' as const,
           }
         : this.mapPermissionMode(state.selectedPermissionMode);
-      const artefactDirectory = !isMission && session.workspaceId && permissionOptions.sandboxMode !== 'read-only'
+      const artefactDirectory = !isLead && !isMission && session.workspaceId && permissionOptions.sandboxMode !== 'read-only'
         ? await resolveNativeArtefactDirectory(this.db, sessionId, session.workspaceId, worktreePath)
           .catch(error => {
             this.logger.warn(`Managed artefact directory unavailable for Codex session ${sessionId}: ${String(error)}`);
@@ -4539,7 +4541,7 @@ export class CodexRuntimeService
         sandbox: permissionOptions.sandboxMode,
         approvalPolicy: approvalMap[permissionOptions.approvalPolicy],
         approvalsReviewer,
-        config: isLead ? await orchestratorThreadConfig(this.appServer,worktreePath,this.elevenexMcpConfig(mcpAgentToken)) : this.elevenexMcpConfig(mcpAgentToken),
+        config: isLead ? orchestratorThreadConfig(this.elevenexMcpConfig(mcpAgentToken)) : this.elevenexMcpConfig(mcpAgentToken),
       };
 
       const startFreshThread = async (): Promise<string> => {
@@ -4597,7 +4599,6 @@ export class CodexRuntimeService
       // right thread.
       const activeRun = this.activeRuns.get(sessionId);
       if (activeRun) activeRun.threadId = threadIdFilter;
-      if(isLead)await verifyOrchestratorTools(this.appServer,threadIdFilter);
 
       // Now start the turn.
       if (signal.aborted || activeRun?.interruptRequested) return;

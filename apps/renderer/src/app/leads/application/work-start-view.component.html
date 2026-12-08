@@ -7,7 +7,7 @@
   <ex-composer [draft]="start.draft()" (draftChange)="start.setDraft($event)" [clearOnSubmit]="false"
     [submitLabel]="label()" [submitLabelVisible]="false" [placeholder]="placeholder()"
     [sending]="busy" [submissionDisabled]="!startable() || !start.draft().trim()"
-    [agent]="agent.agent()" [agentPurpose]="task ? '' : 'Lead model'" [harnesses]="agent.harnesses()" [agentLocked]="!task"
+    [agent]="agent.agent()" [agentPurpose]="task ? '' : 'Lead agent'" [harnesses]="agent.harnesses()" [agentLocked]="!task && agent.harnesses().length < 2"
     [settingsDisabled]="busy || (task && start.taskAgent.defaultInitializing())"
     [modelsLoading]="agent.loading()" [modelsError]="agent.error()" [modelsRefreshAvailable]="agent.available"
     [reasoningAvailable]="agent.reasoningAvailable()" [fastAvailable]="agent.fastAvailable()"
@@ -45,7 +45,10 @@
     </div>
   </ex-composer>
   @if (!task) {
-    <p class="lead-harness-note">Codex is the only lead harness.
+    <p class="lead-harness-note">
+      @if (agent.harnesses().length === 1) {
+        This engine offers {{ agent.harnesses()[0]?.label }} for leads.
+      }
       @if (!start.taskAgent.defaultInitializing()) {
         Assigned tasks default to {{ start.taskAgent.defaultHarnessLabel() }}.
       }

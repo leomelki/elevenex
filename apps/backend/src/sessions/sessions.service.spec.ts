@@ -145,6 +145,26 @@ describe('SessionsService', () => {
     });
   });
 
+  it.each(['claude', 'pi', 'opencode'] as const)('starts a lead with its saved %s preset', async (provider) => {
+    const workspace = db.insert(schema.workspaces).values({
+      repoId, name: 'Lead', role: 'lead_checkout', checkoutMode: 'directory', path: __dirname,
+    }).returning().get();
+    const preset = { provider, model: 'lead-model', reasoningEffort: 'high' };
+    db.insert(schema.orchestrators).values({
+      projectId, repoId, checkoutWorkspaceId: workspace.id, title: 'Lead', goal: 'Coordinate work',
+      autonomy: 'ask', taskPreset: { provider: 'codex' }, leadAgent: preset,
+      requestId: 'lead-launch', fingerprint: 'lead-fingerprint',
+    }).run();
+    const session = await service.create({ repoId, workspaceId: workspace.id, activeAgentProvider: 'codex' });
+    expect(session).toMatchObject({ activeAgentProvider: provider, agentSelection: preset });
+    await expect(service.start(session.id)).resolves.toMatchObject({ success: true });
+    await expect(service.updateActiveAgentProvider(session.id, 'codex')).rejects.toThrow('fixed for this lead');
+    service.updateSessionAgentSelection(session.id, provider, { model: 'new-model' });
+    await expect(service.findOne(session.id)).resolves.toMatchObject({
+      agentSelection: { ...preset, model: 'new-model' },
+    });
+  });
+
   it('reactivates the provider when restarting an ordinarily stopped session', async () => {
     const session = await service.create({
       repoId,

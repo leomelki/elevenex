@@ -25,13 +25,13 @@ function setup(agentCatalog?: 'current' | 'legacy') {
   }));
   const workspaceBranches = vi.fn(async () => ok<readonly WorkspaceBranch[]>(branches));
   const catalog = vi.fn(async (_scope: string, input: LeadInput<'workStartAgentCatalog'>) => ok<LeadResult<'workStartAgentCatalog'>>({
-    provider: input.provider ?? 'codex',
+    provider: input.provider ?? 'claude',
     models: [
       { id: 'default', label: 'Default', reasoningEfforts: ['medium'], supportsFastMode: false },
       { id: 'selected', label: 'Selected', reasoningEfforts: ['medium', 'high'], supportsFastMode: true },
     ],
     model: 'default', reasoning: 'medium', fast: false, reasoningAvailable: true, fastAvailable: true, error: null,
-    ...(agentCatalog === 'current' ? { leadSettings: true } : {}),
+    ...(agentCatalog === 'current' ? { leadSettings: true, leadProviders: ['codex', 'claude', 'pi', 'opencode'] as const } : {}),
   }));
   const bridge: Partial<ElevenexBridge> = {
     tasksCreateWithSession: vi.fn(async (_scope: string, input: LeadInput<'tasksCreateWithSession'>): Promise<BackendResult<LeadResult<'tasksCreateWithSession'>>> => {
@@ -64,33 +64,38 @@ describe('WorkStartController', () => {
     const { start, created, catalog, leads, mode } = setup('current');
     await settleProject();
     expect(catalog).toHaveBeenCalledWith('scope', {});
-    expect(start.taskAgent.agent().harness).toBe('codex');
-    start.taskAgent.change({ harness: 'claude', mark: 'claude', model: '' });
+    expect(start.taskAgent.agent().harness).toBe('claude');
+    start.taskAgent.change({ harness: 'codex', mark: 'codex', model: '' });
     await settleProject();
-    expect(catalog).toHaveBeenCalledWith('scope', { provider: 'claude' });
-    start.taskAgent.change({ harness: 'claude', mark: 'claude', model: 'selected', thinking: 'high', fast: true });
-    const preset = { provider: 'claude', model: 'selected', reasoningEffort: 'high', fastMode: true };
+    expect(catalog).toHaveBeenCalledWith('scope', { provider: 'codex' });
+    start.taskAgent.change({ harness: 'codex', mark: 'codex', model: 'selected', thinking: 'high', fast: true });
+    const preset = { provider: 'codex', model: 'selected', reasoningEffort: 'high', fastMode: true };
     expect(await start.start('task', 'Check the release')).toBe(true);
     expect(created[0]?.preset).toEqual(preset);
     mode.set('lead');
     await settleProject();
-    expect(catalog).toHaveBeenLastCalledWith('scope', { provider: 'codex' });
+    await settleProject();
+    expect(catalog).toHaveBeenLastCalledWith('scope', { provider: 'claude' });
+    expect(start.leadAgent.hostProvider()).toBe('claude');
     expect(start.leadAgent.agent().model).toBe('default');
-    expect(start.leadAgent.harnesses().map(harness => harness.id)).toEqual(['codex']);
-    start.leadAgent.change({ harness: 'codex', mark: 'codex', model: 'selected', thinking: 'high', fast: true });
+    expect(start.leadAgent.harnesses().map(harness => harness.id)).toEqual(['codex', 'claude', 'pi', 'opencode']);
+    start.leadAgent.change({ harness: 'pi', mark: 'pi', model: '' });
+    await settleProject();
+    start.leadAgent.change({ harness: 'pi', mark: 'pi', model: 'selected', thinking: 'high', fast: true });
     leads.create.mockResolvedValue({ id: 8 });
     expect(await start.start('lead', 'Coordinate the release')).toBe(true);
     expect(leads.create).toHaveBeenCalledWith(expect.objectContaining({
-      taskPreset: { provider: 'codex' },
-      leadAgent: { ...preset, provider: 'codex' },
+      taskPreset: { provider: 'claude' },
+      leadAgent: { ...preset, provider: 'pi' },
     }));
-    expect(start.taskAgent.agent().harness).toBe('claude');
+    expect(start.taskAgent.agent().harness).toBe('codex');
   });
 
   it('sends the lead model to an older engine without unsupported launch options', async () => {
     const { start, leads, mode } = setup('legacy');
     mode.set('lead');
     await settleProject();
+    expect(start.leadAgent.harnesses().map(harness => harness.id)).toEqual(['codex']);
     start.leadAgent.change({ harness: 'codex', mark: 'codex', model: 'selected', thinking: 'high', fast: true });
     expect(start.leadAgent.reasoningAvailable()).toBe(false);
     expect(start.leadAgent.fastAvailable()).toBe(false);

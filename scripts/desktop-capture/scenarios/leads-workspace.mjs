@@ -110,17 +110,20 @@ export default async function* (capture) {
   await clickText('ex-work-start .switch button', 'Lead'); await finish();
   assert.equal(await capture.evaluate(() => document.querySelector('ex-work-start ex-composer textarea')?.value), draft, 'the draft survives the switch');
   const startPicker = 'ex-work-start ex-agent-picker .trigger';
-  await capture.waitFor(sel => document.querySelector(sel)?.getAttribute('aria-label') === 'Adjust lead model: Codex, GPT-6', startPicker);
+  await capture.waitFor(sel => document.querySelector(sel)?.getAttribute('aria-label') === 'Adjust lead agent: Claude Code, Sonnet', startPicker);
   const leadHarnessNote = () => capture.waitFor(() => {
     const text = document.querySelector('ex-work-start .lead-harness-note')?.textContent ?? '';
-    return text.includes('Codex is the only lead harness.') && text.includes('Assigned tasks default to Claude Code.');
+    return text.includes('Assigned tasks default to Claude Code.');
   });
   await leadHarnessNote();
   await capture.click(startPicker);
+  await capture.waitFor(() => document.querySelector('ex-agent-menu [role="radio"][aria-label="Pi"]'));
+  await capture.click('ex-agent-menu [role="radio"][aria-label="Pi"]');
+  await capture.waitFor(() => document.querySelector('ex-agent-menu [role="option"][data-label="Default model"]'));
+  await capture.click('ex-agent-menu [role="radio"][aria-label="Codex"]');
   const miniModel = 'ex-agent-menu [role="option"][data-label="GPT-6 Mini"]';
   const fullModel = 'ex-agent-menu [role="option"][data-label="GPT-6"]';
   await capture.waitFor(sel => document.querySelector(sel + ':not(:disabled)'), miniModel);
-  assert.equal(await capture.evaluate(() => !!document.querySelector('ex-agent-menu [role="radiogroup"][aria-label="Harness"]')), false, 'the lead picker changes models within Codex');
   await finish();
   yield { name: 'light-lead-model-picker', inspect: [startPicker, 'ex-agent-menu'] };
   await capture.click(miniModel);

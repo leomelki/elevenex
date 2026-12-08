@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import type { BackendResult, LeadInput, LeadOperation, LeadResult, SessionChatItem, WorkspaceSession, WorkspaceTask } from '@elevenex/shared';
+import { LEAD_HOST_PROVIDERS, type BackendResult, type LeadInput, type LeadOperation, type LeadResult, type SessionChatItem, type WorkspaceSession, type WorkspaceTask } from '@elevenex/shared';
 import { ConnectedWorkspaceFixture } from './connected-workspace-fixture';
 import { previewChatState } from './session-chat-fixture';
 
@@ -81,7 +81,8 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
         : [{ id: 'default', label: 'Default model', reasoningEfforts: ['medium'], supportsFastMode: false }];
     return ok({
       provider, models, model: models[0]!.id, reasoning: 'medium', fast: false,
-      reasoningAvailable: true, fastAvailable: provider === 'claude' || provider === 'codex', leadSettings: true, error: null,
+      reasoningAvailable: true, fastAvailable: provider === 'claude' || provider === 'codex', leadSettings: true,
+      leadProviders: LEAD_HOST_PROVIDERS, error: null,
     });
   };
 

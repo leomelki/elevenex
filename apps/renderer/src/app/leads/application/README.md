@@ -62,13 +62,11 @@ connected workspace (window) has its own instances and cleans them up with it.
   The optional `startup` field also supports Git preparation steps from older
   engines. Chat opens after Codex accepts the initial goal. Startup continues
   when the user switches views.
-- Task mode applies the chosen harness, model and supported settings to its
-  first session. Lead mode applies the chosen Codex model, thinking level and
-  fast mode to the lead conversation. Older engines accept the model at launch.
-  The ordinary chat picker updates supported settings on the same session.
-  The launch composer identifies Codex as the only lead harness and shows the
-  machine's default harness for assigned tasks. The lead can set a per-entry
-  override through `set_plan` or `start_tasks`.
+- Task and Lead mode apply the draft's harness, model and supported settings to
+  their respective conversations. Lead mode prefers the machine default when
+  advertised as a host and uses Codex on older engines. The harness is fixed
+  after launch. The composer shows the default harness for assigned tasks,
+  which the lead can override through `set_plan` or `start_tasks`.
 - Ownership moves expect the task's ownership version. The override is shown
   at once and retired when the task window reports that version; a failure
   rolls it back. Undo is offered only while the version is unchanged; otherwise

@@ -26,6 +26,7 @@ import { readablePiProviderError } from './pi-provider-error.js';
 import { savedPromptImage } from '../agent-runtime/prompt-image.js';
 import { buildMetaAgentPrompt } from '../elevenex-agent/meta-agent-prompt.js';
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
+import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import type { SessionAgentSelection } from '../database/schema/index.js';
 import type {
@@ -1179,12 +1180,13 @@ export class PiRuntimeService
     try {
       const token = await this.mcpAgentTokens.ensureToken(sessionId);
       this.assertSessionOwner(sessionId, generation);
-      if (session.surface === 'agent') {
+      const lead = session.workspaceRole === 'lead_checkout';
+      if (session.surface === 'agent' || lead) {
         agentConfigDir = await fs.mkdtemp(join(tmpdir(), 'elevenex-pi-agent-'));
         this.assertSessionOwner(sessionId, generation);
         await fs.writeFile(
           join(agentConfigDir, 'prompt.txt'),
-          buildMetaAgentPrompt(session.agentAutonomyMode),
+          lead ? ORCHESTRATOR_INSTRUCTIONS : buildMetaAgentPrompt(session.agentAutonomyMode),
           'utf8',
         );
         this.assertSessionOwner(sessionId, generation);
@@ -1196,6 +1198,7 @@ export class PiRuntimeService
           : '',
         ELEVENEX_MCP_URL: elevenexMcpUrl(),
         ELEVENEX_MCP_CWD: session.worktreePath,
+        ELEVENEX_PI_LEAD: lead ? '1' : '',
       };
       const extensionPath = await this.agentExtensionPath();
       this.assertSessionOwner(sessionId, generation);
