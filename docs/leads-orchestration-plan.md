@@ -73,7 +73,7 @@ Two qualities are as important as the features:
 
 | Finding | Decision |
 | --- | --- |
-| The sidebar doesn't scale to 40 leads | A lead row is **one line (34px)**. Its caption shows only while the lead is open. The LEADS section shows 6 leads, then “N more leads” with a combined signal. Finished leads fold into “N done”, and the heading folds (§4.2). |
+| The sidebar doesn't scale to 40 leads | A lead row is **one line (34px)**. Its caption shows only while the lead is open. The whole sidebar is one scroll region with sticky section headings, so every lead shows without a “more” button. Finished leads fold into “N done”, and the heading folds while keeping its combined signal (§4.2). |
 | One decision appears in seven places | **One loud place**: only the Needs you row is tinted. The task and lead rows carry an untinted ◆. The plan card shows no live state. `LeadTasks` drops its “Waiting on you” strip, and the card's state carries it (§4.1). |
 | The lead's chat floods with wake-ups | Consecutive **silent** update turns collapse into one **Activity** line that opens in place. A turn renders in full only when it produces something for you (§4.4). |
 | Failed, Quiet and Stuck aren't designed | They are designed for every surface (§4.9). |
@@ -183,7 +183,10 @@ For one open decision while its lead is open:
 ### 4.2 Sidebar
 
 Top to bottom, per project (and in All projects, where the project shows through `LeadMark`'s
-color and the existing project marks):
+color and the existing project marks). The head and `StatusSummary` stay put; everything below
+them is **one scroll region** above the footer. Each section heading (Needs you, LEADS, Tasks)
+sticks at its top while its rows pass beneath, task headers stick just below it, and nothing
+hides behind “Show more”:
 
 1. **Head**: one primary **New** (opens `WorkStart`). Nothing else changes.
 2. **Needs you** (owned by `MachineWorkspace`; `TaskList` is told `attentionShortcuts: false`):
@@ -194,9 +197,10 @@ color and the existing project marks):
    - Stuck lead: ✕ “Checkout revamp stopped responding”, then lead · “3 updates waiting”.
    - Escalated by Elevenex (a lead didn't answer within 10 minutes): ◆ question, then
      lead · task · “lead didn't answer”.
-   Three show, then “Show N more”. These rows, and only these, are tinted `attention-soft`.
+   Every item shows. These rows, and only these, are tinted `attention-soft`.
 3. **LEADS** (`LeadOutline`, shown only when the project has at least one open lead): a foldable
-   heading with its count. The + appears on hover and focus.
+   heading with its count. The + appears on hover and focus. Folded, the heading carries the
+   combined signal of every open lead (◆ 2 · ⟳ 9 · •).
    - **Lead row: one line, 34px**: chevron, `LeadMark` sm, goal (13.5 semibold, ellipsis, full
      title in the tooltip and accessible name), aggregate signal (§3.3). Clicking the row opens the
      lead's chat. The chevron folds.
@@ -205,23 +209,22 @@ color and the existing project marks):
      - Started tasks are standard `TaskGroup` rows (34px), with their sessions under them following
        the existing disclosure model. They behave exactly like your tasks.
      - Planned entries are light 28px rows: dashed ○, title, trailing “next” or “waits for …”.
-     - Cap 5, then “N more · ⟳ 1 · •”: a fold row that carries the combined signal of what it
-       hides. Merged, closed and cancelled tasks fold into “N done” at the end.
+     - Every open task shows. Merged, closed and cancelled tasks fold into “N done” at the end.
+     - The open lead's row sticks below the LEADS heading while its tasks pass beneath.
      - Nothing reorders when a status changes. A selected task is always revealed (the existing
        `reveal` request pattern), never moved.
    - **Open by default** when the lead or one of its tasks is selected. Otherwise folded. Your
      explicit fold wins and persists in the disclosure model.
-   - **Cap**: 6 leads in start order, then “N more leads · ◆ 2 · ⟳ 9”, which reveals 6 more per
-     click. A selected lead past the cap is revealed in place.
+   - **Every open lead shows**, in start order. Further pages load as the end of the list nears.
    - **Finished leads** (goal done, waiting to be closed) fold into “N done” at the end of the
      section. Closed leads live in the existing Closed view.
 4. **Your tasks**: the existing `TaskList`, unchanged, minus tasks owned by a lead. When the project
    has leads, its first stage heading keeps its own label. No second heading level is added.
 
-**Density check (required capture)**: at 1440×900 with 40 leads in one project, 3 Needs you items
-and 8 of your own tasks, your first task row must be visible without scrolling. Headings, Needs you
-(3 rows, about 110px), 6 one-line leads plus “more” (about 240px) and one open lead with 4 tasks
-(about 170px) leave room for your tasks.
+**Density check (required capture)**: at 1440×900 with 40 leads in one project, Needs you items
+and your own tasks, the sidebar has exactly one scroll region and no “Show more” control; scrolling
+to your Tasks keeps the TASKS heading pinned, and folding LEADS brings your first task into view
+while the heading keeps the leads' combined signal.
 
 ### 4.3 The lead view (main area)
 
@@ -910,7 +913,7 @@ promotion (phase 0); don't promote the study as it stands.
 
 | Component | Changes from the study |
 | --- | --- |
-| `LeadOutline` | One-line rows. The caption shows only while open. A lead cap with “N more leads”. Children rendered with **`TaskGroup`** for started tasks and a light row for planned entries. A fold row with a combined signal. “N done”. |
+| `LeadOutline` | One-line rows. The caption shows only while open. Every lead and open entry shows; further pages load near the end. Children rendered with **`TaskGroup`** for started tasks and a light row for planned entries. “N done”. A folded heading carries the combined signal. |
 | `LeadHeader` / `LeadProgress` | A repository chip, with a commit for legacy snapshots. A review color. The “1 of 4 done · 2 ready” label. Shrink order. |
 | `LeadTasks` | No waiting strip. States from §3. Banners for stuck or failed. Queue reasons. |
 | `LeadPlan` | No live glyphs after start. The `adopted` row copy. |

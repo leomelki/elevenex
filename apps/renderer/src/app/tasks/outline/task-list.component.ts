@@ -41,12 +41,6 @@ type OutlineRow =
       readonly visible: boolean;
     }
   | {
-      readonly kind: "more";
-      readonly key: string;
-      readonly count: number;
-      readonly visible: boolean;
-    }
-  | {
       readonly kind: "task";
       readonly key: string;
       readonly task: TaskOutline;
@@ -120,7 +114,6 @@ export class TaskListComponent {
     readonly subtaskId: string;
   }>();
   readonly closedRequested = output<void>();
-  protected readonly attentionExpanded = signal(false);
   protected readonly revealRequest = signal<{
     readonly sessionId: string;
   } | null>(null);
@@ -142,10 +135,8 @@ export class TaskListComponent {
     const filter = this.filter();
     const attention = filter || !this.attentionShortcuts()
       ? []
-      : this.attention().map((row, index) => ({
-          ...row,
-          visible: this.attentionExpanded() || index < 3,
-        }));
+      // Every ask shows: the sidebar scrolls as one, so none hides behind “Show more”.
+      : this.attention();
     let visibleTasks = 0;
     let closed = 0;
     for (const task of this.tasks()) {
@@ -177,12 +168,6 @@ export class TaskListComponent {
         visible: attention.length > 0,
       },
       ...attention,
-      {
-        kind: "more",
-        key: "more:attention",
-        count: Math.max(0, attention.length - 3),
-        visible: attention.length > 3,
-      },
       {
         kind: "heading",
         key: "heading:tasks",

@@ -36,6 +36,7 @@
           <ex-lead-outline [leads]="leads" [tasks]="leadTasks" [showProjects]="true" [folds]="folds()" [collapsedTasks]="collapsedTasks()" (taskCollapseChange)="setTaskCollapsed($event)"
             [selectedLead]="scene() === 'lead' ? selectedLead() : null" [selectedTask]="selectedSession()?.taskId ?? null"
             [selectedSession]="selectedSession()?.sessionId ?? null"
+            [sectionCollapsed]="leadsFolded()" (sectionCollapsedChange)="leadsFolded.set($event)"
             (leadSelected)="selectLead($event)" (foldChange)="setFold($event)" (selectSession)="openSession($event)" (newLead)="newWork('lead')" />
           <ex-task-list [tasks]="manualTasks()" [showProjects]="true" [attentionShortcuts]="false" [filter]="filter()"
             [selected]="selectedSession()?.sessionId ?? null" (selectSession)="openSession($event)" />

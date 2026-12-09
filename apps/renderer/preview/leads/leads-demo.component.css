@@ -34,7 +34,7 @@ ex-app-shell { flex: 1; min-height: 0; }
 .sidebar-head { display: flex; align-items: center; gap: var(--space-1); padding: var(--space-1); }
 .sidebar-head strong { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; white-space: nowrap; }
 .grow { flex: 1; }
-.outline { flex: 1; min-height: 0; overflow: hidden auto; margin-inline: calc(-1 * var(--space-1)); padding-inline: var(--space-1); }
+.outline { --outline-heading-gap: var(--space-3); --outline-heading-height: 28px; --outline-sticky-top: var(--outline-heading-height); --outline-sticky-surface: linear-gradient(var(--glass), var(--glass)), var(--canvas); flex: 1; min-height: 0; overflow: hidden auto; margin-inline: calc(-1 * var(--space-1)); padding-inline: var(--space-1); }
 .sidebar-foot {
   display: flex;
   align-items: center;

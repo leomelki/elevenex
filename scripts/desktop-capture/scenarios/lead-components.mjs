@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 /**
  * Production lead components on `/lead-components`: the 40-lead outline with
- * caps and fold signals, the header's shrink order, the Tasks view (message
+ * every lead shown, sticky rows and the folded heading's signal, the header's shrink order, the Tasks view (message
  * failure keeps the draft, take over passes focus), plans and WorkStart.
  * Run against the component preview: `--url http://127.0.0.1:<port>`.
  */
@@ -22,13 +22,18 @@ export default async function* (capture) {
     await capture.theme(theme); await capture.reducedMotion(false); await capture.viewport(1440, 900);
     await demo(component => { component.scene.set('lead'); component.selectLead('checkout'); }); await finish();
     const shown = await capture.evaluate(() => document.querySelectorAll('ex-lead-outline ul.leads:not(.finished) > li.lead').length);
-    assert.equal(shown, 6, 'six leads before “N more leads”');
+    assert.equal(shown > 6, true, 'every open lead shows, past the old cap of six');
+    assert.equal(await capture.evaluate(() => !!document.querySelector('ex-lead-outline [data-focus-key="more-leads"]')), false, 'no “more leads” row');
     assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-lead-outline .entries ex-task-group').length > 0), true, 'started entries are TaskGroups');
     yield { name: `${theme}-lead-view-1440`, inspect };
 
-    await capture.click('ex-lead-outline [data-focus-key="more-leads"]'); await finish();
-    assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('data-focus-key')), 'lead:lead-6', 'focus on the first revealed lead');
-    yield { name: `${theme}-more-leads`, inspect: ['ex-lead-outline'] };
+    // The open lead's row sticks below the LEADS heading while its tasks pass beneath.
+    await capture.evaluate(() => { const sidebar = document.querySelector('.sidebar'); const lead = sidebar.querySelector('ex-lead-outline .lead.open'); sidebar.scrollTop += lead.getBoundingClientRect().top - sidebar.getBoundingClientRect().top + 60; });
+    await finish();
+    const stuck = await capture.evaluate(() => ({ heading: Math.round(document.querySelector('ex-lead-outline h3').getBoundingClientRect().bottom), lead: Math.round(document.querySelector('ex-lead-outline .lead.open > .lead-row').getBoundingClientRect().top) }));
+    assert.equal(stuck.lead, stuck.heading, 'the open lead row stays pinned right below the LEADS heading');
+    yield { name: `${theme}-sticky-lead`, inspect: ['ex-lead-outline'] };
+    await capture.evaluate(() => { document.querySelector('.sidebar').scrollTop = 0; });
 
     await capture.evaluate(() => document.querySelector('ex-lead-tasks [data-entry-key="webhooks"]').scrollIntoView({ block: 'center' }));
     await capture.hover('ex-lead-tasks [data-entry-key="webhooks"] .open');

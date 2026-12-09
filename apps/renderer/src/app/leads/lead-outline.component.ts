@@ -15,18 +15,13 @@ import {
 } from '@angular/core';
 import { _IdGenerator } from '@angular/cdk/a11y';
 import { NgTemplateOutlet } from '@angular/common';
-import { EaseSwapComponent, FoldComponent, IconComponent, StatusGlyphComponent, TickerComponent, TooltipDirective } from '../ui';
+import { EaseSwapComponent, FoldComponent, IconComponent, ReachEndDirective, StatusGlyphComponent, TickerComponent, TooltipDirective, nearestScrollContainer } from '../ui';
 import { TaskGroupComponent } from '../tasks/outline/task-group.component';
 import type { TaskOutline, TaskSessionDisclosure, TaskSessionHistoryRequest } from '../tasks/task.models';
 import { LeadMarkComponent } from './lead-mark.component';
 import { LeadSignalComponent } from './lead-signal.component';
-import { combineSignals, combinedLabel, count, entrySignal, leadSignal, type CombinedSignal, type LeadSignal } from './lead-signal';
+import { combineSignals, combinedLabel, entrySignal, leadSignal, type LeadSignal } from './lead-signal';
 import { isEntryFinished, type LeadEntryView, type LeadRowView } from './lead.models';
-
-/** Leads shown before “N more leads”, and revealed per click. */
-export const LEAD_CAP = 6;
-/** Entries shown under an open lead before “N more”. */
-export const LEAD_ENTRY_CAP = 5;
 
 export type LeadEntryRow =
   | { readonly kind: 'task'; readonly key: string; readonly entry: LeadEntryView; readonly task: TaskOutline }
@@ -34,21 +29,22 @@ export type LeadEntryRow =
 
 interface LeadEntryGroup {
   readonly rows: readonly LeadEntryRow[];
-  readonly hidden: number;
-  readonly hiddenSignal: CombinedSignal;
   readonly done: readonly LeadEntryRow[];
 }
 
 /**
  * The sidebar's LEADS section (§4.2). One 34px line per lead; while a lead is
- * open its caption folds in under the title, then its tasks in plan order:
- * started tasks are the standard `TaskGroup`, planned entries are light rows.
- * Nothing reorders on a status change: caps reveal the selection in place, and
- * fold rows carry the combined signal of what they hide.
+ * open its caption folds in under the title, then all its open tasks in plan
+ * order: started tasks are the standard `TaskGroup`, planned entries are light
+ * rows, and finished ones fold into “N done”. Nothing reorders on a status
+ * change and nothing hides behind “Show more”: the sidebar scrolls as one, the
+ * heading sticks while the leads pass beneath it, and the next page of leads
+ * loads as the end comes into view. Folded, the heading carries the combined
+ * signal of every open lead.
  */
 @Component({
   selector: 'ex-lead-outline',
-  imports: [NgTemplateOutlet, EaseSwapComponent, FoldComponent, IconComponent, StatusGlyphComponent, TickerComponent, TooltipDirective, TaskGroupComponent, LeadMarkComponent, LeadSignalComponent],
+  imports: [NgTemplateOutlet, EaseSwapComponent, FoldComponent, IconComponent, ReachEndDirective, StatusGlyphComponent, TickerComponent, TooltipDirective, TaskGroupComponent, LeadMarkComponent, LeadSignalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-outline.component.html',
   styleUrl: './lead-outline.component.css',
@@ -59,8 +55,10 @@ export class LeadOutlineComponent {
   readonly leads = input<readonly LeadRowView[]>([]);
   /** Started tasks by task ID: the same outlines `TaskList` renders. */
   readonly tasks = input<ReadonlyMap<string, TaskOutline>>(new Map());
-  /** The owner can load leads beyond the supplied page. */
+  /** The owner can load leads beyond the supplied page; `moreLeadsRequested` asks as the end nears. */
   readonly hasMoreLeads = input(false);
+  /** The next page of leads is being read. */
+  readonly loadingMoreLeads = input(false);
   readonly selectedLead = input<string | null>(null);
   readonly selectedTask = input<string | null>(null);
   /** The selected session, forwarded to each `TaskGroup`. */
@@ -92,30 +90,20 @@ export class LeadOutlineComponent {
   protected readonly headingId = inject(_IdGenerator).getId('ex-lead-outline-');
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
-  protected readonly leadCap = signal(LEAD_CAP);
   protected readonly doneLeadsOpen = signal(false);
-  private readonly entryCaps = signal<ReadonlyMap<string, number>>(new Map());
   private readonly doneEntriesOpen = signal<ReadonlySet<string>>(new Set());
   /** Local task folds when the owner doesn't control `collapsedTasks`. */
   private readonly localTaskFolds = signal<ReadonlyMap<string, boolean>>(new Map());
   private focusKey: string | null = null;
   private focusOrder: readonly string[] = [];
 
-  private readonly active = computed(() => this.leads().filter(lead => lead.goal !== 'done'));
+  protected readonly shownLeads = computed(() => this.leads().filter(lead => lead.goal !== 'done'));
   protected readonly finished = computed(() => this.leads().filter(lead => lead.goal === 'done'));
-  protected readonly shownLeads = computed(() => {
-    const cap = this.leadCap();
-    return this.active().filter((lead, index) => index < cap || this.holdsSelection(lead));
-  });
-  private readonly hiddenLeads = computed(() => {
-    const shown = new Set(this.shownLeads());
-    return this.active().filter(lead => !shown.has(lead));
-  });
-  protected readonly moreLeads = computed(() => {
-    const hidden = this.hiddenLeads();
-    if (!hidden.length && !this.hasMoreLeads()) return null;
-    const signal = combineSignals(hidden.map(leadSignal));
-    return { count: hidden.length, signal, label: [hidden.length ? count(hidden.length, 'more lead', 'more leads') : 'More leads', combinedLabel(signal)].filter(Boolean).join(', ') };
+  /** What the folded section still tells you: every open lead's signal, combined. */
+  protected readonly sectionSignal = computed(() => combineSignals(this.shownLeads().map(leadSignal)));
+  protected readonly headingLabel = computed(() => {
+    const words = this.sectionCollapsed() ? combinedLabel(this.sectionSignal()) : '';
+    return [`Leads, ${this.leads().length}`, words].filter(Boolean).join(', ');
   });
   protected readonly groups = computed(() => new Map(this.leads().map(lead => [lead.id, this.group(lead)])));
 
@@ -157,22 +145,15 @@ export class LeadOutlineComponent {
   }
 
   protected toggleSection(): void {
-    this.sectionCollapsedChange.emit(!this.sectionCollapsed());
+    const collapsing = !this.sectionCollapsed();
+    // Folding from a stuck heading would leave it far above the view once its rows go;
+    // bring the section's start to the top first so the heading stays where it was clicked.
+    if (collapsing) this.alignStuckHeading();
+    this.sectionCollapsedChange.emit(collapsing);
   }
 
-  protected showMoreLeads(): void {
-    const firstHidden = this.hiddenLeads()[0];
-    this.leadCap.update(cap => cap + LEAD_CAP);
-    if (this.active().length <= this.leadCap() && this.hasMoreLeads()) this.moreLeadsRequested.emit();
-    if (firstHidden) afterNextRender({ write: () => this.restoreFocus(`lead:${firstHidden.id}`) }, { injector: this.injector });
-  }
-
-  protected showMoreEntries(lead: LeadRowView): void {
-    const group = this.groups().get(lead.id);
-    const firstHidden = (lead.entries ?? []).filter(entry => entry.stage !== 'released' && !isEntryFinished(entry))
-      .find(entry => !group?.rows.some(row => row.entry === entry));
-    this.entryCaps.update(caps => new Map(caps).set(lead.id, (caps.get(lead.id) ?? LEAD_ENTRY_CAP) + LEAD_ENTRY_CAP));
-    if (firstHidden) afterNextRender({ write: () => this.restoreFocus(`entry:${lead.id}:${firstHidden.entryKey}`) }, { injector: this.injector });
+  protected requestMoreLeads(): void {
+    if (this.hasMoreLeads() && !this.loadingMoreLeads()) this.moreLeadsRequested.emit();
   }
 
   protected doneOpen(lead: LeadRowView): boolean {
@@ -222,8 +203,13 @@ export class LeadOutlineComponent {
     this.focusKey = target?.dataset['focusKey'] ?? null;
   }
 
-  protected combinedLabel(signal: CombinedSignal): string {
-    return combinedLabel(signal);
+  private alignStuckHeading(): void {
+    const section = this.host.querySelector('section'), heading = this.host.querySelector('h3');
+    if (!section || !heading) return;
+    const offset = section.getBoundingClientRect().top - heading.getBoundingClientRect().top;
+    const scroller = nearestScrollContainer(section);
+    // Direct arithmetic: the region's scroll-padding (which keeps focus clear of sticky rows) must not offset this.
+    if (offset < -1 && scroller) scroller.scrollTop += section.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   }
 
   private restoreFocus(key: string | null): void {
@@ -258,15 +244,8 @@ export class LeadOutlineComponent {
       const signal = entrySignal(entry, lead.title, titleOf);
       return { kind: 'planned', key: `entry:${entry.entryKey}`, entry, signal, glyph: { kind: signal.kind, label: signal.label }, label: `${entry.title}, ${signal.label}` };
     };
-    const open = entries.filter(entry => !isEntryFinished(entry));
-    const cap = this.entryCaps().get(lead.id) ?? LEAD_ENTRY_CAP;
-    const task = this.selectedTask(), session = this.selectedSession();
-    const shown = open.filter((entry, index) => index < cap || this.entryHolds(entry, task, session));
-    const hidden = open.filter(entry => !shown.includes(entry));
     return {
-      rows: shown.map(toRow),
-      hidden: hidden.length,
-      hiddenSignal: combineSignals(hidden.map(entry => entrySignal(entry, lead.title, titleOf))),
+      rows: entries.filter(entry => !isEntryFinished(entry)).map(toRow),
       done: entries.filter(isEntryFinished).map(toRow),
     };
   }

@@ -86,6 +86,7 @@ export class LeadsDemoComponent {
   readonly panel = signal('tasks');
   readonly filter = signal<SummaryStatus | null>(null);
   readonly folds = signal<ReadonlyMap<string, boolean>>(new Map());
+  readonly leadsFolded = signal(false);
   /** A lead's tasks start folded to one row each, as the density budget assumes (§4.2). */
   readonly collapsedTasks = signal<ReadonlySet<string>>(new Set(LEAD_TASKS.keys()));
   readonly autonomy = signal<ReadonlyMap<string, LeadAutonomy>>(new Map());
@@ -292,6 +293,7 @@ export class LeadsDemoComponent {
     this.settledDecisions.set(new Set());
     this.stuck.set(STUCK);
     this.manualTasks.set(MANUAL_TASKS);
+    this.leadsFolded.set(false);
     this.activity.set(ACTIVITY);
     this.activityIsNew.set(false);
     this.failNextSave.set(false);

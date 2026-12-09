@@ -5,6 +5,7 @@
       [attr.data-flip]="entry.key"
       [class.leaving]="!entry.present"
       [class.entering]="entry.entering"
+      [class.heading-row]="row.kind === 'heading'"
       [open]="entry.present && !entry.entering && row.visible"
       (transitionend)="presence.settled(entry.key, $event)"
     >
@@ -24,20 +25,6 @@
               [selected]="selected() === row.session.id"
               (activated)="openAttention(row.taskId, $event)"
             />
-          }
-          @case ("more") {
-            <button
-              class="more"
-              type="button"
-              [attr.aria-expanded]="attentionExpanded()"
-              (click)="attentionExpanded.set(!attentionExpanded())"
-            >
-              {{
-                attentionExpanded()
-                  ? "Show fewer"
-                  : "Show " + row.count + " more"
-              }}
-            </button>
           }
           @case ("task") {
             <ex-task-group

@@ -330,12 +330,15 @@ export default async function* (capture) {
   await finish();
   const closedFirst = await capture.evaluate(() => Array.from(document.querySelectorAll('ex-closed-leads .row .title')).map(node => node.textContent.trim()));
   assert.match(closedFirst[0] ?? '', /Make refunds idempotent/, 'the lead just closed comes first');
-  assert.equal(closedFirst.length, 24, 'closed history reads one bounded page');
+  assert.ok(closedFirst.length >= 24 && closedFirst.length <= 27, 'closed history reads bounded pages');
   assert.equal(await capture.evaluate(() => !!document.querySelector('ex-lead-outline')), false, 'the open lead list stays out of Closed');
   yield { name: 'light-closed-history', inspect: ['ex-closed-leads'] };
-  await clickText('ex-closed-leads button', 'More closed leads'); await finish();
+  // The next page loads as the end of the list nears; there is no “More” button.
+  await capture.evaluate(() => document.querySelector('ex-closed-leads .row:last-of-type')?.scrollIntoView({ block: 'end' }));
   await capture.waitFor(() => document.querySelectorAll('ex-closed-leads .row').length === 27);
-  assert.equal(await capture.evaluate(() => Array.from(document.querySelectorAll('ex-closed-leads button')).some(node => node.textContent.includes('More closed leads'))), false, 'no more pages');
+  await finish();
+  assert.equal(await capture.evaluate(() => !!document.querySelector('ex-closed-leads .reach-end')), false, 'no more pages');
+  assert.equal(await capture.evaluate(() => Array.from(document.querySelectorAll('ex-closed-leads button')).some(node => /more/i.test(node.textContent))), false, 'no “More” button');
 
   await clickText('ex-closed-leads .row', 'Make refunds idempotent'); await finish();
   await capture.waitFor(() => document.querySelector('ex-lead-view ex-composer textarea')?.getAttribute('placeholder')?.includes('read only'));

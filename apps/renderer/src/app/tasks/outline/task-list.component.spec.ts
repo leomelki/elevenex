@@ -291,26 +291,17 @@ describe('task outline ownership', () => {
     expect(shortcuts[2].querySelector('.context')?.textContent).toBe('Parent task › Child branch');
   });
 
-  it('bounds the attention area to three shortcuts and lets people reveal the rest', () => {
+  it('shows every attention shortcut in arrival order, with no “Show more” row', () => {
     const fixture = TestBed.createComponent(TaskListComponent);
     const task: TaskOutline = { id: 'many', title: 'Many questions', sessions: Array.from({ length: 5 }, (_, index) => ({ id: `question-${index}`, title: `Question ${index}`, status: 'attention' })) };
     fixture.componentRef.setInput('tasks', [task]);
     fixture.detectChanges();
     const visible = () => [...fixture.nativeElement.querySelectorAll('button.with-context')].filter((button: HTMLElement) => !button.closest('[inert]'));
-    const more = fixture.nativeElement.querySelector('button.more') as HTMLButtonElement;
-    expect(visible()).toHaveLength(3);
-    expect(more.textContent).toContain('Show 2 more');
+    expect(visible()).toHaveLength(5);
+    expect(fixture.nativeElement.querySelector('button.more')).toBeNull();
     fixture.componentRef.setInput('tasks', [{ ...task, sessions: [...task.sessions].reverse() }]);
     fixture.detectChanges();
-    expect(visible().map((button: HTMLElement) => button.querySelector('.title')?.textContent)).toEqual(['Question 0', 'Question 1', 'Question 2']);
-    more.click();
-    fixture.detectChanges();
-    expect(visible()).toHaveLength(5);
-    expect(more.getAttribute('aria-expanded')).toBe('true');
-    more.click();
-    fixture.detectChanges();
-    expect(visible()).toHaveLength(3);
-    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(visible().map((button: HTMLElement) => button.querySelector('.title')?.textContent)).toEqual(['Question 0', 'Question 1', 'Question 2', 'Question 3', 'Question 4']);
   });
 
   it('leaves the Needs you area to an owner that renders a combined one', () => {

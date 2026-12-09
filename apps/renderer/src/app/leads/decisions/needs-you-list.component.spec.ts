@@ -35,21 +35,15 @@ describe('NeedsYouList', () => {
     expect(host().querySelector('section')).toBeNull();
   });
 
-  it('shows oldest first, three at a time, with Show N more', () => {
+  it('shows every item, oldest first, with no “Show more” row', () => {
     expect(host().querySelector('h3')?.textContent).toContain('Needs you');
-    const keys = [...host().querySelectorAll('[data-needs-you-key]')].map(row => row.getAttribute('data-needs-you-key'));
-    expect(keys.slice(0, 3)).toEqual(['decision:d0', 'attention:task-9:s9', 'decision:d1']);
-    const more = host().querySelector<HTMLButtonElement>('.more')!;
-    expect(more.textContent).toContain('Show 2 more');
-    expect(more.getAttribute('aria-expanded')).toBe('false');
-    more.click();
-    fixture.detectChanges();
-    expect(more.textContent).toContain('Show fewer');
+    const keys = [...host().querySelectorAll('ex-fold:not([inert]) [data-needs-you-key]')].map(row => row.getAttribute('data-needs-you-key'));
+    expect(keys).toEqual(['decision:d0', 'attention:task-9:s9', 'decision:d1', 'decision:d2', 'decision:d3']);
+    expect(host().querySelector('.more')).toBeNull();
   });
 
-  it('reveals a selected item past the cap in place', () => {
+  it('marks the selected item in place', () => {
     set('selectedKey', 'decision:d3');
-    expect(host().querySelector('.more')?.textContent).toContain('Show 1 more');
     expect(host().querySelector('[data-needs-you-key="decision:d3"] button')?.getAttribute('aria-current')).toBe('true');
   });
 

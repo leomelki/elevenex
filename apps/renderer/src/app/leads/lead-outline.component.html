@@ -1,9 +1,11 @@
 <section [attr.aria-labelledby]="headingId">
   <h3>
-    <button class="heading" type="button" [id]="headingId" [attr.aria-expanded]="!sectionCollapsed()" (click)="toggleSection()">
+    <button class="heading" type="button" [id]="headingId" [attr.aria-expanded]="!sectionCollapsed()" [attr.aria-label]="headingLabel()" (click)="toggleSection()">
       <ex-icon class="chevron" name="chevron-down" [size]="11" [class.closed]="sectionCollapsed()" />
       Leads<span class="count"><ex-ticker [value]="leads().length" /></span>
     </button>
+    <!-- Folded, the heading still says what needs you, what failed and what is working. -->
+    @if (sectionCollapsed()) {<ng-container *ngTemplateOutlet="combined; context: { $implicit: sectionSignal() }" />}
     <button class="add" type="button" aria-label="New lead" exTooltip="New lead · ⌘L" (click)="add($event)">
       <ex-icon name="plus" [size]="13" />
     </button>
@@ -13,13 +15,12 @@
       @for (lead of shownLeads(); track lead.id) {
         <ng-container *ngTemplateOutlet="leadItem; context: { $implicit: lead }" />
       }
-      @if (moreLeads(); as more) {
-        <li>
-          <button class="fold-row" type="button" data-focus-key="more-leads" [attr.aria-label]="'Show ' + more.label" (click)="showMoreLeads()">
-            <span class="fold-label">@if (more.count) {<ex-ticker [value]="more.count" /> more leads} @else {More leads}</span>
-            <ng-container *ngTemplateOutlet="combined; context: { $implicit: more.signal }" />
-          </button>
-        </li>
+      @if (hasMoreLeads()) {
+        <!-- The next page arrives as the end of the list nears; no button to press. -->
+        <li class="reach-end" aria-hidden="true" [exReachEnd]="!sectionCollapsed()" [reachEndKey]="leads().length" (reachEnd)="requestMoreLeads()"></li>
+      }
+      @if (hasMoreLeads() && loadingMoreLeads()) {
+        <li class="loading-more" role="status">Loading more leads…</li>
       }
       @if (finished().length) {
         <li>
@@ -64,15 +65,6 @@
         <ul class="entries" [attr.aria-label]="'Tasks of ' + lead.title">
           @for (row of entries.rows; track row.key) {
             <ng-container *ngTemplateOutlet="entryRow; context: { $implicit: row, lead: lead }" />
-          }
-          @if (entries.hidden) {
-            <li>
-              <button class="fold-row entry-fold" type="button" [attr.aria-label]="'Show ' + entries.hidden + ' more tasks of ' + lead.title + (combinedLabel(entries.hiddenSignal) ? ', ' + combinedLabel(entries.hiddenSignal) : '')"
-                (click)="showMoreEntries(lead)">
-                <span class="fold-label"><ex-ticker [value]="entries.hidden" /> more</span>
-                <ng-container *ngTemplateOutlet="combined; context: { $implicit: entries.hiddenSignal }" />
-              </button>
-            </li>
           }
           @if (entries.done.length) {
             <li>

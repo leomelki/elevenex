@@ -3,7 +3,7 @@
 }
 @if (model.rows().length || leads.loading()) {
   <ex-lead-outline
-    [leads]="model.rows()" [tasks]="model.ledTasks()" [hasMoreLeads]="leads.hasMore()"
+    [leads]="model.rows()" [tasks]="model.ledTasks()" [hasMoreLeads]="leads.hasMore()" [loadingMoreLeads]="leads.loadingMore()"
     [selectedLead]="selectedLead()" [selectedTask]="selectedTask()" [selectedSession]="store.selectedSessionId()" [reveal]="reveal()"
     [showProjects]="store.activeProject() === 'all'" [folds]="leads.folds()" [taskFolds]="leads.taskFolds()"
     [(sessionDisclosures)]="store.sessionDisclosures" [sectionCollapsed]="leads.sectionCollapsed()" [sessionCap]="preferences.sessionCap()"

@@ -26,22 +26,52 @@ describe('LeadOutline', () => {
   });
   afterEach(() => { root.remove(); vi.unstubAllGlobals(); });
 
-  it('shows one line per lead, caps at six and carries the hidden signal in “N more leads”', () => {
-    const leads = Array.from({ length: 9 }, (_, index) => row(`${index}`, index === 7 ? { decisions: 2 } : index === 8 ? { working: 4 } : {}));
+  it('shows every open lead on one line each, in start order, with no “more” row', () => {
+    const leads = Array.from({ length: 9 }, (_, index) => row(`${index}`));
     set('leads', leads);
-    expect(leadButtons().map(button => button.querySelector('.title')?.textContent?.trim())).toEqual(['Lead 0', 'Lead 1', 'Lead 2', 'Lead 3', 'Lead 4', 'Lead 5']);
-    const more = root.querySelector<HTMLButtonElement>('[data-focus-key="more-leads"]')!;
-    expect(more.getAttribute('aria-label')).toBe('Show 3 more leads, 2 need you, 4 working');
-    more.click(); fixture.detectChanges();
-    expect(leadButtons()).toHaveLength(9);
-    expect(root.querySelector('[data-focus-key="more-leads"]')).toBeNull();
+    expect(leadButtons().map(button => button.dataset['focusKey'])).toEqual(leads.map(lead => `lead:${lead.id}`));
+    expect(root.querySelector('.fold-row')).toBeNull();
+    expect(root.textContent).not.toContain('more');
   });
 
-  it('reveals a selected lead past the cap in place without reordering', () => {
-    set('leads', Array.from({ length: 8 }, (_, index) => row(`${index}`)));
-    set('selectedLead', '7');
-    expect(leadButtons().map(button => button.dataset['focusKey'])).toEqual(['lead:0', 'lead:1', 'lead:2', 'lead:3', 'lead:4', 'lead:5', 'lead:7']);
-    expect(leadButtons().at(-1)?.getAttribute('aria-current')).toBe('true');
+  it('asks for the next page as the end of the list nears, never while one is loading', async () => {
+    const observers: { callback: IntersectionObserverCallback; targets: Set<Element> }[] = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      private readonly record: { callback: IntersectionObserverCallback; targets: Set<Element> };
+      constructor(callback: IntersectionObserverCallback) { this.record = { callback, targets: new Set() }; observers.push(this.record); }
+      observe(target: Element) { this.record.targets.add(target); }
+      unobserve(target: Element) { this.record.targets.delete(target); }
+      disconnect() { this.record.targets.clear(); }
+    });
+    const requests: unknown[] = [];
+    fixture.componentInstance.moreLeadsRequested.subscribe(() => requests.push(true));
+    set('leads', [row('a'), row('b')]);
+    set('hasMoreLeads', true);
+    await fixture.whenStable();
+    const sentinel = root.querySelector('.reach-end')!;
+    const observer = observers.find(entry => entry.targets.has(sentinel))!;
+    const reach = () => observer.callback([{ isIntersecting: true, target: sentinel } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+    reach();
+    expect(requests).toHaveLength(1);
+    set('loadingMoreLeads', true);
+    expect(root.querySelector('.loading-more')?.textContent).toContain('Loading more leads');
+    reach();
+    expect(requests).toHaveLength(1);
+    set('loadingMoreLeads', false);
+    set('hasMoreLeads', false);
+    expect(root.querySelector('.reach-end')).toBeNull();
+  });
+
+  it('folded, the heading still carries the combined signal of every open lead', () => {
+    set('leads', [row('a', { decisions: 2 }), row('b', { working: 4 }), row('c')]);
+    const heading = () => root.querySelector<HTMLButtonElement>('.heading')!;
+    expect(root.querySelector('h3 .combined')).toBeNull();
+    expect(heading().getAttribute('aria-label')).toBe('Leads, 3');
+    set('sectionCollapsed', true);
+    expect(heading().getAttribute('aria-expanded')).toBe('false');
+    expect(heading().getAttribute('aria-label')).toBe('Leads, 3, 2 need you, 4 working');
+    expect(root.querySelector('h3 .combined .attention')?.textContent).toContain('2');
+    expect(root.querySelector('h3 .combined .running')?.textContent).toContain('4');
   });
 
   it('opens the selected lead onto its caption and entries; started tasks are TaskGroups, planned entries light rows', () => {
@@ -103,23 +133,20 @@ describe('LeadOutline', () => {
     expect(expanded()).toEqual(['true', 'false']);
   });
 
-  it('caps entries at five with a combined fold row, and folds finished entries into “N done”', () => {
+  it('shows every open entry of an open lead and folds finished entries into “N done”', () => {
     const entries: LeadEntryView[] = [
       ...Array.from({ length: 6 }, (_, index) => planned(`p${index}`)),
-      { entryKey: 'q', title: 'Hidden quiet', stage: 'working', taskId: 'tq', execution: 'quiet' },
+      { entryKey: 'q', title: 'Quiet one', stage: 'working', taskId: 'tq', execution: 'quiet' },
       { entryKey: 'm', title: 'Merged one', stage: 'merged', taskId: 'tm' },
     ];
     set('leads', [row('a', { entries })]);
     set('selectedLead', 'a');
     const list = root.querySelector('.entries')!;
-    expect(list.querySelectorAll(':scope > li > .planned')).toHaveLength(5);
-    const more = list.querySelector<HTMLButtonElement>('.entry-fold')!;
-    expect(more.getAttribute('aria-label')).toBe('Show 2 more tasks of Lead a, 1 working');
-    const done = list.querySelector<HTMLButtonElement>('[aria-expanded]')!;
-    expect(done.textContent).toContain('done');
-    expect(done.getAttribute('aria-expanded')).toBe('false');
-    more.click(); fixture.detectChanges();
     expect(list.querySelectorAll(':scope > li > .planned')).toHaveLength(7);
+    const folds = list.querySelectorAll<HTMLButtonElement>(':scope > li > .fold-row');
+    expect(folds).toHaveLength(1);
+    expect(folds[0]!.textContent).toContain('done');
+    expect(folds[0]!.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('moves focus to the next lead when the focused lead row leaves', async () => {

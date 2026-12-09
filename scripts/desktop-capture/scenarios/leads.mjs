@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 /**
  * Leads composition (`/leads` preview, docs/leads-orchestration-plan.md §4, §11.2):
- * sidebar density with 40 leads, the Activity line, the decision lifecycle
+ * the one-scroll sidebar with 40 leads (sticky headings, no “Show more”), the Activity line, the decision lifecycle
  * (exact choice, failed save and Retry, conflict, withdrawal), the keyboard-only
  * Needs you queue, the empty queue, a narrow window and reduced motion, in both themes.
  * Run against the component preview: `--url http://127.0.0.1:4310`.
@@ -40,8 +40,9 @@ export default async function* (capture) {
     await capture.viewport(1440, 900);
     await reset();
 
-    // Density (§4.2): the shell at 1440×900 (the preview's own chrome excluded), 40 leads, three
-    // Needs you rows, one open lead with four tasks: your first task is visible without scrolling.
+    // Density (§4.2): the shell at 1440×900 (the preview's own chrome excluded), 40 leads, every
+    // Needs you row and one open lead share one scroll region with no “Show more”; the TASKS heading
+    // pins when you scroll to your tasks, and folding LEADS keeps its signal and brings tasks into view.
     const chrome = await capture.evaluate(() => Math.ceil(document.querySelector('ex-leads-demo .window').getBoundingClientRect().top));
     await capture.viewport(1440, 900 + chrome);
     await capture.component('ex-leads-demo', component => {
@@ -51,24 +52,40 @@ export default async function* (capture) {
     });
     await finish();
     const density = await capture.evaluate(() => {
-      const outline = document.querySelector('.outline').getBoundingClientRect();
-      const firstTask = document.querySelector('ex-task-list ex-task-group');
-      const box = firstTask?.getBoundingClientRect();
+      const outline = document.querySelector('.outline');
+      const scrollers = [...outline.querySelectorAll('*')].filter(node => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1);
       const visibleNeeds = [...document.querySelectorAll('ex-needs-you-list [data-needs-you-key]')]
         .filter(row => row.closest('ex-fold').getBoundingClientRect().height > 1).length;
-      return {
-        firstTaskVisible: !!box && box.top >= outline.top && box.top + 20 <= outline.bottom,
-        scrollTop: document.querySelector('.outline').scrollTop,
-        visibleNeeds,
-        more: document.querySelector('ex-needs-you-list .more')?.textContent.trim(),
-        tinted: getComputedStyle(document.querySelector('ex-needs-you-list .select')).backgroundColor,
-      };
+      const more = [...outline.querySelectorAll('button')].filter(button => !button.closest('[inert]') && /\bmore\b/i.test(button.textContent ?? ''));
+      return { nested: scrollers.length, scrollTop: outline.scrollTop, visibleNeeds, more: more.length };
     });
     assert.equal(density.scrollTop, 0);
-    assert.equal(density.visibleNeeds, 3);
-    assert.equal(density.more, 'Show 3 more');
-    assert.equal(density.firstTaskVisible, true, 'your first task row must be visible at 1440×900');
+    assert.equal(density.nested, 0, 'the sidebar has one scroll region');
+    assert.equal(density.visibleNeeds, 6, 'every Needs you row shows');
+    assert.equal(density.more, 0, 'no “Show more” control');
     yield { name: `${theme}-lead-density`, inspect: ['.outline', 'ex-needs-you-list', 'ex-lead-outline', 'ex-task-list ex-task-group'] };
+    // Halfway down the leads, the LEADS heading stays pinned at the top of the region.
+    await capture.evaluate(() => { const outline = document.querySelector('.outline'); const rows = outline.querySelectorAll('ex-lead-outline ul.leads > li.lead'); outline.scrollTop += rows[20].getBoundingClientRect().top - outline.getBoundingClientRect().top; });
+    await finish();
+    const pinned = await capture.evaluate(() => {
+      const outline = document.querySelector('.outline').getBoundingClientRect();
+      const heading = document.querySelector('ex-lead-outline h3').getBoundingClientRect();
+      return { top: Math.round(heading.bottom - heading.height + 12 - outline.top), bottom: Math.round(heading.bottom - outline.top) };
+    });
+    assert.deepEqual(pinned, { top: 0, bottom: 28 }, 'the LEADS heading sticks while its leads pass beneath');
+    yield { name: `${theme}-leads-heading-pinned`, inspect: ['.outline'] };
+    // Folding LEADS keeps the combined signal on its heading and brings your tasks up.
+    await capture.evaluate(() => { document.querySelector('.outline').scrollTop = 0; });
+    await capture.click('ex-lead-outline .heading'); await finish();
+    const folded = await capture.evaluate(() => {
+      const outline = document.querySelector('.outline').getBoundingClientRect();
+      const box = document.querySelector('ex-task-list ex-task-group')?.getBoundingClientRect();
+      return { signal: !!document.querySelector('ex-lead-outline h3 .combined'), label: document.querySelector('ex-lead-outline .heading').getAttribute('aria-label'), firstTaskVisible: !!box && box.top >= outline.top && box.top + 20 <= outline.bottom };
+    });
+    assert.equal(folded.signal, true, 'the folded heading carries the combined signal');
+    assert.match(folded.label, /^Leads, \d+, /);
+    assert.equal(folded.firstTaskVisible, true, 'folding LEADS brings your first task into view');
+    yield { name: `${theme}-leads-folded`, inspect: ['.outline', 'ex-lead-outline h3'] };
     await capture.viewport(1440, 900);
     await reset();
 

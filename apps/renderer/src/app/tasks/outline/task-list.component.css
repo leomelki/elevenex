@@ -13,11 +13,28 @@ nav {
   padding-bottom: var(--space-1);
   min-width: 0;
 }
+/*
+ * A heading sticks while its rows pass beneath: its spacing band scrolls away
+ * and the label stays at the top, with task headers sticking just below it
+ * (the owner supplies the shared metrics; see WorkspaceNavigation).
+ */
+ex-fold.heading-row {
+  position: sticky;
+  top: calc(-1 * var(--outline-heading-gap, var(--space-4)));
+  z-index: 5;
+  background: var(--outline-sticky-surface, var(--surface));
+}
+.heading-row .row-content {
+  padding: var(--outline-heading-gap, var(--space-4)) 0 0;
+}
 h3 {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: var(--space-4) var(--space-2) var(--space-1);
+  box-sizing: border-box;
+  height: var(--outline-heading-height, auto);
+  margin: 0;
+  padding: 0 var(--space-2);
   color: var(--ink-muted);
   font-size: var(--text-overline-size);
   font-weight: var(--text-overline-weight);
@@ -44,8 +61,7 @@ h3 span {
   line-height: var(--text-caption-line);
   color: var(--ink-muted);
 }
-.closed,
-.more {
+.closed {
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -62,16 +78,11 @@ h3 span {
   text-align: left;
   cursor: pointer;
 }
-.more {
-  margin-top: 0;
-}
-.closed:hover,
-.more:hover {
+.closed:hover {
   background: var(--surface-sunken);
   color: var(--ink);
 }
-.closed:focus-visible,
-.more:focus-visible {
+.closed:focus-visible {
   outline: 2px solid transparent;
   box-shadow: var(--focus-ring);
 }

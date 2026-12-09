@@ -24,4 +24,6 @@ export * from "./feedback/toast-stack.component";
 export * from './sheet';
 export * from "./feedback/ticker.component";
 export * from "./motion/fitted-highlight.directive";
+export * from "./scroll/reach-end.directive";
+export * from "./scroll/scroll-container";
 export * from "./feedback/step-list.component";

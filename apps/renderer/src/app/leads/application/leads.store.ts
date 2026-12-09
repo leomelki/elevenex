@@ -50,6 +50,8 @@ export class LeadsStore {
   readonly summaries = this.summaryRecords.asReadonly();
   readonly hasMore = signal(false);
   readonly loading = signal(false);
+  /** A next page (not a refresh) is being read. */
+  readonly loadingMore = signal(false);
   readonly error = signal<string | null>(null);
   private cursor: string | null = null;
   private generation = 0;
@@ -270,7 +272,7 @@ export class LeadsStore {
     this.generation++;
     this.listRead = undefined; this.cursor = null; this.detailReads.clear(); this.detailTickets.clear();
     this.summaryRecords.set([]); this.detailRecords.set(new Map()); this.detailErrors.set(new Map());
-    this.hasMore.set(false); this.error.set(null); this.loading.set(false); this.ownershipOverrides.set(new Map());
+    this.hasMore.set(false); this.error.set(null); this.loading.set(false); this.loadingMore.set(false); this.ownershipOverrides.set(new Map());
     this.moving.set(new Set()); this.lastMove.set(null); this.takenOver.set(new Map()); this.moveError.set(null); this.uncertain.set(null);
     this.messageStates.set(new Map()); this.rules.set(null); this.creating.set(null);
     this.resetClosed(false);
@@ -289,7 +291,7 @@ export class LeadsStore {
     const scope = this.scopeId();
     if (!scope) return Promise.resolve();
     const generation = this.generation, projectId = this.projectFilter();
-    this.loading.set(true);
+    this.loading.set(true); this.loadingMore.set(!!cursor);
     const read = (async () => {
       const result = await callLead(this.bridge, 'leadsList', scope, { limit, ...(cursor ? { cursor } : {}), ...(projectId !== null ? { projectId } : {}) });
       if (!this.current(scope, generation)) return;
@@ -300,7 +302,7 @@ export class LeadsStore {
       this.cursor = result.value.nextCursor;
       this.hasMore.set(!!result.value.nextCursor);
     })().finally(() => {
-      if (this.listRead === read) { this.listRead = undefined; if (this.current(scope, generation)) this.loading.set(false); }
+      if (this.listRead === read) { this.listRead = undefined; if (this.current(scope, generation)) { this.loading.set(false); this.loadingMore.set(false); } }
     });
     this.listRead = read;
     return read;

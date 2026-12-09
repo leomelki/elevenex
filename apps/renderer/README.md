@@ -152,6 +152,11 @@ preview-only backend adapter. Its fixture never enters the production build.
   distance (440–760ms); closing batches share the total travel duration. Settled
   batches release clipping, and reduced motion settles instantly. Fold's older
   opt-in `unroll` API remains available for compatibility; caps no longer use it.
+- `ReachEndDirective` (`[exReachEnd]` on a 1px sentinel after a paged list's
+  last row) emits `reachEnd` when the sentinel nears the nearest scrolling
+  ancestor's visible edge, so the next page arrives without a "Show more"
+  button. Bind it to whether a page may be requested and pass the row count
+  as `reachEndKey` so a short page re-checks; the owner coalesces requests.
 - `FoldComponent` animates unknown height in place, preserves local state,
   releases clipping after settling, and makes closed descendants inert.
   Use `animateOpenOnMount` when an explicit disclosure mounts a fold open.

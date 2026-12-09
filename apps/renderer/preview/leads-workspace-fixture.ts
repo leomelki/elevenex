@@ -54,6 +54,45 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
     this.seedLeads();
   }
 
+  /**
+   * A busy project for sidebar density checks (`?scale=1`): ten open leads, one
+   * with a long plan, a dozen of your own tasks and several open asks.
+   */
+  seedScale(): void {
+    const titles = ['Make the Payments repository build in under a minute', 'Remove every legacy feature flag', 'Ship Apple Pay in Storefront checkout', 'Move webhooks to the new queue', 'Fix flaky settlement tests', 'Triage this week’s Sentry crashes', 'Document the public refunds API', 'Split the monolith’s billing module', 'Rotate every service credential'];
+    const states: Summary['goalState'][] = ['working', 'working', 'waiting_on_you', 'ready_for_review', 'working', 'planning', 'working', 'paused', 'working'];
+    const upgradeTasks: WorkspaceTask[] = Array.from({ length: 5 }, (_, index) => ({
+      id: 41 + index, projectId: 1, repoId: 1, name: ['Bump the Angular packages', 'Migrate the control flow', 'Replace zone-dependent tests', 'Update the router guards', 'Adopt signal inputs'][index]!,
+      branchName: `chore/angular-22-${index + 1}`, stage: 'active', state: 'ready', archivedAt: null, updatedAt: stamp, ownerOrchestratorId: 8, ownershipVersion: 1,
+    }));
+    const ownTasks: WorkspaceTask[] = Array.from({ length: 12 }, (_, index) => ({
+      id: 61 + index, projectId: 1, repoId: 1, name: ['Investigate slow refund lookups', 'Add audit log export', 'Tidy the currency formatter', 'Cache exchange rates', 'Upgrade the Stripe SDK', 'Fix the receipt PDF layout', 'Add dispute webhooks', 'Profile the ledger queries', 'Rename the payout states', 'Remove the old admin panel', 'Write the incident runbook', 'Reduce Docker image size'][index]!,
+      branchName: `work/task-${index + 1}`, stage: 'active', state: 'ready', archivedAt: null, updatedAt: ago(index * 30),
+    }));
+    const statuses: WorkspaceSession['status'][] = ['running', 'idle', 'waiting', 'idle', 'review', 'idle', 'running', 'idle', 'waiting', 'idle', 'idle', 'idle'];
+    const sessions: WorkspaceSession[] = [
+      ...upgradeTasks.map((task, index): WorkspaceSession => ({ id: 4100 + index, taskId: task.id, repoId: 1, name: task.name, provider: 'claude', status: index === 1 ? 'waiting' : index < 3 ? 'running' : 'idle', updatedAt: stamp })),
+      ...ownTasks.flatMap((task, index): WorkspaceSession[] => Array.from({ length: 1 + (index % 3) }, (_, at) => ({
+        id: 6100 + index * 10 + at, taskId: task.id, repoId: 1, name: at ? `Follow-up ${at}` : task.name, provider: at % 2 ? 'codex' : 'claude',
+        status: at ? 'idle' : statuses[index]!, updatedAt: ago(index * 30 + at),
+      }))),
+    ];
+    this.taskRows = [...this.taskRows, ...upgradeTasks, ...ownTasks];
+    this.sessionRows = [...this.sessionRows, ...sessions];
+    const plan: Entry[] = [
+      ...upgradeTasks.map((task, index) => entryOf({ id: 80 + index, entryKey: `ng-${index}`, position: index, title: task.name, taskId: task.id, agentSessionId: 4100 + index, stage: index === 0 ? 'merged' : index === 4 ? 'ready' : 'working', branch: task.branchName })),
+      ...['Update the SSR adapter', 'Remove zone.js', 'Verify bundle budgets', 'Refresh the docs'].map((title, index) => entryOf({ id: 90 + index, entryKey: `ng-plan-${index}`, position: 5 + index, title, stage: 'planned', after: index ? [`ng-plan-${index - 1}`] : ['ng-1'] })),
+    ];
+    const base = this.leads[0]!;
+    const extra: Summary[] = titles.map((title, index) => ({
+      ...base, id: 8 + index, title, goal: title, goalState: states[index]!, state: states[index] === 'paused' ? 'paused' : 'active', sessionId: LEAD_SESSION + 8 + index,
+      thinking: index === 0, entries: index === 0 ? plan : [], unread: index === 3, createdAt: ago(40 - index), version: 1,
+    }));
+    this.leads = [...this.leads.filter(lead => lead.state !== 'closed'), ...extra, ...this.leads.filter(lead => lead.state === 'closed')];
+    for (const lead of extra) this.chat.seed(lead.sessionId!, { items: [item(`goal-${lead.id}`, 'user', lead.goal, 40)], state: leadChatState() });
+    this.bump();
+  }
+
   failLeadStartOnce(): void { this.failNextLeadStart = true; }
   holdLeadStartup(): void { this.holdNextLeadStartup = true; }
 

@@ -8,7 +8,6 @@ import {
   inject,
   input,
   output,
-  signal,
 } from '@angular/core';
 import { FoldComponent, StatusGlyphComponent, TickerComponent, TooltipDirective } from '../../ui';
 import { ListPresence } from '../../ui/motion/list-presence';
@@ -18,13 +17,13 @@ import { describeAge, formatAge, needsYouContext, needsYouTitle, type NeedsYouIt
 
 type ListEntry =
   | { readonly kind: 'heading'; readonly key: 'heading'; readonly count: number }
-  | { readonly kind: 'item'; readonly key: string; readonly item: NeedsYouItem; readonly visible: boolean }
-  | { readonly kind: 'more'; readonly key: 'more'; readonly hidden: number };
+  | { readonly kind: 'item'; readonly key: string; readonly item: NeedsYouItem };
 
 /**
  * Needs you: everything waiting on you, across leads and your own tasks, in
  * one list, oldest first. These are the only tinted rows in the sidebar.
- * Three show, then “Show N more”. Rows fold out when answered; focus moves to
+ * Every item shows; the heading sticks while they scroll beneath it, in the
+ * sidebar's one scroll region. Rows fold out when answered; focus moves to
  * the next row, or the heading, never to <body>.
  */
 @Component({
@@ -39,8 +38,6 @@ export class NeedsYouListComponent {
   readonly items = input<readonly NeedsYouItem[]>([]);
   readonly selectedKey = input<string | null>(null);
   readonly now = input<number>(Date.now());
-  /** Rows shown before “Show N more”. */
-  readonly cap = input(3);
   readonly selected = output<NeedsYouItem>();
   /**
    * The focused row left and the list emptied with it: the owner moves focus
@@ -48,23 +45,13 @@ export class NeedsYouListComponent {
    */
   readonly focusExit = output<void>();
 
-  protected readonly expanded = signal(false);
   protected readonly entries = computed<readonly ListEntry[]>(() => {
     const items = this.items();
     if (!items.length) return [];
-    const cap = this.cap();
-    const selected = this.selectedKey();
-    const entries: ListEntry[] = [{ kind: 'heading', key: 'heading', count: items.length }];
-    items.forEach((item, index) => entries.push({
-      kind: 'item',
-      key: item.key,
-      item,
-      // A selected item past the cap is revealed in place.
-      visible: this.expanded() || index < cap || item.key === selected,
-    }));
-    const hidden = this.expanded() ? 0 : items.filter((item, index) => index >= cap && item.key !== selected).length;
-    if (items.length > cap) entries.push({ kind: 'more', key: 'more', hidden });
-    return entries;
+    return [
+      { kind: 'heading', key: 'heading', count: items.length },
+      ...items.map((item): ListEntry => ({ kind: 'item', key: item.key, item })),
+    ];
   });
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;

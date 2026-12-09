@@ -35,8 +35,9 @@ export class LeadsWorkspaceDemoComponent {
   readonly machine: Machine = { id: 'local', name: 'This Mac', kind: 'local', conn: 'live', color: 'pine' };
 
   constructor() {
-    const opted = inject(ActivatedRoute).snapshot.queryParamMap.get('leads') === 'on';
-    if (opted) localStorage.setItem(LEADS_PREFERENCE, 'on');
+    const query = inject(ActivatedRoute).snapshot.queryParamMap;
+    if (query.get('leads') === 'on') localStorage.setItem(LEADS_PREFERENCE, 'on');
     else localStorage.removeItem(LEADS_PREFERENCE);
+    if (query.get('scale') === '1') this.fixture.seedScale();
   }
 }

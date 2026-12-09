@@ -1,10 +1,21 @@
 :host { display: block; min-width: 0; }
 .row-content { padding-bottom: var(--space-1); min-width: 0; }
+/* The heading sticks while the asks scroll beneath it; its spacing band scrolls away (see TaskList). */
+ex-fold.heading-row {
+  position: sticky;
+  top: calc(-1 * var(--outline-heading-gap, var(--space-4)));
+  z-index: 5;
+  background: var(--outline-sticky-surface, var(--surface));
+}
+.heading-row .row-content { padding: var(--outline-heading-gap, var(--space-4)) 0 0; }
 h3 {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: var(--space-4) var(--space-2) var(--space-1);
+  box-sizing: border-box;
+  height: var(--outline-heading-height, auto);
+  margin: 0;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-xs);
   color: var(--ink-muted);
   font-size: var(--text-overline-size);
@@ -66,21 +77,4 @@ time {
   font-size: var(--text-overline-size);
   font-variant-numeric: tabular-nums;
 }
-.more {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: var(--row-height);
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink-muted);
-  font: inherit;
-  font-size: var(--text-caption-size);
-  text-align: left;
-  cursor: pointer;
-}
-.more:hover { background: var(--surface-sunken); color: var(--ink); }
-.more:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
 @media (prefers-reduced-motion: reduce) { .select { transition: none; } }

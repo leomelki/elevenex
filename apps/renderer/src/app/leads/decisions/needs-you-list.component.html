@@ -2,17 +2,12 @@
   <section class="needs-you" aria-labelledby="needs-you-heading" (focusout)="focusOut($event)">
     @for (row of presence.rows(); track row.key) {
       @let entry = row.value;
-      <ex-fold [open]="row.present && !row.entering && (entry.kind !== 'item' || entry.visible)" [class.leaving]="!row.present"
+      <ex-fold [open]="row.present && !row.entering" [class.leaving]="!row.present" [class.heading-row]="entry.kind === 'heading'"
         (transitionend)="presence.settled(row.key, $event)">
         <div class="row-content">
           @switch (entry.kind) {
             @case ('heading') {
               <h3 id="needs-you-heading" tabindex="-1">Needs you<span><ex-ticker [value]="entry.count" /></span></h3>
-            }
-            @case ('more') {
-              <button class="more" type="button" [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
-                {{ expanded() ? 'Show fewer' : 'Show ' + entry.hidden + ' more' }}
-              </button>
             }
             @case ('item') {
               @let item = entry.item;
