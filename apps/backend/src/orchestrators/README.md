@@ -10,6 +10,18 @@ Codex, Claude Code, Pi, OpenCode and Antigravity can host a lead. Install and si
 
 Leads run with the native access of a full-access session. Their native tools can run commands and modify files wherever the engine account and CLI policies permit. The coordination prompt directs all repository work, including one-line changes, into ordinary task sessions. The autonomy picker governs Elevenex task launches and Git approvals.
 
+## Tasks, sessions and checkouts
+
+A plan entry is one task: a branch with one managed checkout. Sessions are conversations inside a task and share its checkout. The lead prompt treats checkouts as a scarce resource:
+
+- `set_plan`/`start_tasks` allocate a task only for work that needs its own branch or isolated edits.
+- `start_session` opens another conversation in an owned, ready task without allocating a worktree, for parallel exploration, reviews or a separate inquiry on the same branch. A task holds at most five live conversations. Only the assignment conversation (`agentSessionId`) moves the entry stage, so an extra session's report never releases dependents or frees a running slot. Its completions and failures still arrive as lead updates. `message_agent` and `stop_agent` accept an optional `sessionId` for these conversations; `lead_board` with `entryKey` lists them.
+- `close_task` finishes an owned task once its outcome is recorded. It refuses running work and uncommitted changes, so it never stops agents or discards edits. It records the outcome on the entry (`closed`, or `merged` if already merged) and releases a clean checkout to the pool. The branch, task and conversations remain.
+- `reopen_task` prepares a checkout on a closed entry's branch again, restores its conversations and returns the entry to `reported`. Merged work is followed up through a new entry from the default branch.
+- `lead_board` reports `openCheckouts` and each entry's `checkout` state and conversation count.
+
+Closing and reopening are reversible and do not need approval in any autonomy mode. `release_task` remains the handoff to the person and leaves the checkout open.
+
 ## Engine boundaries
 
 - `OrchestratorLaunches` persists the intent before Git allocation and the dispatch claim before native prompt acceptance. Recovery continues preparation using the original task request ID. Unknown provider acceptance stays visible and requires reconciliation. An accepted mutation is never automatically replayed.

@@ -11,8 +11,12 @@ import {
   type ToolContext,
   type ToolDefinition,
 } from '../../tool-registry/tool.types.js';
+import { createHash } from 'node:crypto';
 import { sessionCompletionNotices as notices } from '../../../database/schema/index.js';
 import { once } from '../../../orchestrators/orchestrator-events.js';
+import { sessionAssignmentText } from '../../../orchestrators/instructions.js';
+import { launchSessionPrompt } from '../setup/session-launch-prompt.js';
+import { resolveLaunchSelection } from '../setup/session-launch-selection.js';
 
 const key = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/);
 const id = z.number().int().positive(),
@@ -23,6 +27,17 @@ const req = z
   .min(1)
   .max(128)
   .describe('Stable request ID; reuse it only for identical inputs.');
+const agentOverride = z.object({
+  provider: z.enum(LEAD_WORKER_PROVIDERS),
+  model: z.string().trim().min(1).max(200).optional(),
+  reasoningEffort: z.string().trim().min(1).max(100).optional(),
+  fastMode: z.boolean().optional(),
+});
+const targetSession = id
+  .optional()
+  .describe(
+    'A conversation in this task from lead_board with entryKey. Omit for the assignment conversation.',
+  );
 const draft = z.object({
   entryKey: key,
   title: z.string().trim().min(1).max(160),
@@ -35,12 +50,7 @@ const draft = z.object({
   scope: z.array(z.string().min(1).max(256)).max(20).default([]),
   after: z.array(key).max(40).default([]),
   base: z.enum(['default', 'stacked', 'after_merge']).optional(),
-  agent: z.object({
-    provider: z.enum(LEAD_WORKER_PROVIDERS),
-    model: z.string().trim().min(1).max(200).optional(),
-    reasoningEffort: z.string().trim().min(1).max(100).optional(),
-    fastMode: z.boolean().optional(),
-  }).optional().describe('Worker override for this entry. Omit to use the lead’s default worker settings.'),
+  agent: agentOverride.optional().describe('Worker override for this entry. Omit to use the lead’s default worker settings.'),
 });
 const evidence = z
   .array(
@@ -82,6 +92,9 @@ function owned(ctx: ToolContext, k: string, v: number) {
   ctx.services.orchestrators.ownership.task(e.taskId, v, host.id);
   return { host, entry: e, taskId: e.taskId };
 }
+function launchHash(fields: readonly unknown[]) {
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+}
 const tool = { costClass: 'instant', requiresAgent: true } as const;
 const mutation = { ...tool, mutates: true } as const;
 export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
@@ -89,7 +102,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...tool,
     name: 'lead_board',
     description:
-      'Recover the goal, default worker, owners, questions and decisions. Pass entryKey for a full assignment, or workerProvider to look up that harness’s model IDs for an override.',
+      'Recover the goal, default worker, owners, questions, decisions and open checkouts. Each entry shows its task checkout (open, preparing or closed) and conversation count. Pass entryKey for a full assignment and its conversations, or workerProvider to look up that harness’s model IDs for an override.',
     inputShape: { since: version.optional(), entryKey: key.optional(), workerProvider: z.enum(LEAD_WORKER_PROVIDERS).optional() },
     handler: async (args, ctx) => {
       if (args.workerProvider) {
@@ -117,7 +130,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'set_plan',
     description:
-      'Save up to 40 entries by stable key. Use start_tasks for accepted entries. Dependencies require a base. Returns the goal’s current title.',
+      'Save up to 40 entries by stable key. Each entry becomes one task with its own branch and checkout. Group closely related work into one entry; put more questions about existing work into start_session. Use start_tasks for accepted entries. Dependencies require a base. Returns the goal’s current title.',
     inputShape: {
       entries: z.array(draft).max(40),
       remove: z.array(key).max(40).optional(),
@@ -145,7 +158,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'start_tasks',
     description:
-      'Start entries in isolated task workspaces. An inline draft can override the default worker for that entry. Ask first creates a plan decision. Returns immediately with queue state.',
+      'Start entries. Each started entry allocates a task with a new branch and checkout, so start only entries that need their own branch or isolated edits. An inline draft can override the default worker for that entry. Ask first creates a plan decision. Returns immediately with queue state.',
     inputShape: {
       entries: z
         .array(z.union([key, draft]))
@@ -185,9 +198,10 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'message_agent',
     description:
-      'Message an agent you own. Undelivered messages are withdrawn if the task changes owner.',
+      'Message a conversation in a task you own. Follow-ups, fixes and review responses belong in the task that did the work. Undelivered messages are withdrawn if the task changes owner.',
     inputShape: {
       ...authority,
+      sessionId: targetSession,
       text: z.string().trim().min(1).max(16000),
       requestId: req,
     },
@@ -202,6 +216,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
             requestId: a.requestId,
           },
           host.id,
+          a.sessionId,
         ),
       };
     },
@@ -239,8 +254,8 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'stop_agent',
     description:
-      'Interrupt the current turn of an agent in an owned task. Leaves its branch and checkout intact.',
-    inputShape: { ...authority, requestId: req },
+      'Interrupt the current turn of a conversation in an owned task. Leaves its branch and checkout intact.',
+    inputShape: { ...authority, sessionId: targetSession, requestId: req },
     handler: async (a, ctx) => {
       const { host, taskId } = owned(ctx, a.entryKey, a.ownershipVersion);
       return {
@@ -251,7 +266,136 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
             requestId: a.requestId,
           },
           host.id,
+          a.sessionId,
         ),
+      };
+    },
+  }),
+  defineTool({
+    ...mutation,
+    name: 'start_session',
+    description:
+      'Open another conversation in a task you own. It shares that task’s branch and checkout, so no worktree is allocated. Use it for parallel exploration questions, a review of the task’s work, or a separate line of inquiry on the same branch. Give each conversation distinct files to edit, or make it read-only. Its reports arrive as updates; only the assignment conversation changes the entry stage.',
+    inputShape: {
+      ...authority,
+      title: z.string().trim().min(1).max(160),
+      brief: z.string().trim().min(1).max(6000),
+      reportSpec: z
+        .string()
+        .max(1000)
+        .default('Report findings, changes and blockers.'),
+      readOnly: z
+        .boolean()
+        .default(false)
+        .describe('Ask the conversation to inspect only and leave the checkout unchanged.'),
+      agent: agentOverride
+        .optional()
+        .describe('Worker override. Omit to use the entry’s or the lead’s default worker.'),
+      requestId: req,
+    },
+    handler: async (a, ctx) => {
+      const { host, entry, taskId } = owned(ctx, a.entryKey, a.ownershipVersion);
+      const { sessions, tasks, agentRuntime, orchestrators } = ctx.services;
+      const preset = a.agent ?? entry.agent ?? host.taskPreset;
+      const launch = {
+        key: launchHash(['lead-session', host.id, taskId, a.requestId]),
+        fingerprint: launchHash([a.title, a.brief, a.reportSpec, a.readOnly, preset]),
+        hasPrompt: true,
+      };
+      const prior = sessions.getSessionLaunch(launch);
+      if (!prior) orchestrators.taskLifecycle.assertSessionCapacity(taskId);
+      const session = prior
+        ? await sessions.findOne(prior.sessionId)
+        : await (async () => {
+            const task = await tasks.record(taskId);
+            const agentSelection = await resolveLaunchSelection(
+              ctx,
+              preset.provider,
+              preset.model,
+              preset.reasoningEffort,
+            );
+            ctx.signal.throwIfAborted();
+            const created = await sessions.create({
+              repoId: task.repoId,
+              workspaceId: taskId,
+              name: a.title.slice(0, 96),
+              surface: 'session',
+              activeAgentProvider: preset.provider,
+              ...(agentSelection && { agentSelection }),
+              launch,
+              signal: ctx.signal,
+            });
+            if (preset.fastMode !== undefined)
+              await agentRuntime
+                .getProviderFeature(preset.provider, 'setFastMode')
+                .setFastMode(created.id, preset.fastMode);
+            return created;
+          })();
+      const promptStatus = await launchSessionPrompt(
+        session,
+        sessionAssignmentText({
+          title: a.title,
+          brief: a.brief,
+          reportSpec: a.reportSpec,
+          readOnly: a.readOnly,
+          owner: host.title,
+          taskId,
+          assignmentSessionId: entry.agentSessionId,
+        }),
+        ctx,
+      );
+      return {
+        data: { taskId, sessionId: session.id, promptStatus },
+        nextStep:
+          'Its report arrives as an update. Target it with sessionId in message_agent or stop_agent. End your turn while waiting.',
+      };
+    },
+  }),
+  defineTool({
+    ...mutation,
+    name: 'close_task',
+    description:
+      'Close an owned task whose outcome is recorded and whose checkout is no longer needed: merged work, finished research, or an abandoned attempt. Frees the checkout for reuse. The branch, commits and conversations are kept, and reopen_task restores them. Requires a clean checkout and no running work. Keep tasks with an open pull request or an expected follow-up.',
+    inputShape: {
+      ...authority,
+      outcome: z
+        .string()
+        .trim()
+        .min(1)
+        .max(500)
+        .describe('One line recording why the task is done, e.g. “Findings reported” or “Superseded by api-v2”.'),
+    },
+    handler: async (a, ctx) => {
+      const { host, entry, taskId } = owned(ctx, a.entryKey, a.ownershipVersion);
+      return {
+        data: await ctx.services.orchestrators.taskLifecycle.close(
+          host.id,
+          entry,
+          taskId,
+          a.outcome,
+        ),
+      };
+    },
+  }),
+  defineTool({
+    ...mutation,
+    name: 'reopen_task',
+    description:
+      'Reopen a closed owned task when its branch needs more work. Prepares a checkout on the same branch, restores its conversations and returns the entry to reported, so message_agent and start_session work again. Follow up on merged work with a new entry from the default branch instead.',
+    inputShape: authority,
+    handler: async (a, ctx) => {
+      const { host, entry, taskId } = owned(ctx, a.entryKey, a.ownershipVersion);
+      const data = await ctx.services.orchestrators.taskLifecycle.reopen(
+        host.id,
+        entry,
+        taskId,
+        ctx.signal,
+      );
+      return {
+        data,
+        ...(data.taskState === 'preparing'
+          ? { nextStep: 'The checkout is still preparing. Check lead_board before messaging it.' }
+          : {}),
       };
     },
   }),
@@ -288,7 +432,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'release_task',
     description:
-      'Give this task back to the person. Running work continues, and future questions go to them.',
+      'Give this task back to the person when they should own it from now on. Running work continues, its checkout stays open, and future questions go to them. To free a checkout you no longer need, use close_task instead.',
     inputShape: { ...authority, requestId: req },
     handler: (a, ctx) => {
       const { taskId } = owned(ctx, a.entryKey, a.ownershipVersion);

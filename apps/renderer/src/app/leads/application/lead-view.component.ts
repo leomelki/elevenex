@@ -263,9 +263,17 @@ export class LeadViewComponent {
     if (!lead || (budget !== null && (!Number.isFinite(budget) || budget < 0 || budget > 1e6))) return;
     if (await this.leads.update(lead.id, { budgetUsd: budget })) this.closeEditor();
   }
+  /** Stopping work can take a while; say so instead of only disabling the buttons. */
+  protected readonly closing = signal(false);
+  /** An unconfirmed earlier change blocks edits until “Check now” reconciles it. */
+  protected readonly closeBlocked = computed(() => this.leads.busy() || !!this.leads.uncertain());
   protected async close(openTasks: 'stop' | 'release'): Promise<void> {
     const lead = this.lead();
-    if (lead && await this.leads.close(lead.id, openTasks)) this.closeEditor();
+    if (!lead || this.closeBlocked()) return;
+    this.closing.set(true);
+    try {
+      if (await this.leads.close(lead.id, openTasks)) this.closeEditor();
+    } finally { this.closing.set(false); }
   }
   protected retry(): void { const lead = this.lead(); if (lead) void this.leads.retry(lead.id); }
 

@@ -1263,7 +1263,15 @@ export class TasksService
     });
   }
 
-  async finishPreview(id: number, excludeSessionId?: number) {
+  /**
+   * Counts running work that would block finishing. `excludedSessionIds` are
+   * sessions the caller is entitled to stop (its own turn, or a lead's agents);
+   * finishing archives and stops them with the task.
+   */
+  async finishPreview(
+    id: number,
+    excludedSessionIds: ReadonlySet<number> = new Set(),
+  ) {
     const task = await this.record(id);
     const sessions = await this.db
       .select()
@@ -1292,7 +1300,7 @@ export class TasksService
       ...(apps ? { apps } : {}),
       agents: sessions.filter(
         (session) =>
-          session.id !== excludeSessionId &&
+          !excludedSessionIds.has(session.id) &&
           session.status !== 'archived' &&
           !this.sessionIsIdle(session.id),
       ).length,
@@ -1335,7 +1343,7 @@ export class TasksService
         throw new ConflictException(
           'Another conversation has already scheduled this task for finishing.',
         );
-      const running = await this.finishPreview(id, sessionId);
+      const running = await this.finishPreview(id, new Set([sessionId]));
       if (
         !confirmStop &&
         (running.agents || running.terminals || running.actions || running.apps)
@@ -1470,6 +1478,12 @@ export class TasksService
       readonly leadCheckout?: boolean;
       readonly confirmedApps?: number;
       readonly agent?: { readonly sessionId: number; readonly userRequested: boolean };
+      /**
+       * Sessions the caller may stop without `confirmStop`, such as a lead's
+       * assigned agents. Their hook activity can lag an interrupt or report
+       * background work, so they never block; finishing archives and stops them.
+       */
+      readonly stopSessionIds?: ReadonlySet<number>;
     } = {},
   ) {
     const afterSessionId = afterTurn?.sessionId;
@@ -1513,7 +1527,7 @@ export class TasksService
           throw new ConflictException('This task already has a scheduled finish.');
         await this.assertTemporaryCheckoutClean(current, repo, key);
       }
-      const running = await this.finishPreview(id);
+      const running = await this.finishPreview(id, options.stopSessionIds);
       if (options.confirmedApps !== undefined && (running.apps ?? 0) > options.confirmedApps)
         throw new ConflictException('Running apps have changed. Check the close preview in an Apps-capable desktop before closing the task.');
       if (afterSessionId !== undefined) {

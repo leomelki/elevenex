@@ -17,7 +17,6 @@ import {
   workspaces,
 } from '../database/schema/index.js';
 import { TasksService } from '../tasks/tasks.service.js';
-import { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import { OrchestratorBoard } from './board.service.js';
 import { OrchestratorDecisions } from './decisions.service.js';
@@ -28,6 +27,7 @@ import { OrchestratorAgentActions } from './agent-actions.service.js';
 import { OrchestratorGitJobs } from './git-jobs.service.js';
 import { OrchestratorBriefHelper } from './brief-helper.service.js';
 import { OrchestratorPlan } from './plan.service.js';
+import { OrchestratorTaskLifecycle } from './task-lifecycle.service.js';
 import { annotateTurn } from './chat-records.js';
 import { enqueue, expectVersion, once, touch } from './orchestrator-events.js';
 
@@ -44,8 +44,8 @@ export class OrchestratorsService {
     readonly briefs: OrchestratorBriefHelper,
     readonly agents: OrchestratorAgentActions,
     readonly plan: OrchestratorPlan,
+    readonly taskLifecycle: OrchestratorTaskLifecycle,
     private readonly tasks: TasksService,
-    private readonly registry: AgentRuntimeRegistryService,
     private readonly navigation: NavigationEventsService,
   ) {}
   private get db() {
@@ -203,6 +203,23 @@ export class OrchestratorsService {
       openDecisions: summary.openDecisions,
     };
   }
+  /** Non-archived conversations in a task, bounded like the task's session list. */
+  private liveSessionIds(taskId: number): ReadonlySet<number> {
+    return new Set(
+      this.db
+        .select({ id: sessions.id })
+        .from(sessions)
+        .where(
+          and(
+            eq(sessions.workspaceId, taskId),
+            ne(sessions.status, 'archived'),
+          ),
+        )
+        .limit(200)
+        .all()
+        .map((row) => row.id),
+    );
+  }
   async close(input: LeadInput<'leadsClose'>) {
     const lead = this.board.row(input.leadId);
     if (lead.state === 'closed') return this.board.summary(lead.id);
@@ -226,60 +243,65 @@ export class OrchestratorsService {
         'Wait for accepted task preparation before closing.',
       );
     this.closing.add(lead.id);
+    let paused = false;
     try {
-      this.db
-        .update(leads)
-        .set({ state: 'paused' })
-        .where(eq(leads.id, lead.id))
-        .run();
-      touch(this.db, lead.id);
-      this.navigation.orchestratorChanged(lead.id);
       const tasks = this.db
         .select()
         .from(workspaces)
         .where(eq(workspaces.ownerOrchestratorId, lead.id))
         .limit(40)
         .all();
-      if (input.openTasks === 'stop') {
-        for (const t of tasks) {
-          // A lead can stop its assigned sessions. Other work (including a
-          // user's terminal) retains the ordinary task close confirmation.
-          const entry = this.board
-            .entries(lead.id)
-            .find((e) => e.taskId === t.id && e.stage !== 'released');
-          if (entry?.agentSessionId && !t.archivedAt) {
-            const s = this.db
-              .select()
-              .from(sessions)
-              .where(eq(sessions.id, entry.agentSessionId))
-              .get();
-            if (s) {
-              const runtime = this.registry.getProvider(
-                s.activeAgentProvider ?? 'claude',
-              );
-              const state = await runtime.getRuntimeState(s.id, {
-                initialize: false,
-              });
-              if (state.runPhase === 'running' || state.runPhase === 'waiting')
-                await runtime.interrupt(s.id);
-            }
-          }
-          if (!t.archivedAt) await this.tasks.finish(t.id, false);
-        }
+      // The lead may stop the conversations in its own checkout and, when the
+      // user chose Stop, in the tasks it owns. Hook activity can lag an
+      // interrupt or keep reporting background work, so these never block:
+      // finishing archives and stops them. Terminals, apps and actions keep the
+      // ordinary task close confirmation.
+      const finishes = [
+        ...(input.openTasks === 'stop'
+          ? tasks
+              .filter((t) => !t.archivedAt)
+              .map((t) => ({ taskId: t.id, leadCheckout: false }))
+          : []),
+        ...(lead.checkoutWorkspaceId
+          ? [{ taskId: lead.checkoutWorkspaceId, leadCheckout: true }]
+          : []),
+      ].map((finish) => ({
+        ...finish,
+        stopSessionIds: this.liveSessionIds(finish.taskId),
+      }));
+      // Check before changing anything, so a refusal leaves the lead as it was.
+      for (const finish of finishes) {
+        const running = await this.tasks.finishPreview(
+          finish.taskId,
+          finish.stopSessionIds,
+        );
+        if (
+          running.terminals ||
+          running.actions ||
+          running.apps ||
+          running.agents
+        )
+          throw new ConflictException({
+            code: 'running_work',
+            message: finish.leadCheckout
+              ? "Stop the terminals, apps or actions running in the lead's checkout before closing it."
+              : 'A task still has running terminals, apps or actions. Stop them, or make the tasks yours and close.',
+            ...running,
+          });
       }
-      if (lead.checkoutWorkspaceId) {
-        if (lead.sessionId) {
-          const runtime = this.registry.getProvider(lead.leadAgent.provider),
-            state = await runtime.getRuntimeState(lead.sessionId, {
-              initialize: false,
-            });
-          if (state.runPhase === 'running' || state.runPhase === 'waiting')
-            await runtime.interrupt(lead.sessionId);
-        }
-        await this.tasks.finish(lead.checkoutWorkspaceId, false, undefined, {
-          leadCheckout: true,
+      this.db
+        .update(leads)
+        .set({ state: 'paused' })
+        .where(eq(leads.id, lead.id))
+        .run();
+      paused = true;
+      touch(this.db, lead.id);
+      this.navigation.orchestratorChanged(lead.id);
+      for (const finish of finishes)
+        await this.tasks.finish(finish.taskId, false, undefined, {
+          leadCheckout: finish.leadCheckout,
+          stopSessionIds: finish.stopSessionIds,
         });
-      }
       this.db.transaction((tx) => {
         for (const t of tasks) {
           if (t.archivedAt || input.openTasks === 'stop') {
@@ -353,6 +375,18 @@ export class OrchestratorsService {
         touch(tx, lead.id);
       });
       return this.board.summary(lead.id);
+    } catch (error) {
+      // Tasks that already finished stay finished; a retry skips them. Restore
+      // the lead's state so it is not left paused and can be closed again.
+      if (paused) {
+        this.db
+          .update(leads)
+          .set({ state: lead.state })
+          .where(and(eq(leads.id, lead.id), eq(leads.state, 'paused')))
+          .run();
+        touch(this.db, lead.id);
+      }
+      throw error;
     } finally {
       this.closing.delete(lead.id);
       this.navigation.orchestratorChanged(lead.id, true, true);
@@ -413,9 +447,23 @@ export class OrchestratorsService {
         .entries(lead.id)
         .find((e) => e.entryKey === entryKey);
       if (!entry) throw new NotFoundException('Plan entry not found.');
-      return { version: lead.version, entry };
+      return {
+        version: lead.version,
+        entry,
+        ...(entry.taskId
+          ? {
+              checkout:
+                this.taskLifecycle.checkouts([entry.taskId]).get(entry.taskId) ?? 'closed',
+              conversations: this.taskLifecycle.conversations(entry.taskId),
+            }
+          : {}),
+      };
     }
     const summary = this.board.summary(lead.id);
+    const items = this.board.entries(lead.id),
+      taskIds = items.flatMap((e) => (e.taskId ? [e.taskId] : [])),
+      checkouts = this.taskLifecycle.checkouts(taskIds),
+      conversations = this.taskLifecycle.sessionCounts(taskIds);
     const pending = this.db
       .select({
         sessionId: activity.sessionId,
@@ -442,12 +490,20 @@ export class OrchestratorsService {
         commit: lead.checkoutCommit,
         refreshedAt: lead.checkoutRefreshedAt,
       },
-      entries: this.board.entries(lead.id).map((e) => ({
+      // Each task is one branch and checkout; its conversations share it.
+      openCheckouts: [...checkouts.values()].filter((c) => c !== 'closed').length,
+      entries: items.map((e) => ({
         entryKey: e.entryKey,
         title: e.title,
         stage: e.stage,
         taskId: e.taskId,
         sessionId: e.agentSessionId,
+        ...(e.taskId
+          ? {
+              checkout: checkouts.get(e.taskId) ?? 'closed',
+              conversations: conversations.get(e.taskId) ?? 0,
+            }
+          : {}),
         ownershipVersion: e.ownershipVersion,
         ...(e.pr ? { pr: e.pr } : {}),
         queueReason: e.queueReason,

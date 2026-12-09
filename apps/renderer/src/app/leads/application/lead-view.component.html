@@ -69,16 +69,17 @@
             <p>{{ preview.openTasks }} {{ preview.openTasks === 1 ? 'task is' : 'tasks are' }} still open@if (preview.running) {, {{ preview.running }} running}. Make {{ preview.openTasks === 1 ? 'it' : 'them' }} yours to keep working, or stop {{ preview.openTasks === 1 ? 'it' : 'them' }}.@if (preview.openDecisions) { {{ preview.openDecisions }} {{ preview.openDecisions === 1 ? 'decision is' : 'decisions are' }} still waiting on you.} Its chat and branches stay under Closed.</p>
             <div class="actions">
               <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button>
-              <button exButton size="sm" variant="danger" [disabled]="leads.busy()" (click)="close('stop')">Stop and close</button>
-              <button exButton size="sm" variant="primary" [disabled]="leads.busy()" (click)="close('release')">Make mine and close</button>
+              <button exButton size="sm" variant="danger" [disabled]="closeBlocked()" (click)="close('stop')">Stop and close</button>
+              <button exButton size="sm" variant="primary" [disabled]="closeBlocked()" (click)="close('release')">Make mine and close</button>
             </div>
           } @else {
             <p>@if (preview.openDecisions) { {{ preview.openDecisions }} {{ preview.openDecisions === 1 ? 'decision is' : 'decisions are' }} still waiting on you. }Its chat, tasks and branches stay under Closed.</p>
             <div class="actions">
               <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button>
-              <button exButton size="sm" variant="primary" [disabled]="leads.busy()" (click)="close('release')">Close lead</button>
+              <button exButton size="sm" variant="primary" [disabled]="closeBlocked()" (click)="close('release')">Close lead</button>
             </div>
           }
+          @if (closing()) { <p role="status">Stopping work and closing…</p> }
         } @else { <p role="status">Checking what is still open…</p> <div class="actions"><button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button></div> }
       </section>
     }

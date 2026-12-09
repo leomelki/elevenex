@@ -65,6 +65,12 @@ interface Watch {
   last: number;
   command?: { command: string; startedAt: string };
 }
+/** The assignment conversation owns the entry stage. Other conversations a
+ * lead opens in the same task report to it without completing the entry or
+ * releasing its dependents. */
+function drivesStage(b: NonNullable<ReturnType<OrchestratorBoard['binding']>>) {
+  return !b.entry.agentSessionId || b.entry.agentSessionId === b.session.id;
+}
 @Injectable()
 export class OrchestratorActivity
   implements OnApplicationBootstrap, OnModuleDestroy
@@ -420,7 +426,7 @@ export class OrchestratorActivity
     }
     if (!isSessionSettled(state)) {
       if (state.runPhase === 'running' || state.backgroundWork?.length) {
-        if (b.entry.stage === 'reported') {
+        if (b.entry.stage === 'reported' && drivesStage(b)) {
           this.db
             .update(entries)
             .set({ stage: 'working' })
@@ -482,11 +488,11 @@ export class OrchestratorActivity
           .where(eq(activity.sessionId, id))
           .run();
         tx.update(entries)
-          .set({
-            stage: 'reported',
-            lastReport: report.summary,
-            lastActivityAt: stamp,
-          })
+          .set(
+            drivesStage(b)
+              ? { stage: 'reported', lastReport: report.summary, lastActivityAt: stamp }
+              : { lastActivityAt: stamp },
+          )
           .where(
             and(
               eq(entries.id, b.entry.id),
@@ -695,10 +701,11 @@ export class OrchestratorActivity
     )
       return;
     this.db.transaction((tx) => {
-      tx.update(entries)
-        .set({ stage: 'failed', lastReport: reason })
-        .where(eq(entries.id, b.entry.id))
-        .run();
+      if (drivesStage(b))
+        tx.update(entries)
+          .set({ stage: 'failed', lastReport: reason })
+          .where(eq(entries.id, b.entry.id))
+          .run();
       enqueue(tx, b.lead, {
         kind: 'failed',
         key: `failure:${b.session.id}:${b.session.lastCompletionAt ?? b.entry.updatedAt}`,

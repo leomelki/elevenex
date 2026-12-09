@@ -11,6 +11,7 @@ import {
   orchestratorMessages as messages,
   orchestratorDecisions as decisions,
   orchestratorReceipts as receipts,
+  sessions,
 } from '../database/schema/index.js';
 import { sessionAgentPrompt } from '../sessions/session-agent-message.js';
 import {
@@ -46,7 +47,23 @@ export class OrchestratorAgentActions {
       throw new NotFoundException('The task has no assigned conversation.');
     return row;
   }
-  async message(input: LeadInput<'leadsMessageAgent'>, leadId?: number) {
+  /** The assignment conversation by default, or another live conversation in the task. */
+  private target(taskId: number, entry: { agentSessionId: number | null }, sessionId?: number) {
+    if (sessionId === undefined || sessionId === entry.agentSessionId) return entry.agentSessionId!;
+    const row = this.board.db
+      .select({ workspaceId: sessions.workspaceId, status: sessions.status, surface: sessions.surface })
+      .from(sessions)
+      .where(eq(sessions.id, sessionId))
+      .get();
+    if (!row || row.workspaceId !== taskId || row.surface !== 'session' || row.status === 'archived')
+      throw new ConflictException('Choose a live conversation in this task from lead_board.');
+    return sessionId;
+  }
+  async message(
+    input: LeadInput<'leadsMessageAgent'>,
+    leadId?: number,
+    sessionId?: number,
+  ) {
     const task = this.ownership.task(
       input.taskId,
       input.expectedOwnershipVersion,
@@ -56,8 +73,9 @@ export class OrchestratorAgentActions {
       throw new ConflictException('This task has changed owner.');
     const lead = this.board.active(task.ownerOrchestratorId);
     const entry = this.entry(task.id, lead.id);
+    const targetId = this.target(task.id, entry, sessionId);
     const key = `message:${lead.id}:${input.requestId}`;
-    const hash = fingerprint(input);
+    const hash = fingerprint(sessionId === undefined ? input : { ...input, sessionId });
     this.board.db.transaction((tx) => {
       const prior = tx
         .select()
@@ -88,13 +106,13 @@ export class OrchestratorAgentActions {
           fingerprint: hash,
           orchestratorId: lead.id,
           taskId: task.id,
-          sessionId: entry.agentSessionId!,
+          sessionId: targetId,
           ownershipVersion: task.ownershipVersion,
           text: input.text,
         })
         .run();
     });
-    await this.deliver(entry.agentSessionId!);
+    await this.deliver(targetId);
     return { accepted: true };
   }
   private readonly delivery = new Map<number, Promise<void>>();
@@ -133,6 +151,10 @@ export class OrchestratorAgentActions {
       return;
     const lead = this.board.row(row.orchestratorId);
     if (lead.state !== 'active' || !lead.sessionId) return;
+    if (session.status === 'archived') return;
+    // A reopened task restores its conversations stopped; start one before sending.
+    if (session.status !== 'active' && session.status !== 'running')
+      await this.sessions.start(sessionId);
     // Keep ownership of pending messages until the native dispatch fence.
     let busy = false;
     try {
@@ -188,7 +210,11 @@ export class OrchestratorAgentActions {
       throw error;
     }
   }
-  async stop(input: LeadInput<'leadsStopAgent'>, owner?: number) {
+  async stop(
+    input: LeadInput<'leadsStopAgent'>,
+    owner?: number,
+    sessionId?: number,
+  ) {
     const task = this.ownership.task(
       input.taskId,
       input.expectedOwnershipVersion,
@@ -198,10 +224,12 @@ export class OrchestratorAgentActions {
       throw new ConflictException('This task has changed owner.');
     const lead = this.board.active(task.ownerOrchestratorId),
       entry = this.entry(task.id, lead.id);
-    const session = await this.sessions.findOne(entry.agentSessionId!);
+    const session = await this.sessions.findOne(
+      this.target(task.id, entry, sessionId),
+    );
     this.ownership.task(task.id, input.expectedOwnershipVersion, lead.id);
     const key = `stop:${lead.id}:${input.requestId}`,
-      hash = fingerprint(input);
+      hash = fingerprint(sessionId === undefined ? input : { ...input, sessionId });
     const prior = this.board.db
       .insert(receipts)
       .values({ key, fingerprint: hash, result: 'dispatching' })
@@ -222,6 +250,10 @@ export class OrchestratorAgentActions {
     await this.runtime
       .getProvider(session.activeAgentProvider)
       .interrupt(session.id);
+    // An interrupted turn records no completion. Like the desktop Stop action,
+    // report the interruption so the entry and activity counts stop showing it
+    // as working.
+    this.sessions.emit('session-turn-interrupted', { sessionId: session.id });
     this.board.db
       .update(receipts)
       .set({ result: 'stopped' })
