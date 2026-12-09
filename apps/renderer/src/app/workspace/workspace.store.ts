@@ -115,6 +115,9 @@ export class WorkspaceStore {
   readonly chatStreamScopeId = this.chatStreamScope.asReadonly();
   /** The engine advertises Leads; the device preference separately decides visibility. */
   readonly leadsAvailable = signal(false);
+  private readonly advertisedLeadsScope = signal<string | null>(null);
+  /** A cache identity that survives reconnects to this workspace. */
+  readonly navigationEpoch = signal(0);
   /** Changes when lead/decision state changes; feature stores refetch only then. */
   readonly leadsRevision = signal<number | null>(null);
   readonly leadChanges = signal<WorkspaceRevision['leadChanges']>(undefined);
@@ -142,6 +145,11 @@ export class WorkspaceStore {
   readonly sessionArchiveUndo = signal<{ readonly scopeId: string; readonly session: WorkspaceSession; readonly group?: boolean } | null>(null);
   readonly scopeId = signal<string | null>(null);
   readonly offline = computed(() => !!this.scopeId() && (this.backend.state().scope?.id !== this.scopeId() || this.restoring() && !!this.chosen() && this.chosen()?.scopeId !== this.scopeId()));
+  /** A live lease that has confirmed Leads support. Cached capability survives an outage. */
+  readonly leadsScopeId = computed(() => {
+    const scope = this.scopeId();
+    return this.enabled() && this.backend.state().scope?.id === scope && this.advertisedLeadsScope() === scope ? scope : null;
+  });
   readonly asOf = signal<number | null>(null);
   readonly asOfLabel = computed(() => { const at = this.asOf(); return at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''; });
   private readonly journal = inject(WorkspaceWritingJournal, { optional: true });
@@ -375,16 +383,17 @@ export class WorkspaceStore {
         else this.reset(next);
         if (next) {
           this.loading.set(true);
-          this.observer = new WorkspaceNavigationObserver(this.document, async () => {
+          const observer = new WorkspaceNavigationObserver(this.document, async () => {
             const result = await this.bridge.workspaceRevision(next);
-            if (result.ok) this.applyCapabilities(next, result.value);
+            if (result.ok && this.observer === observer) this.applyCapabilities(next, result.value);
             return result;
           }, () => this.valid(next) && this.navigationReady(), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: async (after, requestId) => {
             const wait = () => this.bridge.workspaceWait(next, { after, requestId });
             const result = await (this.canRevealRun() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait());
-            if (result.ok) this.applyCapabilities(next, result.value);
+            if (result.ok && this.observer === observer) this.applyCapabilities(next, result.value);
             return result;
           }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) }, this.visibility.nativeHidden);
+          this.observer = observer;
         }
       });
     });
@@ -411,6 +420,7 @@ export class WorkspaceStore {
   private suspend(): void {
     if (this.suspended) return;
     this.suspended = true; this.asOf.set(Date.now()); this.outageTasks = this.taskRecords();
+    this.advertisedLeadsScope.set(null);
     this.outbox?.connect(null); this.taskOutbox.connect(null); this.sessionOutbox.connect(null);
     this.closeUndo.set(null); this.archiveUndo.set(null); this.sessionArchiveUndo.set(null);
     this.revision++; this.listRevision++; this.preparationRevision++;
@@ -503,9 +513,9 @@ export class WorkspaceStore {
     }
     if (!this.capable) {
       const capability = await this.read(scope, () => this.bridge.workspaceRevision(scope));
-      this.applyCapabilities(scope, capability);
       if (!this.current(scope, revision)) return;
       if (!capability || capability.version !== 1) { this.loading.set(false); this.error.set(this.error() ?? 'This backend needs an update before it can open the workspace.'); return; }
+      this.applyCapabilities(scope, capability);
       this.capable = true;
     }
     const saved = this.restoring() ? this.resumeContext : null;
@@ -1739,8 +1749,8 @@ export class WorkspaceStore {
     return null;
   }
   private valid(scope: string): boolean { return !this.disposed && this.scopeId() === scope && this.backend.state().scope?.id === scope; }
-  private applyCapabilities(scope: string, capability: WorkspaceRevision | null): void {
-    if (!this.valid(scope)) return;
+  private applyCapabilities(scope: string, capability: WorkspaceRevision): void {
+    if (!this.valid(scope) || this.suspended || capability.version !== 1) return;
     this.chatStreamScope.set(capability?.chatStream ? scope : null);
     this.taskRequestsAvailable.set(capability?.taskRequests === true);
     this.commitPanelAvailable.set(capability?.commitPanel === true);
@@ -1757,11 +1767,13 @@ export class WorkspaceStore {
     this.sessionArchiveChildrenAvailable.set(capability?.sessionArchiveChildren === true);
     this.sessionArchiveHistoryAvailable.set(capability?.sessionArchiveHistory === true);
     this.leadsAvailable.set(capability?.leads === true);
+    this.advertisedLeadsScope.set(capability.leads === true ? scope : null);
     this.leadChanges.set(capability?.leadChanges);
     this.leadsRevision.set(capability?.leads === true ? capability.leadsRevision ?? null : null);
   }
   private current(scope: string, revision: number): boolean { return this.valid(scope) && this.revision === revision; }
   private reset(scope: string | null): void {
+    this.navigationEpoch.update(epoch => epoch + 1);
     this.chatStreamScope.set(null);
     this.taskAppsAvailable.set(false); this.agentTerminalsAvailable.set(false); this.appLink.set(null); this.terminalLink.set(null); this.restoreTerminal.set(false); this.appReveal.reset();
     this.taskArtefactsAvailable.set(false);
@@ -1780,7 +1792,7 @@ export class WorkspaceStore {
     this.collapsedTaskIds.set(new Set()); this.projectSessions.set([]);
     this.capable = false; this.archives.reset(); this.sessionArchiveHistoryAvailable.set(false); this.taskRequestsAvailable.set(false); this.commitPanelAvailable.set(false); this.sessionArchiveAvailable.set(false); this.sessionArchiveUndo.set(null); this.closeUndo.set(null);
     this.taskReviewAvailable.set(false);
-    this.leadsAvailable.set(false); this.leadsRevision.set(null); this.leadChanges.set(undefined);
+    this.leadsAvailable.set(false); this.advertisedLeadsScope.set(null); this.leadsRevision.set(null); this.leadChanges.set(undefined);
     this.observer?.dispose(); this.observer = undefined; this.projectPage.set(false); this.currentTaskCursor = undefined; this.currentProjectCursor = undefined;
     this.stopPreparation();
     this.archiveUndo.set(null);

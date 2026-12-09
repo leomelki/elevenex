@@ -52,7 +52,9 @@ export class LeadViewComponent {
   readonly active = input(true);
   readonly panelOpen = input(false);
   readonly machineName = input('the machine');
+  readonly reconnectAction = input('Reconnect');
   readonly panelToggle = output<void>();
+  readonly reconnectRequested = output<void>();
   /** An answer card's link to the agent session that asked. */
   readonly sourceRequested = output<SourceTarget>();
 
@@ -82,7 +84,7 @@ export class LeadViewComponent {
 
   /** The host workspace scopes chat and its history, including after close. */
   protected readonly chat = computed<ChatSelection | null>(() => {
-    const lead = this.lead(), scopeId = this.leads.scopeId();
+    const lead = this.lead(), scopeId = this.leads.viewing()?.scopeId;
     const pending = lead?.startupPending ?? !!this.detail()?.startup;
     return lead && scopeId && !pending && lead.sessionId !== null && lead.checkoutWorkspaceId !== null
       ? { scopeId, taskId: lead.checkoutWorkspaceId, sessionId: lead.sessionId } : null;

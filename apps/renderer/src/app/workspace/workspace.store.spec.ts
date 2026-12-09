@@ -138,6 +138,33 @@ it('publishes the lead revision and its targeted changes from a live navigation 
   expect(store.leadChanges()).toEqual(changes);
 });
 
+it('retains the Leads capability and task ownership while a reconnect probe fails', async () => {
+  const { store, bridge, start, emit } = setup();
+  const capability = ok({ revision: 1, version: 1, leads: true, leadsRevision: 4 } as const);
+  bridge.workspaceRevision.mockResolvedValue(capability);
+  bridge.workspaceTasks.mockResolvedValue(ok(page([{ ...task, ownerOrchestratorId: 7, ownershipVersion: 1 }])));
+  await start();
+  const epoch = store.navigationEpoch();
+  expect(store.leadsScopeId()).toBe('scope');
+
+  emit({ revision: 2, scope: null }); TestBed.tick();
+  expect(store.leadsScopeId()).toBeNull();
+  expect(store.taskOwners().get('3')?.leadId).toBe(7);
+
+  bridge.workspaceRevision.mockResolvedValue({ ok: false, error: { code: 'transport', message: 'Unavailable' } });
+  emit({ revision: 3, scope: { id: 'recovered', environment: { kind: 'local' } } }); TestBed.tick();
+  await settle();
+  await store.refresh();
+  expect(store.navigationEpoch()).toBe(epoch);
+  expect(store.leadsAvailable()).toBe(true);
+  expect(store.leadsScopeId()).toBeNull();
+  expect(store.taskOwners().get('3')?.leadId).toBe(7);
+
+  bridge.workspaceRevision.mockResolvedValue(capability);
+  await store.refresh();
+  expect(store.leadsScopeId()).toBe('recovered');
+});
+
 describe('Workspace resume', () => {
   const activeView: WorkspaceViewState = { panel: 'terminal', panelOpen: true, wideReview: false, closed: false, focused: true, filter: 'review', projectCursor: null, taskCursor: null };
   const savedClosedView: WorkspaceViewState = { ...activeView, closed: true, taskCursor: '2' };

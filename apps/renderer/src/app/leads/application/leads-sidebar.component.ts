@@ -4,6 +4,7 @@ import { SidebarPreferencesService } from '../../workspace/sidebar-preferences.s
 import { NeedsYouListComponent } from '../decisions/needs-you-list.component';
 import type { NeedsYouItem } from '../decisions/needs-you';
 import { LeadOutlineComponent } from '../lead-outline.component';
+import { ButtonComponent } from '../../ui';
 import { LeadsWorkspace } from './leads-workspace';
 
 /**
@@ -13,7 +14,7 @@ import { LeadsWorkspace } from './leads-workspace';
  */
 @Component({
   selector: 'ex-leads-sidebar',
-  imports: [NeedsYouListComponent, LeadOutlineComponent],
+  imports: [NeedsYouListComponent, LeadOutlineComponent, ButtonComponent],
   templateUrl: './leads-sidebar.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'leads-sidebar' },

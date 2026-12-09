@@ -43,11 +43,11 @@ export class LeadsStore {
 
   /** Engine capability, bridge support and the device opt-in must all agree. */
   readonly enabled = computed(() => this.preference.enabled() && this.workspace.leadsAvailable() && !!this.bridge.leadsList);
-  readonly scopeId = computed(() => this.enabled() && !this.workspace.offline() ? this.workspace.scopeId() : null);
+  readonly scopeId = computed(() => this.enabled() ? this.workspace.leadsScopeId() : null);
   private readonly projectFilter = computed(() => { const project = this.workspace.activeProject(); return project === 'all' ? null : Number(project); });
 
   private readonly summaryRecords = signal<readonly LeadSummary[]>([]);
-  readonly summaries = this.summaryRecords.asReadonly();
+  readonly summaries = computed(() => this.forProject(this.summaryRecords()));
   readonly hasMore = signal(false);
   readonly loading = signal(false);
   /** A next page (not a refresh) is being read. */
@@ -55,6 +55,10 @@ export class LeadsStore {
   readonly error = signal<string | null>(null);
   private cursor: string | null = null;
   private generation = 0;
+  private requestEpoch?: number;
+  private requestProject?: number | null;
+  private snapshotScope: string | null = null;
+  private listReload = 0;
   private listRead?: Promise<void>;
 
   private readonly detailRecords = signal<ReadonlyMap<number, LeadDetail>>(new Map());
@@ -67,7 +71,7 @@ export class LeadsStore {
   private readonly watchedDetails = signal<readonly number[]>([]);
 
   readonly main = signal<LeadsMainView | null>(null);
-  readonly selectedLeadId = computed(() => { const view = this.main(); return view?.kind === 'lead' && view.scopeId === this.scopeId() ? view.leadId : null; });
+  readonly selectedLeadId = computed(() => { const view = this.viewing(); return view?.kind === 'lead' ? view.leadId : null; });
   readonly selectedLead = computed(() => {
     const id = this.selectedLeadId();
     return id === null ? null : this.summaryRecords().find(lead => lead.id === id) ?? this.closedRecords().find(lead => lead.id === id) ?? this.detailRecords().get(id) ?? null;
@@ -78,12 +82,14 @@ export class LeadsStore {
    * Kept apart from the open window so neither list ever shows the other's rows.
    */
   private readonly closedRecords = signal<readonly LeadSummary[]>([]);
-  readonly closedLeads = this.closedRecords.asReadonly();
+  readonly closedLeads = computed(() => this.forProject(this.closedRecords()));
   readonly closedHasMore = signal(false);
   readonly closedLoading = signal(false);
   readonly closedError = signal<string | null>(null);
   private closedCursor: string | null = null;
   private closedGeneration = 0;
+  private closedReload = 0;
+  private closedRead?: Promise<void>;
   readonly selectedDetail = computed(() => { const id = this.selectedLeadId(); return id === null ? null : this.detailRecords().get(id) ?? null; });
 
   /** Explicit user folds (true = open); absent means open while selected. */
@@ -95,11 +101,12 @@ export class LeadsStore {
     this.taskFolds.update(folds => new Map([...[...folds].filter(([id]) => id !== taskId), [taskId, collapsed] as const].slice(-200)));
   }
 
-  /** Ownership applied optimistically until the task window reports that version. */
+  /** Move receipts bridge the gap until the task window reports that version. */
   private readonly ownershipOverrides = signal<ReadonlyMap<string, OwnershipOverride>>(new Map());
   readonly owners = computed<ReadonlyMap<string, TaskOwner>>(() => {
     const owners = new Map(this.workspace.taskOwners());
     for (const [taskId, owner] of this.ownershipOverrides()) {
+      if ((owners.get(taskId)?.version ?? this.workspace.taskOwnershipVersion(Number(taskId))) >= owner.version) continue;
       if (owner.leadId !== null) owners.set(taskId, { leadId: owner.leadId, version: owner.version }); else owners.delete(taskId);
     }
     return owners;
@@ -107,7 +114,8 @@ export class LeadsStore {
   /** The ownership version a move must expect, for led and unowned tasks alike. */
   ownershipVersion(taskId: number): number {
     const key = String(taskId);
-    return this.ownershipOverrides().get(key)?.version ?? this.workspace.taskOwners().get(key)?.version ?? this.workspace.taskOwnershipVersion(taskId);
+    const reported = this.workspace.taskOwners().get(key)?.version ?? this.workspace.taskOwnershipVersion(taskId);
+    return Math.max(reported, this.ownershipOverrides().get(key)?.version ?? 0);
   }
   readonly moving = signal<ReadonlySet<number>>(new Set());
   readonly lastMove = signal<OwnershipMove | null>(null);
@@ -128,16 +136,40 @@ export class LeadsStore {
   private disposed = false;
 
   constructor() {
-    // Scope, project or opt-in change: start a fresh bounded window.
+    // Keep the last successful page while its transport lease is replaced.
+    let previousEpoch: number | undefined, previousProject: number | null | undefined;
     effect(() => {
+      const epoch = this.workspace.navigationEpoch(), enabled = this.enabled();
       const scope = this.scopeId(), project = this.projectFilter();
-      void project; untracked(() => this.reset(scope));
+      const newWorkspace = epoch !== previousEpoch || !enabled;
+      const newProject = project !== previousProject;
+      previousEpoch = epoch; previousProject = project;
+      untracked(() => {
+        this.invalidateRequests();
+        this.requestEpoch = epoch;
+        this.requestProject = project;
+        if (newWorkspace) this.clearSnapshot();
+        if (newProject) { this.cursor = null; this.hasMore.set(false); }
+        if (!scope) { this.hasMore.set(false); return; }
+        this.snapshotScope = scope;
+        const view = this.main();
+        if (view && view.scopeId !== scope) this.main.set({ ...view, scopeId: scope });
+        void this.reloadList();
+        this.reloadDetails();
+      });
     });
-    // The Closed view reads closed leads; leaving it drops them. Reopening reads a fresh first page.
+    // Leaving Closed drops its snapshot. A lease change only invalidates its requests.
     effect(() => {
-      const closed = this.workspace.closed(), scope = this.scopeId();
+      const closed = this.enabled() && this.workspace.closed(), scope = this.scopeId();
+      void this.workspace.navigationEpoch();
       void this.projectFilter();
-      untracked(() => this.resetClosed(closed && scope !== null));
+      untracked(() => {
+        this.closedGeneration++;
+        this.closedRead = undefined; this.closedCursor = null;
+        this.closedHasMore.set(false); this.closedError.set(null); this.closedLoading.set(false);
+        if (!closed) this.closedRecords.set([]);
+        if (closed && scope) void this.reloadClosed();
+      });
     });
     // Engine revision change: refetch only the loaded window and visible detail.
     // The first revision seen for a scope is covered by the reset's initial read.
@@ -152,7 +184,7 @@ export class LeadsStore {
         const changes=this.workspace.leadChanges?.();
         const delta=changes?.from===previous.revision?changes:undefined;
         void this.reloadList(); this.reloadDetails(delta?.ids);
-        if ((!delta || delta.closed) && this.workspace.closed() && !this.closedLoading()) void this.readClosed(null);
+        if ((!delta || delta.closed) && this.workspace.closed()) void this.reloadClosed();
       });
     });
     // Load detail for leads whose plan is visible, evicting the rest.
@@ -165,7 +197,7 @@ export class LeadsStore {
         for (const id of wanted) if (!kept.has(id)) void this.loadDetail(id);
       });
     });
-    // A task window that reports the moved version retires the optimistic override.
+    // A task window that reports the moved version retires the receipt.
     effect(() => {
       const reported = this.workspace.taskOwners(), overrides = this.ownershipOverrides();
       if (!overrides.size) return;
@@ -176,10 +208,11 @@ export class LeadsStore {
     // Choosing a session in navigation returns the main area to that chat.
     let previous = this.workspace.selected();
     effect(() => {
-      const selected = this.workspace.selected();
+      const selected = this.workspace.selected(), restoring = this.workspace.restoring();
       if (selected === previous) return;
+      const sameSession = selected?.taskId === previous?.taskId && selected?.sessionId === previous?.sessionId;
       previous = selected;
-      if (selected) untracked(() => { if (this.main()?.kind !== 'queue') this.main.set(null); });
+      if (selected && !restoring && !sameSession) untracked(() => { if (this.main()?.kind !== 'queue') this.main.set(null); });
     });
     inject(DestroyRef).onDestroy(() => { this.disposed = true; this.generation++; });
   }
@@ -195,7 +228,7 @@ export class LeadsStore {
     for (const id of this.watchedDetails()) if (!ids.includes(id)) ids.push(id);
     for (const [id, open] of this.folds()) {
       const leadId = Number(id);
-      if (open && !ids.includes(leadId) && this.summaryRecords().some(lead => lead.id === leadId)) ids.push(leadId);
+      if (open && !ids.includes(leadId) && this.summaries().some(lead => lead.id === leadId)) ids.push(leadId);
     }
     return ids.slice(0, detailLimit);
   }, { equal: (a, b) => a.length === b.length && a.every((id, index) => id === b[index]) });
@@ -210,7 +243,7 @@ export class LeadsStore {
   }
 
   open(view: LeadsMainView['kind'], options: { readonly leadId?: number; readonly key?: string | null; readonly mode?: 'task' | 'lead' } = {}): void {
-    const scopeId = this.scopeId();
+    const scopeId = this.scopeId() ?? (view === 'lead' && this.enabled() ? this.snapshotScope : null);
     if (!scopeId) return;
     if (view === 'lead' && options.leadId !== undefined) this.main.set({ kind: 'lead', scopeId, leadId: options.leadId });
     else if (view === 'queue') this.main.set({ kind: 'queue', scopeId, key: options.key ?? null });
@@ -229,7 +262,10 @@ export class LeadsStore {
   }
   openDecision(decisionId: number): void { this.open('queue', { key: `decision:${decisionId}` }); }
   /** What the main area shows for this scope, for “is the person looking at it” checks. */
-  readonly viewing = computed(() => { const view = this.main(); return view && view.scopeId === this.scopeId() ? view : null; });
+  readonly viewing = computed(() => {
+    const view = this.main();
+    return this.enabled() && view && (view.kind === 'lead' || view.scopeId === this.scopeId()) ? view : null;
+  });
   setFold(leadId: string, open: boolean): void {
     this.folds.update(folds => new Map([...folds].filter(([id]) => id !== leadId)).set(leadId, open));
     if (this.folds().size > 64) this.folds.update(folds => new Map([...folds].slice(-64)));
@@ -237,30 +273,41 @@ export class LeadsStore {
 
   /** Reads the next closed page; the first page is read when the Closed view opens. */
   async loadMoreClosed(): Promise<void> {
-    if (this.closedCursor && !this.closedLoading()) await this.readClosed(this.closedCursor);
+    if (this.closedRead) return;
+    if (this.closedError()) await this.reloadClosed();
+    else if (this.closedCursor) await this.readClosed(this.closedCursor);
   }
 
-  private resetClosed(read: boolean): void {
-    this.closedGeneration++;
-    this.closedRecords.set([]); this.closedCursor = null; this.closedHasMore.set(false); this.closedError.set(null); this.closedLoading.set(false);
-    if (read) void this.readClosed(null);
-  }
-
-  private async readClosed(cursor: string | null): Promise<void> {
-    const scope = this.scopeId();
+  private async reloadClosed(): Promise<void> {
+    const scope = this.scopeId(), generation = this.generation, closedGeneration = this.closedGeneration, reload = ++this.closedReload;
     if (!scope) return;
+    while (this.closedRead) {
+      await this.closedRead;
+      if (!this.current(scope, generation) || closedGeneration !== this.closedGeneration || reload !== this.closedReload) return;
+    }
+    await this.readClosed(null, Math.max(leadPage, Math.min(100, this.closedLeads().length)));
+  }
+
+  private readClosed(cursor: string | null, limit = leadPage): Promise<void> {
+    const scope = this.scopeId();
+    if (!scope) return Promise.resolve();
     const generation = this.generation, closedGeneration = this.closedGeneration, projectId = this.projectFilter();
     this.closedLoading.set(true);
-    const result = await callLead(this.bridge, 'leadsList', scope, { state: 'closed', limit: leadPage, ...(cursor ? { cursor } : {}), ...(projectId !== null ? { projectId } : {}) });
-    if (!this.current(scope, generation) || closedGeneration !== this.closedGeneration) return;
-    this.closedLoading.set(false);
-    if (!result.ok) { this.closedError.set(result.error.message); return; }
-    this.closedError.set(null);
-    // An older engine ignores the filter: keep only closed rows so the lists never mix.
-    const items = result.value.items.filter(lead => lead.state === 'closed');
-    this.closedRecords.update(previous => cursor ? mergeById(previous, items) : items);
-    this.closedCursor = result.value.nextCursor;
-    this.closedHasMore.set(!!result.value.nextCursor);
+    const read = (async () => {
+      const result = await callLead(this.bridge, 'leadsList', scope, { state: 'closed', limit, ...(cursor ? { cursor } : {}), ...(projectId !== null ? { projectId } : {}) });
+      if (!this.current(scope, generation) || closedGeneration !== this.closedGeneration || !this.workspace.closed()) return;
+      if (!result.ok) { this.closedError.set(result.error.message); return; }
+      this.closedError.set(null);
+      // Older engines may ignore the state filter.
+      const items = result.value.items.filter(lead => lead.state === 'closed');
+      this.closedRecords.update(previous => cursor ? mergeById(previous, items) : items);
+      this.closedCursor = result.value.nextCursor;
+      this.closedHasMore.set(!!result.value.nextCursor);
+    })().finally(() => {
+      if (this.closedRead === read) { this.closedRead = undefined; this.closedLoading.set(false); }
+    });
+    this.closedRead = read;
+    return read;
   }
 
   async loadMore(): Promise<void> {
@@ -268,22 +315,43 @@ export class LeadsStore {
     await this.readList(this.cursor);
   }
 
-  private reset(scope: string | null): void {
-    this.generation++;
-    this.listRead = undefined; this.cursor = null; this.detailReads.clear(); this.detailTickets.clear();
-    this.summaryRecords.set([]); this.detailRecords.set(new Map()); this.detailErrors.set(new Map());
-    this.hasMore.set(false); this.error.set(null); this.loading.set(false); this.loadingMore.set(false); this.ownershipOverrides.set(new Map());
-    this.moving.set(new Set()); this.lastMove.set(null); this.takenOver.set(new Map()); this.moveError.set(null); this.uncertain.set(null);
-    this.messageStates.set(new Map()); this.rules.set(null); this.creating.set(null);
-    this.resetClosed(false);
-    const view = this.main();
-    if (view && view.scopeId !== scope) this.main.set(null);
-    if (scope) void this.readList(null);
+  private forProject(records: readonly LeadSummary[]): readonly LeadSummary[] {
+    if (!this.enabled()) return [];
+    const project = this.projectFilter();
+    return project === null ? records : records.filter(lead => lead.projectId === project);
   }
 
-  private async reloadList(): Promise<void> {
-    if (this.listRead) { await this.listRead; }
-    await this.readList(null, Math.max(leadPage, Math.min(100, this.summaryRecords().length)));
+  private invalidateRequests(): void {
+    this.generation++;
+    this.listRead = undefined; this.detailReads.clear(); this.detailTickets.clear();
+    this.detailErrors.set(new Map()); this.error.set(null); this.loading.set(false); this.loadingMore.set(false);
+    this.moving.set(new Set()); this.rules.set(null);
+    if (this.busy()) this.uncertain.set('The change to this lead could not be confirmed. Check its state before trying again.');
+    this.busy.set(false);
+    this.messageStates.update(states => new Map([...states].map(([id, state]) =>
+      [id, state === 'sending' ? { error: 'Not confirmed. Check the agent before sending again.' } : state] as const)));
+    this.creating.update(creation => creation?.error === null
+      ? { ...creation, error: 'The machine did not confirm the new lead. Try again to check; it will not start twice.', uncertain: true }
+      : creation);
+  }
+
+  private clearSnapshot(): void {
+    this.snapshotScope = null;
+    this.summaryRecords.set([]); this.closedRecords.set([]); this.detailRecords.set(new Map());
+    this.cursor = null; this.hasMore.set(false); this.ownershipOverrides.set(new Map());
+    this.lastMove.set(null); this.takenOver.set(new Map()); this.moveError.set(null); this.uncertain.set(null);
+    this.messageStates.set(new Map()); this.creating.set(null); this.main.set(null);
+    this.folds.set(new Map()); this.taskFolds.set(new Map()); this.sectionCollapsed.set(false);
+  }
+
+  async reloadList(): Promise<void> {
+    const scope = this.scopeId(), generation = this.generation, reload = ++this.listReload;
+    if (!scope) return;
+    while (this.listRead) {
+      await this.listRead;
+      if (!this.current(scope, generation) || reload !== this.listReload) return;
+    }
+    await this.readList(null, Math.max(leadPage, Math.min(100, this.summaries().length)));
   }
 
   /** One in-flight list read per generation; a newer scope/project discards it. */
@@ -323,6 +391,7 @@ export class LeadsStore {
     this.detailTickets.set(leadId, ticket);
     const read = (async () => {
       if (existing) await existing;
+      if (!this.current(scope, generation) || !latest() || !this.visibleDetailIds().includes(leadId)) return;
       const result = await callLead(this.bridge, 'leadsGet', scope, leadId);
       if (!this.current(scope, generation) || !latest()) return;
       if (!result.ok) { this.detailErrors.update(errors => new Map(errors).set(leadId, result.error.message)); return; }
@@ -406,12 +475,15 @@ export class LeadsStore {
 
   /** Reconciles after an unknown outcome by reading durable state, then allows new mutations. */
   async reconcile(): Promise<void> {
-    this.uncertain.set(null);
+    const scope = this.scopeId(), generation = this.generation;
+    if (!scope) return;
     await this.reloadList();
+    if (!this.current(scope, generation) || this.error()) return;
     this.reloadDetails();
+    this.uncertain.set(null);
   }
 
-  /** Take over: the task becomes yours at once; the receipt drives the toast. */
+  /** Take over: only a confirmed release puts the task in your list. */
   releaseTask(taskId: number, titles: { readonly task: string; readonly lead: string }): Promise<boolean> {
     return this.move(taskId, 'release', null, titles);
   }
@@ -421,14 +493,13 @@ export class LeadsStore {
   }
 
   private async move(taskId: number, kind: 'release' | 'adopt', leadId: number | null, titles: { readonly task: string; readonly lead: string }): Promise<boolean> {
-    const scope = this.workspace.scopeId(), key = String(taskId);
-    if (!scope || scope !== this.scopeId() || this.moving().has(taskId)) return false;
+    const scope = this.scopeId(), key = String(taskId);
+    if (!scope || this.moving().has(taskId)) return false;
     const previous = this.owners().get(key) ?? null;
     const expectedOwnershipVersion = this.ownershipVersion(taskId);
     if (kind === 'release' && !previous) return false;
     const generation = this.generation;
     this.moving.update(ids => new Set(ids).add(taskId)); this.moveError.set(null);
-    this.ownershipOverrides.update(overrides => new Map(overrides).set(key, { leadId: kind === 'adopt' ? leadId : null, version: expectedOwnershipVersion + 1 }));
     try {
       const requestId = crypto.randomUUID();
       const result = kind === 'release'
@@ -436,7 +507,6 @@ export class LeadsStore {
         : await callLead(this.bridge, 'leadsAdoptTask', scope, { taskId, leadId: leadId!, expectedOwnershipVersion, requestId });
       if (!this.current(scope, generation)) return false;
       if (!result.ok) {
-        this.ownershipOverrides.update(overrides => { const next = new Map(overrides); next.delete(key); return next; });
         this.moveError.set(outcomeUnknown(result.error)
           ? 'The move could not be confirmed. The sidebar shows the last known owner until the machine reports it.'
           : result.error.message);
@@ -444,7 +514,12 @@ export class LeadsStore {
         return false;
       }
       const receipt = result.value;
-      this.ownershipOverrides.update(overrides => new Map(overrides).set(key, { leadId: receipt.ownerOrchestratorId, version: receipt.ownershipVersion }));
+      this.ownershipOverrides.update(overrides => {
+        const next = new Map(overrides);
+        next.delete(key);
+        next.set(key, { leadId: receipt.ownerOrchestratorId, version: receipt.ownershipVersion });
+        return new Map([...next].slice(-100));
+      });
       this.lastMove.set({ taskId, kind, receipt, previous, taskTitle: titles.task, leadTitle: titles.lead });
       this.takenOver.update(taken => {
         const next = new Map(taken); next.delete(taskId);
@@ -504,7 +579,8 @@ export class LeadsStore {
   }
 
   private current(scope: string, generation: number): boolean {
-    return !this.disposed && generation === this.generation && this.scopeId() === scope && this.backend.state().scope?.id === scope;
+    return !this.disposed && generation === this.generation && this.scopeId() === scope && this.backend.state().scope?.id === scope
+      && this.requestEpoch === this.workspace.navigationEpoch() && this.requestProject === this.projectFilter();
   }
 }
 

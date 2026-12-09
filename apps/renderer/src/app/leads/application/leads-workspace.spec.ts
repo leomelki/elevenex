@@ -18,33 +18,37 @@ const decision = { id: 12, leadId: 7, leadTitle: 'Checkout revamp', projectId: 1
 function setup(enabled: boolean) {
   const tasks = signal<readonly TaskOutline[]>([ownTask, ledTask]);
   const owners = signal<ReadonlyMap<string, TaskOwner>>(new Map([['3', { leadId: 7, version: 1 }]]));
+  const summaries = signal<readonly Partial<LeadSummary>[]>([lead]);
   TestBed.configureTestingModule({ providers: [LeadsWorkspace,
     { provide: WorkspaceStore, useValue: { tasks, projects: signal<readonly Project[]>([]), activeProject: signal('all'), repositories: signal([]), sessionFacts: signal(new Map()) } },
-    { provide: LeadsStore, useValue: { enabled: signal(enabled), owners, details: signal(new Map()), summaries: signal<readonly Partial<LeadSummary>[]>([lead]), selectedDetail: signal(null) } },
+    { provide: LeadsStore, useValue: { enabled: signal(enabled), owners, details: signal(new Map()), summaries, selectedDetail: signal(null) } },
     { provide: DecisionsStore, useValue: { open: signal<readonly Partial<LeadDecision>[]>([decision]) } },
   ] });
-  return { model: TestBed.inject(LeadsWorkspace), tasks, owners };
+  return { model: TestBed.inject(LeadsWorkspace), owners, summaries };
 }
 
 afterEach(() => TestBed.resetTestingModule());
 
 describe('LeadsWorkspace', () => {
-  it('keeps every task yours and adds nothing while Leads are off', () => {
+  it('keeps lead-owned tasks out of your list when Leads are off', () => {
     const { model } = setup(false);
-    expect(model.ownTasks().map(task => task.id)).toEqual(['1', '3']);
+    expect(model.ownTasks().map(task => task.id)).toEqual(['1']);
     expect(model.needsYou()).toEqual([]);
   });
 
   it('moves led tasks under their lead and merges Needs you oldest first', () => {
-    const { model, owners } = setup(true);
+    const { model, owners, summaries } = setup(true);
     expect(model.ownTasks().map(task => task.id)).toEqual(['1']);
     expect([...model.ledTasks().keys()]).toEqual(['3']);
     // A led agent's routed question is not yours; its decision and the stuck lead are.
     expect(model.needsYou().map(item => item.key)).toEqual(['decision:12', 'stuck:7', 'attention:1:10']);
     expect(model.runningSummary()).toBe('1 lead, 2 agents working');
-    // A task whose lead isn't loaded (later page, failed read) stays in your list.
+    // Neither a missing page nor an owner outside the loaded window changes ownership.
+    summaries.set([]);
+    expect(model.ownTasks().map(task => task.id)).toEqual(['1']);
+    summaries.set([lead]);
     owners.set(new Map([['3', { leadId: 99, version: 1 }]]));
-    expect(model.ownTasks().map(task => task.id)).toEqual(['1', '3']);
+    expect(model.ownTasks().map(task => task.id)).toEqual(['1']);
     expect(model.ledTasks().size).toBe(0);
     owners.set(new Map());
     expect(model.ownTasks().map(task => task.id)).toEqual(['1', '3']);

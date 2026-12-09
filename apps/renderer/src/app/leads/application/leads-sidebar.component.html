@@ -1,7 +1,7 @@
 @if (model.needsYou().length) {
   <ex-needs-you-list [items]="model.needsYou()" [selectedKey]="queueKey()" [now]="model.now()" (selected)="openItem($event)" (focusExit)="focusNextSection()" />
 }
-@if (model.rows().length || leads.loading()) {
+@if (model.rows().length || leads.loading() || leads.hasMore()) {
   <ex-lead-outline
     [leads]="model.rows()" [tasks]="model.ledTasks()" [hasMoreLeads]="leads.hasMore()" [loadingMoreLeads]="leads.loadingMore()"
     [selectedLead]="selectedLead()" [selectedTask]="selectedTask()" [selectedSession]="store.selectedSessionId()" [reveal]="reveal()"
@@ -13,5 +13,5 @@
     (plannedSelected)="openLead($event.leadId)" (moreLeadsRequested)="leads.loadMore()" (newLead)="leads.open('start', { mode: 'lead' })" />
 }
 @if (leads.error(); as error) {
-  <p class="leads-error" role="alert">{{ error }}</p>
+  <p class="leads-error" role="alert">{{ error }} <button exButton size="sm" variant="ghost" [disabled]="leads.loading()" (click)="leads.reloadList()">Try again</button></p>
 }

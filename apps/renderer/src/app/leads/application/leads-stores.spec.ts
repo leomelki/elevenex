@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { signal } from '@angular/core';
+import { computed, signal } from '@angular/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BackendClientState, BackendResult, ElevenexBridge, LeadDecision, LeadInput, LeadOperation, LeadResult, LeadSummary } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
@@ -34,9 +34,11 @@ type Handler<K extends LeadOperation> = (input: LeadInput<K>) => Promise<Backend
 function setup(options: { readonly enabled?: boolean; readonly capability?: boolean } = {}) {
   // The workspace scope becomes current only after the backend lease is known, as in the app.
   const scope = signal<string | null>(null);
+  const offline = signal(false);
   const owners = signal<ReadonlyMap<string, TaskOwner>>(new Map([['3', { leadId: 7, version: 1 }]]));
   const workspace = {
-    scopeId: scope, offline: signal(false), activeProject: signal('all'),
+    scopeId: scope, offline, activeProject: signal('all'), restoring: signal(false), navigationEpoch: signal(1),
+    leadsScopeId: computed(() => offline() ? null : scope()),
     leadsAvailable: signal(options.capability ?? true), leadsRevision: signal<number | null>(1), closed: signal(false),
     taskOwners: owners, selected: signal<WorkspaceSelection | null>(null), taskSelection: signal<{ scopeId: string; taskId: number } | null>(null),
     taskOwnershipVersion: () => 0, refresh: vi.fn(async () => undefined),
@@ -111,26 +113,95 @@ describe('LeadsStore', () => {
     expect(reads()).toBe(before + 1);
   });
 
-  it('takes over optimistically, rolls back on failure and keeps an exact Undo receipt', async () => {
+  it('keeps the active lead and plan through an outage and revalidates on a new lease at the same revision', async () => {
+    const test = setup();
+    await test.start();
+    test.leads.open('lead', { leadId: 7 });
+    await settle();
+    const detail = test.leads.selectedDetail();
+    expect(detail?.id).toBe(7);
+    let finishOldRead!: (value: BackendResult<LeadResult<'leadsList'>>) => void;
+    test.handlers.leadsList = () => new Promise(resolve => { finishOldRead = resolve; });
+    const stale = test.leads.reloadList();
+
+    test.emitBackend({ revision: 2, scope: null });
+    test.workspace.offline.set(true);
+    await settle();
+    const calls = test.calls.length;
+    expect(test.leads.summaries()).toEqual([lead]);
+    expect(test.leads.selectedDetail()).toBe(detail);
+    expect(test.leads.selectedLeadId()).toBe(7);
+    expect(await test.leads.releaseTask(3, { task: 'Task', lead: 'Lead' })).toBe(false);
+    expect(test.calls).toHaveLength(calls);
+
+    test.handlers.leadsList = async () => fail('http', 'Try again later');
+    test.emitBackend({ revision: 3, scope: { id: 'recovered', environment: { kind: 'local' } } });
+    test.scope.set('recovered');
+    test.workspace.offline.set(false);
+    await settle();
+    expect(test.leads.viewing()).toMatchObject({ scopeId: 'recovered', leadId: 7 });
+    expect(test.leads.error()).toBe('Try again later');
+    expect(test.leads.summaries().map(item => item.id)).toEqual([7]);
+    finishOldRead(ok({ items: [], nextCursor: null }));
+    await stale;
+    expect(test.leads.summaries().map(item => item.id)).toEqual([7]);
+
+    test.handlers.leadsList = async () => ok({ items: [{ ...lead, title: 'Updated lead', version: 5 }], nextCursor: null });
+    await test.leads.reloadList();
+    expect(test.leads.selectedLead()?.title).toBe('Updated lead');
+    expect(test.leads.error()).toBeNull();
+  });
+
+  it('clears cached leads and their selection when the workspace changes', async () => {
+    const test = setup();
+    await test.start();
+    test.leads.open('lead', { leadId: 7 });
+    await settle();
+    test.workspace.navigationEpoch.update(epoch => epoch + 1);
+    test.scope.set('other-machine');
+    test.handlers.leadsList = () => new Promise(() => {});
+    await settle();
+    expect(test.leads.summaries()).toEqual([]);
+    expect(test.leads.details().size).toBe(0);
+    expect(test.leads.viewing()).toBeNull();
+  });
+
+  it('keeps the owner until takeover is confirmed and keeps an exact Undo receipt', async () => {
     const test = setup();
     await test.start();
     test.handlers.leadsReleaseTask = async () => fail('http', 'ownership_changed');
     const failed = test.leads.releaseTask(3, { task: 'Remove v1 coupons', lead: 'Checkout revamp' });
-    expect(test.leads.owners().has('3')).toBe(false);
+    expect(test.leads.owners().get('3')).toEqual({ leadId: 7, version: 1 });
     expect(await failed).toBe(false);
     expect(test.leads.owners().get('3')).toEqual({ leadId: 7, version: 1 });
     expect(test.leads.moveError()).toBe('ownership_changed');
 
     test.handlers.leadsReleaseTask = async input => ok({ taskId: input.taskId, ownerOrchestratorId: null, ownershipVersion: 2, withdrawnDecisions: 1, droppedQueuedMessages: 1 });
     expect(await test.leads.releaseTask(3, { task: 'Remove v1 coupons', lead: 'Checkout revamp' })).toBe(true);
+    expect(test.leads.owners().has('3')).toBe(false);
     expect(test.calls.at(-1)?.input).toMatchObject({ taskId: 3, expectedOwnershipVersion: 1 });
     const move = test.leads.lastMove()!;
     expect(move.previous).toEqual({ leadId: 7, version: 1 });
     expect(test.leads.canUndo(move)).toBe(true);
     // Another change to ownership makes Undo inexact; the receipt offers Give back instead.
     test.owners.set(new Map([['3', { leadId: 9, version: 3 }]]));
-    await settle();
     expect(test.leads.canUndo(move)).toBe(false);
+    expect(test.leads.owners().get('3')).toEqual({ leadId: 9, version: 3 });
+  });
+
+  it('keeps an interrupted takeover under its last confirmed owner until task records catch up', async () => {
+    const test = setup();
+    await test.start();
+    let finish!: (value: BackendResult<LeadResult<'leadsReleaseTask'>>) => void;
+    test.handlers.leadsReleaseTask = () => new Promise(resolve => { finish = resolve; });
+    const move = test.leads.releaseTask(3, { task: 'Task', lead: 'Lead' });
+    test.emitBackend({ revision: 2, scope: null });
+    test.workspace.offline.set(true);
+    await settle();
+    finish(ok({ taskId: 3, ownerOrchestratorId: null, ownershipVersion: 2, withdrawnDecisions: 0, droppedQueuedMessages: 0 }));
+    expect(await move).toBe(false);
+    expect(test.leads.owners().get('3')).toEqual({ leadId: 7, version: 1 });
+    expect(test.leads.moving().size).toBe(0);
   });
 
   it('reuses the request ID when an unconfirmed lead creation is retried', async () => {
@@ -205,6 +276,13 @@ describe('LeadsStore closed history', () => {
     await settle();
     expect(test.leads.closedError()).toBe('History unavailable');
     expect(test.leads.summaries().map(item => item.id)).toEqual([7]);
+    test.handlers.leadsList = async () => ok({ items: [closedLead], nextCursor: null });
+    await test.leads.loadMoreClosed();
+    expect(test.leads.closedLeads()).toEqual([closedLead]);
+    expect(test.leads.closedError()).toBeNull();
+    test.workspace.offline.set(true);
+    await settle();
+    expect(test.leads.closedLeads()).toEqual([closedLead]);
   });
 });
 

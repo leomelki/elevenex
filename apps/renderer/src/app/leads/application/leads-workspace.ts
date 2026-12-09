@@ -41,14 +41,9 @@ export class LeadsWorkspace {
     return owners;
   });
 
-  /**
-   * Your tasks: everything not shown under a lead. Without Leads, or when a
-   * task's lead isn't loaded (older engine, failed read, a later page), the task
-   * stays here so nothing ever disappears from the sidebar.
-   */
+  /** Task ownership comes from the task record and confirmed moves, independent of lead pagination. */
   readonly ownTasks = computed<readonly TaskOutline[]>(() => {
-    if (!this.enabled()) return this.workspace.tasks();
-    const owners = this.shownOwners();
+    const owners = this.leads.owners();
     return owners.size ? this.workspace.tasks().filter(task => !owners.has(task.id)) : this.workspace.tasks();
   });
 
@@ -106,8 +101,8 @@ export class LeadsWorkspace {
   readonly selectedSessionLead = computed(() => {
     const selected = this.workspace.selected();
     if (!selected || !this.enabled()) return null;
-    const leadId = this.shownOwners().get(String(selected.taskId));
-    const lead = leadId === undefined ? null : this.leads.summaries().find(item => item.id === leadId);
+    const leadId = this.leads.owners().get(String(selected.taskId))?.leadId;
+    const lead = leadId === undefined ? null : this.leads.summaries().find(item => item.id === leadId) ?? this.leads.details().get(leadId);
     if (!lead) return null;
     const decision = this.decisions.open().find(item => item.sourceSessionId === selected.sessionId && item.leadId === lead.id);
     return {

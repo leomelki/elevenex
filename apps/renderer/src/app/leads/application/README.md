@@ -15,8 +15,10 @@ Lead surfaces appear only when all of these hold:
 - the engine advertises `WorkspaceRevision.leads` (`WorkspaceStore.leadsAvailable`);
 - the desktop exposes the optional `leadsList` bridge method.
 
-Otherwise `LeadsWorkspace.ownTasks()` is the full task list, `TaskList` keeps its
-own attention shortcuts and the header **+** opens the ordinary New task dialog.
+With Leads hidden, `TaskList` keeps its own attention shortcuts and the header
+**+** opens the ordinary New task dialog. The task record's owner determines
+whether a task appears in your list, including while its lead page is loading,
+unavailable, or hidden by the device preference.
 
 When Leads are visible, the sidebar **+** opens Work Start with **Lead**
 selected. The **Task** tab and the New task shortcut still open Task mode.
@@ -26,7 +28,7 @@ selected. The **Task** tab and the New task shortcut still open Task mode.
 | Module | Owns |
 | --- | --- |
 | `leads-client.ts` | One named call per operation on the scope that supplied its IDs; missing methods are `unavailable`, thrown IPC failures are `outcome-unknown`. |
-| `LeadsStore` | Bounded lead summary pages per project, detail for visible/selected leads only (max 8), sidebar folds, main-area view (`lead`/`queue`/`start`), versioned lead edits, optimistic ownership moves with rollback and receipts, agent messages, rules. |
+| `LeadsStore` | Bounded lead summary pages per project, detail for visible/selected leads only (max 8), sidebar folds, main-area view (`lead`/`queue`/`start`), versioned lead edits, ownership moves and receipts, agent messages, rules. |
 | `DecisionsStore` | Open decision pages, side cache for settled/focused decisions, brief LRU, per-decision answer lifecycle (`saving → sent → acted`, `error`, `conflict`, `withdrawn`). |
 | `LeadsWorkspace` | Pure derivations: your tasks vs led tasks, lead rows, header view, merged Needs you list, a 30 s clock. |
 | `WorkStartController` | The shared Task and Lead draft, launch project and repository, branch search, harness choice and start requests. |
@@ -42,9 +44,12 @@ connected workspace (window) has its own instances and cleans them up with it.
 
 - Reads carry the scope and a generation; a reply for an older scope, project
   or detail request is dropped. Detail reads are coalesced per lead.
-- Refetches happen only when `WorkspaceRevision.leadsRevision` changes (from the
-  existing revision wait). The first revision of a scope is covered by the
-  initial read.
+- The last successful lead pages and visible plans stay available during a
+  disconnect. The workspace confirms Leads support on the new lease before
+  issuing requests. Reconnects revalidate the cached window even at the same
+  revision. Live updates use `WorkspaceRevision.leadsRevision` and its deltas.
+- A task keeps its displayed owner until a move receipt or a fresh task record
+  confirms the ownership change.
 - Mutations are never replayed. Lead edits send the lead's `version`; an
   unknown outcome sets `uncertain` and the view offers **Check now**
   (`reconcile()`), never a blind retry.

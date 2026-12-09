@@ -60,7 +60,7 @@ export class MachineWorkspaceComponent {
   readonly store = inject(WorkspaceStore);
   protected readonly leads = inject(LeadsStore);
   /** Lead, queue or WorkStart replaces the session chat while it belongs to the current scope. */
-  protected readonly leadsMain = computed(() => { const view = this.leads.main(); return view && view.scopeId === this.leads.scopeId() ? view : null; });
+  protected readonly leadsMain = this.leads.viewing;
   protected readonly leadPanel = computed(() => {
     if (this.queueLead() !== null) return true;
     const lead = this.leadsMain()?.kind === 'lead' ? this.leads.selectedLead() : null;

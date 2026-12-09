@@ -1,6 +1,6 @@
 @if (lead(); as lead) {
   @if (header(); as header) {
-    <ex-lead-header [lead]="header" [readOnly]="closed()" [tasksAvailable]="!!chat()" [panelOpen]="panelOpen()" (panelToggle)="panelToggle.emit()" (action)="act($event)" />
+    <ex-lead-header [lead]="header" [readOnly]="closed() || !leads.scopeId()" [tasksAvailable]="!!chat()" [panelOpen]="panelOpen()" (panelToggle)="panelToggle.emit()" (action)="act($event)" />
   } @else {
     <header class="lead-loading"><h1>{{ lead.title }}</h1>@if (detailError(); as error) { <span role="alert">{{ error }}</span><button exButton size="sm" (click)="leads.loadDetail(lead.id, true)">Try again</button> }</header>
   }
@@ -14,7 +14,7 @@
     <div class="lead-notice attention" role="status"><ex-status-glyph status="failed" [size]="14" /><span>{{ detail()?.error || 'The lead stopped responding.' }}</span><button exButton size="sm" [disabled]="leads.busy()" (click)="retry()">Retry</button></div>
   }
 
-  @switch (editor()) {
+  @switch (leads.scopeId() ? editor() : null) {
     @case ('rename') {
       <form class="lead-editor" data-lead-editor (submit)="$event.preventDefault(); rename(title.value)">
         <label for="lead-rename">Lead name</label>
@@ -97,12 +97,14 @@
   </section>
 
   @if (chat(); as selection) {
-    <ex-session-chat [selection]="selection" [active]="active()" [machineName]="machineName()" [streamAvailable]="workspace.chatStreamScopeId() === selection.scopeId"
+    <ex-session-chat [selection]="selection" [active]="active()" [machineName]="machineName()" [outageSince]="workspace.asOf()" [reconnectAction]="reconnectAction()" (reconnectRequested)="reconnectRequested.emit()" [streamAvailable]="workspace.chatStreamScopeId() === selection.scopeId"
       [sessionTitle]="lead.title" [archived]="closed()" [hostControls]="autonomyControl()" (hostControlChange)="setAutonomy($event)" archivedPlaceholder="This lead is closed · its chat is read only" messagePlaceholder="Message the lead…" [artefactsAvailable]="false" [nativeSidebar]="false" [mentionItems]="workspace.sessionMentionItems()"
       [exchangeProjection]="projection.project" [exchangeBefore]="leadBefore" [exchangeAfter]="leadAfter" />
   } @else {
     <section #startupPanel class="lead-preparing" aria-label="Lead startup" tabindex="-1" data-lead-focus>
-      @if (closed()) {
+      @if (!leads.scopeId()) {
+        <p>{{ lead.title }} will update when {{ machineName() }} is back.</p>
+      } @else if (closed()) {
         <p>{{ lead.title }} closed before its conversation started.</p>
       } @else {
         <div class="startup">
