@@ -27,10 +27,15 @@ export class LeadsSidebarComponent {
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   protected readonly selectedLead = computed(() => { const id = this.leads.selectedLeadId(); return id === null ? null : String(id); });
-  protected readonly selectedTask = computed(() => { const task = this.store.taskSelection(); return task && this.model.ledTasks().has(String(task.taskId)) ? String(task.taskId) : null; });
+  protected readonly selectedSession = this.model.sidebarSessionId;
+  protected readonly selectedTask = computed(() => {
+    if (this.selectedSession() === null) return null;
+    const task = this.store.taskSelection();
+    return task && this.model.ledTasks().has(String(task.taskId)) ? String(task.taskId) : null;
+  });
   protected readonly queueKey = computed(() => { const view = this.leads.main(); return view?.kind === 'queue' ? view.key : null; });
   /** While a lead's session is open, the outline reveals its row in place. */
-  protected readonly reveal = computed(() => { const id = this.selectedTask() && this.store.selectedSessionId(); return id ? { sessionId: id } : null; });
+  protected readonly reveal = computed(() => { const id = this.selectedTask() && this.selectedSession(); return id ? { sessionId: id } : null; });
 
   protected openItem(item: NeedsYouItem): void {
     // Your own session's question card is already answerable in its chat.

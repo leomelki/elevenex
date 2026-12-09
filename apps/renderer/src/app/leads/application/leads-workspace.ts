@@ -32,6 +32,9 @@ export class LeadsWorkspace {
 
   readonly enabled = this.leads.enabled;
 
+  /** The session stays available to resume while another view owns the main area. */
+  readonly sidebarSessionId = computed(() => this.leads.viewing() ? null : this.workspace.selectedSessionId());
+
   private readonly taskById = computed(() => new Map(this.workspace.tasks().map(task => [task.id, task] as const)));
 
   /** Owners whose lead row is loaded; a task is only moved under a lead the sidebar can show. */

@@ -28,6 +28,7 @@ export class WorkspaceNavigationComponent {
   protected readonly store = inject(WorkspaceStore);
   /** Present in the connected workspace; absent where navigation is composed without Leads. */
   protected readonly leads = inject(LeadsWorkspace, { optional: true });
+  protected readonly selectedSession = this.leads?.sidebarSessionId ?? this.store.selectedSessionId;
   /** Tasks a lead drives appear under that lead, not in your task list. */
   protected readonly ownTasks = computed(() => this.leads?.ownTasks() ?? this.store.tasks());
   protected readonly leadsShown = computed(() => this.leads?.enabled() === true && !this.store.closed());

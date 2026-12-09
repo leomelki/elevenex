@@ -2,7 +2,9 @@ import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import type { BackendResult, ElevenexBridge, TaskAppRun } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspace-fixture';
+import { LeadsWorkspaceFixture } from '../../../../preview/leads-workspace-fixture';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
+import { LeadsPreferenceService } from '../../leads/application/leads-preference.service';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
 
 async function settle(fixture: ComponentFixture<MachineWorkspaceComponent>): Promise<void> {
@@ -15,11 +17,14 @@ function setup(terminalOpen?: ElevenexBridge['taskTerminalOpenPort'], terminalCo
       terminalOpen ? { taskTerminalOpenPort: terminalOpen } : {}, terminalCopy ? { taskTerminalCopyPort: terminalCopy } : {}, openReview ? { taskReviewOpenWindow: openReview } : {}),
     deps: [ConnectedWorkspaceFixture],
   }] });
+  return { ...mountWorkspace(), platform: TestBed.inject(ConnectedWorkspaceFixture) };
+}
+function mountWorkspace() {
   const fixture = TestBed.createComponent(MachineWorkspaceComponent);
   fixture.componentRef.setInput('machine', { id: 'local', name: 'This Mac', kind: 'local', conn: 'live' });
   fixture.componentRef.setInput('active', true);
   fixture.detectChanges();
-  return { fixture, component: fixture.componentInstance, platform: TestBed.inject(ConnectedWorkspaceFixture), root: fixture.nativeElement as HTMLElement };
+  return { fixture, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
 }
 
 describe('Connected workspace composition', () => {
@@ -29,6 +34,41 @@ describe('Connected workspace composition', () => {
     vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
   });
   afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('selects either the lead or the current session in the sidebar', async ({ onTestFinished }) => {
+    TestBed.configureTestingModule({ providers: [
+      LeadsWorkspaceFixture, BackendClientService,
+      { provide: ELEVENEX_BRIDGE, useExisting: LeadsWorkspaceFixture },
+    ] });
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    TestBed.inject(LeadsPreferenceService).set('on');
+    const { fixture, root } = mountWorkspace();
+    await settle(fixture);
+    const lead = root.querySelector<HTMLButtonElement>('[data-focus-key="lead:7"]')!;
+    const ownSession = 'ex-task-list [data-session-id="101"] .select';
+    const ledSession = 'ex-lead-outline [data-session-id="231"] .select';
+    const currentRows = () => [...root.querySelectorAll('ex-workspace-navigation [aria-current="true"]')];
+
+    root.querySelector<HTMLButtonElement>(ownSession)!.click();
+    await settle(fixture);
+    expect(currentRows()).toEqual([root.querySelector(ownSession)]);
+
+    lead.click();
+    await settle(fixture);
+    expect(currentRows()).toEqual([lead]);
+    expect(root.querySelector('ex-lead-view')).not.toBeNull();
+
+    root.querySelector<HTMLButtonElement>('ex-lead-outline [data-task-id="23"] header .toggle')!.click();
+    await settle(fixture);
+    root.querySelector<HTMLButtonElement>(ledSession)!.click();
+    await settle(fixture);
+    expect(currentRows()).toEqual([root.querySelector(ledSession)]);
+    expect(root.querySelector('ex-lead-view')).toBeNull();
+
+    lead.click();
+    await settle(fixture);
+    expect(currentRows()).toEqual([lead]);
+  });
 
   it('mounts Terminal on first opening and retains its owner across panel switches', async () => {
     const { fixture, component, root } = setup();

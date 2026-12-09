@@ -23,6 +23,10 @@ unavailable, or hidden by the device preference.
 When Leads are visible, the sidebar **+** opens Work Start with **Lead**
 selected. The **Task** tab and the New task shortcut still open Task mode.
 
+Sidebar selection follows the main area across open and closed leads and task
+sessions. Opening a lead keeps the previous session available to resume and
+clears its row highlight. Selecting a session opens its chat.
+
 ## Owners
 
 | Module | Owns |
