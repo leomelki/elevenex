@@ -18,6 +18,7 @@ import { submitSessionPrompt } from '../mcp/tools/drive/session-prompt-delivery.
 import { untilSessionDeadline } from '../mcp/tools/session-deadline.js';
 import { latestConversationReply } from './conversation-export.service.js';
 import { sessionAssignmentReply } from './session-assignment-reply.js';
+import { LEAD_HANDOFF_GUIDANCE } from '../orchestrators/instructions.js';
 import { AgentRuntimeRegistryService } from './agent-runtime-registry.service.js';
 import type {
   AgentRuntimeEvent,
@@ -424,7 +425,12 @@ export class SessionCompletionNoticesService
       const leadUpdate = ready.some(row => row.orchestratorId && claimed.includes(row.id));
       const wakeId=leadUpdate?randomUUID():undefined;
       if(wakeId)this.outbox.bindWake(claimed,wakeId);
-      const text = leadUpdate ? [`[Elevenex lead update ${wakeId}]`, ...lines, 'Read lead_board for current ownership and unresolved decisions.'].join('\n\n') : [
+      const text = leadUpdate ? [
+        `[Elevenex lead update ${wakeId}]`,
+        ...lines,
+        'Read lead_board for current ownership and unresolved decisions.',
+        LEAD_HANDOFF_GUIDANCE,
+      ].join('\n\n') : [
           DELEGATION_UPDATE_HEADER,
         ...requested.map(delegationDecisionLine),
         ...lines,

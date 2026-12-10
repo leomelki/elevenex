@@ -71,7 +71,8 @@ export function orchestratorAuthority(
   if (tool.name === 'await_session_event')
     return {
       data: { waiting: false },
-      nextStep: 'You will be woken by an update. End your turn.',
+      nextStep:
+        'You will be woken by an update. Send any milestone handoff due now, then end your turn.',
     };
   if (tool.name === 'notify_user') {
     annotateTurn(service.board.db, ctx.agentSessionId!, { notable: true });
@@ -86,6 +87,8 @@ export function orchestratorAuthority(
           host.title,
         ),
       },
+      nextStep:
+        'The milestone is saved. Put the handoff in your final reply so the person can read it in lead chat.',
     };
   }
   if (tool.name === 'find_branches') {

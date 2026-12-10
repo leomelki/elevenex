@@ -10,6 +10,8 @@ Codex, Claude Code, Pi, OpenCode and Antigravity can host a lead. Install and si
 
 `finish_goal` saves the walkthrough and first completion time and adds a goal completion card to the turn. The lead stays in the open list and can take follow-up messages and work until the user closes it. The saved completion time remains available during follow-up work. Upgrading restores leads previously marked done to the open list and reads their first completion from saved walkthrough receipts.
 
+Leads give the person a chat handoff when a verified deliverable is ready to use or review, or when work reaches a blocker they cannot resolve. This can happen while tasks or decisions are still open. The lead's `notify_user` call saves a milestone brief and keeps its reply visible in chat when the turn was triggered by an automatic update. The reply explains what is ready, what was verified, where to find the work, and what remains. A completed goal also gets a final chat handoff.
+
 Leads run with the native access of a full-access session. Their native tools can run commands and modify files wherever the engine account and CLI policies permit. The coordination prompt directs all repository work, including one-line changes, into ordinary task sessions. The autonomy picker governs Elevenex task launches and Git approvals.
 
 ## Tasks, sessions and checkouts

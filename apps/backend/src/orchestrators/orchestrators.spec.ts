@@ -37,6 +37,8 @@ import { reportRoute } from './report-route.js';
 import { SessionCompletionOutbox } from '../sessions/session-completion-outbox.js';
 import { enqueue } from './orchestrator-events.js';
 import { defaultLeadTitle } from './lead-title.js';
+import { orchestratorAuthority, orchestratorCatalog } from '../mcp/tool-registry/orchestrator-authority.js';
+import type { ToolContext } from '../mcp/tool-registry/tool.types.js';
 
 function setup() {
   const sqlite = new Database(':memory:');
@@ -293,6 +295,43 @@ describe('durable orchestration', () => {
       leadDecisionIds: [12],
       leadUpdate: { notable: true, events: [{ id: event.id, kind: 'asked' }] },
     });
+  });
+  it('keeps a milestone reply visible while the goal and its tasks remain open', () => {
+    h.ownership.move(
+      { taskId: h.task('workshop').id, expectedOwnershipVersion: 0, requestId: 'adopt' },
+      h.lead.id,
+    );
+    const sessionId = h.hostSession.id;
+    enqueue(h.db, h.lead, {
+      kind: 'completed',
+      key: 'workshop-ready',
+      summary: 'The browser client is verified. Server validation is pending.',
+    });
+    const outbox = new SessionCompletionOutbox(h.db);
+    const event = outbox.ready(sessionId)[0];
+    const wakeId = '10000000-0000-4000-8000-000000000001';
+    outbox.bindWake(outbox.claim(sessionId, [event.id], 'codex'), wakeId);
+    bindOrchestratorTurn(h.db, sessionId, 'worker-update', `[Elevenex lead update ${wakeId}]`);
+    expect(leadChatCards(h.db, sessionId, 'worker-update').leadUpdate?.notable).toBe(false);
+
+    const notify = orchestratorCatalog('lead').find((tool) => tool.name === 'notify_user')!;
+    const ctx = {
+      agentSessionId: sessionId,
+      services: { orchestrators: { callerRole: () => 'lead', board: h.board, decisions: h.decisions } },
+    } as unknown as ToolContext;
+    const message = 'The workshop is playable. Server validation is pending.';
+    const result = orchestratorAuthority(notify, { message }, ctx);
+
+    expect(result?.nextStep).toContain('final reply');
+    expect(h.db.select().from(schema.orchestratorBriefs).all()).toMatchObject([
+      { title: 'Milestone', summary: message },
+    ]);
+    expect(leadChatCards(h.db, sessionId, 'worker-update').leadUpdate).toMatchObject({
+      notable: true,
+      events: [{ id: event.id }],
+    });
+    expect(h.board.detail(h.lead.id)).toMatchObject({ state: 'active', total: 1, done: 0 });
+    expect(h.board.row(h.lead.id).goalCompletedAt).toBeNull();
   });
   it('records a Pi lead wake and reconciles the turn through the saved harness', async () => {
     jest.useFakeTimers({ doNotFake: ['setImmediate'] });

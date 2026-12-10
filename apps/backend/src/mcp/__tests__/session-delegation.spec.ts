@@ -21,6 +21,7 @@ import type { ClaudeHooksService } from '../../claude-hooks/claude-hooks.service
 import { NavigationEventsService } from '../../navigation/navigation-events.service.js';
 import { SessionsService } from '../../sessions/sessions.service.js';
 import type { TasksService } from '../../tasks/tasks.service.js';
+import { enqueue } from '../../orchestrators/orchestrator-events.js';
 import { McpConnectionRegistryService } from '../connection/mcp-connection-registry.service.js';
 import { DeepLinkBuilder } from '../deep-link/deep-link.builder.js';
 import { AgentHumanChannelService } from '../human-channel/human-channel.js';
@@ -252,6 +253,48 @@ describe('cross-harness delegation through MCP', () => {
       },
     };
   }
+
+  it('asks a resumed lead for a visible handoff when a worker delivers a usable result', async () => {
+    const f = await fixture();
+    try {
+      await f.sessions.updateStatus(f.root.id, 'active');
+      f.db.update(schema.workspaces)
+        .set({ role: 'lead_checkout', checkoutMode: 'directory' })
+        .where(eq(schema.workspaces.id, f.task.id))
+        .run();
+      const repo = f.db.select().from(schema.repos)
+        .where(eq(schema.repos.id, f.root.repoId)).get()!;
+      const lead = f.db.insert(schema.orchestrators).values({
+        projectId: repo.projectId,
+        repoId: repo.id,
+        sessionId: f.root.id,
+        checkoutWorkspaceId: f.task.id,
+        requestId: 'lead',
+        fingerprint: 'lead',
+        title: 'Build the workshop',
+        goal: 'Build and validate the workshop',
+        autonomy: 'auto',
+        taskPreset: { provider: 'codex' },
+        leadAgent: { provider: 'claude' },
+      }).returning().get();
+      enqueue(f.db, lead, {
+        kind: 'completed',
+        key: 'workshop-ready',
+        summary: 'The browser client is verified. Server validation is pending.',
+      });
+
+      f.startNotices();
+      await eventually(() => expect(f.parentRuntime.submitPrompt).toHaveBeenCalledTimes(1));
+      const prompt = f.parentRuntime.submitPrompt.mock.calls[0][1];
+      expect(prompt).toMatch(/^\[Elevenex lead update [a-f0-9-]+\]/);
+      expect(prompt).toContain('The browser client is verified. Server validation is pending.');
+      expect(prompt).toContain('give the person a consolidated handoff that turn, even if other work is pending');
+      expect(prompt).toContain('notify_user');
+      expect(prompt).toContain('write the handoff in your final reply');
+    } finally {
+      await f.close();
+    }
+  });
 
   it('launches with prior session context and reuses the first delivery on retry', async () => {
     const f = await fixture();

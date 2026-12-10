@@ -661,7 +661,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'finish_goal',
     description:
-      'Record the walkthrough once every entry has a terminal outcome. The lead stays open for follow-ups until the user closes it.',
+      'Record goal completion once every entry has a terminal outcome. Also give the person a final handoff in chat. Use notify_user for milestones while work remains open. The lead stays open for follow-ups until the user closes it.',
     inputShape: {
       walkthrough: z.string().trim().min(1).max(1200),
       requestId: req,
@@ -677,6 +677,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
           (v) => v,
           () => s.finishGoal(host.id, a.walkthrough),
         ),
+        nextStep: 'Give the person the final handoff in lead chat.',
       });
     },
   }),
