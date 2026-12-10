@@ -1,0 +1,11 @@
+# Whole-lead tools
+
+`LeadToolsComponent` renders the **All tasks** scope in a connected workspace. It watches the selected lead's detail and shows its started tasks in plan order. A confirmed release removes a task from the overview. The owner mounts this component while the panel is visible and passes the lead ID, tool and available width. The `toolRequested` event carries the originating scope, lead, task, and the selected resource.
+
+- **Changes** compares each branch and working tree with its task base. It reads the first metadata page and shows up to four paths with their line counts. A click carries the branch comparison and path into the task's full diff. Guarded comparisons retain the full reviewer's explicit large-comparison choice.
+- **Browser** groups open tabs in this window, discovered terminal services and running apps. Available native page thumbnails come from the passive browser preview contract. Opening a service uses the original terminal and port so main can revalidate the listener. **Apps** includes completed and pending runs as well.
+- **Terminal** opens a specific user shell or agent terminal. Listing the group reads process metadata only. **Artefacts** opens the selected saved revision. **Code** presents a checkout picker.
+- Six tasks fit in each metadata page. Task and branch search covers the whole bounded plan. Changes also supports **Ready** and **Working** filters. Two visible tasks read concurrently. Refresh and per-task Retry use the same bound. Scope, page, or tool changes cancel Git reads, discard obsolete replies, and release queued work.
+- **Start review** walks the ready tasks in plan order. J and K move the focused review forward and back. Escape closes it. A task that leaves the queue loses its diff and actions. Request changes sends the user's note to that task's agent using its expected ownership version. A merge button appears for a matching versioned approval on the full branch comparison. The normal decision lifecycle owns the answer.
+
+The connected preview at `/leads-workspace?leads=on&tools=1` supplies two ready branches, a merge decision, terminals, a browser page, a task app, and a saved artefact. Its bridge and resources live under `apps/renderer/preview`.

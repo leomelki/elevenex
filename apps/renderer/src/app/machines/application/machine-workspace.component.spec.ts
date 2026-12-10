@@ -5,6 +5,11 @@ import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspa
 import { LeadsWorkspaceFixture } from '../../../../preview/leads-workspace-fixture';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { LeadsPreferenceService } from '../../leads/application/leads-preference.service';
+import { LeadsStore } from '../../leads/application/leads.store';
+import { DecisionsStore } from '../../leads/application/decisions.store';
+import { PanelToolIntents } from '../../workspace/panel-tool-intents';
+import { WorkspacePanelNavigation } from '../../workspace/workspace-panel-navigation';
+import { WorkspacePanelHistory } from '../../workspace/workspace-panel-history';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
 
 async function settle(fixture: ComponentFixture<MachineWorkspaceComponent>): Promise<void> {
@@ -25,6 +30,17 @@ function mountWorkspace() {
   fixture.componentRef.setInput('active', true);
   fixture.detectChanges();
   return { fixture, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
+}
+function mountLeadWorkspace() {
+  TestBed.configureTestingModule({ providers: [LeadsWorkspaceFixture, BackendClientService,
+    { provide: ELEVENEX_BRIDGE, useExisting: LeadsWorkspaceFixture }] });
+  TestBed.inject(LeadsPreferenceService).set('on');
+  const platform = TestBed.inject(LeadsWorkspaceFixture);
+  platform.seedPanelTools();
+  const mounted = mountWorkspace();
+  const services = mounted.fixture.debugElement.injector;
+  return { ...mounted, platform, leads: services.get(LeadsStore), nav: services.get(WorkspacePanelNavigation),
+    intents: services.get(PanelToolIntents), decisions: services.get(DecisionsStore), history: services.get(WorkspacePanelHistory) };
 }
 
 describe('Connected workspace composition', () => {
@@ -83,6 +99,78 @@ describe('Connected workspace composition', () => {
     await settle(fixture);
     expect(terminal()).toBe(mounted);
     expect(mounted?.closest('[role="tabpanel"]')?.hasAttribute('inert')).toBe(true);
+  });
+
+  it('pins another task’s browser across chats, keeps writing scoped, and restores each place', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, root, component, leads, nav, intents } = mountLeadWorkspace();
+    await settle(fixture);
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    component.store.selectPanel('code');
+    leads.open('lead', { leadId: 7 });
+    await settle(fixture);
+    expect(nav.tool()).toBe('tasks');
+    intents.openTask({ taskId: '21', tool: 'changes' }, 7);
+    await settle(fixture);
+    component.browserAttention();
+    expect(nav.tool()).toBe('changes');
+    intents.openTask({ taskId: '21', tool: 'browser' }, 7);
+    await settle(fixture);
+    expect(root.querySelector('ex-lead-view')).not.toBeNull();
+    expect(component.codeTarget()?.taskId).toBe(21);
+    expect(component.store.selected()?.sessionId).toBe(101);
+    expect(nav.chatMatches()).toBe(false);
+    const before = fixture.debugElement.injector.get(SessionChatDrafts).entry(component.store.selected()!);
+    component.askTerminal({ scopeId: component.store.scopeId()!, taskId: 21, command: 'test', code: 1, output: 'Example' });
+    expect(before.text()).toBe('');
+    root.querySelector<HTMLButtonElement>('[aria-label^="Pin panel to"]')!.click();
+    leads.closeMain();
+    await settle(fixture);
+    expect(nav.open()).toBe(true);
+    expect(nav.tool()).toBe('browser');
+    expect(nav.taskId()).toBe(21);
+    root.querySelector<HTMLButtonElement>('[aria-label^="Unpin panel"]')!.click();
+    await settle(fixture);
+    expect(nav.taskId()).toBe(11);
+    expect(nav.tool()).toBe('code');
+    leads.open('lead', { leadId: 7 });
+    await settle(fixture);
+    expect([nav.taskId(), nav.tool()]).toEqual([21, 'browser']);
+  });
+
+  it('walks back and forward across a session and a lead without replaying resource actions', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { component, fixture, nav, leads, history, intents, platform } = mountLeadWorkspace();
+    await settle(fixture);
+    component.store.selectSession({ taskId: '11', sessionId: '101' }); component.store.selectPanel('code');
+    await settle(fixture);
+    leads.open('lead', { leadId: 7 }); await settle(fixture);
+    intents.openTask({ taskId: '21', tool: 'changes' }, 7); await settle(fixture);
+    await history.go(-1); await settle(fixture);
+    expect([leads.selectedLeadId(), nav.tool()]).toEqual([7, 'tasks']);
+    await history.go(-1); await settle(fixture);
+    expect([leads.viewing(), component.store.selected()?.sessionId, nav.tool()]).toEqual([null, 101, 'code']);
+    await history.go(1); await settle(fixture);
+    expect([leads.selectedLeadId(), nav.tool()]).toEqual([7, 'tasks']);
+    expect(platform.sentAnswers).toHaveLength(0);
+  });
+
+  it('opens approval evidence without answering and sends the current note only on the named footer action', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, root, leads, nav, intents, decisions, platform } = mountLeadWorkspace();
+    await settle(fixture);
+    leads.open('queue', { key: 'decision:32' }); await settle(fixture);
+    const decision = decisions.view(32)!;
+    intents.editNote(decision, 'Ship after the rollout window.');
+    intents.reviewDecision(decision); await settle(fixture);
+    expect([leads.viewing()?.kind, nav.taskId(), nav.tool()]).toEqual(['queue', 21, 'changes']);
+    expect(platform.sentAnswers).toEqual([]);
+    const approve = root.querySelector<HTMLButtonElement>('ex-review-approval button')!;
+    expect(approve.textContent).toContain('Merge #1931');
+    expect(approve.disabled).toBe(false);
+    approve.click(); await settle(fixture);
+    expect(platform.sentAnswers).toHaveLength(1);
+    expect(platform.sentAnswers[0]).toMatchObject({ decisionId: 32, expectedVersion: decision.version, note: 'Ship after the rollout window.' });
   });
 
   it('keeps the separate review action in the Changes panel', async () => {
@@ -193,7 +281,7 @@ describe('Connected workspace composition', () => {
     expect(operations.taskAppsRead).not.toHaveBeenCalled();
     component.togglePanel();
     await settle(fixture);
-    const appsTab = () => root.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Apps"]');
+    const appsTab = () => root.querySelector<HTMLButtonElement>('[data-panel-tool="apps"]');
     expect(appsTab()).toBeNull();
 
     const selected = component.store.selected()!;
@@ -202,7 +290,7 @@ describe('Connected workspace composition', () => {
     operations.taskAppsRead.mockImplementationOnce(() => new Promise(resolve => { finishLaunchRead = resolve; }));
     component.store.openApp({ ...selected, runId: proposal.runId });
     await settle(fixture);
-    expect(appsTab()?.getAttribute('aria-selected')).toBe('true');
+    expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
     expect(root.querySelector('ex-task-apps [role="status"]')?.textContent).toContain('Loading apps');
     finishLaunchRead({ ok: true, value: runs });
     await settle(fixture);
@@ -217,20 +305,20 @@ describe('Connected workspace composition', () => {
     expect(appsTab()).toBeNull();
     expect(component.panel()).toBe('changes');
     expect(component.panelOpen()).toBe(true);
-    expect(document.activeElement).toBe(root.querySelector('[role="tab"][aria-label="Changes"]'));
+    expect(document.activeElement).toBe(root.querySelector('[data-panel-tool="changes"]'));
 
     runs = [{ ...proposal, status: 'running' }];
     component.store.openApp({ ...selected, runId: proposal.runId });
     await settle(fixture);
-    root.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Changes"]')!.click();
+    root.querySelector<HTMLButtonElement>('[data-panel-tool="changes"]')!.click();
     await settle(fixture);
     appsTab()!.click();
     await settle(fixture);
-    expect(appsTab()?.getAttribute('aria-selected')).toBe('true');
+    expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
     const readCount = operations.taskAppsRead.mock.calls.length;
     component.store.selectSession({ taskId: '11', sessionId: '102' });
     await settle(fixture);
-    expect(appsTab()?.getAttribute('aria-selected')).toBe('true');
+    expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
     expect(operations.taskAppsRead).toHaveBeenCalledTimes(readCount);
 
     let finishOtherTask!: (result: BackendResult<readonly TaskAppRun[]>) => void;
@@ -246,11 +334,11 @@ describe('Connected workspace composition', () => {
     component.store.selectSession({ taskId: '11', sessionId: '101' });
     await settle(fixture);
     expect(operations.taskAppsRead).toHaveBeenLastCalledWith(selected.scopeId, 11);
-    expect(appsTab()?.getAttribute('aria-selected')).toBe('true');
+    expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
     expect(root.querySelector('ex-task-apps .app-status')?.textContent).toContain('Dev app: Running');
     finishOtherTask({ ok: true, value: [] });
     await settle(fixture);
-    expect(appsTab()?.getAttribute('aria-selected')).toBe('true');
+    expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
     runs = [];
     finishReturn({ ok: true, value: runs });
     await settle(fixture);

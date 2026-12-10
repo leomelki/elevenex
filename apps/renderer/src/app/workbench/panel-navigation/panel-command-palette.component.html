@@ -1,0 +1,76 @@
+<ex-modal-layer [open]="open()" align="top" (closeRequested)="closeRequested.emit()" (closed)="layerClosed()">
+  @if (retained()) {
+    <section class="palette" role="dialog" aria-modal="true" [attr.aria-label]="recentOnly() ? 'Recent places' : 'Find a task or tool'">
+      <div class="search">
+        <ex-icon name="search" [size]="19" />
+        <input #field cdkFocusInitial role="combobox" aria-label="Search tasks and tools" aria-autocomplete="list" aria-expanded="true"
+          [attr.aria-controls]="id + '-results'" [attr.aria-activedescendant]="rows().length ? id + '-' + activeIndex() : null"
+          [placeholder]="recentOnly() ? 'Search all tasks and tools…' : 'Search tasks and tools…'" type="text" autocomplete="off" spellcheck="false" maxlength="160"
+          [value]="query()" (input)="changeQuery(field.value)" (keydown)="inputKey($event)" />
+        <button class="escape" type="button" aria-label="Close command palette" (click)="closeRequested.emit()"><ex-kbd>Esc</ex-kbd></button>
+      </div>
+      <div class="results" role="listbox" aria-label="Destinations" [id]="id + '-results'">
+        @for (row of rows(); track row.id; let i = $index) {
+          @if (!query().trim() && (!i || row.group !== rows()[i - 1]?.group)) {
+            <div class="section-label" role="presentation">{{ row.group }}</div>
+          }
+          <button type="button" class="result" role="option" tabindex="-1" [id]="id + '-' + (pageStart() + i)"
+            [attr.aria-selected]="pageStart() + i === activeIndex()" [attr.aria-posinset]="pageStart() + i + 1" [attr.aria-setsize]="matches().length"
+            (pointermove)="highlight(row.id)" (mousedown)="$event.preventDefault()" (click)="pick(row.destination)">
+            <span class="tool-icon"><ex-icon [name]="row.icon" [size]="15" /></span>
+            <span class="name">
+              @for (part of row.label | commandMatch:query(); track $index) {
+                @if (part.match) { <mark>{{ part.text }}</mark> } @else { <span>{{ part.text }}</span> }
+              }
+            </span>
+            @if (row.detail) {
+              <span class="detail">
+                @for (part of row.detail | commandMatch:query(); track $index) {
+                  @if (part.match) { <mark>{{ part.text }}</mark> } @else { <span>{{ part.text }}</span> }
+                }
+              </span>
+            }
+            @if (row.shortcut) { <ex-kbd>{{ row.shortcut }}</ex-kbd> }
+          </button>
+        } @empty {
+          <div class="empty" role="presentation">
+            <ex-icon name="search" [size]="22" />
+            @if (page()?.status === 'loading') {
+              <strong>Searching workspace tasks…</strong>
+            } @else if (page()?.status === 'error') {
+              <strong>No matches among loaded tasks</strong>
+            } @else if (query().trim()) {
+              <strong>No matching task or tool</strong>
+              <span>Try a task name, a tool, or both.</span>
+            } @else if (recentOnly()) {
+              <strong>No recent places yet</strong>
+              <span>Type a task name or tool to open it.</span>
+            } @else {
+              <strong>No panel tools available</strong>
+              <span>Open a task to use its tools here.</span>
+            }
+          </div>
+        }
+      </div>
+      @if (page()?.status === 'loading' && rows().length) {
+        <p class="search-status" role="status">Searching more workspace tasks…</p>
+      } @else if (page()?.status === 'error') {
+        <div class="search-status" role="status"><span>Couldn’t search the rest of the workspace.</span>
+          <button exButton size="sm" variant="ghost" (click)="retrySearch()">Retry task search</button>
+        </div>
+      }
+      <footer>
+        <span class="instruction" aria-hidden="true"><ex-kbd>↑ ↓</ex-kbd> Move</span>
+        <span class="instruction" aria-hidden="true"><ex-kbd>↵</ex-kbd> Open</span>
+        @if (matches().length > chunkSize) {
+          <span class="page-info">{{ pageStart() + 1 }}–{{ pageStart() + rows().length }} of {{ matches().length }}</span>
+          <button type="button" class="page" aria-label="Previous results" [disabled]="!pageStart()"
+            (click)="move(pageStart() - chunkSize, true)"><ex-icon name="back" [size]="13" /></button>
+          <button type="button" class="page" aria-label="Next results" [disabled]="pageStart() + rows().length === matches().length"
+            (click)="move(pageStart() + chunkSize, true)"><ex-icon name="forward" [size]="13" /></button>
+        }
+        <span class="sr-only" aria-live="polite">{{ page()?.status === 'loading' ? 'Searching workspace tasks' : (matches().length + (matches().length === 1 ? ' result' : ' results')) }}</span>
+      </footer>
+    </section>
+  }
+</ex-modal-layer>

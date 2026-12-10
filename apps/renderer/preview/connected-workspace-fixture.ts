@@ -200,7 +200,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   empty(): void { this.projectRows = []; this.taskRows = []; this.sessionRows = []; this.failReads = false; this.ready(); }
   failure(): void { this.failReads = true; this.ready(); }
   recoverWorkspace(): void { this.failReads = false; this.ready(); }
-  override workspaceRevision = async (after = 0) => success({ revision: this.navigationRevision, version: 1 as const, ...(this.revisionWaitEnabled ? { revisionWait: true as const } : {}), taskRequests: true as const, commitPanel: true as const, taskReview: true as const, projectImages: true as const, sessionArchive: true as const, sessionArchiveHistory: true as const, sessionPriority: true as const, sessionArchiveChildren: true as const, sessionNesting: true as const, sessionNestingOrder: true as const,
+  override workspaceRevision = async (after = 0) => success({ revision: this.navigationRevision, version: 1 as const, ...(this.revisionWaitEnabled ? { revisionWait: true as const } : {}), taskSearch: true as const, taskRequests: true as const, commitPanel: true as const, taskReview: true as const, projectImages: true as const, sessionArchive: true as const, sessionArchiveHistory: true as const, sessionPriority: true as const, sessionArchiveChildren: true as const, sessionNesting: true as const, sessionNestingOrder: true as const,
     ...(this.artefactsEnabled ? { taskArtefacts: true as const, artefactChanges: this.artefacts.revision > after ? [{ taskId: 11, revision: this.artefacts.revision }] : [] } : {}),
   });
   override workspaceProjects = async () => {
@@ -223,6 +223,13 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   };
   workspaceProject = async (_scope: string, id: number) => success(this.detail(id));
   override workspaceProjectNameAvailability = async (_scope: string, name: string) => success({ available: !this.projectRows.some(project => project.name === name) && name !== 'Archived project' });
+  workspaceSearchTasks = async (_scope: string, input: import('@elevenex/shared').WorkspaceTaskSearch) => {
+    const words = input.query.toLowerCase().trim().split(/\s+/u);
+    return success(this.taskRows.filter(task => (input.projectId === null || input.projectId === task.projectId) &&
+      (task.state === 'finished') === (input.state === 'finished') &&
+      words.every(word => (task.name + ' ' + task.branchName).toLowerCase().includes(word))).slice(0, 24)
+      .map(({ id, projectId, name, branchName }) => ({ id, projectId, name, branchName })));
+  };
   override workspaceTasks = async (_scope: string, query: WorkspaceTaskQuery) => {
     if (this.taskDelay) await new Promise<void>(resolve => {
       const finish = () => { clearTimeout(timer); this.pendingTaskReads.delete(finish); resolve(); };

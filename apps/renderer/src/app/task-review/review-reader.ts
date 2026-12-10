@@ -12,6 +12,7 @@ export interface ChatReviewTarget extends CodeTarget {
 export type ReviewTarget = CodeTarget | ChatReviewTarget;
 export type ReviewComparison = TaskReviewComparison | 'turn';
 export interface ReviewPage extends Omit<SessionChatChangesPage, 'turnId' | 'files'> {
+  readonly head?: string | null;
   readonly turnId?: string;
   readonly files: readonly TaskReviewFile[];
   readonly description?: string;

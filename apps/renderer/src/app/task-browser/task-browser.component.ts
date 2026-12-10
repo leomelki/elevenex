@@ -23,10 +23,12 @@ export class TaskBrowserComponent {
   readonly moving = signal(false);
   readonly scopeId = input<string | null>(null);
   readonly taskId = input<number | null>(null);
+  readonly tabLink = input<{ readonly scopeId: string; readonly taskId: number; readonly tabId: string } | null>(null);
   readonly sessionId = input<number | null>(null);
   readonly active = input(false);
   readonly contextRequested = output<BrowserComposerIntent>();
   readonly attentionRequested = output<void>();
+  readonly tabLinkHandled = output<void>();
   readonly selectionPaused = computed(() => this.store.state()?.agentRequests?.some(request => request.tabId === this.current()?.id && !!request.selection) ?? false);
   private seenRequests = new Set<string>();
   readonly store = inject(TaskBrowserStore);
@@ -121,7 +123,22 @@ export class TaskBrowserComponent {
       if (this.store.pending()) return;
       if (identity === this.openedIdentity) return;
       this.openedIdentity = identity;
-      if (!state.tabs.length) untracked(() => this.newTab());
+      const link = untracked(this.tabLink);
+      if (!state.tabs.length && !(link?.scopeId === state.scopeId && link.taskId === state.taskId)) untracked(() => this.newTab());
+    });
+    let handled: ReturnType<typeof this.tabLink> = null;
+    effect(() => {
+      const link = this.tabLink();
+      if (!link || handled === link || !this.active() || link.scopeId !== this.scopeId() || link.taskId !== this.taskId()) return;
+      const state = this.store.state();
+      if (!state || state.scopeId !== link.scopeId || state.taskId !== link.taskId || this.store.pending()) return;
+      handled = link;
+      untracked(() => {
+        const tab = state.tabs.find(item => item.id === link.tabId);
+        if (!tab) this.notice.set('This browser tab has closed.');
+        else if (tab.detached || state.active !== tab.id) this.tabCommand('select', tab.id);
+        this.tabLinkHandled.emit();
+      });
     });
     effect(() => { if (!this.active()) { this.dialogOpen.set(false); this.hideSurface(); } });
     effect(() => {

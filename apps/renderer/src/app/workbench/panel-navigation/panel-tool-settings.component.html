@@ -1,0 +1,41 @@
+<ex-modal-layer [open]="open()" (closeRequested)="closeRequested.emit()" (closed)="closed.emit()">
+  <section #surface class="settings" role="dialog" aria-modal="true" aria-label="Customize tools">
+    <header>
+      <span class="settings-mark"><ex-icon name="sliders" [size]="19" /></span>
+      <div><h2 tabindex="-1" cdkFocusInitial>Customize tools</h2><p>Choose and arrange the tools on your right rail.</p></div>
+    </header>
+    <ul class="settings-list" cdkDropList [cdkDropListData]="rows()" [cdkDropListDisabled]="!open()" (cdkDropListDropped)="drop($event)"
+      aria-label="Tool order and visibility">
+      @for (row of rows(); track row.tool.id; let i = $index; let first = $first; let last = $last) {
+        <li class="setting" [class.concealed]="!row.shown" [attr.data-rail-setting]="row.tool.id"
+          cdkDrag cdkDragLockAxis="y" cdkDragPreviewContainer="parent" [cdkDragData]="row.tool">
+          <span class="handle" cdkDragHandle title="Drag to reorder" aria-hidden="true"><ex-icon name="grip" [size]="13" /></span>
+          <ex-icon class="tool-icon" [name]="row.tool.icon" [size]="16" />
+          <span class="name">{{ row.tool.label }}
+            @if (!row.available) { <small>Unavailable here</small> }
+          </span>
+          <span class="shortcut">
+            @if (row.number) { <ex-kbd>{{ (mac() ? '⌥' : 'Alt+') + row.number }}</ex-kbd> }
+          </span>
+          <div class="moves">
+            <button type="button" class="arrow" data-move="up" [attr.aria-label]="'Move ' + row.tool.label + ' up'" exTooltip="Move up"
+              [disabled]="first || !open()" (click)="move(row.tool, i - 1, 'up')"><ex-icon name="arrow-up" [size]="13" /></button>
+            <button type="button" class="arrow" data-move="down" [attr.aria-label]="'Move ' + row.tool.label + ' down'" exTooltip="Move down"
+              [disabled]="last || !open()" (click)="move(row.tool, i + 1, 'down')"><ex-icon name="arrow-down" [size]="13" /></button>
+          </div>
+          <ex-switch size="sm" [on]="row.shown" [disabled]="!open()" [label]="'Show ' + row.tool.label + ' on the tool rail'"
+            (changed)="preferences.setShown(row.tool.id, $event)" />
+        </li>
+      }
+    </ul>
+    <p class="hint"><ex-icon name="search" [size]="13" />Hidden tools are still available in search.</p>
+    @if (preferences.error()) { <p class="error" role="status">{{ preferences.error() }}</p> }
+    <footer>
+      <button exButton size="sm" variant="ghost" [disabled]="preferences.isDefault() || !open()" (click)="reset()">
+        <ex-icon name="reset" [size]="13" />Restore defaults
+      </button>
+      <button class="done" exButton size="sm" variant="primary" [disabled]="!open()" (click)="closeRequested.emit()">Done</button>
+    </footer>
+    <span class="sr-only" role="status">{{ message() }}</span>
+  </section>
+</ex-modal-layer>

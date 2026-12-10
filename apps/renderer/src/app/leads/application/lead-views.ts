@@ -86,7 +86,7 @@ export function leadEntryView(entry: LeadPlanEntry, entries: readonly LeadPlanEn
     waitingOn: facts?.waitingOn === 'lead' ? 'lead' : session?.status === 'attention' ? 'you' : entry.stage === 'queued' ? (after.length ? 'task' : 'slot') : 'none',
     ...(quietSince !== undefined ? { quietFor: shortAge(context.now - quietSince) } : {}),
     ...(facts?.longCommand && !Number.isNaN(longSince) ? { longCommand: { command: clip(facts.longCommand.command, 80), elapsed: shortAge(context.now - longSince) } } : {}),
-    ...(entry.pr ? { pr: '#' + entry.pr.number } : {}),
+    ...(entry.pr ? { pr: '#' + entry.pr.number, prUrl: pullRequestUrl(entry.pr.url) } : {}),
     ...(session?.unread ? { unread: true } : {}),
     ...(after.length ? { after } : {}),
     ...(entry.queueReason ? { queueReason: entry.queueReason } : {}),
@@ -95,6 +95,14 @@ export function leadEntryView(entry: LeadPlanEntry, entries: readonly LeadPlanEn
     ...(entry.branch ? { branch: entry.branch } : {}),
     ...(session?.diff ? { diff: session.diff } : {}),
   };
+}
+
+export function pullRequestUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) return url.href;
+  } catch { /* Older records can have just a PR number. */ }
+  return undefined;
 }
 
 /** The entry's own agent session, or the oldest main session of an adopted task. */
@@ -185,6 +193,7 @@ export function decisionSummaryView(decision: LeadDecision, tasks: readonly Task
     kind: decision.kind,
     lead: leadRef({ id: decision.leadId, title: decision.leadTitle, projectId: decision.projectId }, projects),
     question: decision.question,
+    ...(decision.kind === 'approval' && decision.taskId !== null ? { reviewTaskId: String(decision.taskId) } : {}),
     ...(decision.taskId !== null && decision.sourceSessionId !== null ? { source: {
       taskId: String(decision.taskId), sessionId: String(decision.sourceSessionId), title: sourceTitle(decision, tasks),
     } } : {}),

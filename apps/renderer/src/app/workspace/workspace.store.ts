@@ -6,6 +6,7 @@ import { WorkspaceTaskOutbox, type WaitingTask } from './workspace-task-outbox';
 import { SessionChatDrafts, SessionDraft } from '../session-chat/session-chat-drafts';
 import { SessionChatOutbox } from '../session-chat/session-chat-outbox';
 import { DOCUMENT } from '@angular/common';
+import { Subject } from 'rxjs';
 import { isWorkspacePriorityStatus, workspaceNavigationLimits } from '@elevenex/shared';
 import type { BackendResult, EnvironmentContext, EnvironmentSelection, WorkspacePage, WorkspaceViewState, WorkspaceCreateProject, WorkspaceBranch, WorkspaceProject, WorkspaceProjectDetail, WorkspacePageQuery, WorkspaceProjectPage, WorkspaceProjectQuery, WorkspaceProjectSession, WorkspaceRepository, WorkspaceRevision, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
@@ -36,7 +37,7 @@ interface SessionRemovalIntent {
   readonly session: Pick<TaskSession, 'id' | 'status' | 'activeChildAgents' | 'childStopRequired'>;
 }
 
-const rememberedAppsPanelLimit = 16;
+const rememberedPanelLimit = 64;
 
 /** The lead that currently drives a task, and the version a move must expect. */
 export interface TaskOwner { readonly leadId: number; readonly version: number }
@@ -95,17 +96,27 @@ export class WorkspaceStore {
   readonly resumeError = this.resume.error.asReadonly();
   readonly restoring = signal(false);
   readonly panelOpen = signal(false);
-  private readonly workspacePanel = signal<Exclude<WorkspaceViewState['panel'], 'apps'>>('changes');
-  private readonly appsPanels = signal<readonly number[]>([]);
+  private readonly workspacePanel = signal<WorkspaceViewState['panel']>('changes');
+  private readonly taskPanels = signal<ReadonlyMap<number, WorkspaceViewState['panel']>>(new Map());
+  private readonly requestedPanel = new Subject<WorkspaceViewState['panel']>();
+  readonly panelRequests = this.requestedPanel.asObservable();
   readonly panel = computed<WorkspaceViewState['panel']>(() => {
     const taskId = this.taskSelection()?.taskId;
-    return taskId && this.appsPanels().includes(taskId) ? 'apps' : this.workspacePanel();
+    return taskId ? this.taskPanel(taskId) ?? 'changes' : this.workspacePanel();
   });
+  taskPanel(taskId: number): WorkspaceViewState['panel'] | undefined { return this.taskPanels().get(taskId); }
+  /** Reuse metadata from the current navigation window before reading a panel-only target. */
+  taskRecord(taskId: number): WorkspaceTask | null { return this.taskRecords().find(task => task.id === taskId) ?? null; }
+  taskProvider(taskId: number, sessionId?: number | null): string | undefined {
+    const sessions = this.navigationSessions().get(taskId);
+    return (sessions?.find(row => row.id === sessionId) ?? sessions?.[0])?.provider;
+  }
   readonly wideReview = signal(false);
   private resumeContext: EnvironmentContext | null = null;
   private resumeLoaded = false;
   private resumeNavigationCancelled = false;
   readonly taskRequestsAvailable = signal(false);
+  readonly taskSearchAvailable = signal(false);
   readonly commitPanelAvailable = signal(false);
   readonly taskReviewAvailable = signal(false);
   readonly projectImagesAvailable = signal(false);
@@ -131,8 +142,9 @@ export class WorkspaceStore {
   readonly terminalLink = signal<(WorkspaceSelection & { readonly runId: string }) | null>(null);
   readonly appLink = signal<(WorkspaceSelection & { readonly runId: string }) | null>(null);
   private showingWorkspace = false;
+  readonly followSessionReveals = signal(true);
   private readonly appReveal = new WorkspaceAppReveal(this.document, () =>
-    this.showingWorkspace && !this.offline() && !this.selectedCreation() && !this.dialogOpen() ? this.selected() : null,
+    this.showingWorkspace && this.followSessionReveals() && !this.offline() && !this.selectedCreation() && !this.dialogOpen() ? this.selected() : null,
     target => this.openApp(target), () => { if (this.canRevealRun()) this.observer?.restartWait(); }, target => this.openTerminal(target));
   private readonly sessionPriorityAvailable = signal(false);
   readonly sessionNestingAvailable = signal(false);
@@ -363,11 +375,9 @@ export class WorkspaceStore {
       if (previous !== null && previous !== next && this.scopeId() && !this.offline()) untracked(() => void this.refreshProjectBadges());
     });
     effect(() => {
-      this.selected(); this.selectedCreation(); this.dialogOpen();
+      this.selected(); this.selectedCreation(); this.dialogOpen(); this.followSessionReveals();
       if (this.canRevealRun()) untracked(() => { this.appReveal.reset(); this.observer?.restartWait(); });
     });
-    const stopBrowserReveal = this.bridge.onTaskBrowserRevealTask?.(target => { if (this.scopeId() === target.scopeId && !this.offline()) void this.revealBrowserTask(target.taskId); });
-    inject(DestroyRef).onDestroy(() => stopBrowserReveal?.());
     effect(() => { const saved = this.journal?.restored(); if (saved) untracked(() => { this.taskOutbox.restore(saved.tasks); this.sessionOutbox.restore(saved.sessions ?? []); }); });
     effect(() => {
       const scope = this.backend.state().scope;
@@ -485,15 +495,22 @@ export class WorkspaceStore {
     this.restoreTerminal.set(false);
     if (panel === 'terminal' || panel === 'changes' || panel === 'artefacts' && this.taskArtefactsAvailable() || panel === 'code' || panel === 'browser' || panel === 'apps') {
       this.setPanel(panel, this.taskSelection()?.taskId);
+      this.requestedPanel.next(panel);
     }
   }
 
   private setPanel(panel: WorkspaceViewState['panel'], taskId?: number): void {
-    if (taskId) {
-      if (panel === 'apps') this.appsPanels.update(tasks => [...tasks.filter(id => id !== taskId).slice(1 - rememberedAppsPanelLimit), taskId]);
-      else if (this.appsPanels().includes(taskId)) this.appsPanels.update(tasks => tasks.filter(id => id !== taskId));
-    }
-    if (panel !== 'apps') this.workspacePanel.set(panel);
+    // Keep a useful untargeted panel if a restored conversation no longer exists.
+    if (panel !== 'apps' || taskId === undefined) this.workspacePanel.set(panel);
+    if (taskId === undefined) return;
+    this.taskPanels.update(previous => {
+      if (previous.get(taskId) === panel) return previous;
+      const next = new Map(previous);
+      next.delete(taskId);
+      next.set(taskId, panel);
+      if (next.size > rememberedPanelLimit) next.delete(next.keys().next().value!);
+      return next;
+    });
   }
 
   async refresh(): Promise<void> {
@@ -1753,6 +1770,7 @@ export class WorkspaceStore {
     if (!this.valid(scope) || this.suspended || capability.version !== 1) return;
     this.chatStreamScope.set(capability?.chatStream ? scope : null);
     this.taskRequestsAvailable.set(capability?.taskRequests === true);
+    this.taskSearchAvailable.set(capability.taskSearch === true);
     this.commitPanelAvailable.set(capability?.commitPanel === true);
     this.taskReviewAvailable.set(capability?.taskReview === true);
     this.projectImagesAvailable.set(capability?.projectImages === true);
@@ -1774,6 +1792,7 @@ export class WorkspaceStore {
   private current(scope: string, revision: number): boolean { return this.valid(scope) && this.revision === revision; }
   private reset(scope: string | null): void {
     this.navigationEpoch.update(epoch => epoch + 1);
+    this.taskSearchAvailable.set(false);
     this.chatStreamScope.set(null);
     this.taskAppsAvailable.set(false); this.agentTerminalsAvailable.set(false); this.appLink.set(null); this.terminalLink.set(null); this.restoreTerminal.set(false); this.appReveal.reset();
     this.taskArtefactsAvailable.set(false);
@@ -1786,7 +1805,7 @@ export class WorkspaceStore {
     this.uncertainTaskRequest = null; this.editingWaitingTask = null; this.editingTask.set(null); this.outageTasks = null;
     this.suspended = false; this.asOf.set(null); this.outbox?.connect(null); this.taskOutbox.connect(null); this.sessionOutbox.connect(null);
     this.resume.reset(); this.resumeLoaded = false; this.resumeContext = null; this.resumeNavigationCancelled = false; this.restoring.set(scope !== null);
-    this.panelOpen.set(false); this.workspacePanel.set('changes'); this.appsPanels.set([]); this.wideReview.set(false); this.closed.set(false); this.filter.set(null);
+    this.panelOpen.set(false); this.workspacePanel.set('changes'); this.taskPanels.set(new Map()); this.wideReview.set(false); this.closed.set(false); this.filter.set(null);
     this.projectCompletion = null; this.projectCreated.set(null); this.dialogFrom.set(null);
     this.sessionDisclosures.set(new Map());
     this.collapsedTaskIds.set(new Set()); this.projectSessions.set([]);

@@ -44,6 +44,9 @@ import { subtaskLocations } from "./subtask-order";
 
 import { SessionNestingDragDirective } from './session-nesting-drag.directive';
 import { ArchivedSessionsComponent } from "./archived-sessions.component";
+import { TaskPeekDirective } from '../navigation/task-peek.directive';
+import { TaskToolActionsComponent } from '../navigation/task-tool-actions.component';
+import type { TaskPeekProvider, TaskPeekSubject, TaskToolRequest } from '../navigation/task-tools';
 
 type SessionOutlineRow =
   | {
@@ -77,6 +80,8 @@ type SessionOutlineRow =
 @Component({
   selector: "ex-task-group",
   imports: [
+    TaskPeekDirective,
+    TaskToolActionsComponent,
     SessionNestingDragDirective,
     ArchivedSessionsComponent,
     TaskSignalComponent,
@@ -99,6 +104,11 @@ type SessionOutlineRow =
 })
 export class TaskGroupComponent implements OnChanges {
   readonly task = input.required<TaskOutline>();
+  readonly peek = input<TaskPeekProvider | null>(null);
+  readonly peekSubject = input<TaskPeekSubject | null>(null);
+  readonly toolRequested = output<TaskToolRequest>();
+  protected readonly activePeek = computed(() => this.task().canAddSession !== false && this.task().stage !== 'closed' ? this.peek() : null);
+  protected readonly subject = computed<TaskPeekSubject>(() => this.peekSubject() ?? { title: this.task().title, taskId: this.task().id });
   readonly selected = input<string | null>(null);
   readonly reveal = input<{ readonly sessionId: string } | null>(null);
   readonly filter = input<SessionStatus | null>(null);

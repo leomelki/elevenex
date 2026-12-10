@@ -8,8 +8,11 @@
       @let open = opened() === event.id;
       @let reportId = idPrefix() + '-' + event.id + '-report';
       <li [attr.data-kind]="event.kind">
-        <button class="row" type="button" [attr.aria-expanded]="event.report ? open : null" [attr.aria-controls]="event.report ? reportId : null"
-          [disabled]="!event.report" (click)="toggle(event.id)">
+        <div class="task-update">
+        <button class="row" type="button" [attr.aria-expanded]="event.report ? open : event.task.taskId && peek() ? preview.opened() : null"
+          [attr.aria-controls]="event.report ? reportId : preview.opened() ? preview.popupId : null"
+          [exTaskPeek]="event.task" [peekProvider]="peek()" [peekOnClick]="!event.report" #preview="exTaskPeek" (peekToolRequested)="toolRequested.emit($event)"
+          [disabled]="!event.report && (!peek() || !event.task.taskId)" (click)="event.report && toggle(event.id)">
           @if (event.agent; as agent) {
             <ex-agent-mark [harness]="agent.harness" [mark]="agent.mark" appearance="tinted" />
           } @else {
@@ -40,6 +43,8 @@
           </span>
           @if (event.report) {<ex-icon class="chevron" [name]="open ? 'chevron-up' : 'chevron-down'" [size]="12" />}
         </button>
+        @if (peek() && event.task.taskId) { <ex-task-tool-actions [title]="event.task.title" [taskId]="event.task.taskId" (toolRequested)="toolRequested.emit($event)" /> }
+        </div>
         @if (event.report) {
           <ex-fold [open]="open">
             <div class="report" [id]="reportId" [attr.inert]="open ? null : ''">

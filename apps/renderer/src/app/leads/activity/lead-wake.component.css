@@ -36,6 +36,11 @@ ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
   cursor: pointer;
 }
 .row:disabled { cursor: default; }
+.task-update { display: flex; align-items: flex-start; }
+.task-update .row { flex: 1; min-width: 0; }
+.task-update ex-task-tool-actions { opacity: 0; margin-top: var(--space-1); }
+.task-update:is(:hover, :focus-within) ex-task-tool-actions { opacity: 1; }
+@media (hover: none) { .task-update ex-task-tool-actions { opacity: 1; } }
 .row:not(:disabled):hover { background: var(--surface); }
 .row:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
 .row ex-agent-mark { --agent-mark-size: 20px; margin-top: 1px; }

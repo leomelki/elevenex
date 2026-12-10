@@ -412,6 +412,19 @@ describe('DesktopWorkspaceService', () => {
       BadRequestException,
     );
   });
+  it('searches stored task names and branches beyond the navigation window within the selected project', async () => {
+    const siblings = Array.from({ length: 28 }, (_, index) => ({ repoId, name: 'Build ' + index, path: checkout + '-' + index, taskBranch: 'feature/build-' + index }));
+    await database.db.insert(schema.workspaces).values(siblings);
+    const query = { projectId: String(projectId), state: 'active', query: 'Build' };
+    const matches = await service.searchTasks(query);
+    expect(matches).toHaveLength(24);
+    expect(matches[0]).toEqual({ id: taskId, projectId, name: 'Build', branchName: 'build' });
+    expect(await service.searchTasks({ ...query, query: 'FEATURE 27' })).toMatchObject([{ name: 'Build 27' }]);
+    expect(await service.searchTasks({ ...query, query: 'Build %' })).toHaveLength(0);
+    expect(await service.searchTasks({ ...query, projectId: String(projectId + 100) })).toHaveLength(0);
+    expect(await service.searchTasks({ ...query, state: 'finished' })).toHaveLength(0);
+    await expect(service.searchTasks({ ...query, query: ' ' })).rejects.toThrow();
+  });
   it('reports project repository cardinality even when only one repository has tasks in the page', async () => {
     expect(
       (await service.listTasks({ limit: '1' })).items[0].projectRepositoryCount,

@@ -89,7 +89,11 @@ h1 {
   .has-completion .chip-text { display: none; }
 }
 @container lead-header (max-width: 520px) {
+  .has-completion .progress-preview { display: none; }
   .has-completion .checkout, .has-completion .progress, .has-completion .divider, .completion-detail { display: none; }
+}
+@container lead-header (max-width: 400px) {
+  .progress-preview { display: none; }
 }
 @container lead-header (max-width: 300px) {
   header.has-completion {

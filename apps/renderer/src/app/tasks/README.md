@@ -73,6 +73,17 @@ The `Component` suffix and `ex-` selector prefix apply to the names above. `bran
 
 ## Ownership and interaction
 
+`TaskGroup` and `TaskList` accept an optional `peek` provider and emit
+`toolRequested({ taskId, tool, path? })`. Quick actions for Changes, Browser
+and Terminal appear on hover or keyboard focus. The accessible names include
+the task title. `TaskPeekDirective` provides the nonmodal preview on a
+focusable trigger. The provider receives an abort signal. `TaskToolPreviews`
+reads the first page of branch metadata on demand and shares it with visible
+task cards. Two tasks can load at once. The cache holds up to twelve previews
+for fifteen seconds. Scrolling away or closing the panel releases each pending
+read as soon as its last consumer leaves. Choosing a file opens
+its diff, including for deleted paths.
+
 - NewTask accepts an owner-supplied `projectMenu` template composed with the shared dropdown menu/radio controls. It opens directly from the header button without changing card layout; without a template the button still emits `projectRequested`. Bind `active=false` when a retained dialog closes or becomes busy to dispose its portaled menu. The connected-workspace preview demonstrates this composition.
 - Use stable task, session, project and tab IDs. TaskList renders a single keyed outline in supplied order, independent of stage; stage changes preserve task positions and local folds. Tasks default to expanded. A Needs you area lists every contextual shortcut for attention/failed sessions (including unmerged sub-tasks); there is no reveal control. Closed tasks never contribute. Shortcuts emit the same selection intent as canonical sessions; a new selection opens its containing task and sub-task. TaskList also supplies a fresh `reveal` request on every shortcut activation so reselecting the current session reopens its manually folded task/sub-task. Filtering hides shortcuts and keeps hidden task components mounted and inert. The derivation is the exported pure `deriveTaskAttention(tasks, { showProjects })` (with `orderByArrival` for stable arrival order); an owner that merges these asks with leads' decisions (`mergeNeedsYou` in the leads family) sets `attentionShortcuts` to false and renders `NeedsYouList` instead. Sessions keep their original order; a question changes its signal rather than moving its row. Seen completions and stopped sessions remain ordinary rows in the supplied order. Activity status never archives or groups a session; the owner excludes explicitly archived sessions from the normal task list.
 - Task and session controls expose their full titles through the shared hover/focus tooltip. Attention, failure and selected rows retain their semantic surfaces with distinct hover feedback. Supply `TaskOutline.repo` only when the project's repository context needs disambiguation; single-repository projects omit it. The containing feature owns the scroll region (the sidebar has one, shared with Needs you and Leads) so its header and pagination remain available. Section headings stick while their rows pass beneath; `TaskGroup` headers stick at `--outline-sticky-top` (default 0) on `--outline-sticky-surface` (default `--surface`), which the owner sets to sit below its sticky heading and match its background.

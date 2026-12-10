@@ -602,6 +602,7 @@ function leadTurn(prompt: SessionChatItem | undefined, records: readonly Session
   for (let index = records.length - 1; index >= 0 && (!plan || !goal); index--) {
     plan ??= records[index]!.leadPlan; goal ??= records[index]!.leadGoal;
   }
-  return update || plan || goal || decisionIds
-    ? { lead: { ...(update ? { update } : {}), ...(plan ? { plan } : {}), ...(goal ? { goal } : {}), ...(decisionIds ? { decisionIds } : {}) } } : {};
+  const handoff = prompt?.leadHandoff;
+  return update || plan || goal || decisionIds || handoff
+    ? { lead: { ...(update ? { update } : {}), ...(plan ? { plan } : {}), ...(goal ? { goal } : {}), ...(decisionIds ? { decisionIds } : {}), ...(handoff ? { handoff } : {}) } } : {};
 }

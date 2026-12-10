@@ -53,9 +53,9 @@ export default async function* (capture) {
     await reopen();
     assert.deepEqual(await owner(component => [component.store.activeProject(), component.store.selected()?.sessionId, component.panel(), component.panelOpen()]), ['1', 102, 'browser', true]);
     assert.equal(await expanded(11), 'false');
-    await capture.waitFor(() => document.querySelector('ex-workspace-panels [role="tab"][aria-label="Browser"]')?.getAttribute('aria-selected') === 'true');
-    yield { name: `${theme}-resumed-browser`, inspect: ['ex-workspace-task-header', 'ex-app-shell .panel', 'ex-workspace-panels [role="tab"]'] };
-    await capture.click('ex-workspace-panels [role="tab"][aria-label="Changes"]');
+    await capture.waitFor(() => document.querySelector('[data-panel-tool="browser"]')?.getAttribute('aria-pressed') === 'true');
+    yield { name: `${theme}-resumed-browser`, inspect: ['ex-workspace-task-header', 'ex-app-shell .panel', 'ex-panel-tool-rail [data-panel-tool]'] };
+    await capture.click('[data-panel-tool="changes"]');
     await capture.click('ex-workspace-panels [aria-label="Expand side panel"]');
     await reopen();
     assert.equal(await owner(component => component.wideReview()), true);

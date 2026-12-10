@@ -13,6 +13,18 @@ import { jumpHome, settleMark, type CreateProjectIntent } from '../../projects';
 import { AppShellComponent } from '../../shell/app-shell.component';
 import { AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
 import { WorkspacePanelsComponent } from '../../workbench/workspace-panels.component';
+import { PANEL_TOOLS, PanelToolPreferences, PanelToolRailComponent, PanelTargetPickerComponent, PanelTargetStripComponent, PanelCommandPaletteComponent,
+  type PanelCommandAction, type PanelPlace, type PanelTool, type PanelToolItem } from '../../workbench/panel-navigation';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { PanelToolIntents } from '../../workspace/panel-tool-intents';
+import { WorkspacePanelNavigation } from '../../workspace/workspace-panel-navigation';
+import { WorkspaceToolAccess } from '../../workspace/workspace-tool-access';
+import { WorkspacePanelHistory } from '../../workspace/workspace-panel-history';
+import { workspaceTaskStage } from '../../workspace/workspace.models';
+import { IconButtonComponent } from '../../ui';
+import { LeadToolsComponent, type LeadToolOpen } from '../../leads/lead-tools';
+import { ReviewApprovalComponent } from '../../leads/application/review-approval.component';
+import { ReviewViewedFiles } from '../../task-review/review-viewed-files';
 import { WorkspaceDialogsComponent, WorkspaceNavigationComponent, WorkspaceOnboardingComponent, WorkspaceProjectRailComponent, WorkspaceStore, WorkspaceTaskSetupComponent, WorkspaceTaskHeaderComponent, workspaceTaskSignal } from '../../workspace';
 import { OpensWhenBackComponent, type Machine } from '../index';
 import { SessionChatReviewComponent, type ChatReviewTarget } from '../../session-chat/session-chat-review.component';
@@ -39,8 +51,8 @@ import type { SourceTarget } from '../../leads';
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, LeadsStore, DecisionsStore, LeadsWorkspace, LeadNotifier, WorkStartController],
-  imports: [LeadViewComponent, LeadPanelComponent, LeadOwnerLineComponent, LeadMoveReceiptComponent, DecisionQueueViewComponent, WorkStartViewComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, AutoHeightDirective, FoldComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent],
+  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, LeadsStore, DecisionsStore, LeadsWorkspace, LeadNotifier, WorkStartController, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
+  imports: [LeadViewComponent, LeadPanelComponent, LeadOwnerLineComponent, LeadMoveReceiptComponent, DecisionQueueViewComponent, WorkStartViewComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, LeadToolsComponent, ReviewApprovalComponent, PanelToolRailComponent, PanelTargetPickerComponent, PanelTargetStripComponent, PanelCommandPaletteComponent, IconButtonComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -61,35 +73,27 @@ export class MachineWorkspaceComponent {
   protected readonly leads = inject(LeadsStore);
   /** Lead, queue or WorkStart replaces the session chat while it belongs to the current scope. */
   protected readonly leadsMain = this.leads.viewing;
-  protected readonly leadPanel = computed(() => {
-    if (this.queueLead() !== null) return true;
-    const lead = this.leadsMain()?.kind === 'lead' ? this.leads.selectedLead() : null;
-    const pending = lead?.startupPending ?? !!this.leads.selectedDetail()?.startup;
-    return !!lead && lead.state !== 'closed' && lead.sessionId !== null && !pending;
-  });
-  /** While the queue is open, the side panel follows its current decision's lead (plan §4.5). */
-  protected readonly queueLead = computed(() => this.leadsMain()?.kind === 'queue' ? this.leadsModel.queueLeadId() : null);
-  /** Task panels say nothing about a queue item without a lead, or WorkStart; keep the panel closed meanwhile. */
-  protected readonly shellPanelOpen = computed(() => this.panelOpen() && !(this.leadsMain() && !this.leadPanel()));
+  protected readonly access = inject(WorkspaceToolAccess);
+  private readonly history = inject(WorkspacePanelHistory);
+  private readonly toolPreferences = inject(PanelToolPreferences);
+  protected readonly nav = this.access.nav;
+  private readonly panelIntents = inject(PanelToolIntents);
   protected readonly leadsModel = inject(LeadsWorkspace);
   private readonly workStart = inject(WorkStartController);
-  /** Starts system notifications for this workspace (plan §4.14); inert on desktops without them. */
   protected readonly leadNotifier = inject(LeadNotifier);
-  /** The selected task's lead, when the sidebar shows it under one (plan §4.5). */
-  protected readonly selectedTaskLead = computed(() => { const lead = this.leadsModel.selectedSessionLead(); return lead && !this.leadsMain() ? lead.leadId : null; });
-  /** The Tasks tab is a view choice for led tasks; other panels keep the persisted workspace state. */
-  // Opening a different led task shows its lead's plan first; any other panel request (code, review, terminal) wins.
-  private readonly tasksTabChosen = linkedSignal<{ readonly lead: number | null; readonly panel: string }, boolean>({
-    source: () => ({ lead: this.selectedTaskLead(), panel: this.panel() }),
-    computation: (source, previous) => !previous || previous.source.lead !== source.lead ? source.lead !== null
-      : previous.source.panel !== source.panel ? false : previous.value,
+  readonly panel = this.nav.tool;
+  readonly panelTask = this.nav.task;
+  readonly codeTarget = this.access.target;
+  protected readonly panelSession = this.access.chat;
+  protected readonly readyTargetId = computed(() => this.panelTask()?.state === 'ready' ? this.panelTask()?.id ?? null : null);
+  protected readonly pickerTargets = computed(() => {
+    const roster = this.nav.leadTargets();
+    return roster.length > 1 && roster.some(row => row.id === this.nav.taskId()) ? roster : this.nav.targets();
   });
-  protected readonly panelView = computed(() => this.selectedTaskLead() !== null && this.tasksTabChosen() ? 'tasks' : this.panel());
-  choosePanel(panel: string): void {
-    if (panel === 'tasks') { this.tasksTabChosen.set(true); return; }
-    this.tasksTabChosen.set(false);
-    this.store.selectPanel(panel);
-  }
+  protected readonly showStrip = computed(() => this.nav.leadTargets().length > 1 && this.panel() !== 'tasks');
+  protected readonly overview = computed(() => this.nav.combined() || this.panel() !== 'tasks' && !this.panelTask());
+  protected readonly palette = signal<'all' | 'recent' | null>(null);
+  protected readonly splitPlan = linkedSignal({ source: this.nav.mainLead, computation: () => false });
   openSessionDecision(): void {
     const decisionId = this.leadsModel.selectedSessionLead()?.decisionId;
     if (decisionId != null) this.leads.open('queue', { key: 'decision:' + decisionId });
@@ -99,32 +103,110 @@ export class MachineWorkspaceComponent {
   readonly outbox = inject(SessionChatOutbox);
   readonly writingJournal = inject(WorkspaceWritingJournal);
   readonly browserWindowContext = computed<TaskBrowserWindowContext | null>(() => {
-    const task = this.store.selectedTask(); if (!task) return null;
+    const task = this.panelTask(); if (!task) return null;
     const project = this.store.projects().find(project => project.id === String(task.projectId));
     return {
       taskName: task.name,
       projectName: task.projectName ?? project?.name ?? '',
       ...(project?.logo ? { projectImage: project.logo } : {}),
       branchName: task.branchName,
-      stage: this.store.selectedTaskStage(),
+      stage: workspaceTaskStage(task),
       hue: project?.hue ?? 'steel',
       machineName: this.machine().name,
     };
   });
   readonly panelOpen = this.store.panelOpen;
-  readonly panel = this.store.panel;
-  protected readonly terminalVisible = computed(() => this.active() && this.panelOpen() && this.panel() === 'terminal');
+  protected readonly terminalVisible = computed(() => this.active() && this.nav.open() && this.panel() === 'terminal' && !this.nav.combined());
   readonly wideReview = this.store.wideReview;
   protected readonly artefacts = inject(ArtefactStore);
   private readonly shell = viewChild(AppShellComponent);
+  private readonly stripElement = viewChild(PanelTargetStripComponent, { read: ElementRef<HTMLElement> });
+  protected readonly reviewWidth = signal<number | undefined>(undefined);
   protected readonly artefactNotice = signal('');
   protected readonly copiedArtefactCode = signal<string | null>(null);
   private artefactCopyTimer?: ReturnType<typeof setTimeout>;
   protected readonly taskApps = viewChild(TaskAppsComponent);
+  private readonly taskTerminal = viewChild(TaskTerminalComponent);
+  protected readonly mac = inject(ELEVENEX_BRIDGE).platform === 'darwin';
+  protected readonly appsVisible = computed(() => this.store.taskAppsAvailable() &&
+    (this.nav.mainLead() !== null || this.panel() === 'apps' || !!this.taskApps()?.hasActiveApp()));
+  protected readonly tools = computed<readonly PanelToolItem[]>(() => {
+    const entries = this.nav.entries(), ready = entries.filter(row => row.stage === 'ready').length;
+    const tools = PANEL_TOOLS.filter(item => (item.id !== 'tasks' || this.nav.mainLead() !== null) &&
+      (item.id !== 'artefacts' || this.store.taskArtefactsAvailable()) && (item.id !== 'apps' || this.appsVisible()));
+    return tools.map(item => {
+      if (item.id === 'changes' && ready) return { ...item, badge: { count: ready, tone: 'review', label: ready + ' ready for review' } };
+      if (item.id === 'tasks') {
+        const count = this.leadsModel.decisions.open().filter(row => row.leadId === this.nav.mainLead()).length;
+        if (count) return { ...item, badge: { count, tone: 'attention', label: count + (count === 1 ? ' decision' : ' decisions') } };
+      }
+      if (item.id === 'artefacts' && this.artefacts.unread()) return { ...item, badge: { label: 'New artefacts' } };
+      if (item.id === 'browser') {
+        const selected = this.nav.taskId(), known = this.panelIntents.browserTasks();
+        const state = this.taskBrowser()?.store.state();
+        if (state && state.taskId === selected && state.scopeId === this.store.scopeId() && state.agentRequests?.length)
+          return { ...item, badge: { count: state.agentRequests.length, tone: 'attention', label: 'Browser needs your input' } };
+        const count = selected === null ? entries.filter(entry => entry.taskId !== null && known.has(entry.taskId)).length
+          : Number(known.has(selected) || this.taskBrowser()?.tabs().some(tab => tab.url) === true);
+        if (count) return { ...item, badge: { label: selected === null ? count + (count === 1 ? ' task with a preview' : ' tasks with previews') : 'Open browser tabs' } };
+      }
+      if (item.id === 'apps' && this.taskApps()?.hasActiveApp()) return { ...item, badge: { label: 'Active apps' } };
+      if (item.id === 'terminal' && this.taskTerminal()?.store.snapshot()?.terminals.some(row => row.exitCode !== null && row.exitCode !== 0))
+        return { ...item, badge: { tone: 'danger', label: 'A terminal exited with an error' } };
+      return item;
+    });
+  });
+  protected readonly panelConversation = computed(() => {
+    const id = this.nav.taskId();
+    return this.nav.entries().find(entry => entry.taskId === id)?.agentSessionId ??
+      (Number(this.store.tasks().find(task => task.id === String(id))?.sessions.find(row => !row.local && row.kind !== 'native-agent')?.id) || null);
+  });
+  protected readonly paletteActions = computed<readonly PanelCommandAction[]>(() => [
+    ...(this.history.back() ? [{ id: 'back', label: 'Go back', detail: 'Previous place', icon: 'back', shortcut: 'Alt ←' }] : []),
+    ...(this.history.forward() ? [{ id: 'forward', label: 'Go forward', detail: 'Next place', icon: 'forward', shortcut: 'Alt →' }] : []),
+    ...(this.nav.entries().some(entry => entry.stage === 'ready') ? [{ id: 'review', label: 'Start review', detail: this.nav.leadTitle(), icon: 'changes' }] : []),
+    ...(this.panelConversation() && !this.nav.chatMatches() ? [{ id: 'chat', label: 'Open task conversation', detail: this.panelTask()?.name, icon: 'chat' }] : []),
+    ...(this.nav.followAvailable() ? [{ id: 'follow', label: this.nav.following() ? 'Stop following lead updates' : 'Follow lead updates', detail: this.nav.leadTitle(), icon: 'lead' }] : []),
+    ...(!this.shell()?.compact() ? [{ id: 'wide', label: this.nav.wide() ? 'Return to chat' : 'Expand side panel', icon: this.nav.wide() ? 'shrink' : 'expand' }] : []),
+  ]);
+  protected railTool(tool: PanelTool): void {
+    if (this.nav.open() && this.panel() === tool) this.closePanel();
+    else this.access.tool(tool);
+  }
+  protected openPlace(place: PanelPlace): void {
+    this.palette.set(null);
+    this.access.visit(place, place.tool === 'changes' && this.nav.mainLead() !== null ? { comparison: 'branch' } : {});
+  }
+  protected paletteAction(id: string): void {
+    this.palette.set(null);
+    if (id === 'review') this.access.openIntent({ scopeId: this.store.scopeId()!, projectId: this.store.activeProject(),
+      taskId: null, leadId: this.nav.mainLead() ?? undefined, tool: 'changes', startReview: true });
+    else if (id === 'chat') void this.openPanelChat();
+    else if (id === 'follow') this.nav.follow(!this.nav.following());
+    else if (id === 'back' || id === 'forward') void this.history.go(id === 'back' ? -1 : 1);
+    else if (id === 'wide') { this.nav.setOpen(true); this.nav.setWide(!this.nav.wide()); }
+  }
+  protected async openPanelChat(): Promise<void> {
+    const target = this.codeTarget();
+    if (!target || this.store.offline()) return;
+    const sessionId = this.panelConversation();
+    if (!sessionId) return;
+    const context = this.nav.contextKey();
+    const opened = await this.store.openSession(target.scopeId, { taskId: target.taskId, sessionId, projectId: this.panelTask()?.projectId });
+    if (!opened || opened !== this.store.selected()) return;
+    if (context === this.nav.contextKey()) this.leads.closeMain();
+    if (!this.leadsMain() && this.shell()?.compact()) this.closePanel();
+  }
+  protected openResource(intent: LeadToolOpen): void {
+    if (!this.access.openResource(intent)) return;
+    if (intent.port && intent.terminalId) this.pendingPort.set({ scopeId: intent.scopeId, taskId: intent.taskId, terminalId: intent.terminalId, port: intent.port });
+  }
   protected onAppsIdle(): void {
-    if (this.panel() !== 'apps') return;
-    this.store.selectPanel('changes');
+    if (this.panel() !== 'apps' || this.nav.mainLead() !== null) return;
+    const hadFocus = this.root.querySelector('ex-task-apps')?.contains(document.activeElement);
+    this.access.tool('changes');
     this.store.appLink.set(null);
+    if (hadFocus) afterNextRender(() => this.root.querySelector<HTMLElement>('[data-panel-tool="changes"]')?.focus(), { injector: this.injector });
   }
   readonly agentFocus = signal<AgentChatFocus | null>(null);
   readonly agentNavigationBusy = signal(false);
@@ -132,50 +214,54 @@ export class MachineWorkspaceComponent {
   private readonly returnOrigins = new Map<number, { readonly parent: number; readonly itemId?: string }>();
   private agentScope: string | null = null;
   readonly codeFile = signal<CodeFileIntent | null>(null);
-  readonly codeTarget = computed<CodeTarget | null>(() => { const selected = this.store.taskSelection(); return selected ? { scopeId: selected.scopeId, taskId: selected.taskId } : null; }, { equal: (a, b) => a?.scopeId === b?.scopeId && a?.taskId === b?.taskId });
+  protected readonly presentedFile = computed<CodeFileIntent | null>(() => {
+    const target = this.codeTarget(), path = this.access.detail().path;
+    return target && path && this.panel() === 'code' ? { ...target, file: { path, fromChanges: true } } : this.codeFile();
+  });
   readonly reviewTarget = signal<ChatReviewTarget | CodeTarget | null>(null);
   readonly selectedReview = computed(() => {
-    const target = this.reviewTarget(), selected = this.store.selected();
+    const target = this.reviewTarget(), selected = this.panelSession();
     const task = this.codeTarget();
-    if (target && 'turnId' in target && selected && target.scopeId === selected.scopeId &&
+    if (!this.access.detail().comparison && target && 'turnId' in target && selected && target.scopeId === selected.scopeId &&
         target.taskId === selected.taskId && target.sessionId === selected.sessionId) return target;
-    if (!this.store.taskReviewAvailable() || !task || this.store.selectedTask()?.state !== 'ready') return null;
+    if (!this.store.taskReviewAvailable() || !task || this.panelTask()?.state !== 'ready') return null;
     return target && !('turnId' in target) && target.taskId === task.taskId && target.scopeId === task.scopeId ? target : task;
   });
   openCode(review: CodeTarget, path: string): void {
     const target = this.codeTarget();
-    if (!target || this.selectedReview() !== review || !this.panelOpen() || this.panel() !== 'changes' ||
+    if (!target || this.selectedReview() !== review || !this.nav.open() || this.panel() !== 'changes' ||
         this.store.offline() || review.scopeId !== target.scopeId || review.taskId !== target.taskId) return;
     this.codeFile.set({ ...target, file: { path, fromChanges: true } });
-    this.store.selectPanel('code');
-    this.panelOpen.set(true);
-    this.wideReview.set(true);
+    this.access.tool('code');
+    this.nav.setWide(true);
   }
   openChatFile(intent: CodeTarget & { readonly sessionId: number; readonly path: string }): void {
-    const selected = this.store.selected(), target = this.codeTarget();
-    if (!target || this.store.offline() || selected?.scopeId !== intent.scopeId ||
-        selected.taskId !== intent.taskId || selected.sessionId !== intent.sessionId ||
-        target.scopeId !== intent.scopeId || target.taskId !== intent.taskId) return;
-    this.codeFile.set({ ...target, file: { path: intent.path, fromChat: true } });
-    this.store.selectPanel('code');
-    this.panelOpen.set(true);
+    const selected = this.store.selected();
+    if (!selected || this.leadsMain() || this.store.offline() || selected.scopeId !== intent.scopeId ||
+        selected.taskId !== intent.taskId || selected.sessionId !== intent.sessionId) return;
+    this.access.visit({ taskId: intent.taskId, tool: 'code' });
+    this.codeFile.set({ scopeId: intent.scopeId, taskId: intent.taskId, file: { path: intent.path, fromChat: true } });
   }
   reviewWorkingTree(): void {
-    const target = this.codeTarget();
+    const target = this.store.taskSelection();
     if (!target) return;
     this.reviewTarget.set({ ...target });
-    this.store.selectPanel('changes');
-    this.panelOpen.set(true);
+    this.access.visit({ taskId: target.taskId, tool: 'changes' });
   }
   review(target: ChatReviewTarget): void {
-    this.reviewTarget.set(target); this.store.selectPanel('changes'); this.panelOpen.set(true);
+    const selected = this.store.selected();
+    if (this.leadsMain() || selected?.scopeId !== target.scopeId || selected.taskId !== target.taskId || selected.sessionId !== target.sessionId) return;
+    this.reviewTarget.set(target); this.access.visit({ taskId: target.taskId, tool: 'changes' });
   }
-  readonly terminalSelection = computed(() => { const selected = this.store.taskSelection(); return selected ? { scopeId: selected.scopeId, taskId: selected.taskId } : null; });
+  readonly terminalSelection = computed(() => this.readyTargetId() !== null ? this.codeTarget() : null);
   private readonly chatDrafts = inject(SessionChatDrafts);
   private composerFocusFrame?: number;
   private readonly terminalBridge = inject(ELEVENEX_BRIDGE);
-  readonly terminalBrowser = signal<TerminalBrowserIntent | null>(null);
-  readonly selectedTerminalBrowser = computed(() => { const intent = this.terminalBrowser(), selected = this.store.selected(); return intent && selected?.scopeId === intent.scopeId && selected.taskId === intent.taskId ? intent : null; });
+  readonly terminalBrowser = linkedSignal<CodeTarget | null, TerminalBrowserIntent | null>({ source: this.codeTarget, computation: () => null });
+  private readonly pendingPort = linkedSignal<string, TerminalBrowserIntent | null>({
+    source: () => JSON.stringify([this.store.scopeId(), this.nav.contextKey(), this.nav.taskId(), this.panel(), this.nav.open(), this.access.detail().port]), computation: () => null,
+  });
+  readonly selectedTerminalBrowser = computed(() => { const intent = this.terminalBrowser(), selected = this.codeTarget(); return intent && selected?.scopeId === intent.scopeId && selected.taskId === intent.taskId ? intent : null; });
   readonly terminalBrowserError = signal('');
   readonly terminalBrowserUrl = signal('');
   readonly terminalBrowserBusy = signal(false);
@@ -189,13 +275,13 @@ export class MachineWorkspaceComponent {
   });
   private terminalBrowserOpening?: TerminalBrowserIntent;
   askTerminal(question: TerminalQuestion): void {
-    const selected = this.store.selected();
+    const selected = this.panelSession();
     if (!selected || selected.scopeId !== question.scopeId || selected.taskId !== question.taskId || this.store.offline()) return;
     const entry = this.chatDrafts.entry(selected);
     const context = `Help me understand this terminal failure.\n\nCommand: ${question.command.slice(0, 4096)}\nExit code: ${question.code}\n\nTerminal output (last 80 lines, bounded):\n${question.output.slice(-8000)}`;
     const text = entry.text();
     entry.setText((text ? text + '\n\n' : '') + context);
-    this.wideReview.set(false);
+    if (this.shell()?.compact()) this.closePanel(); else this.nav.setWide(false);
     if (this.composerFocusFrame !== undefined) cancelAnimationFrame(this.composerFocusFrame);
     this.composerFocusFrame = requestAnimationFrame(() => {
       this.composerFocusFrame = undefined;
@@ -204,7 +290,7 @@ export class MachineWorkspaceComponent {
     });
   }
   openTerminalPort(intent: TerminalBrowserIntent, copy = false): void {
-    const selected = this.store.selected();
+    const selected = this.codeTarget();
     if (!selected || selected.scopeId !== intent.scopeId || selected.taskId !== intent.taskId) return;
     const opening = this.terminalBrowserOpening;
     if (opening?.scopeId === intent.scopeId && opening.taskId === intent.taskId && opening.terminalId === intent.terminalId && opening.port === intent.port) return;
@@ -257,6 +343,34 @@ export class MachineWorkspaceComponent {
   private readonly preparationMachineId = computed(() => this.machine().id);
 
   constructor() {
+    afterRenderEffect({ read: () => {
+      const shell = this.shell(), width = shell?.settledPanelWidth();
+      const split = shell?.panelWide() && !shell.compact() && this.splitPlan() && this.nav.mainLead() !== null && this.panel() !== 'tasks';
+      const inset = split && width ? Math.min(width * .3, 320) : this.stripElement()?.nativeElement.offsetWidth ?? 0;
+      this.reviewWidth.set(width === undefined ? undefined : Math.max(0, width - inset));
+    } });
+    effect(() => {
+      const port = this.pendingPort(), target = this.codeTarget();
+      if (port && target?.taskId === port.taskId && target.scopeId === port.scopeId && this.active() && !this.store.offline()) {
+        this.pendingPort.set(null);
+        untracked(() => this.openTerminalPort(port));
+      }
+    });
+    this.panelIntents.requests.pipe(takeUntilDestroyed()).subscribe(intent => {
+      if (this.active() && (!intent.followOnly || this.mayFollow())) this.access.openIntent(intent);
+    });
+    this.access.observeLeadUpdates(this.active, () => this.mayFollow());
+    const stopReveal = this.terminalBridge.onTaskBrowserRevealTask?.(target => {
+      if (!this.active() || target.scopeId !== this.store.scopeId() || this.store.offline()) return;
+      if (this.store.activeProject() === 'all' || this.leadsMain() || this.nav.pinned() || this.nav.targets().some(row => row.id === target.taskId))
+        this.access.visit({ taskId: target.taskId, tool: 'browser' });
+      else void this.store.revealBrowserTask(target.taskId);
+    });
+    inject(DestroyRef).onDestroy(() => stopReveal?.());
+    effect(() => {
+      this.store.scopeId(); this.store.activeProject(); this.active();
+      untracked(() => this.palette.set(null));
+    });
     effect(() => {
       const scope = this.store.scopeId(), selection = this.store.selected();
       if (scope !== this.agentScope) {
@@ -296,26 +410,14 @@ export class MachineWorkspaceComponent {
       startFocus = requestAnimationFrame(focus);
       onCleanup(() => { if (startFocus !== undefined) cancelAnimationFrame(startFocus); });
     });
-    // Opening a lead shows its Tasks side view on wide windows (plan §4.5). An empty plan
-    // keeps the chat's room; the panel opens once, when the lead's first task appears.
-    // Below 1280px the chat keeps the room; the header's progress opens the panel on demand.
-    let shownLead: number | null = null, awaitingTasks = false;
     effect(() => {
-      const view = this.leadsMain(), leadId = view?.kind === 'lead' ? view.leadId : null;
-      const hasTasks = leadId !== null && (this.leads.details().get(leadId)?.entries.length ?? 0) > 0;
-      if (leadId !== shownLead) {
-        shownLead = leadId;
-        awaitingTasks = leadId !== null && !hasTasks;
-        if (leadId !== null) untracked(() => { this.wideReview.set(false); this.panelOpen.set(hasTasks && matchMedia('(min-width: 1280px)').matches); });
-      } else if (awaitingTasks && hasTasks) {
-        awaitingTasks = false;
-        untracked(() => { if (!this.panelOpen()) this.panelOpen.set(matchMedia('(min-width: 1280px)').matches); });
-      }
-    });
-    effect(() => {
-      const target = this.store.taskArtefactsAvailable() && !this.store.offline() ? this.store.taskSelection() : null;
-      const visible = this.active() && this.panel() === 'artefacts' && (this.panelOpen() || this.shell()?.panelPresent() === true);
-      untracked(() => this.artefacts.connect(target, visible));
+      const target = this.store.taskArtefactsAvailable() && !this.store.offline() ? this.codeTarget() : null;
+      const visible = this.active() && this.panel() === 'artefacts' && (this.nav.open() || this.shell()?.panelPresent() === true);
+      const address = this.access.detail().artefact;
+      untracked(() => {
+        this.artefacts.connect(target, visible);
+        if (visible && target && address?.taskId === target.taskId && this.artefacts.selected() !== address) this.artefacts.select(address);
+      });
     });
     effect(() => {
       this.artefacts.document();
@@ -330,7 +432,7 @@ export class MachineWorkspaceComponent {
       creationOrigin = key;
       if (!key || !this.active()) return;
       // New-session navigation must expose the composer when a side view covers it.
-      const compact = matchMedia('(max-width: 700px)').matches;
+      const compact = this.shell()?.compact() === true;
       if (!this.wideReview() && !(compact && this.panelOpen())) return;
       this.wideReview.set(false);
       if (compact) this.panelOpen.set(false);
@@ -413,19 +515,20 @@ export class MachineWorkspaceComponent {
   pickBrowserElement(request: { scopeId: string; taskId: number; sessionId: number; tabId?: string }): void {
     const selected = this.store.selected();
     if (!selected || selected.scopeId !== request.scopeId || selected.taskId !== request.taskId || selected.sessionId !== request.sessionId) return;
-    this.browserAttention();
-    void this.taskBrowser()?.beginElementPick(request.tabId);
+    this.access.visit({ taskId: request.taskId, tool: 'browser' });
+    afterNextRender(() => {
+      if (this.panelSession() === selected && this.panel() === 'browser' && this.nav.open()) void this.taskBrowser()?.beginElementPick(request.tabId);
+    }, { injector: this.injector });
   }
   private readonly chat = viewChild(SessionChatComponent);
-  protected readonly canMentionArtefact = computed(() => this.chat()?.canStageArtefact() === true);
+  protected readonly canMentionArtefact = computed(() => this.nav.chatMatches() && this.chat()?.canStageArtefact() === true);
 
   openChatArtefact(intent: ChatSelection & { readonly address: TaskArtefactAddress }): void {
     const selected = this.store.selected();
     if (!this.store.taskArtefactsAvailable() || !this.active() || this.store.offline() ||
         selected?.scopeId !== intent.scopeId || selected.taskId !== intent.taskId || selected.sessionId !== intent.sessionId ||
         intent.address.taskId !== selected.taskId) return;
-    this.store.selectPanel('artefacts');
-    this.panelOpen.set(true);
+    this.access.visit({ taskId: intent.taskId, tool: 'artefacts' });
     this.artefacts.connect(selected, true);
     this.artefacts.select(intent.address);
   }
@@ -437,7 +540,7 @@ export class MachineWorkspaceComponent {
       this.artefactNotice.set('The draft is too long to add this reference.');
       return;
     }
-    if (matchMedia('(max-width: 700px)').matches) this.closePanel();
+    if (this.shell()?.compact()) this.closePanel();
     this.wideReview.set(false);
     const selected = this.store.selected();
     if (this.composerFocusFrame !== undefined) cancelAnimationFrame(this.composerFocusFrame);
@@ -468,9 +571,9 @@ export class MachineWorkspaceComponent {
   }
 
   private artefactReference({ part, quote, page }: { readonly part?: string; readonly quote?: string; readonly page?: string }): string | null {
-    const document = this.artefacts.document(), target = this.store.taskSelection();
+    const document = this.artefacts.document(), target = this.codeTarget();
     if (!document || document.artefact.taskId !== target?.taskId || this.store.offline() ||
-        !this.panelOpen() || this.panel() !== 'artefacts') return null;
+        !this.nav.open() || this.panel() !== 'artefacts') return null;
     const artefact = document.artefact;
     const anchor = isTaskArtefactPart(part) ? part : undefined;
     const label = anchor ? artefactPartLabel(document, anchor) ?? anchor : undefined;
@@ -511,7 +614,7 @@ export class MachineWorkspaceComponent {
         }
       }
       this.wideReview.set(false);
-      if (matchMedia('(max-width: 700px)').matches && this.panelOpen()) this.panelOpen.set(false);
+      if (this.shell()?.compact() && this.nav.open()) this.closePanel();
       this.agentFocus.set({
         selection: selected, action: intent.action, from: source.sessionId,
         itemId: intent.itemId ?? (intent.action === 'return' && prior?.parent === selected.sessionId ? prior.itemId : undefined),
@@ -520,9 +623,14 @@ export class MachineWorkspaceComponent {
       this.agentNavigationBusy.set(false);
     }
   }
-  browserAttention(): void { this.store.selectPanel('browser'); this.panelOpen.set(true); }
+  browserAttention(): void {
+    const taskId = this.readyTargetId();
+    if (!this.active() || this.palette() || taskId === null || this.store.dialogOpen() || this.nav.pinned()) return;
+    if (this.nav.chatMatches()) this.access.tool('browser');
+    else if (this.mayFollow()) this.access.visit({ taskId, tool: 'browser' }, {}, true);
+  }
   browserContext(intent: BrowserComposerIntent): void {
-    const selected = this.store.selected();
+    const selected = this.panelSession();
     if (!selected || selected.scopeId !== intent.scopeId || selected.taskId !== intent.taskId || selected.sessionId !== intent.sessionId) return;
     const staged = this.chat()?.stageBrowserContext(intent.text, intent.element) ?? null;
     this.taskBrowser()?.contextStaged(intent, staged);
@@ -552,8 +660,13 @@ export class MachineWorkspaceComponent {
   focusWriting(): void {
     if (!this.store.selectedNativeAgent()) this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true });
   }
-  closePanel(): void { this.codeFile.set(null); this.panelOpen.set(false); this.wideReview.set(false); }
-  togglePanel(): void { if (this.panelOpen()) this.closePanel(); else this.panelOpen.set(true); }
+  private mayFollow(): boolean {
+    return this.nav.following() && !this.nav.pinned() && !this.nav.wide() && !this.palette() && !this.store.dialogOpen() &&
+      !document.hidden && document.hasFocus() && !document.querySelector('.cdk-overlay-container :is([role="dialog"], [role="menu"])') &&
+      !document.activeElement?.closest('ex-code-panel, ex-task-terminal, ex-diff-review, ex-review-approval, ex-lead-review-walk');
+  }
+  closePanel(): void { this.codeFile.set(null); this.nav.follow(false); this.nav.setOpen(false); }
+  togglePanel(): void { if (this.nav.open()) this.closePanel(); else this.nav.setOpen(true); }
 
   /** A decision's source link opens the agent session at the turn that asked. */
   openLeadSource(target: SourceTarget): void {
@@ -565,8 +678,36 @@ export class MachineWorkspaceComponent {
   setStartMode(mode: 'task' | 'lead'): void { this.leads.open('start', { mode }); }
 
   shortcut(event: KeyboardEvent): void {
-    if (!this.active() || this.root.closest('[hidden]') || event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) || this.store.dialogOpen() || document.querySelector('.cdk-overlay-container [role="dialog"], ex-commit-panel [role="dialog"]')) return;
+    if (!this.active() || this.root.closest('[hidden]') || event.defaultPrevented || event.isComposing ||
+      this.palette() || this.store.dialogOpen() || this.onboarding() ||
+      document.querySelector('.cdk-overlay-container :is([role="dialog"], [role="menu"]), ex-commit-panel [role="dialog"]')) return;
     const key = event.key.toLowerCase();
+    const modifier = event.metaKey || event.ctrlKey;
+    if (event.getModifierState('AltGraph')) return;
+    if (modifier && !event.altKey && !event.shiftKey && (key === 'k' || key === 'tab' || key === '\\')) {
+      event.preventDefault();
+      if (key === '\\') this.togglePanel(); else this.palette.set(key === 'tab' ? 'recent' : 'all');
+      return;
+    }
+    if (event.altKey && !modifier && !event.shiftKey) {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"], [role="textbox"], [role="combobox"]')) return;
+      const digit = /^Digit([1-7])$/.exec(event.code)?.[1] ?? (/^[1-7]$/.test(key) ? key : null);
+      if ((key === 'arrowleft' && this.history.back()) || (key === 'arrowright' && this.history.forward())) {
+        event.preventDefault(); void this.history.go(key === 'arrowleft' ? -1 : 1);
+      } else if (digit) {
+        const tool = this.toolPreferences.arrange(this.tools())[Number(digit) - 1];
+        if (tool) { event.preventDefault(); this.access.tool(tool.id); }
+      } else if (key === 'arrowup' || key === 'arrowdown') {
+        const targets = this.pickerTargets();
+        if (targets.length < 2) return;
+        event.preventDefault();
+        const index = targets.findIndex(row => row.id === this.nav.taskId());
+        this.access.selectTarget(targets[(index + (key === 'arrowdown' ? 1 : -1) + targets.length) % targets.length]!.id);
+      }
+      return;
+    }
+    if (!modifier) return;
     if ((key === 'n' || event.code === 'KeyN') && event.altKey && !event.shiftKey && this.store.selectedTask() && !this.store.busy() && this.store.selectedTask()?.state === 'ready') {
       event.preventDefault(); void this.store.createSession(String(this.store.selectedTask()!.id));
     } else if ((key === 'l' || key === 'n') && !event.shiftKey && !event.altKey && this.leads.scopeId() && this.store.projects().length) {
@@ -576,9 +717,8 @@ export class MachineWorkspaceComponent {
       event.preventDefault(); this.leads.open('queue');
     } else if (key === 'n' && !event.shiftKey && !event.altKey && this.store.projects().length) {
       event.preventDefault(); void this.store.openNewTask();
-    } else if (event.shiftKey && key === 'r' && this.store.selected()) {
-      event.preventDefault(); this.store.selectPanel('changes');
-      const wide = !this.wideReview(); this.panelOpen.set(true); this.wideReview.set(wide);
+    } else if (event.shiftKey && key === 'r' && (this.nav.mainLead() !== null || this.nav.taskId() !== null)) {
+      event.preventDefault(); this.access.tool('changes'); this.nav.setWide(!this.nav.wide());
     } else if (/^[0-9]$/.test(key) && !event.shiftKey && !event.altKey && !this.store.busy()) {
       const projectId = key === '0' ? 'all' : this.store.projects()[Number(key) - 1]?.id;
       if (projectId) { event.preventDefault(); void this.store.selectProject(projectId); }

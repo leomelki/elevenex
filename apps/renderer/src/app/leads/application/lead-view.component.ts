@@ -4,11 +4,14 @@ import { SessionChatComponent } from '../../session-chat/session-chat.component'
 import type { ChatSelection } from '../../session-chat/session-chat.store';
 import { ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
+import { PanelToolIntents } from '../../workspace/panel-tool-intents';
+import { MARKDOWN_TASK_MENTIONS, taskNameMatcher, type MarkdownTaskMentions } from '../../conversation/markdown/markdown-task-mentions';
 import { DecisionCardComponent } from '../decisions/decision-card.component';
 import { LeadActivityComponent } from '../activity/lead-activity.component';
 import { LeadWakeComponent } from '../activity/lead-wake.component';
 import type { WakeEvent } from '../activity/activity.models';
 import { LeadPlanComponent } from '../lead-plan.component';
+import { LeadToolHandoffComponent } from './lead-tool-handoff.component';
 import type { LeadEntryView } from '../lead.models';
 import type { SessionChatLeadGoal, SessionChatLeadPlan } from '@elevenex/shared';
 import { LeadChatProjection, placedDecisions } from './lead-chat-projection';
@@ -16,6 +19,7 @@ import type { DecisionAnswerIntent, DecisionPhase, SourceTarget } from '../decis
 import { LeadHeaderComponent } from '../lead-header.component';
 import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeaderAction } from '../lead.models';
 import { LeadsWorkspace } from './leads-workspace';
+import { LeadsStore } from './leads.store';
 
 type LeadEditor = 'rename' | 'taskLimit' | 'budget' | 'rules' | 'close';
 const taskLimits = [1, 2, 3, 4, 6, 8, 12] as const;
@@ -41,7 +45,17 @@ const settledHoldMs = 4000;
  */
 @Component({
   selector: 'ex-lead-view',
-  imports: [SessionChatComponent, LeadHeaderComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadPlanComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
+  providers: [{ provide: MARKDOWN_TASK_MENTIONS, useFactory: (): MarkdownTaskMentions => {
+    const leads = inject(LeadsStore), tools = inject(PanelToolIntents);
+    return { peek: tools.peek, matcher: computed(() => taskNameMatcher((leads.selectedDetail()?.entries ?? [])
+      .filter(entry => entry.taskId !== null && entry.stage !== 'released').map(entry => ({
+        taskId: String(entry.taskId), title: entry.title, branch: entry.branch ?? undefined, brief: entry.brief, line: entry.lastReport ?? undefined,
+      })))), open: request => {
+        const detail = leads.selectedDetail();
+        if (detail?.entries.some(entry => String(entry.taskId) === request.taskId && entry.stage !== 'released')) tools.openTask(request, detail.id);
+      } };
+  } }],
+  imports: [SessionChatComponent, LeadHeaderComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadPlanComponent, LeadToolHandoffComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
   templateUrl: './lead-view.component.html',
   styleUrl: './lead-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -59,6 +73,7 @@ export class LeadViewComponent {
   readonly sourceRequested = output<SourceTarget>();
 
   protected readonly model = inject(LeadsWorkspace);
+  protected readonly tools = inject(PanelToolIntents);
   protected readonly leads = this.model.leads;
   protected readonly decisions = this.model.decisions;
   protected readonly workspace = inject(WorkspaceStore);
@@ -73,7 +88,13 @@ export class LeadViewComponent {
   private readonly headerView = viewChild(LeadHeaderComponent);
   /** One projection per mounted lead view; it folds silent update turns (plan §4.4). */
   protected readonly projection = new LeadChatProjection();
-  private readonly planViews = new WeakMap<SessionChatLeadPlan, readonly LeadEntryView[]>();
+  private readonly planViews = new WeakMap<SessionChatLeadPlan, { detail: LeadDetail | null; entries: readonly LeadEntryView[] }>();
+  protected readonly reviewLabel = computed(() => {
+    const ready = this.detail()?.entries.filter(entry => entry.stage === 'ready' && entry.taskId !== null) ?? [];
+    if (!ready.length) return null;
+    const noun = ready.every(entry => entry.pr) ? 'PR' : 'task';
+    return 'Review ' + ready.length + ' ' + noun + (ready.length > 1 ? 's' : '');
+  });
   protected readonly editor = signal<LeadEditor | null>(null);
   protected readonly closePreview = signal<LeadResult<'leadsPreviewClose'> | null>(null);
   protected readonly detailError = computed(() => { const id = this.leads.selectedLeadId(); return id === null ? null : this.leads.detailErrors().get(id) ?? null; });
@@ -294,15 +315,16 @@ export class LeadViewComponent {
 
   /** A plan card is a record: no live state, only order, briefs and dependencies. */
   protected planEntries(plan: SessionChatLeadPlan): readonly LeadEntryView[] {
-    let entries = this.planViews.get(plan);
-    if (!entries) {
-      entries = plan.entries.map(entry => ({
-        entryKey: entry.entryKey, title: entry.title, stage: 'planned' as const,
-        ...(entry.origin ? { origin: entry.origin } : {}), taskId: entry.taskId === undefined ? null : String(entry.taskId),
-        ...(entry.brief ? { brief: entry.brief } : {}), ...(entry.after?.length ? { after: entry.after } : {}),
-      }));
-      this.planViews.set(plan, entries);
-    }
+    const detail = this.detail(), cached = this.planViews.get(plan);
+    if (cached && detail === cached.detail) return cached.entries;
+    const started = new Map(detail?.entries.map(entry => [entry.entryKey, entry.taskId]));
+    const entries = plan.entries.map(entry => {
+      const taskId = entry.taskId ?? started.get(entry.entryKey);
+      return { entryKey: entry.entryKey, title: entry.title, stage: 'planned' as const,
+        ...(entry.origin ? { origin: entry.origin } : {}), taskId: taskId ? String(taskId) : null,
+        ...(entry.brief ? { brief: entry.brief } : {}), ...(entry.after?.length ? { after: entry.after } : {}) };
+    });
+    this.planViews.set(plan, { detail, entries });
     return entries;
   }
   /** Start and Change act through the plan decision, the one interactive source. */
@@ -322,8 +344,9 @@ export class LeadViewComponent {
     else requestAnimationFrame(() => this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true }));
   }
   protected openTask(taskId: string): void {
-    const task = this.model.ledTasks().get(taskId), session = task?.sessions.find(item => !item.local && !item.parentId) ?? task?.sessions[0];
-    if (task && session) this.sourceRequested.emit({ taskId, sessionId: session.id });
+    const task = this.model.ledTasks().get(taskId), entry = this.detail()?.entries.find(item => String(item.taskId) === taskId);
+    const sessionId = entry?.agentSessionId ?? task?.sessions.find(item => !item.local && !item.parentId)?.id ?? task?.sessions[0]?.id;
+    if (sessionId) this.sourceRequested.emit({ taskId, sessionId: String(sessionId) });
   }
   protected openWake(event: WakeEvent): void {
     if (event.task.taskId && event.sessionId) this.sourceRequested.emit({ taskId: event.task.taskId, sessionId: event.sessionId });

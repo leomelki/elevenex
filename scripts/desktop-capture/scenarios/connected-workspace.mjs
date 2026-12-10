@@ -24,11 +24,11 @@ export default async function* (capture) {
     await capture.click('ex-workspace-task-header [aria-label="Toggle side panel"]'); await finish();
     assert.equal(await capture.evaluate(() => Math.round(document.querySelector('ex-app-shell .panel').getBoundingClientRect().width)), 440);
     yield { name: `${theme}-panel`, inspect: ['ex-app-shell .main', 'ex-app-shell .panel', 'ex-workspace-panels'] };
-    await capture.click('ex-workspace-panels [role="tab"][aria-label="Browser"]');
-    await capture.press('Home'); await finish();
+    await capture.click('[data-panel-tool="browser"]');
+    await capture.press('ArrowDown'); await capture.press('Enter'); await finish();
     assert.equal(await owner(component => component.panel()), 'terminal');
     assert.equal(await capture.evaluate(() => document.querySelector('ex-workspace-panels [role="tabpanel"]:not([hidden])')?.getAttribute('aria-label')), 'Terminal');
-    await capture.click('ex-workspace-panels [role="tab"][aria-label="Changes"]');
+    await capture.click('[data-panel-tool="changes"]');
     await capture.click('ex-workspace-panels [aria-label="Expand side panel"]'); await finish();
     assert.equal(await capture.evaluate(() => document.querySelector('ex-app-shell main').hasAttribute('inert')), true);
     yield { name: `${theme}-wide`, inspect: ['ex-app-shell .main', 'ex-app-shell .panel'] };
@@ -36,7 +36,7 @@ export default async function* (capture) {
     assert.equal(await capture.evaluate(() => document.querySelector('ex-app-shell main').hasAttribute('inert')), false);
     await capture.click('ex-workspace-panels [aria-label="Close side panel"]'); await finish();
     assert.equal(await capture.evaluate(() => document.querySelector('ex-app-shell .panel').hasAttribute('inert')), true);
-    assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Toggle side panel');
+    assert.equal(await capture.evaluate(() => document.activeElement?.getAttribute('data-panel-tool')), 'changes');
 
     if (theme === 'light') {
       await capture.click('ex-git-bar button.primary');

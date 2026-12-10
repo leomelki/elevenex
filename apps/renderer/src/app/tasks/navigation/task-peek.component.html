@@ -1,0 +1,28 @@
+@let task = subject();
+<header><ex-icon name="task" [size]="15" /><strong>{{ task.title }}</strong></header>
+@if (task.line || task.brief) { <p class="description">{{ task.line || task.brief }}</p> }
+@if (task.branch) { <button class="branch" type="button" (click)="open('code')" [attr.aria-label]="'Open Code on ' + task.branch"><ex-icon name="branch" [size]="12" /><span>{{ task.branch }}</span></button> }
+@if (snapshot(); as data) {
+  @if (data.changes; as changes) {
+    <div class="change-summary">
+      <span>{{ changes.total === 0 ? 'No branch changes' : changes.total + (changes.total === 1 ? ' changed file' : ' changed files') }}</span>
+      @if (changes.total && !changes.guarded) { <span class="counts"><b>+{{ changes.add }}</b><i>−{{ changes.del }}</i></span> }
+    </div>
+    @for (path of changes.paths; track path) {
+      <button class="path" type="button" (click)="open('changes', path)" [title]="path" [attr.aria-label]="'Review changes to ' + path"><ex-icon name="file" [size]="12" /><span>{{ path }}</span></button>
+    }
+  } @else if (task.diff; as diff) {
+    <div class="change-summary"><span>Agent changes</span><span class="counts"><b>+{{ diff.add }}</b><i>−{{ diff.del }}</i></span></div>
+  }
+  @if (data.browser; as browser) {
+    <button class="page" type="button" (click)="open('browser')" [attr.aria-label]="'Open preview of ' + (browser.title || browser.address)">
+      @if (browser.thumbnail) { <img [src]="browser.thumbnail" alt="" /> }
+      <span><ex-icon name="globe" [size]="13" /><span>{{ browser.title || browser.address }}</span><ex-icon name="forward" [size]="11" /></span>
+    </button>
+  }
+} @else { <p role="status" class="description">Loading preview…</p> }
+<footer>
+  <button exButton size="sm" type="button" (click)="open('changes')"><ex-icon name="changes" [size]="13" />Changes</button>
+  <button exButton size="sm" variant="ghost" type="button" (click)="open('browser')"><ex-icon name="globe" [size]="13" />Browser</button>
+  <button exButton size="sm" variant="ghost" type="button" (click)="open('terminal')"><ex-icon name="terminal" [size]="13" />Terminal</button>
+</footer>

@@ -1,0 +1,37 @@
+<div class="tools" role="toolbar" aria-label="Side panel tools" aria-orientation="vertical">
+  @for (item of visible(); track item.id; let i = $index) {
+    @let selected = open() && item.id === tool();
+    @let label = item.label + (item.badge ? ', ' + item.badge.label : '');
+    <button class="tool" type="button" [attr.data-panel-tool]="item.id" [attr.aria-label]="label"
+      [attr.aria-keyshortcuts]="'Alt+' + (i + 1)" [attr.aria-pressed]="selected"
+      [exTooltip]="(selected ? 'Hide ' : 'Open ') + label" [tooltipShortcut]="(mac() ? '⌥' : 'Alt+') + (i + 1)" tooltipSide="end"
+      [attr.tabindex]="focusKey() === item.id ? 0 : -1" (keydown)="focusNeighbor($event)"
+      (focus)="focusKey.set(item.id)" (click)="toolRequested.emit(item.id)">
+      <ex-icon [name]="item.icon" [size]="17" />
+      @if (item.badge; as badge) {
+        <span class="badge" aria-hidden="true" [class.count]="badge.count !== undefined" [attr.data-tone]="badge.tone ?? 'running'">
+          @if (badge.count !== undefined) { {{ badge.count > 99 ? '99+' : badge.count }} }
+        </span>
+      }
+    </button>
+  }
+</div>
+<div class="utilities">
+  <button type="button" aria-label="Find a task or tool" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k"
+    exTooltip="Find a task or tool" [tooltipShortcut]="modifier() + 'K'" tooltipSide="end" [tooltipDescribe]="false" (click)="paletteRequested.emit()">
+    <ex-icon name="search" />
+  </button>
+  <button type="button" aria-label="Customize tools" aria-haspopup="dialog" [attr.aria-expanded]="customizing()"
+    exTooltip="Customize tools" tooltipSide="end" [tooltipDescribe]="false" (click)="configure()">
+    <ex-icon name="sliders" />
+  </button>
+  <button type="button" [attr.aria-label]="open() ? 'Hide side panel' : 'Show side panel'" [attr.aria-expanded]="open()"
+    [disabled]="!tools().length" [exTooltip]="open() ? 'Hide side panel' : 'Show side panel'" [tooltipShortcut]="toggleShortcut()"
+    tooltipSide="end" [tooltipDescribe]="false" (click)="toggleRequested.emit()">
+    <ex-icon name="panel" />
+  </button>
+</div>
+@if (retainSettings()) {
+  <ex-panel-tool-settings [open]="customizing()" [available]="tools()" [mac]="mac()"
+    (closeRequested)="customizing.set(false)" (closed)="retainSettings.set(false)" />
+}

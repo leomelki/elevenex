@@ -75,6 +75,15 @@ describe('Task terminal panel lifecycle', () => {
     expect(bridge.taskTerminalCreate).not.toHaveBeenCalled();
   });
 
+  it('selects an existing user terminal from the whole-lead list without starting another shell', async () => {
+    const { fixture, component, bridge } = setup([terminal(1), terminal(1, 2)]);
+    fixture.componentRef.setInput('link', { scopeId: 'scope', taskId: 1, terminalId: 2 });
+    fixture.componentRef.setInput('visible', true);
+    await settle(fixture);
+    expect(component.store.active()).toBe(2);
+    expect(bridge.taskTerminalCreate).not.toHaveBeenCalled();
+  });
+
   it('reveals one delayed, decorative skeleton across listing and creation, then shows a startup error', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { fixture, bridge, page } = setup([], true);

@@ -11,7 +11,7 @@
     <ol class="updates" [id]="panelId" [attr.inert]="expanded() ? null : ''" aria-label="Updates the lead handled">
       @for (update of updates(); track update.id) {
         <li>
-          <ex-lead-wake [events]="update.events" [bare]="true" [idPrefix]="idPrefix() + '-' + update.id" (openSession)="openSession.emit($event)" />
+          <ex-lead-wake [peek]="peek()" (toolRequested)="toolRequested.emit($event)" [events]="update.events" [bare]="true" [idPrefix]="idPrefix() + '-' + update.id" (openSession)="openSession.emit($event)" />
           <p class="answer">{{ update.answer }}</p>
         </li>
       }

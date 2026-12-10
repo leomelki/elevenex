@@ -1,0 +1,85 @@
+:host {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: calc(var(--space-8) + var(--space-3));
+  height: 100%;
+  min-height: 0;
+  padding: var(--space-2) 0;
+  color: var(--ink-muted);
+}
+.tools, .utilities {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+.tools {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-1) 0;
+  scrollbar-width: none;
+}
+.utilities {
+  margin: auto var(--space-1) 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+button {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--space-8) + var(--space-1));
+  height: calc(var(--space-8) + var(--space-1));
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+button:hover:enabled { color: var(--ink); background: var(--surface-sunken); }
+button:disabled { opacity: .45; cursor: default; }
+.tool[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.tool[aria-pressed="true"]::after {
+  position: absolute;
+  content: '';
+  inset-inline-end: calc(-1 * var(--space-1));
+  inset-block: var(--space-2);
+  width: 3px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+.badge {
+  --badge-color: var(--running);
+  pointer-events: none;
+  position: absolute;
+  box-sizing: border-box;
+  inset-inline-end: 1px;
+  inset-block-start: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--badge-color);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+.badge[data-tone="attention"] { --badge-color: var(--attention); }
+.badge[data-tone="review"] { --badge-color: var(--review); }
+.badge[data-tone="danger"] { --badge-color: var(--danger); }
+.badge.count {
+  display: grid;
+  place-items: center;
+  width: auto;
+  min-width: 13px;
+  height: 13px;
+  padding-inline: 3px;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  color: var(--surface);
+  font: 600 9px / 1 var(--font-mono);
+}
+@media (prefers-reduced-motion: reduce) { button { transition: none; } }

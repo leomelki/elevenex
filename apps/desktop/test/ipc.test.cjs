@@ -296,6 +296,8 @@ test('workspace IPC validates resources, page bounds, scopes and request bodies 
   assert.throws(() => handlers.get('workspace:retry-task')(event, scope, 1, 'snapshot', 'extra'));
   const count = calls.length;
   const updateProject = handlers.get('workspace:update-project');
+  for (const search of [{ projectId: null, state: 'active', query: 'a' }, { projectId: -1, state: 'active', query: 'pay' },
+    { projectId: null, state: 'unknown', query: 'pay' }]) assert.throws(() => handlers.get('workspace:search-tasks')(event, scope, search));
   for (const image of ['https://example.com/icon.png', 'data:image/svg+xml;base64,PHN2Zz4=', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAABQ' + 'A'.repeat(40_000)]) {
     assert.throws(() => updateProject(event, scope, { projectId: 1, appearance: { image } }));
   }

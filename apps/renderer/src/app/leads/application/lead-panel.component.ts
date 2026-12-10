@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, output } from '@angular/core';
 import { IconButtonComponent } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
+import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { LeadTasksComponent } from '../lead-tasks.component';
 import type { LeadEntryView, LeadTasksLead } from '../lead.models';
 import { LeadsWorkspace } from './leads-workspace';
@@ -16,7 +17,8 @@ import { LeadsWorkspace } from './leads-workspace';
     @if (chrome()) { <header><h2>Tasks</h2><ex-icon-button icon="x" label="Close side panel" size="sm" (pressed)="closed.emit()" /></header> }
     @if (lead(); as lead) {
       <ex-lead-tasks [lead]="lead" [entries]="entries()" [loading]="loading()" [selectedTask]="selectedTask()" [messageStates]="leads.messageStates()"
-        (openTask)="openTask($event)" (openDecision)="openDecision($event)" (messageRequested)="message($event)"
+        [peek]="active() ? tools.peek() : null" [pageVersions]="tools.pageVersions()" (toolRequested)="tools.openTask($event, id())"
+        [inspect]="inspect()" (openTask)="openCard($event)" (openDecision)="openDecision($event)" (messageRequested)="message($event)"
         (takeOver)="takeOver($event)" (stopRequested)="stop($event)" (retryLead)="retryLead()" />
     }`,
   styles: `
@@ -31,12 +33,17 @@ export class LeadPanelComponent {
   readonly leadId = input<number | null>(null);
   /** Off when embedded as a tab of the workspace panels, which own the header. */
   readonly chrome = input(true);
+  readonly active = input(true);
+  readonly inspect = input(false);
+  readonly inspectedTaskId = input<number | null>(null);
+  readonly taskInspected = output<number>();
   protected readonly model = inject(LeadsWorkspace);
+  protected readonly tools = inject(PanelToolIntents);
   protected readonly leads = this.model.leads;
   private readonly workspace = inject(WorkspaceStore);
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
-  private readonly id = computed(() => this.leadId() ?? this.leads.selectedLeadId());
+  protected readonly id = computed(() => this.leadId() ?? this.leads.selectedLeadId());
   private readonly row = computed(() => { const id = this.id(); return id === null ? null : this.model.rows().find(row => row.id === String(id)) ?? null; });
   protected readonly lead = computed<LeadTasksLead | null>(() => {
     const row = this.row(), summary = this.id() === null ? null : this.leads.summaries().find(item => item.id === this.id());
@@ -54,22 +61,43 @@ export class LeadPanelComponent {
     // The panel can show a lead the sidebar keeps folded (the queue's current decision); it keeps that detail loaded while shown.
     effect(onCleanup => {
       const id = this.id();
-      if (id !== null) onCleanup(this.leads.watchDetail(id));
+      if (id !== null && this.active()) onCleanup(this.leads.watchDetail(id));
     });
   }
-  protected readonly selectedTask = computed(() => { const task = this.workspace.taskSelection(); return task && !this.leads.main() ? String(task.taskId) : null; });
+  protected readonly selectedTask = computed(() => {
+    if (this.inspect()) return this.inspectedTaskId() === null ? null : String(this.inspectedTaskId());
+    const task = this.workspace.taskSelection();
+    return task && !this.leads.main() ? String(task.taskId) : null;
+  });
 
-  protected openTask(taskId: string): void {
+  protected openCard(taskId: string): void {
+    if (this.inspect()) this.taskInspected.emit(Number(taskId));
+    else void this.openTask(taskId);
+  }
+
+  protected async openTask(taskId: string): Promise<void> {
     const task = this.model.ledTasks().get(taskId), session = task?.sessions.find(item => !item.local && item.kind !== 'native-agent' && !item.parentId) ?? task?.sessions[0];
-    if (!task || !session) return;
-    this.leads.closeMain();
-    this.workspace.selectSession({ taskId, sessionId: session.id });
+    const detail = this.leads.details().get(this.id() ?? -1);
+    const agent = detail?.entries.find(entry => String(entry.taskId) === taskId)?.agentSessionId;
+    const scope = this.workspace.scopeId(), sessionId = agent ?? (session ? Number(session.id) : null);
+    if (!scope || !sessionId) return;
+    if (task?.sessions.some(item => item.id === String(sessionId))) {
+      this.leads.closeMain();
+      this.workspace.selectSession({ taskId, sessionId: String(sessionId) });
+      return;
+    }
+    const view = this.leads.viewing();
+    const opened = await this.workspace.openSession(scope, { taskId: Number(taskId), sessionId, projectId: detail?.projectId });
+    if (opened && this.leads.viewing() === view) this.leads.closeMain();
   }
 
   protected openDecision(entryKey: string): void {
     const detail = this.leads.details().get(this.id() ?? -1), entry = detail?.entries.find(item => item.entryKey === entryKey);
-    const decision = entry && this.model.decisions.open().find(item => item.entryId === entry.id || (entry.taskId !== null && item.taskId === entry.taskId));
-    this.leads.open('queue', { key: decision ? `decision:${decision.id}` : null });
+    if (!detail || !entry) return;
+    const decision = this.model.decisions.open().find(item => item.leadId === detail.id &&
+      (item.entryId === entry.id || (entry.taskId !== null && item.taskId === entry.taskId)));
+    if (decision) this.leads.open('queue', { key: `decision:${decision.id}` });
+    else if (entry.taskId !== null) void this.openTask(String(entry.taskId));
   }
 
   protected message(intent: { readonly taskId: string; readonly text: string }): void { void this.leads.messageAgent(Number(intent.taskId), intent.text); }

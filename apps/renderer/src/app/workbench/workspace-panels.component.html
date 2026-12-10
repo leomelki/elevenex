@@ -1,13 +1,24 @@
 <header class="panel-head" [class.code-chrome]="panel() === 'code'">
-  <ex-panel-tabs [tabs]="tabs()" [active]="current().id" (selectTab)="panel.set($event)" />
+  @if (externalNavigation()) {
+    <h2 class="tool-title" tabindex="-1"><ex-icon [name]="current().icon" [size]="16" />{{ current().label }}</h2>
+  } @else {
+    <ex-panel-tabs [tabs]="tabs()" [active]="current().id" (selectTab)="panel.set($event)" />
+  }
   <div class="panel-actions" [class.code-tools]="panel() === 'code'">
-    @if (panel() === 'code') { <ng-container [ngTemplateOutlet]="codeActions()" /> }
-    <ex-icon-button [icon]="wide() ? 'shrink' : 'expand'" [label]="wide() ? 'Return to chat' : 'Expand side panel'" (pressed)="wideChange.emit(!wide())" />
+    @if (panel() === 'code' && !overview()) { <ng-container [ngTemplateOutlet]="codeActions()" /> }
+    <ng-content select="[panelActions]" />
+    @if (expandable()) { <ex-icon-button [icon]="wide() ? 'shrink' : 'expand'" [label]="wide() ? 'Return to chat' : 'Expand side panel'" (pressed)="wideChange.emit(!wide())" /> }
     <ex-icon-button icon="x" label="Close side panel" (pressed)="closed.emit()" />
   </div>
 </header>
+<ng-content select="[panelTarget]" />
+<div class="panel-layout">
+<ng-content select="[panelTaskStrip]" />
+<ng-content select="[panelPlan]" />
+<div class="panel-viewport">
+@if (overview()) { <ng-content select="[workspaceOverview]" /> }
 @for (tab of sections(); track tab.id) {
-  <section class="panel-body" [class.has-content]="(tab.id === 'changes' && !!changesContent()) || (tab.id === 'code' && !!codeContent()) || (tab.id === 'terminal' && !!terminalContent()) || (tab.id === 'browser' && !!browserContent()) || (tab.id === 'apps' && !!appsContent()) || (tab.id === 'tasks' && !!tasksContent()) || (tab.id === 'artefacts' && !!artefactsContent() && !unreachable())" role="tabpanel" [id]="tab.panelId" [attr.aria-label]="tab.label" [hidden]="current().id !== tab.id" [attr.inert]="current().id !== tab.id ? '' : null" tabindex="0">
+  <section class="panel-body" [class.has-content]="(tab.id === 'changes' && !!changesContent()) || (tab.id === 'code' && !!codeContent()) || (tab.id === 'terminal' && !!terminalContent()) || (tab.id === 'browser' && !!browserContent()) || (tab.id === 'apps' && !!appsContent()) || (tab.id === 'tasks' && !!tasksContent()) || (tab.id === 'artefacts' && !!artefactsContent() && !unreachable())" role="tabpanel" [id]="tab.panelId" [attr.aria-label]="tab.label" [hidden]="overview() || current().id !== tab.id" [attr.inert]="overview() || current().id !== tab.id ? '' : null" tabindex="0">
     @if (tab.id === 'tasks' && tasksContent()) {
       <ng-content select="[workspaceTasks]" />
     } @else if (tab.id === 'terminal' && terminalContent()) {
@@ -31,3 +42,5 @@
     }
   </section>
 }
+</div>
+</div>

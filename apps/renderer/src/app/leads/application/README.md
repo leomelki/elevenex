@@ -83,11 +83,11 @@ connected workspace (window) has its own instances and cleans them up with it.
 
 ## Lead view layout
 
-- The Tasks side view opens with a lead on windows 1280px and wider once the
-  lead has at least one task; an empty plan keeps the chat's room, and the panel
-  opens when the first task appears. The panel keeps its lead's detail loaded
-  while shown (`LeadsStore.watchDetail`), so the queue's side panel shows the
-  current decision's tasks even when that lead is folded in the sidebar.
+- A lead's conversation and its side-panel target have independent selection.
+  The Tasks view keeps its lead's detail loaded with `LeadsStore.watchDetail`.
+  Card facts, progress previews and update rows send task-scoped navigation
+  through `PanelToolIntents`. The queue opens a task's branch changes beside
+  a selected approval. The card and diff share the current version's note.
 - Each state is said once. A closed lead says so in its read-only composer; a
   stopped lead in its notice with Retry; startup in its startup panel. The line
   under the composer only says what a working lead does now.
@@ -118,6 +118,7 @@ them), never transcript text:
 - `leadPlan` renders a `LeadPlan` record after its turn. Start and Change act
   through the plan decision, so decisions keep one interactive source;
 - `leadGoal` renders the goal row and offers Close lead. The composer stays available for follow-ups. The header and sidebar read the first completion time from the lead summary, so the badge remains visible when the walkthrough scrolls away or follow-up work starts.
+- `leadHandoff` is the latest explicit `show_user` destination on that turn. It carries an owned task, ownership version, a short label and either Browser or Changes. The card remains readable in history. Live handoffs can select a tool when the person has enabled Follow lead updates. Returning to history never replays a handoff.
 
 Chats without these markers render exactly as before.
 
@@ -143,8 +144,8 @@ question card stays answerable under “X is on it · you can still answer here�
 the composer says “X sees what you send here”. The owner line above a led
 task's chat offers Take over; afterwards it keeps “Yours now · Give back”
 until ownership changes again. Your own ready tasks get “Give to a lead” in the
-task header. A led task's side panel starts on its lead's Tasks tab; the queue's
-side panel follows the current decision's lead. Quiet agents and long commands
+task header. A led task's side panel starts on its lead's Tasks view and
+restores its last tool on return. Quiet agents and long commands
 keep the running glyph with “quiet 14m” or “pnpm test · 22m”.
 
 ## Attention counts and notifications

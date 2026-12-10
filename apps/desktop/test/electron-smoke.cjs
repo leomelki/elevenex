@@ -367,7 +367,7 @@ void (async () => {
     idleBackend: await window.elevenex.backendStatus(),
   }))()`);
   assert.equal(bridge.node, 'undefined');
-  assert.deepEqual(bridge.keys, ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, ...Object.keys(require('@elevenex/shared').leadOperations), 'notifyLeadAttention', 'onLeadNotificationActivated', ...terminalMethods, ...appMethods, ...reviewMethods, ...artefactContract.methods, ...chatStreamMethods, 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatPromptEdit', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'taskBrowserRead', 'taskBrowserCommand', 'taskBrowserConfigure', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'].sort());
+  assert.deepEqual(bridge.keys, ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, ...Object.keys(require('@elevenex/shared').leadOperations), 'notifyLeadAttention', 'onLeadNotificationActivated', ...terminalMethods, ...appMethods, ...reviewMethods, ...artefactContract.methods, ...chatStreamMethods, 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatPromptEdit', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'taskBrowserRead', 'taskBrowserPreview', 'taskBrowserCommand', 'taskBrowserConfigure', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'].sort());
   assert.equal(typeof bridge.version, 'string');
   assert.deepEqual(bridge.status, { path: '/mock/workspace', branch: 'main', staged: [], modified: ['README.md'], untracked: [], mock: true });
   assert.equal(bridge.invalidRejected, true);
@@ -724,7 +724,39 @@ void (async () => {
   }
   app.once('will-quit', () => assert.equal(terminalCleanupCount, process.platform === 'darwin' ? 2 : 1));
   console.log('Electron smoke passed: sandbox, connected deferred workspace, scoped backend HTTP client/lifecycle IPC/events, runtime validation, native theme, multiple windows and app:// history/CSP. Backend runtime is a test fixture.');
-  await rm(backendRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  if (process.platform === 'win32') {
+    // Chromium holds profile files until Electron exits on Windows. The cleanup process gets
+    // only this test's mkdtemp path and a bounded retry for handles closing during shutdown.
+    app.once('quit', () => {
+      const cleanupScript = `
+        const path = require('node:path');
+        const folder = path.resolve(process.argv[1]);
+        const temporary = path.resolve(require('node:os').tmpdir());
+        if (path.dirname(folder) !== temporary || !/^elevenex-electron-backend-[A-Za-z0-9]{6}$/.test(path.basename(folder))) {
+          throw new Error('Unexpected smoke profile directory');
+        }
+        const delay = require('node:timers/promises').setTimeout;
+        const parent = Number(process.argv[2]);
+        async function removeProfile() {
+          for (let attempt = 0; attempt < 200; attempt++) {
+            try { process.kill(parent, 0); }
+            catch (error) {
+              if (error.code !== 'ESRCH') throw error;
+              return require('node:fs/promises').rm(folder, { recursive: true, force: true, maxRetries: 12, retryDelay: 200 });
+            }
+            await delay(50);
+          }
+          throw new Error('Electron is still using the smoke profile');
+        }
+        removeProfile().catch(error => { console.error(error); process.exitCode = 1; });
+      `;
+      const cleanup = require('node:child_process').spawn(process.execPath, ['-e', cleanupScript, backendRoot, String(process.pid)],
+        { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'ignore', 'inherit'], windowsHide: true, detached: true });
+      cleanup.unref();
+    });
+  } else {
+    await rm(backendRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
   clearTimeout(timeout);
   app.quit();
 })().catch((error) => {

@@ -1,9 +1,18 @@
-<ng-container *ngTemplateOutlet="inline; context: { $implicit: nodes() }" />
-<ng-template #inline let-items>
+<ng-container *ngTemplateOutlet="inline; context: { $implicit: nodes(), taskLinks: linksEnabled() }" />
+<ng-template #inline let-items let-taskLinks="taskLinks">
   @for (node of items; track $index) {
     @switch (node.kind) {
       @case ("text") {
-        {{ node.text }}
+        @if (taskLinks && mentions?.peek() && mentions.matcher(); as matcher) {
+          @for (part of node.text | taskMentions:matcher; track $index) {
+            @if (part.task; as task) {
+              <button type="button" class="task-mention" [attr.aria-label]="'Inspect ' + part.text"
+                [exTaskPeek]="task" [peekProvider]="mentions!.peek()" [peekOnClick]="true" [peekBelow]="true" #popup="exTaskPeek"
+                [attr.aria-expanded]="popup.opened()" [attr.aria-controls]="popup.opened() ? popup.popupId : null"
+                (peekToolRequested)="mentions!.open($event)"><ex-icon name="task" [size]="12" />{{ part.text }}</button>
+            } @else { {{ part.text }} }
+          }
+        } @else { {{ node.text }} }
       }
       @case ("code") {
         <code>{{ node.text }}</code>
@@ -11,19 +20,19 @@
       @case ("strong") {
         <strong
           ><ng-container
-            *ngTemplateOutlet="inline; context: { $implicit: node.children }"
+            *ngTemplateOutlet="inline; context: { $implicit: node.children, taskLinks }"
         /></strong>
       }
       @case ("em") {
         <em
           ><ng-container
-            *ngTemplateOutlet="inline; context: { $implicit: node.children }"
+            *ngTemplateOutlet="inline; context: { $implicit: node.children, taskLinks }"
         /></em>
       }
       @case ("strike") {
         <s
           ><ng-container
-            *ngTemplateOutlet="inline; context: { $implicit: node.children }"
+            *ngTemplateOutlet="inline; context: { $implicit: node.children, taskLinks }"
         /></s>
       }
       @case ("link") {

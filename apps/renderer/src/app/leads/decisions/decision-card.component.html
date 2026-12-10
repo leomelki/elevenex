@@ -32,6 +32,14 @@
         @case ('approval') {
           @if (item.approval; as approval) {
             <p class="action"><ex-icon name="shield" [size]="14" /><span><strong>{{ approval.action }}</strong>@if (approval.summary) {<span> · {{ approval.summary }}</span>}</span></p>
+            @if (reviewAvailable() && item.reviewTaskId) {
+              <div class="decision-review">
+                <button exButton size="sm" type="button" [disabled]="saving()" (click)="reviewRequested.emit(item)"><ex-icon name="changes" [size]="13" />View changes</button>
+                @if (viewed(); as progress) {
+                  <span role="status">{{ progress.viewed }} of {{ progress.total }} files viewed</span>
+                }
+              </div>
+            }
           }
         }
         @case ('plan') {
@@ -72,7 +80,7 @@
 
       @if (item.kind !== 'plan') {
         <ex-fold [open]="noting()">
-          <div class="note-wrap"><input #noteField class="note" type="text" [placeholder]="'A note for ' + item.lead.title" [value]="note()"
+          <div class="note-wrap"><input #noteField class="note" type="text" maxlength="2000" [placeholder]="'A note for ' + item.lead.title" [value]="note()"
             (input)="setNote(text($event))" [attr.aria-label]="'Note for ' + item.lead.title" [attr.tabindex]="noting() ? null : -1" [disabled]="saving()" /></div>
         </ex-fold>
       }

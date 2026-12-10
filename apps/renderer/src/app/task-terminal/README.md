@@ -1,5 +1,10 @@
 # Production task terminals
 
+The lead overview can link to an existing shell using `{scopeId, taskId, terminalId}`.
+The panel reconciles its task list and selects that exact shell. Existing agent
+run links continue to use `runId`. Both links report a closed terminal through
+the panel's inline state and complete through `linkHandled`.
+
 `TaskTerminalComponent` adapts the existing `TerminalView` / `ViewTabs`. The
 tab strip provides direct creation (+ or Command/Ctrl-T), close, script and find
 actions, without a terminal options menu or settings sheet. Directory and branch

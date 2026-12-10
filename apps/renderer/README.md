@@ -237,9 +237,9 @@ The current component families include project creation/settings, repository
 tags, sub-task navigation, git-helper jobs and machine onboarding. Machine Home
 owns first run and card preparation; AddMachine owns SSH/pair dialogs. RunChoice
 and its old flow have been removed. Full-window GettingReady is reserved for
-updates to a machine already open in a window. Features the designer marked
-as not designed (Code/Actions content, global Settings, command palette, split diff,
-multi-line review comments) were not invented. The existing desktop CSP is
+updates to a machine already open in a window. The connected workspace's
+tool rail, task scope picker and command palette are documented in the
+[panel navigation guide](src/app/workbench/panel-navigation/README.md). The desktop CSP is
 preserved: HTML reply cards emit an Open in Browser intent rather than creating
 an untrusted frame; external media needs a confined platform resolver. Mermaid
 fences stay readable code until a trusted diagram adapter is supplied.

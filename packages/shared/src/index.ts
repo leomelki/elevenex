@@ -6,6 +6,8 @@ import type { CodeTarget, CodeAction, CodeBounds, CodePresentation, CodeSurfaceS
 export type * from './code-workspace';
 export { CODE_EDITOR_MAX_FILE_BYTES } from './code-workspace';
 import type { TaskBrowserPlacement, TaskBrowserWindowInfo, TaskBrowserWindowContext, TaskBrowserState, TaskBrowserCommand, TaskBrowserLayout, TaskBrowserSurface, TaskBrowserFrame, TaskBrowserStreamInput } from './task-browser';
+import type { TaskBrowserPreview } from './task-browser';
+import type { WorkspaceTaskMatch, WorkspaceTaskSearch } from './workspace';
 export type * from './task-browser';
 export type * from './browser-webauthn';
 export { browserCursors } from './task-browser';
@@ -135,6 +137,7 @@ export interface InvokeContracts extends LeadInvokeContracts, LeadNotificationIn
   'task-browser:input': { args: [scopeId: string, taskId: number, tabId: string, generation: number, input: TaskBrowserStreamInput]; result: number };
   'task-browser:configure': { args: [scopeId: string, taskId: number, placement: TaskBrowserPlacement]; result: BackendResult<TaskBrowserState> };
   'task-browser:read': { args: [scopeId: string, taskId: number]; result: BackendResult<TaskBrowserState> };
+  'task-browser:preview': { args: [scopeId: string, taskId: number]; result: BackendResult<TaskBrowserPreview> };
   'task-browser:command': { args: [scopeId: string, taskId: number, input: TaskBrowserCommand]; result: BackendResult<TaskBrowserState> };
   'task-browser:layout': { args: [scopeId: string, taskId: number, input: TaskBrowserLayout]; result: void };
   'task-browser:hide': { args: [scopeId: string, taskId: number]; result: void };
@@ -197,6 +200,7 @@ export interface InvokeContracts extends LeadInvokeContracts, LeadNotificationIn
   'workspace:project-name-availability': { args: [scopeId: string, name: string]; result: BackendResult<{ readonly available: boolean }> };
   'workspace:project': { args: [scopeId: string, input: number]; result: BackendResult<WorkspaceProjectDetail> };
   'workspace:tasks': { args: [scopeId: string, input: WorkspaceTaskQuery]; result: BackendResult<WorkspacePage<WorkspaceTask>> };
+  'workspace:search-tasks': { args: [scopeId: string, input: WorkspaceTaskSearch]; result: BackendResult<readonly WorkspaceTaskMatch[]> };
   'workspace:task-request': { args: [scopeId: string, input: { readonly repoId: number; readonly requestId: string }]; result: BackendResult<{ readonly task: WorkspaceTask | null }> };
   'workspace:task': { args: [scopeId: string, input: number]; result: BackendResult<WorkspaceTask> };
   'workspace:sessions': { args: [scopeId: string, input: WorkspaceSessionQuery]; result: BackendResult<WorkspaceSessionPage> };
@@ -338,6 +342,7 @@ export interface ElevenexBridge extends LeadBridge, LeadNotificationBridge {
   onTaskBrowserFrame?(listener: (frame: TaskBrowserFrame) => void): () => void;
   taskBrowserConfigure?(scopeId: string, taskId: number, placement: TaskBrowserPlacement): Promise<BackendResult<TaskBrowserState>>;
   taskBrowserRead(scopeId: string, taskId: number): Promise<BackendResult<TaskBrowserState>>;
+  taskBrowserPreview?(scopeId: string, taskId: number): Promise<BackendResult<TaskBrowserPreview>>;
   taskBrowserCommand(scopeId: string, taskId: number, input: TaskBrowserCommand): Promise<BackendResult<TaskBrowserState>>;
   taskBrowserLayout(scopeId: string, taskId: number, input: TaskBrowserLayout): Promise<void>;
   taskBrowserHide(scopeId: string, taskId: number): Promise<void>;
@@ -411,6 +416,7 @@ export interface ElevenexBridge extends LeadBridge, LeadNotificationBridge {
   workspaceProjectNameAvailability(scopeId: string, name: string): Promise<BackendResult<{ readonly available: boolean }>>;
   workspaceProject(scopeId: string, input: number): Promise<BackendResult<WorkspaceProjectDetail>>;
   workspaceTasks(scopeId: string, input: WorkspaceTaskQuery): Promise<BackendResult<WorkspacePage<WorkspaceTask>>>;
+  workspaceSearchTasks?(scopeId: string, input: WorkspaceTaskSearch): Promise<BackendResult<readonly WorkspaceTaskMatch[]>>;
   workspaceTaskRequest(scopeId: string, input: { readonly repoId: number; readonly requestId: string }): Promise<BackendResult<{ readonly task: WorkspaceTask | null }>>;
   workspaceTask(scopeId: string, input: number): Promise<BackendResult<WorkspaceTask>>;
   workspaceSessions(scopeId: string, input: WorkspaceSessionQuery): Promise<BackendResult<WorkspaceSessionPage>>;

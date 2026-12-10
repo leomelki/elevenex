@@ -18,6 +18,13 @@ const entry: LeadPlanEntry = {
 const task: TaskOutline = { id: '3', title: 'Idempotent retries', sessions: [{ id: '30', title: 'Agent', status: 'running' }] };
 
 describe('lead views', () => {
+  it('can review a task approval without a source session and only links to HTTP(S) pull requests', () => {
+    expect(decisionView({ ...decision, sourceSessionId: null }, null, [], []).reviewTaskId).toBe('3');
+    const context = { tasks: new Map(), facts: new Map(), now: 0 };
+    expect(leadEntryView(entry, [entry], context).prUrl).toBe(entry.pr?.url);
+    const invalid = { ...entry, pr: { ...entry.pr!, url: 'javascript:noop()' } };
+    expect(leadEntryView(invalid, [invalid], context).prUrl).toBeUndefined();
+  });
   it('uses the engine-checked approval target and marks merges deliberate', () => {
     const merge = decisionView({ ...decision, approvalAction: { action: 'merge', target: '#1931 into main', summary: '3 files · checks passed' } }, null, [], []);
     expect(merge.approval).toEqual({ action: 'Merge #1931 into main', summary: '3 files · checks passed', primaryLabel: 'Merge #1931', deliberate: true });

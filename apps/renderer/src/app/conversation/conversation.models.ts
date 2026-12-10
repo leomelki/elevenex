@@ -1,4 +1,4 @@
-import type { SessionChatLeadGoal, SessionChatLeadPlan, SessionChatLeadUpdate } from '@elevenex/shared';
+import type { SessionChatLeadGoal, SessionChatLeadPlan, SessionChatLeadUpdate, SessionChatLeadHandoff } from '@elevenex/shared';
 import type { BrowserElementReference, SessionAgentReturn, SessionAgentSender, SessionAgentTurnEntry, SessionChatToolCategory, SessionChatToolSource } from '@elevenex/shared';
 import type { AgentWorkAction, AgentWorkBoard, AgentWorkCard, AgentWorkReply } from './agents/agent-work.models';
 import type { ToolContentSource, ToolImage, ToolPresentation } from './tool-presentation';
@@ -274,6 +274,7 @@ export interface ChatExchangeProjection {
 }
 /** A lead's durable turn markers from its transcript (plan §9.5). */
 export interface ChatLeadTurn {
+  readonly handoff?: SessionChatLeadHandoff;
   readonly update?: SessionChatLeadUpdate;
   readonly plan?: SessionChatLeadPlan;
   readonly goal?: SessionChatLeadGoal;

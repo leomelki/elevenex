@@ -19,6 +19,7 @@ export interface BrowserTaskHost {
   readonly closed: boolean;
   restore(): Promise<void>;
   snapshot(): TaskBrowserState;
+  previewThumbnail?(tabId: string): Promise<string | undefined>;
   command(input: TaskBrowserCommand): Promise<TaskBrowserState>;
   surfaces(): readonly TaskBrowserSurface[];
   presentation(tabId: string, value: "embedded" | "stream"): void;

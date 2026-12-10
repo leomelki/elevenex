@@ -41,6 +41,26 @@ async function render(fixture: ComponentFixture<TaskBrowserComponent>): Promise<
 }
 afterEach(() => TestBed.resetTestingModule());
 describe('Browser responsiveness controls', () => {
+  it('selects a linked preview tab only for its own task and consumes the link once', async () => {
+    const { fixture, bridge } = setup([tab('first'), tab('second')]);
+    fixture.componentRef.setInput('active', true);
+    fixture.componentRef.setInput('tabLink', { scopeId: 'scope', taskId: 2, tabId: 'second' });
+    await render(fixture);
+    expect(bridge.taskBrowserCommand).not.toHaveBeenCalled();
+    fixture.componentRef.setInput('tabLink', { scopeId: 'scope', taskId: 1, tabId: 'second' });
+    await render(fixture);
+    expect(bridge.taskBrowserCommand).toHaveBeenCalledWith('scope', 1, { kind: 'select', tabId: 'second' });
+    fixture.componentInstance.store.state.update(state => state && { ...state, revision: state.revision + 1 });
+    await render(fixture);
+    expect(bridge.taskBrowserCommand).toHaveBeenCalledTimes(1);
+  });
+  it('keeps an expired preview link from creating a replacement tab', async () => {
+    const { fixture, bridge } = setup([]);
+    fixture.componentRef.setInput('tabLink', { scopeId: 'scope', taskId: 1, tabId: 'closed' });
+    fixture.componentRef.setInput('active', true); await render(fixture);
+    expect(bridge.taskBrowserCommand).not.toHaveBeenCalled();
+    expect(fixture.componentInstance.notice()).toContain('closed');
+  });
   it('offers explicit recovery for a loading remote page only on capable hosts', async () => {
     const { fixture, bridge } = setup([{ ...tab(), execution: 'remote', url: 'https://example.com', loading: true }]);
     fixture.componentRef.setInput('active', true);

@@ -5,6 +5,19 @@
 of the selected conversation. Questions and error reports capture scope/task/session
 and stage context in that session's explicit composer. They never send prompts.
 
+A whole-lead overview or task hover reads existing pages through the optional
+`taskBrowserPreview(scopeId, taskId)` bridge. Main checks the calling window and
+its current scope. It looks up an already open host in that window. The reply
+contains at most twelve HTTP(S) tab labels and addresses with queries and
+fragments removed. An available native page can supply one 320 × 180 JPEG
+thumbnail, capped at 48 KiB. Page changes discard the image and suspended hosts
+can return metadata alone. Thumbnails stay in the human renderer. Listing
+previews preserves the active browser, tab control and viewer leases.
+
+Selecting a tab from an overview supplies a one-shot `tabLink` with its exact
+scope, task and tab ID. A closed tab produces an inline message. The component
+emits `tabLinkHandled` once the target has been reconciled.
+
 Opening an empty browser creates one user-owned start tab. The + button and
 Command/Ctrl-T create the same tab immediately and focus its address bar; Enter
 navigates that tab and removes focus from the address bar. An empty address keeps

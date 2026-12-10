@@ -1,4 +1,5 @@
 import { agentProfile } from './agent-profile';
+import { BrowserPreviewImage } from './task-preview';
 import type { DesktopBrowserHost } from './host';
 import { BrowserAgentEngine, BrowserInteractionController, RelatedBrowserTabs, delay } from '@elevenex/browser-agent';
 import type { BrowserCodeCommand, BrowserCodeResult } from '@elevenex/shared';
@@ -122,6 +123,14 @@ export class TaskBrowser implements DesktopBrowserHost {
     this.assertScope(); return this.codeEngine.execute(sessionId, command, signal);
   }
   readonly engine = 'desktop';
+  private readonly previewImage = new BrowserPreviewImage();
+  async previewThumbnail(tabId: string): Promise<string | undefined> {
+    const page = this.pages.get(tabId);
+    if (this.closed || !page?.hasContents || !page.url || page.loading || page.error) return;
+    const document = page.documentId, contents = page.contents;
+    return this.previewImage.read(document, contents, page.bounds.width > 0 ? page.bounds : { width: 640, height: 360 }, () => !this.closed && this.pages.get(tabId) === page &&
+      page.hasContents && page.contents === contents && page.documentId === document && !page.loading);
+  }
   hasContents(tabId: string): boolean { return this.pages.get(tabId)?.hasContents === true; }
   private readonly detached = new Map<string, { window: BrowserWindow; layout?: TaskBrowserLayout; heartbeat: number; sequence: number; controlsFocus: number; presentation: 'embedded' | 'stream' }>();
   hasDetached(): boolean { return this.detached.size > 0; }

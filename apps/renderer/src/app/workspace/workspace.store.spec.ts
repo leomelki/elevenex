@@ -5,6 +5,7 @@ import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionChatDrafts } from '../session-chat/session-chat-drafts';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceDialogsComponent } from './workspace-dialogs.component';
+import { PanelToolIntents } from './panel-tool-intents';
 import { WorkspaceNavigationComponent } from './workspace-navigation.component';
 
 const project: WorkspaceProject = { id: 1, name: 'Project', agentInstructions: null };
@@ -49,7 +50,7 @@ function setup(history = false) {
     workspaceWait: vi.fn<ElevenexBridge['workspaceWait']>(() => new Promise(() => {})),
     workspaceCancelWait: vi.fn<ElevenexBridge['workspaceCancelWait']>(async () => {}),
   } satisfies Pick<ElevenexBridge, 'environmentStatus' | 'saveEnvironmentContext' | 'workspaceProjectNameAvailability' | 'backendClientState' | 'onBackendClientChanged' | 'workspaceProjects' | 'workspaceTasks' | 'workspaceSessions' | 'workspaceProject' | 'workspaceCreateProject' | 'workspaceBranches' | 'workspaceCreateTask' | 'workspaceTask' | 'workspaceCreateSession' | 'workspaceDeleteSession' | 'workspaceArchiveSession' | 'workspaceMoveSession' | 'workspaceRestoreSession' | 'workspaceSetStage' | 'workspaceRevision' | 'workspaceWait' | 'workspaceCancelWait' | 'workspaceFolders' | 'workspaceRetryTask' | 'workspaceKeepTaskOpen' | 'workspaceFinishTask' | 'workspaceReopenTask' | 'workspaceDeleteProject'>;
-  TestBed.configureTestingModule({ providers: [WorkspaceStore, SessionChatDrafts, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
+  TestBed.configureTestingModule({ providers: [PanelToolIntents, WorkspaceStore, SessionChatDrafts, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
   const store = TestBed.inject(WorkspaceStore);
   store.connect({ id: 'local', name: 'This Mac', kind: 'local', conn: 'live' }, true);
   return { store, bridge, emit: (state: BackendClientState) => listener(state), async start() {

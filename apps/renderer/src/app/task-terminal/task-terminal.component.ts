@@ -77,7 +77,7 @@ export class TaskTerminalComponent {
   readonly sessionId = input<number | null>(null);
   /** Display name of the selected conversation for sharing labels. */
   readonly sessionTitle = input("");
-  readonly link = input<(TerminalSelection & { readonly runId: string }) | null>(null);
+  readonly link = input<(TerminalSelection & ({ readonly runId: string } | { readonly terminalId: number })) | null>(null);
   readonly restoreOnly = input(false);
   readonly restored = output<void>();
   readonly linkHandled = output<void>();
@@ -233,7 +233,7 @@ export class TaskTerminalComponent {
       onCleanup(() => { current = false; });
       untracked(() => void this.store.readForOpening().then(ok => {
         if (!current) return;
-        const row = this.store.snapshot()?.terminals.find(item => item.agent?.runId === link.runId);
+        const row = this.store.snapshot()?.terminals.find(item => 'terminalId' in link ? item.id === link.terminalId : item.agent?.runId === link.runId);
         if (row) this.store.active.set(row.id);
         else if (ok) this.store.error.set('This terminal is no longer available.');
         this.linkHandled.emit();

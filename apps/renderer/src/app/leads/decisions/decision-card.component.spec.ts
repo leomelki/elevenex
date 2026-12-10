@@ -62,6 +62,27 @@ describe('DecisionCard', () => {
     expect(host().textContent).toContain('4m · 1 agent waits');
   });
 
+  it('opens the diff for a task approval without answering, and displays only its version’s progress', () => {
+    const decision: Decision = { ...question, id: '18', kind: 'approval', source: undefined, reviewTaskId: '42',
+      approval: { action: 'Merge #1931', primaryLabel: 'Merge', deliberate: true } };
+    const review = vi.fn(), edit = vi.fn();
+    fixture.componentInstance.reviewRequested.subscribe(review);
+    fixture.componentInstance.approvalNoteChange.subscribe(edit);
+    set('decision', decision);
+    set('reviewAvailable', true);
+    set('reviewProgress', { decisionId: 18, version: 2, viewed: 2, total: 4 });
+    expect(host().textContent).not.toContain('files viewed');
+    set('reviewProgress', { decisionId: 18, version: 3, viewed: 2, total: 4 });
+    expect(host().textContent).toContain('2 of 4 files viewed');
+    button('View changes').click();
+    const note = host().querySelector<HTMLInputElement>('.note')!;
+    note.value = 'Confirmed the migration';
+    note.dispatchEvent(new Event('input'));
+    expect(edit).toHaveBeenCalledWith({ decision, text: note.value });
+    expect(review).toHaveBeenCalledWith(decision);
+    expect(answers).toEqual([]);
+  });
+
   it('picks with number keys, sends with Enter and delegates with L', () => {
     press('2');
     expect(host().querySelector<HTMLInputElement>('input[data-option="remove"]')!.checked).toBe(true);

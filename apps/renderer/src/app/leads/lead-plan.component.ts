@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
+import { TaskPeekDirective, TaskToolActionsComponent, type TaskPeekProvider, type TaskToolRequest } from '../tasks';
 import { ButtonComponent, IconComponent } from '../ui';
 import { joinWords } from './lead-signal';
 import type { LeadEntryView } from './lead.models';
@@ -21,7 +22,7 @@ interface PlanRow {
  */
 @Component({
   selector: 'ex-lead-plan',
-  imports: [NgTemplateOutlet, ButtonComponent, IconComponent],
+  imports: [NgTemplateOutlet, ButtonComponent, IconComponent, TaskToolActionsComponent, TaskPeekDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-plan.component.html',
   styleUrl: './lead-plan.component.css',
@@ -34,6 +35,8 @@ export class LeadPlanComponent {
   readonly starting = input(false);
   readonly start = output<void>();
   readonly changeRequested = output<void>();
+  readonly peek = input<TaskPeekProvider | null>(null);
+  readonly toolRequested = output<TaskToolRequest>();
   readonly openTask = output<string>();
 
   protected readonly rows = computed<readonly PlanRow[]>(() => {

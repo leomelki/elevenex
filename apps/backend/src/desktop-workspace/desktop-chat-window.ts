@@ -75,7 +75,7 @@ function previousPromptIndex(items: readonly AgentTranscriptItem[], end: number,
 }
 
 interface ChatWindowOptions {
-  readonly leadCards?: (id:string)=>Pick<import('@elevenex/shared').SessionChatRecord,'leadUpdate'|'leadPlan'|'leadGoal'>;
+  readonly leadCards?: (id:string)=>Pick<import('@elevenex/shared').SessionChatRecord,'leadUpdate'|'leadPlan'|'leadGoal'|'leadDecisionIds'|'leadHandoff'>;
   readonly before?: string;
   readonly following?: string;
   readonly loadingMode?: 'window' | 'progressive';

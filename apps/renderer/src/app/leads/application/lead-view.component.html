@@ -1,6 +1,6 @@
 @if (lead(); as lead) {
   @if (header(); as header) {
-    <ex-lead-header [lead]="header" [readOnly]="closed() || !leads.scopeId()" [tasksAvailable]="!!chat()" [panelOpen]="panelOpen()" (panelToggle)="panelToggle.emit()" (action)="act($event)" />
+    <ex-lead-header [lead]="header" [peek]="tools.peek()" (toolRequested)="tools.openTask($event, lead.id)" (tasksRequested)="tools.openPlan(lead.id)" [readOnly]="closed() || !leads.scopeId()" [tasksAvailable]="!!chat()" [panelOpen]="panelOpen()" (panelToggle)="panelToggle.emit()" (action)="act($event)" />
   } @else {
     <header class="lead-loading"><h1>{{ lead.title }}</h1>@if (detailError(); as error) { <span role="alert">{{ error }}</span><button exButton size="sm" (click)="leads.loadDetail(lead.id, true)">Try again</button> }</header>
   }
@@ -91,7 +91,8 @@
   <!-- Always present (hidden by CSS while empty) so the last card's leave animation can play. -->
   <section class="lead-decisions" aria-label="Decisions for you">
     @for (item of leadDecisions(); track item.id) {
-      <ex-decision-card animate.leave="decision-leave" [decision]="item.view" [lifecycle]="item.lifecycle" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + item.id"
+      <ex-decision-card animate.leave="decision-leave" [decision]="item.view" [reviewAvailable]="workspace.taskReviewAvailable() && !workspace.offline()" [reviewProgress]="tools.progressFor(item.id, item.view.version)" [approvalNote]="tools.approvalNote(item.id, item.view.version)"
+        (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" [lifecycle]="item.lifecycle" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + item.id"
         (answer)="answer($event)" (openSource)="sourceRequested.emit($event)" (addNote)="addNote($event)" />
     }
   </section>
@@ -143,9 +144,9 @@
 
   <ng-template #leadBefore let-exchange>
     @if (exchange.projection?.replace) {
-      <ex-lead-activity [updates]="projection.activityFor(exchange)" [now]="model.now()" [isNew]="exchange.isNew ?? false" [idPrefix]="'activity-' + exchange.id" (openSession)="openWake($event)" />
+      <ex-lead-activity [peek]="tools.peek()" (toolRequested)="tools.openTask($event, lead.id)" [updates]="projection.activityFor(exchange)" [now]="model.now()" [isNew]="exchange.isNew ?? false" [idPrefix]="'activity-' + exchange.id" (openSession)="openWake($event)" />
     } @else {
-      <ex-lead-wake [events]="projection.wakeFor(exchange)" [isNew]="exchange.isNew ?? false" [idPrefix]="'wake-' + exchange.id" (openSession)="openWake($event)" />
+      <ex-lead-wake [peek]="tools.peek()" (toolRequested)="tools.openTask($event, lead.id)" [events]="projection.wakeFor(exchange)" [isNew]="exchange.isNew ?? false" [idPrefix]="'wake-' + exchange.id" (openSession)="openWake($event)" />
     }
   </ng-template>
   <ng-template #leadAfter let-exchange>
@@ -153,7 +154,8 @@
       @if (placed().get(decisionId) === exchange.id) {
         @if (decisions.view(decisionId); as view) {
           <div class="inline-decision" [attr.data-lead-decision]="decisionId">
-            <ex-decision-card [decision]="view" [lifecycle]="decisions.lifecycles().get(decisionId) ?? null" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + decisionId"
+            <ex-decision-card [decision]="view" [reviewAvailable]="workspace.taskReviewAvailable() && !workspace.offline()" [reviewProgress]="tools.progressFor(decisionId, view.version)" [approvalNote]="tools.approvalNote(decisionId, view.version)"
+              (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" [lifecycle]="decisions.lifecycles().get(decisionId) ?? null" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + decisionId"
               (answer)="answer($event)" (openSource)="sourceRequested.emit($event)" (addNote)="addNote($event)" (changePlan)="changePlanDecision($event)" />
           </div>
         } @else if (decisionErrors().has(decisionId)) {
@@ -162,13 +164,17 @@
       }
     }
     @if (exchange.lead?.plan; as plan) {
-      <ex-lead-plan [entries]="planEntries(plan)" [proposed]="planAwaitingStart(plan)" [starting]="planStarting(plan)"
+      <ex-lead-plan [peek]="tools.peek()" (toolRequested)="tools.openTask($event, lead.id)" [entries]="planEntries(plan)" [proposed]="planAwaitingStart(plan)" [starting]="planStarting(plan)"
         (start)="startPlan(plan)" (changeRequested)="changePlan(plan)" (openTask)="openTask($event)" />
+    }
+    @if (exchange.lead?.handoff; as handoff) {
+      <ex-lead-tool-handoff [handoff]="handoff" [leadId]="lead.id" [live]="active() && !!exchange.isNew" />
     }
     @if (exchange.lead?.goal; as goal) {
       <div class="goal-row" role="status">
         <ex-status-glyph [status]="goal.state === 'done' ? 'done' : 'review'" [size]="14" />
         <span>{{ goalLine(goal) }}</span>
+        @if (reviewLabel(); as label) { <button exButton size="sm" type="button" [disabled]="!tools.peek()" (click)="tools.reviewLead(lead.id)">{{ label }}</button> }
         @if (lead.state !== 'closed') {
           <button exButton size="sm" (click)="act({ kind: 'close' })">Close lead</button>
           @if (goal.state === 'done' && lead.state !== 'done') {

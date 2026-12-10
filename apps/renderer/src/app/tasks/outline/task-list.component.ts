@@ -24,6 +24,7 @@ import { TaskGroupComponent } from "./task-group.component";
 import { deriveTaskAttention, orderByArrival } from "./task-attention";
 import { SessionRowComponent } from "./session-row.component";
 import { ListPresence } from "../../ui/motion/list-presence";
+import type { TaskPeekProvider, TaskToolRequest } from '../navigation/task-tools';
 type OutlineRow =
   | {
       readonly kind: "heading";
@@ -68,6 +69,8 @@ type AttentionRow = Extract<OutlineRow, { kind: "attention" }>;
   styleUrl: "./task-list.component.css",
 })
 export class TaskListComponent {
+  readonly peek = input<TaskPeekProvider | null>(null);
+  readonly toolRequested = output<TaskToolRequest>();
   readonly sessionCap = input(5);
   /** Bind in an owner that outlives project views; at most 200 task disclosures. */
   readonly sessionDisclosures = model<ReadonlyMap<string, TaskSessionDisclosure>>(new Map());

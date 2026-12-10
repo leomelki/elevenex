@@ -2,7 +2,7 @@
   <ex-needs-you-list [items]="model.needsYou()" [selectedKey]="queueKey()" [now]="model.now()" (selected)="openItem($event)" (focusExit)="focusNextSection()" />
 }
 @if (model.rows().length || leads.loading() || leads.hasMore()) {
-  <ex-lead-outline
+  <ex-lead-outline [peek]="tools.peek()" (toolRequested)="tools.openTask($event.request, $event.leadId)"
     [leads]="model.rows()" [tasks]="model.ledTasks()" [hasMoreLeads]="leads.hasMore()" [loadingMoreLeads]="leads.loadingMore()"
     [selectedLead]="selectedLead()" [selectedTask]="selectedTask()" [selectedSession]="selectedSession()" [reveal]="reveal()"
     [showProjects]="store.activeProject() === 'all'" [folds]="leads.folds()" [taskFolds]="leads.taskFolds()"

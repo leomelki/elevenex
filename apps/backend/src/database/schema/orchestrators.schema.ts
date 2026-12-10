@@ -364,7 +364,7 @@ export const orchestratorTurns = sqliteTable(
       .$type<
         Pick<
           SessionChatRecord,
-          'leadUpdate' | 'leadPlan' | 'leadGoal' | 'leadDecisionIds'
+          'leadUpdate' | 'leadPlan' | 'leadGoal' | 'leadDecisionIds' | 'leadHandoff'
         >
       >()
       .notNull(),

@@ -296,6 +296,21 @@ describe('durable orchestration', () => {
       leadUpdate: { notable: true, events: [{ id: event.id, kind: 'asked' }] },
     });
   });
+  it('records a side-view handoff on the lead turn only for a currently owned task', async () => {
+    const taskId = h.task('checkout').id;
+    h.ownership.move({ taskId, expectedOwnershipVersion: 0, requestId: 'adopt' }, h.lead.id);
+    bindOrchestratorTurn(h.db, h.hostSession.id, 'inspect', 'Review the checkout');
+    const entry = h.board.entries(h.lead.id).find(row => row.taskId === taskId)!;
+    const show = orchestratorCatalog('lead').find(tool => tool.name === 'show_user')!;
+    const ctx = { agentSessionId: h.hostSession.id, services: { orchestrators: { board: h.board, ownership: h.ownership } } } as unknown as ToolContext;
+    const request = { entryKey: entry.entryKey, ownershipVersion: entry.ownershipVersion, title: 'Review the checkout form', tool: 'browser' };
+    await show.handler(request, ctx);
+    expect(leadChatCards(h.db, h.hostSession.id, 'inspect').leadHandoff).toEqual({
+      taskId, taskTitle: entry.title, ownershipVersion: entry.ownershipVersion, tool: 'browser', title: request.title,
+    });
+    await expect(show.handler({ ...request, ownershipVersion: 0 }, ctx)).rejects.toThrow();
+    await expect(show.handler({ ...request, entryKey: 'foreign' }, ctx)).rejects.toThrow();
+  });
   it('keeps a milestone reply visible while the goal and its tasks remain open', () => {
     h.ownership.move(
       { taskId: h.task('workshop').id, expectedOwnershipVersion: 0, requestId: 'adopt' },

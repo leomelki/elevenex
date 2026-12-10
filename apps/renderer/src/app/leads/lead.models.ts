@@ -94,6 +94,8 @@ export interface LeadEntryView {
   readonly diff?: { readonly add: number; readonly del: number };
   /** Pull request label, such as “#1931”. */
   readonly pr?: string;
+  /** Validated public link supplied by the lead's plan entry. */
+  readonly prUrl?: string;
 }
 
 /** One lead in the sidebar. Summary counts come from the platform; the caption is supplied words. */

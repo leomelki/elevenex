@@ -1,5 +1,5 @@
 import { NgTemplateOutlet } from '@angular/common';
-import { TemplateRef, ChangeDetectionStrategy, Component, ElementRef, Injector, OnChanges, SimpleChanges, afterNextRender, computed, contentChild, inject, input, model, output } from '@angular/core';
+import { TemplateRef, ChangeDetectionStrategy, Component, ElementRef, Injector, OnChanges, SimpleChanges, afterNextRender, afterRenderEffect, computed, contentChild, inject, input, model, output } from '@angular/core';
 import { PanelTabsComponent, type PanelTab } from '../tasks';
 import { OpensWhenBackComponent } from '../machines';
 import { IconButtonComponent, IconComponent } from '../ui';
@@ -11,6 +11,7 @@ import { IconButtonComponent, IconComponent } from '../ui';
   templateUrl: './workspace-panels.component.html',
   styleUrl: './workspace-panels.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(focusin)': 'rememberFocus($event)' },
 })
 export class WorkspacePanelsComponent implements OnChanges {
   readonly codeActions = input<TemplateRef<unknown> | null>(null);
@@ -23,6 +24,9 @@ export class WorkspacePanelsComponent implements OnChanges {
   readonly tasksContent = contentChild('workspaceTasks');
   /** A led task's lead plan (Leads); shown first when supplied. */
   readonly tasksVisible = input(false);
+  readonly externalNavigation = input(false);
+  /** An all-task collection or a target lookup state occupies the current tool's viewport. */
+  readonly overview = input(false);
   readonly appsVisible = input(false);
   readonly artefactsVisible = input(false);
   readonly artefactsUnread = input(false);
@@ -30,6 +34,7 @@ export class WorkspacePanelsComponent implements OnChanges {
   readonly unreachable = input<string>();
   readonly reconnectRequested = output<void>();
   readonly wide = input(false);
+  readonly expandable = input(true);
   readonly closed = output<void>();
   readonly wideChange = output<boolean>();
   protected readonly panels: readonly PanelTab[] = [
@@ -49,6 +54,20 @@ export class WorkspacePanelsComponent implements OnChanges {
   protected readonly current = computed(() => this.tabs().find(tab => tab.id === this.panel()) ?? this.panels.find(tab => tab.id === 'changes')!);
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
+  private lastFocus?: HTMLElement;
+  protected rememberFocus(event: FocusEvent): void {
+    if (event.target instanceof HTMLElement) this.lastFocus = event.target;
+  }
+  constructor() {
+    afterRenderEffect(() => {
+      if (!this.externalNavigation()) return;
+      this.panel(); this.overview();
+      const previous = this.lastFocus, active = this.root.ownerDocument.activeElement;
+      if (!previous || this.root.closest('[inert]') || (active !== previous && active !== this.root.ownerDocument.body)) return;
+      if (previous.isConnected && !previous.closest('[hidden], [inert]')) return;
+      this.root.querySelector<HTMLElement>('.tool-title')?.focus({ preventScroll: true });
+    });
+  }
 
   ngOnChanges(changes: SimpleChanges): void {
     const removed = [

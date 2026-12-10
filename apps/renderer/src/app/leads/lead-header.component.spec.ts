@@ -50,6 +50,36 @@ describe('LeadHeader', () => {
     root.remove();
   });
 
+  it('inspects an individual pill with the keyboard and leaves focus on the pill after Escape', async () => {
+    const fixture = TestBed.createComponent(LeadHeaderComponent);
+    fixture.componentRef.setInput('lead', LEAD);
+    const read = vi.fn(async () => ({ changes: { add: 12, del: 3, total: 1, paths: ['src/retries.ts'] } }));
+    fixture.componentRef.setInput('peek', read);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    document.body.append(root);
+    const pill = root.querySelector<HTMLButtonElement>('.inspect[aria-label^="B,"]')!;
+    pill.focus();
+    const request = vi.fn(), toggle = vi.fn();
+    fixture.componentInstance.toolRequested.subscribe(request);
+    fixture.componentInstance.panelToggle.subscribe(toggle);
+    pill.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', altKey: true, bubbles: true }));
+    await fixture.whenStable();
+    const menu = document.querySelector<HTMLElement>('ex-task-peek')!;
+    expect(menu.textContent).toContain('src/retries.ts');
+    expect(read).toHaveBeenCalledWith('tb', expect.any(AbortSignal));
+    expect(menu.contains(document.activeElement)).toBe(true);
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.activeElement).toBe(pill);
+    expect(document.querySelector('ex-task-peek')).toBeNull();
+    pill.click();
+    await fixture.whenStable();
+    document.querySelector<HTMLButtonElement>('ex-task-peek .path')!.click();
+    expect(request).toHaveBeenCalledWith({ taskId: 'tb', tool: 'changes', path: 'src/retries.ts' });
+    expect(toggle).not.toHaveBeenCalled();
+    root.remove();
+  });
+
   it('shows no progress before the lead has a plan, while keeping the panel toggle', () => {
     const fixture = TestBed.createComponent(LeadHeaderComponent);
     fixture.componentRef.setInput('lead', { ...LEAD, entries: [{ entryKey: 'e', title: 'Mine now', stage: 'released', taskId: 'te' }] });

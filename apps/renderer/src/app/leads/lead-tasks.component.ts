@@ -14,6 +14,9 @@ import {
 } from '@angular/core';
 import { ButtonComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent } from '../ui';
 import { AgentMarkComponent } from '../conversation/composer/agent-mark.component';
+import { TaskPeekDirective, TaskToolActionsComponent, type TaskPeekProvider, type TaskToolRequest } from '../tasks';
+import { VisibleTaskPreviewDirective } from './visible-task-preview.directive';
+import { LeadTaskPageComponent } from './lead-task-page.component';
 import { LeadSignalComponent } from './lead-signal.component';
 import { count, entrySignal, joinWords, type LeadSignal } from './lead-signal';
 import type { LeadEntryView, LeadMessageState, LeadTasksLead } from './lead.models';
@@ -63,7 +66,7 @@ export function cardState(entry: LeadEntryView, signal: LeadSignal, numberOf: (e
  */
 @Component({
   selector: 'ex-lead-tasks',
-  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent, AgentMarkComponent, LeadSignalComponent],
+  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent, AgentMarkComponent, LeadSignalComponent, TaskToolActionsComponent, TaskPeekDirective, VisibleTaskPreviewDirective, LeadTaskPageComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-tasks.component.html',
   styleUrl: './lead-tasks.component.css',
@@ -74,11 +77,15 @@ export class LeadTasksComponent {
   /** Plan order. Released entries are left out: they are yours now. */
   readonly entries = input<readonly LeadEntryView[]>([]);
   readonly selectedTask = input<string | null>(null);
+  readonly inspect = input(false);
   /** The owner is still reading the entries: skeleton cards instead of an empty plan. */
   readonly loading = input(false);
   /** Messages in flight or failed, by task ID. A settled message is absent. */
   readonly messageStates = input<ReadonlyMap<string, LeadMessageState>>(new Map());
   readonly openTask = output<string>();
+  readonly peek = input<TaskPeekProvider | null>(null);
+  readonly pageVersions = input<ReadonlyMap<string, string>>(new Map());
+  readonly toolRequested = output<TaskToolRequest>();
   readonly openDecision = output<string>();
   readonly messageRequested = output<{ readonly taskId: string; readonly text: string }>();
   readonly takeOver = output<string>();

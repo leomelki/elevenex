@@ -11,7 +11,7 @@ import type { LeadActivityUpdate, WakeEvent, WakeKind } from '../activity/activi
 /** A live update turn may still become notable: it stays in full until it settles. */
 function silent(exchange: ChatExchange): boolean {
   return !!exchange.lead?.update && exchange.lead.update.notable === false && exchange.status !== 'live' &&
-    !exchange.lead.plan && !exchange.lead.goal && !exchange.lead.decisionIds?.length;
+    !exchange.lead.plan && !exchange.lead.goal && !exchange.lead.handoff && !exchange.lead.decisionIds?.length;
 }
 
 /**
@@ -47,7 +47,7 @@ export class LeadChatProjection {
       index = end;
       continue;
     }
-    const update = !!exchange.lead?.update, after = !!(exchange.lead?.plan || exchange.lead?.goal || exchange.lead?.decisionIds?.length);
+    const update = !!exchange.lead?.update, after = !!(exchange.lead?.plan || exchange.lead?.goal || exchange.lead?.handoff || exchange.lead?.decisionIds?.length);
     result.push(update || after ? this.withProjection(exchange, { ...(update ? { before: true } : {}), ...(after ? { after: true } : {}) }) : exchange);
   }
   return result;

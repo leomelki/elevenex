@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { WorkspaceStore } from '../../workspace/workspace.store';
+import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { DecisionQueueComponent } from '../decisions/decision-queue.component';
 import type { DecisionAnswerIntent, SourceTarget } from '../decisions/decision.models';
 import { LeadsWorkspace } from './leads-workspace';
@@ -14,6 +15,8 @@ import { LeadsWorkspace } from './leads-workspace';
   imports: [DecisionQueueComponent],
   template: `
     <ex-decision-queue [items]="model.needsYou()" [currentKey]="currentKey()" [decision]="decision()" [decisionLoading]="loading()" [decisionError]="loadError()"
+      [reviewAvailable]="canReview()" [reviewProgress]="progress()" [approvalNote]="approvalNote()"
+      (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)"
       [lifecycle]="lifecycle()" [runningSummary]="model.runningSummary()" [now]="model.now()"
       (currentChange)="advance($event)" (answer)="answer($event)" (openLead)="openLead($event)" (openSession)="openSession($event)"
       (retryLead)="retryLead($event)" (retryDecision)="load($event)" (addNote)="openLeadFor($event)" (changePlan)="openLeadFor($event)" />`,
@@ -25,6 +28,16 @@ export class DecisionQueueViewComponent {
   protected readonly leads = this.model.leads;
   private readonly decisions = this.model.decisions;
   private readonly workspace = inject(WorkspaceStore);
+  protected readonly tools = inject(PanelToolIntents);
+  protected readonly canReview = computed(() => this.workspace.taskReviewAvailable() && !this.workspace.offline());
+  protected readonly approvalNote = computed(() => {
+    const decision = this.decision();
+    return decision ? this.tools.approvalNote(Number(decision.id), decision.version) : null;
+  });
+  protected readonly progress = computed(() => {
+    const decision = this.decision();
+    return decision ? this.tools.progressFor(Number(decision.id), decision.version) : null;
+  });
 
   protected readonly currentKey = computed(() => { const view = this.leads.main(); return view?.kind === 'queue' ? view.key : null; });
   /** The decision shown: the selected key, or the first item when none is selected. */
@@ -39,6 +52,17 @@ export class DecisionQueueViewComponent {
   protected readonly loadError = computed(() => { const id = this.decisionId(); return id === null ? null : this.loadErrors().get(id) ?? null; });
 
   constructor() {
+    // A user entering or stepping through Needs you sees the checked task beside its approval.
+    // Polls and note edits leave their chosen tool alone.
+    let inspectedView: object | null = null, inspectedId: string | null = null;
+    effect(() => {
+      const view = this.leads.viewing(), decision = this.decision();
+      if (view?.kind !== 'queue' || !decision?.reviewTaskId || !this.canReview() || decision.state !== 'open') return;
+      if (inspectedView === view && inspectedId === decision.id) return;
+      inspectedView = view;
+      inspectedId = decision.id;
+      untracked(() => this.tools.reviewDecision(decision));
+    });
     effect(() => {
       const id = this.decisionId();
       if (id !== null) untracked(() => void this.load(String(id)));

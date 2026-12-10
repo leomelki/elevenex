@@ -1,10 +1,13 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { TaskPeekDirective, type TaskPeekProvider, type TaskToolRequest } from '../tasks';
 import { entrySignal, progressTone, type LeadProgressTone } from './lead-signal';
 import { type LeadEntryView } from './lead.models';
 
 interface ProgressPill {
   readonly key: string;
   readonly tone: LeadProgressTone;
+  readonly entry: LeadEntryView;
+  readonly label: string;
 }
 
 /** “1 of 4 done · 2 ready”: the done part, then the ready part; a zero ready part is omitted. */
@@ -23,17 +26,30 @@ export function progressLabel(entries: readonly LeadEntryView[], leadTitle: stri
  */
 @Component({
   selector: 'ex-lead-progress',
+  imports: [TaskPeekDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <span class="pills" aria-hidden="true">
-      @for (pill of pills(); track pill.key) {
-        <span class="pill" [attr.data-tone]="pill.tone"></span>
-      }
-    </span>
-    @if (label()) {
-      <span class="label" aria-hidden="true">{{ text() }}</span>
+    @if (peek()) {
+      <span class="interactive" role="group" [attr.aria-label]="summary()">
+        @for (pill of visiblePills(); track pill.key) {
+          <button type="button" class="inspect" [attr.aria-label]="pill.label" [exTaskPeek]="pill.entry" [peekProvider]="peek()" #preview="exTaskPeek"
+            [attr.aria-expanded]="pill.entry.taskId ? preview.opened() : null" [attr.aria-controls]="preview.opened() ? preview.popupId : null"
+            [peekBelow]="true" [peekOnClick]="true" (peekToolRequested)="toolRequested.emit($event)" (click)="!pill.entry.taskId && tasksRequested.emit()">
+            <span class="pill" [attr.data-tone]="pill.tone"></span>
+          </button>
+        }
+        <button type="button" class="overview" [attr.aria-label]="'Show all tasks. ' + summary()" (click)="tasksRequested.emit()">
+          @if (pills().length > visiblePills().length) { <span>+{{ pills().length - visiblePills().length }}</span> }
+          <span class="label">{{ text() }}</span>
+        </button>
+      </span>
+    } @else {
+      <span class="pills" aria-hidden="true">
+        @for (pill of pills(); track pill.key) { <span class="pill" [attr.data-tone]="pill.tone"></span> }
+      </span>
+      @if (label()) { <span class="label" aria-hidden="true">{{ text() }}</span> }
+      <span class="visually-hidden">{{ summary() }}</span>
     }
-    <span class="visually-hidden">{{ summary() }}</span>
   `,
   styles: `
     :host { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
@@ -52,6 +68,12 @@ export function progressLabel(entries: readonly LeadEntryView[], leadTitle: stri
     .pill[data-tone='done'] { background: color-mix(in oklab, var(--ink-muted) 70%, transparent); }
     .pill[data-tone='idle'] { background: var(--line-strong); }
     .pill[data-tone='planned'] { background: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
+    .interactive, .inspect, .overview { display: inline-flex; align-items: center; }
+    .inspect, .overview { border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--ink-muted); font: inherit; cursor: pointer; min-height: var(--control-height); }
+    .inspect { justify-content: center; min-width: var(--space-6); padding: 0 2px; }
+    .overview { gap: var(--space-1); padding: 0 var(--space-1); font-size: var(--text-caption-size); }
+    .overview:has(> .label:only-child) { display: var(--lead-progress-label-display, inline-flex); }
+    .inspect:hover, .overview:hover { background: var(--surface-sunken); color: var(--ink); }
     /* Owners shrinking a header hide the label through this property; the accessible summary stays. */
     .label { display: var(--lead-progress-label-display, inline); min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-muted); font-size: var(--text-caption-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -63,11 +85,15 @@ export class LeadProgressComponent {
   readonly leadTitle = input('');
   /** Show the visible label (“1 of 4 done · 2 ready”). */
   readonly label = input(true);
+  readonly peek = input<TaskPeekProvider | null>(null);
+  readonly toolRequested = output<TaskToolRequest>();
+  readonly tasksRequested = output<void>();
 
   /** Tasks you took over are yours: they leave the lead's progress. */
   private readonly owned = computed(() => this.entries().filter(entry => entry.stage !== 'released'));
   protected readonly pills = computed<readonly ProgressPill[]>(() =>
-    this.owned().map(entry => ({ key: entry.entryKey, tone: progressTone(entry, this.leadTitle()) })));
+    this.owned().map(entry => ({ key: entry.entryKey, entry, tone: progressTone(entry, this.leadTitle()), label: entry.title + ', ' + entryStateWords(entry, this.leadTitle()) })));
+  protected readonly visiblePills = computed(() => this.pills().slice(0, 6));
   protected readonly text = computed(() => progressLabel(this.owned(), this.leadTitle()));
   /** Every state, for the tooltip and accessible name. */
   readonly summary = computed(() => {

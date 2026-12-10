@@ -91,7 +91,7 @@
   @if (row.kind === 'task') {
     <li class="task-entry" [attr.data-entry-key]="row.entry.entryKey" [attr.data-focus-key]="'entry:' + lead.id + ':' + row.entry.entryKey" tabindex="-1">
       <ex-task-group
-        [task]="row.task"
+        [task]="row.task" [peek]="peek()" [peekSubject]="row.entry" (toolRequested)="toolRequested.emit({ request: $event, leadId: +lead.id })"
         [selected]="selectedSession()"
         [reveal]="reveal()"
         [showProject]="false"
@@ -110,7 +110,8 @@
     <li [attr.data-entry-key]="row.entry.entryKey">
       <button class="planned" type="button" [attr.data-focus-key]="'entry:' + lead.id + ':' + row.entry.entryKey" [attr.aria-label]="row.label"
         [attr.aria-current]="selectedTask() === row.entry.entryKey ? 'true' : null"
-        [exTooltip]="row.entry.brief ?? ''" (click)="plannedSelected.emit({ leadId: lead.id, entryKey: row.entry.entryKey })">
+        [exTooltip]="row.entry.taskId && peek() ? '' : row.entry.brief ?? ''" [exTaskPeek]="row.entry" [peekProvider]="peek()"
+        (peekToolRequested)="toolRequested.emit({ request: $event, leadId: +lead.id })" (click)="plannedSelected.emit({ leadId: lead.id, entryKey: row.entry.entryKey })">
         <ex-lead-signal class="glyph" [signal]="row.glyph" />
         <span class="entry-title">{{ row.entry.title }}</span>
         @if (row.signal.trailing) {<span class="trailing">{{ row.signal.trailing }}</span>}

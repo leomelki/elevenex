@@ -63,6 +63,26 @@ their target conversation, including read-only history for finished tasks.
 Old contexts without layout fields retain the default closed Changes panel.
 Unsent input and domain-event cursors in the existing context are preserved.
 
+### Task tools beside a conversation
+
+The connected shell projects its persistent tool rail into `shellTools`. Its target is independent of the conversation. The first visit to a lead opens Tasks on a wide window once it has a plan. The task picker and agent marks switch between the combined lead and individual checkouts. Pin keeps the selected tool and task while moving among conversations in the project. Expanding a tool offers the task plan alongside it when both fit. Narrow windows use the shell's drawer and restore focus on close.
+
+The workspace remembers each task's tool and each lead's target, tool and panel state during navigation. The existing window/backend resume record restores the selected conversation's layout on restart. The searchable palette includes task/tool pairs, recent places and navigation actions. Engines advertising `taskSearch` search stored task names and branches outside the visible sidebar, with at most 24 results per query. Older engines search the loaded window. The desktop saves the tool rail's order and visibility on the device.
+
+Unique task names in a lead's Markdown prose open the same inspection card as a sidebar task. Code spans and existing links retain their original meaning. Viewed-file marks travel with the task, comparison and revision when switching tools or stepping through the review queue. Approvals retain their versioned target and current note. The local branch comparison includes working edits.
+
+| Keyboard | Action |
+| --- | --- |
+| Ctrl/⌘ K | Find a task or tool |
+| Ctrl/⌘ Tab | Recent places |
+| Ctrl/⌘ \\ | Show or hide tools |
+| Alt 1–7 | Open the corresponding visible rail tool |
+| Alt ↑ / ↓ | Switch task in the current tool |
+| Alt ← / → | Back or forward through workspace places |
+| J / K | Next or previous task in an open review queue |
+
+`WorkspacePanelNavigation` owns the bounded navigation memory and reads one task record when the target is outside the loaded window. `WorkspaceToolAccess` binds a resource request to the scope, project, conversation context, task and tool that received it. A browser pick, terminal question or artefact mention reaches a composer only for the matching conversation. Following lead updates is opt-in. A new report or approval can bring its branch review into view, and a lead's `show_user` card can point to Browser or Changes. Pinning, closing the panel or manually opening another place ends following.
+
 The same context keeps collapsed task IDs across sidebar remounts and remembers
 the last opened conversation in each project's Active view, including All
 projects. A task keeps the same fold wherever it appears. Returning to a

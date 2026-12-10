@@ -1,0 +1,99 @@
+@if (queue(); as ids) {
+  @if (scope(); as scopeId) {
+    <ex-lead-review-walk [scopeId]="scopeId" [leadId]="leadId()" [ids]="ids" [tasks]="tasks()"
+      [wide]="wide()" [settledWidth]="settledWidth()" (closed)="end()" (wideChange)="wideChange.emit($event)"
+      (toolRequested)="toolRequested.emit($event)" />
+  }
+} @else if (detailError() && !detail()) {
+  <div class="blank" role="alert"><ex-icon name="lead" [size]="22" /><p>{{ detailError() }}</p>
+    <button exButton size="sm" (click)="leads.loadDetail(leadId(), true)">Retry task list</button></div>
+} @else if (!detail()) {
+  <div class="placeholder" role="status" aria-label="Loading lead tasks"><ex-skeleton variant="rows" [count]="3" /></div>
+} @else if (!available()) {
+  <div class="blank" role="status"><ex-icon [name]="config().icon" [size]="22" /><h3>{{ config().label }} unavailable</h3>
+    <p>This engine does not support {{ config().label.toLowerCase() }} for this lead.</p></div>
+} @else if (!tasks().length) {
+  <div class="blank" role="status"><ex-icon [name]="config().icon" [size]="22" /><h3>No started tasks</h3>
+    <p>{{ config().label }} will appear here when the lead starts a task.</p></div>
+} @else {
+  <div class="overview">
+    <header class="overview-head">
+      <div class="overview-title">
+        <h3 #heading tabindex="-1">{{ selected() === 'changes' ? 'Branch changes' : selected() === 'code' ? 'Task checkouts' : selected() === 'browser' ? 'Pages and previews' : selected() === 'apps' ? 'Task apps' : selected() === 'terminal' ? 'Task terminals' : 'Saved artefacts' }}</h3>
+        <span>{{ filtered().length }} {{ filtered().length === 1 ? 'task' : 'tasks' }}</span>
+      </div>
+      @if (selected() !== 'code') {
+        <ex-icon-button icon="refresh" size="sm" [label]="'Refresh ' + config().label.toLowerCase()" [disabled]="reader.loading() || !scope()" (pressed)="reader.refresh()" />
+      }
+    </header>
+    @if (detailError()) { <p class="problem" role="status">{{ detailError() }} <button exButton size="sm" variant="ghost" (click)="leads.loadDetail(leadId(), true)">Retry task list</button></p> }
+    @if (selected() === 'changes') {
+      @if (readyTasks().length) {
+        <section class="review-invite">
+          <span class="review-icon"><ex-icon name="pr" [size]="17" /></span>
+          <span class="invite-text"><strong>{{ readyTasks().length }} ready for review</strong>
+            <span>Walk through the branch diffs</span></span>
+          <button #startButton exButton variant="secondary" size="sm" [disabled]="!scope()" (click)="begin()">Start review</button>
+        </section>
+      }
+      <div class="filter-row">
+        <ex-segmented label="Filter tasks by stage" size="sm" [options]="filters" [value]="filter()" (changed)="filter.set($event)" />
+        @if (summary(); as summary) {
+          <span class="file-count">{{ summary.label }} @if (summary.totals; as lines) { <span class="line-count"><span>+{{ lines.add }}</span> <span>−{{ lines.del }}</span></span> }</span>
+        }
+      </div>
+    }
+    @if (tasks().length > 6) {
+      <label class="search"><ex-icon name="search" [size]="14" /><input #queryField type="search" aria-label="Find a task or branch" placeholder="Find a task or branch" [value]="query()" (input)="query.set(queryField.value)" /></label>
+    }
+    @if (!shown().length) {
+      <div class="blank"><ex-icon name="search" [size]="22" /><h3>No matching tasks</h3><button exButton size="sm" (click)="query.set(''); filter.set('all')">Show all tasks</button></div>
+    }
+    @for (task of shown(); track task.id) {
+      @let group = reader.groups().get(task.id);
+      <section class="group" [attr.aria-label]="task.entry.title" [attr.aria-busy]="group?.loading ?? false">
+        <button type="button" class="group-head" [attr.aria-label]="'Open ' + config().label + ' for ' + task.entry.title" [disabled]="!canOpen(task) || !scope()" (click)="open(task)">
+          <span class="task-mark" [class.review]="task.entry.stage === 'ready'"><ex-icon [name]="task.entry.stage === 'ready' ? 'pr' : 'branch'" [size]="15" /></span>
+          <span class="group-copy"><strong>{{ task.entry.title }}</strong>
+            <span class="group-sub"><span [class.review-text]="task.entry.stage === 'ready'">{{ stageLabels[task.entry.stage] }}</span>
+              @if (task.entry.pr; as pr) { <span class="mono">#{{ pr.number }}</span> }
+              @if (selected() === 'code' && task.entry.branch; as branch) { <span class="mono ellipsis">{{ branch }}</span> }
+              @if (group?.data?.summary; as summary) { <span>{{ summary }}</span> }
+              @if (!canOpen(task)) { <span>Checkout unavailable</span> }
+            </span>
+          </span>
+          @if (group?.data?.lines; as lines) {
+            <span class="line-count" [attr.aria-label]="lines.add + ' additions, ' + lines.del + ' deletions'"><span>+{{ lines.add }}</span> <span>−{{ lines.del }}</span></span>
+          }
+          <ex-icon class="next" name="chevron-right" [size]="13" />
+        </button>
+        @if (group?.data; as data) {
+          @for (row of data.rows; track row.key) {
+            <button type="button" class="resource" [class.file]="row.resource.tool === 'changes'" [disabled]="!scope()" (click)="open(task, row.resource)">
+              @if (row.thumbnail) { <img class="thumbnail" [src]="row.thumbnail" alt="" /> }
+              <span class="resource-line"><ex-icon [name]="row.icon" [size]="14" [class.failed]="row.tone === 'danger'" [class.running]="row.tone === 'running'" />
+                <span class="resource-text"><strong [title]="row.title">{{ row.title }}</strong>
+                  @if (row.detail) { <span [class.failed]="row.tone === 'danger'" [title]="row.detail">{{ row.detail }}</span> }
+                </span>
+                @if (row.lines; as lines) { <span class="line-count"><span>+{{ lines.add }}</span> <span>−{{ lines.del }}</span></span> }
+              </span>
+            </button>
+          }
+          @if (data.more) { <button type="button" class="more" (click)="open(task)">Open {{ config().label }} <ex-icon name="forward" [size]="12" /></button> }
+        } @else if (group?.loading) {
+          <div class="rows-loading" role="status" [attr.aria-label]="'Loading ' + config().label + ' for ' + task.entry.title"><ex-skeleton variant="rows" [count]="2" /></div>
+        }
+        @if (group?.error || group?.data?.warning; as problem) {
+          <div class="problem" role="status"><span>{{ problem }}</span><button exButton variant="ghost" size="sm" [disabled]="!!group?.loading" (click)="reader.refresh(task.id)">Retry</button></div>
+        }
+      </section>
+    }
+    @if (pageCount() > 1) {
+      <nav class="pages" aria-label="Task pages">
+        <ex-icon-button icon="back" label="Previous task page" size="sm" [disabled]="page() === 0" (pressed)="page.set(page() - 1)" />
+        <span aria-live="polite">{{ page() + 1 }} of {{ pageCount() }}</span>
+        <ex-icon-button icon="forward" label="Next task page" size="sm" [disabled]="page() + 1 >= pageCount()" (pressed)="page.set(page() + 1)" />
+      </nav>
+    }
+  </div>
+}

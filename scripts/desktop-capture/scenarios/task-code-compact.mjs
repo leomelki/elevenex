@@ -71,7 +71,7 @@ export default async function* (capture) {
     await capture.waitFor(id => document.querySelector(`[data-session-id="${id}"] button.select`), sessionId);
     await capture.click(`[data-session-id="${sessionId}"] button.select`); await finish();
     await capture.click('ex-workspace-task-header [aria-label="Toggle side panel"]'); await finish();
-    await capture.click('ex-workspace-panels [role="tab"][aria-label="Code"]'); await finish();
+    await capture.click('[data-panel-tool="code"]'); await finish();
     await capture.waitFor(() => document.querySelector('ex-code-panel iframe'));
     assert.equal(await capture.evaluate(() => !!document.querySelector('ex-code-panel .launch-card')), false);
     assert.equal(await capture.evaluate(() => document.querySelector('ex-code-panel')?.getAttribute('aria-busy')), 'true');
@@ -275,8 +275,8 @@ export default async function* (capture) {
       await waitNative('!document.body.classList.contains("elevenex-compact-files")');
       assert.equal(capture.window.webContents.mainFrame.frames.find(child => child.url === frame.url), frame);
       assert.equal(await frame.executeJavaScript('window.codeResizeDocument === document'), true);
-      await capture.click('ex-workspace-panels [role="tab"][aria-label="Browser"]'); await finish();
-      await capture.click('ex-workspace-panels [role="tab"][aria-label="Code"]'); await finish();
+      await capture.click('[data-panel-tool="browser"]'); await finish();
+      await capture.click('[data-panel-tool="code"]'); await finish();
       assert.equal(capture.window.webContents.mainFrame.frames.find(child => child.url === frame.url), frame);
       assert.equal(await frame.executeJavaScript('document.querySelector(".monaco-editor")?.textContent.includes("verification")'), true);
       for (const theme of ['light', 'dark']) {
@@ -400,7 +400,7 @@ export default async function* (capture) {
         await finish();
         assert.equal(await capture.evaluate(() => document.querySelector('ex-code-panel .frame-container').matches(':active-view-transition')), false, 'Child acknowledgement extended the panel animation');
         assert.ok(await capture.evaluate(() => {
-          const tab=document.querySelector('ex-workspace-panels [role="tab"][aria-label="Code"]');
+          const tab=document.querySelector('[data-panel-tool="code"]');
           const box=tab.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
           return tab===hit || tab.contains(hit);
         }), 'The snapshot overlay blocked panel controls');

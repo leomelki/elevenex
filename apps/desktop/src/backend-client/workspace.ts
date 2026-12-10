@@ -101,6 +101,7 @@ function parseRevision(value: unknown): WorkspaceRevision {
       return { runId, revision: eventRevision, taskId: id(row['taskId']), sessionId: id(row['sessionId']) };
     }) : undefined;
   };
+  if (response['taskSearch'] !== undefined && response['taskSearch'] !== true) throw invalidResponse();
   const appOpens = parseOpens(response['appOpens']);
   const terminalOpens = parseOpens(response['terminalOpens']);
   const rawArtefacts = response['artefactChanges'];
@@ -118,6 +119,7 @@ function parseRevision(value: unknown): WorkspaceRevision {
   }
   return {
     revision, version: 1,
+    ...(response['taskSearch'] === true ? { taskSearch: true } : {}),
     ...(terminalOpens?.length ? { terminalOpens } : {}),
     ...(appOpens?.length ? { appOpens } : {}),
     ...(response['revisionWait'] === true ? { revisionWait: true } : {}),
@@ -650,6 +652,19 @@ export function registerWorkspaceIpc(
       const result = detail(value);
       if (result.project.id !== projectId) throw invalidResponse();
       return result;
+    });
+  });
+  register('workspace:search-tasks', (window, scope, input) => {
+    const raw = object(input), projectId = raw['projectId'] === null ? null : id(raw['projectId']);
+    const query = required(raw['query'], 160).trim(), state = raw['state'];
+    if (query.length < 2 || state !== 'active' && state !== 'finished') throw new Error('Invalid task search.');
+    return read(window, scope, `${base}/task-search?${queryString({ query, projectId, state })}`, value => {
+      if (!Array.isArray(value) || value.length > 24) throw invalidResponse();
+      return value.map(item => {
+        const row = object(item), project = id(row['projectId']);
+        if (projectId !== null && project !== projectId) throw invalidResponse();
+        return { id: id(row['id']), projectId: project, name: required(row['name'], 200), branchName: text(row['branchName'], 512) };
+      });
     });
   });
   register('workspace:tasks', (window, scope, input) => {

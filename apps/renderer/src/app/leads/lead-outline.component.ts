@@ -16,7 +16,7 @@ import {
 import { _IdGenerator } from '@angular/cdk/a11y';
 import { NgTemplateOutlet } from '@angular/common';
 import { EaseSwapComponent, FoldComponent, IconComponent, ReachEndDirective, StatusGlyphComponent, TickerComponent, TooltipDirective, nearestScrollContainer } from '../ui';
-import { TaskGroupComponent } from '../tasks/outline/task-group.component';
+import { TaskGroupComponent, TaskPeekDirective, type TaskPeekProvider, type TaskToolRequest } from '../tasks';
 import type { TaskOutline, TaskSessionDisclosure, TaskSessionHistoryRequest } from '../tasks/task.models';
 import { LeadMarkComponent } from './lead-mark.component';
 import { LeadSignalComponent } from './lead-signal.component';
@@ -44,7 +44,7 @@ interface LeadEntryGroup {
  */
 @Component({
   selector: 'ex-lead-outline',
-  imports: [NgTemplateOutlet, EaseSwapComponent, FoldComponent, IconComponent, ReachEndDirective, StatusGlyphComponent, TickerComponent, TooltipDirective, TaskGroupComponent, LeadMarkComponent, LeadSignalComponent],
+  imports: [NgTemplateOutlet, EaseSwapComponent, FoldComponent, IconComponent, ReachEndDirective, StatusGlyphComponent, TickerComponent, TooltipDirective, TaskPeekDirective, TaskGroupComponent, LeadMarkComponent, LeadSignalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-outline.component.html',
   styleUrl: './lead-outline.component.css',
@@ -75,6 +75,8 @@ export class LeadOutlineComponent {
   readonly sectionCollapsed = input(false);
   readonly sessionCap = input(5);
 
+  readonly peek = input<TaskPeekProvider | null>(null);
+  readonly toolRequested = output<{ readonly request: TaskToolRequest; readonly leadId: number }>();
   readonly leadSelected = output<string>();
   readonly foldChange = output<{ readonly leadId: string; readonly open: boolean }>();
   readonly sectionCollapsedChange = output<boolean>();

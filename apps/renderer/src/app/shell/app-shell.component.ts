@@ -53,10 +53,14 @@ export class AppShellComponent {
   /** Keep the outgoing feature layout until its closing picture is gone. */
   readonly panelWide = computed(() => !this.panelOpen() && this.retainedPanel() ? this.retainedWide() : this.wideReview());
   readonly panelLabel = input("Side panel");
+  /** A persistent tool rail reserves horizontal space; cover the chat when a split would crowd both panes. */
+  readonly toolRail = input(false);
   readonly reviewExited = output<void>();
   readonly panelExpandRequested = output<void>();
   readonly panelCloseRequested = output<void>();
-  private readonly compact = signal(false);
+  private readonly compactViewport = signal(false);
+  readonly compact = computed(() => this.compactViewport() ||
+    (this.toolRail() && this.availableWidth() > 0 && this.availableWidth() < 860));
   protected readonly takingOver = computed(() => this.panelOpen() && (this.wideReview() || this.compact()));
   protected readonly panelId = inject(_IdGenerator).getId('ex-side-panel-');
   private readonly workspace = viewChild.required<ElementRef<HTMLElement>>('workspace');
@@ -122,7 +126,7 @@ export class AppShellComponent {
   constructor() {
     const destroyRef = inject(DestroyRef);
     const media = matchMedia('(max-width: 700px)');
-    const changed = () => this.compact.set(media.matches);
+    const changed = () => this.compactViewport.set(media.matches);
     changed(); media.addEventListener('change', changed);
     destroyRef.onDestroy(() => media.removeEventListener('change', changed));
     afterNextRender(() => {
@@ -252,7 +256,7 @@ export class AppShellComponent {
       this.returnFocus = event.target;
   }
   protected leaveReview(): void {
-    if (this.wideReview()) this.reviewExited.emit();
-    else if (this.compact() && this.panelOpen()) this.panelCloseRequested.emit();
+    if (this.compact() && this.panelOpen()) this.panelCloseRequested.emit();
+    else if (this.wideReview()) this.reviewExited.emit();
   }
 }

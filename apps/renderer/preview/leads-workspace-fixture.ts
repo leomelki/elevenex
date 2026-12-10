@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { LEAD_HOST_PROVIDERS, type BackendResult, type LeadInput, type LeadOperation, type LeadResult, type SessionChatItem, type WorkspaceSession, type WorkspaceTask } from '@elevenex/shared';
 import { ConnectedWorkspaceFixture } from './connected-workspace-fixture';
 import { previewChatState } from './session-chat-fixture';
+import { leadPanelToolsFixture } from './lead-panel-tools.fixture';
 
 type Summary = LeadResult<'leadsGet'>;
 type Entry = Summary['entries'][number];
@@ -52,6 +53,33 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
       return revision.ok ? ok({ ...revision.value, leads: true as const, leadsRevision: this.leadsRevision }) : revision;
     };
     this.seedLeads();
+  }
+
+  seedPanelTools(): void {
+    Object.assign(this, leadPanelToolsFixture());
+    // This checkout lives on the next sidebar page. Search and direct task reads use the complete catalogue.
+    const laterTask: WorkspaceTask = { id: 6800, name: 'Index archived invoices', projectId: 1, repoId: 1,
+      branchName: 'feat/archive-invoice-index', stage: 'active', state: 'ready', archivedAt: null, updatedAt: ago(480) };
+    this.taskRows = [...this.taskRows, laterTask];
+    const tasks = this.workspaceTasks;
+    this.workspaceTasks = async (scope, query) => {
+      const result = await tasks(scope, query);
+      if (!result.ok || !result.value.items.some(task => task.id === laterTask.id)) return result;
+      const next = query.cursor === 'older-panel-task';
+      return ok({ items: result.value.items.filter(task => (task.id === laterTask.id) === next), nextCursor: next ? null : 'older-panel-task' });
+    };
+    const original = this.workspaceRevision;
+    this.workspaceRevision = async (after = 0) => {
+      const result = await original(after);
+      return result.ok ? ok({ ...result.value, taskApps: true as const, taskArtefacts: true as const }) : result;
+    };
+    this.leads = this.leads.map(lead => lead.id !== 7 ? lead : { ...lead, entries: lead.entries.map(entry => entry.taskId === 23
+      ? { ...entry, stage: 'ready', lastReport: 'The card and 3DS challenge tests pass.', pr: { number: 1932, state: 'open', checks: 'passed', url: 'https://example.invalid/pr/1932' } } : entry) });
+    this.seedGoalTranscript(this.leads.find(lead => lead.id === 7)!.entries, true);
+    this.decisions = [...this.decisions, { ...this.decisions[0]!, id: 32, taskId: 21, entryId: 1, sourceSessionId: 211, briefId: null,
+      kind: 'approval', question: 'Merge #1931 into main?', approvalAction: { action: 'merge', target: '#1931 into main', summary: '3 files · checks passed' },
+      options: [{ label: 'Merge #1931' }, { label: 'Decline' }] }];
+    this.bump();
   }
 
   /**
@@ -369,13 +397,20 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
         { label: 'Remove it now', detail: '3.2 users see “Coupon not valid” until they update.' },
       ],
     }];
+    this.seedGoalTranscript(entries);
+  }
+
+  private seedGoalTranscript(entries: readonly Entry[], tools = false): void {
+    const task = tools ? entries.find(row => row.taskId === 21) : null;
     this.chat.seed(LEAD_SESSION, {
       items: [
         { ...item('goal', 'user', 'Make checkout retries safe and drop the legacy coupon flow.', 52),
           leadPlan: { proposed: false, entries: entries.map(entry => ({ entryKey: entry.entryKey, title: entry.title, brief: entry.brief, after: entry.after, ...(entry.taskId ? { taskId: entry.taskId } : {}) })) } },
         item('plan-reply', 'assistant', 'I split the work by files so the three tasks never collide. Docs start once retries and coupons merge.', 51),
-        { ...item('wake-coupons', 'user', '', 4), leadUpdate: { notable: true, events: [{ id: 77, kind: 'asked', entryKey: 'coupons', taskId: 22, sessionId: 221, title: 'Remove legacy coupon flow', summary: 'Mobile 3.2 still calls /v1/coupons. Keep a shim, or remove it?', at: ago(4) }], actions: ['wrote_brief'] } },
-        item('coupon-reply', 'assistant', 'Mobile support is a product call, so I brought it to you with a brief.', 4),
+        { ...item('wake-coupons', 'user', '', 4), leadUpdate: { notable: true, events: [{ id: 77, kind: 'asked', entryKey: 'coupons', taskId: 22, sessionId: 221, title: 'Remove legacy coupon flow', summary: 'Mobile 3.2 still calls /v1/coupons. Keep a shim, or remove it?', at: ago(4) }], actions: ['wrote_brief'] },
+          ...(task?.taskId ? { leadHandoff: { taskId: task.taskId, ownershipVersion: task.ownershipVersion, taskTitle: task.title,
+            tool: 'browser' as const, title: 'Try the retry flow in checkout' } } : {}) },
+        item('coupon-reply', 'assistant', tools ? 'Idempotent payment retries is ready to review. Remove legacy coupon flow found one remaining mobile client that needs your decision.' : 'Mobile support is a product call, so I brought it to you with a brief.', 4),
       ],
       state: leadChatState(),
     });

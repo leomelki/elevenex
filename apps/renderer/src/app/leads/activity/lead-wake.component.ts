@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
 import { ButtonComponent, FoldComponent, IconComponent, StatusGlyphComponent } from '../../ui';
 import { AgentMarkComponent } from '../../conversation/agents';
+import { TaskPeekDirective, TaskToolActionsComponent, type TaskPeekProvider, type TaskToolRequest } from '../../tasks';
 import { MarkdownComponent } from '../../conversation/markdown/markdown.component';
 import type { WakeEvent, WakeKind } from './activity.models';
 
@@ -27,7 +28,7 @@ const TIME = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-di
  */
 @Component({
   selector: 'ex-lead-wake',
-  imports: [ButtonComponent, FoldComponent, IconComponent, StatusGlyphComponent, AgentMarkComponent, MarkdownComponent],
+  imports: [ButtonComponent, FoldComponent, IconComponent, StatusGlyphComponent, AgentMarkComponent, MarkdownComponent, TaskPeekDirective, TaskToolActionsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-wake.component.html',
   styleUrl: './lead-wake.component.css',
@@ -41,6 +42,8 @@ export class LeadWakeComponent {
   readonly bare = input(false);
   /** Distinct per mounted instance. */
   readonly idPrefix = input('wake');
+  readonly peek = input<TaskPeekProvider | null>(null);
+  readonly toolRequested = output<TaskToolRequest>();
   readonly openSession = output<WakeEvent>();
   protected readonly opened = signal<string | null>(null);
   protected verb(kind: WakeKind): string { return WAKE_VERBS[kind]; }

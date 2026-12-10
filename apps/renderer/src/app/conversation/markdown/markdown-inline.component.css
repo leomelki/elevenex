@@ -39,6 +39,17 @@ button.file {
   text-decoration: none;
   color: var(--ink);
 }
+button.task-mention {
+  display: inline;
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+button.task-mention ex-icon { display: inline-flex; vertical-align: middle; margin-right: var(--space-1); color: var(--ink-muted); }
+button.task-mention:is(:hover, :focus-visible) { background: var(--accent-soft); color: var(--accent); }
 .external {
   margin-left: var(--space-1);
 }

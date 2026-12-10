@@ -29,6 +29,7 @@
           @case ("task") {
             <ex-task-group
               [task]="row.task"
+              [peek]="peek()" (toolRequested)="toolRequested.emit($event)"
               [archiveDisabled]="disabled()" [allowNesting]="allowNesting()" (moveSessionRequested)="moveSessionRequested.emit($event)" (sessionChildrenRequested)="sessionChildrenRequested.emit($event)"
               (archivedSessionsRequested)="archivedSessionsRequested.emit({ taskId: row.task.id, page: $event })"
               (restoreRequested)="restoreRequested.emit({ taskId: row.task.id, session: $event })"

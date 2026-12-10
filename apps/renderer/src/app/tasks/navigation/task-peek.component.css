@@ -1,0 +1,19 @@
+:host { display: grid; width: min(292px, calc(100vw - var(--space-6))); box-sizing: border-box; gap: var(--space-1); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); color: var(--ink); box-shadow: var(--shadow-pop); font: var(--text-ui-weight) var(--text-ui-size)/var(--text-ui-line) var(--font-sans); }
+:host { max-height: calc(100vh - var(--space-6)); overflow-y: auto; overscroll-behavior: contain; }
+header, .branch, .path, .page > span, .change-summary, .counts, footer { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+header ex-icon { color: var(--ink-muted); flex: none; }
+header strong { font-weight: 600; overflow-wrap: anywhere; }
+.description { margin: 0; color: var(--ink-muted); font-size: var(--text-caption-size); line-height: var(--text-caption-line); overflow-wrap: anywhere; }
+.branch, .path, .page { padding: var(--space-1); border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--ink-muted); text-align: left; font: inherit; cursor: pointer; }
+.branch, .path { font: var(--text-mono-meta-weight) var(--text-mono-meta-size)/var(--text-mono-meta-line) var(--font-mono); }
+.branch { justify-self: start; max-width: 100%; background: var(--surface-sunken); }
+.branch span, .path span, .page span span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branch:hover, .path:hover, .page:hover { background: var(--surface-sunken); color: var(--accent); }
+.change-summary { justify-content: space-between; margin-top: var(--space-2); color: var(--ink-muted); font-size: var(--text-caption-size); }
+.counts { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.counts b { color: var(--diff-add); font-weight: 500; } .counts i { color: var(--diff-del); font-style: normal; }
+.page { display: block; min-width: 0; width: 100%; padding: 0; border-radius: var(--radius-sm); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.page img { display: block; width: 100%; height: auto; max-height: 110px; object-fit: cover; object-position: top; }
+.page > span { padding: var(--space-1) var(--space-2); font-size: var(--text-caption-size); }
+.page span span { flex: 1; }
+footer { flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-2); border-top: 1px solid var(--line); padding-top: var(--space-2); }

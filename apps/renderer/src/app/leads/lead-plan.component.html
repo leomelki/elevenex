@@ -15,9 +15,10 @@
     @for (row of rows(); track row.entry.entryKey) {
       <li>
         @if (!proposed() && row.entry.taskId; as taskId) {
-          <button type="button" class="row" [attr.aria-label]="'Open ' + rowLabel(row)" (click)="openTask.emit(taskId)">
+          <button type="button" class="row" [exTaskPeek]="row.entry" [peekProvider]="peek()" (peekToolRequested)="toolRequested.emit($event)" [attr.aria-label]="'Open ' + rowLabel(row)" (click)="openTask.emit(taskId)">
             <ng-container *ngTemplateOutlet="content; context: { $implicit: row }" />
           </button>
+          @if (peek()) { <ex-task-tool-actions [taskId]="taskId" [title]="row.entry.title" (toolRequested)="toolRequested.emit($event)" /> }
         } @else {
           <div class="row" [attr.aria-label]="rowLabel(row)" role="group">
             <ng-container *ngTemplateOutlet="content; context: { $implicit: row }" />

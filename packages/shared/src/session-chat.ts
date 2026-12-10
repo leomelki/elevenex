@@ -105,7 +105,16 @@ export interface SessionChatLeadPlan {
   readonly entries:readonly {readonly entryKey:string;readonly title:string;readonly brief?:string;readonly after?:readonly string[];readonly taskId?:number;readonly origin?:'planned'|'adopted'}[];
 }
 export interface SessionChatLeadGoal {readonly state:'done'|'ready_for_review';readonly tasks:number;readonly merged:number;readonly decisions:number;readonly durationSec:number;}
+/** A lead can point at one existing tool in an owned task on this turn. */
+export interface SessionChatLeadHandoff {
+  readonly taskId: number;
+  readonly ownershipVersion: number;
+  readonly taskTitle: string;
+  readonly tool: 'changes' | 'browser';
+  readonly title: string;
+}
 export interface SessionChatRecord {
+  readonly leadHandoff?: SessionChatLeadHandoff;
   readonly leadDecisionIds?: readonly number[];
   readonly leadUpdate?:SessionChatLeadUpdate;
   readonly leadPlan?:SessionChatLeadPlan;

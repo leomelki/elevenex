@@ -132,6 +132,16 @@ export interface TaskBrowserTab {
   /** Optional on older hosts. Never included in agent observations. */
   readonly hovered?: BrowserHover;
 }
+/** A passive human-facing preview of pages already open in this desktop window. */
+export interface TaskBrowserPreview {
+  readonly scopeId: string;
+  readonly taskId: number;
+  readonly active: string | null;
+  readonly tabs: readonly { readonly id: string; readonly title: string; readonly url: string }[];
+  /** Bounded JPEG data URL for the active page, if the host can supply one. */
+  readonly thumbnail?: string;
+}
+
 export interface TaskBrowserState {
   /** Explicit human recovery can replace a blocked machine page engine. */
   readonly canRecover?: true;

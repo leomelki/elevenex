@@ -274,9 +274,11 @@ Every element in the chat, top to bottom as it occurs:
 
 ### 4.5 The Tasks side view (`LeadTasks`)
 
-It is the first panel tab for a lead or for any of its tasks. Terminal and Browser follow, on the
-lead's working directory. It opens with the lead at 1280px and wider; otherwise `LeadProgress`
-opens it.
+Tasks is the initial tool for a lead or a first visit to one of its tasks. A wide window shows
+the plan beside the lead chat. The tool rail also opens Changes, Browser, Terminal, Code,
+Artefacts and supported Apps. These can target one task checkout or the lead's combined view.
+The panel preserves the person's place as they return to a task or lead. See the connected
+[workspace navigation guide](../apps/renderer/src/app/workspace/README.md#task-tools-beside-a-conversation).
 
 1. A one-line summary with count nouns: “4 tasks · 1 waiting on you · 1 working · 1 ready ·
    1 next”.

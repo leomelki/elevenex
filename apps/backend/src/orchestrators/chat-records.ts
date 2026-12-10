@@ -9,7 +9,7 @@ import {
 
 type Cards = Pick<
   SessionChatRecord,
-  'leadUpdate' | 'leadPlan' | 'leadGoal' | 'leadDecisionIds'
+  'leadUpdate' | 'leadPlan' | 'leadGoal' | 'leadDecisionIds' | 'leadHandoff'
 >;
 type Action = NonNullable<
   NonNullable<SessionChatRecord['leadUpdate']>['actions']
@@ -78,6 +78,7 @@ export function annotateTurn(
     decisionId?: number;
     plan?: Cards['leadPlan'];
     goal?: Cards['leadGoal'];
+    handoff?: Cards['leadHandoff'];
   },
 ) {
   const turn = db
@@ -87,7 +88,7 @@ export function annotateTurn(
     .orderBy(desc(turns.id))
     .limit(1)
     .get();
-  if (!turn) return;
+  if (!turn) return false;
   const { leadUpdate, ...others } = turn.cards;
   const actions = new Set(leadUpdate?.actions);
   if (change.action) actions.add(change.action);
@@ -102,6 +103,7 @@ export function annotateTurn(
       : {}),
     ...(change.plan ? { leadPlan: change.plan } : {}),
     ...(change.goal ? { leadGoal: change.goal } : {}),
+    ...(change.handoff ? { leadHandoff: change.handoff } : {}),
     ...(leadUpdate
       ? {
           leadUpdate: {
@@ -110,13 +112,15 @@ export function annotateTurn(
               leadUpdate.notable ||
               change.notable === true ||
               !!change.plan ||
-              !!change.goal,
+              !!change.goal ||
+              !!change.handoff,
             actions: [...actions],
           },
         }
       : {}),
   };
   db.update(turns).set({ cards }).where(eq(turns.id, turn.id)).run();
+  return true;
 }
 export function planCard(
   plan: readonly LeadPlanEntry[],

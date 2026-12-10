@@ -28,6 +28,11 @@ ol { list-style: none; margin: 0; padding: var(--space-1); }
   font: inherit;
   text-align: left;
 }
+li { display: flex; align-items: center; }
+li .row { flex: 1; min-width: 0; }
+li ex-task-tool-actions { opacity: 0; padding-right: var(--space-1); }
+li:is(:hover, :focus-within) ex-task-tool-actions { opacity: 1; }
+@media (hover: none) { li ex-task-tool-actions { opacity: 1; } }
 button.row { cursor: pointer; }
 button.row:hover { background: var(--surface-sunken); }
 button.row:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }

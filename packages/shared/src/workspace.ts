@@ -128,6 +128,13 @@ export interface WorkspaceTaskQuery extends WorkspacePageQuery {
   readonly projectId: number | null;
   readonly state?: 'active' | 'finished';
 }
+/** Metadata-only typeahead, bounded independently of sidebar task and session windows. */
+export interface WorkspaceTaskSearch {
+  readonly projectId: number | null;
+  readonly query: string;
+  readonly state: 'active' | 'finished';
+}
+export type WorkspaceTaskMatch = Pick<WorkspaceTask, 'id' | 'projectId' | 'name' | 'branchName'>;
 /** Priority pages can supply the root context for their nested sessions. */
 export interface WorkspaceSessionPage extends WorkspacePage<WorkspaceSession> {
   readonly parentSessions?: readonly WorkspaceSession[];
@@ -292,6 +299,7 @@ export interface WorkspaceMoveSession {
 
 /** Optional capability retains compatibility with engines using revision polling. */
 export interface WorkspaceRevision {
+  readonly taskSearch?: true;
   readonly revision: number;
   readonly version: 1;
   readonly revisionWait?: true;

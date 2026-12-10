@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, inject } from '@angular/core';
+import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { SidebarPreferencesService } from '../../workspace/sidebar-preferences.service';
 import { NeedsYouListComponent } from '../decisions/needs-you-list.component';
@@ -20,6 +21,7 @@ import { LeadsWorkspace } from './leads-workspace';
   host: { class: 'leads-sidebar' },
 })
 export class LeadsSidebarComponent {
+  protected readonly tools = inject(PanelToolIntents);
   protected readonly model = inject(LeadsWorkspace);
   protected readonly leads = this.model.leads;
   protected readonly store = inject(WorkspaceStore);

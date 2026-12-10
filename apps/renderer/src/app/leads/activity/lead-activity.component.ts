@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, input, output, signal } f
 import { FoldComponent, IconComponent, TickerComponent } from '../../ui';
 import { formatAge } from '../decisions/needs-you';
 import type { LeadActivityAction, LeadActivityUpdate, WakeEvent } from './activity.models';
+import type { TaskPeekProvider, TaskToolRequest } from '../../tasks';
 import { LeadWakeComponent } from './lead-wake.component';
 
 const ACTION_VERBS: Readonly<Record<LeadActivityAction, string>> = {
@@ -36,6 +37,8 @@ export class LeadActivityComponent {
   readonly isNew = input(false);
   /** Distinct per mounted instance. */
   readonly idPrefix = input('activity');
+  readonly peek = input<TaskPeekProvider | null>(null);
+  readonly toolRequested = output<TaskToolRequest>();
   readonly openSession = output<WakeEvent>();
 
   protected readonly expanded = signal(false);

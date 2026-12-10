@@ -72,6 +72,7 @@ export class DesktopWorkspaceController {
       revision: this.navigation.revision,
       version: 1,
       revisionWait: true,
+      taskSearch: true,
       chatStream: true,
       taskApps: true,
       agentTerminals: true,
@@ -169,6 +170,9 @@ export class DesktopWorkspaceController {
     @Query() query: PageQuery & { projectId?: string; state?: string },
   ) {
     return this.workspace.listTasks(query);
+  }
+  @Get('task-search') searchTasks(@Query() query: { query?: string; projectId?: string; state?: string }) {
+    return this.workspace.searchTasks(query);
   }
   @Get('task-requests') taskRequest(
     @Query('repoId') repoId: unknown,

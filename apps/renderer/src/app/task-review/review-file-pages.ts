@@ -2,6 +2,7 @@ import { computed, signal } from '@angular/core';
 import type { ListRange } from '@angular/cdk/collections';
 import type { ChangeFile } from '../views';
 import type { ReviewPage, ReviewReader, ReviewSource } from './review-reader';
+import type { ReviewViewedFiles } from './review-viewed-files';
 
 const PAGE_SIZE = 100;
 const CACHE_PAGES = 8;
@@ -9,7 +10,8 @@ const CACHE_PAGES = 8;
 /** Metadata for the two independently scrollable viewports of one comparison. */
 export class ReviewFilePages {
   private readonly pages = signal(new Map<number, ReviewPage>());
-  private readonly viewed = signal(new Map<string, string | undefined>());
+  private readonly viewed = signal<ReadonlyMap<string, string | undefined>>(new Map());
+  private viewedKey?: string;
   private readonly pending = new Map<number, string>();
   private wanted = new Set<number>();
   private readonly failures = signal(new Map<number, { message: string; refresh: boolean }>());
@@ -18,7 +20,7 @@ export class ReviewFilePages {
   private readonly first = signal<ReviewPage | undefined>(undefined);
   private readonly query = signal('');
 
-  constructor(private readonly reader: Pick<ReviewReader, 'list' | 'cancel'>) {}
+  constructor(private readonly reader: Pick<ReviewReader, 'list' | 'cancel'>, private readonly memory?: ReviewViewedFiles | null) {}
 
   // Empty slots give CDK the full scrollbar from the first reply. Only cached
   // pages materialize file metadata. Diff contents have their own smaller cache.
@@ -55,14 +57,19 @@ export class ReviewFilePages {
       const next = new Map(previous);
       if (viewed) next.set(path, file.oldPath);
       else next.delete(path);
+      if (this.viewedKey) this.memory?.save(this.viewedKey, next);
       return next;
     });
   }
-  clearViewed(): void { this.viewed.set(new Map()); }
+  clearViewed(): void { this.viewedKey = undefined; this.viewed.set(new Map()); }
 
   open(source: ReviewSource, first: ReviewPage, query: string): void {
     this.stop();
     this.source = source;
+    if (this.memory) {
+      const key = this.memory.key(source, first.revision);
+      if (this.viewedKey !== key) { this.viewedKey = key; this.viewed.set(this.memory.read(key)); }
+    }
     this.first.set(first);
     this.query.set(query);
     this.pages.set(new Map([[first.offset, first]]));

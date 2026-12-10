@@ -12,6 +12,7 @@ import { MixedTaskBrowser } from './mixed-task';
 import { TaskBrowser } from './task';
 import { BrowserTaskProfiles } from './task-session';
 import { BrowserPersistence } from './persistence';
+import { readBrowserPreview } from './task-preview';
 import { browserId, command, layout, record, taskId, streamInput, windowContext } from './validation';
 import { BrowserAutomation } from './automation';
 import { WebAuthnBroker } from './webauthn-broker';
@@ -285,6 +286,15 @@ export function registerTaskBrowser(client: BackendClient, remote: RemoteManager
       if (args.length !== 2) throw new Error('Invalid browser read');
       const scope = browserId(args[0]), task = taskId(args[1]);
       return result(async () => { const entry = detached.get(id, scope, task); if (entry) { detached.require(id); return detached.snapshot(entry); } const browser=await get(id, scope, task);if(browser.engine === 'machine')await browser.refresh();return { ...browser.snapshot(), placement: ownerPlacement(id, scope, task), availablePlacements: availablePlacements(id) };});
+    }),
+    handleForWindow('task-browser:preview', trusted, async (id, ...args) => {
+      if (args.length !== 2 || detached.get(id)) throw new Error('Invalid browser preview');
+      const scope = browserId(args[0]), task = taskId(args[1]);
+      const current = () => {
+        if (client.state(id).scope?.id !== scope) throw new Error('Browser scope changed');
+        return windows.get(id)?.tasks.get(scope + ':' + task);
+      };
+      return { ok: true, value: await readBrowserPreview(scope, task, current) };
     }),
     handleForWindow('task-browser:command', trusted, (id, ...args) => {
       if (args.length !== 3) throw new Error('Invalid browser command');

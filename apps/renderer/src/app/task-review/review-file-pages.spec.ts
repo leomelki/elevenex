@@ -1,5 +1,6 @@
 import type { BackendResult } from '@elevenex/shared';
 import { ReviewFilePages } from './review-file-pages';
+import { ReviewViewedFiles } from './review-viewed-files';
 import type { ReviewPage, ReviewSource } from './review-reader';
 
 const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net', forceLoad: false };
@@ -9,6 +10,23 @@ function page(offset: number, total = 1026): ReviewPage {
     files: Array.from({ length: end - offset }, (_, i) => ({ path: `file-${offset + i}`, status: 'M', add: 2, del: 1 })) };
 }
 const range = (start: number) => ({ start, end: start + 5 });
+
+it('retains reviewed files when a tool is reopened, isolated by task, scope and revision', () => {
+  const memory = new ReviewViewedFiles(), reader = { list: vi.fn(), cancel: vi.fn() };
+  const first = new ReviewFilePages(reader, memory);
+  first.open(source, page(0), '');
+  first.mark('file-0', true);
+  first.reset();
+  const next = new ReviewFilePages(reader, memory);
+  next.open(source, page(0), '');
+  expect(next.files()[0]?.viewed).toBe(true);
+  next.open({ ...source, target: { scopeId: 'other', taskId: 1 } }, page(0), '');
+  expect(next.viewedCount()).toBe(0);
+  next.open({ ...source, target: { scopeId: 'scope', taskId: 2 } }, page(0), '');
+  expect(next.viewedCount()).toBe(0);
+  next.open(source, { ...page(0), revision: 'new' }, '');
+  expect(next.viewedCount()).toBe(0);
+});
 
 it('seeks directly into a comparison, coalesces the two viewports and preserves Viewed across cache eviction', async () => {
   const reader = { list: vi.fn(async (_: ReviewSource, _id: string, offset: number) => ({ ok: true as const, value: page(offset) })), cancel: vi.fn() };

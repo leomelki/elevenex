@@ -79,6 +79,11 @@ module.exports = async function localBrowserNative() {
     state = task.snapshot();
     task.position({ sequence: 1, surfaceEpoch: state.surfaceEpoch, ownerGeneration: state.tabs[0].generation, visible: true, inputReady: true, reducedMotion: true, bounds: { x: 0, y: 0, width: 800, height: 600 } });
     assert.equal(task.snapshot().tabs[0].ready, true, 'Native input requires a fresh interactive layout');
+    const preview = await require('../dist/browser/task-preview').readBrowserPreview('scope', 1, () => task);
+    assert.equal(preview.active, tab.id);
+    assert.equal(preview.tabs[0].url, 'http://localhost:' + port + '/task');
+    assert.match(preview.thumbnail ?? '', /^data:image\/jpeg;base64,\/9j\//, 'The rendered native page supplies a JPEG preview');
+    assert.equal(task.snapshot().tabs[0].driver, 'you');
     view.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'T', modifiers: ['control'] });
     view.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'T', modifiers: ['control'] });
     const shortcutDeadline = Date.now() + 2000;

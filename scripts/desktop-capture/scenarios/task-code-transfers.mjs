@@ -55,7 +55,7 @@ export default async function* (capture) {
     await capture.waitFor(id => document.querySelector(`[data-session-id="${id}"] button.select`), sessionId);
     await capture.click(`[data-session-id="${sessionId}"] button.select`); await finish();
     await capture.click('ex-workspace-task-header [aria-label="Toggle side panel"]'); await finish();
-    await capture.click('ex-workspace-panels [role="tab"][aria-label="Code"]'); await finish();
+    await capture.click('[data-panel-tool="code"]'); await finish();
     await capture.waitFor(() => document.querySelector('ex-workspace-panels .browse-files'));
     const frame = capture.window.webContents.mainFrame.frames.find(item => item.url.includes('code.elevenex.invalid'));
     assert.ok(frame);

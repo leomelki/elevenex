@@ -80,6 +80,8 @@ export interface DecisionSummary {
   readonly lead: LeadRef;
   /** One line, 300 characters at most. */
   readonly question: string;
+  /** Approvals may name a task even when no agent session raised the decision. */
+  readonly reviewTaskId?: string;
   readonly source?: DecisionSource;
   /** When it opened (ms since epoch); Needs you sorts by it, oldest first. */
   readonly since: number;
@@ -135,6 +137,13 @@ export interface DecisionAnswerDraft {
 export interface DecisionAnswerIntent {
   readonly decisionId: string;
   readonly draft: DecisionAnswerDraft;
+}
+
+export interface DecisionReviewProgress {
+  readonly decisionId: number;
+  readonly version: number;
+  readonly viewed: number;
+  readonly total: number;
 }
 
 export type DecisionPhase = 'draft' | 'saving' | 'sent' | 'acted' | 'error' | 'conflict' | 'withdrawn';

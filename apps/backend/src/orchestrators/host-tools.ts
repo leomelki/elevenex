@@ -24,4 +24,5 @@ export const orchestratorToolNames = [
   'find_branches',
   'await_session_event',
   'notify_user',
+  'show_user',
 ] as const;

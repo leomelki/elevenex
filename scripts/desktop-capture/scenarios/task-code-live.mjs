@@ -23,7 +23,7 @@ export default async function* (capture) {
   await capture.click(`[data-session-id="${sessionId}"] button.select`); await finish();
   await capture.waitFor(() => document.querySelector('ex-workspace-task-header'));
   await capture.click('ex-workspace-task-header [aria-label="Toggle side panel"]'); await finish();
-  await capture.click('ex-workspace-panels [role="tab"][aria-label="Code"]'); await finish();
+  await capture.click('[data-panel-tool="code"]'); await finish();
   await capture.waitFor(() => !!document.querySelector('ex-workspace-panels .find-file'));
   await waitMain(() => BrowserWindow.getAllWindows().some(window => window.contentView.children.some(view => view.webContents?.getURL().includes('code.elevenex.invalid') && view.getVisible())), 'Compact editor did not become visible');
   for (const theme of ['light', 'dark']) {

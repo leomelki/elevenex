@@ -23,6 +23,7 @@ import type {
   DecisionAnswerIntent,
   DecisionLifecycle,
   DecisionPhase,
+  DecisionReviewProgress,
   SourceTarget,
 } from './decision.models';
 import { needsYouContext, needsYouTitle, type NeedsYouItem } from './needs-you';
@@ -61,6 +62,11 @@ export class DecisionQueueComponent {
   /** The full current decision (the owner loads it by id). */
   readonly decision = input<Decision | null>(null);
   readonly decisionLoading = input(false);
+  readonly reviewAvailable = input(false);
+  readonly reviewProgress = input<DecisionReviewProgress | null>(null);
+  readonly approvalNote = input<string | null>(null);
+  readonly approvalNoteChange = output<{ readonly decision: Decision; readonly text: string }>();
+  readonly reviewRequested = output<Decision>();
   readonly decisionError = input<string | null>(null);
   /** The answer lifecycle of the current decision. */
   readonly lifecycle = input<DecisionLifecycle | null>(null);

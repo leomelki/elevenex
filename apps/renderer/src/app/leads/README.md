@@ -35,6 +35,16 @@ Import from `leads/index.ts`. Components take readonly view models and emit type
 
 ## Preview and tests
 
+The connected workspace at `/leads-workspace?leads=on&tools=1` exercises task cards, progress pills, plan rows, update rows and approval reviews against the same panel navigation used by the desktop.
+
+Pass a scoped `TaskPeekProvider` through `peek` and handle `toolRequested` for direct access to a task's tools. A branch opens Code, a diff opens Changes and a PR with a valid web URL opens in the system browser. Visible cards show branch line totals and addresses or thumbnails of open browser pages. `LeadTasks.pageVersions` identifies page navigation that needs a fresh preview. Ready tasks offer **Review changes**. The title still opens the task conversation.
+
+The expanded side panel can keep the plan beside a tool. In that layout the plan sets `inspect`, binds `inspectedTaskId` and handles `taskInspected` to change the tool's target while keeping the conversation open.
+
+Progress pills open a preview on click or keyboard activation. The header shows up to six interactive pills and rolls remaining tasks into the overview control. The summary emits `tasksRequested`. On other task rows, dwell or focus shows a preview and Alt+Down moves into it. Escape returns focus to the trigger. Tool actions and file links carry the task ID independently of the currently selected chat.
+
+An approval with a task ID exposes **View changes** when the owner enables `reviewAvailable`. Its `reviewRequested` output carries the decision, including its version. Bind `approvalNote`, `approvalNoteChange` and `reviewProgress` to share the note and viewed-file counts between the card and the diff.
+
 The lead header's `repository` names the repository used by its tasks. A legacy
 host can supply `checkout` to show the revision of its existing snapshot.
 Supply `goalCompletion` for an open lead with a saved walkthrough. The badge

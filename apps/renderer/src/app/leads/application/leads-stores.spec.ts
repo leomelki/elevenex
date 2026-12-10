@@ -41,7 +41,7 @@ function setup(options: { readonly enabled?: boolean; readonly capability?: bool
     leadsScopeId: computed(() => offline() ? null : scope()),
     leadsAvailable: signal(options.capability ?? true), leadsRevision: signal<number | null>(1), closed: signal(false),
     taskOwners: owners, selected: signal<WorkspaceSelection | null>(null), taskSelection: signal<{ scopeId: string; taskId: number } | null>(null),
-    taskOwnershipVersion: () => 0, refresh: vi.fn(async () => undefined),
+    taskOwnershipVersion: () => 0, taskRecord: () => null, refresh: vi.fn(async () => undefined),
     tasks: signal<readonly TaskOutline[]>([{ id: '3', title: 'Remove v1 coupons', sessions: [] }]), projects: signal([]),
   };
   let backendListener!: (state: BackendClientState) => void;
@@ -61,7 +61,7 @@ function setup(options: { readonly enabled?: boolean; readonly capability?: bool
     backendClientState: vi.fn(async () => ({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' as const } } })),
     onBackendClientChanged: vi.fn((listener: (state: BackendClientState) => void) => { backendListener = listener; return vi.fn(); }),
     leadsList: method('leadsList'), leadsGet: method('leadsGet'), leadsCreate: method('leadsCreate'),
-    leadsReleaseTask: method('leadsReleaseTask'), leadsAdoptTask: method('leadsAdoptTask'),
+    leadsReleaseTask: method('leadsReleaseTask'), leadsAdoptTask: method('leadsAdoptTask'), leadsMessageAgent: method('leadsMessageAgent'),
     decisionsList: method('decisionsList'), decisionsGet: method('decisionsGet'), decisionsAnswer: method('decisionsAnswer'),
   };
   localStorage.setItem('elevenex.leads.enabled', options.enabled === false ? 'off' : 'on');
@@ -75,6 +75,23 @@ beforeEach(() => localStorage.clear());
 afterEach(() => { TestBed.resetTestingModule(); localStorage.clear(); });
 
 describe('LeadsStore', () => {
+  it('addresses review feedback outside the task page at its plan ownership version and rejects a different owner', async () => {
+    const test = setup(), original = test.handlers.leadsGet!;
+    test.handlers.leadsGet = async id => {
+      const read = await original(id);
+      if (!read.ok) return read;
+      return ok({ ...read.value, entries: [{ id: 8, entryKey: 'forms', position: 0, title: 'Forms', brief: '', doneWhen: '', reportSpec: '',
+        scope: [], after: [], base: 'default', origin: 'planned', taskId: 88, agentSessionId: 89, ownershipVersion: 4, stage: 'ready',
+        queueReason: null, lastReport: null, branch: null, baseCommit: null }] });
+    };
+    test.handlers.leadsMessageAgent = async () => ok({ accepted: true });
+    await test.start(); test.leads.open('lead', { leadId: 7 }); await settle();
+    expect(await test.leads.messageAgent(88, 'Add a regression test', 7)).toBe(true);
+    expect(test.calls.at(-1)?.input).toMatchObject({ taskId: 88, expectedOwnershipVersion: 4, text: 'Add a regression test' });
+    test.owners.set(new Map([['88', { leadId: 9, version: 5 }]]));
+    const count = test.calls.length;
+    expect(await test.leads.messageAgent(88, 'Old target', 7)).toBe(false); expect(test.calls).toHaveLength(count);
+  });
   it('stays hidden and reads nothing until the device opt-in and engine capability agree', async () => {
     const off = setup({ enabled: false });
     await off.start();

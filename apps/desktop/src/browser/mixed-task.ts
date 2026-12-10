@@ -38,6 +38,9 @@ export class MixedTaskBrowser implements MachineBrowserHost {
     this.ready = true; this.update();
   }
   async refresh(): Promise<void> { await this.machine.refresh(); this.update(); }
+  async previewThumbnail(tabId: string): Promise<string | undefined> {
+    return this.owner(tabId).previewThumbnail?.(tabId);
+  }
   private update(): void {
     if (!this.ready || this.disposed) return;
     const machine = this.machine.snapshot(), local = this.local.snapshot();

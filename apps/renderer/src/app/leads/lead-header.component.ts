@@ -2,6 +2,7 @@ import { CdkMenuTrigger } from '@angular/cdk/menu';
 import { ChangeDetectionStrategy, Component, ElementRef, computed, input, output, viewChild } from '@angular/core';
 import { DropdownItemComponent, DropdownMenuComponent, DropdownRadioComponent, IconButtonComponent, IconComponent, StatusGlyphComponent, TooltipDirective } from '../ui';
 import { LeadMarkComponent } from './lead-mark.component';
+import type { TaskPeekProvider, TaskToolRequest } from '../tasks';
 import { LeadProgressComponent } from './lead-progress.component';
 import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeaderAction, type LeadHeaderView } from './lead.models';
 
@@ -25,6 +26,9 @@ export class LeadHeaderComponent {
   readonly readOnly = input(false);
   readonly tasksAvailable = input(true);
   readonly panelToggle = output<void>();
+  readonly peek = input<TaskPeekProvider | null>(null);
+  readonly toolRequested = output<TaskToolRequest>();
+  readonly tasksRequested = output<void>();
   readonly action = output<LeadHeaderAction>();
 
   private readonly actionsTrigger = viewChild.required<ElementRef<HTMLButtonElement>>('actionsTrigger');

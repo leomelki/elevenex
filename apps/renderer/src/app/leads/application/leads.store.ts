@@ -71,6 +71,7 @@ export class LeadsStore {
   private readonly watchedDetails = signal<readonly number[]>([]);
 
   readonly main = signal<LeadsMainView | null>(null);
+  private sessionAtOpen: ReturnType<WorkspaceStore['selected']> = null;
   readonly selectedLeadId = computed(() => { const view = this.viewing(); return view?.kind === 'lead' ? view.leadId : null; });
   readonly selectedLead = computed(() => {
     const id = this.selectedLeadId();
@@ -212,7 +213,10 @@ export class LeadsStore {
       if (selected === previous) return;
       const sameSession = selected?.taskId === previous?.taskId && selected?.sessionId === previous?.sessionId;
       previous = selected;
-      if (selected && !restoring && !sameSession) untracked(() => { if (this.main()?.kind !== 'queue') this.main.set(null); });
+      if (selected && !restoring && !sameSession) untracked(() => {
+        // A lead explicitly opened after this selection wins over its queued navigation effect.
+        if (this.main()?.kind !== 'queue' && selected !== this.sessionAtOpen) this.main.set(null);
+      });
     });
     inject(DestroyRef).onDestroy(() => { this.disposed = true; this.generation++; });
   }
@@ -245,6 +249,7 @@ export class LeadsStore {
   open(view: LeadsMainView['kind'], options: { readonly leadId?: number; readonly key?: string | null; readonly mode?: 'task' | 'lead' } = {}): void {
     const scopeId = this.scopeId() ?? (view === 'lead' && this.enabled() ? this.snapshotScope : null);
     if (!scopeId) return;
+    this.sessionAtOpen = this.workspace.selected();
     if (view === 'lead' && options.leadId !== undefined) this.main.set({ kind: 'lead', scopeId, leadId: options.leadId });
     else if (view === 'queue') this.main.set({ kind: 'queue', scopeId, key: options.key ?? null });
     else if (view === 'start') this.main.set({ kind: 'start', scopeId, mode: options.mode ?? 'task' });
@@ -537,14 +542,20 @@ export class LeadsStore {
     return this.ownershipVersion(move.taskId) === move.receipt.ownershipVersion && !this.moving().has(move.taskId);
   }
 
-  async messageAgent(taskId: number, text: string): Promise<boolean> {
-    return this.agentAction(taskId, 'leadsMessageAgent', text);
+  async messageAgent(taskId: number, text: string, leadId?: number): Promise<boolean> {
+    return this.agentAction(taskId, 'leadsMessageAgent', text, leadId);
   }
   async stopAgent(taskId: number): Promise<boolean> { return this.agentAction(taskId, 'leadsStopAgent'); }
 
-  private async agentAction(taskId: number, operation: 'leadsMessageAgent' | 'leadsStopAgent', text?: string): Promise<boolean> {
-    const scope = this.scopeId(), owner = this.owners().get(String(taskId)), key = String(taskId);
-    if (!scope || !owner || this.messageStates().get(key) === 'sending') return false;
+  private async agentAction(taskId: number, operation: 'leadsMessageAgent' | 'leadsStopAgent', text?: string, leadId?: number): Promise<boolean> {
+    const scope = this.scopeId(), key = String(taskId);
+    let owner = this.owners().get(key);
+    if (leadId !== undefined && !owner) {
+      // A lead's bounded plan may include a task outside the sidebar's current task page.
+      const entry = this.details().get(leadId)?.entries.find(item => item.taskId === taskId && item.stage !== 'released');
+      if (entry && !this.workspace.taskRecord(taskId) && !this.ownershipOverrides().has(key)) owner = { leadId, version: entry.ownershipVersion };
+    }
+    if (!scope || !owner || (leadId !== undefined && owner.leadId !== leadId) || this.moving().has(taskId) || this.messageStates().get(key) === 'sending') return false;
     const generation = this.generation, requestId = crypto.randomUUID();
     this.messageStates.update(states => new Map(states).set(key, 'sending'));
     const target = { taskId, expectedOwnershipVersion: owner.version, requestId };

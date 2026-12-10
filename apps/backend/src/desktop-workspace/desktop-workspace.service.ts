@@ -335,6 +335,22 @@ export class DesktopWorkspaceService {
       repositories: page(rows, 100),
     };
   }
+  async searchTasks(input: { query?: string; projectId?: string; state?: string }) {
+    if (typeof input.query !== 'string' || input.query.trim().length < 2 || input.query.length > 160 ||
+      input.query.includes('\0') || input.state !== 'active' && input.state !== 'finished') throw new BadRequestException('Invalid task search.');
+    const project = input.projectId === undefined ? null : resourceId(input.projectId);
+    const { workspaces, repos, projects } = schema;
+    const branch = sql<string>`coalesce(${workspaces.taskBranch}, ${workspaces.createdFromRef}, '')`;
+    const searchable = sql`lower(${workspaces.name} || ' ' || ${branch})`;
+    // Search stored names and refs only. No checkout stats, session pages or Git subprocesses per keystroke.
+    return this.db.select({ id: workspaces.id, projectId: repos.projectId, name: workspaces.name, branchName: branch })
+      .from(workspaces).innerJoin(repos, eq(repos.id, workspaces.repoId)).innerJoin(projects, eq(projects.id, repos.projectId))
+      .where(and(eq(workspaces.role, 'task'), eq(workspaces.isDefault, false), eq(projects.hidden, false), isNull(projects.archivedAt),
+        project === null ? undefined : eq(repos.projectId, project),
+        input.state === 'active' ? isNull(workspaces.archivedAt) : isNotNull(workspaces.archivedAt),
+        ...[...new Set(input.query.trim().split(/\s+/u))].map(word => sql`instr(${searchable}, lower(${word})) > 0`)))
+      .orderBy(sql`case when lower(${workspaces.name}) = lower(${input.query.trim()}) then 0 else 1 end`, desc(workspaces.id)).limit(24);
+  }
   async listTasks(query: PageQuery & { projectId?: string; state?: string }) {
     const { limit, cursor } = bounds(query);
     if (

@@ -6,7 +6,48 @@ const { join } = require('node:path');
 const { BrowserDriverLease } = require('../dist/browser/driver');
 const { browserUrl, command, agentCommand, layout, intersect, loopback } = require('../dist/browser/validation');
 const { BrowserPersistence } = require('../dist/browser/persistence');
+const { readBrowserPreview, BrowserPreviewImage } = require('../dist/browser/task-preview');
 const id = '11111111-1111-4111-8111-111111111111';
+
+test('passive previews omit private page fields, bound titles/tabs and discard replaced owners', async () => {
+  const tab = { id, title: 'Checkout', url: 'http://localhost:3000/cart?token=secret#form', generation: 1, target: { text: 'form value' } };
+  let state = { scopeId: 'scope', taskId: 7, active: id, tabs: [tab, { ...tab, id: 'secret', url: 'file:///local' },
+    ...Array.from({ length: 14 }, (_, i) => ({ ...tab, id: String(i), title: 'x'.repeat(240) }))] };
+  let finish;
+  const browser = { closed: false, snapshot: () => state, previewThumbnail: () => new Promise(resolve => { finish = resolve; }) };
+  let owner = browser;
+  const read = () => readBrowserPreview('scope', 7, () => owner);
+  const first = read();
+  finish('data:image/jpeg;base64,abc');
+  const preview = await first;
+  assert.deepEqual(preview.tabs[0], { id, title: 'Checkout', url: 'http://localhost:3000/cart' });
+  assert.equal(preview.tabs.length, 11); assert.equal(preview.tabs[1].title.length, 200);
+  assert.equal(preview.thumbnail, 'data:image/jpeg;base64,abc');
+  const moved = read();
+  state = { ...state, active: '3' }; finish('data:image/jpeg;base64,old');
+  assert.equal((await moved).thumbnail, undefined);
+  const replaced = read();
+  owner = undefined; finish('data:image/jpeg;base64,old');
+  assert.deepEqual(await replaced, { scopeId: 'scope', taskId: 7, active: null, tabs: [] });
+  await assert.rejects(readBrowserPreview('other', 7, () => browser), /scope changed/);
+});
+
+test('preview captures coalesce, keep guests hidden and discard oversized pixels or a changed document', async () => {
+  const image = new BrowserPreviewImage();
+  let captured = 0, bytes = 48 * 1024 + 1, finish;
+  const contents = { capturePage: (bounds, visibility) => {
+    assert.deepEqual(bounds, { x: 0, y: 0, width: 960, height: 540 });
+    assert.deepEqual(visibility, { stayHidden: true, stayAwake: false });
+    captured++;
+    return new Promise(resolve => { finish = () => resolve({ isEmpty: () => false, resize: () => ({ toJPEG: () => Buffer.alloc(bytes) }) }); });
+  } };
+  const viewport = { width: 1200, height: 800 };
+  const large = image.read('a', contents, viewport, () => true), same = image.read('a', contents, viewport, () => true);
+  assert.equal(captured, 1); finish(); assert.deepEqual(await Promise.all([large, same]), [undefined, undefined]);
+  bytes = 32;
+  const stale = image.read('b', contents, viewport, () => false);
+  finish(); assert.equal(await stale, undefined);
+});
 
 test('force recovery is a strict human command, never an agent command', () => {
   assert.deepEqual(command({ kind: 'recover', tabId: id }), { kind: 'recover', tabId: id });

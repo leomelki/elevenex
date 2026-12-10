@@ -70,6 +70,14 @@ module.exports = async function browserSmoke(window, scope, url, backendUrl = ur
   const first = state.active;
   let native = await until(() => webContents.getAllWebContents().find(contents => contents !== window.webContents && contents.getURL().includes('/browser-test')), 'Browser page did not load');
   await until(async () => (await read()).tabs[0]?.loading === false, 'Browser page still loading');
+  const preview = await call('taskBrowserPreview', scope, 1);
+  assert.equal(preview.ok, true);
+  assert.equal(preview.value.tabs.find(tab => tab.id === first)?.url, url + '/browser-test');
+  assert.deepEqual(await call('taskBrowserPreview', scope, 99), { ok: true, value: { scopeId: scope, taskId: 99, active: null, tabs: [] } });
+  await assert.rejects(() => call('taskBrowserPreview', 'stale-scope', 1));
+  await assert.rejects(() => call('taskBrowserPreview', scope, -1));
+  // Reading another task must not take the selected page's driver lease.
+  assert.equal((await command({ kind: 'feedback', enabled: false })).active, first);
   // Authorization arriving after a newer user decision cannot restore agent control.
   await fetch(backendUrl + '/hold-browser-authorization');
   const pendingHandoff = call('taskBrowserCommand', scope, 1, { kind: 'handoff', tabId: first, sessionId: 2 });
@@ -368,7 +376,8 @@ module.exports = async function browserSmoke(window, scope, url, backendUrl = ur
   const { BackendClient } = require('../dist/backend-client/client');
   const { TaskBrowser } = require('../dist/browser/task');
   const remoteClient = new BackendClient(() => ({ identity: 'remote-fixture', url: backendUrl, version: 'a'.repeat(40), headers: {}, environment: { kind: 'remote', hostId: 'fixture' } }), () => undefined);
-  const remoteWindow = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  // Both tested regions (x=400, widths 390 and 420) must fit inside the client area on Windows.
+  const remoteWindow = new BrowserWindow({ show: false, width: 960, height: 640, useContentSize: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
   await remoteWindow.loadURL('about:blank');
   remoteClient.attach(remoteWindow.webContents.id);
   const forwarded = []; let released = false;

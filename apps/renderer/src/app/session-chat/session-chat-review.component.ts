@@ -5,6 +5,7 @@ import { OpensWhenBackComponent } from '../machines';
 import { ButtonComponent, DropdownComponent, IconButtonComponent, IconComponent, SegmentedComponent, SkeletonComponent } from '../ui';
 import { DiffReviewComponent, type DiffFileRequest, type DiffGapRequest, type DiffReviewViewport } from '../views';
 import { ReviewFilePages } from '../task-review/review-file-pages';
+import { ReviewViewedFiles } from '../task-review/review-viewed-files';
 import { ReviewFileWindows } from '../task-review/review-file-windows';
 import { ReviewReader, type ReviewComparison, type ReviewPage, type ReviewSource, type ReviewTarget } from '../task-review/review-reader';
 
@@ -31,6 +32,8 @@ export class SessionChatReviewComponent {
   readonly repositoryAvailable = input(false);
   readonly taskName = input('');
   readonly initialComparison = input<ReviewComparison>();
+  /** File selected from a bounded repository summary, in its first metadata page. */
+  readonly initialPath = input<string>();
   readonly initialSource = input<SessionChatChangeSource>('net');
   readonly standalone = input(false);
   readonly wide = input(false);
@@ -73,7 +76,13 @@ export class SessionChatReviewComponent {
     return { files: page.total, lines, label: lines ? files + ', ' + lines.add + ' additions, ' + lines.del + ' deletions' : files };
   });
   private readonly reader = inject(ReviewReader);
-  protected readonly metadata = new ReviewFilePages(this.reader);
+  protected readonly metadata = new ReviewFilePages(this.reader, inject(ReviewViewedFiles, { optional: true }));
+  /** Approval progress applies to the complete branch comparison at its current revision. */
+  readonly reviewProgress = computed(() => {
+    const page = this.page();
+    return page && !page.guard && !this.busy() && !this.unreachable() && !this.query() && this.comparison() === 'branch'
+      ? { viewed: this.metadata.viewedCount(), total: page.total, head: page.head ?? null } : null;
+  });
   readonly files = this.metadata.files;
   protected readonly detachable = !!this.reader.bridge?.taskReviewOpenWindow;
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -91,7 +100,7 @@ export class SessionChatReviewComponent {
 
   constructor() {
     effect(() => {
-      const target = this.target(), initial = this.initialComparison(), evidence = this.initialSource();
+      const target = this.target(), initial = this.initialComparison(), evidence = this.initialSource(), initialPath = this.initialPath();
       const offline = this.unreachable(), available = this.repositoryAvailable();
       untracked(() => {
         this.cancel();
@@ -109,8 +118,8 @@ export class SessionChatReviewComponent {
         this.metadata.clearViewed();
         this.windowError.set('');
         if (available || 'turnId' in target) {
-          const path = this.comparison() === 'turn' && 'turnId' in target ? target.path : undefined;
-          void this.load(path, this.comparison() === 'turn');
+          const path = this.comparison() === 'turn' && 'turnId' in target ? target.path : initialPath;
+          void this.load(path, this.comparison() === 'turn' || !!path);
         } else { this.clearPage(); this.busy.set(false); }
       });
     });
@@ -205,7 +214,9 @@ export class SessionChatReviewComponent {
       this.viewedRevision = page.revision;
     }
     this.metadata.open(source, page, this.query());
-    this.activeFile.set(path ?? page.files[0]?.path);
+    const stillListed = source.comparison === 'turn' || !path || page.files.some(file => file.path === path);
+    this.activeFile.set(stillListed && path ? path : page.files[0]?.path);
+    if (!stillListed) this.windowError.set('The file list changed. Showing the latest comparison.');
     this.windows.open(source, page, path => this.metadata.pageFor(path));
     this.focusPending.set(focus);
   }

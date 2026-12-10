@@ -21,6 +21,8 @@
         @case ('decision') {
           @if (currentDecision(); as decision) {
             <ex-decision-card variant="focus" idPrefix="queue" [decision]="decision" [lifecycle]="lifecycle()" [now]="now()"
+              [reviewAvailable]="reviewAvailable()" [reviewProgress]="reviewProgress()" [approvalNote]="approvalNote()"
+              (approvalNoteChange)="approvalNoteChange.emit($event)" (reviewRequested)="reviewRequested.emit($event)"
               (answer)="answer.emit($event)" (openLead)="openLead.emit($event)" (openSource)="openSession.emit($event)"
               (openEvidence)="openEvidence.emit($event)" (openFile)="openFile.emit($event)" (openLink)="openLink.emit($event)"
               (addNote)="addNote.emit($event)" (changePlan)="changePlan.emit($event)" />

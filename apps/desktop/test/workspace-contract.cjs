@@ -14,6 +14,7 @@ const calls = [
   ['workspaceProjectNameAvailability', 'workspace:project-name-availability', [scope, 'Example']],
   ['workspaceProject', 'workspace:project', [scope, 1]],
   ['workspaceTasks', 'workspace:tasks', [scope, { projectId: 1 }]],
+  ['workspaceSearchTasks', 'workspace:search-tasks', [scope, { projectId: 1, query: 'checkout', state: 'active' }]],
   ['workspaceTaskRequest', 'workspace:task-request', [scope, { repoId: 1, requestId: 'create-1' }]],
   ['workspaceTask', 'workspace:task', [scope, 1]],
   ['workspaceSessions', 'workspace:sessions', [scope, { taskId: 1 }]],

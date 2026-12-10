@@ -23,6 +23,7 @@ import type {
   DecisionLifecycle,
   DecisionOption,
   DecisionPhase,
+  DecisionReviewProgress,
   DecisionSettledAnswer,
   SourceTarget,
 } from './decision.models';
@@ -94,6 +95,15 @@ export class DecisionCardComponent {
   /** Distinct per mounted instance when the same decision shows twice (chat and queue). */
   readonly idPrefix = input('decision');
   readonly answer = output<DecisionAnswerIntent>();
+  readonly reviewAvailable = input(false);
+  readonly reviewProgress = input<DecisionReviewProgress | null>(null);
+  readonly approvalNote = input<string | null>(null);
+  readonly approvalNoteChange = output<{ readonly decision: Decision; readonly text: string }>();
+  readonly reviewRequested = output<Decision>();
+  protected readonly viewed = computed(() => {
+    const progress = this.reviewProgress(), decision = this.decision();
+    return progress?.decisionId === Number(decision.id) && progress.version === decision.version ? progress : null;
+  });
   readonly openLead = output<string>();
   readonly openSource = output<SourceTarget>();
   readonly openEvidence = output<BriefEvidence>();
@@ -128,8 +138,8 @@ export class DecisionCardComponent {
   });
   protected readonly picked = computed(() => this.draft().picked);
   protected readonly customText = computed(() => this.draft().customText);
-  protected readonly note = computed(() => this.draft().note);
-  protected readonly noting = computed(() => this.draft().noting);
+  protected readonly note = computed(() => this.decision().kind === 'approval' ? this.approvalNote() ?? this.draft().note : this.draft().note);
+  protected readonly noting = computed(() => this.draft().noting || !!this.note());
   protected readonly remember = computed(() => this.draft().remember);
 
   protected readonly pickables = computed<readonly Pickable[]>(() => {
@@ -208,7 +218,10 @@ export class DecisionCardComponent {
 
   protected pick(id: string): void { this.patch({ picked: id }); }
   protected setCustom(text: string): void { this.patch({ customText: text, picked: CUSTOM }); }
-  protected setNote(note: string): void { this.patch({ note }); }
+  protected setNote(note: string): void {
+    this.patch({ note });
+    if (this.decision().kind === 'approval') this.approvalNoteChange.emit({ decision: this.decision(), text: note });
+  }
   protected toggleRemember(): void { this.patch({ remember: !this.remember() }); }
 
   protected openNote(): void {

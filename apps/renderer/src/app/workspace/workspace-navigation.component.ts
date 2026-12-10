@@ -1,9 +1,10 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, linkedSignal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, input, linkedSignal, output } from '@angular/core';
 import { CdkMenuTrigger } from '@angular/cdk/menu';
 import { ProjectMenuComponent, type ProjectMenuAction } from '../projects';
 import { StatusSummaryComponent, TaskGroupComponent, TaskListComponent, type TaskSession } from '../tasks';
-import { ButtonComponent, IconButtonComponent, IconComponent, TooltipDirective } from '../ui';
+import { ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective } from '../ui';
 import { SidebarPreferencesService } from './sidebar-preferences.service';
+import { PanelToolIntents } from './panel-tool-intents';
 import { WorkspaceStore } from './workspace.store';
 import { LeadsSidebarComponent } from '../leads/application/leads-sidebar.component';
 import { ClosedLeadsComponent } from '../leads/application/closed-leads.component';
@@ -11,12 +12,16 @@ import { LeadsWorkspace } from '../leads/application/leads-workspace';
 
 @Component({
   selector: 'ex-workspace-navigation',
-  imports: [LeadsSidebarComponent, ClosedLeadsComponent, StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
+  imports: [LeadsSidebarComponent, ClosedLeadsComponent, StatusSummaryComponent, TaskListComponent, TaskGroupComponent, ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective, CdkMenuTrigger, ProjectMenuComponent],
   templateUrl: './workspace-navigation.component.html',
   styleUrl: './workspace-navigation.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class WorkspaceNavigationComponent {
+  readonly toolSearch = input(false);
+  readonly searchRequested = output<void>();
+  protected readonly tools = inject(PanelToolIntents);
+  protected readonly searchShortcut = /Mac/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K';
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
   private readonly destroy = inject(DestroyRef);

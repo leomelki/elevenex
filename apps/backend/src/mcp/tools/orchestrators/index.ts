@@ -14,6 +14,7 @@ import {
 import { createHash } from 'node:crypto';
 import { sessionCompletionNotices as notices } from '../../../database/schema/index.js';
 import { once } from '../../../orchestrators/orchestrator-events.js';
+import { annotateTurn } from '../../../orchestrators/chat-records.js';
 import { sessionAssignmentText } from '../../../orchestrators/instructions.js';
 import { launchSessionPrompt } from '../setup/session-launch-prompt.js';
 import { resolveLaunchSelection } from '../setup/session-launch-selection.js';
@@ -98,6 +99,21 @@ function launchHash(fields: readonly unknown[]) {
 const tool = { costClass: 'instant', requiresAgent: true } as const;
 const mutation = { ...tool, mutates: true } as const;
 export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
+  // The lead catalog has its own narrow show_user contract. It cannot open an arbitrary URL or task.
+  defineTool({
+    ...mutation,
+    name: 'show_user',
+    description: 'Point the person to an owned task’s branch changes or browser in this lead conversation. One handoff per turn; a later call updates it.',
+    inputShape: { ...authority, tool: z.enum(['changes', 'browser']).describe('The side view to inspect.'),
+      title: z.string().trim().min(1).max(200).describe('What to inspect, in one short line.') },
+    handler: async (args, ctx) => {
+      const { host, entry, taskId } = owned(ctx, args.entryKey, args.ownershipVersion);
+      if (!annotateTurn(ctx.services.orchestrators.board.db, host.sessionId!, { handoff: {
+        taskId, ownershipVersion: args.ownershipVersion, taskTitle: entry.title, title: args.title, tool: args.tool,
+      } })) throw new ConflictException('The lead turn is not available for a handoff.');
+      return { data: { shown: true, taskId, tool: args.tool }, nextStep: 'The person can open this tool beside your message.' };
+    },
+  }),
   defineTool({
     ...tool,
     name: 'lead_board',

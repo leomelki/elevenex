@@ -51,6 +51,26 @@ describe('LeadTasks', () => {
     expect(card('e2e').querySelector('[icon="stop"]')).not.toBeNull();
   });
 
+  it('can open code, a diff, a terminal or a PR without opening the task conversation', () => {
+    const tools = vi.fn(), open = vi.fn();
+    fixture.componentInstance.toolRequested.subscribe(tools);
+    fixture.componentInstance.openTask.subscribe(open);
+    set('peek', async () => ({}));
+    set('entries', [{ ...ENTRIES[0]!, branch: 'feat/retries', diff: { add: 12, del: 4 }, prUrl: 'https://example.test/pr/1931' }]);
+    const row = card('retries');
+    row.querySelector<HTMLButtonElement>('.branch')!.click();
+    row.querySelector<HTMLButtonElement>('.diff')!.click();
+    row.querySelector<HTMLButtonElement>('[aria-label="Open Terminal for Idempotent retries"]')!.click();
+    row.querySelector<HTMLButtonElement>('.review-action')!.click();
+    expect(tools.mock.calls.map(([intent]) => intent)).toEqual([
+      { taskId: 't1', tool: 'code' }, { taskId: 't1', tool: 'changes' },
+      { taskId: 't1', tool: 'terminal' }, { taskId: 't1', tool: 'changes' },
+    ]);
+    expect(row.querySelector('a.pr')?.getAttribute('href')).toBe('https://example.test/pr/1931');
+    expect(row.querySelector('button button, button a, a button')).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it('keeps a message draft while it is sending or failed, and clears it once settled', async () => {
     const sent: unknown[] = [];
     fixture.componentInstance.messageRequested.subscribe(message => {

@@ -22,6 +22,11 @@ ex-skeleton { width: min(100%, 360px); }
 .review-hint { margin: var(--space-6); color: var(--ink-muted); font-size: var(--text-body-size); }
 
 .review-content { display: flex; flex: 1; min-height: 0; min-width: 0; }
+.review-content.with-approval { flex-direction: column; }
+.tool-placeholder { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-5); text-align: center; }
+.tool-placeholder p { margin: 0; font-size: var(--text-ui-size); }
+.tool-placeholder > ex-icon { color: var(--ink-muted); }
+.split-plan { flex: 0 0 min(30%, 320px); min-width: 0; overflow: auto; border-right: 1px solid var(--line); }
 
 .waiting-task { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); background: var(--attention-soft); font-size: var(--text-caption-size); }
 .waiting-task span { flex: 1; overflow-wrap: anywhere; }

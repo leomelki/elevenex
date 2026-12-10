@@ -29,10 +29,11 @@
       @let entry = card.entry;
       @let sending = messageState(card) === 'sending';
       @let error = messageError(card);
-      <li class="card" [attr.data-entry-key]="entry.entryKey" [attr.data-tone]="card.tone"
+      <li class="card" [exVisibleTaskPreview]="peek()" [previewEntry]="entry" [pageVersion]="pageVersions().get(entry.taskId ?? '') ?? ''"
+        #preview="exVisibleTaskPreview" [attr.data-entry-key]="entry.entryKey" [attr.data-tone]="card.tone"
         [class.planned]="card.tone === 'planned'" [class.selected]="!!entry.taskId && selectedTask() === entry.taskId">
-        <button class="open" type="button" [disabled]="!entry.taskId" [attr.aria-current]="!!entry.taskId && selectedTask() === entry.taskId ? 'true' : null"
-          [attr.aria-label]="'Open ' + entry.title + ', ' + card.state + (entry.line ? ', ' + entry.line : '')" (click)="entry.taskId && openTask.emit(entry.taskId)">
+        <button class="open" type="button" [disabled]="!entry.taskId" [exTaskPeek]="entry" [peekProvider]="peek()" (peekToolRequested)="toolRequested.emit($event)" [attr.aria-current]="!!entry.taskId && selectedTask() === entry.taskId ? 'true' : null"
+          [attr.aria-label]="(inspect() ? 'Inspect ' : 'Open ') + entry.title + ', ' + card.state + (entry.line ? ', ' + entry.line : '')" (click)="entry.taskId && openTask.emit(entry.taskId)">
           <span class="top">
             @if (entry.agent; as agent) {
               <ex-agent-mark [harness]="agent.harness" [mark]="agent.mark" appearance="tinted" />
@@ -50,15 +51,40 @@
           } @else if (entry.line) {
             <span class="now" [class.live]="card.tone === 'running'"><ex-ease-swap [value]="entry.line" /></span>
           }
-          @if (entry.branch || entry.diff || entry.pr) {
-            <span class="facts">
-              @if (entry.branch) {<span class="branch"><ex-icon name="branch" [size]="11" />{{ entry.branch }}</span>}
-              @if (entry.diff; as diff) {<span class="diff"><span class="add">+{{ diff.add }}</span> <span class="del">−{{ diff.del }}</span></span>}
-              @if (entry.pr) {<span class="pr"><ex-icon name="pr" [size]="11" />{{ entry.pr }}</span>}
-            </span>
-          }
         </button>
+        @if (entry.branch || entry.diff || entry.pr || (entry.taskId && peek())) {
+          <div class="facts">
+            @if (entry.branch) {
+              @if (entry.taskId && peek()) {
+                <button class="branch" type="button" [attr.aria-label]="'Open Code on ' + entry.branch" (click)="toolRequested.emit({ taskId: entry.taskId, tool: 'code' })"><ex-icon name="branch" [size]="12" /><span>{{ entry.branch }}</span></button>
+              } @else { <span class="branch"><ex-icon name="branch" [size]="12" /><span>{{ entry.branch }}</span></span> }
+            }
+            @if (preview.diff(); as diff) {
+              @if (entry.taskId && peek()) {
+                <button class="diff" type="button" [attr.aria-label]="'View changes for ' + entry.title + ', ' + diff.add + ' additions, ' + diff.del + ' deletions'" (click)="toolRequested.emit({ taskId: entry.taskId, tool: 'changes' })"><span class="add">+{{ diff.add }}</span> <span class="del">−{{ diff.del }}</span></button>
+              } @else { <span class="diff"><span class="add">+{{ diff.add }}</span> <span class="del">−{{ diff.del }}</span></span> }
+            }
+            @if (entry.pr) {
+              @if (entry.prUrl) {
+                <a class="pr" [href]="entry.prUrl" target="_blank" rel="noopener noreferrer" [attr.aria-label]="'Open pull request ' + entry.pr"><ex-icon name="pr" [size]="12" />{{ entry.pr }}<ex-icon name="link" [size]="10" /></a>
+              } @else { <span class="pr"><ex-icon name="pr" [size]="12" />{{ entry.pr }}</span> }
+            }
+            @if (entry.taskId && peek()) {
+              <ex-task-tool-actions [taskId]="entry.taskId" [title]="entry.title" (toolRequested)="toolRequested.emit($event)" />
+              <button class="compact-card-tools" type="button" [attr.aria-label]="'Tools for ' + entry.title"
+                [exTaskPeek]="entry" [peekProvider]="peek()" [peekOnClick]="true" #toolsMenu="exTaskPeek"
+                [attr.aria-expanded]="toolsMenu.opened()" [attr.aria-controls]="toolsMenu.opened() ? toolsMenu.popupId : null"
+                (peekToolRequested)="toolRequested.emit($event)"><ex-icon name="more" [size]="14" /></button>
+            }
+          </div>
+          @if (entry.taskId && entry.stage === 'ready' && peek()) {
+            <button type="button" class="review-action" (click)="toolRequested.emit({ taskId: entry.taskId, tool: 'changes' })"><ex-icon name="changes" [size]="12" />Review changes<ex-icon name="forward" [size]="12" /></button>
+          }
+        }
         @if (entry.taskId; as taskId) {
+          @if (preview.snapshot()?.browser; as page) {
+            <ex-lead-task-page [page]="page" [title]="entry.title" (openBrowser)="toolRequested.emit({ taskId, tool: 'browser' })" />
+          }
           <div class="actions" [class.pinned]="messaging() === entry.entryKey">
             @if (card.tone === 'attention') {
               <button class="decide" type="button" (click)="openDecision.emit(entry.entryKey)">Decide<ex-icon name="forward" [size]="12" /></button>

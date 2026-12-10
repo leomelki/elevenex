@@ -1,0 +1,47 @@
+<header class="walk-head">
+  <ex-icon name="pr" [size]="15" />
+  <h3 #reviewHeading tabindex="-1" aria-live="polite">{{ complete() ? 'End of review' : 'Review ' + (index() + 1) + ' of ' + ids().length }}</h3>
+  <button type="button" class="key" aria-label="Previous task in review" aria-keyshortcuts="K" title="Previous task (K)" [disabled]="!index()" (click)="step(-1)">K</button>
+  <button type="button" class="key" aria-label="Next task in review" aria-keyshortcuts="J" title="Next task (J)" [disabled]="complete()" (click)="step(1)">J</button>
+  <ex-icon-button icon="x" label="Exit review" size="sm" (pressed)="closed.emit()" />
+</header>
+@if (complete()) {
+  <div class="blank"><ex-icon name="check" [size]="24" /><h3>End of the queue</h3>
+    <p>{{ ids().length }} {{ ids().length === 1 ? 'task was' : 'tasks were' }} in this review.</p>
+    <button exButton size="sm" (click)="closed.emit()">Back to all changes</button></div>
+} @else if (task(); as task) {
+  <section class="task">
+    <strong>{{ task.entry.title }}</strong>
+    @if (task.entry.lastReport; as report) { <p class="report" [title]="report">{{ report }}</p> }
+    <div class="facts">
+      @if (task.entry.pr; as pr) {
+        @if (prUrl(); as url) { <a [href]="url" target="_blank" rel="noopener noreferrer" [attr.aria-label]="'Open pull request ' + pr.number"><ex-icon name="pr" [size]="12" />#{{ pr.number }}</a> }
+        @else { <span><ex-icon name="pr" [size]="12" />#{{ pr.number }}</span> }
+        @if (pr.checks) { <span [class.danger]="pr.checks === 'failed'">Checks {{ pr.checks }}</span> }
+      }
+      @if (task.entry.branch; as branch) { <span class="branch" [title]="branch"><ex-icon name="branch" [size]="12" /><span>{{ branch }}</span></span> }
+    </div>
+  </section>
+  @if (target(); as target) {
+    <ex-session-chat-review #review [target]="target" [repositoryAvailable]="true" initialComparison="branch" [taskName]="task.entry.title"
+      [wide]="wide()" [settledWidth]="settledWidth()" (wideChange)="wideChange.emit($event)" (openFileRequested)="openCode(target, $event)" (exitRequested)="wideChange.emit(false)" />
+    @if (review.reviewProgress(); as progress) {
+      @if (approval(); as approval) { <ex-review-approval [scopeId]="target.scopeId" [taskId]="task.id" [decisionId]="approval.id" [version]="approval.version" [progress]="progress" /> }
+    }
+    <footer>
+      @if (writing()) {
+        <label>Changes to request<textarea #editor rows="2" maxlength="16000" [disabled]="sending()" [value]="draft()" (input)="updateDraft(editor.value)"></textarea></label>
+        @if (error()) { <p class="danger" role="alert">{{ error() }}</p> }
+        <div class="actions"><button exButton variant="ghost" size="sm" [disabled]="sending()" (click)="cancelNote()">Cancel</button>
+          <button exButton variant="primary" size="sm" [disabled]="!draft().trim() || sending()" (click)="sendNote()">{{ sending() ? 'Sending…' : 'Send to agent' }}</button></div>
+      } @else {
+        @if (feedbackSent().has(task.id)) { <p class="sent" role="status"><ex-icon name="check" [size]="12" /> Feedback sent to the agent</p> }
+        <div class="actions"><button #feedbackButton exButton variant="secondary" size="sm" (click)="writeNote()"><ex-icon name="chat" [size]="13" /> Request changes</button>
+          <button exButton size="sm" variant="ghost" (click)="step(1)">{{ index() + 1 === ids().length ? 'Finish review' : 'Next task' }} <ex-icon name="forward" [size]="13" /></button></div>
+      }
+    </footer>
+  }
+} @else {
+  <div class="blank" role="status"><ex-icon name="task" [size]="20" /><h3>This task left the review queue</h3>
+    <button exButton size="sm" (click)="step(1)">{{ index() + 1 === ids().length ? 'Finish review' : 'Next task' }}</button></div>
+}
