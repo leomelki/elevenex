@@ -8,6 +8,8 @@ Enable **Project settings → Tasks → Show leads** on the connected desktop. T
 
 Codex, Claude Code, Pi, OpenCode and Antigravity can host a lead. Install and sign in to the chosen CLI on the engine machine. Antigravity Leads use the official `agy acp` connector with HTTP MCP support for the Lead tools. A lead that already owns a snapshot from an earlier engine keeps that checkout until it closes. Closing archives the conversation and releases an eligible legacy snapshot through the task lifecycle.
 
+`finish_goal` saves the walkthrough and first completion time and adds a goal completion card to the turn. The lead stays in the open list and can take follow-up messages and work until the user closes it. The saved completion time remains available during follow-up work. Upgrading restores leads previously marked done to the open list and reads their first completion from saved walkthrough receipts.
+
 Leads run with the native access of a full-access session. Their native tools can run commands and modify files wherever the engine account and CLI policies permit. The coordination prompt directs all repository work, including one-line changes, into ordinary task sessions. The autonomy picker governs Elevenex task launches and Git approvals.
 
 ## Tasks, sessions and checkouts

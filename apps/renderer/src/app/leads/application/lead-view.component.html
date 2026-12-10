@@ -170,8 +170,10 @@
         <ex-status-glyph [status]="goal.state === 'done' ? 'done' : 'review'" [size]="14" />
         <span>{{ goalLine(goal) }}</span>
         @if (lead.state !== 'closed') {
-          <button exButton size="sm" variant="ghost" (click)="keepOpen()">Keep open</button>
           <button exButton size="sm" (click)="act({ kind: 'close' })">Close lead</button>
+          @if (goal.state === 'done' && lead.state !== 'done') {
+            <p class="goal-hint">The lead stays open for follow-ups until you close it.</p>
+          }
         }
       </div>
     }

@@ -39,6 +39,7 @@ export function leadRowView(lead: LeadSummary, detail: LeadDetail | null, projec
     project: leadProject(lead.projectId, projects),
     health: lead.health,
     goal: lead.goalState,
+    goalCompleted: !!lead.goalCompletedAt,
     // Older engines omit the live turn flag; planning is the closest durable fact.
     thinking: lead.thinking ?? (lead.goalState === 'planning' && lead.health === 'ok' && lead.state === 'active'),
     decisions: lead.openDecisions,
@@ -124,11 +125,17 @@ function firstLine(text: string): string {
 }
 
 export function leadHeaderView(detail: LeadDetail, projects: readonly Project[], repoName: string, context: EntryContext): LeadHeaderView {
+  const completed = detail.goalCompletedAt || detail.goalState === 'done';
+  const completedTime = detail.goalCompletedAt ? Date.parse(detail.goalCompletedAt) : NaN;
   return {
     id: String(detail.id),
     title: detail.title,
     project: leadProject(detail.projectId, projects),
     thinking: detail.thinking ?? (detail.goalState === 'planning' && detail.health === 'ok'),
+    ...(detail.state !== 'closed' && completed ? { goalCompletion: {
+      time: Number.isFinite(completedTime) ? completionTime.format(completedTime) : undefined,
+      followUp: detail.working > 0,
+    } } : {}),
     repository: repoName,
     checkout: detail.checkoutRef && detail.checkoutCommit ? {
       repo: repoName,
@@ -144,6 +151,8 @@ export function leadHeaderView(detail: LeadDetail, projects: readonly Project[],
     ...(detail.spendUsd !== null ? { spend: `about $${detail.spendUsd.toFixed(2)}` } : {}),
   };
 }
+
+const completionTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
 function freshness(at: string | null, now: number): string {
   const time = at ? Date.parse(at) : NaN;

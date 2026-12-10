@@ -64,6 +64,7 @@ ex-session-chat { flex: 1; min-height: 0; }
 
 .goal-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); font-size: var(--text-caption-size); }
 .goal-row span { flex: 1; min-width: 16ch; }
+.goal-hint { flex-basis: 100%; margin: 0; color: var(--ink-muted); }
 
 .inline-decision { margin: var(--space-2) 0; }
 .inline-decision.missing { color: var(--ink-muted); font-size: var(--text-caption-size); }

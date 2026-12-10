@@ -44,6 +44,7 @@ export const orchestrators = sqliteTable(
     fingerprint: text('fingerprint').notNull(),
     title: text('title').notNull(),
     goal: text('goal').notNull(),
+    goalCompletedAt: text('goal_completed_at'),
     autonomy: text('autonomy').$type<LeadSummary['autonomy']>().notNull(),
     taskPreset: text('task_preset', { mode: 'json' })
       .$type<LeadAgentPreset>()

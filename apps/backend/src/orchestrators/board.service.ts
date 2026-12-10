@@ -53,6 +53,7 @@ const fields = {
   sessionId: leads.sessionId,
   checkoutWorkspaceId: leads.checkoutWorkspaceId,
   thinking: leads.thinking,
+  goalCompletedAt: leads.goalCompletedAt,
   startupPending: sql<number>`exists(select 1 from ${launches} where ${launches.key}='lead:' || ${leads.id} and ${launches.state} in ('preparing','dispatching'))`,
   pendingUpdates: sql<number>`(select count(*) from ${notices} where ${notices.orchestratorId}=${leads.id} and ${notices.state} in ('ready','dispatching','accepted','unconfirmed'))`,
   state: leads.state,
@@ -68,7 +69,8 @@ const fields = {
   total: sql<number>`(select count(*) from ${entries} where ${entries.orchestratorId}=${leads.id} and ${entries.stage} not in ('released','cancelled'))`,
 };
 function projectSummary(
-  row: Omit<LeadSummary, 'goalState' | 'caption' | 'unread' | 'startupPending'> & {
+  { goalCompletedAt, ...row }: Omit<LeadSummary, 'goalState' | 'caption' | 'unread' | 'startupPending' | 'goalCompletedAt'> & {
+    goalCompletedAt: string | null;
     unread: number;
     startupPending: number;
   },
@@ -78,7 +80,7 @@ function projectSummary(
       ? row.state
       : row.openDecisions
         ? 'waiting_on_you'
-        : !row.total
+        : !row.total && !goalCompletedAt
           ? 'planning'
           : row.ready && row.ready + row.done === row.total
             ? 'ready_for_review'
@@ -100,11 +102,12 @@ function projectSummary(
           ? 'Goal complete'
           : row.state === 'closed'
             ? 'Closed'
+            : goalCompletedAt ? ['Goal complete', counts].filter(Boolean).join(' · ')
             : counts ||
               (row.total
                 ? `${row.done} of ${row.total} done`
                 : row.startupPending ? 'Starting lead' : 'Planning the work');
-  return { ...row, unread: !!row.unread, startupPending: row.state !== 'closed' && !!row.startupPending, goalState, caption };
+  return { ...row, ...(goalCompletedAt ? { goalCompletedAt } : {}), unread: !!row.unread, startupPending: row.state !== 'closed' && !!row.startupPending, goalState, caption };
 }
 
 @Injectable()

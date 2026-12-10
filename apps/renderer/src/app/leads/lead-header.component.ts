@@ -1,6 +1,6 @@
 import { CdkMenuTrigger } from '@angular/cdk/menu';
 import { ChangeDetectionStrategy, Component, ElementRef, computed, input, output, viewChild } from '@angular/core';
-import { DropdownItemComponent, DropdownMenuComponent, DropdownRadioComponent, IconButtonComponent, IconComponent, TooltipDirective } from '../ui';
+import { DropdownItemComponent, DropdownMenuComponent, DropdownRadioComponent, IconButtonComponent, IconComponent, StatusGlyphComponent, TooltipDirective } from '../ui';
 import { LeadMarkComponent } from './lead-mark.component';
 import { LeadProgressComponent } from './lead-progress.component';
 import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeaderAction, type LeadHeaderView } from './lead.models';
@@ -14,7 +14,7 @@ import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeade
  */
 @Component({
   selector: 'ex-lead-header',
-  imports: [CdkMenuTrigger, DropdownItemComponent, DropdownMenuComponent, DropdownRadioComponent, IconButtonComponent, IconComponent, TooltipDirective, LeadMarkComponent, LeadProgressComponent],
+  imports: [CdkMenuTrigger, DropdownItemComponent, DropdownMenuComponent, DropdownRadioComponent, IconButtonComponent, IconComponent, StatusGlyphComponent, TooltipDirective, LeadMarkComponent, LeadProgressComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-header.component.html',
   styleUrl: './lead-header.component.css',

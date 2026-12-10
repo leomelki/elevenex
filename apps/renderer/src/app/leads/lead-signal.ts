@@ -79,6 +79,7 @@ export function leadSignal(lead: LeadRowView): LeadSignal {
   if (lead.unread) return { kind: 'unread', label: 'New reply' };
   if (lead.readyForReview > 0)
     return { kind: 'review', count: lead.readyForReview, trailing: count(lead.readyForReview, 'PR', 'PRs'), label: count(lead.readyForReview, 'pull request ready for review', 'pull requests ready for review') };
+  if (lead.goalCompleted) return { kind: 'done', trailing: 'Done', label: 'Goal complete' };
   if (lead.goal === 'done') return { kind: 'done', label: 'Goal done' };
   return { kind: 'none', label: lead.caption };
 }

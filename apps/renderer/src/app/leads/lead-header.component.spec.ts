@@ -58,4 +58,17 @@ describe('LeadHeader', () => {
     expect(root.querySelector('ex-lead-progress')).toBeNull();
     expect(root.querySelector('ex-icon-button')).not.toBeNull();
   });
+
+  it('keeps goal completion visible when follow-up work starts', () => {
+    const fixture = TestBed.createComponent(LeadHeaderComponent);
+    const root = fixture.nativeElement as HTMLElement;
+    fixture.componentRef.setInput('lead', { ...LEAD, goalCompletion: { time: '14:32', followUp: false } });
+    fixture.detectChanges();
+    expect(root.querySelector('.goal-completion')?.textContent).toMatch(/Goal complete.*14:32/);
+
+    fixture.componentRef.setInput('lead', { ...LEAD, goalCompletion: { time: '14:32', followUp: true } });
+    fixture.detectChanges();
+    expect(root.querySelector('.goal-completion')?.textContent).toMatch(/Goal complete.*Follow-up/);
+    expect(root.querySelector<HTMLButtonElement>('.more')?.disabled).toBe(false);
+  });
 });

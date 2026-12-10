@@ -44,6 +44,24 @@ h1 {
   font: var(--text-mono-meta-weight) var(--text-mono-meta-size) / var(--text-mono-meta-line) var(--font-mono);
   white-space: nowrap;
 }
+.has-completion h1 { flex: 0 1 auto; min-width: 0; max-width: none; }
+.goal-completion {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-6);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-size: var(--text-caption-size);
+  font-weight: var(--text-ui-weight);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.completion-detail { color: var(--ink-muted); font-weight: var(--text-caption-weight); }
 .progress, .more {
   display: inline-flex;
   align-items: center;
@@ -66,6 +84,26 @@ h1 {
 /* The progress label goes before anything else shrinks. */
 @container lead-header (max-width: 880px) {
   ex-lead-progress { --lead-progress-label-display: none; }
+}
+@container lead-header (max-width: 760px) {
+  .has-completion .chip-text { display: none; }
+}
+@container lead-header (max-width: 520px) {
+  .has-completion .checkout, .has-completion .progress, .has-completion .divider, .completion-detail { display: none; }
+}
+@container lead-header (max-width: 300px) {
+  header.has-completion {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'mark title actions' 'completion completion completion';
+    row-gap: var(--space-1);
+    padding-block: var(--space-1) var(--space-2);
+  }
+  .has-completion .identity { display: contents; }
+  .has-completion ex-lead-mark { grid-area: mark; }
+  .has-completion h1 { grid-area: title; }
+  .has-completion .actions { grid-area: actions; }
+  .goal-completion { grid-area: completion; justify-self: start; }
 }
 
 .lead-menu { min-width: 240px; }

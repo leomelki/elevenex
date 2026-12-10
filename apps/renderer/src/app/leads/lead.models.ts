@@ -103,6 +103,8 @@ export interface LeadRowView {
   readonly project: ProjectMark;
   readonly health: LeadHealth;
   readonly goal: LeadGoalState;
+  /** The original goal was completed; the lead can still coordinate follow-ups. */
+  readonly goalCompleted?: boolean;
   /** The lead's own turn is running: its mark breathes. */
   readonly thinking: boolean;
   readonly decisions: number;
@@ -132,6 +134,10 @@ export interface LeadHeaderView {
   readonly title: string;
   readonly project: ProjectMark;
   readonly thinking: boolean;
+  readonly goalCompletion?: {
+    readonly time?: string;
+    readonly followUp: boolean;
+  };
   readonly repository?: string;
   /** Present for leads launched with a Git snapshot on an older engine. */
   readonly checkout?: LeadCheckoutView;

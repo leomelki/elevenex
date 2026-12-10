@@ -2,11 +2,15 @@ import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { eq, ne } from 'drizzle-orm';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import * as schema from '../database/schema/index.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
+import { TaskGitService } from '../tasks/task-git.service.js';
 import type { TasksService } from '../tasks/tasks.service.js';
 import { OrchestratorBoard } from './board.service.js';
+import { bindOrchestratorTurn, leadChatCards } from './chat-records.js';
+import { OrchestratorCheckout } from './checkout.service.js';
 import { OrchestratorDecisions } from './decisions.service.js';
 import { OrchestratorOwnership } from './ownership.service.js';
 import { OrchestratorsService } from './orchestrators.service.js';
@@ -37,7 +41,13 @@ function setup(
   const task = (name: string, role: 'task' | 'lead_checkout' = 'task') =>
     db
       .insert(schema.workspaces)
-      .values({ repoId: repo.id, name, path: name, role })
+      .values({
+        repoId: repo.id,
+        name,
+        path: name,
+        role,
+        checkoutMode: role === 'lead_checkout' ? 'directory' : 'branch',
+      })
       .returning()
       .get();
   const session = (w: ReturnType<typeof task>) =>
@@ -145,14 +155,182 @@ function setup(
       .from(schema.orchestrators)
       .where(eq(schema.orchestrators.id, lead.id))
       .get()!;
-  return { sqlite, db, events, service, lead, row, work, host, finish };
+  const checkout = new OrchestratorCheckout(db, new TaskGitService());
+  const prepareTurn = () =>
+    checkout.refresh(hostSession.id, new AbortController().signal);
+  return {
+    sqlite,
+    db,
+    events,
+    service,
+    lead,
+    row,
+    work,
+    host,
+    hostSession,
+    finish,
+    prepareTurn,
+  };
 }
 
-describe('closing a lead', () => {
+describe('lead lifecycle', () => {
   let h: ReturnType<typeof setup>;
   afterEach(() => {
     h.events.onModuleDestroy();
     h.sqlite.close();
+  });
+
+  it('records a walkthrough and accepts follow-up turns until the user closes the lead', async () => {
+    h = setup();
+    const { id } = h.lead;
+    h.db
+      .update(schema.orchestratorPlanEntries)
+      .set({ stage: 'merged' })
+      .where(eq(schema.orchestratorPlanEntries.taskId, h.work.id))
+      .run();
+    bindOrchestratorTurn(h.db, h.hostSession.id, 'first-turn', 'Build it');
+
+    const result = h.service.finishGoal(id, 'The work is merged.');
+    const completedAt = h.row().goalCompletedAt;
+    expect(completedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    expect(result.state).toBe('done');
+    expect(h.service.decisions.brief(result.briefId).summary).toBe(
+      'The work is merged.',
+    );
+    expect(
+      leadChatCards(h.db, h.hostSession.id, 'first-turn').leadGoal,
+    ).toMatchObject({ state: 'done', tasks: 1, merged: 1 });
+    expect(h.service.board.list({ state: 'open' }).items).toMatchObject([
+      {
+        id,
+        state: 'active',
+        sessionId: h.hostSession.id,
+        goalCompletedAt: completedAt,
+        caption: 'Goal complete',
+      },
+    ]);
+    await expect(h.prepareTurn()).resolves.toBeUndefined();
+    expect(h.service.board.forSession(h.hostSession.id).id).toBe(id);
+    expect(h.finish).not.toHaveBeenCalled();
+
+    h.db
+      .update(schema.orchestratorPlanEntries)
+      .set({ stage: 'working' })
+      .where(eq(schema.orchestratorPlanEntries.taskId, h.work.id))
+      .run();
+    expect(h.service.board.detail(id)).toMatchObject({
+      state: 'active',
+      goalCompletedAt: completedAt,
+      caption: 'Goal complete · 1 working',
+    });
+
+    const closed = await h.service.close({
+      leadId: id,
+      expectedVersion: h.row().version,
+      requestId: 'close',
+      openTasks: 'release',
+    });
+    expect(closed.state).toBe('closed');
+    await expect(h.prepareTurn()).rejects.toThrow('This lead is not active.');
+  });
+
+  it('backfills the original completion from saved walkthrough receipts', () => {
+    h = setup();
+    const { id } = h.lead;
+    h.db
+      .update(schema.orchestratorPlanEntries)
+      .set({ stage: 'merged' })
+      .where(eq(schema.orchestratorPlanEntries.taskId, h.work.id))
+      .run();
+    const finish = (requestId: string, createdAt: string) => {
+      const result = h.service.finishGoal(id, 'The work is merged.');
+      h.db
+        .insert(schema.orchestratorReceipts)
+        .values({
+          key: `finish:${id}:${requestId}`,
+          result,
+          fingerprint: requestId,
+        })
+        .run();
+      h.db
+        .update(schema.orchestratorBriefs)
+        .set({ createdAt })
+        .where(eq(schema.orchestratorBriefs.id, result.briefId))
+        .run();
+    };
+    const first = '2026-12-01T10:00:00.000Z';
+    finish('original', first);
+    h.db
+      .update(schema.orchestrators)
+      .set({ goalCompletedAt: first })
+      .where(eq(schema.orchestrators.id, id))
+      .run();
+    finish('follow-up', '2026-12-01T11:00:00.000Z');
+    expect(h.row().goalCompletedAt).toBe(first);
+    h.db
+      .update(schema.orchestrators)
+      .set({ goalCompletedAt: null })
+      .where(eq(schema.orchestrators.id, id))
+      .run();
+    const [, backfill] = readFileSync(
+      resolve(__dirname, '../../drizzle/0074_lead_goal_completion.sql'),
+      'utf8',
+    ).split('--> statement-breakpoint');
+
+    h.sqlite.exec(backfill);
+
+    expect(h.service.board.detail(id)).toMatchObject({
+      state: 'active',
+      goalCompletedAt: first,
+    });
+  });
+
+  it('restores a previously completed lead without reopening closed leads or resuming paused ones', async () => {
+    h = setup();
+    const { id, projectId, repoId, autonomy, taskPreset, leadAgent } = h.lead;
+    const closedAt = '2026-12-01T10:00:00.000Z';
+    const otherLead = {
+      projectId,
+      repoId,
+      autonomy,
+      taskPreset,
+      leadAgent,
+      title: 'Other',
+      goal: 'Other goal',
+      fingerprint: 'b',
+    };
+    const [paused, closed] = h.db
+      .insert(schema.orchestrators)
+      .values([
+        { ...otherLead, requestId: 'paused', state: 'paused' },
+        { ...otherLead, requestId: 'closed', state: 'closed', closedAt },
+      ])
+      .returning()
+      .all();
+    h.db
+      .update(schema.orchestrators)
+      .set({ state: 'done' })
+      .where(eq(schema.orchestrators.id, id))
+      .run();
+    const before = h.row();
+    await expect(h.prepareTurn()).rejects.toThrow('This lead is not active.');
+
+    h.sqlite.exec(
+      readFileSync(
+        resolve(__dirname, '../../drizzle/0073_keep_completed_leads_open.sql'),
+        'utf8',
+      ),
+    );
+
+    expect(h.row()).toEqual({
+      ...before,
+      state: 'active',
+      version: before.version + 1,
+    });
+    await expect(h.prepareTurn()).resolves.toBeUndefined();
+    expect(h.service.board.row(paused.id)).toEqual(paused);
+    expect(h.service.board.row(closed.id)).toEqual(closed);
   });
 
   it('stops its own conversations even while their activity has not settled', async () => {

@@ -512,6 +512,20 @@
       "when": 1796649420186,
       "tag": "0072_orchestrator_worker_override",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1796898099720,
+      "tag": "0073_keep_completed_leads_open",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "6",
+      "when": 1796899264763,
+      "tag": "0074_lead_goal_completion",
+      "breakpoints": true
     }
   ]
 }

@@ -590,11 +590,16 @@ export class OrchestratorsService {
             ),
           },
         });
-      tx.update(leads).set({ state: 'done' }).where(eq(leads.id, leadId)).run();
+      if (!lead.goalCompletedAt)
+        tx.update(leads)
+          .set({ goalCompletedAt: new Date().toISOString() })
+          .where(eq(leads.id, leadId))
+          .run();
       touch(tx, leadId);
       return id;
     });
     this.navigation.orchestratorChanged(leadId);
+    // The tool reports the goal outcome. The lead lifecycle stays active for follow-ups.
     return { state: 'done', briefId };
   }
 }

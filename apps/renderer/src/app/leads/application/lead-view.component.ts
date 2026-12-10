@@ -123,9 +123,10 @@ export class LeadViewComponent {
     if (!lead || !this.chat() || lead.state === 'closed' || lead.health !== 'ok') return '';
     if (lead.state === 'paused') return 'Paused';
     if (lead.openDecisions > 0) return 'Waiting for your decision';
-    if (lead.goalState === 'planning') return 'Planning the work';
     if (lead.working > 0) return `Watching ${lead.working} ${lead.working === 1 ? 'task' : 'tasks'} · wakes when one reports or asks`;
-    return lead.goalState === 'done' ? 'Goal done' : 'Waiting for updates';
+    if (lead.goalCompletedAt && lead.done === lead.total) return 'Waiting for a follow-up';
+    if (lead.goalState === 'planning') return 'Planning the work';
+    return lead.goalState === 'done' ? 'Goal complete' : 'Waiting for updates';
   });
 
   /** Inline decisions whose card is on screen; the pin points to the others. */
@@ -336,8 +337,6 @@ export class LeadViewComponent {
     parts.push(minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`);
     return parts.join(' · ');
   }
-  /** Keep open is the default; it only moves focus back to the composer. */
-  protected keepOpen(): void { this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true }); }
 
   /**
    * Closes the settings strip. When focus was inside it (Escape, Cancel, Done or

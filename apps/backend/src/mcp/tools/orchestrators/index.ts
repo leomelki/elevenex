@@ -661,7 +661,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'finish_goal',
     description:
-      'Record the walkthrough once every entry has a terminal outcome.',
+      'Record the walkthrough once every entry has a terminal outcome. The lead stays open for follow-ups until the user closes it.',
     inputShape: {
       walkthrough: z.string().trim().min(1).max(1200),
       requestId: req,

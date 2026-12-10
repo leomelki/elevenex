@@ -96,6 +96,43 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
   failLeadStartOnce(): void { this.failNextLeadStart = true; }
   holdLeadStartup(): void { this.holdNextLeadStartup = true; }
 
+  /** Seed the original walkthrough and optionally show follow-up work on the same lead. */
+  seedGoalCompletion(followUp: boolean): void {
+    const original = this.leads[0]!;
+    const entries = original.entries.slice(0, 3).map(entry => ({
+      ...entry, stage: 'merged' as const, ...(entry.pr ? { pr: { ...entry.pr, state: 'merged' } } : {}),
+    }));
+    this.sessionRows = this.sessionRows.map(session => entries.some(entry => entry.agentSessionId === session.id)
+      ? { ...session, status: 'idle' } : session);
+    const docs = original.entries[3]!;
+    if (followUp) {
+      this.taskRows = [...this.taskRows, {
+        id: 24, projectId: original.projectId, repoId: original.repoId, name: docs.title, branchName: 'docs/checkout-retries',
+        stage: 'active', state: 'ready', archivedAt: null, updatedAt: stamp, ownerOrchestratorId: original.id, ownershipVersion: 1,
+      }];
+      this.sessionRows = [...this.sessionRows, {
+        id: 241, taskId: 24, repoId: original.repoId, name: docs.title, provider: 'claude', status: 'running', updatedAt: stamp,
+      }];
+    }
+    this.leads = [{
+      ...original, goalState: 'working', goalCompletedAt: ago(5), version: original.version + 1,
+      entries: followUp ? [...entries, { ...docs, stage: 'working', taskId: 24, agentSessionId: 241, ownershipVersion: 1, branch: 'docs/checkout-retries' }] : entries,
+    }, ...this.leads.slice(1)];
+    this.decisions = this.decisions.filter(decision => decision.leadId !== original.id);
+    this.chat.seed(LEAD_SESSION, {
+      state: leadChatState(),
+      items: [
+        { ...item('goal', 'user', original.goal, 52), leadGoal: { state: 'done', tasks: 3, merged: 3, decisions: 1, durationSec: 2820 } },
+        item('walkthrough', 'assistant', 'All three tasks are merged. **Payment retries now reuse the original charge key**, the legacy coupon flow is removed, and the checkout tests cover gateway timeouts without duplicate charges.', 5),
+        ...(followUp ? [
+          item('follow-up', 'user', 'Can you document the retry behavior for integrators?', 1),
+          item('follow-up-reply', 'assistant', 'The documentation task is underway. I’ll report back when it is ready for review.', 0),
+        ] : []),
+      ],
+    });
+    this.bump();
+  }
+
   advanceLeadStartup(stage: Summary['startup'] | 'failed'): void {
     const id = this.leads.at(-1)?.id;
     this.leads = this.leads.map(lead => lead.id !== id ? lead : {
@@ -139,6 +176,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
     const ready = entries.filter(entry => entry.stage === 'ready').length;
     const done = entries.filter(entry => entry.stage === 'merged' || entry.stage === 'closed').length;
     const caption = lead.health === 'failed' ? 'Stopped responding · Retry'
+      : lead.goalCompletedAt ? ['Goal complete', working && `${working} working`].filter(Boolean).join(' · ')
       : lead.goalState === 'planning' ? lead.startup ? 'Starting lead' : 'Planning the work'
       : [open && `${open} ${open === 1 ? 'decision' : 'decisions'}`, working && `${working} working`, ready && `${ready} ready for review`].filter(Boolean).join(' · ') || 'Watching its tasks';
     return { ...lead, startupPending: !!lead.startup, openDecisions: open, working, ready, done, total: entries.filter(entry => entry.stage !== 'released').length, caption };
@@ -174,7 +212,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
     const lead: Summary = {
       ...this.leads[0]!, id, projectId: input.projectId, repoId: input.repoId, title: titleFrom(input.goal), goal: input.goal, autonomy: input.autonomy,
       sessionId: hold ? null : sessionId, ...(hold ? { startup: 'starting_agent' as const } : {}),
-      goalState: 'planning', thinking: true, entries: [], openDecisions: 0, working: 0, ready: 0, done: 0, total: 0, unread: false,
+      goalState: 'planning', goalCompletedAt: undefined, thinking: true, entries: [], openDecisions: 0, working: 0, ready: 0, done: 0, total: 0, unread: false,
       rulesCount: 0, spendUsd: 0, version: 1, createdAt: stamp, updatedAt: stamp, taskPreset: input.taskPreset, leadAgent: input.leadAgent,
     };
     this.leads = [...this.leads, lead];

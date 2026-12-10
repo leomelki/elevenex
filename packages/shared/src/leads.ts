@@ -62,6 +62,7 @@ const summaryFields = {
     'closed',
   ),
   thinking: optional(bool),
+  goalCompletedAt: optional(string(64, 1)),
   startupPending: optional(bool),
   pendingUpdates: optional(count),
   openDecisions: count,

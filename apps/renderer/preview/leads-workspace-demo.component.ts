@@ -39,5 +39,7 @@ export class LeadsWorkspaceDemoComponent {
     if (query.get('leads') === 'on') localStorage.setItem(LEADS_PREFERENCE, 'on');
     else localStorage.removeItem(LEADS_PREFERENCE);
     if (query.get('scale') === '1') this.fixture.seedScale();
+    const completion = query.get('completion');
+    if (completion === 'done' || completion === 'follow-up') this.fixture.seedGoalCompletion(completion === 'follow-up');
   }
 }

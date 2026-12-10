@@ -111,7 +111,8 @@ attention, execution, unread, task stage and PR readiness must keep separate mea
 | Unread | boolean (a reply you haven't viewed) | existing `hasUnreviewedCompletion` |
 | Plan entry stage | `planned` → `queued` → `starting` → `working` → `reported` → `ready` (PR open, or a branch pushed and ready for review) → `merged` / `closed`; or `failed`, `released` (taken over), `cancelled` | orchestrator |
 | Lead health | `ok`, `stuck` (undelivered or unprocessed events older than 10 minutes), `failed` (lead turn failed or was stopped) | orchestrator |
-| Goal | `planning`, `working`, `waiting_on_you`, `ready_for_review` (only PRs awaiting your review remain), `done` (every entry merged, closed or cancelled, and `finish_goal` written), `paused`, `closed` | derived |
+| Goal | `planning`, `working`, `waiting_on_you`, `ready_for_review` (only PRs awaiting your review remain), `paused`, `closed` | derived |
+| Goal completion | First `finish_goal` time, also available while follow-up work is underway | orchestrator |
 
 **Done** always means merged, or closed with an outcome. A task whose PR is open is **Ready for
 review**, never Done.
@@ -216,8 +217,8 @@ hides behind “Show more”:
    - **Open by default** when the lead or one of its tasks is selected. Otherwise folded. Your
      explicit fold wins and persists in the disclosure model.
    - **Every open lead shows**, in start order. Further pages load as the end of the list nears.
-   - **Finished leads** (goal done, waiting to be closed) fold into “N done” at the end of the
-     section. Closed leads live in the existing Closed view.
+   - **Leads with completed goals** keep their place. Their completion check yields to live signals
+     such as a working agent. Closed leads live in the existing Closed view.
 4. **Your tasks**: the existing `TaskList`, unchanged, minus tasks owned by a lead. When the project
    has leads, its first stage heading keeps its own label. No second heading level is added.
 
@@ -266,8 +267,8 @@ Every element in the chat, top to bottom as it occurs:
 - **Now line**, under the last turn: “⟳ Watching 3 tasks · wakes when one reports or asks”, or
   “Paused”, or “Waiting for your decision”.
 - **Goal done row**: “✓ Goal done · 3 tasks · 3 PRs merged · 1 decision from you · 52 min” with
-  Keep open and **Close lead**. When PRs still await review, the row reads “Ready for your review ·
-  3 PRs” instead.
+  **Close lead**. The conversation remains open for follow-ups, and **Goal complete** stays visible
+  by the lead title. When PRs still await review, the row reads “Ready for your review · 3 PRs”.
 - **Pinned reminder**: while a decision is open and its card has scrolled out of view, the existing
   `ChatScroll` pinned message shows “1 decision waiting · Answer”, which scrolls to the card.
 
@@ -776,7 +777,7 @@ description names the next likely tool. There are few tools, and each does one c
 | `read_report` | `eventId` or `entryKey` (latest) | the full report and facts (8 KB at most) |
 | `add_rule` | `text`, `scope`, `fromDecisionId?` | the rule |
 | `notify_user` | `text` (a milestone; rare) | ok |
-| `finish_goal` | `walkthrough` (or `draft: true`), `requestId` | a walkthrough brief, the goal state, the close proposal |
+| `finish_goal` | `walkthrough`, `requestId` | a walkthrough brief ID and the goal outcome |
 
 Leads keep read-only observation tools: `read_session` and `read_session_range` restricted to their own agents' sessions, and
 `find_branches`. Leads **don't** get `create_task`, `create_session`, `prompt_session`,

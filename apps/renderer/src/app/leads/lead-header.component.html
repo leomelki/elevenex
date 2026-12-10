@@ -1,8 +1,19 @@
 @let item = lead();
-<header>
+<header [class.has-completion]="item.goalCompletion">
   <div class="identity">
     <ex-lead-mark size="md" [live]="item.thinking" [hue]="item.project.hue ?? 'steel'" />
     <h1 [exTooltip]="item.title">{{ item.title }}</h1>
+    @if (item.goalCompletion; as completion) {
+      <span class="goal-completion">
+        <ex-status-glyph status="done" [size]="14" />
+        <span>Goal complete</span>
+        @if (completion.followUp) {
+          <span class="completion-detail">· Follow-up</span>
+        } @else if (completion.time) {
+          <span class="completion-detail">· {{ completion.time }}</span>
+        }
+      </span>
+    }
     @if (chip()) {
     <span class="checkout" tabindex="0" role="note" [attr.aria-label]="chip() + '. ' + chipTooltip()" [exTooltip]="chipTooltip()">
       <ex-icon name="repo" [size]="12" /><span class="chip-text">{{ chip() }}</span>

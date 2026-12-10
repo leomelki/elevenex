@@ -117,7 +117,7 @@ them), never transcript text:
 - a notable update shows `LeadWake` in place of the update message, then the turn;
 - `leadPlan` renders a `LeadPlan` record after its turn. Start and Change act
   through the plan decision, so decisions keep one interactive source;
-- `leadGoal` renders the goal row with Keep open and Close lead.
+- `leadGoal` renders the goal row and offers Close lead. The composer stays available for follow-ups. The header and sidebar read the first completion time from the lead summary, so the badge remains visible when the walkthrough scrolls away or follow-up work starts.
 
 Chats without these markers render exactly as before.
 

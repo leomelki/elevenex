@@ -592,8 +592,8 @@ function mergeById<T extends { readonly id: number }>(previous: readonly T[], ne
 }
 
 function summaryOf(detail: LeadDetail): LeadSummary {
-  const { id, projectId, repoId, title, autonomy, sessionId, checkoutWorkspaceId, state, health, goalState, thinking, pendingUpdates, startupPending, openDecisions, working, ready, done, total, unread, caption, version, createdAt, updatedAt } = detail;
-  return { id, projectId, repoId, title, autonomy, sessionId, checkoutWorkspaceId, state, health, goalState, openDecisions, working, ready, done, total, unread, caption, version, createdAt, updatedAt,
+  const { id, projectId, repoId, title, autonomy, sessionId, checkoutWorkspaceId, state, health, goalState, goalCompletedAt, thinking, pendingUpdates, startupPending, openDecisions, working, ready, done, total, unread, caption, version, createdAt, updatedAt } = detail;
+  return { id, projectId, repoId, title, autonomy, sessionId, checkoutWorkspaceId, state, health, goalState, goalCompletedAt, openDecisions, working, ready, done, total, unread, caption, version, createdAt, updatedAt,
     ...(thinking !== undefined ? { thinking } : {}), ...(pendingUpdates !== undefined ? { pendingUpdates } : {}),
     ...(startupPending !== undefined ? { startupPending } : {}) };
 }

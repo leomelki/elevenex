@@ -22,7 +22,7 @@ Import from `leads/index.ts`. Components take readonly view models and emit type
 
 ## Contracts worth knowing
 
-- **One signal per row.** Rows show `entrySignal`/`leadSignal`; accessible names carry the words. Only the Needs you row is tinted. Ready for review (`stage: 'ready'`) is never Done.
+- **One signal per row.** Rows show `entrySignal`/`leadSignal`; accessible names carry the words. Only the Needs you row is tinted. Ready for review (`stage: 'ready'`) is never Done. An open lead with `goalCompleted` stays in the ordinary Leads list. Its completion check yields to live signals such as a working agent.
 - **Plan order is stable, and nothing hides behind “Show more”.** `LeadOutline` shows every open lead and every open entry of an open lead; finished ones fold into “N done”. Its heading and an open lead's row stick while their rows pass beneath, inside the owner's one scroll region, and the folded heading carries the combined signal. With `hasMoreLeads`, a `ReachEnd` sentinel emits `moreLeadsRequested` as the end nears; pass `loadingMoreLeads` while that page reads. Released entries leave every lead surface. Supply `entries` for the open and selected leads, and the started tasks' `TaskOutline`s by task ID (the same objects `TaskList` renders).
 - **Controlled disclosure.** Lead folds are an input (`folds`) with a `foldChange` output so the owner can persist them. Lead task groups fold to one row unless they hold the selection (the density budget); explicit choices go in `taskFolds` (a non-null `collapsedTasks` still decides every task, for older callers), and session disclosure mirrors `TaskList`.
 - **LeadTasks states.** With no entries it explains the empty plan instead of a summary line; pass `loading` while the entries are still being read so an unknown plan never reads as empty. `LeadHeader` shows no `LeadProgress` until the plan has a task (released entries don't count).
@@ -37,7 +37,11 @@ Import from `leads/index.ts`. Components take readonly view models and emit type
 
 The lead header's `repository` names the repository used by its tasks. A legacy
 host can supply `checkout` to show the revision of its existing snapshot.
+Supply `goalCompletion` for an open lead with a saved walkthrough. The badge
+can show a local completion time or indicate follow-up work. At narrow widths
+the badge keeps its main label and the panel toggle remains available.
 
 - `/lead-components` (`preview/leads/lead-components-demo.*`, fixture `lead-components.fixture.ts`) exercises the outline with 40 leads across three projects, every entry state, the header and its menu, proposed and recorded plans, the Tasks view with message success/failure and take over, a stuck banner, and WorkStart in both modes with the composer-toolbar controls. In its branch search, “slow” stays loading and “fail” returns an error; a draft containing “fail” shows the start error after a busy moment.
 - `/leads` composes the whole study, including decisions and activity.
+- `/leads-workspace?leads=on&completion=done` shows a completed goal in the connected workspace preview. Use `completion=follow-up` to show the same lead coordinating follow-up work.
 - Specs: `lead-signal.spec.ts` and one spec per component in this folder.
