@@ -58,6 +58,8 @@ export const orchestrators = sqliteTable(
       .notNull()
       .default(2700),
     thinking: integer('thinking', { mode: 'boolean' }).notNull().default(false),
+    /** A provider may report an error while tearing down an explicitly stopped turn. */
+    turnInterrupted: integer('turn_interrupted', { mode: 'boolean' }).notNull().default(false),
     costMicros: integer('cost_micros'),
     billedTokens: integer('billed_tokens').notNull().default(0),
     budgetCents: integer('budget_cents'),

@@ -4,14 +4,6 @@
     <p class="summary" tabindex="-1"><ex-ease-swap [value]="summary()" /></p>
   }
 
-  @if (item.health !== 'ok') {
-    <div class="banner" role="status">
-      <ex-icon name="x" [size]="14" />
-      <span class="banner-text">{{ item.title }} stopped responding@if (item.stoppedAt) { at {{ item.stoppedAt }}}</span>
-      <button exButton variant="secondary" size="sm" type="button" (click)="retryLead.emit()">Retry</button>
-    </div>
-  }
-
   @if (!cards().length) {
     @if (loading()) {
       <ex-skeleton class="loading" [count]="3" aria-label="Loading tasks" />

@@ -55,7 +55,7 @@ describe('needs you merge', () => {
     }, now);
     expect(needsYouTitle(stuck!)).toBe('Checkout revamp stopped responding');
     expect(needsYouContext(stuck!)).toBe('Checkout revamp · 1 update waiting');
-    expect(needsYouContext(escalated!)).toBe("Checkout revamp · Remove v1 coupons · lead didn't answer");
+    expect(needsYouContext(escalated!)).toBe("Checkout revamp · Remove v1 coupons · escalated to you");
   });
 
   it('settles a draft to the exact label picked, not the suggestion', () => {

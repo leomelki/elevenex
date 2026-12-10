@@ -235,7 +235,7 @@ export class OrchestratorActivity
       );
     }
     let after = 0;
-    for (;;) {
+    while (!this.stopped) {
       const ids = this.db
         .select({ id: rows.id })
         .from(rows)
@@ -369,38 +369,17 @@ export class OrchestratorActivity
       b.session.activeAgentProvider ?? 'claude',
     );
     const state = await runtime.getRuntimeState(id, { initialize: false });
-    if (this.stopped || this.board.binding(id)?.version !== b.version) return;
-    if (state.runPhase === 'error' || b.session.status === 'archived') {
-      this.failed(b, 'The agent stopped or failed.');
-      this.clearWatch(id);
-      return;
-    }
+    if (this.stopped || this.rerun.has(id) || this.board.binding(id)?.version !== b.version) return;
     const raw = record(state);
+    const ended = state.runPhase === 'error' || b.session.status === 'archived' || b.session.status === 'stopped';
     const native = record(raw.pendingPermissionRequest),
       input = record(raw.pendingUserInputRequest);
     const actionId =
       native.requestId ?? (input.isBlocking !== false ? input.requestId : null);
     const key =
-      typeof actionId === 'string' ? `session:${id}:${actionId}` : null;
+      !ended && typeof actionId === 'string' ? `session:${id}:${actionId}` : null;
     if (saved.pendingKey !== key) {
-      if (saved.pendingKey) {
-        const prior = this.db
-          .select({ id: decisions.id })
-          .from(decisions)
-          .where(
-            and(
-              eq(decisions.pendingActionKey, saved.pendingKey),
-              eq(decisions.state, 'open'),
-            ),
-          )
-          .get();
-        if (prior)
-          this.decisions.withdraw(
-            b.lead.id,
-            prior.id,
-            'The source session stopped waiting.',
-          );
-      }
+      if (saved.pendingKey) this.withdrawPending(b.lead.id, saved.pendingKey);
       this.db
         .update(activity)
         .set({
@@ -420,7 +399,10 @@ export class OrchestratorActivity
         });
       this.navigation.orchestratorChanged(b.lead.id, true);
     }
-    if (key) {
+    if (ended || key) {
+      if (ended) this.failed(b, state.runPhase === 'error'
+        ? firstText(raw.lastError)?.trim().slice(0, 1000) || 'The agent turn failed.'
+        : 'The agent session was closed.');
       this.clearWatch(id);
       return;
     }
@@ -525,17 +507,26 @@ export class OrchestratorActivity
     if (
       item.kind !== 'user' ||
       typeof item.content !== 'string' ||
-      typeof item.id !== 'string' ||
-      splitSessionAgentPrompt(item.content).sender
+      typeof item.id !== 'string'
     )
       return;
     const source = event.payload.sessionId;
-    const host = this.db.select({ id: leads.id }).from(leads)
+    const host = this.db.select().from(leads)
       .where(eq(leads.sessionId, source)).get();
     if (host) {
-      bindOrchestratorTurn(this.db, source, item.id, item.content);
+      const { id, content } = item;
+      const newTurn = this.db.transaction((tx) => {
+        const inserted = bindOrchestratorTurn(tx, source, id, content);
+        if (inserted && host.turnInterrupted)
+          tx.update(leads).set({ turnInterrupted: false }).where(eq(leads.id, host.id)).run();
+        return inserted;
+      });
+      if (newTurn && host.state === 'active' && host.health === 'failed')
+        this.health.recordTurnError(host, null);
+      if (newTurn && (host.turnInterrupted || host.health === 'failed')) this.schedule(source);
       return;
     }
+    if (splitSessionAgentPrompt(item.content).sender) return;
     const b = this.board.binding(source);
     if (b) {
       this.ensureActivity(b);
@@ -718,26 +709,49 @@ export class OrchestratorActivity
     });
     this.navigation.orchestratorChanged(b.lead.id);
   }
+  private withdrawPending(leadId: number, key: string) {
+    const prior = this.db.select({ id: decisions.id }).from(decisions)
+      .where(and(eq(decisions.pendingActionKey, key), eq(decisions.orchestratorId, leadId), eq(decisions.state, 'open'))).get();
+    if (prior) this.decisions.withdraw(leadId, prior.id, 'The source session stopped waiting.');
+  }
   private interrupted(id: number) {
     const b = this.board.binding(id);
-    if (b) this.failed(b, 'The agent was interrupted.');
-    else {
-      const lead = this.db
-        .select()
-        .from(leads)
-        .where(and(eq(leads.sessionId, id), eq(leads.state, 'active')))
-        .get();
-      if (lead)
-        this.health.hostProblem(lead, 'failed', 'The lead was stopped.');
+    if (b) {
+      const saved = this.db.select({ key: activity.pendingKey }).from(activity)
+        .where(and(eq(activity.sessionId, id), eq(activity.ownershipVersion, b.version))).get();
+      if (saved?.key) {
+        this.withdrawPending(b.lead.id, saved.key);
+        this.db.update(activity).set({ pendingKey: null, pendingSince: null })
+          .where(eq(activity.sessionId, id)).run();
+        this.navigation.orchestratorChanged(b.lead.id, true);
+      }
+      this.failed(b, 'The agent was interrupted.');
+    } else {
+      const host = this.db.select().from(leads)
+        .where(and(eq(leads.sessionId, id), eq(leads.state, 'active'))).get();
+      if (host) {
+        this.db.update(leads).set({ turnInterrupted: true, thinking: false })
+          .where(eq(leads.id, host.id)).run();
+        this.health.recordTurnError(host, null);
+        if (host.thinking) this.navigation.orchestratorChanged(host.id);
+      }
     }
+    this.schedule(id);
     this.clearWatch(id);
   }
   private async reconcileHost(lead: typeof leads.$inferSelect) {
     const state = await this.registry
       .getProvider(lead.leadAgent.provider)
       .getRuntimeState(lead.sessionId!, { initialize: false });
-    if (this.stopped) return;
-    const thinking = state.runPhase === 'running';
+    if (this.stopped || this.rerun.has(lead.sessionId!)) return;
+    const current = this.board.row(lead.id);
+    if (current.state !== 'active' || current.sessionId !== lead.sessionId ||
+        current.leadAgent.provider !== lead.leadAgent.provider) return;
+    if (current.version !== lead.version) {
+      this.schedule(lead.sessionId!);
+      return;
+    }
+    const thinking = !current.turnInterrupted && state.runPhase === 'running';
     if (thinking !== lead.thinking) {
       this.db
         .update(leads)
@@ -747,9 +761,13 @@ export class OrchestratorActivity
       this.navigation.orchestratorChanged(lead.id);
     }
     if (state.runPhase === 'error') {
-      this.health.hostProblem(lead, 'failed', 'The lead turn failed.');
+      if (current.turnInterrupted) return;
+      const reason = firstText(record(state).lastError)?.trim().slice(0, 1000);
+      this.health.recordTurnError(lead, reason || 'The lead turn failed.');
       return;
     }
+    if (thinking || state.runPhase === 'waiting')
+      this.health.recordTurnError(lead, null);
     if (isSessionSettled(state)) {
       const processed = this.db
         .update(notices)

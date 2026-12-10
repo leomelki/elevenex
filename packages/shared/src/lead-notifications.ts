@@ -1,6 +1,7 @@
 /**
  * Desktop notifications for Leads (plan §4.14): the renderer reports newly
- * observed decisions and lead failures for its own scope; main decides whether
+ * observed decisions for its own scope. The bridge also accepts legacy health
+ * notices, which main discards. Main decides whether
  * and how to show them (dedupe across windows, 30 s coalescing per lead) and
  * reports a click back to the window that raised it. There is deliberately no
  * generic notification method: only these two typed notice kinds exist.

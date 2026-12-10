@@ -74,7 +74,7 @@ function plannedSignal(entry: LeadEntryView, titleOf: (entryKey: string) => stri
 export function leadSignal(lead: LeadRowView): LeadSignal {
   if (lead.decisions > 0)
     return { kind: 'attention', count: lead.decisions, label: count(lead.decisions, 'decision waiting', 'decisions waiting') };
-  if (lead.health !== 'ok') return { kind: 'failed', label: 'Stopped responding' };
+  if (lead.health === 'failed') return { kind: 'failed', label: 'Lead error' };
   if (lead.working > 0) return { kind: 'running', count: lead.working, label: count(lead.working, 'agent working', 'agents working') };
   if (lead.unread) return { kind: 'unread', label: 'New reply' };
   if (lead.readyForReview > 0)

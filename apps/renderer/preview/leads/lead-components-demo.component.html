@@ -40,7 +40,7 @@
       @if (panelOpen()) {
         <aside class="panel glass" aria-label="Tasks">
           <ex-lead-tasks
-            [lead]="{ id: 'checkout', title: 'Checkout revamp', health: 'ok' }"
+            [lead]="{ id: 'checkout', title: 'Checkout revamp' }"
             [entries]="entries()"
             [selectedTask]="selectedTask()"
             [messageStates]="messageStates()"
@@ -49,10 +49,7 @@
             (messageRequested)="message($event)"
             (takeOver)="takeOver($event)"
             (stopRequested)="note('Stop ' + $event)"
-            (retryLead)="note('Retry lead')"
           />
-          <ex-lead-tasks class="stuck" [lead]="{ id: 'stuck', title: 'Checkout revamp for mobile web', health: 'stuck', stoppedAt: '14:02' }"
-            [entries]="entries().slice(0, 2)" (retryLead)="note('Retry the stuck lead')" />
         </aside>
       }
     </div>

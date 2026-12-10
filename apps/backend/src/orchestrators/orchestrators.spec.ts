@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import type { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import type { SessionsService } from '../sessions/sessions.service.js';
 import { OrchestratorActivity } from './activity.service.js';
@@ -139,7 +140,7 @@ describe('durable orchestration', () => {
     h.events.onModuleDestroy();
     h.sqlite.close();
   });
-  it('recovers overdue questions into one decision and enforces exact Git approval policy', async () => {
+  it('escalates the pending question once and withdraws it when its agent is stopped', async () => {
     const task = h.task('docs'),
       worker = h.session(task);
     const move = h.ownership.move(
@@ -147,6 +148,20 @@ describe('durable orchestration', () => {
       h.lead.id,
     );
     const entry = h.board.entries(h.lead.id)[0];
+    enqueue(h.db, h.lead, {
+      kind: 'asked',
+      key: 'overdue-question',
+      sessionId: worker.id,
+      entryId: entry.id,
+      ownershipVersion: move.ownershipVersion,
+      summary: 'Keep this wording?',
+    });
+    const overdue = new Date(Date.now() - 601000).toISOString();
+    h.db
+      .update(schema.sessionCompletionNotices)
+      .set({ createdAt: overdue })
+      .where(eq(schema.sessionCompletionNotices.kind, 'asked'))
+      .run();
     h.db
       .insert(schema.orchestratorActivity)
       .values({
@@ -155,7 +170,7 @@ describe('durable orchestration', () => {
         entryId: entry.id,
         ownershipVersion: move.ownershipVersion,
         pendingKey: 'session:' + worker.id + ':action',
-        pendingSince: new Date(Date.now() - 601000).toISOString(),
+        pendingSince: overdue,
       })
       .run();
     const actions = {
@@ -173,7 +188,13 @@ describe('durable orchestration', () => {
       actions,
       h.events,
     );
+    const sessions = new EventEmitter() as SessionsService;
+    const monitor = new OrchestratorActivity(
+      h.board, { listProviders: () => [] } as unknown as AgentRuntimeRegistryService,
+      sessions, actions, h.decisions, h.events, new TaskGitService(), health,
+    );
     try {
+      monitor.onApplicationBootstrap();
       await health.check(() => {});
       await health.check(() => {});
       const { items } = h.decisions.list({});
@@ -182,15 +203,103 @@ describe('durable orchestration', () => {
         escalatedBy: 'elevenex',
         sourceSessionId: worker.id,
         kind: 'question',
+        question: 'Keep this wording?',
       });
+      expect(h.board.row(h.lead.id).health).toBe('ok');
+      expect(
+        h.db
+          .select()
+          .from(schema.sessionCompletionNotices)
+          .where(eq(schema.sessionCompletionNotices.kind, 'asked'))
+          .get(),
+      ).toMatchObject({ state: 'ready' });
+      sessions.emit('session-turn-interrupted', { sessionId: worker.id });
+      await health.check(() => {});
+      expect(h.decisions.get(items[0].id).state).toBe('withdrawn');
+      expect(h.decisions.list({}).items).toEqual([]);
+      expect(h.board.row(h.lead.id).health).toBe('ok');
     } finally {
+      monitor.onModuleDestroy();
       health.onModuleDestroy();
     }
+  });
+  it('enforces exact Git approval policy', () => {
     for (const mode of ['ask', 'auto', 'full'] as const)
       for (const action of ['merge', 'force_push', 'delete_branch'] as const)
         expect(requiresGitApproval(action, mode)).toBe(true);
     expect(requiresGitApproval('push', 'auto')).toBe(true);
     expect(requiresGitApproval('draft_pr', 'full')).toBe(false);
+  });
+
+  it('withdraws lead health alerts and keeps actual failure details and questions', () => {
+    const reason = 'An actionable update has been waiting for ten minutes.';
+    const { id, projectId, repoId, autonomy, taskPreset, leadAgent } = h.lead;
+    const [stopped, failed] = h.db
+      .insert(schema.orchestrators)
+      .values([
+        {
+          projectId,
+          repoId,
+          autonomy,
+          taskPreset,
+          leadAgent,
+          title: 'Stopped by user',
+          goal: 'Build it',
+          requestId: 'stopped',
+          fingerprint: 'b',
+          health: 'failed',
+          error: 'The lead was stopped.',
+        },
+        {
+          projectId,
+          repoId,
+          autonomy,
+          taskPreset,
+          leadAgent,
+          title: 'Failed',
+          goal: 'Build it',
+          requestId: 'failed',
+          fingerprint: 'c',
+          health: 'failed',
+          error: 'The lead turn failed.',
+        },
+      ])
+      .returning()
+      .all();
+    h.db
+      .update(schema.orchestrators)
+      .set({ health: 'stuck', error: reason })
+      .where(eq(schema.orchestrators.id, id))
+      .run();
+    const alert = (leadId: number, summary: string) =>
+      h.decisions.raise(leadId, {
+        kind: 'stuck',
+        question: 'Lead stopped responding',
+        options: [{ label: 'Retry' }],
+        brief: { title: 'Lead needs attention', summary, evidence: [] },
+        pendingActionKey: `health:${leadId}`,
+        escalatedBy: 'elevenex',
+      });
+    const queued = alert(id, reason);
+    const failure = alert(failed.id, 'The lead turn failed.');
+    const question = h.decisions.raise(id, raise);
+
+    h.sqlite.exec(
+      readFileSync(
+        resolve(__dirname, '../../drizzle/0075_retire_lead_queue_timeout_alerts.sql'),
+        'utf8',
+      ),
+    );
+
+    expect(h.decisions.get(queued.id).state).toBe('withdrawn');
+    expect(h.board.row(id)).toMatchObject({ health: 'ok', error: null });
+    expect(h.board.row(stopped.id)).toMatchObject({
+      health: 'ok',
+      error: null,
+    });
+    expect(h.board.row(failed.id).health).toBe('failed');
+    expect(h.decisions.get(failure.id).state).toBe('withdrawn');
+    expect(h.decisions.get(question.id).state).toBe('open');
   });
 
   it('records each cost report once and requires an explicit budget decision to resume', () => {
@@ -355,17 +464,20 @@ describe('durable orchestration', () => {
       .where(eq(schema.sessions.id, hostId)).run();
     h.db.update(schema.orchestrators).set({ leadAgent: { provider: 'pi' } })
       .where(eq(schema.orchestrators.id, h.lead.id)).run();
+    let runPhase = 'running';
     const runtime = Object.assign(new EventEmitter(), {
-      getRuntimeState: jest.fn(async () => ({ runPhase: 'running' })),
+      getRuntimeState: jest.fn(async () => ({ runPhase, lastError: 'The provider could not load the model.' })),
     });
     const getProvider = jest.fn(() => runtime);
     const registry = { listProviders: () => [{ id: 'pi' }], getProvider } as unknown as AgentRuntimeRegistryService;
     const actions = {} as OrchestratorAgentActions;
     const health = new OrchestratorHealth(h.board, h.decisions, actions, h.events);
-    const monitor = new OrchestratorActivity(
-      h.board, registry, new EventEmitter() as SessionsService, actions,
+    const sessions = new EventEmitter() as SessionsService;
+    const makeMonitor = () => new OrchestratorActivity(
+      h.board, registry, sessions, actions,
       h.decisions, h.events, new TaskGitService(), health,
     );
+    let monitor = makeMonitor();
     try {
       monitor.onApplicationBootstrap();
       enqueue(h.db, h.lead, { kind: 'asked', key: 'pi-wake', summary: 'Which option?' });
@@ -385,6 +497,39 @@ describe('durable orchestration', () => {
       await jest.advanceTimersByTimeAsync(150);
       expect(getProvider).toHaveBeenCalledWith('pi');
       expect(h.board.summary(h.lead.id).thinking).toBe(true);
+      sessions.emit('session-turn-interrupted', { sessionId: hostId });
+      expect(h.board.row(h.lead.id).health).toBe('ok');
+
+      monitor.onModuleDestroy();
+      monitor = makeMonitor();
+      monitor.onApplicationBootstrap();
+      runtime.emit('event', {
+        type: 'message_start',
+        payload: { sessionId: hostId, item: { id: 'native-user', kind: 'user', content: `[Elevenex lead update ${wakeId}]` } },
+      });
+      runPhase = 'error';
+      runtime.emit('event', { type: 'run_state', payload: { sessionId: hostId } });
+      await jest.advanceTimersByTimeAsync(150);
+      expect(h.board.row(h.lead.id)).toMatchObject({ health: 'ok', thinking: false });
+      runtime.emit('event', {
+        type: 'message_start',
+        payload: { sessionId: hostId, item: { id: 'follow-up', kind: 'user', content: 'Continue the work.' } },
+      });
+      runtime.emit('event', { type: 'run_state', payload: { sessionId: hostId } });
+      await jest.advanceTimersByTimeAsync(150);
+      expect(h.board.row(h.lead.id)).toMatchObject({
+        health: 'failed',
+        error: 'The provider could not load the model.',
+      });
+      runPhase = 'idle';
+      runtime.emit('event', { type: 'run_state', payload: { sessionId: hostId } });
+      await jest.advanceTimersByTimeAsync(150);
+      expect(h.board.row(h.lead.id).health).toBe('failed');
+      runPhase = 'running';
+      runtime.emit('event', { type: 'run_state', payload: { sessionId: hostId } });
+      await jest.advanceTimersByTimeAsync(150);
+      expect(h.board.row(h.lead.id)).toMatchObject({ health: 'ok', error: null });
+      expect(h.decisions.list({}).items).toEqual([]);
     } finally {
       monitor.onModuleDestroy();
       health.onModuleDestroy();

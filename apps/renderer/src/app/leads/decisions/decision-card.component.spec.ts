@@ -162,7 +162,7 @@ describe('DecisionCard', () => {
 
   it('offers Tell the lead to retry on a stuck decision', () => {
     set('decision', { ...question, kind: 'stuck', escalatedBy: 'elevenex' } satisfies Decision);
-    expect(host().textContent).toContain("lead didn't answer");
+    expect(host().textContent).toContain("escalated to you");
     press('3');
     press('Enter');
     expect(answers[0]?.draft.choice).toEqual({ kind: 'retry' });

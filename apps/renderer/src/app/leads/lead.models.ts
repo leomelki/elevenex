@@ -166,9 +166,6 @@ export type LeadHeaderAction =
 export interface LeadTasksLead {
   readonly id: string;
   readonly title: string;
-  readonly health: LeadHealth;
-  /** Supplied words, such as “14:02”. */
-  readonly stoppedAt?: string;
 }
 
 /** A message to an agent being sent, or one that failed. Absent once settled. */

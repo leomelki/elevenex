@@ -5,7 +5,7 @@
  */
 import type { LeadBrief, LeadDecision, LeadDetail, LeadPlanEntry, LeadSummary } from '@elevenex/shared';
 import type { Project, ProjectMark, TaskOutline, TaskSession } from '../../tasks';
-import type { Brief, Decision, DecisionAnswerDraft, DecisionSettledAnswer, DecisionSummary, StuckLead } from '../decisions/decision.models';
+import type { Brief, Decision, DecisionAnswerDraft, DecisionSettledAnswer, DecisionSummary } from '../decisions/decision.models';
 import type { LeadEntryView, LeadHeaderView, LeadRef, LeadRowView } from '../lead.models';
 
 export function leadProject(projectId: number, projects: readonly Project[]): ProjectMark {
@@ -23,30 +23,31 @@ export function countNoun(count: number, singular: string, plural = singular + '
 }
 
 /** The caption the platform wrote, or count nouns when it is empty (plan §3.3). */
-export function leadCaption(lead: LeadSummary): string {
-  if (lead.health !== 'ok') return lead.caption || 'Stopped responding · Retry';
-  if (lead.caption) return lead.caption;
+function leadCaption(lead: LeadSummary, decisions: number, health: LeadSummary['health']): string {
+  if (health === 'failed') return 'Lead error';
+  if (lead.health === 'ok' && decisions === lead.openDecisions && lead.caption) return lead.caption;
   if (lead.state === 'paused') return lead.pendingUpdates ? `Paused · ${countNoun(lead.pendingUpdates, 'update')} waiting` : 'Paused';
   if (lead.goalState === 'planning') return 'Planning the work';
-  return [countNoun(lead.openDecisions, 'decision'), countNoun(lead.working, 'working', 'working'), countNoun(lead.ready, 'ready for review', 'ready for review')]
+  return [countNoun(decisions, 'decision'), countNoun(lead.working, 'working', 'working'), countNoun(lead.ready, 'ready for review', 'ready for review')]
     .filter(Boolean).join(' · ') || (lead.goalState === 'done' ? 'Goal done' : 'Waiting for updates');
 }
 
-export function leadRowView(lead: LeadSummary, detail: LeadDetail | null, projects: readonly Project[], context: EntryContext): LeadRowView {
+export function leadRowView(lead: LeadSummary, detail: LeadDetail | null, projects: readonly Project[], context: EntryContext, decisions = lead.openDecisions): LeadRowView {
+  const health = detail?.version === lead.version && detail.error === 'The lead was stopped.' ? 'ok' : lead.health;
   return {
     id: String(lead.id),
     title: lead.title,
     project: leadProject(lead.projectId, projects),
-    health: lead.health,
+    health,
     goal: lead.goalState,
     goalCompleted: !!lead.goalCompletedAt,
     // Older engines omit the live turn flag; planning is the closest durable fact.
     thinking: lead.thinking ?? (lead.goalState === 'planning' && lead.health === 'ok' && lead.state === 'active'),
-    decisions: lead.openDecisions,
+    decisions,
     working: lead.working,
     readyForReview: lead.ready,
     unread: lead.unread,
-    caption: leadCaption(lead),
+    caption: leadCaption(lead, decisions, health),
     ...(detail ? { entries: detail.entries.map(entry => leadEntryView(entry, detail.entries, context)) } : {}),
   };
 }
@@ -169,18 +170,10 @@ function freshness(at: string | null, now: number): string {
   return minutes < 1 ? 'refreshed just now' : minutes < 60 ? `refreshed ${minutes} min ago` : `refreshed ${Math.round(minutes / 60)} h ago`;
 }
 
-/**
- * Leads that stopped responding become Needs you items with Retry, unless the
- * engine already raised the lead-level stuck decision for them (one shortcut).
- */
-export function stuckLeads(leads: readonly LeadSummary[], projects: readonly Project[], decisions: readonly LeadDecision[] = []): StuckLead[] {
-  const raised = new Set(decisions.filter(decision => decision.kind === 'stuck' && decision.taskId === null && decision.state === 'open').map(decision => decision.leadId));
-  return leads.filter(lead => lead.health !== 'ok' && lead.state !== 'closed' && !raised.has(lead.id)).map(lead => ({
-    lead: leadRef(lead, projects),
-    since: Date.parse(lead.updatedAt) || 0,
-    reason: 'stopped',
-    pendingUpdates: lead.pendingUpdates ?? 0,
-  }));
+/** Older engines also send lead health alerts on the decision feed. */
+export function isLeadHealthAlert(decision: LeadDecision): boolean {
+  return decision.kind === 'stuck' && decision.escalatedBy === 'elevenex' &&
+    decision.entryId === null && decision.sourceSessionId === null;
 }
 
 function sourceTitle(decision: LeadDecision, tasks: readonly TaskOutline[]): string {

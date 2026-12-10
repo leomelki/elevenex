@@ -77,14 +77,14 @@ describe('LeadNotifier', () => {
     expect(reported).toHaveLength(1);
   });
 
-  it('reports a lead failure on its transition from ok, once', () => {
+  it('keeps lead health changes out of desktop notifications', () => {
     summaries.set([lead(5, 'ok')]);
     settle();
     summaries.set([lead(5, 'stuck')]);
     TestBed.tick();
-    summaries.set([lead(5, 'stuck', '2026-12-07T10:01:00Z')]);
+    summaries.set([lead(5, 'failed', '2026-12-07T10:01:00Z')]);
     TestBed.tick();
-    expect(reported.map(report => report.notices)).toEqual([[{ kind: 'lead', leadId: 5, leadTitle: 'Lead 5', health: 'stuck', pendingUpdates: 2 }]]);
+    expect(reported).toEqual([]);
   });
 
   it('stays quiet about what the focused window shows, but not when it is in the background', () => {

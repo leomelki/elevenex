@@ -17,19 +17,6 @@
 .empty p { margin: 0; overflow-wrap: anywhere; }
 .empty .empty-title { color: var(--ink); font-size: var(--text-ui-size); font-weight: 600; }
 .loading { padding: 0 var(--space-1); }
-.banner {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  background: color-mix(in oklab, var(--danger) 10%, var(--surface-raised));
-  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--danger) 35%, var(--line));
-  color: var(--ink);
-  font-size: var(--text-ui-size);
-}
-.banner ex-icon { color: var(--danger); }
-.banner-text { flex: 1; min-width: 0; }
 .cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .card {
   position: relative;

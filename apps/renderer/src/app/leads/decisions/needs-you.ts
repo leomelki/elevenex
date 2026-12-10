@@ -56,12 +56,12 @@ export function needsYouTitle(item: NeedsYouItem): string {
   }
 }
 
-/** The second line: lead · task (· lead didn't answer), or project · task. */
+/** The second line: lead · task (· escalated to you), or project · task. */
 export function needsYouContext(item: NeedsYouItem): string {
   switch (item.kind) {
     case 'decision': {
       const decision = item.decision;
-      return [decision.lead.title, decision.source?.title, decision.escalatedBy === 'elevenex' ? "lead didn't answer" : null]
+      return [decision.lead.title, decision.source?.title, decision.escalatedBy === 'elevenex' ? "escalated to you" : null]
         .filter(Boolean).join(' · ');
     }
     case 'session': return item.context;

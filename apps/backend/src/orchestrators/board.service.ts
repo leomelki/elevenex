@@ -94,8 +94,8 @@ function projectSummary(
     .filter(Boolean)
     .join(' · ');
   const caption =
-    row.health !== 'ok'
-      ? 'Stopped responding · Retry'
+    row.health === 'failed'
+      ? 'Lead error'
       : row.state === 'paused'
         ? 'Paused'
         : row.state === 'done'

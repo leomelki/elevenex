@@ -3,7 +3,7 @@ import { IconButtonComponent } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { LeadTasksComponent } from '../lead-tasks.component';
-import type { LeadEntryView, LeadTasksLead } from '../lead.models';
+import type { LeadEntryView } from '../lead.models';
 import { LeadsWorkspace } from './leads-workspace';
 
 /**
@@ -19,7 +19,7 @@ import { LeadsWorkspace } from './leads-workspace';
       <ex-lead-tasks [lead]="lead" [entries]="entries()" [loading]="loading()" [selectedTask]="selectedTask()" [messageStates]="leads.messageStates()"
         [peek]="active() ? tools.peek() : null" [pageVersions]="tools.pageVersions()" (toolRequested)="tools.openTask($event, id())"
         [inspect]="inspect()" (openTask)="openCard($event)" (openDecision)="openDecision($event)" (messageRequested)="message($event)"
-        (takeOver)="takeOver($event)" (stopRequested)="stop($event)" (retryLead)="retryLead()" />
+        (takeOver)="takeOver($event)" (stopRequested)="stop($event)" />
     }`,
   styles: `
     :host { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; }
@@ -44,13 +44,8 @@ export class LeadPanelComponent {
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   protected readonly id = computed(() => this.leadId() ?? this.leads.selectedLeadId());
-  private readonly row = computed(() => { const id = this.id(); return id === null ? null : this.model.rows().find(row => row.id === String(id)) ?? null; });
-  protected readonly lead = computed<LeadTasksLead | null>(() => {
-    const row = this.row(), summary = this.id() === null ? null : this.leads.summaries().find(item => item.id === this.id());
-    if (!row) return null;
-    return { id: row.id, title: row.title, health: row.health, ...(row.health !== 'ok' && summary ? { stoppedAt: new Date(summary.updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) } : {}) };
-  });
-  protected readonly entries = computed<readonly LeadEntryView[]>(() => this.row()?.entries ?? []);
+  protected readonly lead = computed(() => { const id = this.id(); return id === null ? null : this.model.rows().find(row => row.id === String(id)) ?? null; });
+  protected readonly entries = computed<readonly LeadEntryView[]>(() => this.lead()?.entries ?? []);
   /** Entries come with the lead's detail; until it arrives the plan is unknown, not empty. */
   protected readonly loading = computed(() => {
     const id = this.id();
@@ -102,10 +97,9 @@ export class LeadPanelComponent {
 
   protected message(intent: { readonly taskId: string; readonly text: string }): void { void this.leads.messageAgent(Number(intent.taskId), intent.text); }
   protected stop(taskId: string): void { void this.leads.stopAgent(Number(taskId)); }
-  protected retryLead(): void { const id = this.id(); if (id !== null) void this.leads.retry(id); }
 
   protected async takeOver(taskId: string): Promise<void> {
-    const row = this.row(), task = this.model.ledTasks().get(taskId);
+    const row = this.lead(), task = this.model.ledTasks().get(taskId);
     if (!row) return;
     const index = this.entries().findIndex(entry => entry.taskId === taskId);
     const moved = await this.leads.releaseTask(Number(taskId), { task: task?.title ?? 'This task', lead: row.title });

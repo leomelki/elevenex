@@ -130,7 +130,7 @@ describe('readProjectActivity', () => {
     });
   });
 
-  it('counts each ask once: routed questions are the lead’s, decisions and failing leads are yours', async () => {
+  it('counts each ask once and keeps lead health out of project attention', async () => {
     const { db, project, checkout, lead, task, session, route, decide } =
       fixture();
     const mine = task('mine', null);
@@ -160,28 +160,18 @@ describe('readProjectActivity', () => {
     decide({ state: 'answered' });
     decide({ state: 'drafting' });
 
-    // A lead that stopped responding counts once; with its own stuck decision, only the decision counts.
     lead('Search', { health: 'stuck' });
-    const failed = lead('Docs', { health: 'failed' });
-    db.insert(schema.orchestratorDecisions)
-      .values({
-        orchestratorId: failed.id,
-        kind: 'stuck',
-        question: 'Docs stopped responding',
-        options: [],
-        escalatedBy: 'elevenex',
-      })
-      .run();
+    lead('Docs', { health: 'failed' });
     lead('Closed', { health: 'stuck', state: 'closed' });
 
     const counts = await readProjectActivity(db, source, { leads: true });
     // mine: attention + failed (2); led: unrouted (1) + failed agent (1);
-    // decisions: routed escalation (1) + approval (1) + Docs stuck decision (1); Search stuck lead (1).
+    // decisions: routed escalation (1) + approval (1).
     expect(counts.byProject.get(project.id)).toEqual({
       running: 1,
-      attention: 8,
+      attention: 6,
     });
-    expect(counts.total).toEqual({ running: 1, attention: 8 });
+    expect(counts.total).toEqual({ running: 1, attention: 6 });
   });
 
   it('ignores hidden projects and closed leads for decisions', async () => {

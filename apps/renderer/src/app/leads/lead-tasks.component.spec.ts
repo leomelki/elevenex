@@ -24,7 +24,7 @@ describe('LeadTasks', () => {
     fixture = TestBed.createComponent(LeadTasksComponent);
     root = fixture.nativeElement as HTMLElement;
     document.body.append(root);
-    set('lead', { id: 'l', title: 'Checkout revamp', health: 'ok' });
+    set('lead', { id: 'l', title: 'Checkout revamp' });
     set('entries', ENTRIES);
   });
   afterEach(() => { root.remove(); vi.unstubAllGlobals(); });
@@ -103,15 +103,6 @@ describe('LeadTasks', () => {
     set('entries', ENTRIES.filter(entry => entry.entryKey !== 'coupons'));
     await fixture.whenStable();
     expect(document.activeElement).toBe(card('e2e').querySelector('.open'));
-  });
-
-  it('shows a stuck lead banner with Retry', () => {
-    set('lead', { id: 'l', title: 'Checkout revamp', health: 'stuck', stoppedAt: '14:02' });
-    const retries: unknown[] = [];
-    fixture.componentInstance.retryLead.subscribe(() => retries.push(true));
-    expect(root.querySelector('.banner')?.textContent).toContain('Checkout revamp stopped responding at 14:02');
-    root.querySelector<HTMLButtonElement>('.banner button')!.click();
-    expect(retries).toHaveLength(1);
   });
 
   it('explains an empty plan, and shows skeleton cards while the plan is still loading', () => {

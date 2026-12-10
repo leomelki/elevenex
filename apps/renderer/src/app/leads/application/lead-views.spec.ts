@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { LeadDecision, LeadPlanEntry, LeadSummary } from '@elevenex/shared';
+import type { LeadDecision, LeadPlanEntry } from '@elevenex/shared';
 import type { TaskOutline } from '../../tasks';
 import type { ChatExchange } from '../../conversation';
 import { placedDecisions, LeadChatProjection } from './lead-chat-projection';
-import { decisionView, leadEntryView, stuckLeads } from './lead-views';
+import { decisionView, isLeadHealthAlert, leadEntryView } from './lead-views';
 
 const decision: LeadDecision = {
   id: 20, leadId: 7, leadTitle: 'Checkout revamp', projectId: 1, entryId: null, taskId: 3, sourceSessionId: 30,
@@ -44,10 +44,11 @@ describe('lead views', () => {
     expect(leadEntryView(entry, [entry], context(new Map([[30, { waitingOn: 'lead' as const }]])))).toMatchObject({ waitingOn: 'lead' });
   });
 
-  it('offers one stuck shortcut per lead', () => {
-    const lead = { id: 7, projectId: 1, title: 'Checkout revamp', health: 'stuck', state: 'active', updatedAt: '2020-01-01T00:00:00Z', pendingUpdates: 3 } as LeadSummary;
-    expect(stuckLeads([lead], [])).toMatchObject([{ pendingUpdates: 3 }]);
-    expect(stuckLeads([lead], [], [{ ...decision, kind: 'stuck', taskId: null }])).toEqual([]);
+  it('identifies legacy health cards while preserving escalated agent questions', () => {
+    const legacy = { ...decision, kind: 'stuck', escalatedBy: 'elevenex' } as const;
+    expect(isLeadHealthAlert({ ...legacy, taskId: null, sourceSessionId: null })).toBe(true);
+    expect(isLeadHealthAlert(legacy)).toBe(false);
+    expect(isLeadHealthAlert({ ...legacy, kind: 'question', taskId: null, sourceSessionId: null })).toBe(false);
   });
 });
 

@@ -42,7 +42,8 @@ describe('lead signals', () => {
 
   it('aggregates a lead row: decisions, then its own health, then working, unread, PRs and done', () => {
     expect(leadSignal({ ...lead, decisions: 2, health: 'stuck', working: 3 })).toMatchObject({ kind: 'attention', count: 2 });
-    expect(leadSignal({ ...lead, health: 'stuck', working: 3 }).kind).toBe('failed');
+    expect(leadSignal({ ...lead, health: 'stuck', working: 3 }).kind).toBe('running');
+    expect(leadSignal({ ...lead, health: 'failed', working: 3 })).toEqual({ kind: 'failed', label: 'Lead error' });
     expect(leadSignal({ ...lead, working: 3, unread: true })).toMatchObject({ kind: 'running', count: 3 });
     expect(leadSignal({ ...lead, unread: true, readyForReview: 2 }).kind).toBe('unread');
     expect(leadSignal({ ...lead, readyForReview: 2 })).toMatchObject({ kind: 'review', trailing: '2 PRs' });

@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readLeadAttentionNotices } = require('@elevenex/shared');
-const { LeadNoticeCoalescer, LEAD_NOTICE_COALESCE_MS, LEAD_HEALTH_REPEAT_MS } = require('../dist/lead-notifications/lead-notice-coalescer');
+const { LeadNoticeCoalescer, LEAD_NOTICE_COALESCE_MS } = require('../dist/lead-notifications/lead-notice-coalescer');
 
 function harness() {
   let now = 1_000_000;
@@ -53,20 +53,16 @@ test('notices for one lead within 30 s update one quiet notification; later ones
   assert.equal(open().length, 2);
 });
 
-test('a lead that stops responding is news once per episode and points at the lead', () => {
-  const { coalescer, shown, open, advance, activations } = harness();
-  const stuck = { kind: 'lead', leadId: 5, leadTitle: 'Search', health: 'stuck', pendingUpdates: 3 };
-  coalescer.report(1, 'scope', 'machine', [stuck]);
-  assert.deepEqual({ title: shown[0].title, body: shown[0].body }, { title: 'Search stopped responding', body: '3 updates wait for it. Retry from Needs you.' });
-  coalescer.report(1, 'scope', 'machine', [stuck]);
+test('legacy health notices stay silent, including when a decision arrives for the same lead', () => {
+  const { coalescer, shown, open, activations } = harness();
+  const health = { kind: 'lead', leadId: 5, leadTitle: 'Search', health: 'stuck' };
+  coalescer.report(1, 'scope', 'machine', [health]);
+  assert.equal(shown.length, 0);
+  coalescer.report(1, 'scope', 'machine', [decision(2, 5, 'Reindex?'), { ...health, health: 'failed' }]);
   assert.equal(shown.length, 1);
-  coalescer.report(1, 'scope', 'machine', [{ kind: 'decision', decisionId: 2, leadId: 5, leadTitle: 'Search', question: 'Reindex?' }]);
-  assert.deepEqual({ title: open()[0].title, body: open()[0].body }, { title: 'Search needs you', body: '1 decision · it stopped responding' });
+  assert.equal(open()[0].body, 'Reindex?');
   open()[0].click();
-  assert.deepEqual(activations.at(-1).target, { kind: 'lead', leadId: 5 });
-  advance(LEAD_HEALTH_REPEAT_MS);
-  coalescer.report(1, 'scope', 'machine', [{ ...stuck, health: 'failed', pendingUpdates: 0 }]);
-  assert.deepEqual({ title: shown.at(-1).title, body: shown.at(-1).body }, { title: 'Search failed', body: 'Retry from Needs you.' });
+  assert.deepEqual(activations[0].target, { kind: 'decision', decisionId: 2, leadId: 5 });
 });
 
 test('closing a window or disposing closes its notifications', () => {

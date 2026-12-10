@@ -18,7 +18,7 @@
               <span class="from">{{ from.title }}</span>
             </button>
           }
-          @if (item.escalatedBy === 'elevenex') {<span class="tag">lead didn't answer</span>}
+          @if (item.escalatedBy === 'elevenex') {<span class="tag">escalated to you</span>}
         </span>
         <span class="meta"><time [attr.aria-label]="ageName()">{{ age() }}</time> · {{ waiting() }}</span>
       </header>

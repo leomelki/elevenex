@@ -22,7 +22,7 @@ function setup(enabled: boolean) {
   TestBed.configureTestingModule({ providers: [LeadsWorkspace,
     { provide: WorkspaceStore, useValue: { tasks, projects: signal<readonly Project[]>([]), activeProject: signal('all'), repositories: signal([]), sessionFacts: signal(new Map()) } },
     { provide: LeadsStore, useValue: { enabled: signal(enabled), owners, details: signal(new Map()), summaries, selectedDetail: signal(null) } },
-    { provide: DecisionsStore, useValue: { open: signal<readonly Partial<LeadDecision>[]>([decision]) } },
+    { provide: DecisionsStore, useValue: { open: signal<readonly Partial<LeadDecision>[]>([decision]), visibleCount: (_id: number, count: number) => count } },
   ] });
   return { model: TestBed.inject(LeadsWorkspace), owners, summaries };
 }
@@ -40,8 +40,8 @@ describe('LeadsWorkspace', () => {
     const { model, owners, summaries } = setup(true);
     expect(model.ownTasks().map(task => task.id)).toEqual(['1']);
     expect([...model.ledTasks().keys()]).toEqual(['3']);
-    // A led agent's routed question is not yours; its decision and the stuck lead are.
-    expect(model.needsYou().map(item => item.key)).toEqual(['decision:12', 'stuck:7', 'attention:1:10']);
+    // Only the escalated question and the person's own session are actionable.
+    expect(model.needsYou().map(item => item.key)).toEqual(['decision:12', 'attention:1:10']);
     expect(model.runningSummary()).toBe('1 lead, 2 agents working');
     // Neither a missing page nor an owner outside the loaded window changes ownership.
     summaries.set([]);

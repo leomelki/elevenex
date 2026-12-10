@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, ne, notInArray, sql } from 'drizzle-orm';
+import { and, eq, isNull, ne, notInArray, sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../database/database.provider.js';
 import {
   orchestratorActivity,
@@ -20,8 +20,8 @@ type ActivitySource = Pick<
 export interface ProjectActivityOptions {
   /**
    * Lead-aware attention (requested only by desktops that show Leads): a led
-   * session whose question is routed to its lead isn't yours; open decisions
-   * and leads that stopped responding are. Each ask counts once.
+   * session whose question is routed to its lead counts once it is escalated
+   * as an open decision. Each ask counts once.
    */
   readonly leads?: boolean;
 }
@@ -119,8 +119,6 @@ export async function readProjectActivity(
   const decisions = await db
     .select({
       projectId: orchestrators.projectId,
-      leadId: orchestrators.id,
-      kind: orchestratorDecisions.kind,
       sourceSessionId: orchestratorDecisions.sourceSessionId,
     })
     .from(orchestratorDecisions)
@@ -131,11 +129,7 @@ export async function readProjectActivity(
     .innerJoin(projects, eq(projects.id, orchestrators.projectId))
     .where(and(eq(orchestratorDecisions.state, 'open'), live))
     .limit(decisionReadLimit);
-  /** Leads whose failure is already represented by an open lead-level stuck decision. */
-  const raisedStuck = new Set<number>();
   for (const decision of decisions) {
-    if (decision.kind === 'stuck' && decision.sourceSessionId === null)
-      raisedStuck.add(decision.leadId);
     if (
       decision.sourceSessionId !== null &&
       askingSessions.has(decision.sourceSessionId)
@@ -143,12 +137,5 @@ export async function readProjectActivity(
       continue;
     add(decision.projectId, 'attention');
   }
-  const failing = await db
-    .select({ id: orchestrators.id, projectId: orchestrators.projectId })
-    .from(orchestrators)
-    .innerJoin(projects, eq(projects.id, orchestrators.projectId))
-    .where(and(inArray(orchestrators.health, ['stuck', 'failed']), live));
-  for (const lead of failing)
-    if (!raisedStuck.has(lead.id)) add(lead.projectId, 'attention');
   return { byProject, total };
 }

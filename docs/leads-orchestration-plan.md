@@ -29,8 +29,7 @@ every agent's context:
 - You see every goal's state in one line, steer a lead by talking to it, and clear one queue of
   everything waiting on you, across leads and projects.
 - Nothing is fire-and-forget. Every agent turn end reaches its lead, whether or not the agent
-  reported. Leads never poll. Silence (a quiet agent, a stuck lead) becomes a visible state with
-  a next action.
+  reported. Leads never poll. Quiet agents and long commands appear in task activity.
 
 Two qualities are as important as the features:
 
@@ -110,7 +109,7 @@ attention, execution, unread, task stage and PR readiness must keep separate mea
 | Waiting on | `none`, `you` (a decision, or a question in your own task), `lead` (asked its lead), `task` (an `after` dependency), `slot` (task or machine limit), `approval` (Ask first plan) | orchestrator + pending actions |
 | Unread | boolean (a reply you haven't viewed) | existing `hasUnreviewedCompletion` |
 | Plan entry stage | `planned` → `queued` → `starting` → `working` → `reported` → `ready` (PR open, or a branch pushed and ready for review) → `merged` / `closed`; or `failed`, `released` (taken over), `cancelled` | orchestrator |
-| Lead health | `ok`, `stuck` (undelivered or unprocessed events older than 10 minutes), `failed` (lead turn failed or was stopped) | orchestrator |
+| Lead health | `ok`, `failed` (lead launch or turn failed). The contract retains `stuck` for older engines. | orchestrator |
 | Goal | `planning`, `working`, `waiting_on_you`, `ready_for_review` (only PRs awaiting your review remain), `paused`, `closed` | derived |
 | Goal completion | First `finish_goal` time, also available while follow-up work is underway | orchestrator |
 
@@ -137,7 +136,7 @@ review**, never Done.
 
 ### 3.3 The lead row's aggregate signal
 
-Priority: ◆ N (open decisions) → ✕ (the lead itself is stuck or failed) → ⟳ N (agents working,
+Priority: ◆ N (open decisions) → ✕ (the lead has a confirmed error) → ⟳ N (agents working,
 quiet ones included; the mark's ring breathes only while the lead itself thinks) → • (unread lead
 reply) → “N PRs” (ready for review, nothing working) → ✓ (goal done).
 
@@ -195,9 +194,8 @@ hides behind “Show more”:
    whose leading glyph names its kind:
    - A lead decision: ◆ question, then `LeadMark` sm · lead · task.
    - A question or permission in a session you drive: ◆ question, then project · task (as today).
-   - Stuck lead: ✕ “Checkout revamp stopped responding”, then lead · “3 updates waiting”.
    - Escalated by Elevenex (a lead didn't answer within 10 minutes): ◆ question, then
-     lead · task · “lead didn't answer”.
+     lead · task · “escalated to you”.
    Every item shows. These rows, and only these, are tinted `attention-soft`.
 3. **LEADS** (`LeadOutline`, shown only when the project has at least one open lead): a foldable
    heading with its count. The + appears on hover and focus. Folded, the heading carries the
@@ -318,8 +316,7 @@ The panel preserves the person's place as they return to a task or lead. See the
    card resolves too.
 - **Failure to save**: the card stays a draft with an inline error and Retry. The Needs you row
   stays.
-- **Lead can't take it** (stuck): the answer is saved and the stuck item appears in Needs you
-  (§4.9). Nothing is lost.
+- When the lead is unavailable, the answer stays in the delivery queue.
 - **Another window or surface answered first**: the reply is a version conflict. The card shows
   “Answered in another window: Keep it behind a shim”. No second answer is recorded.
 - **Withdrawn while you're on it** (the task changed hands, or the source answered itself): the card
@@ -396,11 +393,11 @@ accessible path. `@` mentions do **not** transfer ownership.
 | Agent failed | ✕ “failed” | unchanged (the lead handles it) | “Failed · error first line”; Take over, Message (as Retry), Stop | — | Update (`failed`) in Activity, or notable if the lead escalates |
 | Agent quiet | still ring, “quiet 14m” | unchanged | “Quiet · 14m · nothing running” | — | Update (`quiet`) |
 | Long command | ⟳ “22m” (still running) | unchanged | “Running `pnpm test` · 22m” | — | Update (`long_command`) at its budget |
-| Lead stuck or failed | — | ✕; caption “Stopped responding” | Banner above the cards: “Checkout revamp stopped responding · Retry” | ✕ item with Retry and Open lead | The now line: “Stopped responding at 14:02 · Retry” |
-| Agent question unanswered for 10 minutes | ◆ | ◆ N | “Waiting on you” | ◆ item marked “lead didn't answer” | The lead is told: “Elevenex brought *question* to the person” |
-| Delivery failed (event couldn't reach the lead) | — | ✕ | banner | ✕ item: Retry delivery | — |
+| Lead launch or turn failed | — | ✕; caption “Lead error” | — | — | Failure reason and Retry |
+| Agent question unanswered for 10 minutes | ◆ | ◆ N | “Waiting on you” | ◆ item marked “escalated to you” | The lead is told: “Elevenex brought *question* to the person” |
+| Update awaiting delivery | — | — | — | — | Update remains in the delivery queue |
 
-**Retry** on a stuck lead restarts a lead turn carrying its undelivered events. It is idempotent.
+**Retry** in the lead conversation retries a failed launch or asks an existing lead to reconcile pending updates.
 
 ### 4.10 `WorkStart`
 
@@ -456,9 +453,8 @@ Use the brand book's lead rules, plus:
 
 ### 4.14 Notifications
 
-Desktop main sends a system notification on `decisionAdded` and on a lead becoming stuck or failed,
-**only when the window isn't focused on that decision or lead**. There is one notification per
-decision, none for reports, and they coalesce within 30 s per lead.
+Desktop main sends a system notification for a new decision when the window is elsewhere.
+Notifications appear once per decision and coalesce within 30 s per lead.
 
 ---
 
@@ -683,12 +679,11 @@ The `checkoutWorkspaceId` field identifies the conversation workspace for deskto
 - **Long command**: a single command running longer than `longCommandBudgetSec` emits one
   `long_command` event with the command line (truncated) and its elapsed time. The agent isn't
   considered quiet.
-- **Stuck lead**: actionable events for the lead that are unprocessed for more than 10 minutes, or a
-  failed or stopped lead turn. This sets `health`, emits `leadChanged`, creates the Needs you stuck
-  item (a `stuck` decision with an Elevenex brief built from the waiting events), and starts the
-  auto-escalation of its agents' questions.
+- **Failed lead**: a failed lead turn sets `health` to `failed` and emits `leadChanged`. Its
+  conversation shows the failure reason and Retry. Queued events continue through outbox delivery
+  and reconciliation.
 - **Auto-escalation**: an agent question routed to a lead and unanswered for 10 minutes becomes a
-  `stuck` decision (escalated by `elevenex`), once per `pendingActionKey`. The lead is told.
+  question or approval in Needs you (escalated by `elevenex`), once per `pendingActionKey`.
 - Timers run with fake clocks in tests, and the monitor is rebuilt from rows on start.
 
 ### 6.8 Decisions and briefs
@@ -918,7 +913,7 @@ promotion (phase 0); don't promote the study as it stands.
 | --- | --- |
 | `LeadOutline` | One-line rows. The caption shows only while open. Every lead and open entry shows; further pages load near the end. Children rendered with **`TaskGroup`** for started tasks and a light row for planned entries. “N done”. A folded heading carries the combined signal. |
 | `LeadHeader` / `LeadProgress` | A repository chip, with a commit for legacy snapshots. A review color. The “1 of 4 done · 2 ready” label. Shrink order. |
-| `LeadTasks` | No waiting strip. States from §3. Banners for stuck or failed. Queue reasons. |
+| `LeadTasks` | No waiting strip. States from §3. Queue reasons. |
 | `LeadPlan` | No live glyphs after start. The `adopted` row copy. |
 | `LeadWake` + **`LeadActivity`** (new) | The collapsed Activity line, which expands into `LeadWake` rows and the one-line answers |
 | `DecisionCard` | Kinds; the answer lifecycle states; conflict and withdrawn states; native radio group |
@@ -942,7 +937,7 @@ promotion (phase 0); don't promote the study as it stands.
 ### 9.3 Needs you
 
 Extract the attention-row derivation inside `TaskList` into an exported pure function in the tasks
-family, so `MachineWorkspace` can merge it with decisions and stuck items into one `NeedsYouItem[]`,
+family, so `MachineWorkspace` can merge it with decisions into one `NeedsYouItem[]`,
 sorted by `since` (oldest first), with stable keys. `TaskList` keeps `attentionShortcuts` (already
 added). `StatusSummary` and the rail tile counts include decisions.
 

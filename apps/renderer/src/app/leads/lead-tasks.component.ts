@@ -12,7 +12,7 @@ import {
   signal,
   untracked,
 } from '@angular/core';
-import { ButtonComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent } from '../ui';
+import { EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent } from '../ui';
 import { AgentMarkComponent } from '../conversation/composer/agent-mark.component';
 import { TaskPeekDirective, TaskToolActionsComponent, type TaskPeekProvider, type TaskToolRequest } from '../tasks';
 import { VisibleTaskPreviewDirective } from './visible-task-preview.directive';
@@ -62,11 +62,11 @@ export function cardState(entry: LeadEntryView, signal: LeadSignal, numberOf: (e
  * in plan order, never re-sorted. A card shows its agent, title and state in
  * words, the live line, then branch, diff and PR. Hover or focus replaces the
  * state with Message, Take over and Stop. A message opens a field under the
- * card; its lead sees it too. A stuck lead shows a banner with Retry.
+ * card; its lead sees it too.
  */
 @Component({
   selector: 'ex-lead-tasks',
-  imports: [ButtonComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent, AgentMarkComponent, LeadSignalComponent, TaskToolActionsComponent, TaskPeekDirective, VisibleTaskPreviewDirective, LeadTaskPageComponent],
+  imports: [EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent, AgentMarkComponent, LeadSignalComponent, TaskToolActionsComponent, TaskPeekDirective, VisibleTaskPreviewDirective, LeadTaskPageComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-tasks.component.html',
   styleUrl: './lead-tasks.component.css',
@@ -90,7 +90,6 @@ export class LeadTasksComponent {
   readonly messageRequested = output<{ readonly taskId: string; readonly text: string }>();
   readonly takeOver = output<string>();
   readonly stopRequested = output<string>();
-  readonly retryLead = output<void>();
 
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);

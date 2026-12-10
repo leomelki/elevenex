@@ -123,7 +123,7 @@
           <ex-icon-button icon="x" label="Close side panel" (pressed)="panelOpen.set(false)" />
         </div>
         @if (panel() === 'tasks' && scene() === 'lead') {
-          <ex-lead-tasks [lead]="{ id: lead().id, title: lead().title, health: lead().health }" [entries]="leadHeader().entries"
+          <ex-lead-tasks [lead]="{ id: lead().id, title: lead().title }" [entries]="leadHeader().entries"
             (openTask)="openSession({ taskId: $event, sessionId: $event + '-0' })" (openDecision)="openQueue('decision:coupons-v1')" />
         } @else {
           <p class="panel-note">Terminal and Browser work as they do in a task, on the lead’s read-only checkout.</p>

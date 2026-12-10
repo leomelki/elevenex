@@ -141,9 +141,9 @@ export class LeadViewComponent {
   /** One line under the composer for what the lead does now; states shown elsewhere (closed, stopped, starting) say it once there. */
   protected readonly nowLine = computed(() => {
     const lead = this.lead();
-    if (!lead || !this.chat() || lead.state === 'closed' || lead.health !== 'ok') return '';
+    if (!lead || !this.chat() || lead.state === 'closed' || lead.health === 'failed') return '';
     if (lead.state === 'paused') return 'Paused';
-    if (lead.openDecisions > 0) return 'Waiting for your decision';
+    if (this.decisions.visibleCount(lead.id, lead.openDecisions) > 0) return 'Waiting for your decision';
     if (lead.working > 0) return `Watching ${lead.working} ${lead.working === 1 ? 'task' : 'tasks'} · wakes when one reports or asks`;
     if (lead.goalCompletedAt && lead.done === lead.total) return 'Waiting for a follow-up';
     if (lead.goalState === 'planning') return 'Planning the work';

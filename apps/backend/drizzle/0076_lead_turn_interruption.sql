@@ -1,0 +1,1 @@
+ALTER TABLE `orchestrators` ADD `turn_interrupted` integer DEFAULT false NOT NULL;

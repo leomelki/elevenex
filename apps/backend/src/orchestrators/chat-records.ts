@@ -18,7 +18,7 @@ type Action = NonNullable<
 /** The native prompt ID is stable across compact history and live replay. Only a
  * batch the outbox claimed for this recipient can become an activity line. */
 export function bindOrchestratorTurn(
-  db: DrizzleDB,
+  db: Pick<DrizzleDB, 'select' | 'insert'>,
   sessionId: number,
   promptId: string,
   text: string,
@@ -60,14 +60,14 @@ export function bindOrchestratorTurn(
       ...(row.taskId ? { taskId: row.taskId } : {}),
     }));
   }
-  db.insert(turns)
+  return db.insert(turns)
     .values({
       sessionId,
       promptId,
       cards: events.length ? { leadUpdate: { notable: false, events } } : {},
     })
     .onConflictDoNothing()
-    .run();
+    .run().changes > 0;
 }
 export function annotateTurn(
   db: DrizzleDB,

@@ -6,7 +6,7 @@ import type { Decision, DecisionAnswerDraft, DecisionLifecycle, DecisionSettledA
 import { settleDraft } from '../decisions/needs-you';
 import { LeadsStore } from './leads.store';
 import { callLead, outcomeUnknown } from './leads-client';
-import { answerChoice, decisionView, settledAnswer } from './lead-views';
+import { answerChoice, decisionView, isLeadHealthAlert, settledAnswer } from './lead-views';
 
 /** The open queue is read in pages; Needs you shows three and the queue walks them all. */
 const decisionPage = 50;
@@ -34,7 +34,14 @@ export class DecisionsStore {
 
   private readonly records = signal<readonly LeadDecision[]>([]);
   /** Open decisions, oldest first. Answered ones leave the queue once the server says so. */
-  readonly open = computed(() => this.records().filter(decision => decision.state === 'open'));
+  readonly open = computed(() => this.records().filter(decision => decision.state === 'open' && !isLeadHealthAlert(decision)));
+  /** Older engines included one open health card in the lead's decision count. */
+  private readonly healthAlertLeads = computed(() => new Set(this.records()
+    .filter(decision => decision.state === 'open' && isLeadHealthAlert(decision))
+    .map(decision => decision.leadId)));
+  visibleCount(leadId: number, reported: number): number {
+    return this.healthAlertLeads().has(leadId) ? Math.max(0, reported - 1) : reported;
+  }
   readonly hasMore = signal(false);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
@@ -77,7 +84,7 @@ export class DecisionsStore {
   /** The card's view model for one decision; task titles resolve from the loaded task window. */
   view(decisionId: number): Decision | null {
     const record = this.record(decisionId);
-    if (!record) return null;
+    if (!record || isLeadHealthAlert(record)) return null;
     const brief = this.brief(record.briefId), projects = this.workspace.projects();
     const source = record.taskId === null ? '' : this.workspace.tasks().find(task => task.id === String(record.taskId))?.title ?? '';
     // Same inputs, same object: cards and the queue keep their state and timers across unrelated updates.
@@ -103,7 +110,7 @@ export class DecisionsStore {
 
   private async reload(): Promise<void> {
     if (this.listRead) await this.listRead;
-    const before = new Map(this.records().map(decision => [decision.id, decision]));
+    const before = new Map(this.open().map(decision => [decision.id, decision]));
     await this.readPage(null, Math.max(decisionPage, Math.min(100, this.records().length)));
     // A decision that left the open page without our answer settled elsewhere or was withdrawn.
     for (const [id] of before) if (!this.open().some(decision => decision.id === id)) void this.refreshOne(id);

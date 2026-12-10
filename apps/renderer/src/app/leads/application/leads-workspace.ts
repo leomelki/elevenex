@@ -5,7 +5,7 @@ import { mergeNeedsYou, type NeedsYouItem } from '../decisions/needs-you';
 import type { LeadRowView } from '../lead.models';
 import { DecisionsStore } from './decisions.store';
 import { LeadsStore } from './leads.store';
-import { decisionSummaryView, leadHeaderView, leadRowView, stuckLeads, shortAge, type AgentFacts, type EntryContext } from './lead-views';
+import { decisionSummaryView, leadHeaderView, leadRowView, shortAge, type AgentFacts, type EntryContext } from './lead-views';
 
 /** Attention arrival times are kept for the visible window only. */
 const attentionMemory = 200;
@@ -64,7 +64,8 @@ export class LeadsWorkspace {
 
   readonly rows = computed<readonly LeadRowView[]>(() => {
     const projects = this.workspace.projects(), details = this.leads.details(), context = this.entryContext();
-    return this.leads.summaries().map(lead => leadRowView(lead, details.get(lead.id) ?? null, projects, context));
+    return this.leads.summaries().map(lead => leadRowView(lead, details.get(lead.id) ?? null, projects, context,
+      this.decisions.visibleCount(lead.id, lead.openDecisions)));
   });
 
   readonly header = computed(() => {
@@ -93,7 +94,7 @@ export class LeadsWorkspace {
       attention: attention.items,
       attentionSince: attention.since,
       decisions: this.decisions.open().map(decision => decisionSummaryView(decision, tasks, projects)),
-      stuck: stuckLeads(this.leads.summaries(), projects, this.decisions.open()),
+      stuck: [],
     }, this.now());
   }, { equal: (a, b) => a.length === b.length && a.every((item, index) => item.key === b[index]?.key && item.since === b[index]?.since && sameItem(item, b[index]!)) });
 

@@ -1,10 +1,10 @@
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { and, asc, eq, isNotNull, inArray } from 'drizzle-orm';
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
 import {
   orchestratorActivity as activity,
   orchestratorDecisions as decisions,
+  orchestratorLaunches as launches,
   orchestrators as leads,
-  sessionCompletionNotices as notices,
 } from '../database/schema/index.js';
 import { OrchestratorBoard } from './board.service.js';
 import { OrchestratorDecisions } from './decisions.service.js';
@@ -49,13 +49,14 @@ export class OrchestratorHealth implements OnModuleDestroy {
     });
     return this.checking;
   }
-  hostProblem(
-    lead: typeof leads.$inferSelect,
-    health: 'stuck' | 'failed',
-    reason: string,
-  ) {
-    if (lead.health === health) return;
-    if (lead.sessionId)
+  recordTurnError(lead: typeof leads.$inferSelect, reason: string | null) {
+    const health = reason === null ? 'ok' : 'failed';
+    if (lead.health === health && lead.error === reason) return;
+    // A runtime snapshot cannot resolve a failed or unconfirmed launch.
+    const launch = this.db.select({ state: launches.state }).from(launches)
+      .where(eq(launches.key, `lead:${lead.id}`)).get();
+    if (launch && launch.state !== 'accepted') return;
+    if (reason && lead.sessionId)
       annotateTurn(this.db, lead.sessionId, { notable: true });
     this.db
       .update(leads)
@@ -63,18 +64,7 @@ export class OrchestratorHealth implements OnModuleDestroy {
       .where(eq(leads.id, lead.id))
       .run();
     touch(this.db, lead.id);
-    if (this.board.summary(lead.id).openDecisions >= 10) {
-      this.navigation.orchestratorChanged(lead.id, true);
-      return;
-    }
-    this.decisions.raise(lead.id, {
-      kind: 'stuck',
-      question: `${lead.title} stopped responding`.slice(0, 300),
-      options: [{ label: 'Retry' }],
-      brief: { title: 'Lead needs attention', summary: reason, evidence: [] },
-      pendingActionKey: `health:${lead.id}`,
-      escalatedBy: 'elevenex',
-    });
+    this.navigation.orchestratorChanged(lead.id);
   }
 
   private async deadlines(schedule: (id: number) => void) {
@@ -101,6 +91,8 @@ export class OrchestratorHealth implements OnModuleDestroy {
         if (
           !p ||
           `session:${row.sessionId}:${p.id}` !== row.pendingKey ||
+          this.db.select({ key: activity.pendingKey }).from(activity)
+            .where(eq(activity.sessionId, row.sessionId)).get()?.key !== row.pendingKey ||
           this.board.binding(row.sessionId)?.version !== row.ownershipVersion
         ) {
           schedule(row.sessionId);
@@ -120,8 +112,8 @@ export class OrchestratorHealth implements OnModuleDestroy {
             entryId: row.entryId,
             pendingActionKey: row.pendingKey,
             brief: {
-              title: 'The lead has not answered',
-              summary: p.title.slice(0, 1200),
+              title: p.kind === 'permission' ? 'Approval requested' : 'Answer requested',
+              summary: `${b.entry.title} has been waiting for this decision for at least ten minutes.`.slice(0, 1200),
               evidence: [
                 { kind: 'session', label: `Session #${row.sessionId}` },
               ],
@@ -141,41 +133,6 @@ export class OrchestratorHealth implements OnModuleDestroy {
       } catch {
         due = Math.min(due, Date.now() + 60_000);
       }
-    }
-    const oldest = this.db
-      .select({ lead: leads, at: notices.createdAt })
-      .from(notices)
-      .innerJoin(leads, eq(leads.id, notices.orchestratorId))
-      .where(
-        and(
-          eq(leads.state, 'active'),
-          eq(leads.health, 'ok'),
-          inArray(notices.kind, [
-            'asked',
-            'failed',
-            'decision_answered',
-            'task_released',
-          ]),
-          inArray(notices.state, [
-            'ready',
-            'dispatching',
-            'accepted',
-            'unconfirmed',
-          ]),
-        ),
-      )
-      .orderBy(asc(notices.createdAt))
-      .limit(1)
-      .get();
-    if (oldest?.at) {
-      const at = Date.parse(oldest.at) + TEN_MINUTES;
-      if (at <= Date.now())
-        this.hostProblem(
-          oldest.lead,
-          'stuck',
-          'An actionable update has been waiting for ten minutes.',
-        );
-      else due = Math.min(due, at);
     }
     if (Number.isFinite(due) && !this.stopped) {
       this.deadline = setTimeout(

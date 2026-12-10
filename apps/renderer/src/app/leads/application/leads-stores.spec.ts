@@ -104,6 +104,17 @@ describe('LeadsStore', () => {
     expect(old.calls).toEqual([]);
   });
 
+  it('excludes an older engine’s health card from both the decision list and the lead count', async () => {
+    const test = setup();
+    const legacy: LeadDecision = { ...decision, id: 33, kind: 'stuck', escalatedBy: 'elevenex', taskId: null, sourceSessionId: null };
+    test.handlers.decisionsList = async () => ok({ items: [legacy, decision], nextCursor: null });
+    await test.start();
+    expect(test.decisions.open()).toEqual([decision]);
+    expect(test.decisions.view(legacy.id)).toBeNull();
+    expect(test.decisions.visibleCount(lead.id, 2)).toBe(1);
+    expect(test.decisions.visibleCount(8, 2)).toBe(2);
+  });
+
   it('loads a bounded page for the scope and drops a reply that arrives after the scope changed', async () => {
     const test = setup();
     let release!: (value: BackendResult<LeadResult<'leadsList'>>) => void;

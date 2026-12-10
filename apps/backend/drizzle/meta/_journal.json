@@ -526,6 +526,20 @@
       "when": 1796899264763,
       "tag": "0074_lead_goal_completion",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "6",
+      "when": 1796917992189,
+      "tag": "0075_retire_lead_queue_timeout_alerts",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "6",
+      "when": 1796921836682,
+      "tag": "0076_lead_turn_interruption",
+      "breakpoints": true
     }
   ]
 }

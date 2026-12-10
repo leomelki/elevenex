@@ -10,8 +10,8 @@
   } @else if (leads.error(); as error) {
     <div class="lead-notice attention" role="alert"><span>{{ error }}</span></div>
   }
-  @if (lead.health !== 'ok' && !closed() && chat()) {
-    <div class="lead-notice attention" role="status"><ex-status-glyph status="failed" [size]="14" /><span>{{ detail()?.error || 'The lead stopped responding.' }}</span><button exButton size="sm" [disabled]="leads.busy()" (click)="retry()">Retry</button></div>
+  @if (lead.health === 'failed' && !closed() && chat() && detail()?.health === 'failed' && detail()?.error !== 'The lead was stopped.') {
+    <div class="lead-notice attention" role="status"><ex-status-glyph status="failed" [size]="14" /><span>{{ detail()?.error || 'The lead turn failed.' }}</span><button exButton size="sm" [disabled]="leads.busy()" (click)="retry()">Retry</button></div>
   }
 
   @switch (leads.scopeId() ? editor() : null) {
@@ -117,7 +117,7 @@
               <ex-status-glyph status="queued" [size]="16" />
               <h2>Lead paused</h2>
               <p>Resume to continue starting this lead.</p>
-            } @else if (lead.health !== 'ok') {
+            } @else if (lead.health === 'failed') {
               <ex-status-glyph status="failed" [size]="16" />
               <h2>Couldn’t start the lead</h2>
               <p>{{ detail()?.error || 'Try again to continue with the same goal.' }}</p>
@@ -129,7 +129,7 @@
           </div>
           @if (lead.state === 'paused') {
             <button exButton size="sm" [disabled]="leads.busy()" (click)="startupPanel.focus(); leads.resume(lead.id)">Resume</button>
-          } @else if (lead.health !== 'ok') {
+          } @else if (lead.health === 'failed') {
             <button exButton size="sm" [disabled]="leads.busy() || !!leads.uncertain()" (click)="startupPanel.focus(); retry()">Retry</button>
           } @else if (detailError()) {
             <button exButton size="sm" (click)="leads.loadDetail(lead.id, true)">Check progress</button>
