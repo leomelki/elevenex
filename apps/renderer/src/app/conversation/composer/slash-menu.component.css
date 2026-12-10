@@ -1,0 +1,26 @@
+section {
+  width: min(420px, calc(100vw - var(--space-8)));
+  max-height: min(360px, 42vh);
+}
+
+button > .command {
+  flex: 1;
+  margin-left: 0;
+  white-space: normal;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.command strong {
+  font: inherit;
+  font-family: var(--font-mono);
+}
+
+.description {
+  display: block;
+  color: var(--ink-muted);
+}
+
+button > .kind {
+  flex-shrink: 0;
+}

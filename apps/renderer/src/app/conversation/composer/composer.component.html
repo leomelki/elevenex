@@ -38,12 +38,13 @@
         <span>{{ dropping() === 'session' ? 'Add this conversation as context' : 'Add files to your message' }}</span>
       </div>
       <span class="drop-announcement" role="status">{{ dropAnnouncement() }}</span>
-      <div class="field">
+      <div class="field" (focusout)="slashQuery.set(null)">
       @if (richMode()) {
         <ex-element-editor [value]="draft()" [files]="elementFiles()" [disabled]="disabled()" [sending]="sending()"
           [pickAvailable]="elementPickAvailable()" [initialPosition]="initialEditorPosition"
           [placeholder]="placeholder()"
-          [controls]="mentions()?.listId() || null" [activeOption]="mentions()?.activeOptionId() || null"
+          [controls]="slashMenu()?.listId || mentions()?.listId() || null"
+          [activeOption]="slashMenu()?.activeOptionId() || mentions()?.activeOptionId() || null"
           (changed)="updateRich($event)" (keyed)="onKey($event)" (removed)="removeElementById($event)"
           (retry)="attachmentRetry.emit($event)" (repick)="elementRepick.emit($event)" (mention)="insertElement($event)" />
         @if (unreferencedElements().length) {
@@ -70,8 +71,8 @@
         (animationend)="wordsLeaving.set(false)"
         aria-label="Message the agent"
         aria-autocomplete="list"
-        [attr.aria-controls]="mentions()?.listId() || null"
-        [attr.aria-activedescendant]="mentions()?.activeOptionId() || null"
+        [attr.aria-controls]="slashMenu()?.listId || mentions()?.listId() || null"
+        [attr.aria-activedescendant]="slashMenu()?.activeOptionId() || mentions()?.activeOptionId() || null"
         rows="2"
         [disabled]="disabled()"
         [placeholder]="placeholder()"
@@ -239,7 +240,7 @@
 <ng-template
   cdkConnectedOverlay
   [cdkConnectedOverlayOrigin]="origin"
-  [cdkConnectedOverlayOpen]="mentionQuery() !== null"
+  [cdkConnectedOverlayOpen]="slashQuery() !== null || mentionQuery() !== null"
   [cdkConnectedOverlayPositions]="[
     {
       originX: 'start',
@@ -249,14 +250,19 @@
       offsetY: -8,
     },
   ]"
-  (overlayOutsideClick)="mentionQuery.set(null)"
+  (overlayOutsideClick)="slashQuery.set(null); mentionQuery.set(null)"
 >
-  <ex-mention-menu
+  @if (slashQuery() !== null) {
+    <ex-slash-menu [query]="slashQuery() || ''" [items]="slashItems()" [status]="slashStatus()"
+      (selected)="insertSlash($event)" />
+  } @else {
+    <ex-mention-menu
     [query]="mentionQuery() || ''"
     [items]="allMentionItems()"
     [actionLabel]="elementPickAvailable() ? 'Point at an element in the browser' : ''"
     (selected)="insertMention($event)"
     (action)="pickFromMentions()"
     (closed)="mentionQuery.set(null)"
-  />
+    />
+  }
 </ng-template>

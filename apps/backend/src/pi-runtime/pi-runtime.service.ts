@@ -334,18 +334,40 @@ export class PiRuntimeService
     const entry = this.runtimes.get(sessionId);
     if (!entry) return [];
     try {
-      const response = await entry.runtime.send<{ commands?: unknown[] }>({
-        type: 'get_commands',
-      });
-      return (Array.isArray(response?.commands) ? response.commands : [])
-        .map((command) => this.toAutocompleteItem(command))
-        .filter((item): item is ClaudeAutocompleteItem => Boolean(item));
+      return await this.readRuntimeCommands(entry.runtime);
     } catch (error) {
       this.logger.warn(
         `Failed to load Pi autocomplete session=${sessionId}: ${String(error)}`,
       );
       return [];
     }
+  }
+
+  async getComposerCommands(sessionId: number, signal: AbortSignal): Promise<ClaudeAutocompleteItem[]> {
+    const { worktreePath } = await this.sessionsService.findOne(sessionId);
+    signal.throwIfAborted();
+    const active = this.runtimes.get(sessionId);
+    if (active) return this.readRuntimeCommands(active.runtime);
+    // Ask Pi to resolve its own project, user and package skills without
+    // creating a transcript or loading executable extensions during discovery.
+    const probe = new PiSessionRuntime({ cwd: worktreePath, discoverSkills: true, timeoutMs: 7_500 });
+    let stopping: Promise<void> | undefined;
+    const stop = () => { stopping ??= probe.stop(); };
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      return (await this.readRuntimeCommands(probe)).filter(item => item.kind === 'skill');
+    } finally {
+      signal.removeEventListener('abort', stop);
+      stop();
+      await stopping;
+    }
+  }
+
+  private async readRuntimeCommands(runtime: PiSessionRuntime): Promise<ClaudeAutocompleteItem[]> {
+    const response = await runtime.send<{ commands?: unknown[] }>({ type: 'get_commands' });
+    return (Array.isArray(response?.commands) ? response.commands : [])
+      .map(command => this.toAutocompleteItem(command))
+      .filter((item): item is ClaudeAutocompleteItem => item !== null);
   }
 
   async forkConversation(
@@ -2665,7 +2687,6 @@ export class PiRuntimeService
     const record = command as Record<string, unknown>;
     const name = typeof record.name === 'string' ? record.name : '';
     if (!name) return null;
-    const source = record.source === 'skill' ? 'runtime' : 'runtime';
     return {
       id: `pi:${name}`,
       kind: name.startsWith('skill:') ? 'skill' : 'command',
@@ -2676,7 +2697,7 @@ export class PiRuntimeService
         typeof record.description === 'string'
           ? record.description
           : 'Pi command',
-      source,
+      source: 'runtime',
     };
   }
 

@@ -50,7 +50,7 @@ const savedChatTool = {
   item: { ...chatTool.item, revision: chatWork.revision },
   result: { ...chatTool.result, revision: chatWork.revision },
 };
-const chatStreamMethods = ['sessionChatWatch', 'sessionChatUnwatch', 'sessionChatAcknowledge', 'onSessionChatStream'];
+const chatStreamMethods = ['sessionChatWatch', 'sessionChatUnwatch', 'sessionChatAcknowledge', 'onSessionChatStream', 'sessionChatSlash'];
 const chatStreamCursor = 'a'.repeat(36) + ':1:0';
 const chatPromptEdit = { taskId: 1, sessionId: 2, itemId: 'saved-prompt', text: 'Original text',
   revision: 'd'.repeat(64), laterPrompts: 1, keepsContext: false };
@@ -265,6 +265,10 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
         '/api/desktop-workspace/tasks/1/sessions/2/chat/agent': { agentId: 'child', label: 'Reviewer', status: 'waiting', prompt: '', model: null, context: null, items: [], before: null, availability: 'starting', message: 'Waiting for the first message' },
         '/api/desktop-workspace/tasks/1/sessions/2/chat/media': { itemId: 'image', mediaId: '0', source: 'data:image/png;base64,iVBORw0KGgo=' },
         '/api/desktop-workspace/tasks/1/sessions/2/chat/catalog': { provider: 'claude', label: 'Claude Code', models: [{ id: 'sonnet', label: 'Sonnet', reasoningEfforts: ['high'], supportsFastMode: false }], model: 'sonnet', reasoning: 'high', fast: false, reasoningAvailable: true, fastAvailable: false, error: null },
+        '/api/desktop-workspace/tasks/1/sessions/2/chat/slash': {
+          taskId: 1, sessionId: 2, provider: 'claude',
+          items: [{ label: '/review', token: '/review', kind: 'skill', description: 'Review changes' }],
+        },
         '/api/desktop-workspace/revision': { revision: 0, version: 1 },
         '/api/desktop-workspace/projects': { items: [], nextCursor: null },
         '/api/desktop-workspace/tasks': { items: [], nextCursor: null },
@@ -570,6 +574,9 @@ void (async () => {
   const presetCatalog = await window.webContents.executeJavaScript(`window.elevenex.sessionChatCatalog('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-catalog', provider: 'claude' })`);
   assert.equal(presetCatalog.ok, true);
   assert.equal(presetCatalog.value.models[0].id, 'sonnet');
+  const slash = await window.webContents.executeJavaScript(`window.elevenex.sessionChatSlash('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-slash', provider: 'claude' })`);
+  assert.equal(slash.ok, true);
+  assert.equal(slash.value.items[0].token, '/review');
   assert.equal(await window.webContents.executeJavaScript(`window.elevenex.backendInfo('').then(() => false, () => true)`), true);
   const changes = await window.webContents.executeJavaScript(`window.elevenex.sessionChatChanges('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-review', turnId: 'reply', offset: 0 })`);
   assert.equal(changes.ok, true); assert.equal(changes.value.turnId, 'reply'); assert.equal(changes.value.total, 0);

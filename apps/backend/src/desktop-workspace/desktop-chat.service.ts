@@ -14,6 +14,7 @@ import { TurnChangesService } from '../agent-runtime/turn-changes.service.js';
 import type { TurnChangeDetails } from '../agent-runtime/turn-change-stats.js';
 import { ConversationExportService } from '../agent-runtime/conversation-export.service.js';
 import { splitArtefactTheme, withArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
+import { desktopChatSlashItems } from './desktop-chat-slash.js';
 import {
   BadRequestException,
   ConflictException,
@@ -851,6 +852,23 @@ export class DesktopChatService implements OnModuleDestroy {
     if (providerId === 'antigravity' && this.feeds.get(sessionId)?.provider.info.id === providerId)
       this.invalidate(sessionId);
     return catalog;
+  }
+
+  async slashCommands(taskId: number, sessionId: number, providerId: string, signal: AbortSignal) {
+    const session = await this.target(taskId, sessionId);
+    if (session.status === 'archived' || session.workspaceArchivedAt ||
+        session.activeAgentProvider !== providerId)
+      throw new ConflictException('The active harness or session changed.');
+    await this.sessions.assertSessionWorkspaceLinked(sessionId);
+    signal.throwIfAborted();
+    const provider = this.registry.getProvider(providerId);
+    const items = await provider.getComposerCommands?.(sessionId, signal) ?? [];
+    signal.throwIfAborted();
+    const current = await this.target(taskId, sessionId);
+    if (current.activeAgentProvider !== providerId || current.worktreePath !== session.worktreePath ||
+        current.status === 'archived' || current.workspaceArchivedAt)
+      throw new ConflictException('The active harness or session changed.');
+    return { taskId, sessionId, provider: providerId, items: desktopChatSlashItems(items) };
   }
 
   private async rememberConfiguration(sessionId: number): Promise<void> {

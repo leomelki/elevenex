@@ -3,6 +3,7 @@ import { codexImageResult, codexImageViewInput, codexImageViewResult } from './c
 import { codexUserMessage } from './codex-user-message.js';
 import { nativeArtefactDirectoryInstructions } from '../mcp/artefact-instructions.js';
 import { resolveNativeArtefactDirectory } from '../task-artefacts/task-artefact-target.js';
+import { codexSkillInput, listCodexSkills, type CodexTurnInput } from './codex-skills.js';
 import {
   elevenexMcpUrl,
   SESSION_TOOL_INSTRUCTIONS,
@@ -1356,6 +1357,15 @@ export class CodexRuntimeService
     return [];
   }
 
+  async getComposerCommands(sessionId: number, signal: AbortSignal) {
+    const { worktreePath } = await this.sessionsService.findOne(sessionId);
+    signal.throwIfAborted();
+    const skills = await listCodexSkills(this.appServer, worktreePath, true);
+    return [...skills.values()].map(({ name, description }) => ({
+      id: name, kind: 'skill', trigger: '/', label: `/${name}`, insertText: `$${name}`, description,
+    }));
+  }
+
   async forkConversation(
     request: AgentForkConversationRequest,
   ): Promise<AgentForkConversationResult> {
@@ -1976,21 +1986,14 @@ export class CodexRuntimeService
     try {
       changeCapture = await this.turnChanges?.begin(sessionId, 'codex', resolvedWorktreePath);
       if (!ownsSession() || abortController.signal.aborted || activeRun.interruptRequested) return;
-      const built = await this.buildCodexInput(trimmedPrompt, validatedImages);
+      const built = await this.buildCodexInput(resolvedWorktreePath, trimmedPrompt, validatedImages);
       stagedImageDir = built.tempDir;
-      const turnInput: Array<
-        { type: 'text'; text: string } | { type: 'localImage'; path: string }
-      > = built.input.map((entry) =>
-        entry.type === 'text'
-          ? { type: 'text' as const, text: entry.text }
-          : { type: 'localImage' as const, path: entry.path },
-      );
 
       for await (const event of this.runTurnOnAppServer(
         sessionId,
         state,
         resolvedWorktreePath,
-        turnInput,
+        built.input,
         abortController.signal,
         changeCapture,
         beforeDispatch,
@@ -2085,9 +2088,10 @@ export class CodexRuntimeService
   ): Promise<boolean> {
     const run = this.activeRuns.get(sessionId);
     const state = this.runtimeStates.get(sessionId);
+    const turnId = run?.turnId;
     if (
       !run?.threadId ||
-      !run.turnId ||
+      !turnId ||
       run.interruptRequested ||
       run.abortController.signal.aborted ||
       this.unconfirmedStops.has(sessionId) ||
@@ -2096,10 +2100,15 @@ export class CodexRuntimeService
     ) return false;
 
     try {
+      const cwd = state?.cachedWorktreePath;
+      const input = cwd ? await codexSkillInput(this.appServer, cwd, text) : [{ type: 'text', text }];
+      if (this.activeRuns.get(sessionId) !== run || run.turnId !== turnId ||
+          run.interruptRequested || run.abortController.signal.aborted || this.unconfirmedStops.has(sessionId) ||
+          state?.queuePaused || (!explicit && state?.pendingPrompts.length)) return false;
       await this.appServer.request('turn/steer', {
         threadId: run.threadId,
-        expectedTurnId: run.turnId,
-        input: [{ type: 'text', text }],
+        expectedTurnId: turnId,
+        input,
       });
       return true;
     } catch (error) {
@@ -2317,19 +2326,15 @@ export class CodexRuntimeService
         this.emitRunState(sessionId);
         try {
           const built = await this.buildCodexInput(
+            state.cachedWorktreePath,
             selected.prompt,
             selected.images ?? [],
           );
           stagedImageDir = built.tempDir;
-          const steerInput = built.input.map((entry) =>
-            entry.type === 'text'
-              ? { type: 'text' as const, text: entry.text }
-              : { type: 'localImage' as const, path: entry.path },
-          );
           await this.appServer.request('turn/steer', {
             threadId: run.threadId,
             expectedTurnId: run.turnId,
-            input: steerInput,
+            input: built.input,
           });
           state.queuePaused = false;
           this.emitRunState(sessionId);
@@ -4027,9 +4032,7 @@ export class CodexRuntimeService
     sessionId: number,
     state: CodexRuntimeState,
     worktreePath: string,
-    input: Array<
-      { type: 'text'; text: string } | { type: 'localImage'; path: string }
-    >,
+    input: CodexTurnInput[],
     signal: AbortSignal,
     changeCapture?: TurnChangeCapture,
     beforeDispatch?: () => void,
@@ -5459,20 +5462,15 @@ export class CodexRuntimeService
   }
 
   private async buildCodexInput(
+    cwd: string | null,
     text: string,
     images: AgentImageInput[],
   ): Promise<{
-    input: Array<
-      { type: 'text'; text: string } | { type: 'local_image'; path: string }
-    >;
+    input: CodexTurnInput[];
     tempDir: string | null;
   }> {
-    const input: Array<
-      { type: 'text'; text: string } | { type: 'local_image'; path: string }
-    > = [];
-    if (text) {
-      input.push({ type: 'text', text });
-    }
+    const input: CodexTurnInput[] = cwd ? await codexSkillInput(this.appServer, cwd, text) :
+      text ? [{ type: 'text', text }] : [];
     if (!images.length) {
       return { input, tempDir: null };
     }
@@ -5483,7 +5481,7 @@ export class CodexRuntimeService
         `image-${index + 1}${this.imageExtension(image.mediaType)}`,
       );
       await writeFile(filePath, Buffer.from(image.data, 'base64'));
-      input.push({ type: 'local_image', path: filePath });
+      input.push({ type: 'localImage', path: filePath });
     }
     return { input, tempDir };
   }

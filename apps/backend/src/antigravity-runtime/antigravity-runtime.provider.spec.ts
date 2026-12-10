@@ -152,6 +152,17 @@ describe('interactive Antigravity through ACP stdio', () => {
     await rm(profileHome, { recursive: true, force: true });
   });
 
+  it('discovers commands from a cold ACP session without binding it to the conversation', async () => {
+    const provider = makeProvider();
+    const items = await provider.getComposerCommands(sessionId, new AbortController().signal);
+    expect(items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: '/goal', insertText: '/goal', detail: 'Objective' }),
+    ]));
+    expect(spawn).toHaveBeenCalledWith('official-agy', ['acp'], expect.objectContaining({ cwd: __dirname }));
+    expect((await provider.getRuntimeState(sessionId)).claudeSessionId).toBeNull();
+    expect(await provider.getHistory(sessionId)).toEqual([]);
+  });
+
   it('dispatches an agent assignment through the official ACP command and records its receipt', async () => {
     const provider = makeProvider();
     expect(await provider.getHistory(sessionId)).toEqual([]);

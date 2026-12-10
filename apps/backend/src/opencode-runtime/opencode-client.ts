@@ -33,12 +33,18 @@ export interface OpenCodeClient {
     | 'messages'
     | 'status'
     | 'children'
-    | 'prompt'
     | 'command'
     | 'abort'
     | 'fork'
     | 'deleteMessage'
-  >;
+  > & {
+    prompt(
+      input: Parameters<OpencodeClient['session']['prompt']>[0] & {
+        skill?: { id: string; name: string };
+      },
+      options?: Parameters<OpencodeClient['session']['prompt']>[1],
+    ): ReturnType<Operation<OpencodeClient['session']['prompt']>>;
+  };
   command: Operations<OpencodeClient['command'], 'list'>;
   config: Operations<OpencodeClient['config'], 'get'>;
   global: Operations<OpencodeClient['global'], 'health'>;

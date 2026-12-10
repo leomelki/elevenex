@@ -293,6 +293,11 @@ export class ClaudeSessionRuntime {
     return this.queryInstance?.supportedAgents?.() ?? [];
   }
 
+  async supportedCommands() {
+    await this.startPromise;
+    return this.queryInstance?.supportedCommands?.();
+  }
+
   async getContextUsage(
     startIfNeeded = true,
   ): Promise<SDKControlGetContextUsageResponse> {

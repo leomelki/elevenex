@@ -1286,9 +1286,11 @@ export class OpenCodeAgentRuntimeProvider
         delivery?.acknowledge();
         return;
       }
-      const skill =
-        command &&
-        entry.resources?.skills.find((skill) => skill.name === command[1]);
+      const knownCommand = command && knownCommands.find(item => item.name === command[1]);
+      const skill = command && !knownCommand && client.activateSkill
+        ? entry.resources?.skills.find(item => (item.name === command[1] || item.id === command[1]))
+        : undefined;
+      const skillArguments = command?.[2]?.trim();
       const selection = { ...common, model, system: entry.system };
       entry.turnSelection = selection;
       delivery?.beforeDispatch();
@@ -1296,7 +1298,7 @@ export class OpenCodeAgentRuntimeProvider
         command?.[1] === 'compact' && client.compact
           ? (await client.compact(state.claudeSessionId, selection, { signal }),
             { data: undefined })
-          : skill && client.activateSkill
+          : skill && client.activateSkill && !skillArguments && !parts.length
             ? (await client.activateSkill(
                 state.claudeSessionId,
                 skill.id,
@@ -1304,7 +1306,7 @@ export class OpenCodeAgentRuntimeProvider
                 { signal },
               ),
               { data: undefined })
-            : command && knownCommands.some((item) => item.name === command[1])
+            : command && knownCommand
               ? await client.session.command(
                   {
                     ...common,
@@ -1320,6 +1322,7 @@ export class OpenCodeAgentRuntimeProvider
                     ...common,
                     model,
                     system: entry.system,
+                    ...(skill ? { skill: { id: skill.id, name: skill.name } } : {}),
                     parts: [{ type: 'text', text: prompt }, ...parts],
                   },
                   { signal },
@@ -1710,6 +1713,36 @@ export class OpenCodeAgentRuntimeProvider
         description: skill.description ?? '',
         source: 'runtime',
       });
+    return commands;
+  }
+
+  async getComposerCommands(sessionId: number, signal: AbortSignal) {
+    const entry = await this.ensure(sessionId);
+    signal.throwIfAborted();
+    const client = entry.client!;
+    const [listed, resources] = await Promise.all([
+      client.command.list(),
+      client.activateSkill ? client.resources?.() : undefined,
+    ]);
+    if (resources) entry.resources = resources;
+    const commands = (listed.data ?? []).filter(command => command.name !== 'agent').map(command => ({
+      id: command.name, kind: command.source === 'skill' ? 'skill' : 'command',
+      trigger: '/', label: command.name, insertText: `/${command.name}`, description: command.description ?? '',
+    }));
+    const taken = new Set(['agent', ...commands.map(command => command.label)]);
+    if (client.compact && !taken.has('compact')) {
+      commands.push({ id: 'compact', kind: 'command', trigger: '/', label: 'compact',
+        insertText: '/compact', description: 'Compact conversation context' });
+      taken.add('compact');
+    }
+    for (const skill of entry.resources?.skills ?? []) {
+      if (!client.activateSkill || taken.has(skill.name) || taken.has(skill.id)) continue;
+      commands.push({
+        id: skill.id, kind: 'skill', trigger: '/', label: skill.name,
+        insertText: `/${skill.name}`, description: skill.description ?? '',
+      });
+      taken.add(skill.name);
+    }
     return commands;
   }
   async stopSubagent(sessionId: number, agentId: string): Promise<void> {

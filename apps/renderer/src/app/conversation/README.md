@@ -35,6 +35,11 @@ These standalone OnPush components consume renderer view models and emit typed i
   An open section stays open when an older page extends it.
   Focusing a link, code control or other content in the latest reply leaves Worked as it is. If a new reply turns that focused block into commentary, the timeline keeps it visible until focus leaves.
 - `ComposerComponent` owns the draft (`[(draft)]` is optional), mention query, local overlay state and file-drop feedback. It emits `ComposerSubmission` with `send`, `queue` or `steer`. Queue mutations, context additions/removals, recording and all agent settings are controlled by the owner. File attachment outputs contain user-selected browser `File` objects, which the integration must resolve through the permitted platform boundary.
+- Set `slashScope` to the current session and harness identity to enable leading
+  `/` completion. The owner observes `slashOpen` and supplies bounded
+  `slashItems` and optional `slashStatus`. Arrow keys highlight results,
+  Enter or Tab inserts a native token into the draft, and Escape dismisses the
+  picker. Existing arguments stay in the draft and submitting is a separate action.
 - Use the `composerActions` slot for compact, feature-owned actions at the trailing end of the toolbar, before the attachment and send controls. Reserve the same space for optional status disclosures across their idle and active states.
 - Set `Composer.steeringEnabled=false` when the active harness queues all follow-ups. Alt Enter then emits a queue intent, and the send button shows the queue shortcut. Set each queued row’s `steerable` to false for the same harness.
 - Composer input content stays aligned to the top of its `AutoHeight` wrapper so text follows the animated edge during multiline growth, shrinkage and interrupted edits. The draft scrolls natively once its height cap is reached. When the first browser element switches the draft to the inline-chip editor, it carries over the reading position, selection and focus.

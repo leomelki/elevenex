@@ -7,6 +7,8 @@ describe('IPC bridge contract', () => {
     expectTypeOf<Parameters<ElevenexBridge['codePresent']>>().toEqualTypeOf<[target: import('@elevenex/shared').CodeTarget, presentation: import('@elevenex/shared').CodePresentation]>();
     expectTypeOf<Parameters<ElevenexBridge['sessionChatCatalog']>>().toEqualTypeOf<[scopeId: string, input: import('@elevenex/shared').SessionChatCatalogRead]>();
     expectTypeOf<ReturnType<ElevenexBridge['sessionChatCatalog']>>().toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').SessionChatCatalog>>>();
+    expectTypeOf<Parameters<ElevenexBridge['sessionChatSlash']>>().toEqualTypeOf<[scopeId: string, input: import('@elevenex/shared').SessionChatSlashRead]>();
+    expectTypeOf<ReturnType<ElevenexBridge['sessionChatSlash']>>().toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').SessionChatSlashReply>>>();
     expectTypeOf<Parameters<ElevenexBridge['gitStatus']>>().toEqualTypeOf<[path: string]>();
     expectTypeOf<ReturnType<ElevenexBridge['gitStatus']>>().toEqualTypeOf<Promise<GitStatus>>();
     expectTypeOf<ReturnType<ElevenexBridge['appVersion']>>().toEqualTypeOf<Promise<string>>();

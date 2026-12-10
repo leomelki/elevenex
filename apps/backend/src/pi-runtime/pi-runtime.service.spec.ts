@@ -88,6 +88,7 @@ function createPiProcess(
     entries?: Record<string, unknown>[];
     holdPrompts?: boolean;
     onSteer?: () => void;
+    commands?: { name: string; source: string; description?: string }[];
   },
 ): MockPiProcess {
   const child = new EventEmitter() as MockPiProcess;
@@ -148,6 +149,13 @@ function createPiProcess(
           }) + '\n',
         ),
       );
+      return;
+    }
+    if (command.type === 'get_commands') {
+      child.stdout.emit('data', Buffer.from(JSON.stringify({
+        type: 'response', id: command.id, command: command.type, success: true,
+        data: { commands: options?.commands ?? [] },
+      }) + '\n'));
       return;
     }
     if (command.type === 'get_available_models') {
@@ -1640,5 +1648,20 @@ describe('PiRuntimeService lifecycle', () => {
       (write) => (JSON.parse(write) as { type: string }).type,
     );
     expect(sentTypes).toContain('get_commands');
+  });
+
+  it('discovers cold Pi skills natively without creating or changing a saved session', async () => {
+    const child = createPiProcess('/tmp/probe.jsonl', {
+      commands: [{ name: 'skill:review', source: 'skill', description: 'Review changes' }],
+    });
+    mockSpawn.mockReturnValue(child as never);
+    const { service, sessions } = createService();
+    expect(await service.getComposerCommands(1, new AbortController().signal)).toEqual([
+      expect.objectContaining({ kind: 'skill', insertText: '/skill:review' }),
+    ]);
+    expect(mockSpawn).toHaveBeenCalledWith(expect.anything(), ['--mode', 'rpc', '--no-session', '--no-extensions'],
+      expect.objectContaining({ cwd: '/repo/session-1' }));
+    expect(sessions.updatePiSessionPath).not.toHaveBeenCalled();
+    expect(child.kill).toHaveBeenCalled();
   });
 });

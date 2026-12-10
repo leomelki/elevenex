@@ -7,6 +7,8 @@ import type {
   ChatAttachmentReceipt,
   SessionChatCatalog,
   SessionChatCatalogRead,
+  SessionChatSlashRead,
+  SessionChatSlashReply,
   SessionChatCommand,
   SessionChatCommandReply,
   SessionChatDelivery,
@@ -96,6 +98,9 @@ export class SessionChatClient {
   }
   catalog(scope: string, input: SessionChatCatalogRead): Promise<BackendResult<SessionChatCatalog>> {
     return this.invoke(scope, false, () => this.bridge.sessionChatCatalog(scope, input));
+  }
+  slash(scope: string, input: SessionChatSlashRead): Promise<BackendResult<SessionChatSlashReply>> {
+    return this.invoke(scope, false, () => this.bridge.sessionChatSlash(scope, input));
   }
   delivery(scope: string, input: SessionChatDeliveryRead): Promise<BackendResult<SessionChatDelivery>> {
     return this.invoke(scope, false, () => this.bridge.sessionChatDelivery(scope, input));

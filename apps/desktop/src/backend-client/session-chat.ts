@@ -2,6 +2,7 @@ import { registerChatAgents } from './session-chat-agents';
 import { chatCacheProof } from './session-chat-cache';
 import { nativeTheme } from 'electron';
 import { SESSION_CHAT_PROMPT_LIMIT } from '@elevenex/shared';
+import { parseChatSlashReply } from './session-chat-slash';
 import { registerChatAttachments } from './session-chat-attachments';
 import { registerSessionChatMedia } from './session-chat-media';
 import { parseChangesPage } from "./session-chat-changes";
@@ -193,6 +194,21 @@ export function registerSessionChatIpc(
       );
     },
   );
+  const slash = handleForWindow('session-chat:slash', trusted, (window, ...args) => {
+    if (args.length !== 2) throw new Error('Invalid slash command arguments.');
+    const scopeId = scope(args[0]);
+    const raw = chatObject(args[1]);
+    const taskId = chatId(raw['taskId']);
+    const sessionId = chatId(raw['sessionId']);
+    const provider = chatText(raw['provider'], 64);
+    const id = requestId(raw['requestId']);
+    if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(provider)) throw new Error('Invalid harness.');
+    return client.execute(window, scopeId, `session-chat:${id}:slash:${taskId}:${sessionId}:${provider}`, false,
+      async (endpoint, signal) => parseChatSlashReply(await requestBackendJson(endpoint, {
+        path: path(taskId, sessionId) + '/slash?' + new URLSearchParams({ provider }),
+        limit: 512 * 1024,
+      }, signal), { taskId, sessionId, provider }), 15_000);
+  });
   const changes = handleForWindow(
     "session-chat:changes",
     trusted,
@@ -493,6 +509,7 @@ export function registerSessionChatIpc(
     turnWork();
     toolDetails();
     catalog();
+    slash();
     command();
     delivery();
     cancel();

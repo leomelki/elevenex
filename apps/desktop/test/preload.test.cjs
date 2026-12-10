@@ -11,7 +11,7 @@ const machines = require('./machine-contract.cjs');
 const workspace = require('./workspace-contract.cjs');
 const artefacts = require('./artefact-contract.cjs');
 const chatMethods = ['taskBrowserConfigure', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatMedia', 'sessionChatUpload', 'taskBrowserRead', 'taskBrowserCommand', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'];
-chatMethods.push('sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatPromptEdit');
+chatMethods.push('sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatPromptEdit', 'sessionChatSlash');
 chatMethods.push(...reviewMethods);
 chatMethods.push('sessionChatWatch', 'sessionChatUnwatch', 'sessionChatAcknowledge', 'onSessionChatStream');
 const leadNotificationMethods = ['notifyLeadAttention', 'onLeadNotificationActivated'];
@@ -71,6 +71,9 @@ test('preload exposes only the typed bridge and strips event objects', async () 
   assert.deepEqual(calls, artefacts.calls.map(([, channel, args]) => [channel, ...args]));
   calls.length = 0;
   const target = { taskId: 1, sessionId: 2, requestId: 'read' };
+  const slash = { ...target, provider: 'claude' };
+  await bridge.sessionChatSlash('scope', slash);
+  assert.deepEqual(calls.splice(0), [['session-chat:slash', 'scope', slash]]);
   await bridge.sessionChatChanges('scope', { ...target, turnId: 'reply', offset: 0 });
   await bridge.sessionChatCatalog('scope', { ...target, provider: 'claude' });
   await bridge.sessionChatRead('scope', target);

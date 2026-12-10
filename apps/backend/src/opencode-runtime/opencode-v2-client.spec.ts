@@ -343,6 +343,34 @@ describe('OpenCode v2 protocol adapter', () => {
       expect(session.wait).toHaveBeenCalledWith({ sessionID: 's' }, undefined);
     },
   );
+  it('sends an attached skill, instructions and files in the same native prompt', async () => {
+    const session = {
+      get: jest.fn(async () => ({
+        location: { directory: '/repo' }, agent: 'build', model: { providerID: 'test', id: 'model' },
+      })),
+      prompt: jest.fn(),
+      wait: jest.fn(),
+    };
+    const client = createOpenCodeV2Client({
+      session,
+      message: { list: jest.fn(async () => ({ data: [] })) },
+    } as unknown as NativeClient, '/repo');
+    const skill = { id: 'review', name: 'review' };
+    await client.session.prompt({
+      sessionID: 's',
+      model: { providerID: 'test', modelID: 'model' },
+      skill,
+      parts: [
+        { type: 'text', text: '/review check the diagram' },
+        { type: 'file', url: 'data:image/png;base64,abc', mime: 'image/png', filename: 'diagram.png' },
+      ],
+    });
+    expect(session.prompt).toHaveBeenCalledTimes(1);
+    expect(session.prompt).toHaveBeenCalledWith({
+      sessionID: 's', text: '/review check the diagram', skills: [skill],
+      files: [{ uri: 'data:image/png;base64,abc', name: 'diagram.png' }],
+    }, { signal: undefined });
+  });
   it.each([false, true])(
     'replaces a pinned model with the %s agent default and its variant',
     async (hasAgentModel) => {

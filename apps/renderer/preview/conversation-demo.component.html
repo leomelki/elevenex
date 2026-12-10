@@ -13,6 +13,8 @@
       [permission]="permission()"
       [servers]="servers"
       [mentionItems]="mentions"
+      slashScope="conversation-preview"
+      [slashItems]="slashItems"
       [running]="running()"
       [queue]="queue()"
       (modeChanged)="mode.set($event)"

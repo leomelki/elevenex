@@ -11,6 +11,23 @@ workspace recovery. The owner supplies it separately from `archived`; it blocks
 commands and the composer without suggesting the conversation was archived.
 Changing it preserves the draft and reopens live updates once setup completes.
 
+## Skills and slash commands
+
+Type `/` at the start of the composer to list available skills and commands
+from the session's active harness. Selecting a result inserts its native
+invocation into the draft. The draft keeps that text through edits, reconnects
+and queued delivery. The picker reads on open and cancels pending requests
+on close or when the session, machine, or harness changes.
+
+The engine resolves discovery against the session checkout. Codex uses
+`skills/list` and resolves the native skill attachment when sending. Claude
+Code uses SDK command discovery with a local fallback. Pi uses
+`get_commands`, with a temporary no-session probe for a cold runtime.
+OpenCode uses its native command list and attaches V2 skills to prompts with
+arguments or files. Antigravity uses the ACP command announcements, which
+present skills and commands in the same list. No skill paths cross the
+desktop bridge. Engines that predate discovery can still send typed invocations.
+
 ## Agent work
 
 Session tool calls and native launches carry bounded operation metadata alongside

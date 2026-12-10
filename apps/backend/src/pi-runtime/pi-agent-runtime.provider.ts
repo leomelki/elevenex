@@ -69,6 +69,10 @@ export class PiAgentRuntimeProvider
     return this.runtimeService.getAutocompleteItems(sessionId);
   }
 
+  getComposerCommands(sessionId: number, signal: AbortSignal) {
+    return this.runtimeService.getComposerCommands(sessionId, signal);
+  }
+
   getModelCatalog(refresh = false) {
     return this.runtimeService.getModelCatalog(refresh);
   }

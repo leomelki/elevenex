@@ -548,6 +548,7 @@ export function createOpenCodeV2Client(
                 files: (input.parts ?? [])
                   .filter((part) => part.type === 'file')
                   .map((part) => ({ uri: part.url, name: part.filename })),
+                ...(input.skill ? { skills: [input.skill] } : {}),
               },
               { signal },
             ),

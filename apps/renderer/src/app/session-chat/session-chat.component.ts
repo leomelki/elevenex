@@ -1,4 +1,5 @@
 import { taskAppLinkId, taskTerminalLinkId, type ChatExchange } from '../conversation';
+import type { SessionChatSlashItem } from '@elevenex/shared';
 import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
 import { OpensWhenBackComponent } from '../machines';
 import { DOCUMENT } from '@angular/common';
@@ -297,6 +298,18 @@ export class SessionChatComponent {
     return marker;
   }
   readonly composer = viewChild(ComposerComponent);
+  protected readonly slashScope = computed(() => {
+    const target = this.selection();
+    const provider = this.store.state()?.provider;
+    return target && provider && typeof this.bridge.sessionChatSlash === 'function' && this.active() &&
+      !this.archived() && !this.store.offline() && !this.store.readOnly()
+      ? `${target.scopeId}:${target.taskId}:${target.sessionId}:${provider}` : '';
+  });
+  private readonly slashReply = signal<{ scope: string; items: readonly SessionChatSlashItem[]; status: string } | null>(null);
+  protected readonly slashView = computed(() => {
+    const value = this.slashReply();
+    return value?.scope === this.slashScope() ? value : null;
+  });
   readonly chat = viewChild(ChatComponent);
   private readonly injector = inject(Injector);
   readonly requestElement = viewChild<unknown, ElementRef<HTMLElement>>(
@@ -719,6 +732,35 @@ export class SessionChatComponent {
     else if (this.store.state()?.attachments) this.composer()?.drop(event);
   }
   constructor() {
+    effect(onCleanup => {
+      const scope = this.slashScope();
+      const composer = this.composer();
+      const open = composer?.slashOpen();
+      const target = this.selection();
+      // The effect subscribes to opening and closing, not to the query text or
+      // changes to the runtime snapshot while it is streaming.
+      const provider = untracked(() => this.store.state()?.provider);
+      if (!scope || !target || !provider || !open || composer?.slashScope() !== scope) return;
+      const id = crypto.randomUUID();
+      let active = true;
+      let completed = false;
+      this.slashReply.set({ scope, items: [], status: 'Loading skills and commands…' });
+      void this.agentClient.slash(target.scopeId, {
+        taskId: target.taskId, sessionId: target.sessionId, provider, requestId: id,
+      }).then(reply => {
+        completed = true;
+        if (!active || this.slashScope() !== scope) return;
+        this.slashReply.set(reply.ok ? { scope, items: reply.value.items, status: '' } : {
+          scope, items: [], status: reply.error.status === 404
+            ? 'Update the engine to browse skills and commands'
+            : 'Could not load skills and commands',
+        });
+      });
+      onCleanup(() => {
+        active = false;
+        if (!completed) this.agentClient.cancel(target.scopeId, id);
+      });
+    });
     effect((cleanup) => {
       const target = this.catalogTarget();
       untracked(() => {

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, signal } from "@angular/core";
+import type { SessionChatSlashItem } from '@elevenex/shared';
 import {
   AgentPickerComponent,
   ApprovalCardComponent,
@@ -79,6 +80,11 @@ import { previewChatImage } from "./session-chat-media-fixture";
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ConversationDemoComponent {
+  readonly slashItems: readonly SessionChatSlashItem[] = [
+    { label: '/review-changes', token: '$review-changes', kind: 'skill', description: 'Review the current changes and identify regressions.' },
+    { label: '/write-tests', token: '$write-tests', kind: 'skill', description: 'Add focused tests for the changed behavior.' },
+    { label: '/compact', token: '/compact', kind: 'command', description: 'Summarize conversation context.' },
+  ];
   readonly mediaPhase = signal<'loading' | 'partial' | 'ready' | 'error'>('loading');
   readonly resolveAsyncMedia = (path: string): MarkdownAsset => {
     const phase = this.mediaPhase();

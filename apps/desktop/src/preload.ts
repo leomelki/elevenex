@@ -81,6 +81,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   taskTerminalClose: (scope, input) => invoke('task-terminal:close', scope, input),
   sessionChatAgent: (scope, input) => invoke('session-chat:agent', scope, input),
   sessionChatCatalog: (scope, input) => invoke('session-chat:catalog', scope, input),
+  sessionChatSlash: (scope, input) => invoke('session-chat:slash', scope, input),
   sessionChatChanges: (scope, input) => invoke('session-chat:changes', scope, input),
   notifyLeadAttention: (scope, notices) => invoke('leads:notify-attention', scope, notices),
   onLeadNotificationActivated: listener => subscribe('leads:notification-activated', listener),

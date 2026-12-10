@@ -202,6 +202,7 @@ export interface AgentRuntimeProviderBase extends EventEmitter {
   nativeAppLaunchPolicy?(sessionId: number): NativeAppLaunchPolicy;
   getSnapshot(sessionId: number): Promise<AgentSessionSnapshotPayload>;
   getAutocompleteItems(sessionId: number): Promise<AgentAutocompleteItem[]>;
+  getComposerCommands?(sessionId: number, signal: AbortSignal): Promise<AgentAutocompleteItem[]>;
   setSelectedModel(
     sessionId: number,
     model: string | null,

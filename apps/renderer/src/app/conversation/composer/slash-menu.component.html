@@ -1,0 +1,19 @@
+<section aria-label="Slash commands">
+  <div [id]="listId" role="listbox" aria-label="Skills and commands">
+    @for (item of matches(); track item.label; let i = $index) {
+      <button #option type="button" role="option" tabindex="-1"
+        [id]="listId + '-' + i" [attr.aria-selected]="highlighted() === i"
+        (pointerenter)="highlighted.set(i)" (mousedown)="$event.preventDefault()"
+        (click)="selected.emit(item)">
+        <span class="command">
+          <strong>{{ item.label }}</strong>
+          @if (item.description) { <span class="description">{{ item.description }}</span> }
+        </span>
+        @if (item.kind === 'skill') { <span class="kind">Skill</span> }
+      </button>
+    }
+  </div>
+  @if (!matches().length) {
+    <p role="status">{{ status() || (query() ? 'No matching skills or commands' : 'No skills or commands available') }}</p>
+  }
+</section>

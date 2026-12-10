@@ -1,5 +1,5 @@
 import { OverlayModule } from "@angular/cdk/overlay";
-import { elementMarker, elementMarkersIn, MAX_BROWSER_ELEMENTS } from "@elevenex/shared";
+import { elementMarker, elementMarkersIn, MAX_BROWSER_ELEMENTS, type SessionChatSlashItem } from "@elevenex/shared";
 import { SESSION_DRAG_TYPE, readSessionDrag } from '../../tasks';
 import {
   ChangeDetectionStrategy,
@@ -16,6 +16,7 @@ import {
   viewChild,
   ElementRef,
   type OnChanges,
+  type SimpleChanges,
 } from "@angular/core";
 import {
   AutoHeightDirective,
@@ -41,6 +42,7 @@ import { AgentPickerComponent } from "./agent-picker.component";
 import { ComposerQueueComponent } from "./composer-queue.component";
 import { MentionComponent } from "./mention.component";
 import { MentionMenuComponent } from "./mention-menu.component";
+import { SlashMenuComponent } from './slash-menu.component';
 import { ModeToggleComponent } from "./mode-toggle.component";
 import { PermissionPickerComponent } from "./permission-picker.component";
 import { AttachmentsComponent } from "../chat/attachments.component";
@@ -63,6 +65,7 @@ import { ToolsMenuComponent } from "./tools-menu.component";
     ComposerQueueComponent,
     MentionComponent,
     MentionMenuComponent,
+    SlashMenuComponent,
     ModeToggleComponent,
     PermissionPickerComponent,
     ToolsMenuComponent,
@@ -150,6 +153,11 @@ export class ComposerComponent implements OnChanges {
   }
   readonly showDictation = input(true);
   readonly mentionsEnabled = input(true);
+  readonly slashScope = input('');
+  readonly slashItems = input<readonly SessionChatSlashItem[]>([]);
+  readonly slashStatus = input('');
+  readonly slashQuery = signal<string | null>(null);
+  readonly slashOpen = computed(() => this.slashQuery() !== null);
   /** Drops must belong to the same connected backend generation. */
   readonly sessionMentionScope = input<string>();
   readonly queueDisabled = input<boolean>();
@@ -198,6 +206,7 @@ export class ComposerComponent implements OnChanges {
   }
   /** Apply an owner change even when typing and submission share a render cycle. */
   writeDraft(text: string): void {
+    if (text !== this.draft()) this.slashQuery.set(null);
     this.draft.set(text);
     const textarea = this.textarea()?.nativeElement;
     if (textarea && textarea.value !== text) textarea.value = text;
@@ -211,9 +220,12 @@ export class ComposerComponent implements OnChanges {
   updateRich(state: { readonly text: string; readonly start: number }): void {
     this.wordsLeaving.set(false);
     this.draft.set(state.text);
-    this.updateMentionQuery(state.text.slice(0, state.start));
+    this.updateSuggestionQuery(state.text.slice(0, state.start));
   }
-  private updateMentionQuery(before: string): void {
+  private updateSuggestionQuery(before: string): void {
+    const slash = /^\s*\/([\w.:-]{0,160})$/.exec(before);
+    const tokenBoundary = /^[\w.:-]*(?:\s|$)/.test(this.draft().slice(before.length));
+    this.slashQuery.set(this.slashScope() && tokenBoundary && !this.disabled() && !this.sending() ? slash?.[1] ?? null : null);
     const match = /(?:^|\s)@([^\s@]*)$/.exec(before);
     this.mentionQuery.set(this.mentionsEnabled() ? (match?.[1] ?? null) : null);
   }
@@ -330,7 +342,8 @@ export class ComposerComponent implements OnChanges {
   readonly textarea = viewChild<ElementRef<HTMLTextAreaElement>>("textarea");
   readonly agentPicker = viewChild(AgentPickerComponent);
   readonly mentions = viewChild(MentionMenuComponent);
-  ngOnChanges(): void {
+  readonly slashMenu = viewChild(SlashMenuComponent);
+  ngOnChanges(changes: SimpleChanges): void {
     if (this.elementFiles().length && !this.richMode()) {
       const textarea = this.textarea()?.nativeElement;
       if (textarea) {
@@ -344,6 +357,7 @@ export class ComposerComponent implements OnChanges {
       this.richMode.set(true);
     }
     if (this.disabled() || this.sending() || !this.mentionsEnabled()) this.mentionQuery.set(null);
+    if (this.disabled() || this.sending() || changes['slashScope']) this.slashQuery.set(null);
     if (this.disabled() || this.sending() || (!this.mentionsEnabled() && this.dropping() === 'session')) this.dropping.set(null);
   }
   update(event: Event): void {
@@ -351,7 +365,7 @@ export class ComposerComponent implements OnChanges {
     this.wordsLeaving.set(false);
     this.draft.set(event.target.value);
     const before = event.target.value.slice(0, event.target.selectionStart);
-    this.updateMentionQuery(before);
+    this.updateSuggestionQuery(before);
   }
   send(steer = false): void {
     const text = this.draft().trim();
@@ -390,6 +404,7 @@ export class ComposerComponent implements OnChanges {
     });
     if (this.clearOnSubmit()) this.draft.set("");
     this.mentionQuery.set(null);
+    this.slashQuery.set(null);
     this.focusEditor();
   }
   private animateSend(element: Element, frames: Keyframe[], duration: number, easing: string): void {
@@ -428,11 +443,42 @@ export class ComposerComponent implements OnChanges {
     this.mentionQuery.set(null);
   }
   openMentions(): void {
+    this.slashQuery.set(null);
     this.mentionQuery.set("");
+    this.focusEditor();
+  }
+  insertSlash(item: SessionChatSlashItem): void {
+    const draft = this.draft();
+    const match = /^(\s*)\/[\w.:-]*(?=\s|$)/.exec(draft);
+    const { start } = this.selection();
+    const tokenStart = match?.[1]?.length ?? 0;
+    if (this.slashOpen() && match && start > tokenStart && start <= match[0].length) {
+      const gap = /^[ \t]*/.exec(draft.slice(match[0].length))?.[0].length ?? 0;
+      this.replaceRange(tokenStart, match[0].length + gap, item.token + ' ', false);
+    }
+    this.slashQuery.set(null);
     this.focusEditor();
   }
   onKey(event: KeyboardEvent): void {
     if (event.isComposing || this.disabled()) return;
+    if (this.slashQuery() !== null) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.slashQuery.set(null);
+        return;
+      }
+      if (!event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) {
+        this.slashMenu()?.onKey(event);
+        if (event.defaultPrevented) return;
+      }
+      if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        // Keep a partial slash query in the draft while the catalogue loads.
+        event.preventDefault();
+        return;
+      }
+      if (['Tab', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) this.slashQuery.set(null);
+    }
     if (
       this.mentionQuery() !== null &&
       ["ArrowUp", "ArrowDown", "Enter", "Tab", "Escape"].includes(event.key)

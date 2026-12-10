@@ -105,6 +105,10 @@ export class ClaudeAgentRuntimeProvider
     return this.runtimeService.getAutocompleteItems(sessionId);
   }
 
+  getComposerCommands(sessionId: number, signal: AbortSignal) {
+    return this.runtimeService.getComposerCommands(sessionId, signal);
+  }
+
   async reloadMcpConfiguration(sessionId: number): Promise<void> {
     await this.runtimeService.reloadMcpConfiguration(sessionId);
   }

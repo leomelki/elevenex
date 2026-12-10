@@ -1,3 +1,4 @@
+import { antigravityCommands, discoverAntigravityCommands } from './antigravity-commands.js';
 import {
   BadRequestException,
   ConflictException,
@@ -457,6 +458,13 @@ export class AntigravityRuntimeProvider
 
   getAutocompleteItems(sessionId: number) {
     return Promise.resolve(this.entries.get(sessionId)?.commands ?? []);
+  }
+
+  async getComposerCommands(sessionId: number, signal: AbortSignal) {
+    const entry = this.entries.get(sessionId);
+    if (entry?.commands.length) return entry.commands;
+    const { worktreePath } = await this.sessionService.findOne(sessionId);
+    return discoverAntigravityCommands(worktreePath, signal);
   }
 
   private backgroundItems(entry?: Entry) {
@@ -1461,25 +1469,7 @@ export class AntigravityRuntimeProvider
         this.contexts.delete(oldest);
       }
     } else if (update.sessionUpdate === 'available_commands_update') {
-      entry.commands = acpList(update.availableCommands, 128).flatMap(
-        (value) => {
-          const command = acpObject(value);
-          const name = acpText(command.name, 80);
-          if (!/^[\w-]+$/.test(name)) return [];
-          const trigger = `/${name}`;
-          return [
-            {
-              id: `antigravity:${name}`,
-              kind: 'command',
-              trigger,
-              label: trigger,
-              insertText: trigger,
-              description: acpText(command.description, 1000),
-              detail: acpText(acpObject(command.input).hint, 400),
-            },
-          ];
-        },
-      );
+      entry.commands = antigravityCommands(update.availableCommands);
       return;
     } else if (entry.nativeId === null) {
       return;

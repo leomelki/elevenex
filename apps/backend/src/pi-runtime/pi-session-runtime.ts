@@ -40,6 +40,7 @@ export class PiSessionRuntime extends EventEmitter {
       timeoutMs?: number;
       extensionPath?: string;
       waitForAgentReady?: boolean;
+      discoverSkills?: boolean;
       env?: NodeJS.ProcessEnv;
     },
   ) {
@@ -64,6 +65,7 @@ export class PiSessionRuntime extends EventEmitter {
     this.stopped = false;
     this.exited = false;
     const args = ['--mode', 'rpc'];
+    if (this.options.discoverSkills) args.push('--no-session', '--no-extensions');
     if (this.options.sessionPath && this.options.sessionPath !== '-1') {
       args.push('--session', this.options.sessionPath);
     }
@@ -85,6 +87,7 @@ export class PiSessionRuntime extends EventEmitter {
     const { command, shell } = buildSpawnCommand(
       (await findBinaryAsync('pi')) ?? 'pi',
     );
+    if (this.stopped || this.child) return;
     const ready =
       this.options.extensionPath && this.options.waitForAgentReady !== false
         ? new Promise<void>((resolve, reject) => {

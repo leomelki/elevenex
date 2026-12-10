@@ -3,10 +3,12 @@ import { signal } from "@angular/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   BackendResult,
+  ElevenexBridge,
   SessionChatItem,
   SessionChatPage,
   SessionChatRead,
   SessionChatState,
+  SessionChatSlashReply,
   SessionChatCommandReply,
   SessionChatContent,
   SessionChatContentRead,
@@ -115,6 +117,8 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
         reasoningAvailable: true, fastAvailable: false, error: null,
       },
     })),
+    sessionChatSlash: vi.fn<ElevenexBridge['sessionChatSlash']>(async (_scope, { taskId, sessionId, provider }) =>
+      ({ ok: true, value: { taskId, sessionId, provider, items: [] } })),
     sessionChatMedia: vi.fn(async (_scope: string, input: { itemId: string; mediaId: string }) => ({ ok: true as const, value: { ...input, source: 'data:image/png;base64,iVBORw0KGgo=' } })),
     sessionChatRead: vi.fn<(scope: string, input: SessionChatRead) => Promise<BackendResult<SessionChatPage>>>(async () => {
       if (initialRead) { const pending = initialRead; initialRead = undefined; return pending; }
@@ -1485,6 +1489,33 @@ describe("connected composer controls", () => {
     expect(catalog.initial.model).toBe("sonnet");
     expect(catalog.initial.thinking).toBe("high");
     expect(bridge.sessionChatCommand).not.toHaveBeenCalled();
+  });
+  it('reads slash commands once per opening and cancels pending discovery on Escape', async () => {
+    const { fixture, root, bridge } = setup();
+    let respond!: (result: BackendResult<SessionChatSlashReply>) => void;
+    bridge.sessionChatSlash.mockReturnValueOnce(new Promise(resolve => { respond = resolve; }));
+    await settle(fixture);
+    const editor = root.querySelector<HTMLTextAreaElement>('ex-composer textarea')!;
+    editor.focus();
+    const type = (text: string) => {
+      editor.value = text;
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    type('/');
+    await settle(fixture);
+    expect(bridge.sessionChatSlash).toHaveBeenCalledWith('scope', expect.objectContaining({ taskId: 1, sessionId: 2, provider: 'codex' }));
+    type('/rev');
+    await settle(fixture);
+    expect(bridge.sessionChatSlash).toHaveBeenCalledTimes(1);
+    const id = bridge.sessionChatSlash.mock.calls[0]?.[1].requestId;
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await settle(fixture);
+    expect(bridge.sessionChatCancel).toHaveBeenCalledWith('scope', id);
+    respond({ ok: true, value: { taskId: 1, sessionId: 2, provider: 'codex',
+      items: [{ label: '/review', token: '$review', kind: 'skill', description: 'Review changes' }] } });
+    await settle(fixture);
+    expect(document.querySelector('ex-slash-menu')).toBeNull();
+    expect(editor.value).toBe('/rev');
   });
   it("asks for a model when an older engine has not reported one", async () => {
     const { fixture, root } = setup();

@@ -32,6 +32,42 @@ describe("Composer public interactions", () => {
     fixture.detectChanges();
     return textarea;
   }
+  it('filters a leading slash query and inserts the native token without sending or losing arguments', async () => {
+    fixture.componentRef.setInput('slashScope', 'session:codex');
+    fixture.componentRef.setInput('slashItems', [
+      { label: '/review', token: '$review', kind: 'skill', description: 'Review changes' },
+      { label: '/test', token: '$test', kind: 'skill', description: 'Run tests' },
+    ]);
+    fixture.detectChanges();
+    const textarea = type('/rev existing arguments');
+    textarea.focus();
+    textarea.setSelectionRange(4, 4);
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(document.querySelector('[role=option]')?.textContent).toContain('/review');
+    expect(document.querySelector('[role=option]')?.textContent).not.toContain('/test');
+    press(textarea, { key: 'Tab' });
+    expect(textarea.value).toBe('$review existing arguments');
+    expect(textarea.selectionStart).toBe(8);
+    expect(sent).toEqual([]);
+    press(textarea);
+    expect(sent[0]?.text).toBe('$review existing arguments');
+  });
+
+  it('dismisses the slash picker without changing the draft and keeps ordinary paths literal', () => {
+    fixture.componentRef.setInput('slashScope', 'session:pi');
+    fixture.detectChanges();
+    const textarea = type('/skill:review');
+    expect(fixture.componentInstance.slashOpen()).toBe(true);
+    press(textarea, { key: 'Escape' });
+    expect(fixture.componentInstance.slashOpen()).toBe(false);
+    expect(textarea.value).toBe('/skill:review');
+    type('/src/app.ts');
+    expect(fixture.componentInstance.slashOpen()).toBe(false);
+    type('Read /src');
+    expect(fixture.componentInstance.slashOpen()).toBe(false);
+  });
   function press(
     textarea: HTMLTextAreaElement,
     options: KeyboardEventInit = {},

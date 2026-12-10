@@ -58,6 +58,7 @@ describe('selected session chat', () => {
     setPermissionMode: jest.fn(),
     stopBackgroundTask: jest.fn(),
     stopSubagent: jest.fn(),
+    getComposerCommands: jest.fn(),
   });
   const session = jest.fn();
   const started = jest.fn();
@@ -65,6 +66,23 @@ describe('selected session chat', () => {
   const advertised = jest.fn();
   const rememberAgentConfig = jest.fn();
   const listModelCatalogs = jest.fn();
+
+  it('scopes slash discovery to the active harness and exposes only single-token entries', async () => {
+    const signal = new AbortController().signal;
+    await expect(chat.slashCommands(9, 2, 'codex', signal)).rejects.toThrow('Session does not belong');
+    await expect(chat.slashCommands(1, 2, 'pi', signal)).rejects.toThrow('active harness');
+    expect(runtime.getComposerCommands).not.toHaveBeenCalled();
+    runtime.getComposerCommands.mockResolvedValueOnce([
+      { kind: 'skill', label: '/review', insertText: '$review ', description: 'Review changes', path: '/private/SKILL.md' },
+      { kind: 'skill', label: '/review', insertText: '$duplicate', description: '' },
+      { kind: 'command', label: '/agent plan', insertText: '/agent plan', description: '' },
+    ]);
+    expect(await chat.slashCommands(1, 2, 'codex', signal)).toEqual({
+      taskId: 1, sessionId: 2, provider: 'codex',
+      items: [{ label: '/review', token: '$review', kind: 'skill', description: 'Review changes' }],
+    });
+    expect(runtime.getComposerCommands).toHaveBeenCalledWith(2, signal);
+  });
 
   it.each(['codex', 'antigravity'])('resends a saved %s prompt at its native anchor with its attachment context', async (provider) => {
     runtime.info.id = provider;

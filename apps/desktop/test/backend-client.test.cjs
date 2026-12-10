@@ -6,6 +6,17 @@ const { createServer } = require('node:http');
 const { BackendClient } = require('../dist/backend-client/client');
 const { createBackendClient } = require('../dist/backend-client/application');
 const { readBackendInfo } = require('../dist/backend-client/transport');
+const { parseChatSlashReply } = require('../dist/backend-client/session-chat-slash');
+
+test('slash commands require a matching target and a single native token', () => {
+  const target = { taskId: 1, sessionId: 2, provider: 'codex' };
+  const item = { label: '/review', token: '$review', kind: 'skill', description: 'Review changes' };
+  const reply = { ...target, items: [item] };
+  assert.deepEqual(parseChatSlashReply(reply, target), reply);
+  assert.throws(() => parseChatSlashReply({ ...reply, provider: 'pi' }, target));
+  assert.throws(() => parseChatSlashReply({ ...reply, items: [item, item] }, target));
+  assert.throws(() => parseChatSlashReply({ ...reply, items: [{ ...item, token: '/review\nmore text' }] }, target));
+});
 
 const version = 'a'.repeat(40);
 const json = { 'content-type': 'application/json' };

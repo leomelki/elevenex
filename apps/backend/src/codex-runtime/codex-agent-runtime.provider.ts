@@ -91,6 +91,10 @@ export class CodexAgentRuntimeProvider
     return this.runtimeService.getAutocompleteItems();
   }
 
+  getComposerCommands(sessionId: number, signal: AbortSignal) {
+    return this.runtimeService.getComposerCommands(sessionId, signal);
+  }
+
   onClientAttached(sessionId: number): void {
     void this.runtimeService.prewarmSession(sessionId);
   }

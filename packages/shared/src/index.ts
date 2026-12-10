@@ -18,6 +18,8 @@ import type { SessionChatAgentRead, SessionChatAgentPage, SessionChatMediaRead, 
 import type { SessionChatTurnWorkReply, SessionChatTurnWorkRead, SessionChatToolDetailsReply, SessionChatToolDetailsRead } from './session-chat';
 import type { SessionChatStreamEvent, SessionChatWatch } from './session-chat';
 export type * from './session-chat';
+import type { SessionChatSlashRead, SessionChatSlashReply } from './session-chat-slash';
+export * from './session-chat-slash';
 export * from './session-chat-cache';
 export * from './session-chat-cache-encoding';
 export { isSessionChatDeliveryId, SESSION_CHAT_INBOUND_DELIVERIES, SESSION_CHAT_NOTICE_KINDS } from './session-chat';
@@ -140,6 +142,7 @@ export interface InvokeContracts extends LeadInvokeContracts, LeadNotificationIn
   'session-chat:agent': { args: [scopeId: string, input: SessionChatAgentRead]; result: BackendResult<SessionChatAgentPage> };
   'session-chat:upload': { args: [scopeId: string, input: ChatAttachmentUpload]; result: BackendResult<ChatAttachmentReceipt> };
   'session-chat:catalog': { args: [scopeId: string, input: SessionChatCatalogRead]; result: BackendResult<SessionChatCatalog> };
+  'session-chat:slash': { args: [scopeId: string, input: SessionChatSlashRead]; result: BackendResult<SessionChatSlashReply> };
   'session-chat:changes': { args: [scopeId: string, input: SessionChatChangesRead]; result: BackendResult<SessionChatChangesPage> };
   'task-review:list': { args: [scopeId: string, input: TaskReviewRead]; result: BackendResult<TaskReviewPage> };
   'task-review:file': { args: [scopeId: string, input: TaskReviewFileRead]; result: BackendResult<TaskReviewFilePage> };
@@ -342,6 +345,7 @@ export interface ElevenexBridge extends LeadBridge, LeadNotificationBridge {
   onTaskBrowserChanged(listener: (state: TaskBrowserState) => void): () => void;
   sessionChatUpload(scopeId: string, input: ChatAttachmentUpload): Promise<BackendResult<ChatAttachmentReceipt>>;
   sessionChatCatalog(scopeId: string, input: SessionChatCatalogRead): Promise<BackendResult<SessionChatCatalog>>;
+  sessionChatSlash(scopeId: string, input: SessionChatSlashRead): Promise<BackendResult<SessionChatSlashReply>>;
   sessionChatChanges(scopeId: string, input: SessionChatChangesRead): Promise<BackendResult<SessionChatChangesPage>>;
   taskReviewList?(scopeId: string, input: TaskReviewRead): Promise<BackendResult<TaskReviewPage>>;
   taskReviewFile?(scopeId: string, input: TaskReviewFileRead): Promise<BackendResult<TaskReviewFilePage>>;

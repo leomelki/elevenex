@@ -29,11 +29,14 @@ import {
   copyFile,
   cp,
   mkdir,
+  open,
+  opendir,
   readdir,
   readFile,
   realpath,
   rename,
   rm,
+  stat,
   writeFile,
 } from 'fs/promises';
 import { constants as fsConstants, readFileSync } from 'fs';
@@ -1805,6 +1808,62 @@ export class ClaudeRuntimeService
       if (sourceDelta !== 0) return sourceDelta;
       return left.label.localeCompare(right.label);
     });
+  }
+
+  async getComposerCommands(sessionId: number, signal: AbortSignal): Promise<ClaudeAutocompleteItem[]> {
+    await this.prewarmSession(sessionId);
+    signal.throwIfAborted();
+    const native = await this.sessionRuntimes.get(sessionId)?.supportedCommands().catch(() => undefined);
+    const metadata = this.runtimeStates.get(sessionId)?.sessionMetadata;
+    const { worktreePath } = await this.sessionsService.findOne(sessionId);
+    const config = process.env['CLAUDE_CONFIG_DIR']?.trim() || join(homedir(), '.claude');
+    const roots = [join(config, 'skills'), join(worktreePath, '.claude', 'skills')];
+    const descriptions = new Map<string, string>();
+    for (const root of roots) {
+      signal.throwIfAborted();
+      const directory = await opendir(root).catch(() => undefined);
+      if (!directory) continue;
+      let visited = 0;
+      for await (const entry of directory) {
+        signal.throwIfAborted();
+        if (++visited > 1024) break;
+        if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+        const path = join(root, entry.name, 'SKILL.md');
+        if (!(await stat(path).catch(() => undefined))?.isFile()) continue;
+        const file = await open(path, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK).catch(() => undefined);
+        if (!file) continue;
+        try {
+          if (!(await file.stat()).isFile()) continue;
+          const bytes = Buffer.alloc(8192);
+          const { bytesRead } = await file.read(bytes);
+          const { frontmatter } = this.parseFrontmatter(bytes.toString('utf8', 0, bytesRead));
+          const description = frontmatter['description'] || frontmatter['when_to_use'];
+          if (description && frontmatter['user-invocable']?.toLowerCase() !== 'false')
+            descriptions.set(entry.name, description);
+          else descriptions.delete(entry.name);
+        } catch {
+          // A skill can disappear while the directory is being read.
+        } finally {
+          await file.close();
+        }
+      }
+    }
+    // The SDK catalogue applies the current settings and includes plugins and
+    // bundled skills. Before initialization, offer installed local skills.
+    const skills = new Set(metadata?.skills ?? descriptions.keys());
+    if (native?.length) {
+      // When both rows have the same name, Claude dispatches the built-in.
+      const builtins = new Set(native.filter(command => command.builtin).map(command => command.name));
+      return native.filter(command => command.builtin || !builtins.has(command.name)).map(command => ({
+        id: command.name, kind: skills.has(command.name) ? 'skill' : 'command',
+        trigger: '/', label: `/${command.name}`, insertText: `/${command.name}`,
+        description: command.description, source: 'runtime',
+      }));
+    }
+    return Array.from(skills, name => ({
+      id: name, kind: 'skill', trigger: '/', label: `/${name}`, insertText: `/${name}`,
+      description: descriptions.get(name) ?? 'Claude Code skill', source: 'runtime',
+    }));
   }
 
   private collectRuntimeAutocompleteItems(

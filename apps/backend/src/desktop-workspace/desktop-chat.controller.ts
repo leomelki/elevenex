@@ -192,6 +192,25 @@ export class DesktopChatController {
       refresh === '1',
     );
   }
+  @Get('slash')
+  async slashCommands(
+    @Param('taskId') task: string,
+    @Param('sessionId') session: string,
+    @Query('provider') provider: string,
+    @Res() response: Response,
+  ) {
+    const abort = new AbortController();
+    const close = () => abort.abort();
+    response.once('close', close);
+    try {
+      const reply = await this.chat.slashCommands(resourceId(task), resourceId(session), provider, abort.signal);
+      if (!abort.signal.aborted) response.json(reply);
+    } catch (error) {
+      if (!abort.signal.aborted) throw error;
+    } finally {
+      response.off('close', close);
+    }
+  }
   @Get('changes')
   changes(
     @Param('taskId') task: string, @Param('sessionId') session: string,
