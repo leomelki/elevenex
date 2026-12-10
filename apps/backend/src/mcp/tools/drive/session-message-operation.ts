@@ -188,17 +188,12 @@ export async function deliverSessionMessage(
     if (mode !== 'steer') await startSessionForPrompt(sessions, session);
     ctx.signal.throwIfAborted();
     if (notify && reserved) prompts.arm(reserved.receipt.id);
-    const message =
-      caller?.id === ctx.agentSessionId
-        ? sessionAgentPrompt(
-            prompt,
-            sessionAgentReference(caller),
-            notify ? 'assignment' : 'message',
-            messageId,
-          )
-        : ctx.agentSessionId === null
-          ? prompt
-          : `[Elevenex session message from session #${ctx.agentSessionId}]\n\n${prompt}`;
+    const message = ctx.agentSessionId === null ? prompt : sessionAgentPrompt(
+      prompt,
+      caller?.id === ctx.agentSessionId ? sessionAgentReference(caller) : { sessionId: ctx.agentSessionId },
+      notify ? 'assignment' : 'message',
+      messageId,
+    );
     assertSessionNotCancelling(sessions, session.id, ctx.agentSessionId);
     dispatched = true;
     const disposition = await submitSessionPrompt(
@@ -211,6 +206,7 @@ export async function deliverSessionMessage(
         preferSteering: mode === 'auto' || mode === 'steer',
         requireSteering: mode === 'steer',
         titlePrompt: args.prompt,
+        ...(!notify && ctx.agentSessionId !== null ? { agentMessage: true } : {}),
         ...(reserved
           ? {
               recordDelivery: (

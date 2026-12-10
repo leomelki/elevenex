@@ -178,16 +178,17 @@ export function chatState(
     }
   }
   const phase = String(raw.runPhase);
-  // An agent message continues an earlier turn. When that turn's prompt is
-  // already saved, the desktop identifies the live turn as the latest one.
+  const liveItems = list(raw.liveItems);
+  // Same-turn messages can arrive after their original prompt is saved.
   const activePrompt = phase === 'running' || phase === 'waiting'
-    ? record(list(raw.liveItems).findLast(item => startsChatTurn(record(item)))).id
+    ? record(liveItems.findLast(item => startsChatTurn(record(item)))).id
     : undefined;
   return {
     provider,
     phase: phase === 'running' || phase === 'waiting' || phase === 'error' ? phase : 'idle',
     ...(typeof activePrompt === 'string' && activePrompt.length > 0 && activePrompt.length <= 1000
       ? { activePromptId: activePrompt } : {}),
+    ...(phase === 'running' && !liveItems.length ? { awaitingPrompt: true } : {}),
     canInterrupt: raw.canInterrupt === true,
     ...(raw.canSteer === false ? { canSteer: false } : {}),
     error: nullable(raw.lastError),

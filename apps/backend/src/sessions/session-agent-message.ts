@@ -41,6 +41,40 @@ export function sessionAgentPrompt(text: string, session: SessionAgentReference,
 }
 
 const prefix = /^\[Elevenex (delegation|session message) from session #([1-9]\d{0,15})\]\r?\n(?:<elevenex_sender>([^\r\n]{1,4096})<\/elevenex_sender>\r?\n)?\r?\n/;
+const uuid = /^[a-f0-9-]{36}$/;
+
+/** Providers set this at the new-turn dispatch path, after resolving steering
+ * and queue ownership. Keep it in the sender envelope for native history. */
+export function markSessionAgentTurn(prompt: string, agentMessage?: true): string {
+  if (!agentMessage) return prompt;
+  return writeDelivery(prompt, { startsTurn: true });
+}
+
+function writeDelivery(prompt: string, metadata: { startsTurn: true } | { piTurnCandidate: string }): string {
+  const header = prefix.exec(prompt);
+  if (header?.[1] !== 'session message' || !header[3]) return prompt;
+  const sender = JSON.stringify({ ...JSON.parse(header[3]), ...metadata })
+    .replace(/[<>]/g, character => character === '<' ? '\\u003c' : '\\u003e');
+  return header[0].replace(header[3], () => sender) + prompt.slice(header[0].length);
+}
+
+export const PI_AGENT_TURN_MARKER = 'elevenex_agent_turn_start';
+
+/** Pi's native prompt RPC can either steer or start after crossing the wire. */
+export function candidatePiAgentTurn(prompt: string, id: string): string {
+  return writeDelivery(prompt, { piTurnCandidate: id });
+}
+
+export function piAgentTurnCandidate(prompt: string): string | undefined {
+  const header = prefix.exec(prompt);
+  if (header?.[1] !== 'session message' || !header[3]) return;
+  try {
+    const id: unknown = JSON.parse(header[3])?.piTurnCandidate;
+    if (typeof id === 'string' && uuid.test(id)) return id;
+  } catch {
+    // Older or malformed sender envelopes have no candidate.
+  }
+}
 function positive(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
@@ -105,12 +139,14 @@ export function splitSessionAgentPrompt(text: string): { text: string; sender?: 
   if (!positive(sessionId)) return { text };
   let session: SessionAgentReference = { sessionId };
   let messageId: string | undefined;
+  let startsTurn = false;
   if (match[3]) {
     try {
-      const saved = JSON.parse(match[3]) as (Partial<SessionAgentReference> & { messageId?: unknown }) | null;
+      const saved = JSON.parse(match[3]) as (Partial<SessionAgentReference> & { messageId?: unknown; startsTurn?: unknown }) | null;
       if (saved?.sessionId !== sessionId) return { text };
       const provider = field(saved.selection?.provider, 80);
-      if (typeof saved.messageId === 'string' && /^[a-f0-9-]{36}$/.test(saved.messageId)) messageId = saved.messageId;
+      if (typeof saved.messageId === 'string' && uuid.test(saved.messageId)) messageId = saved.messageId;
+      startsTurn = match[1] === 'session message' && saved.startsTurn === true;
       session = {
         sessionId,
         taskId: positive(saved.taskId) ? saved.taskId : undefined,
@@ -136,6 +172,7 @@ export function splitSessionAgentPrompt(text: string): { text: string; sender?: 
   const updates = generatedUpdate ? delegationUpdates(visible) : undefined;
   return {
     text: assignmentHeader ? brief.slice(assignmentHeader.length) : visible,
-    sender: { session, purpose, ...(messageId ? { messageId } : {}), ...(updates ? { updates } : {}) },
+    sender: { session, purpose, ...(messageId ? { messageId } : {}),
+      ...(startsTurn ? { startsTurn: true } : {}), ...(updates ? { updates } : {}) },
   };
 }

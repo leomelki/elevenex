@@ -45,6 +45,23 @@ describe('agent messages in the conversation', () => {
     item('final', 'assistant', 25, { text: 'Applied the fix.' }),
   ];
 
+  it('keeps the previous reply done while an agent-triggered turn starts and reloads', () => {
+    const prior = turn.slice(0, 3);
+    const wake = message('wake', 23, { startsTurn: true });
+    const projection = new ChatTranscriptProjection();
+    expect(projection.project(prior, { ...running, awaitingPrompt: true }, fresh)[0]?.status).toBe('done');
+    const live = projection.project([...prior, wake, call('fix', 24)], { ...running, activePromptId: wake.id }, fresh);
+    expect(live).toMatchObject([
+      { id: 'prompt', status: 'done', answer: 'Delegated the review.' },
+      { id: 'wake', status: 'live', sender: { session: child }, prompt: 'Found the failing case.', steps: [{ id: 'fix' }] },
+    ]);
+    const restored = chatExchanges([...prior, wake, turn[4]!], idle, fresh);
+    expect(restored).toMatchObject([
+      { id: 'prompt', status: 'done' },
+      { id: 'wake', status: 'done', answer: 'Applied the fix.' },
+    ]);
+  });
+
   it('continue the turn as a quoted event instead of a new prompt', () => {
     const exchanges = chatExchanges(turn, idle, fresh);
     expect(exchanges).toHaveLength(1);

@@ -169,6 +169,7 @@ export class OrchestratorAgentActions {
         undefined,
         {
           waitForCompletion: false,
+          agentMessage: true,
           beforeDispatch: (disposition) => {
             if (disposition === 'queued') {
               busy = true;

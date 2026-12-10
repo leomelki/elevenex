@@ -28,21 +28,21 @@ export const SESSION_AGENT_UPDATE_REPLY_LIMIT = 16_000;
 /**
  * The authenticated agent that delivered a user-role prompt.
  *
- * An `assignment` asks for work and starts a turn. A `message` (session
- * messages and delegation updates) is context delivered to work in progress:
- * it continues the current turn instead of starting another one.
+ * An `assignment` asks for work. For a `message`, the provider records
+ * whether delivery started a new turn. Older messages continue their turn.
  */
 export interface SessionAgentSender {
   readonly session: SessionAgentReference;
   readonly purpose: 'assignment' | 'message';
   readonly messageId?: string;
+  readonly startsTurn?: true;
   /** Present on Elevenex-generated delegation updates. Older engines send only text. */
   readonly updates?: readonly SessionAgentUpdate[];
 }
 
 /** Whether a user-role record asks for new work rather than continuing the current turn. */
 export function startsSessionTurn(record: { readonly kind: string; readonly sender?: SessionAgentSender }): boolean {
-  return record.kind === 'user' && record.sender?.purpose !== 'message';
+  return record.kind === 'user' && (record.sender?.purpose !== 'message' || record.sender.startsTurn === true);
 }
 
 export type SessionAgentStatus = 'pending' | 'running' | 'waiting' | 'paused' |

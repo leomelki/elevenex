@@ -654,6 +654,9 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
   )
     throw invalid();
   const activePromptId = raw['activePromptId'] === undefined ? undefined : chatText(raw['activePromptId']);
+  const awaitingPrompt = raw['awaitingPrompt'] === true;
+  if (raw['awaitingPrompt'] !== undefined && (!awaitingPrompt || phase !== 'running' || activePromptId !== undefined))
+    throw invalid();
   if (activePromptId !== undefined && (!activePromptId || (phase !== 'running' && phase !== 'waiting')))
     throw invalid();
   const permission =
@@ -685,6 +688,7 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
   return {
     provider: chatText(raw["provider"]),
     ...(activePromptId === undefined ? {} : { activePromptId }),
+    ...(awaitingPrompt ? { awaitingPrompt: true } : {}),
     ...(raw["browserElements"] === undefined ? {} : { browserElements: bool(raw["browserElements"]) }),
     ...(raw['settledDeliveryId'] === undefined ? {} : { settledDeliveryId: chatDeliveryId(raw['settledDeliveryId']) }),
     ...(raw['historyRewrite'] === undefined ? {} : { historyRewrite: chatText(raw['historyRewrite'], 64) }),

@@ -1,0 +1,56 @@
+<article [attr.aria-label]="headingLabel()" [class.arriving]="isNew()">
+  <header>
+    <ng-template #label>
+      <span class="marks" aria-hidden="true">
+        @for (mark of marks(); track $index) {
+          <ex-agent-mark [harness]="mark.selection?.provider" mark="A" appearance="tinted" />
+        }
+      </span>
+      <span class="sender">
+        <strong>{{ title() }}</strong>
+        <span>{{ heading().verb }}</span>
+        @if (heading().status; as status) { <ex-status-glyph [status]="status" [size]="12" aria-hidden="true" /> }
+      </span>
+    </ng-template>
+    @if (expandable()) {
+      <button #toggleButton type="button" class="label toggle"
+        [attr.aria-label]="headingLabel()" [attr.aria-expanded]="expanded()" [attr.aria-controls]="bodyId" (click)="toggle()">
+        <ng-container [ngTemplateOutlet]="label" />
+        <ex-icon name="chevron-right" class="chevron" [size]="12" />
+      </button>
+    } @else {
+      <span class="label"><ng-container [ngTemplateOutlet]="label" /></span>
+    }
+    @if (time()) { <time class="header-time">{{ time() }}</time> }
+    <span #opener class="open-session" [attr.data-agent-session]="sender().session.sessionId">
+      <ex-icon-button icon="forward" size="sm" [label]="'Open ' + title()"
+        [disabled]="controlsDisabled()" (pressed)="open(opener)" />
+    </span>
+  </header>
+  <div class="body-size" exAutoHeight>
+    <div [id]="bodyId">
+      @if (expanded()) {
+        <div class="body" [class.reveal]="interacted()">
+          <div #messageContent class="message-content">
+            @if (replies().length > 1) {
+              @for (reply of replies(); track $index) {
+                <ex-agent-work-reply [reply]="reply" [clamp]="false" [controlsDisabled]="controlsDisabled()"
+                  (requested)="requested.emit($event)" (layoutChanging)="layoutChanging.emit($event)"
+                  (copyCode)="copyCode.emit($event)" (openLink)="openLink.emit($event)" />
+              }
+            } @else {
+              <ng-container [ngTemplateOutlet]="body()" />
+            }
+          </div>
+          <footer [class.long-body]="longBody()">
+            <button type="button" class="less" (click)="collapse()">Show less</button>
+            @if (time()) { <time class="body-time">{{ time() }}</time> }
+          </footer>
+        </div>
+      } @else {
+        <p #previewElement class="preview" [class.reveal]="interacted()" [class.clickable]="expandable()"
+          (pointerup)="togglePreview($event)">{{ preview() }}</p>
+      }
+    </div>
+  </div>
+</article>

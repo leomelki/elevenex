@@ -47,16 +47,18 @@ retained parent window.
 
 ### Messages from other agents
 
-A turn follows requested work. A person's prompt or an agent assignment
-(`sender.purpose === 'assignment'`) starts a turn. A session message or
-Elevenex delegation update (`sender.purpose === 'message'`) continues the
-current turn, even when the harness starts a new provider run to read it.
+A person's prompt or an agent assignment starts a turn. A session message
+or delegation update starts a turn when the provider dispatches it as a new
+run (`sender.startsTurn`). The disclosure in the prompt lane shows the
+sender and a preview. Expand it to read the message and open the sender's
+conversation. Live steering and older messages without a recorded boundary
+stay in the current turn.
 `startsChatTurn` in `session-chat-turn-boundary.ts` is the renderer's only
 turn boundary; the engine's `desktop-chat-turn-boundary.ts` applies the same
 rule to compact turns, history windows, change spans and `activePromptId`.
 
-A delivered message is a quoted event in the turn's timeline, not a user
-bubble: **X sent a message**, or **X finished**, **X failed** or **X needs you**
+A same-turn message is a quoted event in the timeline.
+It reads **X sent a message**, **X finished**, **X failed** or **X needs you**
 for each child in a delegation update, with the reply in place and an action to
 open that session. When a wait receipt and an automatic completion report the
 same assignment in a turn, the timeline keeps one row at the first receipt.

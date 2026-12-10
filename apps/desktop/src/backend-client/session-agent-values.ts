@@ -87,11 +87,14 @@ export function parseAgentSender(value: unknown): SessionAgentSender {
   const row = chatObject(value);
   const purpose = enumeration(row['purpose'], ['assignment', 'message']);
   const updates = optional(row, 'updates', items => list(items, SESSION_AGENT_UPDATE_LIMIT, parseAgentUpdate));
+  const startsTurn = optional(row, 'startsTurn', trueValue);
   if (updates && (purpose !== 'message' || !updates.length)) throw invalid();
+  if (startsTurn && purpose !== 'message') throw invalid();
   return {
     session: parseAgentReference(row['session']),
     purpose,
     messageId: optional(row, 'messageId', messageId),
+    ...(startsTurn ? { startsTurn } : {}),
     updates,
   };
 }

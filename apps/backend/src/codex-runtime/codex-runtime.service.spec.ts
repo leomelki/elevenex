@@ -17,6 +17,7 @@ import { CodexAppServerClient, CodexAppServerResponseError } from './codex-app-s
 import type { CodexAppServerNotification } from './codex-app-server.js';
 import { chatWork } from '../desktop-workspace/desktop-chat-work.js';
 import type { TurnChangesService } from '../agent-runtime/turn-changes.service.js';
+import { sessionAgentPrompt, splitSessionAgentPrompt } from '../sessions/session-agent-message.js';
 
 describe('CodexRuntimeService', () => {
   const terminalList = 'thread/backgroundTerminals/list';
@@ -1698,7 +1699,8 @@ describe('CodexRuntimeService', () => {
     const queued = [
       {
         id: 'executed',
-        prompt: 'perform the side effect',
+        prompt: sessionAgentPrompt('perform the side effect', { sessionId: 9 }, 'message'),
+        agentMessage: true,
         queuedAt: '2026-10-23T11:00:00Z',
       },
       {
@@ -1716,7 +1718,11 @@ describe('CodexRuntimeService', () => {
     await service.resumePendingPrompts(7);
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(wire.turnStartParams).toMatchObject({
-      input: [{ type: 'text', text: queued[0].prompt }],
+      input: [{ type: 'text', text: expect.any(String) }],
+    });
+    const firstInput = (wire.turnStartParams as { input: { text: string }[] }).input[0].text;
+    expect(splitSessionAgentPrompt(firstInput)).toMatchObject({
+      text: 'perform the side effect', sender: { session: { sessionId: 9 }, startsTurn: true },
     });
     wire.notificationHandler({
       method: 'item/completed',
@@ -1759,7 +1765,7 @@ describe('CodexRuntimeService', () => {
         .filter(([method]) => method === 'turn/start')
         .map(([, params]) => (params as any).input),
     ).toEqual([
-      [{ type: 'text', text: queued[0].prompt }],
+      [{ type: 'text', text: firstInput }],
       [{ type: 'text', text: queued[1].prompt }],
     ]);
     wire.notificationHandler({
@@ -2545,7 +2551,8 @@ describe('CodexRuntimeService', () => {
       },
       {
         id: 'queued-2',
-        prompt: 'Use this guidance now',
+        prompt: sessionAgentPrompt('Use this guidance now', { sessionId: 9 }, 'message'),
+        agentMessage: true,
         queuedAt: new Date().toISOString(),
       },
     ];
@@ -2569,7 +2576,7 @@ describe('CodexRuntimeService', () => {
     expect(appServer.request).toHaveBeenCalledWith('turn/steer', {
       threadId: 'thread-1',
       expectedTurnId: 'turn-1',
-      input: [{ type: 'text', text: 'Use this guidance now' }],
+      input: [{ type: 'text', text: sessionAgentPrompt('Use this guidance now', { sessionId: 9 }, 'message') }],
     });
     expect(interrupt).not.toHaveBeenCalled();
     expect(state.pendingPrompts).toEqual([

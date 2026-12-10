@@ -9,6 +9,9 @@ import { PiSessionRuntime } from './pi-session-runtime.js';
 import type { PiSessionRuntimeEvent } from './pi-runtime.types.js';
 import { buildAugmentedEnvAsync } from '../config/system-paths.js';
 import type { TurnChangesService } from '../agent-runtime/turn-changes.service.js';
+import {
+  candidatePiAgentTurn, PI_AGENT_TURN_MARKER, sessionAgentPrompt, splitSessionAgentPrompt,
+} from '../sessions/session-agent-message.js';
 
 jest.mock('../session-title/session-title.service.js', () => ({
   SessionTitleService: jest.fn(),
@@ -268,6 +271,34 @@ function createService(options?: {
 }
 
 describe('PiRuntimeService lifecycle', () => {
+  it('projects native-confirmed Pi steering races in live and saved history', async () => {
+    const { service, sessions } = createService();
+    const directory = await mkdtemp(join(tmpdir(), 'elevenex-pi-turn-'));
+    const path = join(directory, 'pi.jsonl');
+    const id = '12345678-4444-4444-8444-123456789abc';
+    const prompt = candidatePiAgentTurn(sessionAgentPrompt('Review the fix.', { sessionId: 7 }, 'message'), id);
+    const message = { role: 'user', timestamp: 100, content: [{ type: 'text', text: prompt }] };
+    const liveMessage = () => ({ type: 'message_end', message });
+    const boundary = (content?: string) => splitSessionAgentPrompt(content ?? '').sender?.startsTurn;
+    try {
+      sessions.findOne.mockResolvedValue({ ...await sessions.findOne(1), piSessionPath: path });
+      await writeFile(path, [
+        { type: 'session', id: 'pi-session' },
+        { type: 'message', id: 'steered', parentId: null, message },
+        { type: 'custom', id: 'marker', parentId: 'steered', customType: PI_AGENT_TURN_MARKER, data: id },
+        { type: 'message', id: 'started', parentId: 'marker', message: { ...message, timestamp: 200 } },
+      ].map(entry => JSON.stringify(entry)).join('\n'));
+      emitPiEvent(service, 1, liveMessage());
+      (service as any).handleExtensionUiRequest(1, { method: 'setStatus', statusKey: PI_AGENT_TURN_MARKER, statusText: id });
+      emitPiEvent(service, 1, { type: 'message_end', message: { ...message, timestamp: 200 } });
+      expect((await service.getRuntimeState(1)).liveItems.map(item => boundary(item.content))).toEqual([undefined, true]);
+      expect((await service.getHistory(1)).map(item => boundary(item.content))).toEqual([undefined, true]);
+    } finally {
+      await service.onModuleDestroy();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it.each([false, true])('waits for native settlement and preserves the final outcome (retry succeeds: %s)', async recovers => {
     jest.useRealTimers();
     const { service, sessions } = createService({ piVersion: '1.7.0' });

@@ -43,6 +43,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { SessionsService } from '../sessions/sessions.service.js';
 import type { AgentImageInput, AgentPromptOptions } from '../agent-runtime/agent-runtime.types.js';
+import { markSessionAgentTurn } from '../sessions/session-agent-message.js';
 import { QueuedPromptDispatches } from '../agent-runtime/queued-prompt-dispatches.js';
 import type {
   AgentForkConversationRequest,
@@ -1786,7 +1787,7 @@ export class CodexRuntimeService
   }
 
   private queuePromptIfBusy(
-    sessionId: number, prompt: string, images: AgentImageInput[], beforeDispatch?: AgentPromptOptions['beforeDispatch'],
+    sessionId: number, prompt: string, images: AgentImageInput[], options: AgentPromptOptions,
   ): boolean {
     if (this.unconfirmedStops.has(sessionId)) {
       this.emitRunState(sessionId);
@@ -1796,13 +1797,14 @@ export class CodexRuntimeService
       this.activeRuns.has(sessionId) ||
       this.runtimeStates.get(sessionId)?.queuePaused
     ) {
-      beforeDispatch?.('queued');
+      options.beforeDispatch?.('queued');
       const state = this.ensureRuntimeState(sessionId);
       state.pendingPrompts = [
         ...state.pendingPrompts,
         {
           id: randomUUID(),
           prompt,
+          ...(options.agentMessage ? { agentMessage: true as const } : {}),
           queuedAt: new Date().toISOString(),
           ...(images.length ? { images } : {}),
         },
@@ -1851,7 +1853,7 @@ export class CodexRuntimeService
     }
     if (options?.requireSteering)
       throw new ConflictException('No active turn can accept live steering.');
-    if (this.queuePromptIfBusy(sessionId, trimmedPrompt, validatedImages, beforeDispatch)) {
+    if (this.queuePromptIfBusy(sessionId, trimmedPrompt, validatedImages, options)) {
       onAccepted?.('queued');
       return;
     }
@@ -1907,7 +1909,7 @@ export class CodexRuntimeService
     const resolvedWorktreePath = worktreePath;
     this.assertNotRewinding(sessionId);
     // A concurrent cold send can claim the turn while we load its session.
-    if (this.queuePromptIfBusy(sessionId, trimmedPrompt, validatedImages, beforeDispatch)) {
+    if (this.queuePromptIfBusy(sessionId, trimmedPrompt, validatedImages, options)) {
       onAccepted?.('queued');
       return;
     }
@@ -1986,7 +1988,9 @@ export class CodexRuntimeService
     try {
       changeCapture = await this.turnChanges?.begin(sessionId, 'codex', resolvedWorktreePath);
       if (!ownsSession() || abortController.signal.aborted || activeRun.interruptRequested) return;
-      const built = await this.buildCodexInput(resolvedWorktreePath, trimmedPrompt, validatedImages);
+      const built = await this.buildCodexInput(
+        resolvedWorktreePath, markSessionAgentTurn(trimmedPrompt, options.agentMessage), validatedImages,
+      );
       stagedImageDir = built.tempDir;
 
       for await (const event of this.runTurnOnAppServer(
@@ -2416,6 +2420,7 @@ export class CodexRuntimeService
         next.prompt,
         undefined,
         next.images,
+        ...(next.agentMessage ? [{ agentMessage: true as const }] : []),
       ).catch((error) => {
         this.logger.error(
           `Queued Codex prompt failed session=${sessionId}: ${String(error)}`,

@@ -26,6 +26,7 @@ import type { ChatHistoryRequest } from "../conversation.models";
 interface Reminder {
   readonly id: string;
   readonly text: string;
+  readonly sender?: string;
 }
 interface ReadingAnchor {
   readonly element: Element;
@@ -716,10 +717,11 @@ export class ChatScrollComponent {
     const useful = candidate && viewport.height >= 240 &&
       (!next || next.getBoundingClientRect().top > probe) &&
       viewport.top - candidate.getBoundingClientRect().bottom >= distance - (retained ? 24 : 0);
-    const text = useful
+    const sender = candidate?.dataset['agentPrompt'];
+    const text = useful && sender ? 'Message from ' + sender : useful
       ? (candidate.querySelector(".content")?.textContent ?? candidate.textContent)?.trim() ?? ""
       : "";
-    this.setReminder(text ? { id, text } : null);
+    this.setReminder(text ? { id, text, sender } : null);
   }
   private deferScrollUpdates(): void {
     clearTimeout(this.scrollSettleTimer);

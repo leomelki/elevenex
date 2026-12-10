@@ -1,4 +1,5 @@
 import { antigravityCommands, discoverAntigravityCommands } from './antigravity-commands.js';
+import { markSessionAgentTurn } from '../sessions/session-agent-message.js';
 import {
   BadRequestException,
   ConflictException,
@@ -715,13 +716,14 @@ export class AntigravityRuntimeProvider
         throw new BadRequestException(
           'The Antigravity queue has too many image attachments.',
         );
-      options?.beforeDispatch?.();
+      options?.beforeDispatch?.('queued');
       entry.pendingPrompts.push({
         id: randomUUID(),
         prompt,
         visiblePrompt: titlePrompt,
         images,
         queuedAt: new Date().toISOString(),
+        ...(options?.agentMessage ? { agentMessage: true as const } : {}),
       });
       if (entry.stopping) entry.queuePaused = true;
       this.emitState(entry.id);
@@ -1041,7 +1043,7 @@ export class AntigravityRuntimeProvider
     });
     const completed = this.ownRun(
       entry,
-      this.run(entry, session, prompt, visiblePrompt, images, {
+      this.run(entry, session, markSessionAgentTurn(prompt, options?.agentMessage), visiblePrompt, images, {
         resolve: resolveReceipt,
         reject: rejectReceipt,
       }, options),
@@ -1867,6 +1869,7 @@ export class AntigravityRuntimeProvider
         next.prompt,
         next.visiblePrompt,
         next.images,
+        ...(next.agentMessage ? [{ agentMessage: true as const }] : []),
       ).receipt;
     } catch (error) {
       clearDispatch();

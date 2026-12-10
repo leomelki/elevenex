@@ -1,4 +1,5 @@
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
+import { markSessionAgentTurn } from '../sessions/session-agent-message.js';
 import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
 import { nativeArtefactDirectoryInstructions } from '../mcp/artefact-instructions.js';
 import { resolveNativeArtefactDirectory } from '../task-artefacts/task-artefact-target.js';
@@ -2641,8 +2642,7 @@ export class ClaudeRuntimeService
         sessionId,
         trimmedPrompt,
         validatedImages,
-        options.human,
-        options.beforeDispatch,
+        options,
       );
       options.onAccepted?.('queued');
       return;
@@ -2880,7 +2880,7 @@ export class ClaudeRuntimeService
           changeCapture = await this.turnChanges?.begin(sessionId, 'claude', session.worktreePath, state.claudeSessionId);
           if (!run.interruptRequested && this.activeRuns.get(sessionId) === run) await runtime.submitTurn(
             this.buildSdkUserMessage(
-              trimmedPrompt,
+              markSessionAgentTurn(trimmedPrompt, options.agentMessage),
               validatedImages,
               options.human,
             ),
@@ -2964,8 +2964,7 @@ export class ClaudeRuntimeService
     sessionId: number,
     prompt: string,
     images: ClaudeImageInput[],
-    human = false,
-    beforeDispatch?: AgentPromptOptions['beforeDispatch'],
+    options: AgentPromptOptions,
   ): Promise<void> {
     const generation = this.sessionGenerations.get(sessionId);
     const existingSession = await this.sessionsService.findOne(sessionId);
@@ -2974,13 +2973,14 @@ export class ClaudeRuntimeService
         existingSession.status === 'archived')
       throw new ConflictException('This session was closed. Reopen its task before continuing.');
     const existingState = this.ensureSessionState(sessionId, existingSession);
-    beforeDispatch?.('queued');
+    options.beforeDispatch?.('queued');
     existingState.pendingPrompts = [
       ...existingState.pendingPrompts,
       {
         id: randomUUID(),
         prompt,
-        human,
+        human: options.human ?? false,
+        ...(options.agentMessage ? { agentMessage: true as const } : {}),
         queuedAt: new Date().toISOString(),
         ...(images.length ? { images } : {}),
       },
@@ -3913,6 +3913,7 @@ export class ClaudeRuntimeService
       if (this.runtimeStates.get(sessionId) !== state || this.invalidatedSessions.has(sessionId)) return;
       void this.submitPrompt(sessionId, next.prompt, undefined, next.images, {
         human: next.human,
+        agentMessage: next.agentMessage,
       }).catch((error) => {
         this.logger.error(
           `Pending prompt drain failed session=${sessionId}: ${

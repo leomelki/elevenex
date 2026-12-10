@@ -76,6 +76,7 @@ export function submitSessionPrompt(
     beforeDispatch?: () => void;
     recordDelivery?: (delivery: 'accepted' | 'failed', disposition?: AgentPromptDisposition) => void;
     titlePrompt?: string;
+    agentMessage?: true;
   },
 ): Promise<AgentPromptDisposition | undefined> {
   options.signal.throwIfAborted();
@@ -95,6 +96,7 @@ export function submitSessionPrompt(
       .submitPrompt(sessionId, prompt, options.titlePrompt, undefined, {
         waitForCompletion: false,
         queue: options.queue,
+        ...(options.agentMessage ? { agentMessage: true } : {}),
         ...(options.beforeDispatch ? { beforeDispatch: options.beforeDispatch } : {}),
         ...(options.preferSteering ? { preferSteering: true } : {}),
         ...(options.requireSteering ? { requireSteering: true } : {}),

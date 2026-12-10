@@ -22,13 +22,13 @@
     class="reminder"
     [class.arming]="arming()"
     [class.peek]="peek()"
-    aria-label="Your message for the reply in view"
+    [attr.aria-label]="pin.sender ? 'Agent message for the reply in view' : 'Your message for the reply in view'"
   >
     <div class="scrim" aria-hidden="true"></div>
     <button
       type="button"
       class="surface"
-      [attr.aria-label]="'Back to your message: ' + pin.text"
+      [attr.aria-label]="pin.sender ? 'Back to ' + pin.text : 'Back to your message: ' + pin.text"
       [attr.aria-expanded]="peek()"
       (pointerenter)="startPeek($event)"
       (pointerleave)="endPeek()"

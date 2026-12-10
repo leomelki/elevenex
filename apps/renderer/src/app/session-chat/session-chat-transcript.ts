@@ -308,9 +308,10 @@ function projectExchanges(
     const completed = continuation.length ? undefined : saved;
     const current = atLiveTail && index === groups.length - 1;
     const active = state?.activePromptId;
+    const ownPending = group.id === pending?.id ? pending : undefined;
     const live = !completed &&
       (state?.phase === "running" || state?.phase === "waiting") &&
-      (active ? group.id === (owners.get(active) ?? active) : current);
+      (active ? group.id === (owners.get(active) ?? active) : current && (!state.awaitingPrompt || !!ownPending));
     // A history slice can belong to the active turn without receiving live rows.
     const liveUpdates = live && atLiveTail;
     const signature = JSON.stringify([
@@ -320,7 +321,6 @@ function projectExchanges(
       state?.provider, author, fresh.has(group.id),
     ]);
     const previous = cache?.turns.get(group.id);
-    const ownPending = group.id === pending?.id ? pending : undefined;
     const sameTurn = previous?.signature === signature && previous.pending === ownPending && previous.work === activity;
     // Compact history owns its reply and work records. Only raw turns can
     // acquire a tool receipt across a later prompt, so skip rebuilding sealed

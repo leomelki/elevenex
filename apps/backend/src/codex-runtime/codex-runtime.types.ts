@@ -121,6 +121,7 @@ export interface CodexRuntimeState {
   pendingPrompts: {
     id: string;
     prompt: string;
+    agentMessage?: true;
     queuedAt: string;
     images?: AgentImageInput[];
   }[];

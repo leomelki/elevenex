@@ -1,6 +1,7 @@
 import { NgTemplateOutlet } from '@angular/common';
 import type { SessionAgentReference } from '@elevenex/shared';
 import { AgentAssignmentComponent } from '../agents/agent-assignment.component';
+import { AgentWakeMessageComponent } from '../agents/agent-wake-message.component';
 import { AgentMarkComponent } from '../composer/agent-mark.component';
 import { agentControl, sessionAgentTitle, type AgentWorkIntent } from '../agents/agent-work.models';
 import {
@@ -31,6 +32,7 @@ import { AttachmentsComponent } from "./attachments.component";
 import { ButtonComponent } from '../../ui';
 import { MentionComponent } from '../composer/mention.component';
 import { ElementProseComponent } from '../element/element-prose.component';
+import { MarkdownComponent } from '../markdown/markdown.component';
 
 function navigationState(exchange: ChatExchange): TurnNavigationItem['state'] {
   if (exchange.status === 'live') return 'live';
@@ -38,11 +40,17 @@ function navigationState(exchange: ChatExchange): TurnNavigationItem['state'] {
   return exchange.files?.length ? 'changes' : undefined;
 }
 
+function navigationLabel(exchange: ChatExchange): string {
+  return exchange.projection?.navigationLabel ??
+    (exchange.sender?.startsTurn ? 'Message from ' + sessionAgentTitle(exchange.sender.session) : exchange.prompt);
+}
+
 @Component({
   selector: "ex-chat",
   imports: [
     NgTemplateOutlet,
     AgentAssignmentComponent,
+    AgentWakeMessageComponent,
     AgentMarkComponent,
     ButtonComponent,
     AttachmentsComponent,
@@ -50,6 +58,7 @@ function navigationState(exchange: ChatExchange): TurnNavigationItem['state'] {
     TurnNavComponent,
     ChatScrollComponent,
     MessageComponent,
+    MarkdownComponent,
     MentionComponent,
     ElementProseComponent,
   ],
@@ -114,9 +123,9 @@ export class ChatComponent {
       if (previous && exchanges.length === previous.value.length && exchanges.every((exchange, index) => {
         if (exchange === previous.source[index]) return true;
         const marker = previous.value[index]!;
-          return marker.id === exchange.id && marker.label === (exchange.projection?.navigationLabel ?? exchange.prompt) && marker.state === navigationState(exchange);
+        return marker.id === exchange.id && marker.label === navigationLabel(exchange) && marker.state === navigationState(exchange);
       })) return previous.value;
-      return exchanges.map(exchange => ({ id: exchange.id, label: exchange.projection?.navigationLabel ?? exchange.prompt, state: navigationState(exchange) }));
+      return exchanges.map(exchange => ({ id: exchange.id, label: navigationLabel(exchange), state: navigationState(exchange) }));
     },
   }).asReadonly();
   focusLastMessage(): void {

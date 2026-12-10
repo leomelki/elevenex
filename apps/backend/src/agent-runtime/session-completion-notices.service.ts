@@ -455,6 +455,7 @@ export class SessionCompletionNoticesService
           signal: this.shutdown.signal,
           queue: mode === 'queue',
           preferSteering: mode === 'prefer-steering',
+          ...(!leadUpdate ? { agentMessage: true } : {}),
           ...(leadUpdate ? { beforeDispatch: () => { if (!this.outbox.mayDeliverLeadEvents(recipientId, claimed)) throw new Error('Lead ownership changed before delivery.'); } } : {}),
           recordDelivery: (delivery) => {
             if (!claimed.length) return;

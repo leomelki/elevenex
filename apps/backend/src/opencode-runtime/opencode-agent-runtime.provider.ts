@@ -1,3 +1,4 @@
+import { markSessionAgentTurn } from '../sessions/session-agent-message.js';
 import {
   elevenexMcpUrl,
   SESSION_TOOL_INSTRUCTIONS,
@@ -1055,6 +1056,7 @@ export class OpenCodeAgentRuntimeProvider
           id: randomUUID(),
           prompt,
           queuedAt: new Date().toISOString(),
+          ...(options?.agentMessage ? { agentMessage: true as const } : {}),
           ...(images?.length ? { images } : {}),
         },
       ];
@@ -1105,7 +1107,7 @@ export class OpenCodeAgentRuntimeProvider
     ]);
     let acknowledge!: () => void;
     const receipt = options?.beforeDispatch ? new Promise<void>(resolve => { acknowledge = resolve; }) : undefined;
-    entry.run = this.run(entry, signal, prompt, titlePrompt, images, options?.beforeDispatch ? {
+    entry.run = this.run(entry, signal, markSessionAgentTurn(prompt, options?.agentMessage), titlePrompt, images, options?.beforeDispatch ? {
       beforeDispatch: options.beforeDispatch,
       acknowledge: () => { options.onAccepted?.('running'); acknowledge(); },
     } : undefined).finally(
@@ -1508,7 +1510,8 @@ export class OpenCodeAgentRuntimeProvider
   ): Promise<void> {
     const finishDispatch = this.queuedDispatches.begin(state, prompt);
     try {
-      await this.submitPrompt(sessionId, prompt.prompt, undefined, prompt.images);
+      await this.submitPrompt(sessionId, prompt.prompt, undefined, prompt.images,
+        ...(prompt.agentMessage ? [{ agentMessage: true as const }] : []));
     } finally {
       // A startup failure or interruption before the turn registered has no run cleanup.
       if (!this.entries.get(sessionId)?.run && finishDispatch() && this.states.get(sessionId) === state)

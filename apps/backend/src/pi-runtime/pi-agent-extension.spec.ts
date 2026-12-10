@@ -3,6 +3,7 @@ import elevenexAgentExtension from './pi-agent-extension.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { readFile } from 'fs/promises';
 import { orchestratorToolNames } from '../orchestrators/host-tools.js';
+import { candidatePiAgentTurn, PI_AGENT_TURN_MARKER, sessionAgentPrompt } from '../sessions/session-agent-message.js';
 
 jest.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
   Client: jest.fn(),
@@ -29,6 +30,7 @@ describe('Pi mission extension', () => {
     registerTool: jest.Mock;
     setActiveTools: jest.Mock;
     getActiveTools: jest.Mock;
+    appendEntry: jest.Mock;
   };
   const status = jest.fn();
 
@@ -53,6 +55,7 @@ describe('Pi mission extension', () => {
       registerTool: jest.fn(),
       setActiveTools: jest.fn(),
       getActiveTools: jest.fn(() => ['read', 'bash', 'edit', 'write']),
+      appendEntry: jest.fn(),
     };
     elevenexAgentExtension(pi);
   });
@@ -168,6 +171,19 @@ describe('Pi mission extension', () => {
       systemPrompt: expect.stringContaining('get_current_session'),
     });
     expect(readFile).not.toHaveBeenCalled();
+  });
+
+  it('records a candidate only when it triggers a native run', async () => {
+    codingSession();
+    const id = '12345678-4444-4444-8444-123456789abc';
+    const trigger = handlers.get('before_agent_start')!;
+    const context = { ui: { setStatus: status } };
+    const prompt = sessionAgentPrompt('Review the fix.', { sessionId: 7 }, 'message');
+    await trigger({ prompt, systemPrompt: 'Native coding prompt' }, context);
+    expect(pi.appendEntry).not.toHaveBeenCalled();
+    await trigger({ prompt: candidatePiAgentTurn(prompt, id), systemPrompt: 'Native coding prompt' }, context);
+    expect(pi.appendEntry).toHaveBeenCalledWith(PI_AGENT_TURN_MARKER, id);
+    expect(status).toHaveBeenCalledWith(PI_AGENT_TURN_MARKER, id);
   });
 
   it('keeps coding sessions usable if the Elevenex connection fails', async () => {

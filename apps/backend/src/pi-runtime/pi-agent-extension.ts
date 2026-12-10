@@ -4,6 +4,7 @@ import { readFile } from 'fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { orchestratorToolNames } from '../orchestrators/host-tools.js';
+import { PI_AGENT_TURN_MARKER, piAgentTurnCandidate } from '../sessions/session-agent-message.js';
 
 interface PiUsage {
   input: number;
@@ -59,6 +60,7 @@ interface PiExtensionApi {
   }): void;
   setActiveTools(names: string[]): void;
   getActiveTools(): string[];
+  appendEntry(customType: string, data: unknown): void;
 }
 
 /** Native telemetry and Elevenex tools; missions additionally restrict native coding tools. */
@@ -261,11 +263,21 @@ export default function elevenexAgentExtension(pi: PiExtensionApi): void {
     ctx.ui.setStatus('elevenex_agent_ready', 'ready');
   });
 
-  pi.on('before_agent_start', async (event) => ({
-    systemPrompt: isLead || isMission
-      ? await readFile(process.env.ELEVENEX_AGENT_PROMPT!, 'utf8')
-      : `${(event as { systemPrompt: string }).systemPrompt}\n\n${SESSION_TOOL_INSTRUCTIONS}`,
-  }));
+  pi.on('before_agent_start', async (event, ctx) => {
+    const start = event as { prompt?: string; systemPrompt: string } | undefined;
+    const candidate = typeof start?.prompt === 'string' ? piAgentTurnCandidate(start.prompt) : undefined;
+    if (candidate) {
+      // This hook only runs for the native run's trigger. The same RPC sent
+      // while streaming can enter the steer queue without calling this hook.
+      pi.appendEntry(PI_AGENT_TURN_MARKER, candidate);
+      ctx.ui.setStatus(PI_AGENT_TURN_MARKER, candidate);
+    }
+    return {
+      systemPrompt: isLead || isMission
+        ? await readFile(process.env.ELEVENEX_AGENT_PROMPT!, 'utf8')
+        : `${start?.systemPrompt ?? ''}\n\n${SESSION_TOOL_INSTRUCTIONS}`,
+    };
+  });
 
   pi.on('session_shutdown', async () => {
     const closing = client;

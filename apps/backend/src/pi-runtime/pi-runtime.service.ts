@@ -1,5 +1,8 @@
 import { applyPiActivity } from './pi-activity.js';
 import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
+import {
+  candidatePiAgentTurn, markSessionAgentTurn, PI_AGENT_TURN_MARKER, piAgentTurnCandidate,
+} from '../sessions/session-agent-message.js';
 import type { PiMcpStatus } from './pi-mcp-bridge.js';
 import { piThinkingLevels } from './pi-thinking-levels.js';
 import type { ClaudeMcpSnapshot } from '../claude-runtime/claude-runtime.types.js';
@@ -620,7 +623,7 @@ export class PiRuntimeService
       (options.preferSteering || options.requireSteering) && !options.queue &&
       this.activeRuns.has(sessionId) && !state?.queuePaused && (options.requireSteering || !state?.pendingPrompts.length)
     ) {
-      const disposition = await this.steerActivePrompt(sessionId, trimmedPrompt, normalizedImages);
+      const disposition = await this.steerActivePrompt(sessionId, trimmedPrompt, normalizedImages, options.agentMessage);
       if (disposition) {
         options.onAccepted?.(disposition);
         return;
@@ -635,7 +638,7 @@ export class PiRuntimeService
       this.runtimeStates.get(sessionId)?.queuePaused
     ) {
       options.beforeDispatch?.('queued');
-      this.queuePendingPrompt(sessionId, trimmedPrompt, images);
+      this.queuePendingPrompt(sessionId, trimmedPrompt, images, options.agentMessage);
       options.onAccepted?.('queued');
       return;
     }
@@ -654,7 +657,7 @@ export class PiRuntimeService
       : undefined;
     const task = this.runPrompt(
       sessionId,
-      trimmedPrompt,
+      markSessionAgentTurn(trimmedPrompt, options.agentMessage),
       titlePrompt,
       normalizedImages,
       generation,
@@ -674,6 +677,7 @@ export class PiRuntimeService
     sessionId: number,
     message: string,
     images: Array<Record<string, string>>,
+    agentMessage?: true,
   ): Promise<'steered' | 'running' | undefined> {
     const run = this.activeRuns.get(sessionId);
     const runtime = this.runtimes.get(sessionId)?.runtime;
@@ -683,7 +687,7 @@ export class PiRuntimeService
     try {
       const receipt = await runtime.send<{ disposition?: string } | undefined>({
         type: 'prompt',
-        message,
+        message: agentMessage ? candidatePiAgentTurn(message, randomUUID()) : message,
         streamingBehavior: 'steer',
         ...(images.length ? { images } : {}),
       });
@@ -896,6 +900,7 @@ export class PiRuntimeService
     sessionId: number,
     prompt: string,
     images?: AgentImageInput[],
+    agentMessage?: true,
   ): void {
     const state = this.ensureRuntimeState(sessionId);
     state.pendingPrompts = [
@@ -903,6 +908,7 @@ export class PiRuntimeService
       {
         id: randomUUID(),
         prompt,
+        ...(agentMessage ? { agentMessage } : {}),
         queuedAt: new Date().toISOString(),
         ...(images?.length ? { images } : {}),
       },
@@ -961,7 +967,7 @@ export class PiRuntimeService
       state.pendingPrompts = state.pendingPrompts.filter(prompt => prompt !== selected);
       try {
         const disposition = await this.steerActivePrompt(
-          sessionId, selected.prompt, this.normalizeImages(selected.images),
+          sessionId, selected.prompt, this.normalizeImages(selected.images), selected.agentMessage,
         );
         if (!disposition)
           throw new ConflictException('No active Pi turn can accept live steering.');
@@ -1013,6 +1019,7 @@ export class PiRuntimeService
         next.prompt,
         undefined,
         next.images,
+        ...(next.agentMessage ? [{ agentMessage: true as const }] : []),
       ).catch((error) => {
         this.logger.error(
           `Queued Pi prompt failed session=${sessionId}: ${String(error)}`,
@@ -1705,7 +1712,10 @@ export class PiRuntimeService
     // Reuse the streamed identity when publishing the final message.
     const id = message.role === 'assistant' && state.streamingAssistantMessageId
       ? state.streamingAssistantMessageId : this.liveMessageId(state, message);
-    for (const item of this.messageToTranscriptItems(message, id)) {
+    for (const row of this.messageToTranscriptItems(message, id)) {
+      const stateMarker = state.agentTurnCandidate;
+      const item = this.confirmAgentTurn(row, stateMarker);
+      if (item !== row) state.agentTurnCandidate = undefined;
       const type =
         item.kind === 'tool_result'
           ? 'tool_result'
@@ -1824,6 +1834,11 @@ export class PiRuntimeService
     sessionId: number,
     request: PiRpcExtensionUiRequest,
   ): void {
+    if (request.method === 'setStatus' && request.statusKey === PI_AGENT_TURN_MARKER) {
+      if (typeof request.statusText === 'string')
+        this.ensureRuntimeState(sessionId).agentTurnCandidate = request.statusText;
+      return;
+    }
     if (request.method === 'setStatus' && request.statusKey === 'elevenex_mcp_servers') {
       try {
         const statuses = JSON.parse(String(request.statusText));
@@ -2357,12 +2372,17 @@ export class PiRuntimeService
   ): ClaudeTranscriptItem[] {
     const result: ClaudeTranscriptItem[] = [];
     const messageIds = new Map<string, number>();
+    let agentTurnCandidate: string | undefined;
     const leaf = leafId === undefined ? entries.length - 1
       : leafId === null ? -1 : entries.findIndex(entry => entry.id === leafId);
     for (const index of piSessionBranch(entries, leaf)) {
       const entry = entries[index];
       const type = entry.type;
       const entryId = this.piEntryAnchorId(entry, index);
+      if (type === 'custom' && entry.customType === PI_AGENT_TURN_MARKER && typeof entry.data === 'string') {
+        agentTurnCandidate = entry.data;
+        continue;
+      }
       if (type === 'compaction' || type === 'branch_summary') {
         const detail = type === 'compaction' && typeof entry.tokensBefore === 'number' && Number.isSafeInteger(entry.tokensBefore)
           ? entry.tokensBefore + ' tokens before compaction' : '';
@@ -2396,9 +2416,19 @@ export class PiRuntimeService
           ? { ...rawMessage, timestamp: entry.timestamp }
           : rawMessage;
       const id = uniquePiMessageId(this.messageId(message, entryId), messageIds);
-      result.push(...this.messageToTranscriptItems(message, id, entryId));
+      for (const row of this.messageToTranscriptItems(message, id, entryId)) {
+        const item = this.confirmAgentTurn(row, agentTurnCandidate);
+        if (item !== row) agentTurnCandidate = undefined;
+        result.push(item);
+      }
     }
     return result;
+  }
+
+  private confirmAgentTurn(item: ClaudeTranscriptItem, candidate?: string): ClaudeTranscriptItem {
+    if (!candidate || item.kind !== 'user' || !item.content || piAgentTurnCandidate(item.content) !== candidate)
+      return item;
+    return { ...item, content: markSessionAgentTurn(item.content, true) };
   }
 
   private async readPiSessionRecords(

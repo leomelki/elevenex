@@ -1,8 +1,8 @@
 import { startsSessionTurn, type SessionChatItem } from '@elevenex/shared';
 
 /**
- * Turns follow requested work. An agent message continues the current turn;
- * an older engine can still save one as its own compact turn.
+ * The provider's new-turn marker follows the prompt. Compact turns from
+ * older engines can also carry their own boundary.
  */
 export function startsChatTurn(item: Pick<SessionChatItem, 'kind' | 'sender' | 'completedTurn'>): boolean {
   return startsSessionTurn(item) || (item.kind === 'user' && !!item.completedTurn);

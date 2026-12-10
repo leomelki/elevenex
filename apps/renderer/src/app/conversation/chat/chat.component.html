@@ -17,6 +17,9 @@
       } @else if (exchange.prompt || exchange.attachments?.length || exchange.mentions?.length) {
         <ng-template #promptBody>
           <ex-element-prose [text]="exchange.prompt" [resolve]="resolve()" [attachments]="exchange.attachments ?? []" (openLink)="openLink.emit($event)" />
+          <ng-container [ngTemplateOutlet]="promptExtras" />
+        </ng-template>
+        <ng-template #promptExtras>
           @if (exchange.mentions?.length) {
             <div
               class="message-mentions"
@@ -47,6 +50,19 @@
             [controlsDisabled]="agentNavigationDisabled()" (requested)="agentRequested.emit($event)">
             <ng-container [ngTemplateOutlet]="promptBody" />
           </ex-agent-assignment>
+        } @else if (exchange.sender?.startsTurn) {
+          <ng-template #wakeBody>
+            <ex-markdown [source]="exchange.prompt" [resolve]="resolve()" [copiedCode]="copiedCode()"
+              (openLink)="openLink.emit($event)" (openFile)="openFile.emit($event)" (openPage)="openPage.emit($event)"
+              (copyCode)="copyCode.emit($event)" />
+            <ng-container [ngTemplateOutlet]="promptExtras" />
+          </ng-template>
+          <ex-agent-wake [attr.data-chat-anchor]="exchange.id + ':prompt'" [attr.data-chat-row]="exchange.id" [messageId]="exchange.id"
+            [sender]="exchange.sender!" [text]="exchange.prompt" [time]="exchange.time || ''"
+            [richBody]="!!(exchange.mentions?.length || exchange.attachments?.length)"
+            [isNew]="!!exchange.isNew" [body]="wakeBody" [controlsDisabled]="agentNavigationDisabled()"
+            (requested)="requestTurnAgent(exchange.id, $event)" (layoutChanging)="scroll()?.keepDisclosurePosition($event)"
+            (copyCode)="copyCode.emit($event)" (openLink)="openLink.emit($event)" />
         } @else {
           <ex-message [attr.data-chat-anchor]="exchange.id + ':prompt'" role="user"
             [messageId]="exchange.id" [isNew]="exchange.isNew || false"

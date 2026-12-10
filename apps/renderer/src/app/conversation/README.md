@@ -113,7 +113,12 @@ Activating the preview opens the full-size viewer.
 
 `ChatExchange` accepts a structured sender, an agent list and returned reply
 receipts. `WorkStep` accepts a board, a quoted reply or a named tool action.
-`AgentWorkReply` is one presentation for every inbound agent message. Its
+`Chat` shows turn-starting agent messages (`sender.startsTurn`) in a compact
+disclosure in the prompt lane. The collapsed preview and full body share a
+stable prompt anchor and the sender's conversation is available from the
+header action.
+
+`AgentWorkReply` presents messages that arrive during an existing turn. Its
 `sender` is an Elevenex session or a harness subagent (`kind: 'native'`, with
 an optional inspect `target`), so both read the same way. `delivery` names how
 it reached the turn (`message`, `assignment`, `completed`, `failed`, `stopped`,
@@ -121,8 +126,9 @@ it reached the turn (`message`, `assignment`, `completed`, `failed`, `stopped`,
 results can carry an `assignmentId` for the transcript adapter to reconcile.
 The heading fits on one line, with the sender followed by the outcome.
 Narrow threads drop the model first. The
-body renders in place, clamped to five lines with a single Show more control;
-focusing a link under the clamp reveals it. A decision offers **Answer**; other
+body renders in place, clamped to five lines with a single Show more control.
+Set `clamp` to false inside an expanded multi-agent disclosure so each reply
+is readable immediately. Focusing a link under the clamp reveals it. A decision offers **Answer**; other
 senders with a target have one icon action that opens the transcript or
 inspects the agent. `withheld` replaces the body with a short note for text the
 harness kept private.

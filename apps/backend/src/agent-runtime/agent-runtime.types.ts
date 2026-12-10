@@ -172,6 +172,8 @@ export type NativeAppLaunchPolicy = 'launch' | 'request' | 'plan';
 export type AgentPromptDisposition = 'running' | 'queued' | 'steered';
 
 export interface AgentPromptOptions {
+  /** Authenticated inbound session message. Providers own its turn boundary. */
+  agentMessage?: true;
   human?: boolean;
   origin?: InteractivePromptOrigin;
   queue?: boolean;

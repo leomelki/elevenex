@@ -370,6 +370,8 @@ export interface SessionChatState {
   readonly settledDeliveryId?: string;
   /** Durable transcript prompt ID for the current foreground turn, when known. */
   readonly activePromptId?: string;
+  /** The provider has opened a run and has yet to publish its first row. */
+  readonly awaitingPrompt?: true;
   /** Present on engines supporting mark-seen; null means no unseen completion. */
   readonly unseenCompletionAt?: string | null;
   /** Explicit send can resolve at most eight session identities into context. */

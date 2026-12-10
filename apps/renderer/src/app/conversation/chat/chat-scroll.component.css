@@ -48,6 +48,7 @@
 }
 .history-status button { color: var(--accent); }
 .content {
+  container: chat-transcript / inline-size;
   display: flex;
   flex-direction: column;
   gap: var(--chat-exchange-gap, var(--space-8));

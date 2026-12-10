@@ -630,6 +630,7 @@ export interface ClaudeImageInput {
 export interface ClaudePendingPrompt {
   id: string;
   prompt: string;
+  agentMessage?: true;
   queuedAt: string;
   human?: boolean;
   images?: ClaudeImageInput[];

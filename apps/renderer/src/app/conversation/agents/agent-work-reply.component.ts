@@ -44,6 +44,7 @@ export class AgentWorkReplyComponent {
   readonly reply = input.required<AgentWorkReply>();
   readonly handoff = input(false);
   readonly active = input(true);
+  readonly clamp = input(true);
   readonly controlsDisabled = input(false);
   readonly copiedCode = input<string | null>(null);
   readonly requested = output<AgentWorkIntent>();
@@ -55,7 +56,7 @@ export class AgentWorkReplyComponent {
   private readonly measured = signal<boolean | undefined>(undefined);
   protected readonly hasText = computed(() => !this.reply().withheld && !!this.reply().text.trim());
   /** Whether the body is taller than its clamp, so a toggle has something to reveal. */
-  protected readonly overflowing = computed(() => this.hasText() &&
+  protected readonly overflowing = computed(() => this.clamp() && this.hasText() &&
     (this.measured() ?? (this.reply().text.length > LONG_TEXT || this.reply().text.split('\n', 7).length > 6)));
   protected readonly clamped = computed(() => this.overflowing() && !this.expanded());
   protected readonly title = computed(() => agentSenderTitle(this.reply().sender));
@@ -88,7 +89,7 @@ export class AgentWorkReplyComponent {
     afterRenderEffect(onCleanup => {
       const viewport = this.viewport()?.nativeElement;
       const content = viewport?.firstElementChild;
-      if (!viewport || !content || typeof ResizeObserver === 'undefined') return;
+      if (!this.clamp() || !viewport || !content || typeof ResizeObserver === 'undefined') return;
       const observer = new ResizeObserver(() => {
         // An open body keeps its toggle: its height no longer says whether it fits.
         if (!this.expanded()) this.measured.set(content.getBoundingClientRect().height > viewport.clientHeight + 1);

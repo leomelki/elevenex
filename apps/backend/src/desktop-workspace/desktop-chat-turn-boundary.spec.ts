@@ -3,7 +3,7 @@ import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.j
 import type { TurnChangeDetails } from '../agent-runtime/turn-change-stats.js';
 import {
   DELEGATION_UPDATE_GUIDANCE, DELEGATION_UPDATE_HEADER, delegationDecisionLine, delegationOutcomeLine,
-  sessionAgentPrompt, splitSessionAgentPrompt,
+  markSessionAgentTurn, sessionAgentPrompt, splitSessionAgentPrompt,
 } from '../sessions/session-agent-message.js';
 import { combineTurnCaptures, prepareTurnChanges } from './desktop-chat-changes.js';
 import { chatState } from './desktop-chat-projection.js';
@@ -24,8 +24,8 @@ const update = (id: string, timestamp: string, sender: number, ...lines: string[
   row(id, 'user', timestamp, { content: sessionAgentPrompt(
     [DELEGATION_UPDATE_HEADER, ...lines, DELEGATION_UPDATE_GUIDANCE].join('\n\n'), { sessionId: sender }, 'message') });
 
-describe('agent messages continue the current turn', () => {
-  it('starts turns only for people and assignments', () => {
+describe('agent message delivery boundaries', () => {
+  it('keeps messages without a provider boundary in their current turn', () => {
     const assignment = row('assignment', 'user', at(0), { content: sessionAgentPrompt('Fix it', child, 'assignment') });
     expect(startsChatTurn(row('prompt', 'user', at(0)))).toBe(true);
     expect(startsChatTurn(assignment)).toBe(true);
@@ -34,6 +34,32 @@ describe('agent messages continue the current turn', () => {
     // The legacy header without sender metadata is still an agent message.
     expect(isAgentMessagePrompt(row('legacy', 'user', at(1), { content: '[Elevenex session message from session #7]\n\nDone' }))).toBe(true);
     expect(startsChatTurn(row('reply', 'assistant', at(1)))).toBe(false);
+  });
+
+  it('projects a runtime-confirmed wake independently in live replay and compact history', () => {
+    const inbound = message('wake', at(23));
+    const wake = { ...inbound, content: markSessionAgentTurn(inbound.content!, true) };
+    const prior = [
+      row('prompt', 'user', at(0)),
+      row('call', 'tool_use', at(1), { toolKind: 'bash' }),
+      row('before', 'assistant', at(2)),
+    ];
+    const after = [wake, row('fix', 'tool_use', at(24), { toolKind: 'edit' }), row('after', 'assistant', at(25))];
+    expect(chatState({ runPhase: 'running', liveItems: [] }, 'codex')).toMatchObject({ awaitingPrompt: true });
+    expect(chatState({ runPhase: 'running', liveItems: [wake] }, 'codex').activePromptId).toBe('wake');
+
+    const live = chatWindow([], [wake], { includeLeadingPrompt: false })!.items;
+    const replay = new DesktopChatReplay();
+    const idle = replay.describe(1, { first: undefined, length: 0 }, []);
+    const resumed = replay.describe(1, { first: 'wake', length: 1 }, live, idle);
+    expect(replay.updates(idle, resumed, live, false)).toEqual([{ type: 'item', item: live[0] }]);
+
+    const saved = chatWindow([...prior, ...after], [], { completedTurns: new ChatCompletedTurns(), summarizeRecent: true })!;
+    expect(saved.items).toMatchObject([
+      { id: 'prompt', completedTurn: { endId: 'before', duration: 120, counts: { run: 1 } } },
+      { id: 'wake', text: 'Found the failing case.', sender: { session: child, startsTurn: true },
+        completedTurn: { endId: 'after', duration: 120, counts: { edit: 1 } } },
+    ]);
   });
 
   it('summarizes the whole requested turn and does not count the wait for a message as work', () => {

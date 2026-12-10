@@ -67,11 +67,13 @@ export interface PiRuntimeState {
   pendingPrompts: {
     id: string;
     prompt: string;
+    agentMessage?: true;
     queuedAt: string;
     images?: AgentImageInput[];
   }[];
   queuePaused: boolean;
   liveItems: ClaudeTranscriptItem[];
+  agentTurnCandidate?: string;
   messageIds: Map<string, number>;
   // Stable id for the assistant message currently being streamed, assigned at
   // its `message_start` (or first update) and shared by every `message_update` event and the terminating `message_end` event so

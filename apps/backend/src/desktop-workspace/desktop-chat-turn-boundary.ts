@@ -5,20 +5,20 @@ import { splitSessionAgentPrompt } from '../sessions/session-agent-message.js';
 type PromptRow = { readonly kind?: unknown; readonly content?: unknown };
 const agentMessages = new WeakMap<PromptRow, boolean>();
 
-/** A session message or delegation update delivered by another agent. */
+/** A session message or delegation update that continues an existing turn. */
 export function isAgentMessagePrompt(item: PromptRow): boolean {
   if (item.kind !== 'user' || typeof item.content !== 'string' || !item.content.startsWith('[Elevenex session message ')) return false;
   const cached = agentMessages.get(item);
   if (cached !== undefined) return cached;
-  const message = splitSessionAgentPrompt(item.content).sender?.purpose === 'message';
+  const sender = splitSessionAgentPrompt(item.content).sender;
+  const message = sender?.purpose === 'message' && sender.startsTurn !== true;
   agentMessages.set(item, message);
   return message;
 }
 
 /**
- * Desktop turns follow the work that people and delegating agents request.
- * An agent message continues the current turn, even when the provider starts
- * a new run to read it, so its activity and duration stay with that turn.
+ * Older agent messages have no reliable delivery boundary and retain their
+ * original grouping.
  */
 export function startsChatTurn(item: PromptRow): boolean {
   return item.kind === 'user' && !isAgentMessagePrompt(item);
