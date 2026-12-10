@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 /** Connected sidebar behavior; fixture data stays in the isolated preview entry. */
 export default async function* (capture) {
   await capture.evaluate(() => { location.href = '/connected-workspace'; });
-  await capture.waitFor(() => document.querySelector('ex-workspace-navigation ex-task-list'));
+  await capture.waitFor(() => document.querySelector('ex-workspace-navigation .sections'));
   const owner = (fn, data) => capture.component('ex-machine-workspace', fn, data);
   const finish = async () => {
     await capture.settle();
@@ -19,13 +19,13 @@ export default async function* (capture) {
   const inspect = ['ex-workspace-navigation', 'ex-workspace-navigation header', 'ex-workspace-navigation ex-task-list', 'ex-workspace-navigation footer'];
   const checkHorizontalScroll = async () => {
     const point = await capture.evaluate(() => {
-      const list = document.querySelector('ex-workspace-navigation ex-task-list');
+      const list = document.querySelector('ex-workspace-navigation .sections');
       const box = list.getBoundingClientRect();
       return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     });
     await capture.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 120, deltaY: 0 });
     await capture.settle();
-    assert.equal(await capture.evaluate(() => document.querySelector('ex-workspace-navigation ex-task-list').scrollLeft), 0, 'Sidebar must not scroll horizontally');
+    assert.equal(await capture.evaluate(() => document.querySelector('ex-workspace-navigation .sections').scrollLeft), 0, 'Sidebar must not scroll horizontally');
   };
   for (const theme of ['light', 'dark']) {
     await capture.viewport(1440, 900); await capture.theme(theme);
@@ -124,7 +124,7 @@ export default async function* (capture) {
     await state('many');
     await capture.viewport(1000, 700); await capture.reducedMotion(true); await finish();
     const geometry = await capture.evaluate(() => {
-      const list = document.querySelector('ex-workspace-navigation ex-task-list');
+      const list = document.querySelector('ex-workspace-navigation .sections');
       const header = document.querySelector('ex-workspace-navigation header');
       const footer = document.querySelector('ex-workspace-navigation footer');
       return { scrollable: list.scrollHeight > list.clientHeight, headerTop: header.getBoundingClientRect().top, footerBottom: footer.getBoundingClientRect().bottom, windowHeight: innerHeight };
@@ -134,14 +134,15 @@ export default async function* (capture) {
     await checkHorizontalScroll();
     const pinnedHeader = '[data-task-id="13"] header';
     await capture.evaluate(selector => {
-      const list = document.querySelector('ex-workspace-navigation ex-task-list');
+      const list = document.querySelector('ex-workspace-navigation .sections');
       const header = document.querySelector(selector);
       list.scrollTop = 0;
-      list.scrollTop = header.getBoundingClientRect().top - list.getBoundingClientRect().top + header.offsetHeight;
+      // Scroll the header just past its sticky line (below the TASKS heading), so it pins there.
+      list.scrollTop = header.getBoundingClientRect().top - list.getBoundingClientRect().top - parseFloat(getComputedStyle(header).top) + 8;
     }, pinnedHeader);
     await finish();
     const sticky = await capture.evaluate(selector => {
-      const list = document.querySelector('ex-workspace-navigation ex-task-list');
+      const list = document.querySelector('ex-workspace-navigation .sections');
       const header = document.querySelector(selector);
       const box = header.getBoundingClientRect();
       const article = header.closest('article').getBoundingClientRect();
@@ -154,12 +155,13 @@ export default async function* (capture) {
         backgroundAlpha: context.getImageData(0, 0, 1, 1).data[3],
       };
     }, pinnedHeader);
-    assert.deepEqual(sticky, { pinned: true, topGap: 0, backgroundAlpha: 255 });
+    // The task header pins just below the sticky TASKS heading (28px), on an opaque fill.
+    assert.deepEqual(sticky, { pinned: true, topGap: 28, backgroundAlpha: 255 });
     yield { name: `${theme}-pinned-task-header`, inspect: [...inspect, pinnedHeader], metadata: sticky };
-    await capture.evaluate(() => { const list = document.querySelector('ex-workspace-navigation ex-task-list'); list.scrollTop = list.scrollHeight; });
+    await capture.evaluate(() => { const list = document.querySelector('ex-workspace-navigation .sections'); list.scrollTop = list.scrollHeight; });
     await finish();
     assert.equal(await capture.evaluate(() => document.querySelector('ex-workspace-navigation header').getBoundingClientRect().top), geometry.headerTop);
-    assert.equal(await capture.evaluate(() => { const row = document.querySelector('[data-task-id="30"]'); const list = document.querySelector('ex-workspace-navigation ex-task-list'); return row.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom; }), true);
+    assert.equal(await capture.evaluate(() => { const row = document.querySelector('[data-task-id="30"]'); const list = document.querySelector('ex-workspace-navigation .sections'); return row.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom; }), true);
     yield { name: `${theme}-many-scrolled-narrow-reduced`, inspect, metadata: geometry };
     await capture.hover('[data-task-id="30"] header .toggle'); await finish();
     assert.equal(await capture.evaluate(() => getComputedStyle(document.querySelector('[data-task-id="30"] header')).backgroundColor), hoveredHeader.color);

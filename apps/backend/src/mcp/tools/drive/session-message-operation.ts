@@ -32,17 +32,6 @@ export interface SessionMessageInput {
   notifyOnCompletion?: boolean;
 }
 
-function requirePromptableProvider(provider: string): void {
-  if (provider === 'antigravity') {
-    throw new ToolError({
-      code: 'interactive_provider',
-      message: 'Antigravity accepts messages sent directly from desktop chat.',
-      remediation:
-        'Open the Antigravity session in the desktop app to send a message.',
-    });
-  }
-}
-
 /** Shared delivery boundary for assignments and ordinary inter-agent messages. */
 export async function deliverSessionMessage(
   args: SessionMessageInput,
@@ -53,7 +42,6 @@ export async function deliverSessionMessage(
   const { sessions } = ctx.services;
   await sessions.assertSessionWorkspaceLinked(args.sessionId);
   let { session, provider } = await resolveSessionProvider(ctx, args.sessionId);
-  requirePromptableProvider(provider);
 
   if (args.sessionId === ctx.agentSessionId)
     throw new ToolError({
@@ -72,7 +60,6 @@ export async function deliverSessionMessage(
       code: 'not_your_delegate',
       message: 'Automatic completion requires your own delegated session.',
     });
-  const canNotify = notify && caller?.activeAgentProvider !== 'antigravity';
   const mentionSessionIds = [...new Set(args.mentionSessionIds ?? [])];
   const hash = (fields: readonly unknown[]) =>
     createHash('sha256').update(JSON.stringify(fields)).digest('hex');
@@ -110,7 +97,7 @@ export async function deliverSessionMessage(
               completionState: assignment.state,
             }
           : {}),
-        ...(notify ? { completion: canNotify ? 'notify' : 'wait' } : {}),
+        ...(notify ? { completion: 'notify' } : {}),
       },
       deepLink: ctx.deepLink.session(session.id),
       nextStep:
@@ -118,11 +105,9 @@ export async function deliverSessionMessage(
           ? 'This send failed. Inspect the session before starting a new request.'
           : receipt.delivery !== 'accepted'
             ? 'Acceptance is unconfirmed. Inspect the recipient; do not resend with a different requestId.'
-            : canNotify
+            : notify
               ? 'This assignment reports back automatically. Continue independent work and end your turn when none remains.'
-              : notify
-                ? 'Use await_session_event to collect this assignment; this parent requires an explicit desktop send to start another turn.'
-                : 'The message was accepted. No automatic reply is requested. Read the recipient if you need more context.',
+              : 'The message was accepted. No automatic reply is requested. Read the recipient if you need more context.',
     };
   };
   if (prior) return receiptResult(prior);
@@ -150,7 +135,6 @@ export async function deliverSessionMessage(
     // archived, reconfigured, or moved to an unavailable task meanwhile.
     await sessions.assertSessionWorkspaceLinked(args.sessionId);
     ({ session, provider } = await resolveSessionProvider(ctx, args.sessionId));
-    requirePromptableProvider(provider);
     ctx.signal.throwIfAborted();
   }
 
@@ -265,7 +249,7 @@ export async function deliverSessionMessage(
           : {}),
         ...(notify
           ? {
-              completion: canNotify ? 'notify' : 'wait',
+              completion: 'notify',
               assignmentId: reserved
                 ? sessions.delegationHandoffs.outbox.assignment(
                     reserved.receipt.id,
@@ -289,7 +273,7 @@ export async function deliverSessionMessage(
               runtimeState,
               disposition === 'queued',
             )
-          : canNotify && disposition
+          : notify && disposition
             ? 'This assignment reports back automatically when the delegate finishes or needs a decision. Continue independent work and end your turn when none remains.'
             : args.notifyOnCompletion === false && disposition
               ? 'Message accepted. No automatic reply is requested; continue your assignment. Send questions or answers with send_session_message.'

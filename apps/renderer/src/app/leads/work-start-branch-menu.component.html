@@ -1,0 +1,31 @@
+<button #trigger type="button" class="trigger" cdkOverlayOrigin #origin="cdkOverlayOrigin"
+  aria-haspopup="dialog" [attr.aria-expanded]="open()" [attr.aria-label]="accessibleLabel()" [title]="accessibleLabel()"
+  [disabled]="disabled()" (click)="show()" (keydown.arrowdown)="$event.preventDefault(); show()">
+  <ex-icon name="branch" [size]="14" />
+  <span class="name">{{ label() }}</span>
+  <span class="from">@if (existing()) {existing} @else {from {{ base() }}}</span>
+  <ex-icon name="chevron-down" [size]="12" />
+</button>
+<ng-template cdkConnectedOverlay [cdkConnectedOverlayOrigin]="origin" [cdkConnectedOverlayOpen]="open() && !disabled()"
+  [cdkConnectedOverlayHasBackdrop]="true" cdkConnectedOverlayBackdropClass="cdk-overlay-transparent-backdrop"
+  [cdkConnectedOverlayViewportMargin]="16" [cdkConnectedOverlayPush]="true" [cdkConnectedOverlayPositions]="positions"
+  (backdropClick)="close()" (detach)="close(false)" (overlayKeydown)="key($event)">
+  <section class="picker" role="dialog" aria-label="Branch for the new task" cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+    <label class="search"><ex-icon name="search" [size]="14" />
+      <input #field cdkFocusInitial role="combobox" aria-label="Search existing branches" aria-autocomplete="list"
+        aria-expanded="true" [attr.aria-controls]="listId"
+        [attr.aria-activedescendant]="rows().length ? listId + '-' + highlighted() : null"
+        [value]="query()" (input)="searchFor(field.value)" placeholder="Search branches…" autocomplete="off" spellcheck="false" />
+    </label>
+    <div class="results">
+      <ex-branch-picker [listId]="listId" [items]="rows()" [query]="query()" [base]="base()" [highlighted]="highlighted()"
+        label="Branches for the new task" [disabled]="disabled()" (pick)="choose($event)" />
+      @if (error(); as message) {
+        <p class="state error" role="alert"><span>{{ message }}</span><button type="button" class="link" (click)="retry()">Retry</button></p>
+      } @else if (loading()) {
+        <p class="state" role="status">Searching branches…</p>
+      }
+    </div>
+    <p class="hint">An existing branch is checked out as is. A new branch starts from {{ base() }}.</p>
+  </section>
+</ng-template>

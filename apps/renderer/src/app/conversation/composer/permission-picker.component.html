@@ -6,12 +6,12 @@
   [attr.aria-expanded]="open()"
   aria-haspopup="dialog"
   [disabled]="disabled()"
-  [attr.aria-label]="'Permissions: ' + label()"
-  [title]="'Permissions: ' + label()"
+  [attr.aria-label]="ariaLabel() + ': ' + label()"
+  [title]="ariaLabel() + ': ' + label()"
   (click)="open.set(!open())"
 >
   <ex-icon name="shield" [size]="14" /><span class="permission-label">{{
-    label()
+    visibleLabel() ? visibleLabel() + ': ' + label() : label()
   }}</span>
 </button>
 <ng-template
@@ -36,7 +36,7 @@
   ><section
     class="picker"
     role="dialog"
-    aria-label="Agent permissions"
+    [attr.aria-label]="ariaLabel() === 'Permissions' ? 'Agent permissions' : ariaLabel()"
     cdkTrapFocus
     [cdkTrapFocusAutoCapture]="true"
   >

@@ -18,6 +18,8 @@ export function workspaceTaskStage(task: WorkspaceTask): TaskStage {
  * follows the agent's own state. Older engines fold commands into `status`.
  */
 export function workspaceSessionStatus(session: WorkspaceSession): SessionStatus {
+  // A question routed to the agent's lead is the lead's to answer, not yours (plan §6.3).
+  if (session.waitingOn === 'lead') return 'queued';
   switch (session.turnStatus ?? session.status) {
     case 'running': return 'running';
     case 'attention': case 'waiting': case 'waiting_for_input': return 'attention';
@@ -34,6 +36,7 @@ export function workspaceAgentRow(session: WorkspaceSession): Partial<TaskSessio
     ...(session.delegatedBy ? { kind: 'delegated', delegatedBy: session.delegatedBy, agentSelection: session.agentSelection,
       delegationDetail: session.delegationDetail, parentWaiting: session.parentWaiting } : {}),
     ...(session.childSummary ? { childSummary: session.childSummary } : {}),
+    ...(session.waitingOn === 'lead' ? { nativeStatus: 'Asked its lead' } : {}),
     ...(session.activeChildAgents?.length ? { activeChildAgents: session.activeChildAgents } : {}),
   };
 }

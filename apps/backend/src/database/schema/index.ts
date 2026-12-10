@@ -29,3 +29,4 @@ export * from './task-app-journal.schema.js';
 export * from './task-artefacts.schema.js';
 
 export * from './session-reply-returns.schema.js';
+export * from './orchestrators.schema.js';

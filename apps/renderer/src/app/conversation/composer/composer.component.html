@@ -114,9 +114,10 @@
       @if (!hideAgent()) {
         <ex-agent-picker
           [value]="value"
+          [purpose]="agentPurpose()"
           [harnesses]="harnesses()"
           [locked]="agentLocked()"
-          [disabled]="disabled() || settingsDisabled()"
+          [disabled]="disabled() || settingsDisabled() || agentReadOnly()"
           [busy]="settingsBusy()"
           [modelsRefreshAvailable]="modelsRefreshAvailable()"
           [modelsLoading]="modelsLoading()"
@@ -141,6 +142,8 @@
         @if (permissionChoices(); as choices) {
           <ex-permission-picker
             [value]="permission()"
+            [ariaLabel]="permissionAriaLabel()"
+            [visibleLabel]="permissionVisibleLabel()"
             [choices]="choices"
             [disabled]="
               disabled() ||
@@ -154,6 +157,8 @@
         } @else {
           <ex-permission-picker
             [value]="permission()"
+            [ariaLabel]="permissionAriaLabel()"
+            [visibleLabel]="permissionVisibleLabel()"
             [disabled]="
               disabled() ||
               settingsDisabled() ||
@@ -213,18 +218,20 @@
       #sendButton
       class="send"
       [class.queue-send]="!!waitingFor()"
+      [class.labelled]="!!submitLabel() && submitLabelVisible() && !waitingFor() && !running()"
       type="button"
       [disabled]="disabled() || sending() || submissionDisabled() || !canSend() || !!recording()"
       [attr.aria-busy]="sending()"
       [attr.aria-label]="
         waitingFor() ? 'Queue message (Enter)' : running() && steeringEnabled()
           ? 'Queue message (Enter), or Alt Enter to steer'
-          : running() ? 'Queue message (Enter)' : 'Send message (Enter)'
+          : running() ? 'Queue message (Enter)' : submitLabel() ? submitLabel() + ' (Enter)' : 'Send message (Enter)'
       "
-      [title]="waitingFor() ? 'Queue · ↵' : running() ? steeringEnabled() ? 'Queue · ↵, Steer · ⌥↵' : 'Queue · ↵' : 'Send · ↵'"
+      [title]="waitingFor() ? 'Queue · ↵' : running() ? steeringEnabled() ? 'Queue · ↵, Steer · ⌥↵' : 'Queue · ↵' : (submitLabel() || 'Send') + ' · ↵'"
       (click)="send()"
     >
       @if (waitingFor()) { <ex-icon name="clock" [size]="14" /> Queue }
+      @else if (submitLabel() && submitLabelVisible() && !running()) { {{ submitLabel() }} <span class="send-hint" aria-hidden="true">↵</span> }
       @else { <ex-icon [name]="running() ? 'layers' : 'arrow-up'" [size]="16" /> }
     </button>
   </div>

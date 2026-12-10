@@ -1,7 +1,7 @@
 import { desktopTaskSetupIssue, desktopTaskSetupStep } from './desktop-task-setup.js';
 
 describe('Desktop task setup display boundary', () => {
-  it('explains the workspace quota without forwarding raw errors', () => {
+  it('offers retry for a saved workspace-limit failure without forwarding raw errors', () => {
     const issue = desktopTaskSetupIssue({
       code: 'worktree_limit_reached',
       count: 23,
@@ -13,23 +13,8 @@ describe('Desktop task setup display boundary', () => {
       canUseSnapshot: false,
       canExceedWorktreeLimit: true,
     });
-    expect(issue?.message).toContain('23 workspaces');
-    expect(issue?.message).toContain('limit of 5');
+    expect(issue?.message).toContain('Retry setup');
     expect(JSON.stringify(issue)).not.toContain('private');
-  });
-  it.each([
-    {},
-    { count: '<private>', limit: 5 },
-    { count: -1, limit: 5 },
-    { count: 2, limit: 5 },
-    { count: 1, limit: 0 },
-  ])('bounds malformed quota display values: %s', (quota) => {
-    const issue = desktopTaskSetupIssue({
-      code: 'worktree_limit_reached',
-      ...quota,
-    });
-    expect(issue?.message).toContain('has reached its workspace limit');
-    expect(issue?.message).not.toContain('private');
   });
   it('exposes the recovery choices and path while dropping private setup details', () => {
     const issue = desktopTaskSetupIssue(

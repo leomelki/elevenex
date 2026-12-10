@@ -1,3 +1,18 @@
+import { OrchestratorGitObserver } from '../orchestrators/git-observer.service.js';
+import { GhCommandRunnerService } from '../github/gh-command-runner.service.js';
+import { RepoContextResolverService } from '../github/repo-context-resolver.service.js';
+import { OrchestratorHealth } from '../orchestrators/health.service.js';
+import { OrchestratorBoard } from '../orchestrators/board.service.js';
+import { OrchestratorPlan } from '../orchestrators/plan.service.js';
+import { OrchestratorLaunches } from '../orchestrators/launch.service.js';
+import { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
+import { OrchestratorDecisions } from '../orchestrators/decisions.service.js';
+import { OrchestratorActivity } from '../orchestrators/activity.service.js';
+import { OrchestratorOwnership } from '../orchestrators/ownership.service.js';
+import { OrchestratorAgentActions } from '../orchestrators/agent-actions.service.js';
+import { NavigationEventsService } from '../navigation/navigation-events.service.js';
+import type { AgentPromptOptions } from '../agent-runtime/agent-runtime.types.js';
+import type { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import Database from 'better-sqlite3';
 import { ConflictException, ValidationPipe } from '@nestjs/common';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -75,6 +90,7 @@ describe('Task lifecycle with real Git and migrations', () => {
   let sqlite: InstanceType<typeof Database>;
   let service: TasksService;
   let gitService: TaskGitService;
+  let navigation: NavigationEventsService;
   let worktreeContext: WorktreeContextService;
   let repo: typeof schema.repos.$inferSelect;
   const hooks = Object.assign(new EventEmitter(), {
@@ -100,7 +116,7 @@ describe('Task lifecycle with real Git and migrations', () => {
   let stopSession: jest.Mock;
   let releaseSession: jest.Mock;
   let reactivateRuntime: jest.Mock;
-  let assertWithinWorktreeLimit: jest.Mock;
+  let allocator: TaskWorktreeAllocator;
   let assertProjectIsActive: jest.Mock;
 
   beforeEach(async () => {
@@ -135,6 +151,7 @@ describe('Task lifecycle with real Git and migrations', () => {
     terminals.isAlive.mockReturnValue(false);
     terminals.hasTmuxSessionForTerminal.mockResolvedValue(false);
     gitService = new TaskGitService();
+    navigation = new NavigationEventsService();
     const sessions = {
       create: jest.fn(async ({ workspaceId }: { workspaceId: number }) => {
         const task = (
@@ -151,7 +168,7 @@ describe('Task lifecycle with real Git and migrations', () => {
               workspaceId,
               worktreePath: task.path,
               transcriptWorktreePath: task.path,
-              branchName: task.taskBranch!,
+              branchName: task.taskBranch ?? '',
               name: 'Conversation',
             })
             .returning()
@@ -195,14 +212,10 @@ describe('Task lifecycle with real Git and migrations', () => {
     stopSession = sessions.archiveAndStop;
     releaseSession = sessions.stopForWorktreeRelease;
     reactivateRuntime = sessions.reactivateRuntime;
-    assertWithinWorktreeLimit = jest.fn();
-    const allocator = new TaskWorktreeAllocator(
+    allocator = new TaskWorktreeAllocator(
       db,
       gitService,
       new WorktreesService(),
-      {
-        assertWithinWorktreeLimit,
-      } as unknown as WorktreePoolService,
       hooks as unknown as ClaudeHooksService,
       terminals as unknown as UserPtyManager,
       actions as unknown as ActionsService,
@@ -228,11 +241,13 @@ describe('Task lifecycle with real Git and migrations', () => {
       actions as unknown as ActionsService,
       worktreeContext,
       apps as unknown as TaskAppHost,
+      navigation,
     );
     service.onModuleInit();
   });
   afterEach(async () => {
     service?.onModuleDestroy();
+    navigation?.onModuleDestroy();
     if (service)
       await Promise.allSettled([
         ...(service as any).operations.values(),
@@ -264,6 +279,259 @@ describe('Task lifecycle with real Git and migrations', () => {
     }, creatorId);
     return settled(task.id);
   }
+
+  it('runs leads without Git allocation and receives completions from isolated task checkouts', async () => {
+    const nav = navigation;
+    const board = new OrchestratorBoard(db),
+      decisions = new OrchestratorDecisions(board, nav),
+      plan = new OrchestratorPlan(board, decisions, nav);
+    const chats = Object.assign(new EventEmitter(), {
+      start: async (id: number) =>
+        db
+          .update(schema.sessions)
+          .set({ status: 'active' })
+          .where(eq(schema.sessions.id, id))
+          .run(),
+      findOne: async (id: number) =>
+        db
+          .select()
+          .from(schema.sessions)
+          .where(eq(schema.sessions.id, id))
+          .get()!,
+      updateActiveAgentProvider: async (id: number, provider: string) =>
+        db
+          .update(schema.sessions)
+          .set({ activeAgentProvider: provider })
+          .where(eq(schema.sessions.id, id))
+          .run(),
+    });
+    const sessions = chats as unknown as SessionsService;
+    const sends: number[] = [];
+    const provider = Object.assign(new EventEmitter(), {
+      getModelCatalog: jest.fn(async () => undefined),
+      getRuntimeState: async () => ({ runPhase: 'idle', sessionState: 'idle' }),
+      setSelectedModel: jest.fn(async (_id: number, _model: string) => undefined),
+      getHistory: async (id: number) => [
+        { id: 'prompt', kind: 'user', content: 'Assignment' },
+        { id: 'reply', kind: 'assistant', content: 'Finished task ' + id },
+      ],
+      submitPrompt: async (
+        id: number,
+        _text: string,
+        _title: undefined,
+        _media: undefined,
+        options: AgentPromptOptions,
+      ) => {
+        options.beforeDispatch?.();
+        sends.push(id);
+        options.onAccepted?.('running');
+      },
+    });
+    const registry = {
+      getProvider: () => provider,
+      listProviders: () => [{ id: 'codex' }],
+    } as unknown as AgentRuntimeRegistryService;
+    const launches = new OrchestratorLaunches(
+      board,
+      service,
+      gitService,
+      sessions,
+      registry,
+      nav,
+    );
+    const actions = new OrchestratorAgentActions(
+      board,
+      new OrchestratorOwnership(board, nav),
+      sessions,
+      registry,
+    );
+    const health = new OrchestratorHealth(board, decisions, actions, nav);
+    const monitor = new OrchestratorActivity(
+      board,
+      registry,
+      sessions,
+      actions,
+      decisions,
+      nav,
+      gitService,
+      health,
+    );
+    const until = async (test: () => boolean) => {
+      const end = Date.now() + 45000;
+      while (!test() && Date.now() < end)
+        await new Promise((r) => setTimeout(r, 25));
+      expect(test()).toBe(true);
+    };
+    launches.onApplicationBootstrap();
+    monitor.onApplicationBootstrap();
+    const dataRoot = join(root, 'engine-data');
+    const env = jest.replaceProperty(process, 'env', { ...process.env, ELEVENEX_DATA_ROOT: dataRoot });
+    const refresh = jest.spyOn(gitService, 'refresh');
+    const defaultBase = jest.spyOn(gitService, 'defaultBase');
+    const initialHead = await gitService.resolve(repoPath, 'HEAD');
+    try {
+      const input = {
+        projectId: repo.projectId,
+        repoId: repo.id,
+        goal: 'Split the release work',
+        autonomy: 'auto',
+        taskPreset: { provider: 'codex' },
+        leadAgent: { provider: 'codex' },
+        requestId: 'release',
+      } as const;
+      const lead = launches.createLead(input);
+      expect(board.detail(lead.id).startup).toBe('starting_agent');
+      expect(provider.getModelCatalog).toHaveBeenCalledTimes(1);
+      const progress = new Set<string>();
+      nav.on('tree-invalidated', () => {
+        const stage = board.detail(lead.id).startup;
+        if (stage) progress.add(stage);
+      });
+      expect(launches.createLead(input).id).toBe(lead.id);
+      await until(
+        () => sends.length === 1 || board.row(lead.id).health === 'failed',
+      );
+      expect(board.row(lead.id).error).toBeNull();
+      expect([...progress]).toEqual(expect.arrayContaining([
+        'starting_agent', 'sending_goal',
+      ]));
+      expect(board.detail(lead.id).startup).toBeUndefined();
+      const host = await service.record(board.row(lead.id).checkoutWorkspaceId!);
+      expect(host).toMatchObject({
+        role: 'lead_checkout', path: join(dataRoot, 'leads', String(lead.id)),
+        poolWorktreeId: null, startingCommit: null, taskBranch: null,
+      });
+      expect(await fs.readdir(host.path)).toEqual([]);
+      const sessionId = board.row(lead.id).sessionId!;
+      expect(await sessions.findOne(sessionId)).toMatchObject({ worktreePath: host.path });
+      await new OrchestratorCheckout(db, gitService).refresh(sessionId, new AbortController().signal);
+      expect(refresh).not.toHaveBeenCalled();
+      expect(defaultBase).not.toHaveBeenCalled();
+      expect(db.select().from(schema.repoWorktrees).all()).toHaveLength(0);
+      expect(db.select().from(schema.taskReservations).all()).toHaveLength(0);
+      expect(await service.list(repo.id)).toHaveLength(0);
+      await expect(service.finish(host.id)).rejects.toThrow('Close the lead');
+      const keys = ['api', 'docs', 'ui'];
+      plan.set(
+        lead.id,
+        keys.map((entryKey) => ({
+          entryKey,
+          title: entryKey,
+          brief: 'Work on ' + entryKey,
+          doneWhen: 'Validated',
+          reportSpec: 'Checks',
+          scope: [entryKey],
+          after: [],
+          ...(entryKey === 'docs' ? { agent: { provider: 'claude' as const, model: 'opus' } } : {}),
+        })),
+      );
+      plan.start(lead.id, keys);
+      await until(
+        () =>
+          sends.length === 4 ||
+          board.entries(lead.id).some((e) => e.stage === 'failed'),
+      );
+      const started = board.entries(lead.id);
+      const docs = started.find(entry => entry.entryKey === 'docs')!;
+      const apiAgent = started.find(entry => entry.entryKey === 'api')!;
+      expect(docs.agent).toEqual({ provider: 'claude', model: 'opus' });
+      expect(provider.setSelectedModel).toHaveBeenCalledWith(docs.agentSessionId, 'opus');
+      expect((await sessions.findOne(docs.agentSessionId!)).activeAgentProvider).toBe('claude');
+      expect((await sessions.findOne(apiAgent.agentSessionId!)).activeAgentProvider).toBe('codex');
+      expect(started.map((e) => e.stage)).toEqual([
+        'working',
+        'working',
+        'working',
+      ]);
+      const tasks = await service.list(repo.id);
+      expect(tasks).toHaveLength(3);
+      expect(
+        new Set([...tasks.map((t) => t.path), host.path, repoPath]).size,
+      ).toBe(5);
+      for (const entry of started) {
+        const id = entry.agentSessionId!;
+        db.update(schema.sessions)
+          .set({ lastCompletionAt: new Date().toISOString() })
+          .where(eq(schema.sessions.id, id))
+          .run();
+        chats.emit('session-completion-changed', { sessionId: id });
+      }
+      await until(() =>
+        board.entries(lead.id).every((e) => e.stage === 'reported'),
+      );
+      const reports = db
+        .select()
+        .from(schema.sessionCompletionNotices)
+        .all()
+        .filter((n) => n.kind === 'completed');
+      expect(reports.map((n) => n.recipientId)).toEqual(
+        Array(3).fill(board.row(lead.id).sessionId),
+      );
+      expect(reports.every((n) => n.payload?.includes('Finished task'))).toBe(
+        true,
+      );
+      expect(sends).toHaveLength(4);
+
+      const api = tasks.find(t => t.id === started[0].taskId)!;
+      const checkout = worktreeSimpleGit(api.path);
+      await writeFile(join(api.path, 'api.txt'), 'Release API');
+      await checkout.add(['api.txt']);
+      await checkout.raw(['commit', '-m', 'API ready']);
+      const apiHead = await gitService.resolve(api.path,'HEAD');
+      const dependents = [
+        {entryKey:'stack',base:'stacked' as const},
+        {entryKey:'integration',base:'after_merge' as const}
+      ].map(e=>({...e,title:e.entryKey,brief:'Use the API',doneWhen:'Validated',reportSpec:'Checks',scope:[e.entryKey],after:['api']}));
+      plan.set(lead.id,dependents);
+      plan.start(lead.id,dependents.map(e=>e.entryKey));
+      await until(()=>board.entries(lead.id).some(e=>e.entryKey==='stack'&&e.stage==='working'));
+      expect(board.entries(lead.id).find(e=>e.entryKey==='stack')?.baseCommit).toBe(apiHead);
+      expect(board.entries(lead.id).find(e=>e.entryKey==='integration')?.queueReason).toBe('waiting_for:api');
+      await worktreeSimpleGit(repoPath).raw(['merge','--ff-only',api.taskBranch!]);
+      const observer=new OrchestratorGitObserver(board,gitService,new GhCommandRunnerService(),new RepoContextResolverService(),nav);
+      try{
+        observer.onApplicationBootstrap();
+        await until(()=>board.entries(lead.id).some(e=>e.entryKey==='integration'&&e.stage==='working'));
+        expect(board.entries(lead.id).find(e=>e.entryKey==='integration')?.baseCommit).toBe(apiHead);
+        expect(board.entries(lead.id).find(e=>e.entryKey==='api')?.stage).toBe('merged');
+      }finally{observer.onModuleDestroy();}
+
+      const branch = 'refs/heads/continue-release';
+      await worktreeSimpleGit(repoPath).raw(['branch', 'continue-release', initialHead]);
+      const existing = await launches.createTask({
+        projectId: repo.projectId, repoId: repo.id, prompt: 'Continue the release',
+        mode: 'existing', branch, preset: { provider: 'codex' }, requestId: 'continue-release',
+      });
+      expect(await service.record(existing.taskId)).toMatchObject({
+        taskBranch: 'continue-release', sourceRef: branch, startingCommit: initialHead,
+      });
+      const retryRoot = join(root, 'recoverable-engine-directory');
+      await writeFile(retryRoot, 'directory unavailable');
+      process.env.ELEVENEX_DATA_ROOT = retryRoot;
+      const second = launches.createLead({ ...input, requestId: 'second' });
+      await until(() => board.row(second.id).health === 'failed');
+      const workspaceId = board.row(second.id).checkoutWorkspaceId!;
+      expect(board.row(second.id).sessionId).toBeNull();
+      await rm(retryRoot);
+      launches.retryLead(second.id);
+      await until(() => board.row(second.id).sessionId !== null);
+      const secondHost = await service.record(workspaceId);
+      expect(board.row(second.id).checkoutWorkspaceId).toBe(workspaceId);
+      expect(secondHost.path).toBe(join(retryRoot, 'leads', String(second.id)));
+      const finished = await service.finish(host.id, false, undefined, { leadCheckout: true });
+      expect(finished.sessions[0]).toMatchObject({ id: sessionId, status: 'archived' });
+      expect(finished).toMatchObject({ linkStatus: 'unlinked', taskError: null, finalCommit: null });
+      expect((await service.get(secondHost.id)).linkStatus).toBe('linked');
+    } finally {
+      defaultBase.mockRestore();
+      refresh.mockRestore();
+      env.restore();
+      health.onModuleDestroy();
+      monitor.onModuleDestroy();
+      launches.onModuleDestroy();
+      nav.onModuleDestroy();
+    }
+  });
 
   it('retains the checkout when an app is still starting or its stop fails', async () => {
     const task = await create('release-app');
@@ -630,7 +898,7 @@ describe('Task lifecycle with real Git and migrations', () => {
   });
 
   it('rejects consent for an old failure if setup changed before the recovery acquired its lock', async () => {
-    assertWithinWorktreeLimit.mockRejectedValueOnce(new Error('Initial failure'));
+    jest.spyOn(allocator, 'allocate').mockRejectedValueOnce(new Error('Initial failure'));
     const task = await create('stale-recovery');
     await db.update(schema.workspaces).set({ taskError: JSON.stringify({ code: 'environment_busy' }) }).where(eq(schema.workspaces.id, task.id));
     await expect(service.retry(task.id, { confirmExternal: true }, task.taskError)).rejects.toThrow('setup changed');
@@ -756,7 +1024,7 @@ describe('Task lifecycle with real Git and migrations', () => {
   );
 
   it('preserves new-branch setup when an availability failure occurred during preparation', async () => {
-    assertWithinWorktreeLimit.mockRejectedValueOnce(
+    jest.spyOn(allocator, 'allocate').mockRejectedValueOnce(
       new ConflictException({
         code: 'environment_missing',
         message: 'Storage unavailable during setup',
@@ -1282,13 +1550,9 @@ describe('Task lifecycle with real Git and migrations', () => {
   it.each([undefined, null])(
     'preserves saved setup when a validated confirmation retry contains absent fields (%s)',
     async (absent) => {
-      assertWithinWorktreeLimit.mockImplementation(async (_repo, confirmed) => {
-        if (!confirmed)
-          throw new ConflictException({
-            code: 'worktree_limit_reached',
-            message: 'Confirm to create another worktree.',
-          });
-      });
+      jest.spyOn(allocator, 'allocate').mockRejectedValueOnce(
+        new ConflictException({ code: 'worktree_limit_reached', count: 5, limit: 5 }),
+      );
       const task = await create('confirmed-task', {
         environment: 'new',
         useSavedRef: true,
@@ -1454,9 +1718,6 @@ describe('Task lifecycle with real Git and migrations', () => {
       {} as SessionsService,
       {} as ProjectsService,
       hooks as unknown as ClaudeHooksService,
-      {
-        getMaxWorktreesPerRepo: jest.fn(async () => 0),
-      } as unknown as SettingsService,
     );
     const task = await service.create(repo.id, {
       requestId: randomUUID(),
@@ -1480,6 +1741,26 @@ describe('Task lifecycle with real Git and migrations', () => {
       linkStatus: 'linked',
       error: null,
     });
+  });
+
+
+  it('allocates a sixth worktree without confirmation when five are already registered', async () => {
+    await db.insert(schema.appSettings).values({ id: 1, maxWorktreesPerRepo: 5 });
+    const git = worktreeSimpleGit(repoPath);
+    for (let index = 1; index <= 5; index++) {
+      await git.raw(['worktree', 'add', '--detach', join(root, 'existing-' + index), 'main']);
+    }
+
+    const task = await create('sixth-worktree');
+
+    expect(task).toMatchObject({
+      taskState: 'ready',
+      taskBranch: 'sixth-worktree',
+      error: null,
+    });
+    const worktrees = await new WorktreesService().listWorktrees(repoPath);
+    expect(worktrees).toHaveLength(7); // Main checkout plus six linked worktrees.
+    expect(worktrees.find((worktree) => worktree.branch === 'sixth-worktree')).toBeDefined();
   });
 
   it('creates one task per request, with a stopped initial session and independent display name', async () => {

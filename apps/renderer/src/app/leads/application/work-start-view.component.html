@@ -1,0 +1,57 @@
+@let task = mode() === 'task';
+@let busy = start.busy();
+@let agent = task ? start.taskAgent : start.leadAgent;
+<ex-work-start [mode]="mode()" (modeChange)="modeChange.emit($event)" [project]="start.project()"
+  [suggestLead]="task && start.suggestLead()" [busy]="busy" [error]="start.error()" [notice]="notice()"
+  (retry)="submit(start.draft())" (example)="example($event)">
+  <ex-composer [draft]="start.draft()" (draftChange)="start.setDraft($event)" [clearOnSubmit]="false"
+    [submitLabel]="label()" [submitLabelVisible]="false" [placeholder]="placeholder()"
+    [sending]="busy" [submissionDisabled]="!startable() || !start.draft().trim()"
+    [agent]="agent.agent()" [agentPurpose]="task ? '' : 'Lead agent'" [harnesses]="agent.harnesses()" [agentLocked]="!task && agent.harnesses().length < 2"
+    [settingsDisabled]="busy || (task && start.taskAgent.defaultInitializing())"
+    [modelsLoading]="agent.loading()" [modelsError]="agent.error()" [modelsRefreshAvailable]="agent.available"
+    [reasoningAvailable]="agent.reasoningAvailable()" [fastAvailable]="agent.fastAvailable()"
+    (agentChanged)="agent.change($event)" (modelsRefreshRequested)="agent.refresh()"
+    [showSettings]="false" [showTools]="false" [showFork]="false" [showSavePreset]="false"
+    [mentionsEnabled]="false" [showDictation]="false" [stoppable]="false" [modeAvailable]="false"
+    (submitted)="submit($event.text)">
+    <div composerSettings class="settings" role="group" [attr.aria-label]="task ? 'Where the task runs' : 'Where the lead works'">
+      @if (projectOptions().length > 1 || !start.project()) {
+        <ex-dropdown class="project" label="Project" appearance="quiet" icon="folder" placeholder="Choose project"
+          [options]="projectOptions()" [value]="start.project()?.id ?? ''" [disabled]="busy" (changed)="chooseProject($event)" />
+      }
+      @if (start.projectError(); as error) {
+        <button type="button" class="retry" [title]="error" [disabled]="busy" (click)="start.retryProject()">
+          <ex-icon name="refresh" [size]="12" />Repositories unavailable · Retry
+        </button>
+      } @else if (start.projectLoading()) {
+        <span class="loading" role="status">Loading repositories…</span>
+      } @else if (repositoryOptions().length > 1) {
+        <ex-dropdown class="repo" label="Repository" appearance="quiet" icon="repo" [mono]="true"
+          [options]="repositoryOptions()" [value]="start.repository() ? '' + start.repository()!.id : ''" [disabled]="busy" (changed)="chooseRepository($event)" />
+      } @else if (start.repository(); as repo) {
+        <span class="repo-label" [title]="'Repository: ' + repo.name"><ex-icon name="repo" [size]="12" /><span class="visually-hidden">Repository: </span><span class="mono">{{ repo.name }}</span></span>
+      }
+      @if (task) {
+        <ex-work-start-branch-menu [branch]="start.newBranch()" [existing]="start.existing() ? start.branch() : null" [base]="start.base()"
+          [query]="start.branchQuery()" [results]="start.branchResults()" [loading]="start.branchLoading()" [error]="start.branchError()"
+          [disabled]="busy || !start.repository()"
+          (opened)="start.searchBranches('')" (closed)="start.cancelBranchSearch()" (searched)="start.searchBranches($event)"
+          (existingChosen)="chooseExisting($event)" (newChosen)="start.chooseNewBranch()" />
+      } @else {
+        <ex-dropdown class="autonomy" label="Autonomy" prefix="Autonomy:" appearance="quiet"
+          [options]="autonomyOptions" [value]="start.autonomy()" [disabled]="busy" (changed)="setAutonomy($event)" />
+      }
+    </div>
+  </ex-composer>
+  @if (!task) {
+    <p class="lead-harness-note">
+      @if (agent.harnesses().length === 1) {
+        This engine offers {{ agent.harnesses()[0]?.label }} for leads.
+      }
+      @if (!start.taskAgent.defaultInitializing()) {
+        Assigned tasks default to {{ start.taskAgent.defaultHarnessLabel() }}.
+      }
+    </p>
+  }
+</ex-work-start>

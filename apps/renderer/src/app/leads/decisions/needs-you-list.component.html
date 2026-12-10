@@ -1,0 +1,39 @@
+@if (presence.rows().length) {
+  <section class="needs-you" aria-labelledby="needs-you-heading" (focusout)="focusOut($event)">
+    @for (row of presence.rows(); track row.key) {
+      @let entry = row.value;
+      <ex-fold [open]="row.present && !row.entering" [class.leaving]="!row.present" [class.heading-row]="entry.kind === 'heading'"
+        (transitionend)="presence.settled(row.key, $event)">
+        <div class="row-content">
+          @switch (entry.kind) {
+            @case ('heading') {
+              <h3 id="needs-you-heading" tabindex="-1">Needs you<span><ex-ticker [value]="entry.count" /></span></h3>
+            }
+            @case ('item') {
+              @let item = entry.item;
+              <div class="item" [attr.data-needs-you-key]="item.key" [attr.data-kind]="item.kind" (focusin)="tracked(item)">
+                @if (item.kind === 'session') {
+                  <ex-session-row [session]="item.session" [context]="item.context" [selected]="selectedKey() === item.key" (activated)="activate(item)" />
+                } @else {
+                  <button class="select" type="button" [class.stuck]="item.kind === 'stuck'" [attr.aria-current]="selectedKey() === item.key ? 'true' : null"
+                    [attr.aria-label]="label(item)" [exTooltip]="title(item)" (click)="activate(item)">
+                    <ex-status-glyph [status]="item.kind === 'stuck' ? 'failed' : 'attention'" [size]="14" aria-hidden="true" />
+                    <span class="label">
+                      <span class="title">{{ title(item) }}</span>
+                      <span class="context">
+                        @if (item.kind === 'decision') {<ex-lead-mark size="xs" [hue]="item.decision.lead.project?.hue ?? 'steel'" />}
+                        @else {<ex-lead-mark size="xs" [hue]="item.stuck.lead.project?.hue ?? 'steel'" />}
+                        <span class="context-text">{{ context(item) }}</span>
+                      </span>
+                    </span>
+                    <time aria-hidden="true">{{ age(item) }}</time>
+                  </button>
+                }
+              </div>
+            }
+          }
+        </div>
+      </ex-fold>
+    }
+  </section>
+}

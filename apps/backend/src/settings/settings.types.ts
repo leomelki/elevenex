@@ -7,12 +7,13 @@ export const MAX_RUN_TIME_LIMIT_HOURS = 168;
 
 export const CLAUDE_SESSION_SURFACES = ['claude-ui', 'tui'] as const;
 
-export const DEFAULT_AGENT_PROVIDERS = [
+export const TEXT_GENERATION_AGENT_PROVIDERS = [
   'claude',
   'codex',
   'pi',
   'opencode',
 ] as const;
+export const DEFAULT_AGENT_PROVIDERS = [...TEXT_GENERATION_AGENT_PROVIDERS, 'antigravity'] as const;
 
 export type DefaultClaudeSessionSurface =
   (typeof CLAUDE_SESSION_SURFACES)[number];
@@ -23,23 +24,7 @@ export interface SessionToolbarButtonSetting {
   visible: boolean;
 }
 
-/**
- * How many worktrees a single repo may hold before creating one more needs an
- * explicit human go-ahead.
- *
- * Counts the repo's *pool* worktrees only — its own main working tree is never
- * "created" by elevenex and so never counts against the cap. Reaching the cap
- * is not a hard stop: an agent must ask the human first (and exhaust reuse),
- * and the UI asks for a confirmation, but a confirmed creation always goes
- * through. Disk and `git worktree add` on a multi-thousand-file repo are the
- * cost being bounded here, not correctness.
- */
-export const DEFAULT_MAX_WORKTREES_PER_REPO = 5;
-
-/** Stored value that turns the cap off entirely. */
-export const UNLIMITED_WORKTREES_PER_REPO = 0;
-
-/** Upper bound accepted from the API — a typo'd 5000 is never intentional. */
+/** Upper bound for validating deprecated maxWorktreesPerRepo requests. */
 export const MAX_WORKTREES_PER_REPO_CEILING = 100;
 
 /**
@@ -246,8 +231,9 @@ export interface AppSettings {
   defaultModelByProvider: AgentProviderPreferenceMap;
   defaultReasoningEffortByProvider: AgentProviderPreferenceMap;
   agentModelPresets: AgentModelPreset[];
-  /** Worktrees allowed per repo before creation needs confirming; 0 = no cap. */
-  maxWorktreesPerRepo: number;
+  /** @deprecated Always 0 (unlimited). Retained for older clients. */
+  maxWorktreesPerRepo: 0;
+  leadsMaxRunningAgents?: number;
   runTimeLimitHours: number;
   speechToText: SpeechToTextSettings;
   /**
@@ -274,8 +260,9 @@ export interface UpdateAppSettingsInput {
   defaultModelByProvider?: AgentProviderPreferencePatch | null;
   defaultReasoningEffortByProvider?: AgentProviderPreferencePatch | null;
   agentModelPresets?: AgentModelPreset[];
-  /** `0` clears the cap; omitted keeps the stored value. */
+  /** @deprecated Accepted for older clients and ignored. */
   maxWorktreesPerRepo?: number;
+  leadsMaxRunningAgents?: number;
   runTimeLimitHours?: number;
   /** Partial patch; omitted keys keep their stored value. */
   speechToText?: Partial<SpeechToTextSettings> | null;

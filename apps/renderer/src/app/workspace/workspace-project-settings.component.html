@@ -31,6 +31,12 @@
         </ex-set-row>
       </ex-set-group>
       @if (preferences.error(); as error) { <p role="alert">{{ error }}</p> }
+      <ex-set-group title="Leads" [note]="store.leadsAvailable() ? 'Preview. A lead plans a goal, starts tasks and brings you only the decisions that are yours. Saved on this device.' : 'Preview. ' + (store.machine()?.name ?? 'This machine') + ' needs an engine update before leads can run. Saved on this device.'">
+        <ex-set-row label="Show leads">
+          <ex-set-choice label="Show leads" [options]="leads.options" [value]="leads.enabled() ? 'on' : 'off'" [active]="store.dialogOpen()" (changed)="leads.set($event)" />
+        </ex-set-row>
+      </ex-set-group>
+      @if (leads.error(); as error) { <p role="alert">{{ error }}</p> }
     </div>
   </ng-template>
   @if (store.error(); as error) { <p class="error" role="alert">{{ error }}</p> }

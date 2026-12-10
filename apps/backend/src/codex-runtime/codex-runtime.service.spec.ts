@@ -1,3 +1,4 @@
+import type { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
 import { readFile } from 'node:fs/promises';
 import { SESSION_TOOL_INSTRUCTIONS } from '../mcp/session-tool-context.js';
 import * as artefactTarget from '../task-artefacts/task-artefact-target.js';
@@ -2110,6 +2111,7 @@ describe('CodexRuntimeService', () => {
       fastMode?: boolean;
     } = { model: null, reasoningEffort: null },
     turnChanges?: Pick<TurnChangesService, 'begin' | 'finish'>,
+    leadCheckout?: OrchestratorCheckout,
   ) {
     const sessionsService = {
       assertSessionWorkspaceLinked: jest.fn().mockResolvedValue(undefined),
@@ -2123,6 +2125,7 @@ describe('CodexRuntimeService', () => {
         .mockResolvedValue({}),
       replaceEditedConversation: jest.fn(),
       updatePlanMode: jest.fn<() => Promise<unknown>>().mockResolvedValue({}),
+      updateSessionAgentSelection: jest.fn(),
     };
     const authService = {
       getFastStatus: jest.fn<() => Promise<unknown>>().mockResolvedValue({
@@ -2210,6 +2213,7 @@ describe('CodexRuntimeService', () => {
         mcpAgentTokens as never,
         db as never,
         turnChanges as never,
+        leadCheckout,
       ),
       sessionsService,
       authService,
@@ -2242,6 +2246,8 @@ describe('CodexRuntimeService', () => {
       async (method: string, params: unknown) => {
         if (method === 'model/list')
           return { data: [{ id: 'gpt-test', isDefault: true }] };
+        if (method === 'config/read') return { config: { mcp_servers: { external: {} } } };
+        if (method === 'mcpServerStatus/list') return { data: [{name:'elevenex',tools:{lead_board:{}}}] };
         if (method === 'thread/start') {
           return { thread: { id: 'thread-1' } };
         }
@@ -4116,6 +4122,30 @@ describe('CodexRuntimeService', () => {
     expect(state.fastMode).toBe(true);
   });
 
+  it('restores saved lead settings and updates them when changing to a model with different capabilities', async () => {
+    const { service, appServer, sessionsService } = createService();
+    const lead = {
+      ...session, workspaceRole: 'lead_checkout',
+      agentSelection: { provider: 'codex', model: 'lead-model', reasoningEffort: 'high', fastMode: true },
+    };
+    sessionsService.findOne.mockResolvedValue(lead);
+    appServer.request.mockResolvedValueOnce({ data: [
+      { id: 'lead-model', supportedReasoningEfforts: ['high'], additionalSpeedTiers: ['fast'] },
+      { id: 'mini-model', supportedReasoningEfforts: ['low'] },
+    ] });
+    await service.getModelCatalog();
+    expect(await service.getRuntimeState(7, { initialize: false })).toMatchObject({
+      selectedModel: 'lead-model', reasoningEffort: 'high', fastMode: true,
+    });
+    expect(await service.setSelectedModel(7, 'mini-model')).toMatchObject({
+      selectedModel: 'mini-model', reasoningEffort: 'low', fastMode: false,
+    });
+    expect(sessionsService.updateSessionAgentSelection).toHaveBeenCalledWith(
+      7, 'codex', { model: 'mini-model', reasoningEffort: 'low', fastMode: false },
+    );
+    service.onModuleDestroy();
+  });
+
   it('applies preset Fast after cold discovery without overriding a user change', async () => {
     const { service, appServer } = createService({
       model: 'account-model',
@@ -4385,6 +4415,43 @@ describe('CodexRuntimeService', () => {
         ([method]) => method === 'thread/start',
       ),
     ).toHaveLength(1);
+  });
+
+  it('uses full native access and the delegation prompt for a lead turn', async () => {
+    const refresh = jest.fn(async () => undefined);
+    const { service, appServer, sessionsService } = createService(
+      undefined,
+      undefined,
+      { refresh } as unknown as OrchestratorCheckout,
+    );
+    sessionsService.findOne.mockResolvedValue({
+      ...session,
+      workspaceRole: 'lead_checkout',
+    } as never);
+    const wire = wireAppServerTurn(appServer);
+    const iterator = await startAppServerTurn(
+      service,
+      'default',
+      true,
+    );
+    try {
+      expect(refresh).toHaveBeenCalledWith(7, expect.any(AbortSignal));
+      expect(appServer.request).toHaveBeenCalledWith(
+        'thread/start',
+        expect.objectContaining({
+          sandbox: 'danger-full-access',
+          approvalPolicy: 'never',
+          developerInstructions: expect.stringContaining('including inspection, one-line fixes'),
+        }),
+      );
+      expect(wire.turnStartParams).toMatchObject({
+        sandboxPolicy: { type: 'dangerFullAccess' },
+        approvalPolicy: 'never',
+      });
+      expect(wire.turnStartParams?.collaborationMode?.mode).not.toBe('plan');
+    } finally {
+      await iterator.return(undefined);
+    }
   });
 
   it('uses native Codex collaboration mode for plan turns without injecting a prompt', async () => {

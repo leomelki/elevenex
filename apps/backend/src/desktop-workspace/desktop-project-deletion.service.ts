@@ -36,7 +36,7 @@ export class DesktopProjectDeletionService {
       let cursor = 0;
       for (;;) {
         const tasks = await this.db
-          .select({ id: schema.workspaces.id })
+          .select({ id: schema.workspaces.id, role: schema.workspaces.role })
           .from(schema.workspaces)
           .innerJoin(
             schema.repos,
@@ -56,6 +56,7 @@ export class DesktopProjectDeletionService {
         for (const task of tasks) {
           await this.tasks.finish(task.id, true, undefined, {
             allowArchivedProject: true,
+            ...(task.role === 'lead_checkout' && { leadCheckout: true }),
           });
           cursor = task.id;
         }

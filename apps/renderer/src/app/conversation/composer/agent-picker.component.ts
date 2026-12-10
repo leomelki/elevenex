@@ -60,6 +60,7 @@ import { AgentMarkComponent } from "./agent-mark.component";
 })
 export class AgentPickerComponent {
   readonly value = input.required<AgentConfig>();
+  readonly purpose = input('');
   readonly harnesses = input<readonly AgentHarness[]>([]);
   readonly locked = input(true);
   readonly disabled = input(false);

@@ -7,12 +7,10 @@ import {
 import { ClaudeRuntimeService } from '../claude-runtime/claude-runtime.service.js';
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
 import {
-  DEFAULT_AGENT_AUTONOMY_MODE,
   SessionsService,
   type AgentAutonomyMode,
 } from '../sessions/sessions.service.js';
 import { ElevenexAgentService } from './elevenex-agent.service.js';
-import { SettingsService } from '../settings/settings.service.js';
 import { normalizeAutonomyMode } from './meta-agent-prompt.js';
 
 /** Sentinel name used for pre-warmed standby sessions so they are filtered
@@ -20,12 +18,11 @@ import { normalizeAutonomyMode } from './meta-agent-prompt.js';
 export const STANDBY_SESSION_NAME = '__standby__';
 
 /**
- * Keeps one warm agent session ready at all times so that launching a mission
+ * Keeps one warm agent session after a legacy mission starts so that launching a mission
  * hits an already-running Claude Code process instead of cold-starting one.
  *
  * Lifecycle:
- *  1. On module init: archive orphaned standbys from previous runs, then
- *     start warming a standby for the default autonomy mode.
+ *  1. On module init, archive orphaned standbys from previous runs.
  *  2. When `createMission` calls `claimStandby(mode)`: if a warm standby
  *     with a matching mode exists, return its session ID immediately and
  *     schedule the next warm standby.
@@ -50,13 +47,11 @@ export class AgentStandbyService implements OnModuleInit, OnModuleDestroy {
     private readonly sessionsService: SessionsService,
     private readonly tokenService: McpAgentTokenService,
     private readonly claudeRuntime: ClaudeRuntimeService,
-    private readonly settings: SettingsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
     await this.cleanOrphanedStandbys();
-    const { defaultAgentProvider } = await this.settings.findOne();
-    this.scheduleStandby(DEFAULT_AGENT_AUTONOMY_MODE, defaultAgentProvider);
+    // Only a legacy mission request warms a standby. Leads own their own checkouts.
   }
 
   /**

@@ -9,6 +9,7 @@ export type SessionAgentSelection = {
   provider: string;
   model?: string | null;
   reasoningEffort?: string | null;
+  fastMode?: boolean;
 };
 
 export const sessions = sqliteTable(

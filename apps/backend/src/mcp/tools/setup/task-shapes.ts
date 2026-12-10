@@ -66,9 +66,7 @@ export const setupShape = {
   confirmOverLimit: z
     .boolean()
     .optional()
-    .describe(
-      'True only after the human explicitly approves exceeding the configured worktree cap.',
-    ),
+    .describe('Deprecated. Accepted for compatibility with older clients.'),
   confirmExternal: z
     .boolean()
     .optional()

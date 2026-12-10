@@ -14,7 +14,6 @@ import {
 import { FlipDirective, FoldComponent, TickerComponent } from "../../ui";
 import {
   matchesSessionFilter,
-  unloadedChildCounts,
   type SessionStatus,
   type TaskOutline,
   type TaskSession,
@@ -22,6 +21,7 @@ import {
   type TaskSessionHistoryRequest,
 } from "../task.models";
 import { TaskGroupComponent } from "./task-group.component";
+import { deriveTaskAttention, orderByArrival } from "./task-attention";
 import { SessionRowComponent } from "./session-row.component";
 import { ListPresence } from "../../ui/motion/list-presence";
 type OutlineRow =
@@ -38,12 +38,6 @@ type OutlineRow =
       readonly taskId: string;
       readonly session: TaskSession;
       readonly context: string;
-      readonly visible: boolean;
-    }
-  | {
-      readonly kind: "more";
-      readonly key: string;
-      readonly count: number;
       readonly visible: boolean;
     }
   | {
@@ -98,6 +92,11 @@ export class TaskListComponent {
   readonly deleteRequested = output<{ readonly taskId: string; readonly session: TaskSession }>();
   readonly selected = input<string | null>(null);
   readonly filter = input<SessionStatus | null>(null);
+  /**
+   * Whether this list renders its own Needs you shortcuts. An owner that merges
+   * them with other asks (a lead's decisions) renders one combined area itself.
+   */
+  readonly attentionShortcuts = input(true);
   readonly showProjects = input(true);
   readonly disabled = input(false);
   readonly allowNesting = input(false);
@@ -115,7 +114,6 @@ export class TaskListComponent {
     readonly subtaskId: string;
   }>();
   readonly closedRequested = output<void>();
-  protected readonly attentionExpanded = signal(false);
   protected readonly revealRequest = signal<{
     readonly sessionId: string;
   } | null>(null);
@@ -124,63 +122,21 @@ export class TaskListComponent {
     readonly AttentionRow[],
     readonly AttentionRow[]
   >({
-    source: () => {
-      const rows: AttentionRow[] = [];
-      for (const task of this.tasks()) {
-        if (task.stage === "closed") continue;
-        const context = [
-          this.showProjects() ? task.project?.name : null,
-          task.title,
-        ]
-          .filter(Boolean)
-          .join(" · ");
-        const hidden = unloadedChildCounts(task.sessions);
-        const visit = (session: TaskSession, sessionContext: string): void => {
-          const childNeedsYou = session.childSummary && matchesSessionFilter(session.childSummary.status, 'attention') &&
-            (hidden.get(session.id) ?? 0) > 0;
-          if (matchesSessionFilter(session.status, "attention") || childNeedsYou)
-            rows.push({
-              kind: "attention",
-              key: `attention:${task.id}:${session.id}`,
-              taskId: task.id,
-              session,
-              context: childNeedsYou ? sessionContext + ' · Agent needs you' : sessionContext,
-              visible: true,
-            });
-        };
-        for (const session of task.sessions) visit(session, context);
-        for (const subtask of task.subtasks ?? []) {
-          if (!subtask.merged)
-            for (const session of subtask.sessions ?? [])
-              visit(session, `${context} › ${subtask.title}`);
-        }
-      }
-      return rows;
-    },
-    computation: (rows, previous) => {
-      const remaining = new Map(rows.map((row) => [row.key, row]));
-      const ordered: AttentionRow[] = [];
-      for (const row of previous?.value ?? []) {
-        const current = remaining.get(row.key);
-        if (current) {
-          ordered.push(current);
-          remaining.delete(row.key);
-        }
-      }
-      return [...ordered, ...remaining.values()];
-    },
+    source: () =>
+      deriveTaskAttention(this.tasks(), { showProjects: this.showProjects() }).map(
+        (item): AttentionRow => ({ kind: "attention", ...item, visible: true }),
+      ),
+    computation: (rows, previous) => orderByArrival(previous?.value, rows),
   });
   /** Attention shortcuts leave the canonical task order and local folds intact. */
   protected readonly rows = computed<readonly OutlineRow[]>(() => {
     const rows: OutlineRow[] = [];
     const tasks: OutlineRow[] = [];
     const filter = this.filter();
-    const attention = filter
+    const attention = filter || !this.attentionShortcuts()
       ? []
-      : this.attention().map((row, index) => ({
-          ...row,
-          visible: this.attentionExpanded() || index < 3,
-        }));
+      // Every ask shows: the sidebar scrolls as one, so none hides behind “Show more”.
+      : this.attention();
     let visibleTasks = 0;
     let closed = 0;
     for (const task of this.tasks()) {
@@ -212,12 +168,6 @@ export class TaskListComponent {
         visible: attention.length > 0,
       },
       ...attention,
-      {
-        kind: "more",
-        key: "more:attention",
-        count: Math.max(0, attention.length - 3),
-        visible: attention.length > 3,
-      },
       {
         kind: "heading",
         key: "heading:tasks",

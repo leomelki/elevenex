@@ -3,6 +3,7 @@ import { splitChatMentions } from '../desktop-workspace/desktop-chat-mentions.js
 import { splitArtefactTheme, withArtefactTheme } from '../agent-runtime/prompt-display-theme.js';
 import { antigravityBatch } from './antigravity-children.js';
 import { acpObject } from './acp-stdio.js';
+import { splitSessionAgentPrompt } from '../sessions/session-agent-message.js';
 
 const NATIVE_SCOPE = 'antigravity:native-session';
 const CONTEXT_LIMIT = 48_000;
@@ -49,7 +50,7 @@ export function visibleAntigravityItems(
 }
 
 export function antigravityUserPrompt(text: string, visible?: string) {
-  return visible === undefined
+  return visible === undefined || splitSessionAgentPrompt(text).sender
     ? text
     : withArtefactTheme([visible, ...splitChatMentions(text).blocks].join('\n\n'), splitArtefactTheme(text).theme);
 }

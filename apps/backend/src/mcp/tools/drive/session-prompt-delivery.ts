@@ -73,6 +73,7 @@ export function submitSessionPrompt(
     queue?: boolean;
     preferSteering?: boolean;
     requireSteering?: boolean;
+    beforeDispatch?: () => void;
     recordDelivery?: (delivery: 'accepted' | 'failed', disposition?: AgentPromptDisposition) => void;
     titlePrompt?: string;
   },
@@ -94,6 +95,7 @@ export function submitSessionPrompt(
       .submitPrompt(sessionId, prompt, options.titlePrompt, undefined, {
         waitForCompletion: false,
         queue: options.queue,
+        ...(options.beforeDispatch ? { beforeDispatch: options.beforeDispatch } : {}),
         ...(options.preferSteering ? { preferSteering: true } : {}),
         ...(options.requireSteering ? { requireSteering: true } : {}),
         onAccepted: (disposition) => {

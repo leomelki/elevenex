@@ -110,6 +110,10 @@ cache ownership. The backend feed reuses emitted cursor offsets and prompt spans
 within a history revision, and skips transcript projection on idle heartbeats.
 The provider still supplies the complete source snapshot for history reads.
 
+### Leads
+
+The optional `leads` capability on the workspace revision enables named, scope-bound operations for lead creation, ownership, decisions and briefs. The per-window store tracks `leadsRevision` independently of ordinary workspace updates. Bounded `leadChanges` identify affected detail windows and decision or history collections. A client that missed a revision reconciles its visible pages. Lead checkouts stay out of task pages. The [Leads engine guide](../apps/backend/src/orchestrators/README.md) describes the durable records, role boundary and supported host.
+
 ### Task changes review
 
 Engines advertising `taskReview` serve task-scoped file lists and diff pages
@@ -460,10 +464,11 @@ validates arity, scope and reply/task identity. Backend recovery reads the saved
 failed task and delegates to the existing consent/checkout rules; raw errors,
 configuration, caller-chosen paths and arbitrary setup patches stay outside this
 operation. Uncertain setup writes require durable reconciliation.
-Quota failures expose a safe count/limit explanation and optional
-`canExceedWorktreeLimit` flag while retaining the existing `other` issue code for
-older desktop clients. Explicit quota recovery delegates to `confirmOverLimit`
-on the saved task; it does not change the configured repository limit.
+Worktree allocation has no per-repository count cap. Tasks saved with a quota
+failure can retry normally, and the named recovery remains accepted for older
+clients. The legacy settings and quota replies report `0` for unlimited.
+Legacy limit settings and confirmation fields are accepted for compatibility
+and have no effect on allocation.
 
 Session rows may include `canDelete`, an optional engine-owned eligibility flag.
 The named `workspaceDeleteSession(scope, {taskId, sessionId})` permanently removes

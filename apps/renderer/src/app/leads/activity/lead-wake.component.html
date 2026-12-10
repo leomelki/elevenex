@@ -1,0 +1,62 @@
+@let list = events();
+<section class="wake" [class.bare]="bare()" [attr.aria-label]="list.length === 1 ? 'Update from its tasks' : list.length + ' updates from its tasks'">
+  @if (!bare()) {
+    <p class="overline" aria-hidden="true"><ex-icon name="steer" [size]="12" />{{ list.length === 1 ? 'Update' : list.length + ' updates' }}</p>
+  }
+  <ul>
+    @for (event of list; track event.id) {
+      @let open = opened() === event.id;
+      @let reportId = idPrefix() + '-' + event.id + '-report';
+      <li [attr.data-kind]="event.kind">
+        <button class="row" type="button" [attr.aria-expanded]="event.report ? open : null" [attr.aria-controls]="event.report ? reportId : null"
+          [disabled]="!event.report" (click)="toggle(event.id)">
+          @if (event.agent; as agent) {
+            <ex-agent-mark [harness]="agent.harness" [mark]="agent.mark" appearance="tinted" />
+          } @else {
+            <span class="you-mark" aria-hidden="true"><ex-icon [name]="event.kind === 'released' ? 'hand' : 'chat'" [size]="12" /></span>
+          }
+          <span class="body">
+            <span class="head">
+              <strong>{{ event.task.title }}</strong>
+              <span class="verb" [attr.data-kind]="event.kind">
+                @switch (event.kind) {
+                  @case ('reported') {<ex-status-glyph status="done" [size]="12" aria-hidden="true" />}
+                  @case ('failed') {<ex-status-glyph status="failed" [size]="12" aria-hidden="true" />}
+                  @case ('decision') {<ex-status-glyph status="attention" [size]="12" aria-hidden="true" />}
+                  @case ('asked') {<svg class="asked" width="12" height="12" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.6l5.4 5.4L7 12.4 1.6 7z" /></svg>}
+                  @case ('quiet') {<ex-icon name="clock" [size]="12" />}
+                  @case ('long_command') {<ex-icon name="terminal" [size]="12" />}
+                  @case ('you') {<ex-icon name="chat" [size]="12" />}
+                  @case ('answered') {<ex-icon name="check" [size]="12" />}
+                  @case ('adopted') {<ex-icon name="lead" [size]="12" />}
+                  @case ('released') {<ex-icon name="hand" [size]="12" />}
+                  @case ('started') {<ex-icon name="play" [size]="12" />}
+                }
+                {{ verb(event.kind) }}
+              </span>
+              <time>{{ time(event.at) }}</time>
+            </span>
+            <span class="summary">{{ event.summary }}</span>
+          </span>
+          @if (event.report) {<ex-icon class="chevron" [name]="open ? 'chevron-up' : 'chevron-down'" [size]="12" />}
+        </button>
+        @if (event.report) {
+          <ex-fold [open]="open">
+            <div class="report" [id]="reportId" [attr.inert]="open ? null : ''">
+              <ex-markdown [source]="event.report" />
+              <div class="foot">
+                @for (fact of event.facts ?? []; track fact) {<span class="fact">{{ fact }}</span>}
+                <span class="grow"></span>
+                @if (event.sessionId) {
+                  <button exButton variant="ghost" size="sm" type="button" (click)="openSession.emit(event)">
+                    Open session<ex-icon name="forward" [size]="13" />
+                  </button>
+                }
+              </div>
+            </div>
+          </ex-fold>
+        }
+      </li>
+    }
+  </ul>
+</section>

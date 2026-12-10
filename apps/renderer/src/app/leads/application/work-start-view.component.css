@@ -1,0 +1,44 @@
+:host { display: flex; flex: 1; min-height: 0; flex-direction: column; overflow: auto; }
+.lead-harness-note {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  text-align: center;
+}
+/* The where-it-runs controls share the composer's toolbar row and wrap before they clip. */
+.settings {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+}
+.settings > * { min-width: 0; }
+.repo-label, .loading, .retry {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--control-height);
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+}
+.mono {
+  overflow: hidden;
+  max-width: 20ch;
+  text-overflow: ellipsis;
+  font: var(--text-mono-meta-weight) var(--text-mono-meta-size) / var(--text-mono-meta-line) var(--font-mono); color: var(--ink); }
+.retry {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--danger);
+  font: inherit;
+  cursor: pointer;
+}
+.retry:hover:not(:disabled) { background: var(--surface-sunken); }
+.retry:disabled { opacity: 0.45; cursor: default; }
+.retry:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }

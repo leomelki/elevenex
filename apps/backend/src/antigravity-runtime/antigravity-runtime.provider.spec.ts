@@ -40,7 +40,7 @@ describe('interactive Antigravity through ACP stdio', () => {
   let profileHome: string;
   const sessionId = 7;
 
-  const makeProvider = () => {
+  const makeProvider = (lead = false) => {
     const orm = drizzle(db, { schema });
     const sessions = {
       findOne: jest.fn(() =>
@@ -50,6 +50,7 @@ describe('interactive Antigravity through ACP stdio', () => {
           surface: 'session',
           activeAgentProvider: 'antigravity',
           worktreePath: __dirname,
+          ...(lead ? { workspaceRole: 'lead_checkout', agentSelection: { provider: 'antigravity', model: 'other-model' } } : {}),
           ...orm
             .select({
               name: schema.sessions.name,
@@ -151,17 +152,32 @@ describe('interactive Antigravity through ACP stdio', () => {
     await rm(profileHome, { recursive: true, force: true });
   });
 
-  it('requires the desktop dispatch path before any process or native session is created', async () => {
+  it('dispatches an agent assignment through the official ACP command and records its receipt', async () => {
     const provider = makeProvider();
-    await expect(
-      provider.submitPrompt(sessionId, 'agent delegation'),
-    ).rejects.toThrow('directly');
-    await expect(provider.resumePendingPrompts(sessionId)).rejects.toThrow(
-      'directly',
-    );
     expect(await provider.getHistory(sessionId)).toEqual([]);
     await provider.getRuntimeState(sessionId);
     expect(spawn).not.toHaveBeenCalled();
+    const beforeDispatch = jest.fn(), onAccepted = jest.fn();
+    await provider.submitPrompt(sessionId, 'agent delegation', undefined, undefined, { beforeDispatch, onAccepted });
+    expect(spawn).toHaveBeenCalledWith(expect.any(String), ['acp', '--process-per-session'], expect.anything());
+    expect(beforeDispatch).toHaveBeenCalledTimes(1);
+    expect(onAccepted).toHaveBeenCalledWith('running');
+    expect(await provider.getHistory(sessionId)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'user', content: 'agent delegation' }),
+    ]));
+  });
+
+  it('runs and resumes a Lead with its selected model and the shared mandate', async () => {
+    let provider = makeProvider(true);
+    await provider.submitPrompt(sessionId, 'lead fixture goal');
+    expect(await provider.getRuntimeState(sessionId)).toMatchObject({ permissionMode: 'bypassPermissions', selectedModel: 'other-model' });
+    await provider.onModuleDestroy();
+    provider = makeProvider(true);
+    await provider.submitPrompt(sessionId, 'lead fixture wake');
+    const text = (await provider.getHistory(sessionId)).map(item => item.content);
+    expect(text).toContain('lead fixture wake');
+    expect(text).toContain('resumed, other-model: lead fixture wake');
+    expect(text.join('\n')).not.toContain('including inspection, one-line fixes');
   });
 
   it('retains background activity and accepts a permission-first wake before draining the queue', async () => {
@@ -287,7 +303,7 @@ describe('interactive Antigravity through ACP stdio', () => {
     expect(state.pendingPrompts).toHaveLength(1);
   });
 
-  it('sends a queued message as a native steer and advertises the CLI commands', async () => {
+  it.each(['queued', 'agent'])('sends a %s message as a native steer and advertises the CLI commands', async (source) => {
     const runtime = makeProvider();
     await runtime.submitPrompt(
       sessionId,
@@ -303,13 +319,15 @@ describe('interactive Antigravity through ACP stdio', () => {
         expect.objectContaining({ trigger: '/goal', detail: 'Objective' }),
       ]),
     );
-    await runtime.submitPrompt(sessionId, 'steer now', undefined, undefined, {
-      ...request,
-      queue: true,
-    });
-    const state = await runtime.getRuntimeState(sessionId);
-    await expect(runtime.steerPendingPrompt(sessionId, state.pendingPrompts[0].id)).rejects.toThrow('directly');
-    await runtime.steerPendingPrompt(sessionId, state.pendingPrompts[0].id, 'desktop-chat');
+    if (source === 'queued') {
+      await runtime.submitPrompt(sessionId, 'steer now', undefined, undefined, { ...request, queue: true });
+      const state = await runtime.getRuntimeState(sessionId);
+      await runtime.steerPendingPrompt(sessionId, state.pendingPrompts[0].id);
+    } else {
+      const onAccepted = jest.fn();
+      await runtime.submitPrompt(sessionId, 'steer now', undefined, undefined, { requireSteering: true, onAccepted });
+      expect(onAccepted).toHaveBeenCalledWith('steered');
+    }
     await waitFor(runtime, (state) => state.runPhase === 'idle');
     expect(await runtime.getHistory(sessionId)).toEqual(
       expect.arrayContaining([
@@ -931,10 +949,7 @@ describe('interactive Antigravity through ACP stdio', () => {
       kind: 'system', notice: { kind: 'interruption', tone: 'info' },
     });
     expect(complete).not.toHaveBeenCalled();
-    await expect(provider.resumePendingPrompts(sessionId)).rejects.toThrow(
-      'directly',
-    );
-    await provider.resumePendingPrompts(sessionId, request.origin);
+    await provider.resumePendingPrompts(sessionId);
     await waitFor(provider, (state) => state.runPhase === 'idle');
     expect(
       (await provider.getHistory(sessionId))

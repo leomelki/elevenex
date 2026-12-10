@@ -17,6 +17,7 @@ export const ANTIGRAVITY_PROVIDER: AgentRuntimeProviderInfo = {
     subagents: true,
     permissions: true,
     userInput: true,
+    nonInterruptingSteering: true,
     multimodalPrompts: true,
     terminalFallback: false,
     rewindConversation: true,

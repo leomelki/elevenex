@@ -19,6 +19,7 @@ import { observeTitleBarPress } from './title-bar-press';
 import { createApplicationBackend } from './backend/application';
 import { registerBackendIpc } from './backend/ipc';
 import { notifyRecovery } from './remote/recovery-notifications';
+import { registerLeadNotifications } from './lead-notifications/lead-notifications';
 import { monitorNetwork } from './remote/network-monitor';
 import { RemoteManager } from './remote/manager';
 import { SshEnvironment } from './remote/ssh-environment';
@@ -328,9 +329,10 @@ void app.whenReady().then(async () => {
   const unsubscribeRemote = remote.subscribe((windowId, snapshot) => sendToWindow(windowId, 'environment:changed', snapshot));
   const resumed = () => remote.networkChanged();
   const stopRecoveryNotifications = notifyRecovery(remote);
+  const stopLeadNotifications = registerLeadNotifications(backendClient.client, trusted);
   powerMonitor.on('resume', resumed);
   powerMonitor.on('unlock-screen', resumed);
-  app.once('will-quit', () => { stopRecoveryNotifications(); unregisterRemote(); unsubscribeRemote(); sshEnvironment.dispose(); powerMonitor.removeListener('resume', resumed); powerMonitor.removeListener('unlock-screen', resumed); });
+  app.once('will-quit', () => { stopLeadNotifications(); stopRecoveryNotifications(); unregisterRemote(); unsubscribeRemote(); sshEnvironment.dispose(); powerMonitor.removeListener('resume', resumed); powerMonitor.removeListener('unlock-screen', resumed); });
   handle('git:status', trusted, (path) => {
     if (typeof path !== 'string' || !path.trim() || path.length > 4096 || path.includes('\0')) {
       throw new Error('A nonempty workspace path is required');

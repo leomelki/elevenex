@@ -614,26 +614,23 @@ describe('cross-harness delegation through MCP', () => {
     }
   });
 
-  it('lets an Antigravity parent collect delegated work without scheduling an interactive turn', async () => {
+  it('wakes an Antigravity parent when delegated work completes', async () => {
     const f = await fixture('antigravity');
     try {
       await f.sessions.updateStatus(f.root.id, 'active');
       const call = await f.connect(f.root.id);
       f.startNotices();
       const result = await call('create_session', {
-        requestId: 'interactive-parent', provider: 'codex', prompt: 'Review', mode: 'async',
+        requestId: 'agy-parent', provider: 'codex', prompt: 'Review', mode: 'async',
       });
       expect(result).toMatchObject({
-        data: { accepted: true, completion: 'wait' },
+        data: { accepted: true, completion: 'notify' },
         nextStep: expect.stringContaining('await_session_event'),
       });
       const { items: [child] } = await f.workspace.listSessions(f.task.id, { parentSessionId: String(f.root.id) });
       await f.sessions.markCompletionUnreviewed(child.id);
-      expect(f.sessions.delegationHandoffs.outbox.status(child.id, f.root.id)).toBeUndefined();
-      expect(await call('await_session_event', { sessionId: child.id, includeReply: true })).toMatchObject({
-        data: { event: 'completed', reply: { text: '**Reviewed.**' } },
-      });
-      expect(f.parentRuntime.submitPrompt).not.toHaveBeenCalled();
+      await eventually(() => expect(f.parentRuntime.submitPrompt).toHaveBeenCalledTimes(1));
+      expect(f.parentRuntime.submitPrompt.mock.calls[0][1]).toContain(`Session #${child.id}: completed.`);
     } finally {
       await f.close();
     }

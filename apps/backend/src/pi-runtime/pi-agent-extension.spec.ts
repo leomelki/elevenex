@@ -2,6 +2,7 @@ jest.mock('./pi-mcp-bridge.js', () => ({ PiMcpBridge: jest.fn(() => ({ connect: 
 import elevenexAgentExtension from './pi-agent-extension.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { readFile } from 'fs/promises';
+import { orchestratorToolNames } from '../orchestrators/host-tools.js';
 
 jest.mock('@modelcontextprotocol/sdk/client/index.js', () => ({
   Client: jest.fn(),
@@ -114,6 +115,35 @@ describe('Pi mission extension', () => {
     pi.registerTool.mockClear();
     elevenexAgentExtension(pi);
   }
+
+  it('gives a lead the native coding tools and the lead prompt alongside its scoped Elevenex tools', async () => {
+    process.env.ELEVENEX_PI_LEAD = '1';
+    handlers.clear();
+    pi.registerTool.mockClear();
+    client.listTools.mockResolvedValue({
+      tools: [...orchestratorToolNames, 'create_task'].map(name => ({
+        name, inputSchema: { type: 'object', properties: {} },
+      })),
+    });
+    elevenexAgentExtension(pi);
+    await handlers.get('session_start')!({}, { ui: { setStatus: status } });
+    const expected = orchestratorToolNames.map(name => `mcp__elevenex__${name}`);
+    expect(pi.registerTool.mock.calls.map(([tool]) => tool.name)).toEqual(expected);
+    expect(pi.setActiveTools).toHaveBeenLastCalledWith(['read', 'bash', 'edit', 'write', ...expected]);
+    expect(status).toHaveBeenCalledWith('elevenex_agent_ready', 'ready');
+    jest.mocked(readFile).mockResolvedValue('Delegate even a one-line fix.');
+    await expect(handlers.get('before_agent_start')!()).resolves.toEqual({
+      systemPrompt: 'Delegate even a one-line fix.',
+    });
+  });
+
+  it('reports the missing lead tools before accepting a prompt', async () => {
+    process.env.ELEVENEX_PI_LEAD = '1';
+    handlers.clear();
+    elevenexAgentExtension(pi);
+    await handlers.get('session_start')!({}, { ui: { setStatus: status } });
+    expect(status).toHaveBeenCalledWith('elevenex_agent_ready', expect.stringContaining('could not load'));
+  });
 
   it('adds Elevenex tools while preserving native coding tools and the coding prompt', async () => {
     codingSession();

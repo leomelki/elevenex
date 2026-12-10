@@ -175,8 +175,12 @@ Both paths to Close task check live work and running resources before closing.
 - Status summary counts describe visible sessions rather than unbounded global
   totals. Focus mode mutes the other loaded project tiles. Task list identity
   and folds remain owned by the reusable outline components.
-- The sidebar scrolls its bounded task window independently of the project header,
-  status summary and footer. Refresh lives in the footer to preserve project-title
+- The sidebar has **one scroll region** below the project header and status summary
+  and above the footer: waiting work, Needs you, Leads and the bounded task window
+  scroll together, so no section squeezes another. It supplies the shared sticky
+  metrics (`--outline-heading-gap`, `--outline-heading-height`,
+  `--outline-sticky-top`, `--outline-sticky-surface`) that section headings, lead
+  rows and task headers use to stack while their rows pass beneath. Refresh lives in the footer to preserve project-title
   space. Closed history omits the active-session filters. Project navigation
   removes only tasks outside the destination view before loading its replacement.
   All matching tasks and their sessions stay mounted throughout loading and on

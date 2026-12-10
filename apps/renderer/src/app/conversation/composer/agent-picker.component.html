@@ -7,10 +7,11 @@
   [attr.aria-expanded]="open()"
   aria-haspopup="dialog"
   [attr.aria-describedby]="usageOpen() ? usageId : null"
-  [attr.aria-label]="'Adjust agent: ' + harnessLabel() + ', ' + modelLabel() + (value().presetEdited ? ', changed from saved preset' : '')"
+  [attr.aria-label]="'Adjust ' + (purpose().toLowerCase() || 'agent') + ': ' + harnessLabel() + ', ' + modelLabel() + (value().presetEdited ? ', changed from saved preset' : '')"
   [attr.title]="hasUsage() ? null : 'Agent · ⌘J'"
   (click)="toggle()"
 >
+  @if (purpose()) { <span class="sub">{{ purpose() }}</span> }
   <ex-agent-mark [mark]="value().mark" [harness]="value().harness" />
   <span class="name">{{ value().preset || modelLabel() }}</span>
   @if (value().presetEdited) { <span class="preset-edited" aria-hidden="true"></span> }

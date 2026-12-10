@@ -227,6 +227,13 @@ button.stat:hover {
   text-overflow: ellipsis;
 }
 /* Both the measured and painted copies respond to the same header width. */
+/* The diff stat is the header's first thing to go (plan §9.6); the file count stays. */
+@container task-header (width <= 720px) {
+  :host(.toolbar) .stat .add,
+  :host(.toolbar) .stat .del {
+    display: none;
+  }
+}
 @container task-header (width <= 620px) {
   :host(.toolbar) {
     --git-toolbar-density: counts;

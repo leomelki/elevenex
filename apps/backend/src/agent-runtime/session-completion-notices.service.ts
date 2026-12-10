@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { setImmediate as yieldToRuntime } from 'node:timers/promises';
 import {
   Injectable,
@@ -345,11 +346,7 @@ export class SessionCompletionNoticesService
         this.outbox.discardForRecipient(recipientId);
         return;
       }
-      if (
-        recipient.status !== 'active' ||
-        recipient.planMode ||
-        recipient.activeAgentProvider === 'antigravity'
-      )
+      if (recipient.status !== 'active' || recipient.planMode)
         return;
       const runtime = this.registry.getProvider(recipient.activeAgentProvider);
       const state = await this.readRuntime(runtime, recipientId);
@@ -360,7 +357,7 @@ export class SessionCompletionNoticesService
       // Give the parent immediate evidence with a small, shared budget.
       await Promise.all(
         ready
-          .filter((row) => row.outcome === 'completed')
+          .filter((row) => !row.orchestratorId && row.outcome === 'completed')
           .slice(0, 16)
           .map(async (row) => {
             const item = row.replyId
@@ -420,16 +417,20 @@ export class SessionCompletionNoticesService
       const lines = ready
         .filter((row) => claimed.includes(row.id))
         .map((row) => {
+          if (row.orchestratorId) return `[${row.kind} #${row.id}] ${row.payload?.slice(0, Math.floor(1800 / claimed.length)) ?? ''}`;
           const reply = replies.get(row.id)?.content?.trim();
           return delegationOutcomeLine(row.sessionId, row.outcome, row.id, reply, replyLimit);
         });
-      const text = [
+      const leadUpdate = ready.some(row => row.orchestratorId && claimed.includes(row.id));
+      const wakeId=leadUpdate?randomUUID():undefined;
+      if(wakeId)this.outbox.bindWake(claimed,wakeId);
+      const text = leadUpdate ? [`[Elevenex lead update ${wakeId}]`, ...lines, 'Read lead_board for current ownership and unresolved decisions.'].join('\n\n') : [
           DELEGATION_UPDATE_HEADER,
         ...requested.map(delegationDecisionLine),
         ...lines,
           DELEGATION_UPDATE_GUIDANCE,
       ].join('\n\n');
-      const message = sessionAgentPrompt(
+      const message = leadUpdate ? text : sessionAgentPrompt(
         text,
         {
           sessionId:
@@ -448,6 +449,7 @@ export class SessionCompletionNoticesService
           signal: this.shutdown.signal,
           queue: mode === 'queue',
           preferSteering: mode === 'prefer-steering',
+          ...(leadUpdate ? { beforeDispatch: () => { if (!this.outbox.mayDeliverLeadEvents(recipientId, claimed)) throw new Error('Lead ownership changed before delivery.'); } } : {}),
           recordDelivery: (delivery) => {
             if (!claimed.length) return;
             this.outbox.record(

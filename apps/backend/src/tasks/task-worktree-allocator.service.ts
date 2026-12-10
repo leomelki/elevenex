@@ -10,7 +10,6 @@ import {
   LockedWorktreeRemovalError,
   WorktreesService,
 } from '../worktrees/worktrees.service.js';
-import { WorktreePoolService } from '../worktrees/worktree-pool.service.js';
 import { TaskGitService, WorktreeStatus } from './task-git.service.js';
 import { TaskSetup } from './task.types.js';
 import { ClaudeHooksService } from '../claude-hooks/claude-hooks.service.js';
@@ -36,7 +35,6 @@ export class TaskWorktreeAllocator {
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     private readonly git: TaskGitService,
     private readonly worktrees: WorktreesService,
-    private readonly pool: WorktreePoolService,
     private readonly hooks: ClaudeHooksService,
     private readonly terminals: UserPtyManager,
     private readonly actions: ActionsService,
@@ -339,7 +337,6 @@ export class TaskWorktreeAllocator {
       throw new ConflictException(
         'The selected worktree is in use or has local changes. Choose another worktree.',
       );
-    await this.pool.assertWithinWorktreeLimit(repo, setup.confirmOverLimit);
     const poolRows = await this.db
       .select({
         name: schema.repoWorktrees.name,

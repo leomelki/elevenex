@@ -1,0 +1,91 @@
+@let item = lead();
+<div class="tasks">
+  @if (cards().length) {
+    <p class="summary" tabindex="-1"><ex-ease-swap [value]="summary()" /></p>
+  }
+
+  @if (item.health !== 'ok') {
+    <div class="banner" role="status">
+      <ex-icon name="x" [size]="14" />
+      <span class="banner-text">{{ item.title }} stopped responding@if (item.stoppedAt) { at {{ item.stoppedAt }}}</span>
+      <button exButton variant="secondary" size="sm" type="button" (click)="retryLead.emit()">Retry</button>
+    </div>
+  }
+
+  @if (!cards().length) {
+    @if (loading()) {
+      <ex-skeleton class="loading" [count]="3" aria-label="Loading tasks" />
+    } @else {
+      <div class="empty" role="status" tabindex="-1">
+        <ex-icon name="task" [size]="18" />
+        <p class="empty-title">No tasks yet</p>
+        <p>They appear here, in plan order, as the lead starts them.</p>
+      </div>
+    }
+  }
+
+  <ol class="cards" [attr.aria-label]="'Tasks of ' + item.title" [hidden]="!cards().length">
+    @for (card of cards(); track card.entry.entryKey) {
+      @let entry = card.entry;
+      @let sending = messageState(card) === 'sending';
+      @let error = messageError(card);
+      <li class="card" [attr.data-entry-key]="entry.entryKey" [attr.data-tone]="card.tone"
+        [class.planned]="card.tone === 'planned'" [class.selected]="!!entry.taskId && selectedTask() === entry.taskId">
+        <button class="open" type="button" [disabled]="!entry.taskId" [attr.aria-current]="!!entry.taskId && selectedTask() === entry.taskId ? 'true' : null"
+          [attr.aria-label]="'Open ' + entry.title + ', ' + card.state + (entry.line ? ', ' + entry.line : '')" (click)="entry.taskId && openTask.emit(entry.taskId)">
+          <span class="top">
+            @if (entry.agent; as agent) {
+              <ex-agent-mark [harness]="agent.harness" [mark]="agent.mark" appearance="tinted" />
+            } @else {
+              <span class="number" aria-hidden="true">{{ card.number }}</span>
+            }
+            <strong>{{ entry.title }}</strong>
+            <span class="state">
+              <ex-lead-signal [signal]="card.glyph" />
+              <ex-ease-swap [value]="card.state" />
+            </span>
+          </span>
+          @if (card.tone === 'failed' && entry.error) {
+            <span class="now error">{{ entry.error }}</span>
+          } @else if (entry.line) {
+            <span class="now" [class.live]="card.tone === 'running'"><ex-ease-swap [value]="entry.line" /></span>
+          }
+          @if (entry.branch || entry.diff || entry.pr) {
+            <span class="facts">
+              @if (entry.branch) {<span class="branch"><ex-icon name="branch" [size]="11" />{{ entry.branch }}</span>}
+              @if (entry.diff; as diff) {<span class="diff"><span class="add">+{{ diff.add }}</span> <span class="del">−{{ diff.del }}</span></span>}
+              @if (entry.pr) {<span class="pr"><ex-icon name="pr" [size]="11" />{{ entry.pr }}</span>}
+            </span>
+          }
+        </button>
+        @if (entry.taskId; as taskId) {
+          <div class="actions" [class.pinned]="messaging() === entry.entryKey">
+            @if (card.tone === 'attention') {
+              <button class="decide" type="button" (click)="openDecision.emit(entry.entryKey)">Decide<ex-icon name="forward" [size]="12" /></button>
+            }
+            <span [attr.data-message-trigger]="entry.entryKey">
+              <ex-icon-button icon="chat" size="sm" [label]="(card.tone === 'failed' ? 'Message to retry ' : 'Message ') + entry.title"
+                [expanded]="messaging() === entry.entryKey" [controls]="'message-' + entry.entryKey" (pressed)="toggleMessage(card)" />
+            </span>
+            <ex-icon-button icon="hand" size="sm" [label]="'Take over ' + entry.title + ' (it becomes yours)'" (pressed)="takeOver.emit(taskId)" />
+            @if (card.canStop) {
+              <ex-icon-button icon="stop" size="sm" [label]="'Stop ' + entry.title" (pressed)="stopRequested.emit(taskId)" />
+            }
+          </div>
+          <ex-fold [open]="messaging() === entry.entryKey">
+            <form class="message" [id]="'message-' + entry.entryKey" (submit)="$event.preventDefault(); send(card)">
+              <input type="text" [attr.data-message]="entry.entryKey" [placeholder]="'Message ' + entry.title + '…'" [value]="draft(card)"
+                [readOnly]="sending" [attr.aria-busy]="sending" [attr.aria-label]="'Message ' + entry.title"
+                [attr.aria-describedby]="'message-hint-' + entry.entryKey" (input)="setDraft(card, $event)" (keydown.escape)="closeMessage(card)" />
+              <span class="hint" [id]="'message-hint-' + entry.entryKey" [class.error]="!!error" [attr.role]="error ? 'alert' : null">
+                @if (error) { Not sent: {{ error }} · press ↵ to retry }
+                @else if (sending) { Sending… }
+                @else { {{ item.title }} sees it too }
+              </span>
+            </form>
+          </ex-fold>
+        }
+      </li>
+    }
+  </ol>
+</div>

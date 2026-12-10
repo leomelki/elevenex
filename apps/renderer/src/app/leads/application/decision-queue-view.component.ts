@@ -1,0 +1,77 @@
+import { ChangeDetectionStrategy, Component, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { WorkspaceStore } from '../../workspace/workspace.store';
+import { DecisionQueueComponent } from '../decisions/decision-queue.component';
+import type { DecisionAnswerIntent, SourceTarget } from '../decisions/decision.models';
+import { LeadsWorkspace } from './leads-workspace';
+
+/**
+ * The Needs you queue in the main area (⌘I or a Needs you row). It walks every
+ * item in sidebar order; decisions are fetched with their brief, and session
+ * items fall back to “Open session”, which is never a dead end.
+ */
+@Component({
+  selector: 'ex-decision-queue-view',
+  imports: [DecisionQueueComponent],
+  template: `
+    <ex-decision-queue [items]="model.needsYou()" [currentKey]="currentKey()" [decision]="decision()" [decisionLoading]="loading()" [decisionError]="loadError()"
+      [lifecycle]="lifecycle()" [runningSummary]="model.runningSummary()" [now]="model.now()"
+      (currentChange)="advance($event)" (answer)="answer($event)" (openLead)="openLead($event)" (openSession)="openSession($event)"
+      (retryLead)="retryLead($event)" (retryDecision)="load($event)" (addNote)="openLeadFor($event)" (changePlan)="openLeadFor($event)" />`,
+  styles: `:host { display: flex; flex: 1; min-height: 0; flex-direction: column; }`,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class DecisionQueueViewComponent {
+  protected readonly model = inject(LeadsWorkspace);
+  protected readonly leads = this.model.leads;
+  private readonly decisions = this.model.decisions;
+  private readonly workspace = inject(WorkspaceStore);
+
+  protected readonly currentKey = computed(() => { const view = this.leads.main(); return view?.kind === 'queue' ? view.key : null; });
+  /** The decision shown: the selected key, or the first item when none is selected. */
+  private readonly decisionId = computed(() => {
+    const key = this.currentKey() ?? this.model.needsYou()[0]?.key ?? null;
+    return key?.startsWith('decision:') ? Number(key.slice('decision:'.length)) : null;
+  });
+  protected readonly decision = computed(() => { const id = this.decisionId(); return id === null ? null : this.decisions.view(id); });
+  protected readonly lifecycle = computed(() => { const id = this.decisionId(); return id === null ? null : this.decisions.lifecycles().get(id) ?? null; });
+  protected readonly loading = computed(() => this.decisionId() !== null && !this.decision() && this.loadError() === null);
+  private readonly loadErrors = signal<ReadonlyMap<number, string>>(new Map());
+  protected readonly loadError = computed(() => { const id = this.decisionId(); return id === null ? null : this.loadErrors().get(id) ?? null; });
+
+  constructor() {
+    effect(() => {
+      const id = this.decisionId();
+      if (id !== null) untracked(() => void this.load(String(id)));
+    });
+    // Opening the queue (a Needs you row, ⌘I, or opening it again) moves focus to its current item (plan §4.12).
+    let opened: object | null = null;
+    afterRenderEffect(() => {
+      const view = this.leads.viewing(), queue = this.queue();
+      if (!queue || view?.kind !== 'queue' || view === opened) return;
+      const fromAdvance = opened !== null && view.key !== null && view.key === this.advancedTo;
+      opened = view;
+      if (!fromAdvance) queue.focusCurrent();
+    });
+  }
+
+  protected async load(decisionId: string): Promise<void> {
+    const id = Number(decisionId);
+    this.loadErrors.update(errors => { const next = new Map(errors); next.delete(id); return next; });
+    if (!await this.decisions.load(id) && !this.decisions.record(id))
+      this.loadErrors.update(errors => new Map([...errors].slice(-16)).set(id, 'This decision could not be loaded.'));
+  }
+  /** The queue moved itself (J/K or after an answer settled); it already owns focus for that. */
+  private advancedTo: string | null = null;
+  protected advance(key: string | null): void { this.advancedTo = key; this.leads.open('queue', { key }); }
+  private readonly queue = viewChild(DecisionQueueComponent);
+  protected answer(intent: DecisionAnswerIntent): void { void this.decisions.answer(Number(intent.decisionId), intent.draft); }
+  protected openLead(leadId: string): void { this.leads.open('lead', { leadId: Number(leadId) }); }
+  protected openLeadFor(decisionId: string): void { const record = this.decisions.record(Number(decisionId)); if (record) this.openLead(String(record.leadId)); }
+  protected retryLead(leadId: string): void { void this.leads.retry(Number(leadId)); }
+  protected openSession(target: SourceTarget): void {
+    const scope = this.leads.scopeId();
+    if (!scope) return;
+    this.leads.closeMain();
+    void this.workspace.openSession(scope, { taskId: Number(target.taskId), sessionId: Number(target.sessionId) });
+  }
+}

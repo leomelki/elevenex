@@ -1,0 +1,30 @@
+name: Set up Elevenex JavaScript tools
+description: Install the pinned pnpm and Node versions with an appropriate package cache.
+
+inputs:
+  node-version:
+    description: Node.js version to install.
+    default: '24.22.3'
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v4
+      with:
+        run_install: false
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ runner.environment == 'github-hosted' && 'pnpm' || '' }}
+    # pnpm uses its native user store on persistent runners.
+    - name: Select Git for Windows Bash
+      if: runner.os == 'Windows'
+      shell: powershell
+      run: |
+        $gitExecPath = git --exec-path
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $gitBin = [IO.Path]::GetFullPath((Join-Path $gitExecPath "../../../bin"))
+        if (!(Test-Path -LiteralPath (Join-Path $gitBin "bash.exe"))) {
+          throw "Git for Windows Bash is unavailable at $gitBin"
+        }
+        $gitBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append

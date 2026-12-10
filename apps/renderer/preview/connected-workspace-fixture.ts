@@ -64,25 +64,25 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
     { id: 1, name: 'Payments', agentInstructions: '', appearance: { hue: 'pine', look: 'icon', icon: 'repo' } },
     { id: 2, name: 'Storefront', agentInstructions: '', appearance: { hue: 'ocean', look: 'letters' } },
   ];
-  private taskRows: WorkspaceTask[] = [
+  protected taskRows: WorkspaceTask[] = [
     { id: 11, projectId: 1, repoId: 1, name: 'Make retries safe', branchName: 'fix/idempotent-retries', stage: 'active', state: 'ready', archivedAt: null, updatedAt: stamp },
     { id: 12, projectId: 1, repoId: 1, name: 'Review settlement window', branchName: 'review/settlement-window', stage: 'waiting', state: 'ready', archivedAt: null, updatedAt: stamp },
     { id: 13, projectId: 2, repoId: 2, name: 'Improve checkout accessibility', branchName: 'feat/checkout-focus', stage: 'planned', state: 'ready', archivedAt: null, updatedAt: stamp },
   ];
   private readonly nestingRanks = new Map<number, number>();
   private nestingSequence = 0;
-  private sessionRows: WorkspaceSession[] = [
+  protected sessionRows: WorkspaceSession[] = [
     { id: 101, taskId: 11, repoId: 1, name: 'Guard concurrent requests', provider: 'codex', status: 'running', updatedAt: stamp },
     { id: 102, taskId: 11, repoId: 1, name: 'Review the race condition', provider: 'codex', status: 'idle', updatedAt: stamp },
     { id: 103, taskId: 12, repoId: 1, name: 'Confirm the cutoff', provider: 'codex', status: 'waiting', updatedAt: stamp },
     { id: 104, taskId: 13, repoId: 2, name: 'Keyboard path through checkout', provider: 'codex', status: 'idle', updatedAt: stamp },
   ];
   private failReads = false;
-  private revisionWaitEnabled = false;
+  protected revisionWaitEnabled = false;
   private readonly revisionWaits = new Map<string, () => void>();
   private revisionValue = 0;
-  private get navigationRevision(): number { return this.revisionValue; }
-  private set navigationRevision(value: number) {
+  protected get navigationRevision(): number { return this.revisionValue; }
+  protected set navigationRevision(value: number) {
     this.revisionValue = value;
     for (const finish of [...this.revisionWaits.values()]) finish();
   }

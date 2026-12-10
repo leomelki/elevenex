@@ -1,3 +1,4 @@
+import { OrchestratorsModule } from '../orchestrators/orchestrators.module.js';
 import { DesktopBrowserModule } from '../desktop-browser/desktop-browser.module.js';
 import { TaskArtefactsModule } from '../task-artefacts/task-artefacts.module.js';
 import { BranchesModule } from '../branches/branches.module.js';
@@ -39,6 +40,7 @@ import { DesktopPortForwardingGateway } from './port-forwarding/desktop-port-for
  */
 @Module({
   imports: [
+    OrchestratorsModule,
     DesktopBrowserModule,
     TaskArtefactsModule,
     DatabaseModule,

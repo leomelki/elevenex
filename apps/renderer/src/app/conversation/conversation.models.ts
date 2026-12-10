@@ -1,3 +1,4 @@
+import type { SessionChatLeadGoal, SessionChatLeadPlan, SessionChatLeadUpdate } from '@elevenex/shared';
 import type { BrowserElementReference, SessionAgentReturn, SessionAgentSender, SessionAgentTurnEntry, SessionChatToolCategory, SessionChatToolSource } from '@elevenex/shared';
 import type { AgentWorkAction, AgentWorkBoard, AgentWorkCard, AgentWorkReply } from './agents/agent-work.models';
 import type { ToolContentSource, ToolImage, ToolPresentation } from './tool-presentation';
@@ -254,7 +255,34 @@ export interface ChatHistoryRequest {
   readonly source: "prefetch" | "reader";
 }
 
+/**
+ * How an owner re-presents one exchange around the standard message and turn
+ * (for example a lead folding silent update turns). Chat only places the
+ * owner's templates; it never interprets the content.
+ */
+export interface ChatExchangeProjection {
+  /** Render nothing for this exchange: an earlier projected row stands for it. */
+  readonly hidden?: boolean;
+  /** Exchanges an owner row stands for (including this one), in order. */
+  readonly group?: readonly ChatExchange[];
+  /** Render only the owner's before-template instead of the message and turn. */
+  readonly replace?: boolean;
+  /** Render the before-template in place of the prompt message, then the turn. */
+  readonly before?: boolean;
+  /** Render the after-template below the turn. */
+  readonly after?: boolean;
+}
+/** A lead's durable turn markers from its transcript (plan §9.5). */
+export interface ChatLeadTurn {
+  readonly update?: SessionChatLeadUpdate;
+  readonly plan?: SessionChatLeadPlan;
+  readonly goal?: SessionChatLeadGoal;
+  /** Decisions this turn raised, durable on its prompt; each renders in one turn only. */
+  readonly decisionIds?: readonly number[];
+}
 export interface ChatExchange {
+  readonly projection?: ChatExchangeProjection;
+  readonly lead?: ChatLeadTurn;
   /** Stable mounted identity across prompt receipt reconciliation; id stays canonical. */
   readonly renderId?: string;
   /** Whether this reply is currently receiving text, independently of tool work. */

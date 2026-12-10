@@ -113,7 +113,7 @@ function parseRevision(value: unknown): WorkspaceRevision {
     previous = change;
     return { taskId: id(row['taskId']), revision: change };
   });
-  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'agentTerminals', 'taskArtefacts', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'taskReview', 'projectImages']) {
+  for (const capability of ['revisionWait', 'chatStream', 'taskApps', 'agentTerminals', 'taskArtefacts', 'leads', 'sessionPriority', 'sessionNesting', 'sessionNestingOrder', 'sessionArchiveHistory', 'sessionArchive', 'sessionArchiveChildren', 'taskRequests', 'commitPanel', 'taskReview', 'projectImages']) {
     if (response[capability] !== undefined && response[capability] !== true) throw invalidResponse();
   }
   return {
@@ -126,6 +126,7 @@ function parseRevision(value: unknown): WorkspaceRevision {
     ...(response['taskArtefacts'] === true ? { taskArtefacts: true } : {}),
     ...(artefactChanges?.length ? { artefactChanges } : {}),
     ...(response['chatStream'] === true ? { chatStream: true } : {}),
+    ...(response['leads'] === true ? { leads: true, leadsRevision: count(response['leadsRevision']), ...(response['leadChanges']===undefined?{}:{leadChanges:readLeadChanges(response['leadChanges'],count(response['leadsRevision']))}) } : {}),
     ...(response['sessionPriority'] === true ? { sessionPriority: true } : {}),
     ...(response['sessionNesting'] === true ? { sessionNesting: true } : {}),
     ...(response['sessionNestingOrder'] === true ? { sessionNestingOrder: true } : {}),
@@ -208,6 +209,8 @@ export function parseWorkspaceTask(value: unknown): WorkspaceTask {
   if (setupStep !== undefined && setupStep !== 'queued' && setupStep !== 'fetching' && setupStep !== 'waiting' &&
     setupStep !== 'checkout' && setupStep !== 'sessions') throw invalidResponse();
   return {
+    ...(raw['ownershipVersion'] === undefined ? {} : { ownershipVersion: count(raw['ownershipVersion']) }),
+    ...(raw['ownerOrchestratorId'] === undefined ? {} : { ownerOrchestratorId: raw['ownerOrchestratorId'] === null ? null : id(raw['ownerOrchestratorId']) }),
     ...(raw['temporary'] === true ? { temporary: true as const } : {}),
     ...(raw['projectName'] === undefined
       ? {}
@@ -286,11 +289,15 @@ function commitPhase(value: unknown): 'writing' | 'committing' | 'pushing' {
 function session(value: unknown): WorkspaceSession {
   const raw = object(value);
   const sessionId = id(raw['id']), taskId = id(raw['taskId']);
+  if(raw['waitingOn']!==undefined && raw['waitingOn']!=='lead')throw invalidResponse();
   const delegatedBy = raw['delegatedBy'] === undefined ? undefined : parseAgentReference(raw['delegatedBy']);
   if (delegatedBy && (delegatedBy.sessionId === sessionId || delegatedBy.taskId !== taskId)) throw invalidResponse();
   if (raw['parentWaiting'] !== undefined && (raw['parentWaiting'] !== true || !delegatedBy)) throw invalidResponse();
   return {
     id: sessionId,
+    ...(raw['waitingOn'] === 'lead' ? { waitingOn: 'lead' } : {}),
+    ...(raw['quietSinceMs'] === undefined ? {} : { quietSinceMs: count(raw['quietSinceMs']) }),
+    ...(raw['longCommand'] === undefined ? {} : { longCommand: { command: text(object(raw['longCommand'])['command'], 256), startedAt: text(object(raw['longCommand'])['startedAt'], 64) } }),
     taskId,
     repoId: id(raw['repoId']),
     name: text(raw['name'], 160),
@@ -316,6 +323,11 @@ function archiveAgents(value: unknown, sessionId: number): readonly number[] {
   const ids = value.map(id);
   if (ids.includes(sessionId) || new Set(ids).size !== ids.length) throw invalidResponse();
   return ids;
+}
+function readLeadChanges(value:unknown,revision:number): NonNullable<WorkspaceRevision['leadChanges']> {
+  const raw=object(value),from=count(raw['from']),ids=raw['ids'];
+  if(from>=revision||!Array.isArray(ids)||ids.length===0||ids.length>128)throw invalidResponse();
+  return {from,ids:ids.map(id),decisions:boolean(raw['decisions']),closed:boolean(raw['closed'])};
 }
 function nonnegativeCount(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw invalidResponse();
@@ -367,6 +379,13 @@ function query(value: unknown, nested = false): { limit: number; cursor?: string
     raw['cursor'] === undefined ? undefined : required(raw['cursor'], nested ? 40 : 20);
   if (cursor && !(nested ? validNestingCursor(cursor) : /^[1-9]\d*$/.test(cursor))) throw new Error('Invalid cursor.');
   return { limit, ...(cursor === undefined ? {} : { cursor }) };
+}
+/** Optional lead-aware badges; only the literal `true` is accepted. */
+function projectLeadAttention(value: unknown): true | undefined {
+  const raw = object(value)['leadAttention'];
+  if (raw === undefined) return undefined;
+  if (raw !== true) throw new Error('Invalid lead attention flag.');
+  return true;
 }
 function queryString(values: object): string {
   return new URLSearchParams(
@@ -613,10 +632,11 @@ export function registerWorkspaceIpc(
   );
   register('workspace:projects', (window, scope, input) => {
     const page = query(input);
+    const leadAttention = projectLeadAttention(input);
     return read(
       window,
       scope,
-      `${base}/projects?${queryString({ ...page, images: true, activity: true })}`,
+      `${base}/projects?${queryString({ ...page, images: true, activity: true, ...(leadAttention ? { leadAttention } : {}) })}`,
       parseWorkspaceProjectPage,
       768 * 1024 + page.limit * WORKSPACE_PROJECT_IMAGE_LIMIT,
     );

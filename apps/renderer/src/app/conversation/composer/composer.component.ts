@@ -98,9 +98,14 @@ export class ComposerComponent implements OnChanges {
   }
   readonly mode = input<ConversationMode>("code");
   readonly agent = input<AgentConfig>();
+  readonly agentPurpose = input('');
   readonly harnesses = input<readonly AgentHarness[]>([]);
   readonly hideAgent = input(false);
   readonly agentLocked = input(true);
+  /** Show the agent but allow no model or preset change (a lead's host). */
+  readonly agentReadOnly = input(false);
+  readonly permissionAriaLabel = input("Permissions");
+  readonly permissionVisibleLabel = input("");
   readonly settingsDisabled = input(false);
   readonly settingsBusy = input(false);
   readonly modelsRefreshAvailable = input(false);
@@ -290,6 +295,13 @@ export class ComposerComponent implements OnChanges {
   readonly stoppable = input(true);
   readonly recording = input<RecordingState | false>(false);
   readonly placeholder = input("Ask anything, or @ to mention");
+  /** Optional text label for the primary button, such as “Start task”. Omit for the icon-only Send. */
+  readonly submitLabel = input<string>();
+  /**
+   * False keeps the standard icon-only Send while `submitLabel` still names the
+   * action in its accessible name and tooltip.
+   */
+  readonly submitLabelVisible = input(true);
   readonly dropping = signal<'session' | 'files' | null>(null);
   readonly dropAnnouncement = signal('');
   readonly mentionQuery = signal<string | null>(null);

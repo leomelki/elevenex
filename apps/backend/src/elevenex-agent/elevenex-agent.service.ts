@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { join } from 'path';
 import { mkdir, writeFile, readFile, access } from 'fs/promises';
 import { execFile } from 'child_process';
@@ -27,7 +27,7 @@ export const AGENT_PROJECT_NAME = 'Elevenex Agent';
  * so it never couples to the MCP module (no dependency cycle).
  */
 @Injectable()
-export class ElevenexAgentService implements OnModuleInit {
+export class ElevenexAgentService {
   private readonly logger = new Logger(ElevenexAgentService.name);
 
   /** Cached ids of the hidden agent project + workspace repo, once resolved. */
@@ -91,31 +91,6 @@ export class ElevenexAgentService implements OnModuleInit {
     return elevenexMcpUrl();
   }
 
-  async onModuleInit(): Promise<void> {
-    try {
-      await this.ensureWorkspace();
-    } catch (err) {
-      // The workspace is a convenience for running the agent brain; never let a
-      // write failure crash backend startup.
-      this.logger.warn(
-        `Could not bootstrap agent workspace: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-
-    try {
-      await this.ensureAgentRepo();
-    } catch (err) {
-      // Same rule: provisioning the hidden project/repo is best-effort at boot.
-      // It is retried lazily on the first mission via ensureAgentRepo().
-      this.logger.warn(
-        `Could not bootstrap agent repo: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-  }
 
   /**
    * Ensure the hidden "Elevenex Agent" project + workspace repo exist, returning
@@ -137,6 +112,7 @@ export class ElevenexAgentService implements OnModuleInit {
 
     this.ensureAgentRepoInFlight = (async () => {
       const worktreePath = this.workspaceDir;
+      await this.ensureWorkspace();
       await this.ensureGitRepo(worktreePath);
       const projectId = await this.ensureAgentProject();
       const repoId = await this.ensureAgentRepoRow(projectId, worktreePath);

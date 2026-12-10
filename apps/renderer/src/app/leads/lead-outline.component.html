@@ -1,0 +1,129 @@
+<section [attr.aria-labelledby]="headingId">
+  <h3>
+    <button class="heading" type="button" [id]="headingId" [attr.aria-expanded]="!sectionCollapsed()" [attr.aria-label]="headingLabel()" (click)="toggleSection()">
+      <ex-icon class="chevron" name="chevron-down" [size]="11" [class.closed]="sectionCollapsed()" />
+      Leads<span class="count"><ex-ticker [value]="leads().length" /></span>
+    </button>
+    <!-- Folded, the heading still says what needs you, what failed and what is working. -->
+    @if (sectionCollapsed()) {<ng-container *ngTemplateOutlet="combined; context: { $implicit: sectionSignal() }" />}
+    <button class="add" type="button" aria-label="New lead" exTooltip="New lead · ⌘L" (click)="add($event)">
+      <ex-icon name="plus" [size]="13" />
+    </button>
+  </h3>
+  <ex-fold [open]="!sectionCollapsed()">
+    <ul class="leads" [attr.aria-label]="'Leads'">
+      @for (lead of shownLeads(); track lead.id) {
+        <ng-container *ngTemplateOutlet="leadItem; context: { $implicit: lead }" />
+      }
+      @if (hasMoreLeads()) {
+        <!-- The next page arrives as the end of the list nears; no button to press. -->
+        <li class="reach-end" aria-hidden="true" [exReachEnd]="!sectionCollapsed()" [reachEndKey]="leads().length" (reachEnd)="requestMoreLeads()"></li>
+      }
+      @if (hasMoreLeads() && loadingMoreLeads()) {
+        <li class="loading-more" role="status">Loading more leads…</li>
+      }
+      @if (finished().length) {
+        <li>
+          <button class="fold-row" type="button" data-focus-key="done-leads" [attr.aria-expanded]="doneLeadsOpen()" (click)="doneLeadsOpen.set(!doneLeadsOpen())">
+            <ex-icon class="chevron" name="chevron-down" [size]="12" [class.closed]="!doneLeadsOpen()" />
+            <span class="fold-label"><ex-ticker [value]="finished().length" /> done</span>
+          </button>
+          <ex-fold [open]="doneLeadsOpen()">
+            <ul class="leads finished" aria-label="Finished leads">
+              @for (lead of finished(); track lead.id) {
+                <ng-container *ngTemplateOutlet="leadItem; context: { $implicit: lead }" />
+              }
+            </ul>
+          </ex-fold>
+        </li>
+      }
+    </ul>
+  </ex-fold>
+</section>
+
+<ng-template #leadItem let-lead>
+  @let open = isOpen(lead);
+  @let signal = leadSignal(lead);
+  @let group = groups().get(lead.id);
+  <li class="lead" [class.open]="open" [attr.data-lead-id]="lead.id">
+    <div class="lead-row" [class.current]="selectedLead() === lead.id">
+      <button class="fold" type="button" [attr.aria-expanded]="open" [attr.aria-label]="(open ? 'Hide tasks of ' : 'Show tasks of ') + lead.title"
+        (click)="toggle(lead)">
+        <ex-icon class="chevron" name="chevron-down" [size]="12" [class.closed]="!open" />
+      </button>
+      <button class="select" type="button" [attr.data-focus-key]="'lead:' + lead.id" [attr.aria-current]="selectedLead() === lead.id ? 'true' : null"
+        [attr.aria-label]="rowLabel(lead)" [exTooltip]="rowTooltip(lead)" (click)="leadSelected.emit(lead.id)">
+        <ex-lead-mark [live]="lead.thinking" [hue]="lead.project.hue ?? 'steel'" />
+        <strong class="title">{{ lead.title }}</strong>
+        <ex-lead-signal [signal]="signal" />
+        <!-- The caption folds in inside the row, so the selection and hover surfaces hold it. -->
+        @if (lead.caption) {<span class="caption-fold" aria-hidden="true"><span class="caption"><ex-ease-swap [value]="lead.caption" /></span></span>}
+      </button>
+    </div>
+    <ex-fold [open]="open">
+      @if (group; as entries) {
+        <ul class="entries" [attr.aria-label]="'Tasks of ' + lead.title">
+          @for (row of entries.rows; track row.key) {
+            <ng-container *ngTemplateOutlet="entryRow; context: { $implicit: row, lead: lead }" />
+          }
+          @if (entries.done.length) {
+            <li>
+              <button class="fold-row entry-fold" type="button" [attr.aria-expanded]="doneOpen(lead)" (click)="toggleDone(lead)">
+                <ex-icon class="chevron" name="chevron-down" [size]="12" [class.closed]="!doneOpen(lead)" />
+                <span class="fold-label"><ex-ticker [value]="entries.done.length" /> done</span>
+              </button>
+              <ex-fold [open]="doneOpen(lead)">
+                <ul class="entries done" [attr.aria-label]="'Finished tasks of ' + lead.title">
+                  @for (row of entries.done; track row.key) {
+                    <ng-container *ngTemplateOutlet="entryRow; context: { $implicit: row, lead: lead }" />
+                  }
+                </ul>
+              </ex-fold>
+            </li>
+          }
+        </ul>
+      }
+    </ex-fold>
+  </li>
+</ng-template>
+
+<ng-template #entryRow let-row let-lead="lead">
+  @if (row.kind === 'task') {
+    <li class="task-entry" [attr.data-entry-key]="row.entry.entryKey" [attr.data-focus-key]="'entry:' + lead.id + ':' + row.entry.entryKey" tabindex="-1">
+      <ex-task-group
+        [task]="row.task"
+        [selected]="selectedSession()"
+        [reveal]="reveal()"
+        [showProject]="false"
+        [cap]="sessionCap()"
+        [collapsedState]="taskCollapsed(row.task)"
+        (collapsedStateChange)="setTaskCollapsed(row.task.id, $event)"
+        [sessionDisclosure]="sessionDisclosures().get(row.task.id) ?? null"
+        (sessionDisclosureChange)="setSessionDisclosure(row.task.id, $event)"
+        (selectSession)="selectSession.emit({ taskId: row.task.id, sessionId: $event })"
+        (addSession)="addSession.emit($event)"
+        (moreSessionsRequested)="moreSessionsRequested.emit($event)"
+        (emptyTaskRequested)="emptyTaskRequested.emit($event)"
+      />
+    </li>
+  } @else {
+    <li [attr.data-entry-key]="row.entry.entryKey">
+      <button class="planned" type="button" [attr.data-focus-key]="'entry:' + lead.id + ':' + row.entry.entryKey" [attr.aria-label]="row.label"
+        [attr.aria-current]="selectedTask() === row.entry.entryKey ? 'true' : null"
+        [exTooltip]="row.entry.brief ?? ''" (click)="plannedSelected.emit({ leadId: lead.id, entryKey: row.entry.entryKey })">
+        <ex-lead-signal class="glyph" [signal]="row.glyph" />
+        <span class="entry-title">{{ row.entry.title }}</span>
+        @if (row.signal.trailing) {<span class="trailing">{{ row.signal.trailing }}</span>}
+      </button>
+    </li>
+  }
+</ng-template>
+
+<ng-template #combined let-signal>
+  <span class="combined" aria-hidden="true">
+    @if (signal.attention) {<span class="part attention"><ex-status-glyph status="attention" [size]="11" /><ex-ticker [value]="signal.attention" /></span>}
+    @if (signal.failed) {<span class="part failed"><ex-status-glyph status="failed" [size]="11" /><ex-ticker [value]="signal.failed" /></span>}
+    @if (signal.running) {<span class="part running"><ex-status-glyph status="running" [size]="11" /><ex-ticker [value]="signal.running" /></span>}
+    @if (signal.unread) {<span class="part"><ex-status-glyph status="review" [size]="11" /></span>}
+  </span>
+</ng-template>

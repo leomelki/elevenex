@@ -14,6 +14,7 @@ const chatMethods = ['taskBrowserConfigure', 'taskBrowserDetach', 'taskBrowserRe
 chatMethods.push('sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatPromptEdit');
 chatMethods.push(...reviewMethods);
 chatMethods.push('sessionChatWatch', 'sessionChatUnwatch', 'sessionChatAcknowledge', 'onSessionChatStream');
+const leadNotificationMethods = ['notifyLeadAttention', 'onLeadNotificationActivated'];
 
 test('preload exposes only the typed bridge and strips event objects', async () => {
   let bridge;
@@ -37,7 +38,7 @@ test('preload exposes only the typed bridge and strips event objects', async () 
       };
     },
   });
-  assert.deepEqual(Object.keys(bridge).sort(), ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remote.methods, ...machines.methods, ...workspace.methods, ...artefacts.methods, ...terminalMethods, ...appMethods, ...chatMethods, 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested'].sort());
+  assert.deepEqual(Object.keys(bridge).sort(), ['appVersion', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remote.methods, ...machines.methods, ...workspace.methods, ...Object.keys(require('@elevenex/shared').leadOperations), ...artefacts.methods, ...terminalMethods, ...appMethods, ...chatMethods, ...leadNotificationMethods, 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested'].sort());
   assert.equal(Object.isFrozen(bridge), true);
   await bridge.appVersion();
   await bridge.gitStatus('/workspace');
@@ -152,6 +153,14 @@ test('preload exposes only the typed bridge and strips event objects', async () 
   const stopReveal = bridge.onTaskBrowserRevealTask((...args) => received.push(args));
   listeners.get('task-browser:reveal-task')({ sender: 'private object' }, targetTask);
   assert.deepEqual(received.at(-1), [targetTask]); assert.equal(stopReveal(), undefined);
+  calls.length = 0;
+  const notice = { kind: 'decision', decisionId: 8, leadId: 3, leadTitle: 'Checkout revamp', question: 'Keep a shim?' };
+  await bridge.notifyLeadAttention('scope', [notice]);
+  assert.deepEqual(calls, [['leads:notify-attention', 'scope', [notice]]]);
+  const activation = { scopeId: 'scope', target: { kind: 'decision', decisionId: 8, leadId: 3 } };
+  const stopActivation = bridge.onLeadNotificationActivated((...args) => received.push(args));
+  listeners.get('leads:notification-activated')({ sender: 'private object' }, activation);
+  assert.deepEqual(received.at(-1), [activation]); assert.equal(stopActivation(), undefined);
   assert.equal(listeners.size, 0);
 });
 

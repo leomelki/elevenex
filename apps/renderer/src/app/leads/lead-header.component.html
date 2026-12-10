@@ -1,0 +1,71 @@
+@let item = lead();
+<header>
+  <div class="identity">
+    <ex-lead-mark size="md" [live]="item.thinking" [hue]="item.project.hue ?? 'steel'" />
+    <h1 [exTooltip]="item.title">{{ item.title }}</h1>
+    @if (chip()) {
+    <span class="checkout" tabindex="0" role="note" [attr.aria-label]="chip() + '. ' + chipTooltip()" [exTooltip]="chipTooltip()">
+      <ex-icon name="repo" [size]="12" /><span class="chip-text">{{ chip() }}</span>
+    </span>
+    }
+  </div>
+  <div class="actions">
+    @if (!hasPlan()) {
+      <!-- No plan yet (or every task was taken over): nothing to count. -->
+    } @else if (readOnly()) {
+      <ex-lead-progress [entries]="item.entries" [leadTitle]="item.title" />
+    } @else if (tasksAvailable()) {
+    <button class="progress" type="button" [attr.aria-expanded]="panelOpen()"
+      [attr.aria-label]="(panelOpen() ? 'Hide tasks: ' : 'Show tasks: ') + progress.summary()"
+      [exTooltip]="progress.summary()" (click)="panelToggle.emit()">
+      <ex-lead-progress #progress [entries]="item.entries" [leadTitle]="item.title" />
+    </button>
+    }
+    <span class="divider" aria-hidden="true"></span>
+    <button #actionsTrigger class="more" type="button" aria-label="Lead actions" exTooltip="Lead actions" [cdkMenuTriggerFor]="menu">
+      <ex-icon name="more" [size]="16" />
+    </button>
+    @if (!readOnly() && tasksAvailable()) {
+    <ex-icon-button icon="panel" [label]="panelOpen() ? 'Hide side panel' : 'Show side panel'" [active]="panelOpen()" (pressed)="panelToggle.emit()" />
+    }
+  </div>
+</header>
+
+<ng-template #menu>
+  <ex-dropdown-menu class="lead-menu" label="Lead actions">
+    @if (!readOnly()) {
+    <button exDropdownItem typeaheadLabel="Rename" (triggered)="action.emit({ kind: 'rename' })">Rename</button>
+    <button exDropdownItem typeaheadLabel="Autonomy" [cdkMenuTriggerFor]="autonomy">
+      <span class="name">Autonomy</span><span class="value">{{ autonomyLabels[item.autonomy] }}</span><ex-icon class="sub" name="chevron-right" [size]="12" />
+    </button>
+    <button exDropdownItem typeaheadLabel="Task limit" (triggered)="action.emit({ kind: 'taskLimit' })">
+      <span class="name">Task limit</span><span class="value">{{ item.taskLimit }}</span>
+    </button>
+    }
+    <button exDropdownItem typeaheadLabel="Rules" (triggered)="action.emit({ kind: 'rules' })">
+      <span class="name">Rules ({{ item.rulesCount }})…</span>
+    </button>
+    @if (!readOnly()) {
+    <button exDropdownItem typeaheadLabel="Spend" (triggered)="action.emit({ kind: 'budget' })">
+      <span class="name">Spend</span><span class="value">{{ item.spend ?? '—' }}</span>
+    </button>
+    <div class="separator" role="separator"></div>
+    @if (item.paused) {
+      <button exDropdownItem typeaheadLabel="Resume" (triggered)="action.emit({ kind: 'resume' })">Resume</button>
+    } @else {
+      <button exDropdownItem typeaheadLabel="Pause" (triggered)="action.emit({ kind: 'pause' })">Pause</button>
+    }
+    <button exDropdownItem [danger]="true" typeaheadLabel="Close lead" (triggered)="action.emit({ kind: 'close' })">Close lead…</button>
+    }
+  </ex-dropdown-menu>
+</ng-template>
+
+<ng-template #autonomy>
+  <ex-dropdown-menu class="lead-menu autonomy" label="Autonomy">
+    @for (level of levels; track level) {
+      <button exDropdownRadio [checked]="item.autonomy === level" [typeaheadLabel]="autonomyLabels[level]" (triggered)="action.emit({ kind: 'autonomy', autonomy: level })">
+        <span class="option"><span class="name">{{ autonomyLabels[level] }}</span><span class="detail">{{ autonomyDetails[level] }}</span></span>
+      </button>
+    }
+  </ex-dropdown-menu>
+</ng-template>

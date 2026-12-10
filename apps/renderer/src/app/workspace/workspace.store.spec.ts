@@ -45,8 +45,10 @@ function setup(history = false) {
     workspaceFinishTask: vi.fn(async (): Promise<BackendResult<WorkspaceTask>> => ok({ ...task, state: 'finished', archivedAt: 'now' })),
     workspaceReopenTask: vi.fn(async (): Promise<BackendResult<WorkspaceTask>> => ok(task)),
     workspaceDeleteProject: vi.fn(async (): Promise<BackendResult<{readonly accepted: true}>> => ok({ accepted: true })),
-    workspaceRevision: vi.fn(async () => ok({ revision: 1, version: 1 as const, sessionArchive: true as const, ...(history ? { sessionArchiveHistory: true as const } : {}) })),
-  } satisfies Pick<ElevenexBridge, 'environmentStatus' | 'saveEnvironmentContext' | 'workspaceProjectNameAvailability' | 'backendClientState' | 'onBackendClientChanged' | 'workspaceProjects' | 'workspaceTasks' | 'workspaceSessions' | 'workspaceProject' | 'workspaceCreateProject' | 'workspaceBranches' | 'workspaceCreateTask' | 'workspaceTask' | 'workspaceCreateSession' | 'workspaceDeleteSession' | 'workspaceArchiveSession' | 'workspaceMoveSession' | 'workspaceRestoreSession' | 'workspaceSetStage' | 'workspaceRevision' | 'workspaceFolders' | 'workspaceRetryTask' | 'workspaceKeepTaskOpen' | 'workspaceFinishTask' | 'workspaceReopenTask' | 'workspaceDeleteProject'>;
+    workspaceRevision: vi.fn<ElevenexBridge['workspaceRevision']>(async () => ok({ revision: 1, version: 1, sessionArchive: true, ...(history ? { sessionArchiveHistory: true } : {}) })),
+    workspaceWait: vi.fn<ElevenexBridge['workspaceWait']>(() => new Promise(() => {})),
+    workspaceCancelWait: vi.fn<ElevenexBridge['workspaceCancelWait']>(async () => {}),
+  } satisfies Pick<ElevenexBridge, 'environmentStatus' | 'saveEnvironmentContext' | 'workspaceProjectNameAvailability' | 'backendClientState' | 'onBackendClientChanged' | 'workspaceProjects' | 'workspaceTasks' | 'workspaceSessions' | 'workspaceProject' | 'workspaceCreateProject' | 'workspaceBranches' | 'workspaceCreateTask' | 'workspaceTask' | 'workspaceCreateSession' | 'workspaceDeleteSession' | 'workspaceArchiveSession' | 'workspaceMoveSession' | 'workspaceRestoreSession' | 'workspaceSetStage' | 'workspaceRevision' | 'workspaceWait' | 'workspaceCancelWait' | 'workspaceFolders' | 'workspaceRetryTask' | 'workspaceKeepTaskOpen' | 'workspaceFinishTask' | 'workspaceReopenTask' | 'workspaceDeleteProject'>;
   TestBed.configureTestingModule({ providers: [WorkspaceStore, SessionChatDrafts, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
   const store = TestBed.inject(WorkspaceStore);
   store.connect({ id: 'local', name: 'This Mac', kind: 'local', conn: 'live' }, true);
@@ -101,6 +103,66 @@ it('keeps identical provider agent IDs scoped to their respective parent convers
   store.selectSession({ taskId: '3', sessionId: 'native:6:worker' });
   expect(store.selected()?.sessionId).toBe(6);
   expect(store.selectedNativeAgent()?.title).toBe('Review 6');
+});
+
+it('asks for lead-aware project badges only while this window shows Leads', async () => {
+  localStorage.setItem('elevenex.leads.enabled', 'on');
+  try {
+    const { store, bridge, start } = setup();
+    Object.assign(bridge, { leadsList: vi.fn() });
+    await start();
+    // The engine hasn't advertised Leads yet: ordinary attention.
+    expect(bridge.workspaceProjects.mock.calls.every(([, query]) => !('leadAttention' in query))).toBe(true);
+    const reads = bridge.workspaceProjects.mock.calls.length;
+    store.leadsAvailable.set(true);
+    TestBed.tick(); await settle();
+    // Turning it on re-reads only the visible project window, now lead-aware.
+    expect(bridge.workspaceProjects.mock.calls.slice(reads)).toEqual([['scope', { limit: 50, leadAttention: true }]]);
+    store.leadsAvailable.set(false);
+    TestBed.tick(); await settle();
+    expect(bridge.workspaceProjects.mock.calls.at(-1)).toEqual(['scope', { limit: 50 }]);
+  } finally { localStorage.removeItem('elevenex.leads.enabled'); }
+});
+
+it('publishes the lead revision and its targeted changes from a live navigation reply', async () => {
+  vi.useFakeTimers();
+  const { store, bridge, start } = setup();
+  const initial = { revision: 1, version: 1, revisionWait: true, leads: true, leadsRevision: 4 } as const;
+  const changes = { from: 4, ids: [7], decisions: false, closed: false };
+  bridge.workspaceRevision.mockResolvedValue(ok(initial));
+  bridge.workspaceWait.mockResolvedValueOnce(ok({ ...initial, revision: 2, leadsRevision: 5, leadChanges: changes }));
+  await start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(bridge.workspaceWait).toHaveBeenCalledWith('scope', expect.objectContaining({ after: 1 }));
+  expect(store.leadsRevision()).toBe(5);
+  expect(store.leadChanges()).toEqual(changes);
+});
+
+it('retains the Leads capability and task ownership while a reconnect probe fails', async () => {
+  const { store, bridge, start, emit } = setup();
+  const capability = ok({ revision: 1, version: 1, leads: true, leadsRevision: 4 } as const);
+  bridge.workspaceRevision.mockResolvedValue(capability);
+  bridge.workspaceTasks.mockResolvedValue(ok(page([{ ...task, ownerOrchestratorId: 7, ownershipVersion: 1 }])));
+  await start();
+  const epoch = store.navigationEpoch();
+  expect(store.leadsScopeId()).toBe('scope');
+
+  emit({ revision: 2, scope: null }); TestBed.tick();
+  expect(store.leadsScopeId()).toBeNull();
+  expect(store.taskOwners().get('3')?.leadId).toBe(7);
+
+  bridge.workspaceRevision.mockResolvedValue({ ok: false, error: { code: 'transport', message: 'Unavailable' } });
+  emit({ revision: 3, scope: { id: 'recovered', environment: { kind: 'local' } } }); TestBed.tick();
+  await settle();
+  await store.refresh();
+  expect(store.navigationEpoch()).toBe(epoch);
+  expect(store.leadsAvailable()).toBe(true);
+  expect(store.leadsScopeId()).toBeNull();
+  expect(store.taskOwners().get('3')?.leadId).toBe(7);
+
+  bridge.workspaceRevision.mockResolvedValue(capability);
+  await store.refresh();
+  expect(store.leadsScopeId()).toBe('recovered');
 });
 
 describe('Workspace resume', () => {
@@ -635,6 +697,19 @@ describe('WorkspaceStore', () => {
     release(ok(page([{ ...reviewer, id: 9 }])));
     expect(await pending).toBeNull();
     expect(store.selectedSession()?.id).toBe(5);
+  });
+
+  it('opens a newly started session outside the loaded task window with no prior chat', async () => {
+    const { store, bridge, start } = setup();
+    await start();
+    const created = { ...task, id: 8 };
+    const first = { ...session, taskId: 8, id: 9 };
+    expect(store.selected()).toBeNull();
+    bridge.workspaceTask.mockResolvedValue(ok(created));
+    bridge.workspaceTasks.mockImplementation(async (_scope, query) => ok(page(query.cursor === '9' ? [created] : [task])));
+    bridge.workspaceSessions.mockImplementation(async (_scope, query) => ok(page(query.taskId === 8 ? [first] : [session])));
+    expect(await store.openSession('scope', { taskId: 8, sessionId: 9 })).toMatchObject({ taskId: 8, sessionId: 9 });
+    expect(store.selectedSession()?.id).toBe(9);
   });
 
   it('opens an explicit agent link to a finished task as a read-only conversation', async () => {

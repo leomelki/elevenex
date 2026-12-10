@@ -1,0 +1,42 @@
+:host { display: block; margin-top: var(--space-3); min-width: 0; }
+.plan { border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: var(--shadow-raised), inset 0 0 0 1px var(--line); }
+header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-ui-size);
+}
+header ex-icon { color: var(--ink-muted); }
+header strong { font-weight: 600; }
+.count { color: var(--ink-muted); font-size: var(--text-caption-size); }
+.grow { flex: 1; }
+ol { list-style: none; margin: 0; padding: var(--space-1); }
+.row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: 7px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+button.row { cursor: pointer; }
+button.row:hover { background: var(--surface-sunken); }
+button.row:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+li + li .row { box-shadow: 0 -1px 0 var(--line); border-radius: 0; }
+li + li button.row:hover, li + li button.row:focus-visible { border-radius: var(--radius-sm); }
+li + li button.row:hover { box-shadow: none; }
+.number { color: var(--ink-muted); font: var(--text-mono-meta-weight) var(--text-mono-meta-size) / 1 var(--font-mono); text-align: center; }
+.body { display: flex; flex-direction: column; min-width: 0; }
+.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-ui-size); font-weight: 500; line-height: var(--text-ui-line); }
+.given { color: var(--ink-muted); font-weight: 400; }
+.brief { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-muted); font-size: var(--text-caption-size); line-height: var(--text-caption-line); }
+.after { color: var(--ink-muted); font-size: var(--text-caption-size); white-space: nowrap; }

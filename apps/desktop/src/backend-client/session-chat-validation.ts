@@ -1,4 +1,4 @@
-import { isSessionChatDeliveryId, startsSessionTurn } from '@elevenex/shared';
+import { readLeadChatCards, isSessionChatDeliveryId, startsSessionTurn } from '@elevenex/shared';
 import { parseChangeSummary } from "./session-chat-changes";
 import { parseChatReuse } from './session-chat-cache';
 import { parseAgentContext, parseAgentEntry, parseAgentSender, parseDelegatedWork } from './session-agent-values';
@@ -210,6 +210,7 @@ function item(value: unknown): SessionChatRecord {
     error: bool(raw["error"]),
     truncated: bool(raw["truncated"]),
     ...(mentions === undefined ? {} : { mentions }),
+    ...(raw['leadDecisionIds'] !== undefined || raw['leadUpdate'] !== undefined || raw['leadPlan'] !== undefined || raw['leadGoal'] !== undefined ? readLeadChatCards(raw) : {}),
     ...(sender ? { sender } : {}),
     ...(agent ? { agent } : {}),
     ...(notice ? { notice } : {}),

@@ -46,6 +46,10 @@ export const sendSessionMessageTool = defineTool({
         message: 'Messaging requires an authenticated session.',
       });
     const caller = await ctx.services.sessions.findOne(ctx.agentSessionId);
+    const orchestration=ctx.services.orchestrators;
+    const owner=orchestration?.board.binding(caller.id)?.lead.sessionId;
+    if(owner && (args.to==='parent'||args.to===owner)) return {data:orchestration.activity.messageFromAgent(caller.id,args.message,args.requestId),nextStep:'The lead received a durable update. Continue your assigned work.'};
+    if(typeof args.to==='number' && orchestration?.callerRole(args.to)==='lead')throw new ToolError({code:'ownership_changed',message:'Only an owned agent can send this lead an update.'});
     const target = args.to === 'parent' ? caller.delegatedBySessionId : args.to;
     if (!target)
       throw new ToolError({

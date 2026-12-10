@@ -6,6 +6,7 @@ import { agentControl, sessionAgentTitle, type AgentWorkIntent } from '../agents
 import {
   ChangeDetectionStrategy,
   Component,
+  TemplateRef,
   input,
   linkedSignal,
   output,
@@ -69,6 +70,9 @@ export class ChatComponent {
   readonly historyCancelled = output<void>();
   readonly latestRequested = output<void>();
   readonly exchanges = input<readonly ChatExchange[]>([]);
+  /** Owner templates placed by `ChatExchange.projection`; the context is the exchange. */
+  readonly exchangeBefore = input<TemplateRef<{ readonly $implicit: ChatExchange }> | null>(null);
+  readonly exchangeAfter = input<TemplateRef<{ readonly $implicit: ChatExchange }> | null>(null);
   readonly promptEditing = input(false);
   readonly promptEditDisabledReason = input('');
   readonly promptEditRequested = output<string>();

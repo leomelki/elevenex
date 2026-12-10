@@ -1,0 +1,38 @@
+@let lead = mode() === 'lead';
+<div class="start">
+  <ex-segmented class="switch" label="Who drives it" size="sm" [options]="modes" [value]="mode()" (changed)="change($event)" />
+  <span class="mark" aria-hidden="true">
+    <span class="tile task"><ex-icon name="task" [size]="20" /></span>
+    <ex-lead-mark class="tile lead" size="lg" [hue]="hue()" />
+  </span>
+  <h1><ex-ease-swap [value]="heading()" /></h1>
+  <p class="lede">
+    <span class="line task" [attr.aria-hidden]="lead">You and one agent, on its own branch. You steer it as it goes.</span>
+    <span class="line lead" [attr.aria-hidden]="!lead">The lead plans the work, runs tasks in parallel and brings you the decisions.</span>
+  </p>
+  <div class="composer"><ng-content /></div>
+  <ex-fold [open]="!!notice() && !error()">
+    <p class="notice" [attr.role]="notice() ? 'status' : null">{{ notice() }}</p>
+  </ex-fold>
+  <ex-fold [open]="!!error()">
+    <p class="error" [attr.role]="error() ? 'alert' : null">
+      <ex-icon name="x" [size]="13" />
+      <span>Couldn't {{ startLabel().toLowerCase() }}: {{ error() }}</span>
+      <button type="button" class="link" [disabled]="busy()" (click)="retry.emit()">Retry</button>
+    </p>
+  </ex-fold>
+  <ex-fold [open]="!lead && suggestLead()">
+    <p class="hint">
+      <ex-lead-mark [hue]="hue()" />
+      <span>This reads like several tasks.</span>
+      <button type="button" class="link" (click)="giveToLead()">Give it to a lead<ex-kbd>⌘L</ex-kbd></button>
+    </p>
+  </ex-fold>
+  <ex-fold [open]="lead && examples().length > 0">
+    <ul class="examples" aria-label="Example goals">
+      @for (text of examples().slice(0, 3); track text) {
+        <li><button type="button" (click)="example.emit(text)">{{ text }}</button></li>
+      }
+    </ul>
+  </ex-fold>
+</div>

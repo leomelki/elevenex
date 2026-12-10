@@ -151,6 +151,22 @@ function fixture(nativeSessionId = '-1', changes?: Pick<TurnChangesService, 'beg
 
 describe('OpenCode runtime lifecycle', () => {
   afterEach(() => jest.clearAllMocks());
+  it.each(['-1', 's'])('applies full access before the next lead turn (native session %s)', async (id) => {
+    const f = fixture(id);
+    const lead = { ...await f.sessions.findOne(1), workspaceRole: 'lead_checkout', planMode: true };
+    f.sessions.findOne.mockResolvedValue(lead);
+    try {
+      await f.provider.submitPrompt(1, 'Fix the label', undefined, undefined, { onAccepted: jest.fn() });
+      await tick();
+      const permission = [{ permission: '*', pattern: '*', action: 'allow' }];
+      if (id === '-1') expect(f.client.session.create).toHaveBeenCalledWith({ permission });
+      else expect(f.client.session.update).toHaveBeenCalledWith({ sessionID: id, permission });
+      expect(f.client.session.prompt).toHaveBeenCalledWith(expect.objectContaining({
+        system: expect.stringContaining('including inspection, one-line fixes'),
+      }), expect.anything());
+    } finally { f.provider.onModuleDestroy(); }
+  });
+
   it('keeps a delegated model and variant through project catalog initialization', async () => {
     const f = fixture();
     const selection = {

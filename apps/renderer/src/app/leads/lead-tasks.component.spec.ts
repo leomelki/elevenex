@@ -1,0 +1,108 @@
+import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { LeadTasksComponent } from './lead-tasks.component';
+import type { LeadEntryView, LeadMessageState } from './lead.models';
+
+const ENTRIES: readonly LeadEntryView[] = [
+  { entryKey: 'retries', title: 'Idempotent retries', stage: 'ready', taskId: 't1', execution: 'idle', pr: '#1931', line: 'Retries are idempotent.' },
+  { entryKey: 'coupons', title: 'Remove v1 coupons', stage: 'working', taskId: 't2', waitingOn: 'you', execution: 'idle' },
+  { entryKey: 'e2e', title: 'E2E tests', stage: 'working', taskId: 't3', execution: 'quiet', quietFor: '14m' },
+  { entryKey: 'build', title: 'Long build', stage: 'working', taskId: 't4', execution: 'running', longCommand: { command: 'pnpm test', elapsed: '22m' } },
+  { entryKey: 'docs', title: 'Docs', stage: 'queued', taskId: null, waitingOn: 'task', after: ['retries', 'coupons'] },
+  { entryKey: 'gone', title: 'Gone', stage: 'released', taskId: 't9' },
+];
+
+describe('LeadTasks', () => {
+  let fixture: ComponentFixture<LeadTasksComponent>;
+  let root: HTMLElement;
+  const set = (name: string, value: unknown) => { fixture.componentRef.setInput(name, value); fixture.detectChanges(); };
+  const card = (key: string) => root.querySelector<HTMLElement>(`[data-entry-key="${key}"]`)!;
+
+  beforeEach(async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    await TestBed.configureTestingModule({ imports: [LeadTasksComponent] }).compileComponents();
+    fixture = TestBed.createComponent(LeadTasksComponent);
+    root = fixture.nativeElement as HTMLElement;
+    document.body.append(root);
+    set('lead', { id: 'l', title: 'Checkout revamp', health: 'ok' });
+    set('entries', ENTRIES);
+  });
+  afterEach(() => { root.remove(); vi.unstubAllGlobals(); });
+
+  it('lists cards in plan order with states in words, without a waiting strip or released tasks', () => {
+    expect(Array.from(root.querySelectorAll('.card strong'), node => node.textContent)).toEqual(['Idempotent retries', 'Remove v1 coupons', 'E2E tests', 'Long build', 'Docs']);
+    expect(root.querySelector('.summary')?.textContent).toContain('5 tasks · 1 waiting on you · 2 working · 1 ready · 1 next');
+    const state = (key: string) => card(key).querySelector('.state')?.textContent?.trim();
+    expect(state('retries')).toBe('Ready for review · #1931');
+    expect(state('coupons')).toBe('Waiting on you');
+    expect(state('e2e')).toBe('Quiet · 14m · nothing running');
+    expect(state('build')).toBe('Running pnpm test · 22m');
+    expect(state('docs')).toBe('Up next · after 1 and 2');
+    expect(card('docs').querySelector<HTMLButtonElement>('.open')!.disabled).toBe(true);
+    expect(card('docs').querySelector('.actions')).toBeNull();
+  });
+
+  it('offers Decide on a waiting card, and Stop only for work that is running', () => {
+    const decisions: string[] = [];
+    fixture.componentInstance.openDecision.subscribe(key => decisions.push(key));
+    card('coupons').querySelector<HTMLButtonElement>('.decide')!.click();
+    expect(decisions).toEqual(['coupons']);
+    expect(card('retries').querySelector('[icon="stop"]')).toBeNull();
+    expect(card('e2e').querySelector('[icon="stop"]')).not.toBeNull();
+  });
+
+  it('keeps a message draft while it is sending or failed, and clears it once settled', async () => {
+    const sent: unknown[] = [];
+    fixture.componentInstance.messageRequested.subscribe(message => {
+      sent.push(message);
+      set('messageStates', new Map<string, LeadMessageState>([['t3', 'sending']]));
+    });
+    card('e2e').querySelector<HTMLButtonElement>('[data-message-trigger] button')!.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const input = card('e2e').querySelector<HTMLInputElement>('input')!;
+    expect(document.activeElement).toBe(input);
+    input.value = 'Use the local mocks';
+    input.dispatchEvent(new Event('input'));
+    input.form!.dispatchEvent(new Event('submit'));
+    fixture.detectChanges();
+    expect(sent).toEqual([{ taskId: 't3', text: 'Use the local mocks' }]);
+    expect(input.readOnly).toBe(true);
+    set('messageStates', new Map<string, LeadMessageState>([['t3', { error: 'Lead unavailable' }]]));
+    expect(input.value).toBe('Use the local mocks');
+    expect(card('e2e').querySelector('.hint')?.textContent).toContain('Not sent: Lead unavailable');
+    input.form!.dispatchEvent(new Event('submit'));
+    set('messageStates', new Map());
+    expect(card('e2e').querySelector('ex-fold')?.classList.contains('open')).toBe(false);
+    expect(input.value).toBe('');
+  });
+
+  it('passes focus to the next card when a taken-over card leaves', async () => {
+    const open = card('coupons').querySelector<HTMLButtonElement>('.open')!;
+    open.focus();
+    set('entries', ENTRIES.filter(entry => entry.entryKey !== 'coupons'));
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(card('e2e').querySelector('.open'));
+  });
+
+  it('shows a stuck lead banner with Retry', () => {
+    set('lead', { id: 'l', title: 'Checkout revamp', health: 'stuck', stoppedAt: '14:02' });
+    const retries: unknown[] = [];
+    fixture.componentInstance.retryLead.subscribe(() => retries.push(true));
+    expect(root.querySelector('.banner')?.textContent).toContain('Checkout revamp stopped responding at 14:02');
+    root.querySelector<HTMLButtonElement>('.banner button')!.click();
+    expect(retries).toHaveLength(1);
+  });
+
+  it('explains an empty plan, and shows skeleton cards while the plan is still loading', () => {
+    set('entries', []);
+    expect(root.querySelector('.summary')).toBeNull();
+    expect(root.querySelector('.empty')?.textContent).toContain('No tasks yet');
+    set('loading', true);
+    expect(root.querySelector('.empty')).toBeNull();
+    expect(root.querySelector('ex-skeleton')).not.toBeNull();
+    set('entries', ENTRIES);
+    expect(root.querySelector('ex-skeleton')).toBeNull();
+    expect(root.querySelectorAll('.card')).toHaveLength(5);
+  });
+});

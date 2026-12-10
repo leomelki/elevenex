@@ -1,0 +1,135 @@
+<div class="study">
+  <div class="controls" role="toolbar" aria-label="Design study controls">
+    <span class="study-label"><ex-icon name="lead" [size]="14" />Leads · composition study</span>
+    <div class="group" role="group" aria-label="Scene">
+      <button type="button" data-scene="lead" [attr.aria-pressed]="scene() === 'lead'" (click)="selectLead(selectedLead())">Lead</button>
+      <button type="button" data-scene="queue" [attr.aria-pressed]="scene() === 'queue'" (click)="openQueue(null)">Needs you</button>
+      <button type="button" data-scene="start" [attr.aria-pressed]="scene() === 'start'" (click)="newWork(startMode())">New</button>
+    </div>
+    <div class="group" role="group" aria-label="Events">
+      <button type="button" data-event="silent" (click)="silentUpdate()">Silent update arrives</button>
+      <button type="button" data-event="fail" [attr.aria-pressed]="failNextSave()" (click)="failNextSave.set(!failNextSave())">Next save fails</button>
+      <button type="button" data-event="conflict" (click)="answerElsewhere()">Answered in another window</button>
+      <button type="button" data-event="withdraw" (click)="withdraw()">Source stops waiting</button>
+      <button type="button" data-event="clear" (click)="clearNeeds()">Clear Needs you</button>
+      <button type="button" data-event="reset" (click)="reset()">Reset</button>
+    </div>
+    <button class="theme" type="button" (click)="toggleTheme()">{{ theme() === 'dark' ? 'Light' : 'Dark' }}</button>
+  </div>
+
+  <div class="window">
+    <ex-app-shell [panelOpen]="panelOpen()" (panelCloseRequested)="panelOpen.set(false)">
+      <ex-title-island shellTitle label="Machine details"><ex-island-name [machine]="machine" /></ex-title-island>
+      <ex-project-rail shellRail [projects]="railProjects()" activeId="all" [all]="{ attention: needs().length, running: counts().running }" />
+
+      <div shellSidebar class="sidebar">
+        <div class="sidebar-head">
+          <strong><ex-icon name="layers" />All projects</strong>
+          <span class="grow"></span>
+          <button exButton variant="primary" size="sm" type="button" exTooltip="New task ⌘N · New lead ⌘L" (click)="newWork(startMode())">
+            <ex-icon name="plus" [size]="13" />New
+          </button>
+        </div>
+        <ex-status-summary [counts]="counts()" [active]="filter()" (selectStatus)="filter.set($event)" />
+        <div class="outline">
+          <ex-needs-you-list [items]="needs()" [selectedKey]="selectedNeedKey()" [now]="now" (selected)="openNeed($event)" (focusExit)="focusLeads()" />
+          <ex-lead-outline [leads]="leads" [tasks]="leadTasks" [showProjects]="true" [folds]="folds()" [collapsedTasks]="collapsedTasks()" (taskCollapseChange)="setTaskCollapsed($event)"
+            [selectedLead]="scene() === 'lead' ? selectedLead() : null" [selectedTask]="selectedSession()?.taskId ?? null"
+            [selectedSession]="selectedSession()?.sessionId ?? null"
+            [sectionCollapsed]="leadsFolded()" (sectionCollapsedChange)="leadsFolded.set($event)"
+            (leadSelected)="selectLead($event)" (foldChange)="setFold($event)" (selectSession)="openSession($event)" (newLead)="newWork('lead')" />
+          <ex-task-list [tasks]="manualTasks()" [showProjects]="true" [attentionShortcuts]="false" [filter]="filter()"
+            [selected]="selectedSession()?.sessionId ?? null" (selectSession)="openSession($event)" />
+        </div>
+      </div>
+
+      <div shellMain class="main">
+        @switch (scene()) {
+          @case ('lead') {
+            @let header = leadHeader();
+            <ex-lead-header [lead]="header" [panelOpen]="panelOpen()" (panelToggle)="panelOpen.set(!panelOpen())" />
+            <div class="chat-scroll">
+              <div class="chat-column">
+                @if (header.id === 'checkout') {
+                  <ex-message messageId="goal" time="1h">Make checkout retries safe, so a retry can never charge twice, and get rid of the legacy coupon flow. Mobile must keep working. Open PRs, don't merge.</ex-message>
+                  <ex-turn [duration]="98" [steps]="planSteps" mark="CC" harness="claude" author="Checkout revamp">
+                    <ex-markdown source="The work splits by files, so most of it runs side by side; the docs wait for retries and coupons. I'll open draft PRs and won't merge." />
+                    <ex-lead-plan [entries]="checkoutEntries" (openTask)="openSession({ taskId: $event, sessionId: $event + '-0' })" />
+                  </ex-turn>
+                  <ex-lead-activity [updates]="activity()" [now]="now" [isNew]="activityIsNew()" idPrefix="chat-activity"
+                    (openSession)="openSession({ taskId: $event.task.taskId ?? 'e2e', sessionId: ($event.task.taskId ?? 'e2e') + '-0' })" />
+                  <ex-lead-wake [events]="couponsAsk" idPrefix="chat-wake" />
+                  <ex-turn [duration]="38" [steps]="couponSteps" mark="CC" harness="claude" author="Checkout revamp">
+                    <ex-markdown source="The coupon cleanup needs a product call, so it's yours. Everything else keeps going meanwhile." />
+                    <ex-decision-card class="in-turn" idPrefix="chat" [decision]="couponDecision" [lifecycle]="couponLifecycle()" [now]="now"
+                      (answer)="answer($event)" (openLead)="selectLead($event)" (openSource)="openSession($event)" />
+                  </ex-turn>
+                  <p class="now-line" role="status">
+                    <ex-status-glyph status="running" [size]="12" aria-hidden="true" />
+                    Watching 4 tasks<span>· wakes when one reports or asks</span>
+                  </p>
+                } @else {
+                  <ex-message messageId="goal-other" time="2h">{{ header.title }}. Keep each change reviewable on its own and open draft PRs.</ex-message>
+                  <ex-turn [duration]="64" mark="CC" harness="claude" [author]="header.title">
+                    <ex-markdown [source]="lead().caption + '.'" />
+                  </ex-turn>
+                }
+              </div>
+            </div>
+            <div class="composer">
+              <ex-composer [agent]="leadAgent" [modeAvailable]="false" [permissionChoices]="autonomyChoices" [permission]="header.autonomy"
+                (permissionChanged)="setAutonomy($event)" [showFork]="false" [showSavePreset]="false"
+                [placeholder]="'Tell ' + header.title + ' what to do next, or ask how it’s going'" />
+            </div>
+          }
+
+          @case ('queue') {
+            <ex-decision-queue [items]="needs()" [currentKey]="queueKey()" [decision]="queueDecision()" [lifecycle]="queueLifecycle()"
+              [runningSummary]="runningSummary()" [now]="now"
+              (currentChange)="queueKey.set($event)" (answer)="answer($event)" (openLead)="selectLead($event)" (openSession)="openSession($event)"
+              (retryLead)="retryLead($event)" (addNote)="selectLead('checkout')" (changePlan)="selectLead('lead-6')" />
+          }
+
+          @case ('start') {
+            <!-- The study keeps the agent chip; /lead-components composes the production where-it-runs controls. -->
+            <ex-work-start [(mode)]="startMode" [project]="null" [examples]="examples" (example)="draft.set($event)">
+              <ex-composer [agent]="startMode() === 'lead' ? leadAgent : taskAgent" [modeAvailable]="false" [showFork]="false" [showSavePreset]="false"
+                [(draft)]="draft" [submitLabel]="workStartLabel(startMode())" [submitLabelVisible]="false"
+                [placeholder]="startMode() === 'lead' ? 'Describe the goal. Your lead takes it from there.' : 'Describe the task. The agent starts on a new branch.'"
+                (submitted)="submitStart($event.text)" />
+            </ex-work-start>
+          }
+
+          @case ('session') {
+            <div class="session">
+              <header class="session-head"><strong>{{ sessionTask()?.title ?? 'Session' }}</strong></header>
+              <div class="chat-scroll">
+                <div class="chat-column">
+                  <ex-message messageId="session-ask" time="20m">{{ sessionTask()?.title }}</ex-message>
+                  <ex-turn [duration]="140" mark="CC" harness="claude" author="Claude Code">
+                    <ex-markdown source="The agent's session, as today. Its question card answers here." />
+                  </ex-turn>
+                </div>
+              </div>
+            </div>
+          }
+        }
+      </div>
+
+      <div shellPanel class="side-panel">
+        <div class="panel-head">
+          <ex-panel-tabs [tabs]="leadTabs" [active]="panel()" (selectTab)="panel.set($event)" />
+          <span class="grow"></span>
+          <ex-icon-button icon="x" label="Close side panel" (pressed)="panelOpen.set(false)" />
+        </div>
+        @if (panel() === 'tasks' && scene() === 'lead') {
+          <ex-lead-tasks [lead]="{ id: lead().id, title: lead().title, health: lead().health }" [entries]="leadHeader().entries"
+            (openTask)="openSession({ taskId: $event, sessionId: $event + '-0' })" (openDecision)="openQueue('decision:coupons-v1')" />
+        } @else {
+          <p class="panel-note">Terminal and Browser work as they do in a task, on the lead’s read-only checkout.</p>
+        }
+      </div>
+    </ex-app-shell>
+    <ex-toast-stack class="toasts" [notices]="toasts()" (dismissed)="dismissToast($event)" />
+  </div>
+</div>

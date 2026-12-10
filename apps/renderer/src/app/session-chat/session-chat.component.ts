@@ -1,4 +1,4 @@
-import { taskAppLinkId, taskTerminalLinkId } from '../conversation';
+import { taskAppLinkId, taskTerminalLinkId, type ChatExchange } from '../conversation';
 import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
 import { OpensWhenBackComponent } from '../machines';
 import { DOCUMENT } from '@angular/common';
@@ -14,6 +14,7 @@ import {
   DestroyRef,
   ElementRef,
   Injector,
+  TemplateRef,
   computed,
   effect,
   inject,
@@ -170,6 +171,32 @@ export class SessionChatComponent {
   readonly agentSessionRequested = output<{ readonly source: ChatSelection; readonly intent: AgentWorkIntent & { readonly target: { readonly kind: 'session'; readonly session: SessionAgentReference } } }>();
   readonly nativeSidebar = input(false);
   readonly nativeAgent = input<NativeAgentNavigation | null>(null);
+  /**
+   * Optional owner re-presentation of exchanges (a lead folds silent update
+   * turns). Pure: it receives the projected list and returns exchanges with
+   * `projection` set; the templates render the owner's rows.
+   */
+  /**
+   * Context for a pending question or permission, shown above its card: for a
+   * led agent, who else is answering it. The card stays answerable here.
+   */
+  readonly requestNote = input<{ readonly text: string; readonly action?: string } | null>(null);
+  readonly requestNoteAction = output<void>();
+  /**
+   * A lead's host conversation uses the lead's persisted autonomy in place
+   * of the conversation's native Plan/Code, permission and preset controls.
+   */
+  readonly hostControls = input<{ readonly label: string; readonly value: string; readonly choices: readonly PermissionChoice[]; readonly busy: boolean } | null>(null);
+  readonly hostControlChange = output<string>();
+  /** Why an archived conversation can't take messages, when restoring it isn't the way back. */
+  readonly archivedPlaceholder = input('');
+  /** The idle composer's placeholder; empty keeps the agent wording (hosts such as a lead name who reads it). */
+  readonly messagePlaceholder = input('');
+  /** One quiet line above the composer, such as who else sees what you send. */
+  readonly composerNote = input('');
+  readonly exchangeProjection = input<((exchanges: readonly ChatExchange[]) => readonly ChatExchange[]) | null>(null);
+  readonly exchangeBefore = input<TemplateRef<{ readonly $implicit: ChatExchange }> | null>(null);
+  readonly exchangeAfter = input<TemplateRef<{ readonly $implicit: ChatExchange }> | null>(null);
   readonly nativeAgentsObserved = output<{ readonly source: ChatSelection; readonly agents: readonly NativeAgentNavigation[]; readonly history: string }>();
   readonly nativeAgentRequested = output<{ readonly source: ChatSelection; readonly agent: NativeAgentNavigation }>();
   readonly nativeAgentClosed = output<void>();
@@ -197,7 +224,11 @@ export class SessionChatComponent {
     return true;
   }
   private readonly agentTurns = new SessionAgentTurnProjection();
-  protected readonly exchanges = computed(() => this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId),
+  /** The rendered exchange window, after any owner projection; owners read it to place their rows. */
+  readonly exchanges = computed(() => {
+    const exchanges = this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId);
+    return this.exchangeProjection()?.(exchanges) ?? exchanges;
+  },
     { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
   protected readonly delegated = computed(() => this.store.state()?.delegation);
   protected readonly agentNavigationDisabled = computed(() => this.store.offline() || this.store.confirmingLiveState() || this.agentNavigationBusy());
@@ -451,6 +482,8 @@ export class SessionChatComponent {
   readonly showWelcome = computed(
     () =>
       !this.archived() &&
+      // A lead host never picks a preset; its agent is fixed by the lead.
+      !this.hostControls() &&
       (this.store.starting() || !!this.store.state()) &&
       this.store.empty() &&
       !this.store.state()?.providerLocked &&

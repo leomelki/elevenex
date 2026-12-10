@@ -1,0 +1,71 @@
+:host { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+ex-session-chat { flex: 1; min-height: 0; }
+
+.lead-loading { display: flex; align-items: center; gap: var(--space-2); min-height: 47px; padding: 0 var(--space-4); border-bottom: 1px solid var(--line); }
+.lead-loading h1 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-ui-size); font-weight: 600; }
+.lead-loading span { color: var(--ink-muted); font-size: var(--text-caption-size); }
+
+.lead-notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); color: var(--ink-muted); background: var(--surface-sunken); font-size: var(--text-caption-size); }
+.lead-notice span { flex: 1; min-width: 16ch; }
+.lead-notice.attention { color: var(--ink); background: var(--attention-soft); }
+
+.lead-editor { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); background: var(--surface-raised); font-size: var(--text-caption-size); }
+.lead-editor label { color: var(--ink-muted); }
+.lead-editor input, .lead-editor select { min-width: 0; flex: 1 1 18ch; max-width: 40ch; padding: var(--space-1) var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font: inherit; }
+.lead-editor select { flex: none; }
+.lead-editor .hint { flex: 1 1 100%; color: var(--ink-muted); }
+.lead-editor h2 { flex: 1 1 100%; margin: 0; font-size: var(--text-ui-size); font-weight: 600; }
+.lead-editor p { flex: 1 1 100%; margin: 0; color: var(--ink-muted); }
+.lead-editor .label { color: var(--ink-muted); }
+.lead-editor .end { margin-inline-start: auto; }
+.lead-editor .actions { display: flex; flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+.lead-editor .error { color: var(--danger); }
+.editor-head { display: flex; flex: 1 1 100%; align-items: center; gap: var(--space-2); }
+.editor-head h2 { flex: 1; }
+.rules-list { display: flex; flex: 1 1 100%; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.rule { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); border-radius: var(--radius-sm); background: var(--surface-sunken); }
+.rule > span { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.rule b { color: var(--ink); font-weight: 600; }
+.rule .scope { color: var(--ink-muted); }
+
+.lead-decisions:not(:has(ex-decision-card)) { display: none; }
+.decision-leave { animation: decision-leave var(--dur-slow) var(--ease-in) forwards; }
+@keyframes decision-leave { to { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .decision-leave { animation-duration: 1ms; } }
+.lead-decisions { display: flex; flex: none; flex-direction: column; gap: var(--space-2); max-height: 45%; overflow: auto; overscroll-behavior: contain; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--line); }
+
+.lead-preparing { display: flex; flex: 1; min-height: 0; flex-direction: column; align-items: center; gap: var(--space-3); overflow: auto; padding: var(--space-3) var(--space-4) var(--space-4); color: var(--ink-muted); }
+.lead-preparing:focus-visible { outline: none; }
+.lead-preparing p { max-width: 54ch; margin: 0; font-size: var(--text-body-size); line-height: var(--text-body-line); }
+.lead-preparing ex-skeleton { width: min(100%, var(--chat-max)); }
+/* Laid out as the chat will be (the goal as your message, the status as the lead's turn), so nothing jumps when the chat opens. */
+.startup { display: flex; flex-direction: column; gap: var(--space-4); width: min(100%, var(--chat-max)); animation: startup-rise var(--dur-slow) var(--ease-out); }
+@keyframes startup-rise { from { opacity: 0; transform: translateY(6px); } }
+.startup .startup-goal {
+  align-self: flex-end;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap;
+  max-width: 78%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+  color: var(--ink);
+}
+.startup-status { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; column-gap: 10px; row-gap: 2px; }
+.startup-status ex-status-glyph { justify-self: center; }
+.startup-status h2 { margin: 0; color: var(--ink); font-size: var(--text-ui-size); font-weight: 600; }
+.startup-status p { grid-column: 2; overflow-wrap: anywhere; font-size: var(--text-ui-size); }
+.startup > button, .startup .startup-note { align-self: flex-start; margin-inline-start: 38px; }
+.lead-preparing .startup-note { font-size: var(--text-caption-size); }
+@media (prefers-reduced-motion: reduce) { .startup { animation: none; } }
+
+.now-line { flex: none; margin: 0; padding: var(--space-1) var(--space-4) var(--space-2); color: var(--ink-muted); font-size: var(--text-caption-size); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.goal-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); font-size: var(--text-caption-size); }
+.goal-row span { flex: 1; min-width: 16ch; }
+
+.inline-decision { margin: var(--space-2) 0; }
+.inline-decision.missing { color: var(--ink-muted); font-size: var(--text-caption-size); }
+.decision-pin { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--space-4); background: var(--surface-sunken); font-size: var(--text-caption-size); }
+.decision-pin span { flex: 1; }

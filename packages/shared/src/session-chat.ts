@@ -95,7 +95,21 @@ export interface SessionChatInbound {
   readonly withheld?: true;
 }
 
+export interface SessionChatLeadUpdate {
+  readonly notable:boolean;
+  readonly events:readonly {readonly id:number;readonly kind:string;readonly entryKey?:string;readonly taskId?:number;readonly sessionId?:number;readonly title?:string;readonly summary:string;readonly at:string}[];
+  readonly actions?:readonly ('answered'|'started'|'messaged'|'stopped'|'merged'|'wrote_brief')[];
+}
+export interface SessionChatLeadPlan {
+  readonly proposed:boolean; readonly decisionId?:number;
+  readonly entries:readonly {readonly entryKey:string;readonly title:string;readonly brief?:string;readonly after?:readonly string[];readonly taskId?:number;readonly origin?:'planned'|'adopted'}[];
+}
+export interface SessionChatLeadGoal {readonly state:'done'|'ready_for_review';readonly tasks:number;readonly merged:number;readonly decisions:number;readonly durationSec:number;}
 export interface SessionChatRecord {
+  readonly leadDecisionIds?: readonly number[];
+  readonly leadUpdate?:SessionChatLeadUpdate;
+  readonly leadPlan?:SessionChatLeadPlan;
+  readonly leadGoal?:SessionChatLeadGoal;
   readonly id: string;
   /** A saved user prompt with a provider history boundary. */
   readonly editable?: true;

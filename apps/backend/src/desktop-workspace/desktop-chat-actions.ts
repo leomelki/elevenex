@@ -128,12 +128,10 @@ export async function executeChatAction(
       await provider.cancelPendingPrompt(sessionId, text(action.id));
       break;
     case 'steer-queued':
-      if (provider.info.id === 'antigravity') await provider.steerPendingPrompt(sessionId, text(action.id), 'desktop-chat');
-      else await provider.steerPendingPrompt(sessionId, text(action.id));
+      await provider.steerPendingPrompt(sessionId, text(action.id));
       break;
     case 'resume-queue':
-      if (provider.info.id === 'antigravity') await provider.resumePendingPrompts(sessionId, 'desktop-chat');
-      else await provider.resumePendingPrompts(sessionId);
+      await provider.resumePendingPrompts(sessionId);
       break;
     case 'permission': {
       const raw = record(await provider.getRuntimeState(sessionId)),

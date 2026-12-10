@@ -46,6 +46,10 @@ binaries from a previous combined engine on the same machine.
 For SSH hosts, the engine downloads components on the host. For hosts without
 GitHub access, see [offline component setup](REMOTE_DEVELOPMENT.md#offline-component-setup).
 
+## Leads
+
+Enable **Show leads** under **Project settings → Tasks** on a Leads-capable engine. **New** opens in Lead mode. Leads plan work, start agents in isolated task worktrees, and route decisions to **Needs you**. Choose Codex, Claude Code, Pi, OpenCode or Antigravity as the lead agent. See the [Leads workflow and engine boundaries](../backend/src/orchestrators/README.md) for runtime requirements.
+
 ## Antigravity
 
 Install the [official Antigravity CLI](https://antigravity.google/docs/getting-started#download-and-install)
@@ -54,7 +58,7 @@ under the same remote account that runs the engine. Confirm that `agy --version`
 works, then sign in with `agy acp --login` from a terminal on that machine.
 Choose **Antigravity** in the harness picker of a new session and send a message.
 
-Elevenex uses [Google’s interactive ACP workflow](https://antigravity.google/docs/ide/extensions/acp/).
+Elevenex uses [Google’s ACP interface](https://antigravity.google/docs/ide/extensions/acp/).
 Antigravity owns authentication, tool execution and its native helpers. Elevenex
 relays messages you submit in desktop chat, renders decisions, and restores
 the conversation after reconnecting. Follow-ups wait in the queue and can
@@ -80,10 +84,9 @@ Antigravity sessions get the same Elevenex MCP tools and session identity as
 other harnesses. The installed `agy` must advertise HTTP MCP support in ACP
 worker mode (`--process-per-session`) to connect these tools.
 
-Google’s
-[interactive-use guidance](https://discuss.ai.google.dev/t/tos-clarification-is-human-supervised-codex-to-antigravity-acp-delegation-permitted/200697/2)
-distinguishes this workflow from third-party agent delegation. Antigravity turns
-in Elevenex require a desktop chat submission, including when using an API key.
+Desktop chat, agent assignments and automatic Lead wakeups use the same
+unmodified `agy acp` connector. The installed CLI owns credentials and model
+calls. [Google Antigravity terms](https://antigravity.google/terms/)
 
 ## Run
 
@@ -230,17 +233,9 @@ tools. The release workflow supplies the signing credentials on the native runne
 We use **electron-builder** because its configuration covers all three
 requested installer formats and the repository already uses it.
 
-The Linux desktop lint and test job can use an optional self-hosted runner.
-Set the repository Actions variable `BUILD_RUNNER_LABEL` to a custom label
-on compatible Linux x64 runners with the desktop test dependencies, including
-Xvfb. Set `BUILD_RUNNER_READ_TOKEN` to a repository Actions secret with
-Administration read access. Pushes and manual runs on the default branch
-can use the pool. Repositories can opt in one additional branch through
-`BUILD_RUNNER_BRANCH`. The shipped pull request and signed preview jobs use
-GitHub-hosted runners. On public repositories, fork workflows can still target
-labels of repository-level runners. The selector uses the hosted default when
-no matching runner is idle or the lookup fails. GitHub can queue the job if
-the selected runner goes offline or becomes busy before assignment.
+Desktop and runtime builds can use local GitHub Actions runner pools on trusted
+branches. See the [local runner guide](../../docs/local-actions-runners.md) for
+the WSL, Windows and macOS labels, prerequisites, and verification workflows.
 
 ## Application icons
 

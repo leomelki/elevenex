@@ -12,12 +12,10 @@ on:
         type: string
         default: ''
       allow-custom-runner:
-        description: Allow routing the Linux checks for this source revision
+        description: Allow local runners for this source revision
         type: boolean
         default: false
     secrets:
-      BUILD_RUNNER_READ_TOKEN:
-        required: false
       APPLE_CERT_BASE64:
         required: false
       APPLE_CERT_PASSWORD:
@@ -41,34 +39,25 @@ env:
   ELEVENEX_RELEASE_TAG: ${{ inputs.release-tag || format('runtime-{0}', inputs.source-sha) }}
 
 jobs:
-  select-runner:
-    if: inputs.allow-custom-runner && inputs.source-sha == github.sha
-    uses: ./.github/workflows/reusable-select-linux-runner.yml
-    secrets:
-      BUILD_RUNNER_READ_TOKEN: ${{ secrets.BUILD_RUNNER_READ_TOKEN }}
-
   checks:
     name: Lint and test desktop and renderer
-    needs: select-runner
-    if: ${{ !cancelled() }}
-    runs-on: ${{ needs.select-runner.outputs.label || 'ubuntu-22.04' }}
+    runs-on: >-
+      ${{ inputs.allow-custom-runner && inputs.source-sha == github.sha
+        && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+            || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH)))
+        && vars.BUILD_RUNNER_LABEL || 'ubuntu-22.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.source-sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-        with:
-          run_install: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.3
-          cache: pnpm
+      - uses: ./.github/actions/setup-js
       - uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
         with:
           path: ${{ runner.temp }}/elevenex-electron
-          key: electron-${{ runner.environment == 'self-hosted' && 'custom-linux' || 'ubuntu-22.04' }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
+          key: electron-ubuntu-22.04-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
       - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts
       - run: pnpm desktop:lint
       # The backend archive test launches the bundled binary after extraction.
@@ -76,27 +65,35 @@ jobs:
         run: node scripts/install-runtime-ffmpeg.cjs
       - run: xvfb-run -a pnpm desktop:test
         env:
-          electron_config_cache: ${{ runner.temp }}/elevenex-electron
+          electron_config_cache: ${{ runner.environment == 'github-hosted' && format('{0}/elevenex-electron', runner.temp) || '' }}
 
   desktop:
     name: ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ inputs.allow-custom-runner && inputs.source-sha == github.sha
+        && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+            || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH))
+            || (matrix.target == 'macos-arm64' && vars.MACOS_BUILD_RUNNER_BRANCH != ''
+                && github.ref == format('refs/heads/{0}', vars.MACOS_BUILD_RUNNER_BRANCH)))
+        && matrix.local-runner || matrix.runner }}
     timeout-minutes: 45
     defaults:
       run:
-        shell: bash
+        shell: bash --noprofile --norc -eo pipefail "{0}"
     strategy:
       fail-fast: false
       matrix:
         include:
           - target: macos-arm64
             runner: macos-15
+            local-runner: ${{ vars.MACOS_BUILD_RUNNER_LABEL }}
             arch: arm64
             package-args: --mac dmg
             installers: elevenex-new-desktop-macos-arm64.dmg
             executable: mac-arm64/Elevenex Desktop.app/Contents/MacOS/Elevenex Desktop
           - target: linux-x64
             runner: ubuntu-22.04
+            local-runner: ${{ vars.BUILD_RUNNER_LABEL }}
             arch: x64
             package-args: --linux AppImage deb
             installers: elevenex-new-desktop-linux-x86_64.AppImage elevenex-new-desktop-linux-amd64.deb
@@ -109,6 +106,7 @@ jobs:
             executable: linux-arm64-unpacked/elevenex-desktop
           - target: windows-x64
             runner: windows-2022
+            local-runner: ${{ vars.WINDOWS_INSTALLER_RUNNER_LABEL }}
             arch: x64
             package-args: --win nsis
             installers: elevenex-new-desktop-windows-x64.exe
@@ -116,20 +114,15 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        id: checkout
         with:
           ref: ${{ inputs.source-sha }}
           persist-credentials: false
 
-      - uses: pnpm/action-setup@v4
-        with:
-          run_install: false
+      - uses: ./.github/actions/setup-js
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.3
-          cache: pnpm
-
-      - name: Configure Electron download caches
+      - name: Configure hosted Electron download caches
+        if: runner.environment == 'github-hosted'
         run: |
           cache="$RUNNER_TEMP/elevenex-packaging"
           if [[ "$RUNNER_OS" == Windows ]]; then cache="$(cygpath -m "$cache")"; fi
@@ -138,6 +131,7 @@ jobs:
           echo "ELECTRON_BUILDER_CACHE=$cache/builder" >> "$GITHUB_ENV"
 
       - uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
         with:
           path: |
             ${{ env.electron_config_cache }}
@@ -145,7 +139,7 @@ jobs:
           key: desktop-packaging-${{ matrix.runner }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
 
       - name: Install Linux packaging and display dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: |
           missing=()
           for package in fakeroot openssh-server libasound2 libgbm1 libgtk-3-0 libnss3 xvfb; do
@@ -160,7 +154,23 @@ jobs:
 
       - name: Initialize macOS disk image subsystem
         if: runner.os == 'macOS'
-        run: sudo hdiutil info > /dev/null
+        run: |
+          if [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]; then
+            sudo hdiutil info > /dev/null
+          else
+            hdiutil info > /dev/null
+          fi
+
+      # NSIS also opens its template includes using the full dependency path.
+      - name: Create a short Windows dependency path
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        shell: powershell
+        run: |
+          $name = "ex-p-" + [Guid]::NewGuid().ToString("N").Substring(0, 8)
+          $store = Join-Path ([IO.Path]::GetTempPath()) $name
+          New-Item -ItemType Directory -Path $store -ErrorAction Stop | Out-Null
+          "ELEVENEX_WINDOWS_PACKAGE_STORE=$store" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "npm_config_virtual_store_dir=$store" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Install desktop and renderer dependencies
         # pnpm 8 can run lifecycle hooks outside the filter. Electron 45
@@ -172,13 +182,17 @@ jobs:
           ARCH: ${{ matrix.arch }}
           PACKAGE_ARGS: ${{ matrix.package-args }}
           RELEASE_BUILD: ${{ inputs.release-tag != '' }}
+          ELEVENEX_NSIS_EXTRACT_UNINSTALLER: ${{ runner.os == 'Windows' && runner.environment == 'self-hosted' && '1' || '' }}
           CSC_LINK: ${{ inputs.release-tag != '' && (runner.os == 'macOS' && secrets.APPLE_CERT_BASE64 || runner.os == 'Windows' && secrets.WINDOWS_CERT_BASE64) || '' }}
           CSC_KEY_PASSWORD: ${{ inputs.release-tag != '' && (runner.os == 'macOS' && secrets.APPLE_CERT_PASSWORD || runner.os == 'Windows' && secrets.WINDOWS_CERT_PASSWORD) || '' }}
           APPLE_ID: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_ID_EMAIL || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
         run: |
-          args=("-c.electronDownload.cache=$electron_config_cache")
+          args=()
+          if [[ -n "${electron_config_cache:-}" ]]; then
+            args+=("-c.electronDownload.cache=$electron_config_cache")
+          fi
           if [[ "$RUNNER_OS" == macOS && "$RELEASE_BUILD" == true ]]; then
             for key in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
               test -n "${!key}" || { echo "Missing required signing credential: $key"; exit 1; }
@@ -236,7 +250,7 @@ jobs:
         if: runner.os == 'Windows' && inputs.release-tag != ''
         env:
           SIGNING_CONFIGURED: ${{ secrets.WINDOWS_CERT_BASE64 != '' }}
-        shell: pwsh
+        shell: powershell
         run: |
           if ($env:SIGNING_CONFIGURED -ne 'true') { exit 0 }
           foreach ($file in @('elevenex-new-desktop-windows-x64.exe', 'win-unpacked/Elevenex Desktop.exe')) {
@@ -258,3 +272,25 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: ${{ inputs.release-tag != '' && 30 || 7 }}
+
+      - name: Remove the Windows packaging virtual store
+        if: always() && runner.os == 'Windows' && env.ELEVENEX_WINDOWS_PACKAGE_STORE != ''
+        shell: powershell
+        run: |
+          $cleanup = @"
+          const { realpathSync, rmSync } = require('node:fs');
+          const { relative, toNamespacedPath } = require('node:path');
+          const { tmpdir } = require('node:os');
+          const store = realpathSync(process.env.ELEVENEX_WINDOWS_PACKAGE_STORE);
+          if (!/^ex-p-[a-f0-9]{8}$/.test(relative(realpathSync(tmpdir()), store))) {
+            throw Error('Unexpected Windows packaging store');
+          }
+          rmSync(toNamespacedPath(store), { recursive: true, force: true, maxRetries: 3 });
+          "@
+          node -e $cleanup
+
+      - name: Reclaim Mac runner workspace space
+        if: always() && runner.os == 'macOS' && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
+        run: |
+          git clean -fdx
+          df -h .

@@ -80,7 +80,7 @@ export default async function* (capture) {
     const idlePosition = () => capture.evaluate(() => {
       const viewport = document.querySelector('ex-chat-scroll .viewport');
       const rail = document.querySelector('ex-turn-nav .markers');
-      const sidebar = document.querySelector('ex-workspace-navigation ex-task-list');
+      const sidebar = document.querySelector('ex-workspace-navigation .sections');
       return {
         offset: viewport.scrollTop,
         height: viewport.scrollHeight,

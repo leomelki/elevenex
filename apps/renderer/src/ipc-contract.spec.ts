@@ -220,3 +220,14 @@ function checkReview(invoke: import('@elevenex/shared').Invoke) {
   void invoke('task-review:list', 'scope', { worktreePath: '/tmp', comparison: 'branch', offset: 0, requestId: 'list' });
 }
 void checkReview;
+
+function checkLeads(invoke: Invoke) {
+  void invoke('orchestrators:leadsGet', 'scope', 1);
+  // @ts-expect-error A decision cannot be answered without its version and request identity.
+  void invoke('orchestrators:decisionsAnswer', 'scope', {decisionId: 1, choice: 'East'});
+  // @ts-expect-error Ownership is a versioned task operation.
+  void invoke('orchestrators:leadsReleaseTask', 'scope', {sessionId: 1, requestId: 'release'});
+  // @ts-expect-error A renderer cannot supply its own URL, Git command or tool name.
+  void invoke('orchestrators:execute', 'scope', {action: 'run'});
+}
+void checkLeads;

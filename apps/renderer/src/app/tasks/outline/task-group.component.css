@@ -7,14 +7,15 @@ article {
 }
 header {
   position: sticky;
-  top: 0;
+  /* Below the sidebar section heading that owns this task, when there is one. */
+  top: var(--outline-sticky-top, 0);
   z-index: 3;
   display: flex;
   align-items: center;
   gap: 6px;
   padding-right: 2px;
   border-radius: var(--radius-sm);
-  background: var(--surface);
+  background: var(--outline-sticky-surface, var(--surface));
   transition: background var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
 header:hover,

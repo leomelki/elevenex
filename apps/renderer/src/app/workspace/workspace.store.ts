@@ -7,10 +7,11 @@ import { SessionChatDrafts, SessionDraft } from '../session-chat/session-chat-dr
 import { SessionChatOutbox } from '../session-chat/session-chat-outbox';
 import { DOCUMENT } from '@angular/common';
 import { isWorkspacePriorityStatus, workspaceNavigationLimits } from '@elevenex/shared';
-import type { BackendResult, EnvironmentContext, EnvironmentSelection, WorkspacePage, WorkspaceViewState, WorkspaceCreateProject, WorkspaceBranch, WorkspaceProject, WorkspaceProjectDetail, WorkspaceProjectPage, WorkspaceProjectSession, WorkspaceRepository, WorkspaceRevision, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
+import type { BackendResult, EnvironmentContext, EnvironmentSelection, WorkspacePage, WorkspaceViewState, WorkspaceCreateProject, WorkspaceBranch, WorkspaceProject, WorkspaceProjectDetail, WorkspacePageQuery, WorkspaceProjectPage, WorkspaceProjectQuery, WorkspaceProjectSession, WorkspaceRepository, WorkspaceRevision, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { sameBackendData } from '../backend/same-backend-data';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
+import { LeadsPreferenceService } from '../leads/application/leads-preference.service';
 import type { Machine } from '../machines';
 import type { ConversationMention } from '../conversation';
 import type { SessionAgentReference } from '@elevenex/shared';
@@ -36,6 +37,9 @@ interface SessionRemovalIntent {
 }
 
 const rememberedAppsPanelLimit = 16;
+
+/** The lead that currently drives a task, and the version a move must expect. */
+export interface TaskOwner { readonly leadId: number; readonly version: number }
 
 /** A workspace owns bounded visible pages. Resource IDs never outlive their scope. */
 @Injectable()
@@ -72,7 +76,22 @@ export class WorkspaceStore {
   private readonly collapsedTaskIds = signal<ReadonlySet<string>>(new Set());
   readonly collapsedTasks = this.collapsedTaskIds.asReadonly();
   private readonly resume = new WorkspaceResume(this.bridge);
-  private readonly restoration = new WorkspaceRestoration(this.bridge);
+  private readonly leadsPreference = inject(LeadsPreferenceService);
+  /**
+   * Lead-aware project badges (routed questions are the lead's; decisions and
+   * failing leads are yours) only when this window shows Leads; otherwise the
+   * ordinary session attention is kept.
+   */
+  private readonly leadAttention = computed(() => this.leadsAvailable() && this.leadsPreference.enabled() && !!this.bridge.leadsList);
+  private projectQuery(page: WorkspacePageQuery): WorkspaceProjectQuery {
+    return untracked(this.leadAttention) ? { ...page, leadAttention: true } : page;
+  }
+  private readonly restoration = new WorkspaceRestoration({
+    workspaceProjects: (scope, page) => this.bridge.workspaceProjects(scope, this.projectQuery(page)),
+    workspaceTasks: (...args) => this.bridge.workspaceTasks(...args),
+    workspaceTask: (...args) => this.bridge.workspaceTask(...args),
+    workspaceSessions: (...args) => this.bridge.workspaceSessions(...args),
+  });
   readonly resumeError = this.resume.error.asReadonly();
   readonly restoring = signal(false);
   readonly panelOpen = signal(false);
@@ -92,6 +111,16 @@ export class WorkspaceStore {
   readonly projectImagesAvailable = signal(false);
   private readonly chatStreamScope = signal<string | null>(null);
   readonly chatStreamAvailable = computed(() => !!this.chosen() && this.chosen()?.scopeId === this.chatStreamScope());
+  /** Scope whose engine streams chat; lead conversations reuse it outside task selection. */
+  readonly chatStreamScopeId = this.chatStreamScope.asReadonly();
+  /** The engine advertises Leads; the device preference separately decides visibility. */
+  readonly leadsAvailable = signal(false);
+  private readonly advertisedLeadsScope = signal<string | null>(null);
+  /** A cache identity that survives reconnects to this workspace. */
+  readonly navigationEpoch = signal(0);
+  /** Changes when lead/decision state changes; feature stores refetch only then. */
+  readonly leadsRevision = signal<number | null>(null);
+  readonly leadChanges = signal<WorkspaceRevision['leadChanges']>(undefined);
   readonly hierarchy = new WorkspaceSessionHierarchy();
   readonly taskAppsAvailable = signal(false);
   private readonly agentTerminalsAvailable = signal(false);
@@ -116,6 +145,11 @@ export class WorkspaceStore {
   readonly sessionArchiveUndo = signal<{ readonly scopeId: string; readonly session: WorkspaceSession; readonly group?: boolean } | null>(null);
   readonly scopeId = signal<string | null>(null);
   readonly offline = computed(() => !!this.scopeId() && (this.backend.state().scope?.id !== this.scopeId() || this.restoring() && !!this.chosen() && this.chosen()?.scopeId !== this.scopeId()));
+  /** A live lease that has confirmed Leads support. Cached capability survives an outage. */
+  readonly leadsScopeId = computed(() => {
+    const scope = this.scopeId();
+    return this.enabled() && this.backend.state().scope?.id === scope && this.advertisedLeadsScope() === scope ? scope : null;
+  });
   readonly asOf = signal<number | null>(null);
   readonly asOfLabel = computed(() => { const at = this.asOf(); return at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''; });
   private readonly journal = inject(WorkspaceWritingJournal, { optional: true });
@@ -271,6 +305,24 @@ export class WorkspaceStore {
       ...this.sessionCreation.items().filter(item => item.taskId === task.id).map(item => ({ id: item.id, renderId: item.id, title: 'New session', status: 'queued' as const, local: true, fresh: true, meta: item.status === 'creating' ? 'Creating…' : item.status === 'unknown' ? 'Check creation' : 'Try again' })),
     ],
   })));
+  /** Lead ownership from the loaded task window; tasks without an owner are yours. */
+  readonly taskOwners = computed<ReadonlyMap<string, TaskOwner>>(() => {
+    const owners = new Map<string, TaskOwner>();
+    for (const task of this.taskRecords())
+      if (task.ownerOrchestratorId != null) owners.set(String(task.id), { leadId: task.ownerOrchestratorId, version: task.ownershipVersion ?? 0 });
+    return owners;
+  }, { equal: (a, b) => a.size === b.size && [...a].every(([id, owner]) => b.get(id)?.leadId === owner.leadId && b.get(id)?.version === owner.version) });
+  /** Lead-routing and silence facts for loaded sessions that report any; empty on older engines. */
+  readonly sessionFacts = computed<ReadonlyMap<number, Pick<WorkspaceSession, 'waitingOn' | 'quietSinceMs' | 'longCommand'>>>(() => {
+    const facts = new Map<number, Pick<WorkspaceSession, 'waitingOn' | 'quietSinceMs' | 'longCommand'>>();
+    for (const sessions of this.navigationSessions().values())
+      for (const session of sessions)
+        if (session.waitingOn || session.quietSinceMs !== undefined || session.longCommand)
+          facts.set(session.id, { ...(session.waitingOn ? { waitingOn: session.waitingOn } : {}), ...(session.quietSinceMs !== undefined ? { quietSinceMs: session.quietSinceMs } : {}), ...(session.longCommand ? { longCommand: session.longCommand } : {}) });
+    return facts;
+  }, { equal: (a, b) => a.size === b.size && [...a].every(([id, facts]) => b.has(id) && sameBackendData(facts, b.get(id))) });
+  /** Ownership version of a loaded task, including tasks you took over (no owner). */
+  taskOwnershipVersion(taskId: number): number { return this.taskRecords().find(task => task.id === taskId)?.ownershipVersion ?? 0; }
   /** Only loaded navigation windows participate; mentioning never scans the repository. */
   readonly sessionMentionItems = computed<readonly ConversationMention[]>(() => this.tasks()
     .flatMap(task => [...task.sessions, ...(task.archive?.sessions ?? [])].filter(session => !session.local && session.kind !== 'native-agent').map(session => ({
@@ -303,6 +355,13 @@ export class WorkspaceStore {
   private projectCompletion: { readonly scope: string; readonly projectId: number } | null = null;
 
   constructor() {
+    // Turning Leads on or off changes what the badges count: revalidate the visible project window.
+    let leadAttention: boolean | null = null;
+    effect(() => {
+      const next = this.leadAttention(), previous = leadAttention;
+      leadAttention = next;
+      if (previous !== null && previous !== next && this.scopeId() && !this.offline()) untracked(() => void this.refreshProjectBadges());
+    });
     effect(() => {
       this.selected(); this.selectedCreation(); this.dialogOpen();
       if (this.canRevealRun()) untracked(() => { this.appReveal.reset(); this.observer?.restartWait(); });
@@ -324,16 +383,17 @@ export class WorkspaceStore {
         else this.reset(next);
         if (next) {
           this.loading.set(true);
-          this.observer = new WorkspaceNavigationObserver(this.document, async () => {
+          const observer = new WorkspaceNavigationObserver(this.document, async () => {
             const result = await this.bridge.workspaceRevision(next);
-            if (result.ok) this.applyCapabilities(next, result.value);
+            if (result.ok && this.observer === observer) this.applyCapabilities(next, result.value);
             return result;
           }, () => this.valid(next) && this.navigationReady(), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: async (after, requestId) => {
             const wait = () => this.bridge.workspaceWait(next, { after, requestId });
             const result = await (this.canRevealRun() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait());
-            if (result.ok && this.valid(next)) this.artefacts?.invalidate(next, result.value.artefactChanges);
+            if (result.ok && this.observer === observer) this.applyCapabilities(next, result.value);
             return result;
           }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) }, this.visibility.nativeHidden);
+          this.observer = observer;
         }
       });
     });
@@ -360,6 +420,7 @@ export class WorkspaceStore {
   private suspend(): void {
     if (this.suspended) return;
     this.suspended = true; this.asOf.set(Date.now()); this.outageTasks = this.taskRecords();
+    this.advertisedLeadsScope.set(null);
     this.outbox?.connect(null); this.taskOutbox.connect(null); this.sessionOutbox.connect(null);
     this.closeUndo.set(null); this.archiveUndo.set(null); this.sessionArchiveUndo.set(null);
     this.revision++; this.listRevision++; this.preparationRevision++;
@@ -452,9 +513,9 @@ export class WorkspaceStore {
     }
     if (!this.capable) {
       const capability = await this.read(scope, () => this.bridge.workspaceRevision(scope));
-      this.applyCapabilities(scope, capability);
       if (!this.current(scope, revision)) return;
       if (!capability || capability.version !== 1) { this.loading.set(false); this.error.set(this.error() ?? 'This backend needs an update before it can open the workspace.'); return; }
+      this.applyCapabilities(scope, capability);
       this.capable = true;
     }
     const saved = this.restoring() ? this.resumeContext : null;
@@ -466,7 +527,7 @@ export class WorkspaceStore {
       projects = window?.page ?? null;
       this.currentProjectCursor = window?.cursor;
     } else {
-      projects = await this.read(scope, () => this.bridge.workspaceProjects(scope, { limit: 50 }));
+      projects = await this.read(scope, () => this.bridge.workspaceProjects(scope, this.projectQuery({ limit: 50 })));
       if (!this.current(scope, revision)) return;
       this.currentProjectCursor = undefined;
     }
@@ -562,7 +623,7 @@ export class WorkspaceStore {
     const current = () => this.current(scope, revision) && this.listRevision === listRevision && !this.visibility.hidden();
     // Revalidate in place. Polling must not enter navigation's loading/error UI
     // or replace the visible page after the user has navigated elsewhere.
-    const projects = await this.read(scope, () => this.bridge.workspaceProjects(scope, { limit: 50, ...(this.currentProjectCursor ? { cursor: this.currentProjectCursor } : {}) }), current, true);
+    const projects = await this.read(scope, () => this.bridge.workspaceProjects(scope, this.projectQuery({ limit: 50, ...(this.currentProjectCursor ? { cursor: this.currentProjectCursor } : {}) })), current, true);
     if (!projects || !current()) return false;
     this.projectWindow.set(projects);
     if (!this.projectPage() && this.activeProject() !== 'all' && !projects.items.some(project => String(project.id) === this.activeProject())) this.activeProject.set('all');
@@ -571,11 +632,20 @@ export class WorkspaceStore {
   private currentTaskCursor?: string;
   private currentProjectCursor?: string;
 
+  /** Re-reads only the visible project window, so its badges follow the current counting rule. */
+  private async refreshProjectBadges(): Promise<void> {
+    const scope = this.scopeId(), revision = this.revision;
+    if (!scope) return;
+    const current = () => this.current(scope, revision);
+    const projects = await this.read(scope, () => this.bridge.workspaceProjects(scope, this.projectQuery({ limit: 50, ...(this.currentProjectCursor ? { cursor: this.currentProjectCursor } : {}) })), current, true);
+    if (projects && current()) this.projectWindow.set(projects);
+  }
+
   async nextProjects(): Promise<void> {
     const scope = this.scopeId(), cursor = this.projectsCursor();
     if (!scope || !cursor || this.loading()) return;
     this.loading.set(true);
-    const result = await this.read(scope, () => this.bridge.workspaceProjects(scope, { limit: 50, cursor }));
+    const result = await this.read(scope, () => this.bridge.workspaceProjects(scope, this.projectQuery({ limit: 50, cursor })));
     if (result) { this.currentProjectCursor = cursor; this.projectWindow.set(result); this.projectPage.set(true); this.activeProject.set('all'); await this.loadTasks(); }
     if (this.scopeId() === scope) this.loading.set(false);
   }
@@ -894,7 +964,10 @@ export class WorkspaceStore {
     const taskId = target.taskId ?? source.taskId, sessionId = target.sessionId;
     if (!this.valid(scopeId) || this.offline() || this.chosen() !== source) return null;
     if (taskId === source.taskId && sessionId === source.sessionId) return source;
+    return this.resolveSession(scopeId, source, taskId, sessionId);
+  }
 
+  private async resolveSession(scopeId: string, source: WorkspaceSelection | null, taskId: number, sessionId: number, targetProject: number | null = null): Promise<WorkspaceSelection | null> {
     const request = ++this.linkedSessionRequest;
     const project = this.activeProject(), closed = this.closed();
     const current = () => this.valid(scopeId) && this.chosen() === source && project === this.activeProject() &&
@@ -902,8 +975,8 @@ export class WorkspaceStore {
     const task = this.taskRecords().find(row => row.id === taskId);
     if (!task) {
       const result = await this.restoration.tasks(scopeId, {
-        saved: { taskId, sessionId, projectId: null },
-        projectId: null, archiveHistory: this.sessionArchiveHistoryAvailable(), view: 'linked',
+        saved: { taskId, sessionId, projectId: targetProject },
+        projectId: targetProject, archiveHistory: this.sessionArchiveHistoryAvailable(), view: 'linked',
       }, current);
       if (!current()) return null;
       if (!result.ok || !result.value.selection) {
@@ -912,7 +985,8 @@ export class WorkspaceStore {
       }
       const window = result.value;
       this.leaveResume(); this.stopPreparation();
-      this.activeProject.set('all'); this.filter.set(null); this.closed.set(window.closed);
+      this.activeProject.set(targetProject === null ? 'all' : String(targetProject));
+      this.filter.set(null); this.closed.set(window.closed);
       this.currentTaskCursor = window.cursor;
       const revision = ++this.listRevision;
       await this.hydrateTasks(scopeId, revision, window.page, { cursor: window.cursor, restored: window });
@@ -951,6 +1025,18 @@ export class WorkspaceStore {
     if (parentId && !this.closed() && this.sessionNestingAvailable())
       void this.loadSessionChildren({ taskId: String(taskId), sessionId: String(parentId) });
     return selected;
+  }
+  /**
+   * Opens a session named by another surface (a lead's task, a Needs you item,
+   * a task WorkStart just created). Resolve it even when the sidebar is on an
+   * older page and no chat is selected. A newer selection wins over pending reads.
+   */
+  async openSession(scopeId: string, target: { readonly taskId: number; readonly sessionId: number; readonly projectId?: number }): Promise<WorkspaceSelection | null> {
+    const source = this.chosen();
+    if (!this.valid(scopeId) || this.offline() || (source && source.scopeId !== scopeId)) return null;
+    if (source?.taskId === target.taskId && source.sessionId === target.sessionId) return source;
+    const project = this.activeProjectId();
+    return this.resolveSession(scopeId, source, target.taskId, target.sessionId, target.projectId === project ? project : null);
   }
   openEmptyTask(id: string): void {
     const task = this.taskRecords().find(task => String(task.id) === id), scope = this.scopeId();
@@ -1436,7 +1522,7 @@ export class WorkspaceStore {
       if (!this.projectRecords().some(item => item.id === project.project.id)) {
         // Open a bounded window around the new resource; keep its cursor for revision refreshes.
         const cursor = projectWindowCursor(project.project.id);
-        const page = await this.read(scope, () => this.bridge.workspaceProjects(scope, { limit: 50, cursor }));
+        const page = await this.read(scope, () => this.bridge.workspaceProjects(scope, this.projectQuery({ limit: 50, cursor })));
         if (!this.valid(scope)) return;
         this.projectWindow.set(page?.items.some(item => item.id === project.project.id) ? page : { items: [project.project], nextCursor: null });
         this.currentProjectCursor = cursor; this.projectPage.set(true);
@@ -1663,8 +1749,8 @@ export class WorkspaceStore {
     return null;
   }
   private valid(scope: string): boolean { return !this.disposed && this.scopeId() === scope && this.backend.state().scope?.id === scope; }
-  private applyCapabilities(scope: string, capability: WorkspaceRevision | null): void {
-    if (!this.valid(scope)) return;
+  private applyCapabilities(scope: string, capability: WorkspaceRevision): void {
+    if (!this.valid(scope) || this.suspended || capability.version !== 1) return;
     this.chatStreamScope.set(capability?.chatStream ? scope : null);
     this.taskRequestsAvailable.set(capability?.taskRequests === true);
     this.commitPanelAvailable.set(capability?.commitPanel === true);
@@ -1680,9 +1766,14 @@ export class WorkspaceStore {
     this.sessionArchiveAvailable.set(capability?.sessionArchive === true);
     this.sessionArchiveChildrenAvailable.set(capability?.sessionArchiveChildren === true);
     this.sessionArchiveHistoryAvailable.set(capability?.sessionArchiveHistory === true);
+    this.leadsAvailable.set(capability?.leads === true);
+    this.advertisedLeadsScope.set(capability.leads === true ? scope : null);
+    this.leadChanges.set(capability?.leadChanges);
+    this.leadsRevision.set(capability?.leads === true ? capability.leadsRevision ?? null : null);
   }
   private current(scope: string, revision: number): boolean { return this.valid(scope) && this.revision === revision; }
   private reset(scope: string | null): void {
+    this.navigationEpoch.update(epoch => epoch + 1);
     this.chatStreamScope.set(null);
     this.taskAppsAvailable.set(false); this.agentTerminalsAvailable.set(false); this.appLink.set(null); this.terminalLink.set(null); this.restoreTerminal.set(false); this.appReveal.reset();
     this.taskArtefactsAvailable.set(false);
@@ -1701,6 +1792,7 @@ export class WorkspaceStore {
     this.collapsedTaskIds.set(new Set()); this.projectSessions.set([]);
     this.capable = false; this.archives.reset(); this.sessionArchiveHistoryAvailable.set(false); this.taskRequestsAvailable.set(false); this.commitPanelAvailable.set(false); this.sessionArchiveAvailable.set(false); this.sessionArchiveUndo.set(null); this.closeUndo.set(null);
     this.taskReviewAvailable.set(false);
+    this.leadsAvailable.set(false); this.advertisedLeadsScope.set(null); this.leadsRevision.set(null); this.leadChanges.set(undefined);
     this.observer?.dispose(); this.observer = undefined; this.projectPage.set(false); this.currentTaskCursor = undefined; this.currentProjectCursor = undefined;
     this.stopPreparation();
     this.archiveUndo.set(null);

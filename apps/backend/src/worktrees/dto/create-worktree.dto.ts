@@ -15,7 +15,7 @@ export class CreateWorktreeDto {
   @IsOptional()
   startPoint?: string;
 
-  /** The human acknowledged the worktree-limit warning and wants one anyway. */
+  /** @deprecated Accepted for compatibility. Worktree creation is uncapped. */
   @IsBoolean()
   @IsOptional()
   confirmOverLimit?: boolean;
