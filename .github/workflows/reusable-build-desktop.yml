@@ -77,6 +77,8 @@ jobs:
                 && github.ref == format('refs/heads/{0}', vars.MACOS_BUILD_RUNNER_BRANCH)))
         && matrix.local-runner || matrix.runner }}
     timeout-minutes: 45
+    outputs:
+      windows-smoke-artifact-id: ${{ steps.upload-windows-smoke.outputs.artifact-id }}
     defaults:
       run:
         shell: bash --noprofile --norc -eo pipefail "{0}"
@@ -219,6 +221,8 @@ jobs:
           "${display[@]}" pnpm desktop:package "${targets[@]}" "--$ARCH" "${args[@]}"
 
       - name: Launch packaged desktop
+        # Smart App Control can block locally built executables on a persistent Windows host.
+        if: runner.os != 'Windows' || runner.environment == 'github-hosted'
         env:
           EXECUTABLE: apps/desktop/release/${{ matrix.executable }}
         run: |
@@ -265,6 +269,18 @@ jobs:
           read -ra installers <<< "$INSTALLERS"
           node .github/scripts/stage-release-assets.cjs dist-desktop "${installers[@]/#/apps/desktop/release/}"
 
+      - name: Upload Windows app for hosted launch
+        id: upload-windows-smoke
+        if: runner.os == 'Windows' && runner.environment == 'self-hosted'
+        uses: actions/upload-artifact@v4
+        with:
+          # Keep the unpacked app out of the release workflow's elevenex-* artifact pattern.
+          name: windows-desktop-smoke-${{ github.run_attempt }}
+          path: apps/desktop/release/win-unpacked
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: ${{ inputs.release-tag != '' && 30 || 7 }}
+
       - uses: actions/upload-artifact@v4
         with:
           name: elevenex-new-desktop-${{ matrix.target }}
@@ -294,3 +310,26 @@ jobs:
         run: |
           git clean -fdx
           df -h .
+
+  verify-windows-desktop:
+    name: Launch the locally packaged desktop on GitHub-hosted Windows
+    needs: desktop
+    if: needs.desktop.outputs.windows-smoke-artifact-id != ''
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-js
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.desktop.outputs.windows-smoke-artifact-id }}
+          path: apps/desktop/release/win-unpacked
+          merge-multiple: true
+      - name: Install dependencies for the packaged app smoke test
+        shell: bash --noprofile --norc -eo pipefail "{0}"
+        run: pnpm --filter @elevenex/desktop... install --frozen-lockfile --ignore-scripts
+      - name: Launch packaged desktop
+        run: node .github/scripts/smoke-packaged-desktop.cjs 'apps/desktop/release/win-unpacked/Elevenex Desktop.exe'
