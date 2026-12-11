@@ -1,5 +1,6 @@
 import { DestroyRef, Injectable, inject, linkedSignal } from '@angular/core';
 import { Subject } from 'rxjs';
+import type { TaskArtefactAddress } from '@elevenex/shared';
 import type { Decision, DecisionReviewProgress } from '../leads/decisions/decision.models';
 import type { TaskToolRequest } from '../tasks/navigation/task-tools';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
@@ -10,8 +11,9 @@ export interface PanelToolIntent {
   readonly scopeId: string;
   readonly projectId: string;
   readonly taskId: number | null;
-  readonly tool: TaskToolRequest['tool'] | 'tasks';
+  readonly tool: TaskToolRequest['tool'] | 'tasks' | 'artefacts';
   readonly path?: string;
+  readonly artefact?: TaskArtefactAddress;
   readonly leadId?: number;
   readonly decisionId?: number;
   readonly decisionVersion?: number;
@@ -45,6 +47,11 @@ export class PanelToolIntents {
   openTask(request: TaskToolRequest, leadId?: number | null, followOnly = false): void {
     const taskId = Number(request.taskId);
     if (Number.isSafeInteger(taskId) && taskId > 0) this.emit({ ...request, taskId, leadId: leadId ?? undefined, ...(followOnly ? { followOnly: true } : {}) });
+  }
+
+  openArtefact(scopeId: string, address: TaskArtefactAddress): void {
+    if (scopeId === this.workspace.scopeId() && this.workspace.taskArtefactsAvailable())
+      this.emit({ taskId: address.taskId, tool: 'artefacts', artefact: address });
   }
 
   reviewDecision(decision: Decision): void {

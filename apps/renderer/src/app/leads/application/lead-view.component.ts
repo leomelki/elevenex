@@ -111,6 +111,9 @@ export class LeadViewComponent {
       ? { scopeId, taskId: lead.checkoutWorkspaceId, sessionId: lead.sessionId } : null;
   }, { equal: (a, b) => a?.scopeId === b?.scopeId && a?.taskId === b?.taskId && a?.sessionId === b?.sessionId });
 
+  protected readonly allowsArtefactsFromTask = (taskId: number): boolean =>
+    this.detail()?.entries.some(entry => entry.taskId === taskId) ?? false;
+
   /** Open decisions this lead brought you, oldest first; also answered ones while they settle. */
   /** Decisions rendered inline, keyed to the first visible turn that raised them. */
   protected readonly placed = computed(() => placedDecisions(this.chatView()?.exchanges() ?? []),

@@ -122,6 +122,11 @@ them), never transcript text:
 
 Chats without these markers render exactly as before.
 
+On a machine with artefact support, links in lead chat open the saved revision
+from the lead's workspace or a task in its plan. The Artefacts panel targets the
+linked task while the lead conversation stays selected. The same links can be
+opened from a closed lead while the saved artefacts are still available.
+
 ## Decisions in the lead's chat
 
 Each decision has one interactive placement. A turn's prompt lists the

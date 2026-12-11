@@ -1,6 +1,8 @@
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
+import { taskArtefactLink } from '@elevenex/shared';
 import type { BackendResult, ElevenexBridge, TaskAppRun } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspace-fixture';
 import { LeadsWorkspaceFixture } from '../../../../preview/leads-workspace-fixture';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
@@ -10,6 +12,7 @@ import { DecisionsStore } from '../../leads/application/decisions.store';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { WorkspacePanelNavigation } from '../../workspace/workspace-panel-navigation';
 import { WorkspacePanelHistory } from '../../workspace/workspace-panel-history';
+import { SessionChatComponent } from '../../session-chat/session-chat.component';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
 
 async function settle(fixture: ComponentFixture<MachineWorkspaceComponent>): Promise<void> {
@@ -153,6 +156,39 @@ describe('Connected workspace composition', () => {
     await history.go(1); await settle(fixture);
     expect([leads.selectedLeadId(), nav.tool()]).toEqual([7, 'tasks']);
     expect(platform.sentAnswers).toHaveLength(0);
+  });
+
+  it('opens the linked revision from lead chat beside the conversation', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, root, component, leads, nav, platform } = mountLeadWorkspace();
+    const open = vi.spyOn(platform, 'taskArtefactOpen');
+    await settle(fixture);
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    leads.open('lead', { leadId: 7 });
+    await settle(fixture);
+
+    root.querySelector<HTMLButtonElement>('ex-lead-view button.artefact-card')!.click();
+    await settle(fixture);
+    expect(open).toHaveBeenCalledExactlyOnceWith(component.store.scopeId(), expect.objectContaining({
+      taskId: 21, id: 'retry-results', revision: 1,
+    }), expect.any(String));
+    expect(root.querySelector('ex-artefacts')?.textContent).toContain('200 concurrent retries');
+    expect([leads.selectedLeadId(), component.store.selected()?.sessionId, nav.taskId(), nav.tool()]).toEqual([7, 101, 21, 'artefacts']);
+  });
+
+  it('rejects links to tasks outside the lead plan', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, root, leads, platform } = mountLeadWorkspace();
+    const open = vi.spyOn(platform, 'taskArtefactOpen');
+    await settle(fixture);
+    leads.open('lead', { leadId: 7 });
+    await settle(fixture);
+    const chat = fixture.debugElement.query(By.directive(SessionChatComponent)).injector.get(SessionChatComponent);
+    chat.openLink(taskArtefactLink({ taskId: 11, id: 'other-report', revision: 1 }));
+    await settle(fixture);
+
+    expect(root.querySelector('ex-lead-view')?.textContent).toContain('Open the task that published this artefact on its machine.');
+    expect(open).not.toHaveBeenCalled();
   });
 
   it('opens approval evidence without answering and sends the current note only on the named footer action', async ({ onTestFinished }) => {

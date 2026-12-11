@@ -78,6 +78,7 @@ export class WorkspaceToolAccess {
     if (record && (record.taskId !== null && record.taskId !== taskId || record.leadId !== intent.leadId && intent.leadId !== undefined)) return;
     this.visit({ taskId, tool }, {
       comparison: tool === 'changes' ? 'branch' : undefined, path: intent.path,
+      artefact: intent.artefact,
       approval: record && intent.decisionVersion === record.version ? { id: record.id, version: record.version } : undefined,
       startReview: intent.startReview ? ++this.reviewNumber : undefined,
     }, intent.followOnly);

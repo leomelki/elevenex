@@ -158,6 +158,8 @@ export class SessionChatComponent {
   readonly creationDiscard = output<void>();
   readonly archived = input(false);
   readonly artefactsAvailable = input(true);
+  /** Other tasks whose saved artefacts the conversation host can open. */
+  readonly allowsArtefactsFromTask = input<((taskId: number) => boolean) | null>(null);
   readonly workspaceUnavailable = input(false);
   readonly active = input(true);
   readonly machineName = input('the machine');
@@ -1055,11 +1057,12 @@ export class SessionChatComponent {
       const selection = this.selection();
       if (!this.artefactsAvailable()) {
         this.store.error.set('This machine needs an update to open artefacts.');
-      } else if (selection?.taskId === address.taskId && !this.store.offline()) {
+      } else if (selection && this.active() && !this.store.offline() &&
+        (selection.taskId === address.taskId || this.allowsArtefactsFromTask()?.(address.taskId))) {
         this.agentId.set(null);
         this.artefactRequested.emit({ ...selection, address });
       } else {
-        this.store.error.set('Open the conversation’s task on its machine to view this artefact.');
+        this.store.error.set('Open the task that published this artefact on its machine.');
       }
       return;
     }

@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { LEAD_HOST_PROVIDERS, type BackendResult, type LeadInput, type LeadOperation, type LeadResult, type SessionChatItem, type WorkspaceSession, type WorkspaceTask } from '@elevenex/shared';
+import { LEAD_HOST_PROVIDERS, taskArtefactMarkdownLink, type BackendResult, type LeadInput, type LeadOperation, type LeadResult, type SessionChatItem, type WorkspaceSession, type WorkspaceTask } from '@elevenex/shared';
 import { ConnectedWorkspaceFixture } from './connected-workspace-fixture';
 import { previewChatState } from './session-chat-fixture';
 import { leadPanelToolsFixture } from './lead-panel-tools.fixture';
@@ -402,6 +402,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
 
   private seedGoalTranscript(entries: readonly Entry[], tools = false): void {
     const task = tools ? entries.find(row => row.taskId === 21) : null;
+    const report = task?.taskId ? '\n\n' + taskArtefactMarkdownLink({ taskId: task.taskId, id: 'retry-results', revision: 1 }, 'Retry validation') : '';
     this.chat.seed(LEAD_SESSION, {
       items: [
         { ...item('goal', 'user', 'Make checkout retries safe and drop the legacy coupon flow.', 52),
@@ -410,7 +411,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
         { ...item('wake-coupons', 'user', '', 4), leadUpdate: { notable: true, events: [{ id: 77, kind: 'asked', entryKey: 'coupons', taskId: 22, sessionId: 221, title: 'Remove legacy coupon flow', summary: 'Mobile 3.2 still calls /v1/coupons. Keep a shim, or remove it?', at: ago(4) }], actions: ['wrote_brief'] },
           ...(task?.taskId ? { leadHandoff: { taskId: task.taskId, ownershipVersion: task.ownershipVersion, taskTitle: task.title,
             tool: 'browser' as const, title: 'Try the retry flow in checkout' } } : {}) },
-        item('coupon-reply', 'assistant', tools ? 'Idempotent payment retries is ready to review. Remove legacy coupon flow found one remaining mobile client that needs your decision.' : 'Mobile support is a product call, so I brought it to you with a brief.', 4),
+        item('coupon-reply', 'assistant', tools ? 'Idempotent payment retries is ready to review. Remove legacy coupon flow found one remaining mobile client that needs your decision.' + report : 'Mobile support is a product call, so I brought it to you with a brief.', 4),
       ],
       state: leadChatState(),
     });
