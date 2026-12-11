@@ -127,6 +127,39 @@ from the lead's workspace or a task in its plan. The Artefacts panel targets the
 linked task while the lead conversation stays selected. The same links can be
 opened from a closed lead while the saved artefacts are still available.
 
+## Continuing in a new conversation
+
+A lead's harness is fixed for its conversation, and a long conversation fills
+the agent's context. The lead can continue in a new conversation while keeping
+its plan, tasks, decisions, rules and settings. Everything happens in the
+ordinary lead chat; the header menus are not involved.
+
+- **Start.** The composer agent menu's **Fork to…** (the design system's harness
+  chooser once the harness is fixed) and its **Compact** action, once the context
+  is 75% full, emit `continuationIntent` `open`. `LeadView` then passes a
+  `HostContinuation` to `SessionChat`: a line above the same composer says the
+  next message starts a new conversation, with **Cancel** and **Start now**. The
+  agent chip unlocks its harness rail and shows the next agent, read from the
+  Work Start agent catalog and starting from the lead's current agent. Send (or
+  Start now with the draft) emits `start` with the message instead of sending
+  it here; a failed start puts the message back in the composer.
+- **Engine.** `leadsNewConversation` creates the conversation in the lead's
+  directory, points the lead and its undelivered updates at it, archives the
+  earlier conversation (stopping a running turn) and restarts the lead's launch.
+  The first prompt carries a hand-over to `lead_board`, the message and a session
+  mention of the earlier conversation (a compact snapshot and transcript export).
+  While it starts, the view shows **Starting a new conversation**
+  (`LeadDetail.continuing`); a failure shows the ordinary notice with Retry.
+- **In chat.** That turn carries the durable `leadContinuation` marker. The
+  projection replaces the hand-over prompt with `LeadContinuation`: a **New
+  conversation** divider, **View earlier conversation**, and the message as the
+  person's ordinary bubble. The earlier conversation opens read only in the same
+  view, with **Back to current conversation** above it; its own divider leads
+  further back.
+- **Compatibility.** The actions appear only when the desktop exposes
+  `leadsNewConversation` and the lead's detail reports `newConversation`. An
+  unconfirmed request is reconciled with **Check now** and never repeated.
+
 ## Decisions in the lead's chat
 
 Each decision has one interactive placement. A turn's prompt lists the

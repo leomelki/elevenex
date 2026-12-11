@@ -10,6 +10,7 @@ import {
 } from './lead-contract-values';
 const id = integer(1);
 export const readLeadChatCards = record({
+  leadContinuation: optional(record({ fromSessionId: id, note: optional(string(4000)) })),
   leadHandoff: optional(record({ taskId: id, ownershipVersion: integer(0), taskTitle: string(200, 1),
     tool: choice('changes', 'browser'), title: string(200, 1) })),
   leadDecisionIds: optional(list(id, 10)),

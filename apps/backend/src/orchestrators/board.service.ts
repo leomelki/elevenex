@@ -304,6 +304,8 @@ export class OrchestratorBoard {
     const row = this.row(id);
     const summary = this.summary(id);
     const startup = summary.startupPending && row.state !== 'closed' ? this.startup(id) : undefined;
+    const continuing = startup !== undefined && this.db.select({ setup: launches.setup }).from(launches)
+      .where(eq(launches.key, `lead:${id}`)).get()?.setup.continuedFrom !== undefined;
     return {
       ...summary,
       goal: row.goal,
@@ -319,6 +321,8 @@ export class OrchestratorBoard {
       spendUsd: row.costMicros === null ? null : row.costMicros / 1000000,
       rulesCount: this.rules(id).length,
       error: row.error,
+      newConversation: true,
+      ...(continuing ? { continuing } : {}),
     };
   }
 

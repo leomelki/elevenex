@@ -18,7 +18,7 @@ Import from `leads/index.ts`. Components take readonly view models and emit type
 | `lead-plan.component.*` | `ex-lead-plan`: the plan card in a lead reply (proposal, then record) |
 | `work-start.component.*` | `ex-work-start`: the New surface with the Task · Lead switch |
 | `work-start-branch-menu.component.*` | `ex-work-start-branch-menu`: Task mode's branch trigger and anchored search dialog for the composer toolbar |
-| `decisions/`, `activity/` | Decision card, queue, Needs you, briefs; Activity line and wake rows (their own barrels, re-exported here) |
+| `decisions/`, `activity/` | Decision card, queue, Needs you, briefs; Activity line, wake rows and the new-conversation divider (their own barrels, re-exported here) |
 
 ## Contracts worth knowing
 

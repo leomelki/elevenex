@@ -47,7 +47,8 @@ export class LeadChatProjection {
       index = end;
       continue;
     }
-    const update = !!exchange.lead?.update, after = !!(exchange.lead?.plan || exchange.lead?.goal || exchange.lead?.handoff || exchange.lead?.decisionIds?.length);
+    // A hand-over prompt shows as a divider and the person's note, never its agent-facing text.
+    const update = !!exchange.lead?.update || !!exchange.lead?.continuation, after = !!(exchange.lead?.plan || exchange.lead?.goal || exchange.lead?.handoff || exchange.lead?.decisionIds?.length);
     result.push(update || after ? this.withProjection(exchange, { ...(update ? { before: true } : {}), ...(after ? { after: true } : {}) }) : exchange);
   }
   return result;

@@ -113,6 +113,19 @@ export class WorkStartAgent {
     }
   }
 
+  /** Starts from an existing lead's agent. Without a saved model the catalog default applies. */
+  restore(preset: LeadAgentPreset): void {
+    this.selected.set(null);
+    const harness = harnesses[preset.provider];
+    this.configs.set(preset.model
+      ? new Map([[preset.provider, {
+        harness: preset.provider, harnessLabel: harness.label, mark: harness.mark, model: preset.model,
+        ...(preset.reasoningEffort ? { thinking: preset.reasoningEffort } : {}),
+        ...(preset.fastMode !== undefined ? { fast: preset.fastMode } : {}),
+      }]])
+      : new Map());
+  }
+
   refresh(): void { this.refreshRevision.update(revision => revision + 1); }
 
   private async read(scope: string, provider: Provider | null, refresh: boolean, current: () => boolean): Promise<void> {

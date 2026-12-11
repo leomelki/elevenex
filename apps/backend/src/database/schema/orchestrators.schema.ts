@@ -283,6 +283,8 @@ export const orchestratorLaunches = sqliteTable(
         permissions?: string;
         /** Explicitly start from the saved base after a failed remote refresh. */
         useSavedRef?: boolean;
+        /** A lead conversation that replaces this earlier session. */
+        continuedFrom?: number;
       }>()
       .notNull(),
     prompt: text('prompt').notNull(),
@@ -368,7 +370,7 @@ export const orchestratorTurns = sqliteTable(
       .$type<
         Pick<
           SessionChatRecord,
-          'leadUpdate' | 'leadPlan' | 'leadGoal' | 'leadDecisionIds' | 'leadHandoff'
+          'leadUpdate' | 'leadPlan' | 'leadGoal' | 'leadDecisionIds' | 'leadHandoff' | 'leadContinuation'
         >
       >()
       .notNull(),

@@ -101,6 +101,10 @@ export class OrchestratorsController {
     const input = parse(body, leadOperations.leadsRetry.input);
     return this.service.lifecycle('retry', input);
   }
+  @Post('leadsNewConversation') leadsNewConversation(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadsNewConversation.input);
+    return this.service.newConversation(input);
+  }
   @Post('leadsPreviewClose') leadsPreviewClose(@Body() body: unknown) {
     const input = parse(body, leadOperations.leadsPreviewClose.input);
     return this.service.previewClose(input);

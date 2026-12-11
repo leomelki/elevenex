@@ -146,6 +146,7 @@ function setup(
     unused,
     unused,
     unused,
+    unused,
     tasks,
     events,
   );

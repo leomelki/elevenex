@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import type { LeadDetail, LeadResult } from '@elevenex/shared';
-import { SessionChatComponent } from '../../session-chat/session-chat.component';
+import { SessionChatComponent, type HostContinuation, type HostContinuationIntent } from '../../session-chat/session-chat.component';
 import type { ChatSelection } from '../../session-chat/session-chat.store';
 import { ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
@@ -9,6 +9,7 @@ import { MARKDOWN_TASK_MENTIONS, taskNameMatcher, type MarkdownTaskMentions } fr
 import { DecisionCardComponent } from '../decisions/decision-card.component';
 import { LeadActivityComponent } from '../activity/lead-activity.component';
 import { LeadWakeComponent } from '../activity/lead-wake.component';
+import { LeadContinuationComponent } from '../activity/lead-continuation.component';
 import type { WakeEvent } from '../activity/activity.models';
 import { LeadPlanComponent } from '../lead-plan.component';
 import { LeadToolHandoffComponent } from './lead-tool-handoff.component';
@@ -20,6 +21,7 @@ import { LeadHeaderComponent } from '../lead-header.component';
 import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeaderAction } from '../lead.models';
 import { LeadsWorkspace } from './leads-workspace';
 import { LeadsStore } from './leads.store';
+import { WorkStartAgent } from './work-start-agent';
 
 type LeadEditor = 'rename' | 'taskLimit' | 'budget' | 'rules' | 'close';
 const taskLimits = [1, 2, 3, 4, 6, 8, 12] as const;
@@ -33,6 +35,11 @@ const startupSteps: Record<NonNullable<LeadDetail['startup']>, { readonly label:
   restoring_sessions: { label: 'Almost ready', detail: 'Opening the lead’s conversation.' },
   starting_agent: { label: 'Starting the lead', detail: 'It reads your goal, then plans the work. This takes a few seconds.' },
   sending_goal: { label: 'Sending your goal', detail: 'The chat opens as soon as the lead has it.' },
+};
+/** Startup copy while a lead moves to a new conversation rather than starting its goal. */
+const continuationSteps: Partial<Record<NonNullable<LeadDetail['startup']>, { readonly label: string; readonly detail: string }>> = {
+  starting_agent: { label: 'Starting a new conversation', detail: 'The lead reads a summary of the earlier one and its board, then carries on.' },
+  sending_goal: { label: 'Handing over', detail: 'The chat opens as soon as the lead has the summary.' },
 };
 const settledPhases: ReadonlySet<DecisionPhase> = new Set(['sent', 'acted', 'conflict', 'withdrawn']);
 /** How long an answered decision's one-line record stays above the chat before it folds away. */
@@ -55,7 +62,7 @@ const settledHoldMs = 4000;
         if (detail?.entries.some(entry => String(entry.taskId) === request.taskId && entry.stage !== 'released')) tools.openTask(request, detail.id);
       } };
   } }],
-  imports: [SessionChatComponent, LeadHeaderComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadPlanComponent, LeadToolHandoffComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
+  imports: [SessionChatComponent, LeadHeaderComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadContinuationComponent, LeadPlanComponent, LeadToolHandoffComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
   templateUrl: './lead-view.component.html',
   styleUrl: './lead-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -99,14 +106,18 @@ export class LeadViewComponent {
   protected readonly closePreview = signal<LeadResult<'leadsPreviewClose'> | null>(null);
   protected readonly detailError = computed(() => { const id = this.leads.selectedLeadId(); return id === null ? null : this.leads.detailErrors().get(id) ?? null; });
   protected readonly startupStep = computed(() => {
-    const stage = this.detail()?.startup;
-    return stage ? startupSteps[stage] : startupSteps.starting_agent;
+    const detail = this.detail(), stage = detail?.startup ?? 'starting_agent';
+    return (detail?.continuing ? continuationSteps[stage] : undefined) ?? startupSteps[stage];
   });
 
+  /** An earlier conversation of this lead, opened read only from its continuation divider. */
+  protected readonly earlierSessionId = signal<number | null>(null);
   /** The host workspace scopes chat and its history, including after close. */
   protected readonly chat = computed<ChatSelection | null>(() => {
-    const lead = this.lead(), scopeId = this.leads.viewing()?.scopeId;
+    const lead = this.lead(), scopeId = this.leads.viewing()?.scopeId, earlier = this.earlierSessionId();
     const pending = lead?.startupPending ?? !!this.detail()?.startup;
+    if (lead && scopeId && earlier !== null && lead.checkoutWorkspaceId !== null)
+      return { scopeId, taskId: lead.checkoutWorkspaceId, sessionId: earlier };
     return lead && scopeId && !pending && lead.sessionId !== null && lead.checkoutWorkspaceId !== null
       ? { scopeId, taskId: lead.checkoutWorkspaceId, sessionId: lead.sessionId } : null;
   }, { equal: (a, b) => a?.scopeId === b?.scopeId && a?.taskId === b?.taskId && a?.sessionId === b?.sessionId });
@@ -176,7 +187,7 @@ export class LeadViewComponent {
       onCleanup(() => cancelAnimationFrame(frame));
     });
     // A different lead resets local editing; a brief is fetched for each visible decision.
-    effect(() => { this.leads.selectedLeadId(); untracked(() => { this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); }); });
+    effect(() => { this.leads.selectedLeadId(); untracked(() => { this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); this.earlierSessionId.set(null); this.continuing.set(false); }); });
     effect(() => {
       const ids = [...this.leadDecisions().map(item => item.id), ...this.placed().keys()];
       untracked(() => {
@@ -250,6 +261,53 @@ export class LeadViewComponent {
   protected setAutonomy(value: string): void {
     const lead = this.lead(), level = LEAD_AUTONOMY_LEVELS.find(item => item === value);
     if (lead && level && level !== lead.autonomy && !this.closed()) void this.leads.update(lead.id, { autonomy: level });
+  }
+
+  /**
+   * A started lead on an engine that supports it can continue in a new
+   * conversation, from the agent menu's Fork to… and Compact.
+   */
+  protected readonly conversationAvailable = computed(() => this.leads.newConversationSupported &&
+    this.detail()?.newConversation === true && !!this.chat() && this.earlierSessionId() === null &&
+    !this.closed() && !!this.leads.scopeId());
+  /** The composer is writing the first message of the lead's next conversation. */
+  private readonly continuing = signal(false);
+  /** The next conversation's agent, read from the machine's lead hosts while continuing. */
+  private readonly nextAgent = new WorkStartAgent(() => this.continuing(), () => this.detail()?.leadAgent.provider ?? 'codex');
+  protected readonly continuation = computed<HostContinuation | null>(() => {
+    if (!this.continuing() || !this.conversationAvailable()) return null;
+    const next = this.nextAgent;
+    return {
+      agent: next.agent(), harnesses: next.harnesses(), modelsLoading: next.loading(), modelsError: next.error(),
+      modelsRefreshAvailable: next.available, reasoningAvailable: next.reasoningAvailable(), fastAvailable: next.fastAvailable(),
+      ready: !next.initializing(), busy: this.leads.busy() || !!this.leads.uncertain(),
+    };
+  });
+  protected continuationIntent(intent: HostContinuationIntent): void {
+    switch (intent.kind) {
+      case 'open': {
+        const detail = this.detail();
+        if (!detail || !this.conversationAvailable()) return;
+        if (!this.continuing()) this.nextAgent.restore(detail.leadAgent);
+        this.continuing.set(true);
+        return;
+      }
+      case 'agent': this.nextAgent.change(intent.agent); return;
+      case 'refresh': this.nextAgent.refresh(); return;
+      case 'cancel': this.continuing.set(false); return;
+      case 'start': void this.startConversation(intent.note);
+    }
+  }
+  private async startConversation(note: string): Promise<void> {
+    const lead = this.lead(), view = this.chatView();
+    if (!lead || !this.continuation()) return;
+    const leadAgent = { provider: this.nextAgent.hostProvider(), ...this.nextAgent.settings() };
+    if (await this.leads.newConversation(lead.id, leadAgent, note)) this.continuing.set(false);
+    else view?.restoreDraft(note);
+  }
+  protected openEarlier(sessionId: number): void {
+    this.continuing.set(false);
+    this.earlierSessionId.set(sessionId);
   }
 
   /** A closed lead keeps its chat, plan and rules readable; nothing can change it. */

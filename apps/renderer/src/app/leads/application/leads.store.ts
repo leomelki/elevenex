@@ -43,6 +43,8 @@ export class LeadsStore {
 
   /** Engine capability, bridge support and the device opt-in must all agree. */
   readonly enabled = computed(() => this.preference.enabled() && this.workspace.leadsAvailable() && !!this.bridge.leadsList);
+  /** The desktop can ask for a new lead conversation; the lead's detail says whether its engine can. */
+  readonly newConversationSupported = !!this.bridge.leadsNewConversation;
   readonly scopeId = computed(() => this.enabled() ? this.workspace.leadsScopeId() : null);
   private readonly projectFilter = computed(() => { const project = this.workspace.activeProject(); return project === 'all' ? null : Number(project); });
 
@@ -441,6 +443,11 @@ export class LeadsStore {
   pause(leadId: number): Promise<boolean> { return this.editLead(leadId, 'leadsPause', base => base); }
   resume(leadId: number): Promise<boolean> { return this.editLead(leadId, 'leadsResume', base => base); }
   retry(leadId: number): Promise<boolean> { return this.editLead(leadId, 'leadsRetry', base => base); }
+  /** Moves the lead to a new conversation; its plan, tasks, decisions and rules stay. */
+  newConversation(leadId: number, leadAgent: LeadInput<'leadsNewConversation'>['leadAgent'], note: string): Promise<boolean> {
+    const text = note.trim().slice(0, 4000);
+    return this.editLead(leadId, 'leadsNewConversation', base => ({ ...base, leadAgent, ...(text ? { note: text } : {}) }));
+  }
   close(leadId: number, openTasks: 'stop' | 'release'): Promise<boolean> {
     return this.editLead(leadId, 'leadsClose', base => ({ ...base, openTasks }));
   }
@@ -454,7 +461,7 @@ export class LeadsStore {
     return result.value;
   }
 
-  private async editLead<K extends 'leadsUpdate' | 'leadsPause' | 'leadsResume' | 'leadsRetry' | 'leadsClose'>(
+  private async editLead<K extends 'leadsUpdate' | 'leadsPause' | 'leadsResume' | 'leadsRetry' | 'leadsNewConversation' | 'leadsClose'>(
     leadId: number, operation: K, input: (base: { readonly leadId: number; readonly expectedVersion: number; readonly requestId: string }) => LeadInput<K>,
   ): Promise<boolean> {
     const scope = this.scopeId(), lead = this.summaryRecords().find(item => item.id === leadId) ?? this.detailRecords().get(leadId);

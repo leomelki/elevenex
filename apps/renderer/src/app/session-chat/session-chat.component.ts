@@ -79,6 +79,26 @@ import { sameBackendData } from '../backend/same-backend-data';
 import { SessionAgentTurnProjection } from './session-agent-turns';
 import { MAX_NATIVE_AGENTS_PER_CONVERSATION, type NativeAgentNavigation } from './native-agent-navigation';
 
+/** The agent and readiness for a host's next conversation, chosen in this chat's composer. */
+export interface HostContinuation {
+  readonly agent: AgentConfig;
+  readonly harnesses: readonly AgentHarness[];
+  readonly modelsLoading: boolean;
+  readonly modelsError: string;
+  readonly modelsRefreshAvailable: boolean;
+  readonly reasoningAvailable: boolean;
+  readonly fastAvailable: boolean;
+  /** The next agent is known; Start stays disabled until then. */
+  readonly ready: boolean;
+  readonly busy: boolean;
+}
+export type HostContinuationIntent =
+  | { readonly kind: 'open' }
+  | { readonly kind: 'agent'; readonly agent: AgentConfig }
+  | { readonly kind: 'refresh' }
+  | { readonly kind: 'cancel' }
+  | { readonly kind: 'start'; readonly note: string };
+
 export interface AgentChatFocus {
   readonly selection: ChatSelection;
   readonly action: AgentWorkIntent['action'];
@@ -191,6 +211,17 @@ export class SessionChatComponent {
    */
   readonly hostControls = input<{ readonly label: string; readonly value: string; readonly choices: readonly PermissionChoice[]; readonly busy: boolean } | null>(null);
   readonly hostControlChange = output<string>();
+  /**
+   * The host can continue in a new conversation: the agent menu offers Fork to…
+   * for another harness and Compact once context fills up. Either asks to `open`.
+   */
+  readonly continuationAvailable = input(false);
+  /**
+   * While set, the composer writes the new conversation's first message with
+   * the host's next agent; Send and Start now emit `start` instead of sending here.
+   */
+  readonly continuation = input<HostContinuation | null>(null);
+  readonly continuationIntent = output<HostContinuationIntent>();
   /** Why an archived conversation can't take messages, when restoring it isn't the way back. */
   readonly archivedPlaceholder = input('');
   /** The idle composer's placeholder; empty keeps the agent wording (hosts such as a lead name who reads it). */
@@ -988,6 +1019,22 @@ export class SessionChatComponent {
     if (result.ok || result.error.code !== 'outcome-unknown') this.stoppingAgents.delete(id);
     if (!result.ok) this.store.error.set(result.error.message);
     else this.store.notice.set('Stop requested for ' + sessionAgentTitle(session));
+  }
+  protected openContinuation(): void {
+    this.continuationIntent.emit({ kind: 'open' });
+    this.focusComposer();
+  }
+  /** Like a send, the draft leaves the composer; the host restores it if the start fails. */
+  protected startContinuation(text: string): void {
+    const next = this.continuation();
+    if (!next?.ready || next.busy) return;
+    this.store.setDraft('');
+    this.continuationIntent.emit({ kind: 'start', note: text.trim() });
+  }
+  /** Puts back a message whose new conversation did not start. */
+  restoreDraft(text: string): void {
+    if (text && !this.store.draft().trim()) this.store.setDraft(text);
+    this.focusComposer();
   }
   focusComposer(): void {
     this.composer()?.focusEditor();

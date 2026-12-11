@@ -62,6 +62,7 @@ function setup(options: { readonly enabled?: boolean; readonly capability?: bool
     onBackendClientChanged: vi.fn((listener: (state: BackendClientState) => void) => { backendListener = listener; return vi.fn(); }),
     leadsList: method('leadsList'), leadsGet: method('leadsGet'), leadsCreate: method('leadsCreate'),
     leadsReleaseTask: method('leadsReleaseTask'), leadsAdoptTask: method('leadsAdoptTask'), leadsMessageAgent: method('leadsMessageAgent'),
+    leadsNewConversation: method('leadsNewConversation'),
     decisionsList: method('decisionsList'), decisionsGet: method('decisionsGet'), decisionsAnswer: method('decisionsAnswer'),
   };
   localStorage.setItem('elevenex.leads.enabled', options.enabled === false ? 'off' : 'on');
@@ -91,6 +92,24 @@ describe('LeadsStore', () => {
     test.owners.set(new Map([['88', { leadId: 9, version: 5 }]]));
     const count = test.calls.length;
     expect(await test.leads.messageAgent(88, 'Old target', 7)).toBe(false); expect(test.calls).toHaveLength(count);
+  });
+  it('moves a lead to a new conversation at its version and reconciles an unconfirmed move instead of repeating it', async () => {
+    const test = setup();
+    test.handlers.leadsNewConversation = async input => ok({ ...lead, sessionId: 72, version: input.expectedVersion + 1, startupPending: true });
+    await test.start(); test.leads.open('lead', { leadId: 7 }); await settle();
+    expect(test.leads.newConversationSupported).toBe(true);
+    expect(await test.leads.newConversation(7, { provider: 'claude', model: 'opus' }, '  Focus on the API.  ')).toBe(true);
+    expect(test.calls.find(call => call.operation === 'leadsNewConversation')?.input).toMatchObject({
+      leadId: 7, expectedVersion: 4, leadAgent: { provider: 'claude', model: 'opus' }, note: 'Focus on the API.' });
+    expect(test.leads.selectedLead()).toMatchObject({ sessionId: 72, startupPending: true });
+
+    test.handlers.leadsNewConversation = async () => fail('outcome-unknown', 'No reply');
+    expect(await test.leads.newConversation(7, { provider: 'codex' }, '')).toBe(false);
+    expect(test.calls.filter(call => call.operation === 'leadsNewConversation').at(-1)?.input).not.toHaveProperty('note');
+    expect(test.leads.uncertain()).toContain('could not be confirmed');
+    const count = test.calls.length;
+    expect(await test.leads.newConversation(7, { provider: 'codex' }, '')).toBe(false);
+    expect(test.calls).toHaveLength(count);
   });
   it('stays hidden and reads nothing until the device opt-in and engine capability agree', async () => {
     const off = setup({ enabled: false });

@@ -93,6 +93,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   leadsPause: (...args) => invoke('orchestrators:leadsPause', ...args),
   leadsResume: (...args) => invoke('orchestrators:leadsResume', ...args),
   leadsRetry: (...args) => invoke('orchestrators:leadsRetry', ...args),
+  leadsNewConversation: (...args) => invoke('orchestrators:leadsNewConversation', ...args),
   leadsPreviewClose: (...args) => invoke('orchestrators:leadsPreviewClose', ...args),
   leadsClose: (...args) => invoke('orchestrators:leadsClose', ...args),
   leadsAdoptTask: (...args) => invoke('orchestrators:leadsAdoptTask', ...args),

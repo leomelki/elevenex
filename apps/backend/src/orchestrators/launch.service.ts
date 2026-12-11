@@ -441,6 +441,10 @@ export class OrchestratorLaunches
       });
     }
   }
+  /** Starts the lead's saved launch again, for example in a new conversation. */
+  restartLead(leadId: number): void {
+    void this.start(`lead:${leadId}`);
+  }
   private row(key: string) {
     const row = this.db
       .select()

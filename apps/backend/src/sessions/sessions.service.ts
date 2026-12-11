@@ -107,6 +107,8 @@ export class SessionsService extends EventEmitter {
     surface?: SessionSurface;
     activeAgentProvider?: AgentProviderId;
     agentSelection?: schema.SessionAgentSelection;
+    /** Harness for a new conversation in a lead directory; ignored elsewhere. */
+    leadAgent?: schema.SessionAgentSelection;
     delegatingSessionId?: number;
     launch?: SessionLaunchRequest;
     signal?: AbortSignal;
@@ -117,8 +119,9 @@ export class SessionsService extends EventEmitter {
     let sessionName = dto.name;
     const surface = this.normalizeSurface(dto.surface);
     const hostCheckout = resolved.role === 'lead_checkout';
+    // A lead moving to a new conversation names its next harness explicitly.
     const hostPreset = hostCheckout && resolved.workspaceId
-      ? this.db.select({ agent: schema.orchestrators.leadAgent })
+      ? dto.leadAgent ?? this.db.select({ agent: schema.orchestrators.leadAgent })
         .from(schema.orchestrators)
         .where(eq(schema.orchestrators.checkoutWorkspaceId, resolved.workspaceId))
         .get()?.agent

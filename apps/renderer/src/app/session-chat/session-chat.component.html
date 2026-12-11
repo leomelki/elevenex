@@ -412,17 +412,27 @@
         </div>
       }
     }
-    @if (composerNote()) { <p class="composer-note">{{ composerNote() }}</p> }
+    @let next = continuation();
+    @if (next) {
+      <div class="continuation-note" role="status">
+        <ex-icon name="fork" [size]="14" />
+        <span><strong>Your next message starts a new conversation.</strong> The lead keeps its plan, tasks and decisions, and reads a summary of this chat.</span>
+        <button exButton variant="ghost" size="sm" type="button" (click)="continuationIntent.emit({ kind: 'cancel' }); focusComposer()">Cancel</button>
+        <button exButton size="sm" type="button" [disabled]="!next.ready || next.busy" (click)="startContinuation(store.draft())">Start now</button>
+      </div>
+    } @else if (composerNote()) { <p class="composer-note">{{ composerNote() }}</p> }
     <ex-composer
       [attr.inert]="presetEditing() ? '' : null"
       [clearOnSubmit]="false"
       [draft]="store.draft()"
       (draftChange)="store.setDraft($event)"
-      [running]="store.running()"
+      [running]="!next && store.running()"
       [steeringEnabled]="store.state()?.canSteer !== false"
       [disabled]="archived() || workspaceUnavailable()"
-      [sending]="!!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
-      [submissionDisabled]="store.submissionBlocked()"
+      [sending]="next ? next.busy : !!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
+      [submissionDisabled]="next ? !next.ready : store.submissionBlocked()"
+      [submitLabel]="next ? 'Start new conversation' : undefined"
+      [submitLabelVisible]="!next"
       [waitingAction]="reconnectAction() === 'Try now' ? 'Reconnect' : reconnectAction()"
       [waitingFor]="store.offline() && !creation() ? machineName() : undefined"
       [waiting]="store.waitingMessages()"
@@ -430,21 +440,25 @@
       (waitingEdited)="store.outbox?.edit($event.id, $event.text); focusComposer()"
       (waitingEditing)="store.outbox?.setEditing($event)"
       (reconnectRequested)="reconnectRequested.emit()"
-      [stoppable]="!store.confirmingLiveState() && !!store.state()?.canInterrupt"
+      [stoppable]="!next && !store.confirmingLiveState() && !!store.state()?.canInterrupt"
       [mode]="hostControls() || !store.state()?.plan ? 'code' : 'plan'"
       [modeAvailable]="!hostControls() && store.state()?.controls?.plan !== false"
-      [agent]="agent()"
-      [harnesses]="harnesses()"
-      [agentLocked]="!!hostControls() || store.state()?.providerLocked !== false"
-      [settingsDisabled]="
+      [agent]="next ? next.agent : agent()"
+      [agentPurpose]="next ? 'New conversation' : ''"
+      [harnesses]="next ? next.harnesses : harnesses()"
+      [agentLocked]="next ? next.harnesses.length < 2 : !!hostControls() || store.state()?.providerLocked !== false"
+      [settingsDisabled]="next ? next.busy :
         store.offline() || store.waitingPending() || !!store.uncertain() || !store.state() ||
         (store.state()?.provider === 'antigravity' && store.state()?.canInterrupt === true)
       "
-      [modelsLoading]="modelCatalog.loading()"
-      [modelsRefreshAvailable]="canRefreshModels()"
-      [modelsError]="modelCatalog.error()"
-      (modelsRefreshRequested)="refreshModels()"
-      [showFork]="false"
+      [modelsLoading]="next ? next.modelsLoading : modelCatalog.loading()"
+      [modelsRefreshAvailable]="next ? next.modelsRefreshAvailable : canRefreshModels()"
+      [modelsError]="next ? next.modelsError : modelCatalog.error()"
+      (modelsRefreshRequested)="next ? continuationIntent.emit({ kind: 'refresh' }) : refreshModels()"
+      [showFork]="!next && continuationAvailable()"
+      (forkAgent)="openContinuation()"
+      [canCompact]="!next && continuationAvailable()"
+      (compactRequested)="openContinuation()"
       [showSavePreset]="
         !hostControls() &&
         store.state()?.presets !== undefined &&
@@ -452,8 +466,8 @@
         presetFlow.presets().length < 24
       "
       (savePreset)="presetFlow.createPresetFromAgent($event)"
-      [reasoningAvailable]="!!store.state()?.controls?.reasoning"
-      [fastAvailable]="fastAvailable()"
+      [reasoningAvailable]="next ? next.reasoningAvailable : !!store.state()?.controls?.reasoning"
+      [fastAvailable]="next ? next.fastAvailable : fastAvailable()"
       [permission]="hostControls()?.value ?? (store.state()?.permissionMode || '')"
       [permissionChoices]="hostControls()?.choices ?? permissions()"
       [permissionAriaLabel]="hostControls()?.label ?? 'Permissions'"
@@ -462,22 +476,22 @@
       (modeChanged)="
         store.perform({ type: 'plan', enabled: $event === 'plan' })
       "
-      (agentChanged)="agentChanged($event)"
+      (agentChanged)="next ? continuationIntent.emit({ kind: 'agent', agent: $event }) : agentChanged($event)"
       (permissionChanged)="
         hostControls() ? hostControlChange.emit($event) : store.perform({ type: 'permission-mode', mode: $event })
       "
       [showTools]="false"
-      [attachmentsEnabled]="!!store.state()?.attachments"
+      [attachmentsEnabled]="!next && !!store.state()?.attachments"
       [attachments]="attachments.files()"
-      [elementPickAvailable]="!!store.state()?.browserElements && !archived() && !store.readOnly()"
+      [elementPickAvailable]="!next && !!store.state()?.browserElements && !archived() && !store.readOnly()"
       (elementPickRequested)="pickBrowserElement()"
       (elementRepick)="pickBrowserElement($event.tabId)"
       (filesAttached)="attachments.add($event)"
       (attachmentRemoved)="attachments.remove($event); focusComposer()"
       (attachmentRetry)="attachments.retry($event); focusComposer()"
       [showDictation]="false"
-      [mentionsEnabled]="!!store.state()?.sessionMentions || !!store.state()?.browserElements"
-      [slashScope]="slashScope()"
+      [mentionsEnabled]="!next && (!!store.state()?.sessionMentions || !!store.state()?.browserElements)"
+      [slashScope]="next ? '' : slashScope()"
       [slashItems]="slashView()?.items ?? []"
       [slashStatus]="slashView()?.status ?? 'Loading skills and commands…'"
       [sessionMentionScope]="selection()?.scopeId"
@@ -490,6 +504,7 @@
       [queue]="store.queue()"
       [queueDisabled]="store.offline() || !!store.busy() || store.sending() || !!store.uncertain()"
       [placeholder]="
+        next ? 'Write to the new conversation, or Start now' :
         workspaceUnavailable() ? 'Prepare the workspace to continue' : archived()
           ? (archivedPlaceholder() || 'Restore this session to send messages')
           : !store.offline() && store.running()
@@ -500,7 +515,7 @@
                 ? 'Message the agent, or @ to mention a session…'
                 : 'Message the agent…'
       "
-      (submitted)="submit($event)"
+      (submitted)="next ? startContinuation($event.text) : submit($event)"
       (stop)="store.perform({ type: 'stop' })"
       (focusLastMessage)="chat()?.focusLastMessage()"
       (queueSteer)="queueAction('steer-queued', $event)"

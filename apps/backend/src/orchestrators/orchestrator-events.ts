@@ -20,6 +20,25 @@ export function touch(db: Pick<DrizzleDB, 'update'>, id: number) {
     .where(eq(orchestrators.id, id))
     .run();
 }
+/** The saved reply for a request ID, if that request already committed. */
+export function receipt<T>(
+  db: Pick<DrizzleDB, 'select'>,
+  key: string,
+  input: unknown,
+  read: (value: unknown) => T,
+): T | undefined {
+  const prior = db
+    .select()
+    .from(orchestratorReceipts)
+    .where(eq(orchestratorReceipts.key, key))
+    .get();
+  if (!prior) return undefined;
+  if (prior.fingerprint !== fingerprint(input))
+    throw new ConflictException(
+      'Request ID already used with different inputs.',
+    );
+  return read(prior.result);
+}
 /** The transaction owner commits the receipt with the domain mutation. */
 export function once<T>(
   db: DrizzleDB,
@@ -30,22 +49,11 @@ export function once<T>(
 ): T {
   return db.transaction(
     (tx) => {
-      const hash = fingerprint(input);
-      const prior = tx
-        .select()
-        .from(orchestratorReceipts)
-        .where(eq(orchestratorReceipts.key, key))
-        .get();
-      if (prior) {
-        if (prior.fingerprint !== hash)
-          throw new ConflictException(
-            'Request ID already used with different inputs.',
-          );
-        return read(prior.result);
-      }
+      const prior = receipt(tx, key, input, read);
+      if (prior !== undefined) return prior;
       const result = run();
       tx.insert(orchestratorReceipts)
-        .values({ key, fingerprint: hash, result })
+        .values({ key, fingerprint: fingerprint(input), result })
         .run();
       return result;
     },

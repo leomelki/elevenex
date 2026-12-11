@@ -138,6 +138,10 @@ const detail = record({
   spendUsd: nullable(money),
   rulesCount: count,
   error: nullable(string(1000)),
+  /** The engine accepts `leadsNewConversation`. Older engines omit it. */
+  newConversation: optional(bool),
+  /** While starting, the lead is moving to a new conversation rather than starting its goal. */
+  continuing: optional(bool),
 });
 const option = record({
   label: string(160, 1),
@@ -250,6 +254,16 @@ export const leadOperations = {
   leadsPause: operation(record(edit), summary, true),
   leadsResume: operation(record(edit), summary, true),
   leadsRetry: operation(record(edit), summary, true),
+  /**
+   * Moves the lead to a new conversation, optionally on another harness. The
+   * plan, tasks, decisions and rules stay; the first message mentions the
+   * earlier conversation, which is archived.
+   */
+  leadsNewConversation: operation(
+    record({ ...edit, leadAgent: host, note: optional(string(4000)) }),
+    summary,
+    true,
+  ),
   leadsPreviewClose: operation(
     id,
     record({

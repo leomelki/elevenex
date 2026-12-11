@@ -36,6 +36,8 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
   readonly sentTaskStarts: LeadInput<'tasksCreateWithSession'>[] = [];
   readonly sentReleases: LeadInput<'leadsReleaseTask'>[] = [];
   readonly sentMessages: LeadInput<'leadsMessageAgent'>[] = [];
+  readonly sentConversations: LeadInput<'leadsNewConversation'>[] = [];
+  private nextConversation = 5000;
   private leadsRevision = 1;
   private leads: Summary[] = [];
   private decisions: Decision[] = [];
@@ -257,6 +259,26 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
   leadsRetry: Handler<'leadsRetry'> = async (_scope, input) => this.edit(input.leadId, input.expectedVersion, lead => ({
     ...lead, health: 'ok', error: null, ...(lead.sessionId === null ? { startup: 'starting_agent' as const } : {}),
   }));
+  /** The new conversation starts briefly, then opens with the hand-over and a mention of the earlier one. */
+  leadsNewConversation: Handler<'leadsNewConversation'> = async (_scope, input) => {
+    this.sentConversations.push(input);
+    const previous = this.leads.find(lead => lead.id === input.leadId)?.sessionId ?? null, sessionId = this.nextConversation++;
+    const result = await this.edit(input.leadId, input.expectedVersion, lead => ({
+      ...lead, sessionId, leadAgent: input.leadAgent, startup: 'starting_agent', continuing: true, health: 'ok', error: null,
+    }));
+    if (!result.ok) return result;
+    // The engine marks the hand-over turn; chat shows a divider and the note instead of its text.
+    const handover = { ...item(`handover-${sessionId}`, 'user', 'Continue leading this goal in a new conversation.', 0),
+      ...(previous ? { leadContinuation: { fromSessionId: previous, ...(input.note ? { note: input.note } : {}) } } : {}) };
+    const reply = { ...item(`handover-reply-${sessionId}`, 'assistant', 'I read the board: 2 tasks are working and one decision waits on you. Carrying on from there.', 0) };
+    this.chat.seed(sessionId, { items: [handover, reply], state: leadChatState(input.leadAgent) });
+    setTimeout(() => {
+      this.leads = this.leads.map(lead => lead.id === input.leadId && lead.sessionId === sessionId
+        ? { ...lead, startup: undefined, continuing: undefined, version: lead.version + 1 } : lead);
+      this.bump();
+    }, 1500);
+    return result;
+  };
   leadsPreviewClose: Handler<'leadsPreviewClose'> = async (_scope, id) => {
     const lead = this.leads.find(item => item.id === id);
     return lead ? ok({ leadId: id, version: lead.version, openTasks: lead.entries.filter(entry => entry.taskId && entry.stage === 'working').length, running: 1, openDecisions: 1 }) : missing('Lead not found.');
@@ -375,6 +397,7 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
       unread: false, caption: '', version: 3, createdAt: ago(52), updatedAt: stamp, goal: 'Make checkout retries safe and drop the legacy coupon flow.',
       entries, taskLimit: 6, taskPreset: { provider: 'claude', model: 'sonnet' }, leadAgent: { provider: 'codex', model: 'gpt-5' },
       checkoutRef: null, checkoutCommit: null, checkoutRefreshedAt: null, budgetUsd: null, spendUsd: 4.2, rulesCount: 1, error: null,
+      newConversation: true,
     }];
     this.briefs.set(41, {
       id: 41, leadId: 7, title: 'Who still calls /v1/coupons', version: 1, source: 'From 2 sessions · 40 s read',

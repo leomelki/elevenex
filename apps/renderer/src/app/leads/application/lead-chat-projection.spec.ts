@@ -42,4 +42,12 @@ describe('LeadChatProjection', () => {
     expect(projected[0]!.projection).toEqual({ before: true });
     expect(projected[1]!.projection).toEqual({ after: true });
   });
+
+  it('shows a hand-over turn as its divider in place of the prompt, then the lead reply', () => {
+    const continuation = { fromSessionId: 70, note: 'Focus on the API.' };
+    const projected = new LeadChatProjection().project([turn('handover', { continuation }), turn('next')]);
+    expect(projected[0]!.projection).toEqual({ before: true });
+    expect(projected[0]!.lead?.continuation).toEqual(continuation);
+    expect(projected[1]!.projection).toBeUndefined();
+  });
 });

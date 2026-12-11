@@ -210,7 +210,7 @@ function item(value: unknown): SessionChatRecord {
     error: bool(raw["error"]),
     truncated: bool(raw["truncated"]),
     ...(mentions === undefined ? {} : { mentions }),
-    ...(raw['leadDecisionIds'] !== undefined || raw['leadUpdate'] !== undefined || raw['leadPlan'] !== undefined || raw['leadGoal'] !== undefined || raw['leadHandoff'] !== undefined ? readLeadChatCards(raw) : {}),
+    ...(raw['leadDecisionIds'] !== undefined || raw['leadUpdate'] !== undefined || raw['leadPlan'] !== undefined || raw['leadGoal'] !== undefined || raw['leadHandoff'] !== undefined || raw['leadContinuation'] !== undefined ? readLeadChatCards(raw) : {}),
     ...(sender ? { sender } : {}),
     ...(agent ? { agent } : {}),
     ...(notice ? { notice } : {}),

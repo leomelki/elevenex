@@ -5,11 +5,13 @@ import {
   orchestratorTurns as turns,
   sessionCompletionNotices as notices,
   orchestratorPlanEntries as entries,
+  sessions,
 } from '../database/schema/index.js';
+import { readContinuation } from './continuation-prompt.js';
 
 type Cards = Pick<
   SessionChatRecord,
-  'leadUpdate' | 'leadPlan' | 'leadGoal' | 'leadDecisionIds' | 'leadHandoff'
+  'leadUpdate' | 'leadPlan' | 'leadGoal' | 'leadDecisionIds' | 'leadHandoff' | 'leadContinuation'
 >;
 type Action = NonNullable<
   NonNullable<SessionChatRecord['leadUpdate']>['actions']
@@ -64,10 +66,28 @@ export function bindOrchestratorTurn(
     .values({
       sessionId,
       promptId,
-      cards: events.length ? { leadUpdate: { notable: false, events } } : {},
+      cards: events.length
+        ? { leadUpdate: { notable: false, events } }
+        : continuation(db, sessionId, text),
     })
     .onConflictDoNothing()
     .run().changes > 0;
+}
+/** A hand-over names an earlier conversation of the same lead, never another workspace's session. */
+function continuation(
+  db: Pick<DrizzleDB, 'select'>,
+  sessionId: number,
+  text: string,
+): Cards {
+  const card = readContinuation(text);
+  if (!card || card.fromSessionId === sessionId) return {};
+  const workspace = (id: number) =>
+    db.select({ workspaceId: sessions.workspaceId }).from(sessions)
+      .where(eq(sessions.id, id)).get()?.workspaceId;
+  const own = workspace(sessionId);
+  return own != null && workspace(card.fromSessionId) === own
+    ? { leadContinuation: card }
+    : {};
 }
 export function annotateTurn(
   db: DrizzleDB,

@@ -28,6 +28,7 @@ import { OrchestratorGitJobs } from './git-jobs.service.js';
 import { OrchestratorBriefHelper } from './brief-helper.service.js';
 import { OrchestratorPlan } from './plan.service.js';
 import { OrchestratorTaskLifecycle } from './task-lifecycle.service.js';
+import { OrchestratorConversations } from './conversation.service.js';
 import { annotateTurn } from './chat-records.js';
 import { enqueue, expectVersion, once, touch } from './orchestrator-events.js';
 
@@ -45,6 +46,7 @@ export class OrchestratorsService {
     readonly agents: OrchestratorAgentActions,
     readonly plan: OrchestratorPlan,
     readonly taskLifecycle: OrchestratorTaskLifecycle,
+    readonly conversations: OrchestratorConversations,
     private readonly tasks: TasksService,
     private readonly navigation: NavigationEventsService,
   ) {}
@@ -181,6 +183,10 @@ export class OrchestratorsService {
         return this.board.summary(lead.id);
       },
     );
+  }
+  /** A new conversation never starts while the lead is closing. */
+  newConversation(input: LeadInput<'leadsNewConversation'>) {
+    return this.conversations.start(input, (id) => this.closing.has(id));
   }
   previewClose(leadId: number) {
     const summary = this.board.summary(leadId);

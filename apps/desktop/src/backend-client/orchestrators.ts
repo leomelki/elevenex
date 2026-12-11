@@ -63,7 +63,9 @@ export function registerOrchestratorIpc(
             throw invalidResponse();
           }
         },
-        name === 'tasksCreateWithSession' || name === 'leadsClose'
+        // These wait for Git or provider work before replying.
+        name === 'tasksCreateWithSession' || name === 'leadsClose' ||
+          name === 'leadsNewConversation'
           ? 130000
           : 30000,
       );
@@ -109,6 +111,11 @@ export function registerOrchestratorIpc(
       'orchestrators:leadsRetry',
       trusted,
       handler('leadsRetry', leadOperations.leadsRetry),
+    ),
+    handleForWindow(
+      'orchestrators:leadsNewConversation',
+      trusted,
+      handler('leadsNewConversation', leadOperations.leadsNewConversation),
     ),
     handleForWindow(
       'orchestrators:leadsPreviewClose',

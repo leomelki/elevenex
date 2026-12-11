@@ -19,6 +19,7 @@ import { OrchestratorLaunches } from './launch.service.js';
 import { OrchestratorActivity } from './activity.service.js';
 import { OrchestratorsService } from './orchestrators.service.js';
 import { OrchestratorTaskLifecycle } from './task-lifecycle.service.js';
+import { OrchestratorConversations } from './conversation.service.js';
 import {
   OrchestratorsController,
   OrchestratorDesktopGuard,
@@ -49,6 +50,7 @@ import {
     OrchestratorLaunches,
     OrchestratorActivity,
     OrchestratorTaskLifecycle,
+    OrchestratorConversations,
     OrchestratorsService,
   ],
   exports: [OrchestratorsService],

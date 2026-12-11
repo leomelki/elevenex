@@ -113,7 +113,14 @@ export interface SessionChatLeadHandoff {
   readonly tool: 'changes' | 'browser';
   readonly title: string;
 }
+/** The first turn of a lead conversation that replaced an earlier one in the same lead. */
+export interface SessionChatLeadContinuation {
+  readonly fromSessionId: number;
+  /** What the person wrote to the new conversation; the hand-over itself stays hidden. */
+  readonly note?: string;
+}
 export interface SessionChatRecord {
+  readonly leadContinuation?: SessionChatLeadContinuation;
   readonly leadHandoff?: SessionChatLeadHandoff;
   readonly leadDecisionIds?: readonly number[];
   readonly leadUpdate?:SessionChatLeadUpdate;
