@@ -209,6 +209,15 @@ describe('TaskGitService remote refresh', () => {
     for (let index = 0; index < 5; index++)
       await service.prewarm('/repo', base);
     expect(runs).toHaveLength(1);
+    // The background failure is persisted once, for the attempt that ran.
+    const background = logAppend.mock.calls.filter(([line]) =>
+      line.startsWith('Background refresh of refs/remotes/origin/main'),
+    );
+    expect(background).toEqual([
+      [
+        'Background refresh of refs/remotes/origin/main in /repo failed (network): Could not reach the remote.',
+      ],
+    ]);
     void service.refresh('/repo', base).catch(() => undefined);
     await tick();
     expect(runs).toHaveLength(2);

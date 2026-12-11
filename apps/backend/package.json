@@ -118,6 +118,9 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node",
+    "setupFilesAfterEnv": [
+      "<rootDir>/test-setup/isolated-data-root.ts"
+    ],
     "workerThreads": true,
     "cache": false
   }

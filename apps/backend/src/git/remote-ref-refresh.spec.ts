@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   classifyFetchFailure,
+  killLiveFetchGroups,
   describeSavedRef,
   RemoteRefRefresher,
   RemoteRefRefreshError,
@@ -189,6 +190,42 @@ describe('runFetchProcess', () => {
       lastProgress: 'Receiving objects: 100% (5/5)',
     });
   });
+});
+
+describe('killLiveFetchGroups', () => {
+  (posix ? it : it.skip)(
+    'sends the pending SIGKILL at once, as the exit hook does on shutdown',
+    async () => {
+      const file = join(
+        tmpdir(),
+        `elevenex-fetch-exit-${process.pid}-${Date.now()}`,
+      );
+      const controller = new AbortController();
+      // The helper reports its PID only once it ignores SIGTERM.
+      const helperSource = `process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(${JSON.stringify(file)}, String(process.pid)); setInterval(() => {}, 1000);`;
+      const pending = script(
+        `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(helperSource)}], { stdio: 'ignore' });
+         process.stderr.write('Counting objects: 1\\n');
+         setInterval(() => {}, 1000);`,
+        // The grace period outlasts the test: only the hook can stop the helper.
+        { signal: controller.signal, killGraceMs: 60_000 },
+      );
+      for (let n = 0; n < 200; n++) {
+        if (await readFile(file, 'utf8').catch(() => '')) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ reason: 'cancelled' });
+      const helper = Number(await readFile(file, 'utf8'));
+      await rm(file, { force: true });
+      expect(alive(helper)).toBe(true);
+      killLiveFetchGroups();
+      const end = Date.now() + 3_000;
+      while (alive(helper) && Date.now() < end)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(alive(helper)).toBe(false);
+    },
+  );
 });
 
 describe('classifyFetchFailure', () => {

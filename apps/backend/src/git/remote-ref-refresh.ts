@@ -184,6 +184,35 @@ export function classifyFetchFailure(input: {
   };
 }
 
+/**
+ * Fetch process groups that may still have members: added at spawn, removed
+ * when a fetch settles normally or its final SIGKILL is sent. If the backend
+ * exits first, the pending SIGKILL timers never fire, so the exit hook sends
+ * them synchronously. Process-wide because process exit is.
+ */
+const liveGroups = new Set<number>();
+let exitHookInstalled = false;
+
+/** SIGKILLs every tracked fetch process group. Synchronous; safe on exit. */
+export function killLiveFetchGroups(): void {
+  for (const pid of liveGroups) {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      /* ESRCH: the group is already gone. */
+    }
+  }
+  liveGroups.clear();
+}
+
+function trackGroup(pid: number | undefined): void {
+  if (pid === undefined || process.platform === 'win32') return;
+  liveGroups.add(pid);
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  process.once('exit', killLiveFetchGroups);
+}
+
 /** After the leader exits, how long helpers may keep its stdio open. */
 const CLOSE_WAIT_MS = 1_000;
 /** Margin after the SIGKILL escalation before settling unconditionally. */
@@ -283,6 +312,7 @@ export function runFetchProcess(
       );
       return;
     }
+    trackGroup(child.pid);
     let stderr = '';
     let terminatedFor:
       | 'idle_timeout'
@@ -305,7 +335,10 @@ export function runFetchProcess(
       signalGroup(child, 'SIGTERM');
       // Escalate even if git already exited: a helper may ignore SIGTERM.
       // The timer outlives settlement on purpose and is not cleared.
-      setTimeout(() => signalGroup(child, 'SIGKILL'), killGraceMs).unref();
+      setTimeout(() => {
+        signalGroup(child, 'SIGKILL');
+        if (child.pid !== undefined) liveGroups.delete(child.pid);
+      }, killGraceMs).unref();
       safetyTimer = setTimeout(() => {
         releaseStdio();
         finish(exited?.code ?? null, exited?.signal ?? 'SIGKILL');
@@ -349,6 +382,9 @@ export function runFetchProcess(
       clearTimeout(closeTimer);
       clearTimeout(safetyTimer);
       options.signal?.removeEventListener('abort', onAbort);
+      // A terminated group stays tracked until its final SIGKILL is sent.
+      if (!terminatedFor && child.pid !== undefined)
+        liveGroups.delete(child.pid);
       if (!spawnError && !terminatedFor && exitCode === 0) {
         resolve({ durationMs: Date.now() - started });
         return;

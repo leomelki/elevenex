@@ -236,12 +236,17 @@ export class TaskGitService implements OnModuleDestroy {
       });
     })().catch((error: unknown) => {
       if (
-        !(error instanceof RemoteRefRefreshError) ||
-        error.reason !== 'cancelled'
+        error instanceof RemoteRefRefreshError &&
+        error.reason === 'cancelled'
       )
-        this.logger.debug(
-          `Background base refresh in ${repoPath} failed: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        return;
+      const message = `Background refresh of ${ref} in ${repoPath} failed${
+        error instanceof RemoteRefRefreshError ? ` (${error.reason})` : ''
+      }: ${error instanceof Error ? error.message : String(error)}`;
+      this.logger.debug(message);
+      // Prewarms start only when the per-ref backoff allows, which also
+      // bounds how often this is written.
+      void this.refreshLog.append(message);
     });
   }
 
