@@ -180,8 +180,16 @@ describe('lead launches after a failed base refresh', () => {
       .get();
     const board = new OrchestratorBoard(db);
     events = new NavigationEventsService();
-    const git = { prewarm: jest.fn() };
-    const tasks = { repo: jest.fn().mockResolvedValue({ path: '/work/mono' }) };
+    const git = {
+      prewarm: jest.fn(),
+      defaultBase: jest.fn().mockResolvedValue('refs/remotes/upstream/trunk'),
+    };
+    const tasks = {
+      repo: jest.fn().mockResolvedValue({
+        path: '/work/mono',
+        taskBaseRef: 'refs/heads/dev',
+      }),
+    };
     launches = new OrchestratorLaunches(
       board,
       tasks as unknown as TasksService,
@@ -203,9 +211,15 @@ describe('lead launches after a failed base refresh', () => {
       leadAgent: { provider: 'codex' },
       requestId: 'lead',
     });
-    await new Promise((r) => setImmediate(r));
+    for (let n = 0; n < 20 && !git.prewarm.mock.calls.length; n++)
+      await new Promise((r) => setImmediate(r));
     expect(tasks.repo).toHaveBeenCalledWith(repo.id);
-    expect(git.prewarm).toHaveBeenCalledWith('/work/mono');
+    // The same base an assignment resolves: the default branch. The repo's
+    // configured task base applies only to standalone task launches.
+    expect(git.prewarm).toHaveBeenCalledWith(
+      '/work/mono',
+      'refs/remotes/upstream/trunk',
+    );
   });
 });
 

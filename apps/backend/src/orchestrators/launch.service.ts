@@ -350,7 +350,9 @@ export class OrchestratorLaunches
     // base; begin its (possibly slow) refresh now so they join it.
     void this.tasks
       .repo(lead.repoId)
-      .then((repo) => this.git.prewarm(repo.path))
+      .then(async (repo) =>
+        this.git.prewarm(repo.path, await this.newTaskBase('assignment', repo)),
+      )
       .catch(() => undefined);
     this.navigation.orchestratorChanged(lead.id);
     return this.board.summary(lead.id);
@@ -536,14 +538,25 @@ export class OrchestratorLaunches
     return this.tasks.get(workspace.id);
   }
 
+  /**
+   * The base a new task branch starts from when the launch names none. Lead
+   * prewarming resolves it the same way so assignments join that fetch.
+   */
+  private async newTaskBase(
+    kind: Launch['kind'],
+    repo: { path: string; taskBaseRef: string | null },
+  ): Promise<string | null> {
+    const configuredBase = kind === 'task' ? repo.taskBaseRef : null;
+    return configuredBase ?? (await this.git.defaultBase(repo.path));
+  }
+
   private async taskWorkspace(row: Launch, requestId: string) {
     const { setup } = row;
     const repo = await this.tasks.repo(row.repoId);
     const mode = setup.mode ?? 'new';
     let base = setup.base;
     if (mode === 'new') {
-      const configuredBase = row.kind === 'task' ? repo.taskBaseRef : null;
-      base = base ?? configuredBase ?? (await this.git.defaultBase(repo.path)) ?? undefined;
+      base = base ?? (await this.newTaskBase(row.kind, repo)) ?? undefined;
       if (!base) throw new BadRequestException('Create a default branch first.');
     }
     const branchName = setup.branch ?? (await this.tasks.defaults(row.repoId, setup.name)).branchName;

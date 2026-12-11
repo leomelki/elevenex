@@ -9,6 +9,8 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { worktreeSimpleGit } from '../config/system-paths.js';
 import { copyCacheString } from '../git/git-cache.js';
+import { getElevenexDataRoot } from '../config/app-data-paths.js';
+import { BoundedLogFile } from '../backend-logs/bounded-log-file.js';
 import {
   describeSavedRef,
   gitRepositoryKey,
@@ -60,9 +62,6 @@ export function taskRemoteRef(
     : null;
 }
 
-/** A prewarm skips refs this process refreshed more recently than this. */
-const PREWARM_FRESH_MS = 2 * 60_000;
-
 @Injectable()
 export class TaskGitService implements OnModuleDestroy {
   private readonly logger = new Logger(TaskGitService.name);
@@ -71,6 +70,13 @@ export class TaskGitService implements OnModuleDestroy {
   private readonly lifetime = new AbortController();
   /** Shared with change review so one ref is never fetched twice at once. */
   protected readonly refresher: RemoteRefRefresher = remoteRefRefresher;
+  /**
+   * Refresh failures, readable after the fact even when backend stdio is
+   * discarded. The stored task error holds the same summary for the UI.
+   */
+  protected readonly refreshLog = new BoundedLogFile(() =>
+    path.join(getElevenexDataRoot(), 'logs', 'git-refresh.log'),
+  );
 
   async repositoryKey(repoPath: string): Promise<string> {
     return gitRepositoryKey(repoPath);
@@ -188,7 +194,10 @@ export class TaskGitService implements OnModuleDestroy {
         : '';
       const log = `Could not refresh ${target.ref} in ${repoPath} (${failure.reason}, exit ${failure.detail.exitCode ?? '-'}, signal ${failure.detail.signal ?? '-'}, ${Math.round(failure.detail.durationMs / 1000)}s): ${failure.message}${savedText}${failure.detail.stderr ? `\n${failure.detail.stderr}` : ''}`;
       if (failure.reason === 'cancelled') this.logger.log(log);
-      else this.logger.warn(log);
+      else {
+        this.logger.warn(log);
+        void this.refreshLog.append(log);
+      }
       throw new ConflictException({
         code: 'fetch_failed',
         message: `Could not refresh ${ref}: ${failure.message}${savedText}`,
@@ -204,20 +213,26 @@ export class TaskGitService implements OnModuleDestroy {
   }
 
   /**
-   * Starts a background refresh of a likely task base so a later task setup
-   * finds it current or joins the running fetch. Never throws or blocks.
+   * Starts a background refresh of the base a coming task setup will use, so
+   * that setup joins the running fetch or finds the ref current. Callers pass
+   * the same ref their setup resolves. Attempts are spaced out per ref, with
+   * backoff after failures. Never throws; the promise only aids tests.
    */
-  prewarm(repoPath: string, ref?: string | null): void {
-    void (async () => {
-      const base = ref ?? (await this.defaultBase(repoPath));
-      if (!base) return;
-      const target = await this.remoteRef(repoPath, base);
+  prewarm(repoPath: string, ref: string | null): Promise<void> {
+    return (async () => {
+      if (!ref) return;
+      const target = await this.remoteRef(repoPath, ref);
       if (!target) return;
-      const since = await this.refresher.sinceLastSuccess(repoPath, target);
-      if (since !== null && since < PREWARM_FRESH_MS) return;
+      const repositoryKey = await this.repositoryKey(repoPath);
+      const wait = await this.refresher.prewarmWaitMs(
+        repoPath,
+        target,
+        repositoryKey,
+      );
+      if (wait > 0) return;
       await this.refresher.refresh(repoPath, target, {
         signal: this.lifetime.signal,
-        repositoryKey: await this.repositoryKey(repoPath),
+        repositoryKey,
       });
     })().catch((error: unknown) => {
       if (

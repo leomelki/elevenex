@@ -112,6 +112,38 @@ describe('runFetchProcess', () => {
   );
 
   (posix ? it : it.skip)(
+    'settles and kills a helper that ignores SIGTERM and holds stderr after git exits',
+    async () => {
+      const file = join(
+        tmpdir(),
+        `elevenex-fetch-stuck-${process.pid}-${Date.now()}`,
+      );
+      const started = Date.now();
+      const error = await failure(
+        script(
+          `const { spawn } = require('node:child_process');
+           // Inherits stderr, ignores SIGTERM and outlives git.
+           const helper = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: ['ignore', 'ignore', 'inherit'] });
+           require('node:fs').writeFileSync(${JSON.stringify(file)}, String(helper.pid));
+           process.stderr.write('Receiving objects: 10% (1/10)\\r');
+           setInterval(() => {}, 1000);`,
+          { idleTimeoutMs: 300, killGraceMs: 400 },
+        ),
+      );
+      const elapsed = Date.now() - started;
+      expect(error.reason).toBe('idle_timeout');
+      // Idle timeout + at most the stdio wait or grace, plus scheduling slack.
+      expect(elapsed).toBeLessThan(300 + 1_000 + 400 + 1_000);
+      const helper = Number(await readFile(file, 'utf8'));
+      await rm(file, { force: true });
+      const end = Date.now() + 3_000;
+      while (alive(helper) && Date.now() < end)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(alive(helper)).toBe(false);
+    },
+  );
+
+  (posix ? it : it.skip)(
     'escalates to SIGKILL after the grace period',
     async () => {
       const error = await failure(
@@ -308,7 +340,8 @@ describe('RemoteRefRefresher', () => {
     runs[0].settle();
     await Promise.all([first, second]);
     expect(afterFetch).toHaveBeenCalledTimes(1);
-    expect(await refresher.sinceLastSuccess('/repo', target)).not.toBeNull();
+    // Freshly refreshed: background prewarms wait before fetching again.
+    expect(await refresher.prewarmWaitMs('/repo', target)).toBeGreaterThan(0);
     // A finished fetch is not reused: the next caller fetches again.
     void refresher.refresh('/repo', target);
     await tick();
@@ -360,6 +393,140 @@ describe('RemoteRefRefresher', () => {
     await expect(first).rejects.toMatchObject({ reason: 'network' });
     await expect(second).rejects.toMatchObject({ reason: 'network' });
     expect(afterFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('RemoteRefRefresher lifecycle', () => {
+  const target = {
+    remote: 'origin',
+    branch: 'main',
+    ref: 'refs/remotes/origin/main',
+  };
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const cancelledError = () =>
+    new RemoteRefRefreshError('cancelled', 'cancelled', {
+      exitCode: null,
+      signal: 'SIGTERM',
+      stderr: '',
+      lastProgress: null,
+      durationMs: 1,
+    });
+
+  (posix ? it : it.skip)(
+    'removes a fetch whose helper held stderr open, so the next setup starts fresh',
+    async () => {
+      let runs = 0;
+      const refresher = new RemoteRefRefresher({
+        repositoryKey: () => Promise.resolve('/repo/.git'),
+        afterFetch: () => undefined,
+        idleTimeoutMs: 300,
+        killGraceMs: 300,
+        run: (_command, _args, options) => {
+          runs++;
+          return runFetchProcess(
+            node,
+            [
+              '-e',
+              `require('node:child_process').spawn(process.execPath, ['-e', "process.on('SIGTERM', () => {}); setTimeout(() => {}, 20000)"], { stdio: ['ignore', 'ignore', 'inherit'] });
+               setInterval(() => {}, 1000);`,
+            ],
+            { ...options, cwd: process.cwd(), env: process.env },
+          );
+        },
+      });
+      await expect(refresher.refresh('/repo', target)).rejects.toMatchObject({
+        reason: 'idle_timeout',
+      });
+      const next = refresher.refresh('/repo', target, {
+        signal: AbortSignal.timeout(5_000),
+      });
+      await tick();
+      expect(runs).toBe(2);
+      await expect(next).rejects.toMatchObject({ reason: 'idle_timeout' });
+    },
+  );
+
+  it('retires a cancelled fetch at once and starts the next one after it exits', async () => {
+    const runs: {
+      signal: AbortSignal | undefined;
+      settle: (error?: Error) => void;
+    }[] = [];
+    const refresher = new RemoteRefRefresher({
+      repositoryKey: () => Promise.resolve('/repo/.git'),
+      afterFetch: () => undefined,
+      // Exiting after an abort takes a while, as git cleanup does.
+      run: (_command, _args, options) =>
+        new Promise((resolve, reject) => {
+          runs.push({
+            signal: options.signal,
+            settle: (error) =>
+              error ? reject(error) : resolve({ durationMs: 1 }),
+          });
+        }),
+    });
+    const first = new AbortController();
+    const cancelled = refresher.refresh('/repo', target, {
+      signal: first.signal,
+    });
+    await tick();
+    first.abort();
+    await expect(cancelled).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(runs[0].signal?.aborted).toBe(true);
+    // A new caller does not join the cancelled fetch...
+    const fresh = refresher.refresh('/repo', target, {
+      signal: new AbortController().signal,
+    });
+    await tick();
+    // ...and does not race it for the ref lock while it is still exiting.
+    expect(runs).toHaveLength(1);
+    runs[0].settle(cancelledError());
+    await tick();
+    await tick();
+    expect(runs).toHaveLength(2);
+    expect(runs[1].signal?.aborted).toBe(false);
+    runs[1].settle();
+    await expect(fresh).resolves.toBeUndefined();
+  });
+
+  it('backs off background prewarms after failures and resets after success', async () => {
+    const runs: ((error?: Error) => void)[] = [];
+    const refresher = new RemoteRefRefresher({
+      repositoryKey: () => Promise.resolve('/repo/.git'),
+      afterFetch: () => undefined,
+      run: () =>
+        new Promise((resolve, reject) => {
+          runs.push((error) =>
+            error ? reject(error) : resolve({ durationMs: 1 }),
+          );
+        }),
+    });
+    const failure = () =>
+      new RemoteRefRefreshError('network', 'Could not reach the remote.', {
+        exitCode: 128,
+        signal: null,
+        stderr: '',
+        lastProgress: null,
+        durationMs: 1,
+      });
+    const minutes = async () =>
+      Math.round((await refresher.prewarmWaitMs('/repo', target)) / 60_000);
+    expect(await minutes()).toBe(0);
+    const attempt = async (error?: Error) => {
+      const pending = refresher.refresh('/repo', target).catch(() => undefined);
+      await tick();
+      // A running attempt also defers prewarms.
+      expect(await minutes()).toBeGreaterThan(0);
+      runs[runs.length - 1](error);
+      await pending;
+    };
+    await attempt(failure());
+    expect(await minutes()).toBe(2);
+    await attempt(failure());
+    expect(await minutes()).toBe(4);
+    await attempt(failure());
+    expect(await minutes()).toBe(8);
+    await attempt();
+    expect(await minutes()).toBe(2);
   });
 });
 

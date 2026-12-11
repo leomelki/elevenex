@@ -841,10 +841,15 @@ export class DesktopWorkspaceService {
         this.branches.getBranches(repo.path, true),
         this.taskGit.branchDefaults(repo.path),
       ]);
+      const taskBase = repo.taskBaseRef ?? baseRef;
+      // The unfiltered remote window is what the new-task dialog requests when
+      // it opens: start refreshing the base createTask will use. Searches with
+      // a query do not trigger it, and prewarm spaces out attempts per ref.
+      if (!query) void this.taskGit.prewarm(repo.path, taskBase);
       const { choices, defaultBase } = taskBranchWindow(
         branches,
         remotes,
-        repo.taskBaseRef ?? baseRef,
+        taskBase,
         query,
         limit,
       );

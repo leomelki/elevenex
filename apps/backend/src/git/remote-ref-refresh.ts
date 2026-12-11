@@ -24,6 +24,10 @@ import { refreshCommitGraphAfterFetch } from './commit-graph-refresh.js';
  * Generous against the silent phases measured on large repositories (local
  * ref marking and connectivity checks took ~8s with 46k refs). */
 export const FETCH_IDLE_TIMEOUT_MS = 90_000;
+/** A background prewarm skips refs attempted successfully this recently. */
+export const PREWARM_SUCCESS_INTERVAL_MS = 2 * 60_000;
+/** Longest wait between background prewarms of a ref that keeps failing. */
+export const PREWARM_MAX_BACKOFF_MS = 30 * 60_000;
 /** Upper bound for a fetch that keeps reporting progress. */
 export const FETCH_HARD_TIMEOUT_MS = 15 * 60_000;
 /** Time git and ssh get after SIGTERM to remove lock, temp pack and `.keep` files. */
@@ -180,13 +184,19 @@ export function classifyFetchFailure(input: {
   };
 }
 
-function terminateTree(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (
-    child.pid === undefined ||
-    child.exitCode !== null ||
-    child.signalCode !== null
-  )
-    return;
+/** After the leader exits, how long helpers may keep its stdio open. */
+const CLOSE_WAIT_MS = 1_000;
+/** Margin after the SIGKILL escalation before settling unconditionally. */
+const SETTLE_MARGIN_MS = 1_000;
+
+/**
+ * Signals the fetch's whole process group. A group outlives its leader while
+ * any helper (ssh, index-pack) is alive, so this never checks whether git
+ * itself has exited: that check would skip the helpers still holding a pack
+ * lock or stderr open.
+ */
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return;
   if (process.platform === 'win32') {
     // taskkill also stops the transport helpers git started.
     execFile(
@@ -200,26 +210,24 @@ function terminateTree(child: ChildProcess, signal: NodeJS.Signals): void {
       { windowsHide: true },
       () => undefined,
     );
-    if (signal === 'SIGKILL') child.kill('SIGKILL');
+    if (signal === 'SIGKILL' && child.exitCode === null) child.kill('SIGKILL');
     return;
   }
   try {
-    // Negative PID: the whole process group (git, ssh, index-pack, helpers).
+    // Negative PID: the group led by git (detached spawn).
     process.kill(-child.pid, signal);
   } catch {
-    try {
-      child.kill(signal);
-    } catch {
-      /* Already exited. */
-    }
+    /* ESRCH: every member has already exited. */
   }
 }
 
 /**
  * Runs a long, progress-reporting command such as `git fetch --progress` in its
  * own process group. Any output resets the idle timer; the hard cap bounds the
- * total. Timeouts and cancellation SIGTERM the group, then SIGKILL after a
- * grace period, and settle only after the process exits.
+ * total. Timeouts and cancellation SIGTERM the group, then always SIGKILL the
+ * group after a grace period. The result settles when the leader exits (after
+ * a bounded wait for its stdio), and a final safety timer settles it even if
+ * no exit is ever observed.
  */
 export function runFetchProcess(
   command: string,
@@ -281,20 +289,28 @@ export function runFetchProcess(
       | 'hard_timeout'
       | 'cancelled'
       | undefined;
+    let exited: { code: number | null; signal: string | null } | undefined;
     let idleTimer: NodeJS.Timeout | undefined;
-    let killTimer: NodeJS.Timeout | undefined;
+    let closeTimer: NodeJS.Timeout | undefined;
+    let safetyTimer: NodeJS.Timeout | undefined;
     let settled = false;
+    const releaseStdio = () => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    };
     const terminate = (reason: NonNullable<typeof terminatedFor>) => {
-      if (terminatedFor) return;
+      if (terminatedFor || settled) return;
       terminatedFor = reason;
       clearTimeout(idleTimer);
-      clearTimeout(hardTimer);
-      terminateTree(child, 'SIGTERM');
-      killTimer = setTimeout(
-        () => terminateTree(child, 'SIGKILL'),
-        killGraceMs,
-      );
-      killTimer.unref();
+      signalGroup(child, 'SIGTERM');
+      // Escalate even if git already exited: a helper may ignore SIGTERM.
+      // The timer outlives settlement on purpose and is not cleared.
+      setTimeout(() => signalGroup(child, 'SIGKILL'), killGraceMs).unref();
+      safetyTimer = setTimeout(() => {
+        releaseStdio();
+        finish(exited?.code ?? null, exited?.signal ?? 'SIGKILL');
+      }, killGraceMs + SETTLE_MARGIN_MS);
+      safetyTimer.unref();
     };
     const armIdle = () => {
       if (terminatedFor) return;
@@ -302,6 +318,7 @@ export function runFetchProcess(
       idleTimer = setTimeout(() => terminate('idle_timeout'), idleTimeoutMs);
       idleTimer.unref();
     };
+    // Kept until settlement, so it bounds the run even after termination starts.
     const hardTimer = setTimeout(
       () => terminate('hard_timeout'),
       hardTimeoutMs,
@@ -311,7 +328,9 @@ export function runFetchProcess(
     options.signal?.addEventListener('abort', onAbort, { once: true });
     armIdle();
     child.stdout?.on('data', armIdle);
+    child.stdout?.on('error', () => undefined);
     child.stderr?.setEncoding('utf8');
+    child.stderr?.on('error', () => undefined);
     child.stderr?.on('data', (chunk: string) => {
       armIdle();
       stderr += chunk;
@@ -327,7 +346,8 @@ export function runFetchProcess(
       settled = true;
       clearTimeout(idleTimer);
       clearTimeout(hardTimer);
-      clearTimeout(killTimer);
+      clearTimeout(closeTimer);
+      clearTimeout(safetyTimer);
       options.signal?.removeEventListener('abort', onAbort);
       if (!spawnError && !terminatedFor && exitCode === 0) {
         resolve({ durationMs: Date.now() - started });
@@ -362,10 +382,18 @@ export function runFetchProcess(
       );
     };
     child.once('error', (error) => finish(null, null, error));
+    child.once('exit', (code, signal) => {
+      exited = { code, signal };
+      // A helper that inherited stdio can keep it open after git exits.
+      // Wait briefly for the remaining output, then stop reading.
+      closeTimer = setTimeout(() => {
+        releaseStdio();
+        finish(code, signal);
+      }, CLOSE_WAIT_MS);
+      closeTimer.unref();
+    });
     child.once('close', (code, signal) => {
-      // The group leader exited; stop any helper that outlived it.
-      if (terminatedFor) terminateTree(child, 'SIGKILL');
-      finish(code, signal);
+      finish(exited?.code ?? code, exited?.signal ?? signal);
     });
   });
 }
@@ -419,7 +447,13 @@ export interface RemoteRefRefresherConfig {
  */
 export class RemoteRefRefresher {
   private readonly inflight = new Map<string, InflightFetch>();
-  private readonly succeededAt = new Map<string, number>();
+  /** Stopped fetches still exiting; a fresh fetch waits for them first. */
+  private readonly retiring = new Map<string, Promise<void>>();
+  /** Last finished attempt per ref, used to space out background prewarms. */
+  private readonly attempts = new Map<
+    string,
+    { readonly at: number; readonly failures: number }
+  >();
 
   constructor(private readonly config: RemoteRefRefresherConfig = {}) {}
 
@@ -435,13 +469,29 @@ export class RemoteRefRefresher {
     return `${repo}:${target.ref}`;
   }
 
-  /** Milliseconds since this process last refreshed the ref, if it did. */
-  async sinceLastSuccess(
+  /**
+   * Milliseconds until a background prewarm of this ref is worthwhile: zero
+   * when it may start now. Any finished attempt counts, so a failing remote is
+   * retried with exponential backoff instead of on every trigger.
+   */
+  async prewarmWaitMs(
     repoPath: string,
     target: RemoteRefTarget,
-  ): Promise<number | null> {
-    const at = this.succeededAt.get(await this.key(repoPath, target));
-    return at === undefined ? null : Date.now() - at;
+    repositoryKey?: string,
+  ): Promise<number> {
+    const key = await this.key(repoPath, target, repositoryKey);
+    if (this.inflight.has(key) || this.retiring.has(key))
+      return PREWARM_SUCCESS_INTERVAL_MS;
+    const attempt = this.attempts.get(key);
+    if (!attempt) return 0;
+    const interval =
+      attempt.failures === 0
+        ? PREWARM_SUCCESS_INTERVAL_MS
+        : Math.min(
+            PREWARM_MAX_BACKOFF_MS,
+            PREWARM_SUCCESS_INTERVAL_MS * 2 ** (attempt.failures - 1),
+          );
+    return Math.max(0, attempt.at + interval - Date.now());
   }
 
   async refresh(
@@ -455,37 +505,58 @@ export class RemoteRefRefresher {
       const controller = new AbortController();
       const signal = controller.signal;
       const run = this.config.run ?? runFetchProcess;
-      const promise = run(
-        'git',
-        [
-          'fetch',
-          '--no-tags',
-          '--progress',
-          target.remote,
-          `+refs/heads/${target.branch}:${target.ref}`,
-        ],
-        {
-          cwd: repoPath,
-          env: {
-            ...isolateGitEnvironment(buildAugmentedEnv(process.env, repoPath)),
-            GIT_TERMINAL_PROMPT: '0',
-            GCM_INTERACTIVE: 'never',
-            // Stable English messages for failure classification.
-            LC_ALL: 'C',
+      // Never race a stopped fetch that may still hold the ref lock.
+      const previous = this.retiring.get(key) ?? Promise.resolve();
+      const promise = previous
+        .then(() =>
+          run(
+            'git',
+            [
+              'fetch',
+              '--no-tags',
+              '--progress',
+              target.remote,
+              `+refs/heads/${target.branch}:${target.ref}`,
+            ],
+            {
+              cwd: repoPath,
+              env: {
+                ...isolateGitEnvironment(
+                  buildAugmentedEnv(process.env, repoPath),
+                ),
+                GIT_TERMINAL_PROMPT: '0',
+                GCM_INTERACTIVE: 'never',
+                // Stable English messages for failure classification.
+                LC_ALL: 'C',
+              },
+              idleTimeoutMs: this.config.idleTimeoutMs,
+              hardTimeoutMs: this.config.hardTimeoutMs,
+              killGraceMs: this.config.killGraceMs,
+              signal,
+              target: `${target.remote}/${target.branch}`,
+            },
+          ),
+        )
+        .then(
+          () => {
+            this.attempts.set(key, { at: Date.now(), failures: 0 });
+            (
+              this.config.afterFetch ??
+              ((repo, ref) => refreshCommitGraphAfterFetch(repo, [ref]))
+            )(repoPath, target.ref);
           },
-          idleTimeoutMs: this.config.idleTimeoutMs,
-          hardTimeoutMs: this.config.hardTimeoutMs,
-          killGraceMs: this.config.killGraceMs,
-          signal,
-          target: `${target.remote}/${target.branch}`,
-        },
-      ).then(() => {
-        this.succeededAt.set(key, Date.now());
-        (
-          this.config.afterFetch ??
-          ((repo, ref) => refreshCommitGraphAfterFetch(repo, [ref]))
-        )(repoPath, target.ref);
-      });
+          (error: unknown) => {
+            if (
+              !(error instanceof RemoteRefRefreshError) ||
+              error.reason !== 'cancelled'
+            )
+              this.attempts.set(key, {
+                at: Date.now(),
+                failures: (this.attempts.get(key)?.failures ?? 0) + 1,
+              });
+            throw error;
+          },
+        );
       const created: InflightFetch = {
         promise,
         controller,
@@ -518,7 +589,7 @@ export class RemoteRefRefresher {
             onAbort = undefined;
             // Nobody else is waiting: stop the network work too.
             if (current.holders <= 0 && !current.detached)
-              current.controller.abort();
+              this.stop(key, current);
             reject(this.cancelled());
           };
           signal.addEventListener('abort', onAbort, { once: true });
@@ -534,7 +605,25 @@ export class RemoteRefRefresher {
 
   /** Stops every running fetch, e.g. on backend shutdown. */
   abortAll(): void {
-    for (const entry of this.inflight.values()) entry.controller.abort();
+    for (const [key, entry] of [...this.inflight]) this.stop(key, entry);
+  }
+
+  /**
+   * Stops a fetch and retires it at once, so later callers start a fresh
+   * fetch (after this one exits) instead of joining a cancelled one.
+   */
+  private stop(key: string, entry: InflightFetch): void {
+    entry.controller.abort();
+    if (this.inflight.get(key) !== entry) return;
+    this.inflight.delete(key);
+    const exited = entry.promise.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.retiring.set(key, exited);
+    void exited.then(() => {
+      if (this.retiring.get(key) === exited) this.retiring.delete(key);
+    });
   }
 
   private cancelled(): RemoteRefRefreshError {

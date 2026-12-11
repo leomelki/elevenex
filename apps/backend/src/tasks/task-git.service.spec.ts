@@ -36,6 +36,7 @@ describe('TaskGitService remote refresh', () => {
     settle: (error?: Error) => void;
   }[];
   const saved = jest.mocked(savedRefInfo);
+  const logAppend = jest.fn<Promise<void>, [string]>();
   const savedRevision = {
     commit: 'a'.repeat(40),
     committedAt: '2026-12-09T20:00:00.000Z',
@@ -78,6 +79,10 @@ describe('TaskGitService remote refresh', () => {
       ref: 'refs/remotes/origin/main',
     });
     jest.spyOn(service, 'repositoryKey').mockResolvedValue('/repo/.git');
+    Object.defineProperty(service, 'refreshLog', {
+      value: { append: logAppend },
+    });
+    logAppend.mockReset().mockResolvedValue(undefined);
     saved.mockResolvedValue(savedRevision);
   });
   afterEach(() => service.onModuleDestroy());
@@ -149,6 +154,8 @@ describe('TaskGitService remote refresh', () => {
         'Could not refresh refs/remotes/origin/main in /repo (idle_timeout',
       ),
     );
+    // Also persisted where a discarded stdout cannot lose it.
+    expect(logAppend).toHaveBeenCalledWith(warn.mock.calls[0][0]);
   });
 
   it('skips the fetch for an explicit saved revision and returns its age', async () => {
@@ -174,24 +181,45 @@ describe('TaskGitService remote refresh', () => {
     expect(runs[0].options.signal?.aborted).toBe(true);
   });
 
-  it('prewarms the default base once and lets setup join the running fetch', async () => {
-    jest
-      .spyOn(service, 'defaultBase')
-      .mockResolvedValue('refs/remotes/origin/main');
-    service.prewarm('/repo');
+  it('prewarms a base once, lets setup join it, and does not retry a failing remote on every trigger', async () => {
+    const base = 'refs/remotes/origin/main';
+    const first = service.prewarm('/repo', base);
     await tick();
     await tick();
     expect(runs).toHaveLength(1);
-    const setup = service.refresh('/repo', 'refs/remotes/origin/main');
+    // Repeated triggers and a setup while it runs share the one fetch.
+    await service.prewarm('/repo', base);
+    const setup = service.refresh('/repo', base);
     await tick();
     expect(runs).toHaveLength(1);
-    runs[0].settle();
-    await setup;
-    // Freshly refreshed: another prewarm does not fetch again.
-    service.prewarm('/repo');
-    await tick();
-    await tick();
+    runs[0].settle(
+      new RemoteRefRefreshError('network', 'Could not reach the remote.', {
+        exitCode: 128,
+        signal: null,
+        stderr: 'fatal: early EOF',
+        lastProgress: null,
+        durationMs: 1,
+      }),
+    );
+    await first;
+    await expect(setup).rejects.toMatchObject({
+      response: { reason: 'network' },
+    });
+    // The failure backs off later prewarms; explicit setups still fetch.
+    for (let index = 0; index < 5; index++)
+      await service.prewarm('/repo', base);
     expect(runs).toHaveLength(1);
+    void service.refresh('/repo', base).catch(() => undefined);
+    await tick();
+    expect(runs).toHaveLength(2);
+    runs[1].settle();
+  });
+
+  it('skips prewarming without a remote-tracking base', async () => {
+    await service.prewarm('/repo', null);
+    jest.spyOn(service, 'remoteRef').mockResolvedValue(null);
+    await service.prewarm('/repo', 'refs/heads/main');
+    expect(runs).toHaveLength(0);
   });
 });
 

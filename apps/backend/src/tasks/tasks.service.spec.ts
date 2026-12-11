@@ -51,6 +51,7 @@ import { ActionsService } from '../actions/actions.service.js';
 import { TasksService, conciseFailureMessage } from './tasks.service.js';
 import { TasksController } from './tasks.controller.js';
 import { TaskGitService, taskBranchSlug } from './task-git.service.js';
+import { BoundedLogFile } from '../backend-logs/bounded-log-file';
 import { TaskWorktreeAllocator } from './task-worktree-allocator.service.js';
 import { TaskSetup } from './task.types.js';
 import { assertWorkspaceCanExecute } from '../workspaces/workspace-ownership.js';
@@ -151,6 +152,10 @@ describe('Task lifecycle with real Git and migrations', () => {
     terminals.isAlive.mockReturnValue(false);
     terminals.hasTmuxSessionForTerminal.mockResolvedValue(false);
     gitService = new TaskGitService();
+    // Keep refresh failure logs out of the developer's data directory.
+    Object.defineProperty(gitService, 'refreshLog', {
+      value: new BoundedLogFile(() => join(root, 'logs', 'git-refresh.log')),
+    });
     navigation = new NavigationEventsService();
     const sessions = {
       create: jest.fn(async ({ workspaceId }: { workspaceId: number }) => {
@@ -371,7 +376,7 @@ describe('Task lifecycle with real Git and migrations', () => {
     // Lead creation only starts a background base refresh for assignments.
     const prewarm = jest
       .spyOn(gitService, 'prewarm')
-      .mockImplementation(() => undefined);
+      .mockResolvedValue(undefined);
     const initialHead = await gitService.resolve(repoPath, 'HEAD');
     try {
       const input = {
@@ -410,8 +415,12 @@ describe('Task lifecycle with real Git and migrations', () => {
       expect(await sessions.findOne(sessionId)).toMatchObject({ worktreePath: host.path });
       await new OrchestratorCheckout(db, gitService).refresh(sessionId, new AbortController().signal);
       expect(refresh).not.toHaveBeenCalled();
-      expect(defaultBase).not.toHaveBeenCalled();
-      expect(prewarm).toHaveBeenCalledWith(repoPath);
+      // Only resolving the assignments' base for the prewarm reads defaults.
+      expect(defaultBase).toHaveBeenCalledTimes(prewarm.mock.calls.length);
+      expect(prewarm).toHaveBeenCalledWith(
+        repoPath,
+        await gitService.defaultBase(repoPath),
+      );
       expect(db.select().from(schema.repoWorktrees).all()).toHaveLength(0);
       expect(db.select().from(schema.taskReservations).all()).toHaveLength(0);
       expect(await service.list(repo.id)).toHaveLength(0);
@@ -2545,6 +2554,10 @@ describe('Task lifecycle with real Git and migrations', () => {
       useSavedRef: true,
       savedBase: { ref: 'refs/remotes/origin/main', commit: initial },
     });
+    // The real Git failure is also in the bounded log file.
+    expect(
+      await readFile(join(root, 'logs', 'git-refresh.log'), 'utf8'),
+    ).toContain('Could not refresh refs/remotes/origin/main in');
   });
 
   it('keeps an explicit saved-ref choice through the retry route and later retries', async () => {

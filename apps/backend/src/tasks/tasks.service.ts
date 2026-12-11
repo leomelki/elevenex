@@ -521,9 +521,6 @@ export class TasksService
       .getBranches(repo.path, true, { allowStale: true })
       .catch(() => undefined);
     const baseRef = await this.git.defaultBase(repo.path);
-    // The task flow has started: refresh its likely base in the background so
-    // setup joins a running fetch or finds the ref current.
-    this.git.prewarm(repo.path, repo.taskBaseRef ?? baseRef);
     let branchName = taskBranchSlug(name);
     if (name.trim()) {
       const stem = branchName;
