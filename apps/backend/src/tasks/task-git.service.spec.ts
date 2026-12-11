@@ -10,74 +10,188 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Logger } from '@nestjs/common';
 import { TaskGitService } from './task-git.service';
-import { execFileAsync } from '../terminal/async-process';
+import {
+  RemoteRefRefresher,
+  RemoteRefRefreshError,
+  savedRefInfo,
+  type FetchProcessOptions,
+} from '../git/remote-ref-refresh';
 import { worktreeSimpleGit } from '../config/system-paths';
 import * as systemPaths from '../config/system-paths';
 
-jest.mock('../terminal/async-process', () => ({ execFileAsync: jest.fn() }));
+jest.mock('../git/remote-ref-refresh', () => {
+  const actual = jest.requireActual<typeof import('../git/remote-ref-refresh')>(
+    '../git/remote-ref-refresh',
+  );
+  return { ...actual, savedRefInfo: jest.fn() };
+});
 
 describe('TaskGitService remote refresh', () => {
   let service: TaskGitService;
-  const execute = jest.mocked(execFileAsync);
+  let runs: {
+    args: readonly string[];
+    options: FetchProcessOptions;
+    settle: (error?: Error) => void;
+  }[];
+  const saved = jest.mocked(savedRefInfo);
+  const savedRevision = {
+    commit: 'a'.repeat(40),
+    committedAt: '2026-12-09T20:00:00.000Z',
+    fetchedAt: new Date(Date.now() - 19 * 3_600_000).toISOString(),
+  };
   beforeEach(() => {
     jest.clearAllMocks();
+    runs = [];
     service = new TaskGitService();
+    Object.defineProperty(service, 'refresher', {
+      value: new RemoteRefRefresher({
+        repositoryKey: () => Promise.resolve('/repo/.git'),
+        afterFetch: () => undefined,
+        run: (_command, args, options) =>
+          new Promise((resolve, reject) => {
+            const run = {
+              args,
+              options,
+              settle: (error?: Error) =>
+                error ? reject(error) : resolve({ durationMs: 1 }),
+            };
+            runs.push(run);
+            options.signal?.addEventListener('abort', () =>
+              run.settle(
+                new RemoteRefRefreshError('cancelled', 'cancelled', {
+                  exitCode: null,
+                  signal: 'SIGTERM',
+                  stderr: '',
+                  lastProgress: null,
+                  durationMs: 1,
+                }),
+              ),
+            );
+          }),
+      }),
+    });
     jest.spyOn(service, 'remoteRef').mockResolvedValue({
       remote: 'origin',
       branch: 'main',
       ref: 'refs/remotes/origin/main',
     });
     jest.spyOn(service, 'repositoryKey').mockResolvedValue('/repo/.git');
-    jest.spyOn(service, 'resolve').mockResolvedValue('saved-revision');
+    saved.mockResolvedValue(savedRevision);
   });
+  afterEach(() => service.onModuleDestroy());
 
-  it('coalesces fetches across checkouts and bounds network and credential waits', async () => {
-    let release!: () => void;
-    execute.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          release = () => resolve({ stdout: '', stderr: '' });
-        }),
-    );
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('coalesces progress-reporting fetches across checkouts', async () => {
     const first = service.refresh('/repo', 'origin/main');
     const second = service.refresh('/other-checkout', 'origin/main');
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(execute).toHaveBeenCalledTimes(1);
-    expect(execute).toHaveBeenCalledWith(
-      'git',
-      [
-        'fetch',
-        '--no-tags',
-        'origin',
-        '+refs/heads/main:refs/remotes/origin/main',
-      ],
-      expect.objectContaining({
-        timeout: 30_000,
-        env: expect.objectContaining({
-          GIT_TERMINAL_PROMPT: '0',
-          GCM_INTERACTIVE: 'never',
-        }),
-      }),
-    );
-    release();
-    await Promise.all([first, second]);
-    execute.mockResolvedValue({ stdout: '', stderr: '' });
-    await service.refresh('/repo', 'origin/main');
-    expect(execute).toHaveBeenCalledTimes(2);
+    await tick();
+    expect(runs).toHaveLength(1);
+    expect(runs[0].args).toEqual([
+      'fetch',
+      '--no-tags',
+      '--progress',
+      'origin',
+      '+refs/heads/main:refs/remotes/origin/main',
+    ]);
+    expect(runs[0].options.env).toMatchObject({
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+    });
+    runs[0].settle();
+    await expect(Promise.all([first, second])).resolves.toEqual([null, null]);
+    void service.refresh('/repo', 'origin/main');
+    await tick();
+    expect(runs).toHaveLength(2);
+    runs[1].settle();
   });
 
-  it('offers the saved revision after a timed-out fetch and permits a later retry', async () => {
-    execute.mockRejectedValue(new Error('fetch timed out'));
+  it('reports the real failure with the saved revision and its age, and logs it', async () => {
+    const warn = jest
+      .spyOn((service as unknown as { logger: Logger }).logger, 'warn')
+      .mockImplementation(() => undefined);
     const refresh = service.refresh('/repo', 'origin/main');
+    await tick();
+    runs[0].settle(
+      new RemoteRefRefreshError(
+        'idle_timeout',
+        'git fetch made no progress for 90s (last: Receiving objects:  43% (43/100)).',
+        {
+          exitCode: null,
+          signal: 'SIGTERM',
+          stderr: '',
+          lastProgress: 'Receiving objects:  43% (43/100)',
+          durationMs: 120_000,
+        },
+      ),
+    );
     await expect(refresh).rejects.toMatchObject({
-      response: { code: 'fetch_failed', savedCommit: 'saved-revision' },
+      response: {
+        code: 'fetch_failed',
+        reason: 'idle_timeout',
+        failure:
+          'git fetch made no progress for 90s (last: Receiving objects:  43% (43/100)).',
+        message:
+          'Could not refresh origin/main: git fetch made no progress for 90s (last: Receiving objects:  43% (43/100)). The saved revision is aaaaaaa, last fetched 19 hours ago.',
+        detail: expect.objectContaining({
+          signal: 'SIGTERM',
+          durationMs: 120_000,
+        }) as unknown,
+        savedCommit: savedRevision.commit,
+        savedFetchedAt: savedRevision.fetchedAt,
+        savedCommittedAt: savedRevision.committedAt,
+      },
     });
-    execute.mockResolvedValue({ stdout: '', stderr: '' });
-    await service.refresh('/repo', 'origin/main');
-    expect(execute).toHaveBeenCalledTimes(2);
-    await service.refresh('/repo', 'origin/main', true);
-    expect(execute).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Could not refresh refs/remotes/origin/main in /repo (idle_timeout',
+      ),
+    );
+  });
+
+  it('skips the fetch for an explicit saved revision and returns its age', async () => {
+    await expect(
+      service.refresh('/repo', 'origin/main', true),
+    ).resolves.toEqual(savedRevision);
+    expect(runs).toHaveLength(0);
+  });
+
+  it('stops waiting, and stops the fetch, when the only caller cancels', async () => {
+    const controller = new AbortController();
+    const refresh = service.refresh(
+      '/repo',
+      'origin/main',
+      false,
+      controller.signal,
+    );
+    await tick();
+    controller.abort();
+    await expect(refresh).rejects.toMatchObject({
+      response: { code: 'fetch_failed', reason: 'cancelled' },
+    });
+    expect(runs[0].options.signal?.aborted).toBe(true);
+  });
+
+  it('prewarms the default base once and lets setup join the running fetch', async () => {
+    jest
+      .spyOn(service, 'defaultBase')
+      .mockResolvedValue('refs/remotes/origin/main');
+    service.prewarm('/repo');
+    await tick();
+    await tick();
+    expect(runs).toHaveLength(1);
+    const setup = service.refresh('/repo', 'refs/remotes/origin/main');
+    await tick();
+    expect(runs).toHaveLength(1);
+    runs[0].settle();
+    await setup;
+    // Freshly refreshed: another prewarm does not fetch again.
+    service.prewarm('/repo');
+    await tick();
+    await tick();
+    expect(runs).toHaveLength(1);
   });
 });
 

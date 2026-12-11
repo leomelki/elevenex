@@ -42,6 +42,9 @@
         @if (issue?.code === 'external-checkout') {
           <button exButton variant="primary" [disabled]="busy()" (click)="retryRequested.emit('use-existing')">Use existing workspace</button>
         }
+        @if (issue?.canUseSavedRef) {
+          <button exButton [disabled]="busy()" (click)="retryRequested.emit('use-saved-ref')">Use saved revision</button>
+        }
         @if (issue?.canUseSnapshot) {
           <button exButton [disabled]="busy()" (click)="retryRequested.emit('snapshot')">Use committed revision</button>
         }

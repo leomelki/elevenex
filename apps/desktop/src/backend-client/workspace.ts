@@ -189,6 +189,7 @@ function setupIssue(value: unknown): WorkspaceTaskSetupIssue {
     canUseSnapshot: boolean(raw['canUseSnapshot']),
     ...(raw['closeFailed'] === true ? { closeFailed: true } : {}),
     ...(raw['canExceedWorktreeLimit'] === undefined ? {} : { canExceedWorktreeLimit: boolean(raw['canExceedWorktreeLimit']) }),
+    ...(raw['canUseSavedRef'] === undefined ? {} : { canUseSavedRef: boolean(raw['canUseSavedRef']) }),
     ...(path === undefined ? {} : { workspacePath: text(path, 4096) }),
     ...(recovery === undefined ? {} : { workspaceRecovery: recovery }),
   };
@@ -966,7 +967,7 @@ export function registerWorkspaceIpc(
   stops.push(handleForWindow('workspace:retry-task', trusted, (window, ...args) => {
     const [scope, taskId, recovery] = args;
     if ((args.length !== 2 && args.length !== 3) || typeof scope !== 'string' || !/^[a-f0-9-]{36}$/.test(scope)) throw new Error('A backend scope is required.');
-    if (args.length === 3 && recovery !== undefined && recovery !== 'use-existing' && recovery !== 'snapshot' && recovery !== 'exceed-worktree-limit' && recovery !== 'restore-branch' && recovery !== 'new-workspace') throw new Error('Invalid task recovery scope arguments.');
+    if (args.length === 3 && recovery !== undefined && recovery !== 'use-existing' && recovery !== 'snapshot' && recovery !== 'exceed-worktree-limit' && recovery !== 'restore-branch' && recovery !== 'new-workspace' && recovery !== 'use-saved-ref') throw new Error('Invalid task recovery scope arguments.');
     const targetId = id(taskId);
     return write(window, scope, `${base}/tasks/${targetId}/retry`, recovery === undefined ? undefined : { recovery }, value => {
       const task = parseWorkspaceTask(value);

@@ -2,17 +2,22 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
+  type OnModuleDestroy,
 } from '@nestjs/common';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import {
-  buildAugmentedEnv,
-  worktreeSimpleGit,
-} from '../config/system-paths.js';
-import { refreshCommitGraphAfterFetch } from '../git/commit-graph-refresh.js';
-import { execFileAsync } from '../terminal/async-process.js';
+import { worktreeSimpleGit } from '../config/system-paths.js';
 import { copyCacheString } from '../git/git-cache.js';
-import { isolateGitEnvironment } from '../config/git-environment.js';
+import {
+  describeSavedRef,
+  gitRepositoryKey,
+  RemoteRefRefreshError,
+  remoteRefRefresher,
+  savedRefInfo,
+  type RemoteRefRefresher,
+  type SavedRefInfo,
+} from '../git/remote-ref-refresh.js';
 
 export interface WorktreeStatus {
   dirty: boolean;
@@ -55,19 +60,20 @@ export function taskRemoteRef(
     : null;
 }
 
+/** A prewarm skips refs this process refreshed more recently than this. */
+const PREWARM_FRESH_MS = 2 * 60_000;
+
 @Injectable()
-export class TaskGitService {
+export class TaskGitService implements OnModuleDestroy {
+  private readonly logger = new Logger(TaskGitService.name);
   private readonly queues = new Map<string, Promise<unknown>>();
-  private readonly fetches = new Map<string, Promise<void>>();
+  /** Background prewarms stop with the backend; task waits stop with their task. */
+  private readonly lifetime = new AbortController();
+  /** Shared with change review so one ref is never fetched twice at once. */
+  protected readonly refresher: RemoteRefRefresher = remoteRefRefresher;
 
   async repositoryKey(repoPath: string): Promise<string> {
-    const [common, physicalPath] = await Promise.all([
-      worktreeSimpleGit(repoPath).raw(['rev-parse', '--git-common-dir']),
-      fs.realpath(repoPath),
-    ]);
-    // Git before 2.31 echoes the unsupported --path-format option as output.
-    // Relative output uses the physical cwd, including through nested symlinks.
-    return fs.realpath(path.resolve(physicalPath, common.replace(/\r?\n$/, '')));
+    return gitRepositoryKey(repoPath);
   }
 
   async exclusive<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -128,60 +134,106 @@ export class TaskGitService {
   ): Promise<{ remote: string; branch: string; ref: string } | null> {
     if (ref.startsWith('refs/heads/')) return null;
     const remotes = await worktreeSimpleGit(repoPath).getRemotes();
-    return taskRemoteRef(ref, remotes.map(({ name }) => name));
+    return taskRemoteRef(
+      ref,
+      remotes.map(({ name }) => name),
+    );
   }
 
+  /**
+   * Refreshes a remote-tracking base before task setup. With `useSavedRef`
+   * the fetch is skipped and the saved revision, with its age, is returned so
+   * callers can surface that the base may be stale.
+   */
   async refresh(
     repoPath: string,
     ref: string,
     useSavedRef = false,
-  ): Promise<void> {
+    signal?: AbortSignal,
+  ): Promise<SavedRefInfo | null> {
     const target = await this.remoteRef(repoPath, ref);
-    if (!target || useSavedRef) return;
-    const key = `${await this.repositoryKey(repoPath)}:${target.ref}`;
-    let pending = this.fetches.get(key);
-    if (!pending) {
-      pending = execFileAsync(
-        'git',
-        [
-          'fetch',
-          '--no-tags',
-          target.remote,
-          `+refs/heads/${target.branch}:${target.ref}`,
-        ],
-        {
-          cwd: repoPath,
-          env: {
-            ...isolateGitEnvironment(buildAugmentedEnv(process.env, repoPath)),
-            GIT_TERMINAL_PROMPT: '0',
-            GCM_INTERACTIVE: 'never',
-          },
-          timeout: 30_000,
-          killSignal: 'SIGKILL',
-        },
-      ).then(() => {
-        refreshCommitGraphAfterFetch(repoPath, [target.ref]);
-      });
-      this.fetches.set(key, pending);
+    if (!target) return null;
+    if (useSavedRef) {
+      const saved = await savedRefInfo(repoPath, target.ref);
+      if (saved)
+        this.logger.log(
+          `Using saved ${target.ref} (${describeSavedRef(saved)}) in ${repoPath} without refreshing it.`,
+        );
+      return saved;
     }
     try {
-      await pending;
-    } catch {
-      let savedCommit: string | null = null;
-      try {
-        savedCommit = await this.resolve(repoPath, target.ref);
-      } catch {
-        /* No cached revision. */
-      }
+      await this.refresher.refresh(repoPath, target, {
+        signal,
+        repositoryKey: await this.repositoryKey(repoPath),
+      });
+      return null;
+    } catch (error) {
+      const failure =
+        error instanceof RemoteRefRefreshError
+          ? error
+          : new RemoteRefRefreshError(
+              'other',
+              error instanceof Error ? error.message : String(error),
+              {
+                exitCode: null,
+                signal: null,
+                stderr: '',
+                lastProgress: null,
+                durationMs: 0,
+              },
+            );
+      const saved = await savedRefInfo(repoPath, target.ref);
+      const savedText = saved
+        ? ` The saved revision is ${describeSavedRef(saved)}.`
+        : '';
+      const log = `Could not refresh ${target.ref} in ${repoPath} (${failure.reason}, exit ${failure.detail.exitCode ?? '-'}, signal ${failure.detail.signal ?? '-'}, ${Math.round(failure.detail.durationMs / 1000)}s): ${failure.message}${savedText}${failure.detail.stderr ? `\n${failure.detail.stderr}` : ''}`;
+      if (failure.reason === 'cancelled') this.logger.log(log);
+      else this.logger.warn(log);
       throw new ConflictException({
         code: 'fetch_failed',
-        message: `Could not refresh ${ref}.`,
+        message: `Could not refresh ${ref}: ${failure.message}${savedText}`,
         ref,
-        savedCommit,
+        reason: failure.reason,
+        failure: failure.message,
+        detail: failure.detail,
+        savedCommit: saved?.commit ?? null,
+        savedCommittedAt: saved?.committedAt ?? null,
+        savedFetchedAt: saved?.fetchedAt ?? null,
       });
-    } finally {
-      if (this.fetches.get(key) === pending) this.fetches.delete(key);
     }
+  }
+
+  /**
+   * Starts a background refresh of a likely task base so a later task setup
+   * finds it current or joins the running fetch. Never throws or blocks.
+   */
+  prewarm(repoPath: string, ref?: string | null): void {
+    void (async () => {
+      const base = ref ?? (await this.defaultBase(repoPath));
+      if (!base) return;
+      const target = await this.remoteRef(repoPath, base);
+      if (!target) return;
+      const since = await this.refresher.sinceLastSuccess(repoPath, target);
+      if (since !== null && since < PREWARM_FRESH_MS) return;
+      await this.refresher.refresh(repoPath, target, {
+        signal: this.lifetime.signal,
+        repositoryKey: await this.repositoryKey(repoPath),
+      });
+    })().catch((error: unknown) => {
+      if (
+        !(error instanceof RemoteRefRefreshError) ||
+        error.reason !== 'cancelled'
+      )
+        this.logger.debug(
+          `Background base refresh in ${repoPath} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+    });
+  }
+
+  onModuleDestroy(): void {
+    this.lifetime.abort();
+    // Fetches run in their own process groups; do not leave them behind.
+    this.refresher.abortAll();
   }
 
   async defaultBase(repoPath: string): Promise<string | null> {

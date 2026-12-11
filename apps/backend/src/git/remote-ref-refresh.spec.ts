@@ -1,0 +1,390 @@
+import { readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  classifyFetchFailure,
+  describeSavedRef,
+  RemoteRefRefresher,
+  RemoteRefRefreshError,
+  runFetchProcess,
+  type FetchProcessOptions,
+} from './remote-ref-refresh';
+
+const node = process.execPath;
+const posix = process.platform !== 'win32';
+
+function script(source: string, options: Partial<FetchProcessOptions> = {}) {
+  return runFetchProcess(node, ['-e', source], {
+    cwd: process.cwd(),
+    ...options,
+  });
+}
+
+async function failure(
+  promise: Promise<unknown>,
+): Promise<RemoteRefRefreshError> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof RemoteRefRefreshError) return error;
+    throw error;
+  }
+  throw new Error('Expected the fetch to fail.');
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe('runFetchProcess', () => {
+  it('keeps a slow fetch alive while it reports progress', async () => {
+    // 600ms total, far beyond the 250ms idle timeout, with output every 80ms.
+    const result = await script(
+      `let n = 0; const t = setInterval(() => { process.stderr.write('Receiving objects: ' + (n += 10) + '% (1/10)\\r'); if (n >= 70) { clearInterval(t); } }, 80);`,
+      { idleTimeoutMs: 250, hardTimeoutMs: 10_000 },
+    );
+    expect(result.durationMs).toBeGreaterThanOrEqual(500);
+  });
+
+  it('stops a fetch that makes no progress and names the last progress', async () => {
+    const error = await failure(
+      script(
+        `process.stderr.write('Receiving objects:  43% (43/100)\\r'); setTimeout(() => {}, 30000);`,
+        { idleTimeoutMs: 300, killGraceMs: 200 },
+      ),
+    );
+    expect(error.reason).toBe('idle_timeout');
+    expect(error.message).toBe(
+      'git fetch made no progress for 0s (last: Receiving objects:  43% (43/100)).',
+    );
+    expect(error.detail.signal).toBe('SIGTERM');
+    expect(error.detail.durationMs).toBeLessThan(5_000);
+  });
+
+  it('enforces the hard cap even while progress continues', async () => {
+    const error = await failure(
+      script(
+        `setInterval(() => process.stderr.write('Resolving deltas: 1% (1/100)\\r'), 30);`,
+        {
+          idleTimeoutMs: 300,
+          hardTimeoutMs: 700,
+          killGraceMs: 200,
+        },
+      ),
+    );
+    expect(error.reason).toBe('hard_timeout');
+    expect(error.message).toMatch(/^git fetch did not finish within 1s/);
+    expect(error.detail.durationMs).toBeGreaterThanOrEqual(650);
+    expect(error.detail.durationMs).toBeLessThan(5_000);
+  });
+
+  (posix ? it : it.skip)(
+    'terminates the whole process group, including helpers such as ssh',
+    async () => {
+      const file = join(
+        tmpdir(),
+        `elevenex-fetch-helper-${process.pid}-${Date.now()}`,
+      );
+      const error = await failure(
+        script(
+          `const { spawn } = require('node:child_process');
+           const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+           require('node:fs').writeFileSync(${JSON.stringify(file)}, String(child.pid));
+           setInterval(() => {}, 1000);`,
+          { idleTimeoutMs: 400, killGraceMs: 200 },
+        ),
+      );
+      expect(error.reason).toBe('idle_timeout');
+      const helper = Number(await readFile(file, 'utf8'));
+      await rm(file, { force: true });
+      expect(helper).toBeGreaterThan(0);
+      // The orphaned helper is reaped by init shortly after the group signal.
+      const end = Date.now() + 3_000;
+      while (alive(helper) && Date.now() < end)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      expect(alive(helper)).toBe(false);
+    },
+  );
+
+  (posix ? it : it.skip)(
+    'escalates to SIGKILL after the grace period',
+    async () => {
+      const error = await failure(
+        script(
+          `process.on('SIGTERM', () => {}); process.stderr.write('Counting objects: 1\\n'); setInterval(() => {}, 1000);`,
+          { idleTimeoutMs: 300, killGraceMs: 300 },
+        ),
+      );
+      expect(error.reason).toBe('idle_timeout');
+      expect(error.detail.signal).toBe('SIGKILL');
+    },
+  );
+
+  it('stops when the caller cancels', async () => {
+    const controller = new AbortController();
+    const pending = script(
+      `setInterval(() => process.stderr.write('Receiving objects: 1%\\r'), 50);`,
+      {
+        signal: controller.signal,
+        killGraceMs: 200,
+      },
+    );
+    setTimeout(() => controller.abort(), 150);
+    const error = await failure(pending);
+    expect(error.reason).toBe('cancelled');
+  });
+
+  it('reports exit code and bounded, progress-free stderr', async () => {
+    const error = await failure(
+      script(
+        `process.stderr.write('remote: Enumerating objects: 5, done.\\nReceiving objects: 100% (5/5)\\r\\nfatal: couldn\\'t find remote ref refs/heads/nope\\n'); process.exit(128);`,
+        { target: 'origin/nope' },
+      ),
+    );
+    expect(error.reason).toBe('missing_ref');
+    expect(error.message).toBe(
+      "origin/nope does not exist on the remote. fatal: couldn't find remote ref refs/heads/nope",
+    );
+    expect(error.detail).toMatchObject({
+      exitCode: 128,
+      signal: null,
+      stderr: "fatal: couldn't find remote ref refs/heads/nope",
+      lastProgress: 'Receiving objects: 100% (5/5)',
+    });
+  });
+});
+
+describe('classifyFetchFailure', () => {
+  const classify = (
+    stderr: string,
+    exitCode: number | null = 128,
+    signal: string | null = null,
+  ) =>
+    classifyFetchFailure({ stderr, exitCode, signal, target: 'origin/main' });
+
+  it.each([
+    [
+      'git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.',
+      'auth',
+    ],
+    [
+      "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+      'auth',
+    ],
+    [
+      'ERROR: Repository not found.\nfatal: Could not read from remote repository.',
+      'auth',
+    ],
+    [
+      'ssh: Could not resolve hostname github.com: Name or service not known',
+      'network',
+    ],
+    [
+      "fatal: unable to access 'https://x/': Failed to connect to x port 443: Connection refused",
+      'network',
+    ],
+    [
+      'fetch-pack: unexpected disconnect while reading sideband packet\nfatal: early EOF',
+      'network',
+    ],
+    ["fatal: couldn't find remote ref refs/heads/gone", 'missing_ref'],
+    [
+      "error: cannot lock ref 'refs/remotes/origin/main': Unable to create '/r/.git/refs/remotes/origin/main.lock': File exists.",
+      'locked',
+    ],
+    ['fatal: something unexpected', 'other'],
+  ])('classifies %s as %s', (stderr, reason) => {
+    expect(classify(stderr).reason).toBe(reason);
+  });
+
+  it('redacts credentials embedded in remote URLs', () => {
+    expect(
+      classify(
+        "fatal: unable to access 'https://user:ghp_secret@github.com/o/r.git/': Could not resolve host: github.com",
+      ).message,
+    ).toBe(
+      "Could not reach the remote for origin/main. fatal: unable to access 'https://***@github.com/o/r.git/': Could not resolve host: github.com",
+    );
+  });
+
+  it('falls back to the exit code or signal without stderr', () => {
+    expect(classify('', 1).message).toBe('git fetch exited with code 1.');
+    expect(classify('', null, 'SIGKILL').message).toBe(
+      'git fetch was terminated by SIGKILL.',
+    );
+  });
+
+  it('prefers the termination cause over stderr', () => {
+    expect(
+      classifyFetchFailure({
+        stderr: 'fatal: early EOF',
+        exitCode: null,
+        signal: 'SIGTERM',
+        terminatedFor: 'idle_timeout',
+        idleTimeoutMs: 75_000,
+      }).message,
+    ).toBe('git fetch made no progress for 75s.');
+    expect(
+      classifyFetchFailure({
+        stderr: '',
+        exitCode: null,
+        signal: 'SIGTERM',
+        terminatedFor: 'hard_timeout',
+        hardTimeoutMs: 15 * 60_000,
+      }).message,
+    ).toBe('git fetch did not finish within 15 min.');
+  });
+});
+
+describe('RemoteRefRefresher', () => {
+  const target = {
+    remote: 'origin',
+    branch: 'main',
+    ref: 'refs/remotes/origin/main',
+  };
+  let runs: {
+    args: readonly string[];
+    options: FetchProcessOptions;
+    settle: (error?: Error) => void;
+  }[];
+  let refresher: RemoteRefRefresher;
+  const afterFetch = jest.fn();
+
+  beforeEach(() => {
+    runs = [];
+    afterFetch.mockReset();
+    refresher = new RemoteRefRefresher({
+      repositoryKey: () => Promise.resolve('/repo/.git'),
+      afterFetch,
+      run: (_command, args, options) =>
+        new Promise((resolve, reject) => {
+          const run = {
+            args,
+            options,
+            settle: (error?: Error) =>
+              error ? reject(error) : resolve({ durationMs: 1 }),
+          };
+          runs.push(run);
+          options.signal?.addEventListener('abort', () =>
+            run.settle(
+              new RemoteRefRefreshError('cancelled', 'cancelled', {
+                exitCode: null,
+                signal: 'SIGTERM',
+                stderr: '',
+                lastProgress: null,
+                durationMs: 1,
+              }),
+            ),
+          );
+        }),
+    });
+  });
+
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('coalesces concurrent refreshes of one ref across worktrees', async () => {
+    const first = refresher.refresh('/repo', target);
+    const second = refresher.refresh('/repo-worktree', target, {
+      signal: new AbortController().signal,
+    });
+    await tick();
+    expect(runs).toHaveLength(1);
+    expect(runs[0].args).toEqual([
+      'fetch',
+      '--no-tags',
+      '--progress',
+      'origin',
+      '+refs/heads/main:refs/remotes/origin/main',
+    ]);
+    expect(runs[0].options.env).toMatchObject({
+      GIT_TERMINAL_PROMPT: '0',
+      GCM_INTERACTIVE: 'never',
+    });
+    runs[0].settle();
+    await Promise.all([first, second]);
+    expect(afterFetch).toHaveBeenCalledTimes(1);
+    expect(await refresher.sinceLastSuccess('/repo', target)).not.toBeNull();
+    // A finished fetch is not reused: the next caller fetches again.
+    void refresher.refresh('/repo', target);
+    await tick();
+    expect(runs).toHaveLength(2);
+    runs[1].settle();
+  });
+
+  it('stops the fetch only after every waiting caller cancels', async () => {
+    const a = new AbortController();
+    const b = new AbortController();
+    const first = refresher.refresh('/repo', target, { signal: a.signal });
+    const second = refresher.refresh('/repo', target, { signal: b.signal });
+    await tick();
+    a.abort();
+    await expect(first).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(runs[0].options.signal?.aborted).toBe(false);
+    b.abort();
+    await expect(second).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(runs[0].options.signal?.aborted).toBe(true);
+  });
+
+  it('keeps a fetch running for callers that wait without a signal', async () => {
+    const a = new AbortController();
+    const waiting = refresher.refresh('/repo', target, { signal: a.signal });
+    const detached = refresher.refresh('/repo', target);
+    await tick();
+    a.abort();
+    await expect(waiting).rejects.toMatchObject({ reason: 'cancelled' });
+    expect(runs[0].options.signal?.aborted).toBe(false);
+    runs[0].settle();
+    await detached;
+  });
+
+  it('shares failures with every waiting caller', async () => {
+    const first = refresher.refresh('/repo', target);
+    const second = refresher.refresh('/repo', target, {
+      signal: new AbortController().signal,
+    });
+    await tick();
+    runs[0].settle(
+      new RemoteRefRefreshError('network', 'Could not reach the remote.', {
+        exitCode: 128,
+        signal: null,
+        stderr: 'fatal: early EOF',
+        lastProgress: null,
+        durationMs: 1,
+      }),
+    );
+    await expect(first).rejects.toMatchObject({ reason: 'network' });
+    await expect(second).rejects.toMatchObject({ reason: 'network' });
+    expect(afterFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('describeSavedRef', () => {
+  const now = Date.parse('2026-12-10T16:00:00Z');
+  it('prefers the local fetch time and falls back to the commit date', () => {
+    const commit = 'a'.repeat(40);
+    expect(
+      describeSavedRef(
+        {
+          commit,
+          fetchedAt: '2026-12-09T21:00:00Z',
+          committedAt: '2026-12-01T00:00:00Z',
+        },
+        now,
+      ),
+    ).toBe('aaaaaaa, last fetched 19 hours ago');
+    expect(
+      describeSavedRef(
+        { commit, fetchedAt: null, committedAt: '2026-12-07T16:00:00Z' },
+        now,
+      ),
+    ).toBe('aaaaaaa, committed 3 days ago');
+    expect(
+      describeSavedRef({ commit, fetchedAt: null, committedAt: null }, now),
+    ).toBe('aaaaaaa, age unknown');
+  });
+});

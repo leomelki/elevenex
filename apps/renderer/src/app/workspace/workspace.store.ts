@@ -1580,6 +1580,7 @@ export class WorkspaceStore {
     if (recovery === 'use-existing' && task.setupIssue?.code !== 'external-checkout') return;
     if (recovery === 'snapshot' && !task.setupIssue?.canUseSnapshot) return;
     if (recovery === 'exceed-worktree-limit' && !task.setupIssue?.canExceedWorktreeLimit) return;
+    if (recovery === 'use-saved-ref' && !task.setupIssue?.canUseSavedRef) return;
     if ((recovery === 'restore-branch' || recovery === 'new-workspace') && task.setupIssue?.workspaceRecovery !== recovery) return;
     const revision = this.preparationRevision;
     this.busy.set(true);

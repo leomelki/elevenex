@@ -121,6 +121,7 @@ export class TasksService
   >();
   private readonly operations = new Map<number, Promise<void>>();
   private readonly queuedPreparations = new Set<number>();
+  private readonly preparationAborts = new Map<number, AbortController>();
   private readonly recoveryLifetime = new AbortController();
   private readonly finishRequests = new Map<
     number,
@@ -162,6 +163,8 @@ export class TasksService
 
   onModuleDestroy(): void {
     this.recoveryLifetime.abort();
+    for (const cancel of this.preparationAborts.values()) cancel.abort();
+    this.preparationAborts.clear();
     this.hooks.off('status-changed', this.finishOnIdle);
     this.finishRequests.clear();
     this.idleFinishRequests.clear();
@@ -518,6 +521,9 @@ export class TasksService
       .getBranches(repo.path, true, { allowStale: true })
       .catch(() => undefined);
     const baseRef = await this.git.defaultBase(repo.path);
+    // The task flow has started: refresh its likely base in the background so
+    // setup joins a running fetch or finds the ref current.
+    this.git.prewarm(repo.path, repo.taskBaseRef ?? baseRef);
     let branchName = taskBranchSlug(name);
     if (name.trim()) {
       const stem = branchName;
@@ -926,6 +932,8 @@ export class TasksService
     }
     const pending = this.prepare(id)
       .catch(async (error: unknown) => {
+        // Shutdown stops base refreshes; startup resumes preparing tasks.
+        if (this.recoveryLifetime.signal.aborted) return;
         const [current] = await this.db
           .select()
           .from(schema.workspaces)
@@ -981,7 +989,21 @@ export class TasksService
       if (initialSetup.mode === 'new') initialSetup.baseRef = base;
       await this.setPreparationStage(id, initialSetup, 'refreshing_ref');
       // Network work is coalesced independently and never holds checkout leases.
-      await this.git.refresh(repo.path, base, initialSetup.useSavedRef);
+      // Finishing the task stops this wait, and the fetch once nobody waits.
+      const cancel = new AbortController();
+      this.preparationAborts.set(id, cancel);
+      try {
+        const saved = await this.git.refresh(
+          repo.path,
+          base,
+          initialSetup.useSavedRef,
+          AbortSignal.any([cancel.signal, this.recoveryLifetime.signal]),
+        );
+        initialSetup.savedBase = saved ? { ref: base, ...saved } : undefined;
+      } finally {
+        if (this.preparationAborts.get(id) === cancel)
+          this.preparationAborts.delete(id);
+      }
     }
     await this.setPreparationStage(id, initialSetup, 'waiting_for_checkout');
     await this.git.exclusive(key, async () => {
@@ -1703,6 +1725,8 @@ export class TasksService
           await this.db
             .delete(schema.taskReservations)
             .where(eq(schema.taskReservations.taskId, id));
+        // A finished task no longer needs its base refresh.
+        this.preparationAborts.get(id)?.abort();
         await this.update(id, {
           archivedAt: new Date().toISOString(),
           taskState: 'ready',

@@ -83,13 +83,15 @@ export interface WorkspaceTask {
  * `sessions` (restoring or opening conversations).
  */
 export type WorkspaceTaskSetupStep = 'queued' | 'fetching' | 'waiting' | 'checkout' | 'sessions';
-export type WorkspaceTaskRecovery ='use-existing' | 'snapshot' | 'exceed-worktree-limit' | 'restore-branch' | 'new-workspace';
+export type WorkspaceTaskRecovery ='use-existing' | 'snapshot' | 'exceed-worktree-limit' | 'restore-branch' | 'new-workspace' | 'use-saved-ref';
 export interface WorkspaceTaskSetupIssue {
   readonly code: 'external-checkout' | 'branch-in-use' | 'environment-busy' | 'other';
   readonly message: string;
   readonly workspacePath?: string;
   readonly canUseSnapshot: boolean;
   readonly canExceedWorktreeLimit?: boolean;
+  /** The base refresh failed; the message names the saved revision and its age. */
+  readonly canUseSavedRef?: boolean;
   /** Cleanup failed during close. Use the close flow to retry. */
   readonly closeFailed?: true;
   /** Optional capability; older clients retain ordinary retry. */

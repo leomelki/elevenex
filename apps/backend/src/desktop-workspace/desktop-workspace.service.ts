@@ -583,7 +583,8 @@ export class DesktopWorkspaceService {
         recovery !== 'snapshot' &&
         recovery !== 'exceed-worktree-limit' &&
         recovery !== 'restore-branch' &&
-        recovery !== 'new-workspace'
+        recovery !== 'new-workspace' &&
+        recovery !== 'use-saved-ref'
       )
         throw new BadRequestException('Invalid task recovery.');
       const task = await this.tasks.record(id);
@@ -608,6 +609,8 @@ export class DesktopWorkspaceService {
         issue?.canExceedWorktreeLimit
       )
         await this.tasks.retry(id, { confirmOverLimit: true }, task.taskError);
+      else if (recovery === 'use-saved-ref' && issue?.canUseSavedRef)
+        await this.tasks.retry(id, { useSavedRef: true }, task.taskError);
       else if (
         recovery === 'new-workspace' &&
         issue?.workspaceRecovery === 'new-workspace'

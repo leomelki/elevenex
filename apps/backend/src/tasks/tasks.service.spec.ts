@@ -368,6 +368,10 @@ describe('Task lifecycle with real Git and migrations', () => {
     const env = jest.replaceProperty(process, 'env', { ...process.env, ELEVENEX_DATA_ROOT: dataRoot });
     const refresh = jest.spyOn(gitService, 'refresh');
     const defaultBase = jest.spyOn(gitService, 'defaultBase');
+    // Lead creation only starts a background base refresh for assignments.
+    const prewarm = jest
+      .spyOn(gitService, 'prewarm')
+      .mockImplementation(() => undefined);
     const initialHead = await gitService.resolve(repoPath, 'HEAD');
     try {
       const input = {
@@ -407,6 +411,7 @@ describe('Task lifecycle with real Git and migrations', () => {
       await new OrchestratorCheckout(db, gitService).refresh(sessionId, new AbortController().signal);
       expect(refresh).not.toHaveBeenCalled();
       expect(defaultBase).not.toHaveBeenCalled();
+      expect(prewarm).toHaveBeenCalledWith(repoPath);
       expect(db.select().from(schema.repoWorktrees).all()).toHaveLength(0);
       expect(db.select().from(schema.taskReservations).all()).toHaveLength(0);
       expect(await service.list(repo.id)).toHaveLength(0);
@@ -1707,8 +1712,8 @@ describe('Task lifecycle with real Git and migrations', () => {
     });
     jest.spyOn(gitService, 'refresh').mockImplementation(
       () =>
-        new Promise<void>((resolve) => {
-          release = resolve;
+        new Promise<null>((resolve) => {
+          release = () => resolve(null);
           entered();
         }),
     );
@@ -2520,15 +2525,82 @@ describe('Task lifecycle with real Git and migrations', () => {
     expect(task.error).toMatchObject({
       code: 'fetch_failed',
       savedCommit: initial,
+      reason: expect.any(String) as string,
+      failure: expect.any(String) as string,
     });
+    expect(task.error!.message).toContain(
+      `The saved revision is ${initial.slice(0, 7)}`,
+    );
     expect(await gitService.hasLocalBranch(repoPath, 'offline-review')).toBe(
       false,
     );
     await service.retry(task.id, { useSavedRef: true });
+    const ready = await settled(task.id);
+    expect(ready).toMatchObject({
+      taskState: 'ready',
+      startingCommit: initial,
+    });
+    // The stale base is recorded with its age, never used silently.
+    expect(JSON.parse(ready.taskConfig!)).toMatchObject({
+      useSavedRef: true,
+      savedBase: { ref: 'refs/remotes/origin/main', commit: initial },
+    });
+  });
+
+  it('keeps an explicit saved-ref choice through the retry route and later retries', async () => {
+    const git = worktreeSimpleGit(repoPath);
+    await git.raw([
+      'remote',
+      'add',
+      'origin',
+      join(root, 'unavailable-remote'),
+    ]);
+    const initial = await gitService.resolve(repoPath, 'main');
+    await git.raw(['update-ref', 'refs/remotes/origin/main', initial]);
+    const task = await create('offline-retry', {
+      baseRef: 'refs/remotes/origin/main',
+    });
+    expect(task.error).toMatchObject({ code: 'fetch_failed' });
+    const refresh = jest.spyOn(gitService, 'refresh');
+    // The first saved-ref attempt fails later, at checkout allocation.
+    jest.spyOn(allocator, 'allocate').mockRejectedValueOnce(
+      new ConflictException({
+        code: 'worktree_limit_reached',
+        count: 5,
+        limit: 5,
+      }),
+    );
+    const [, metatype] = Reflect.getMetadata(
+      'design:paramtypes',
+      TasksController.prototype,
+      'retry',
+    ) as [unknown, RetryTaskBody];
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    });
+    const patch = (await pipe.transform(
+      { useSavedRef: true },
+      { type: 'body', metatype },
+    )) as Parameters<TasksController['retry']>[1];
+    await new TasksController(service).retry(String(task.id), patch);
+    const failed = await settled(task.id);
+    expect(failed.error).toMatchObject({ code: 'worktree_limit_reached' });
+    expect(refresh).toHaveBeenLastCalledWith(
+      repoPath,
+      'refs/remotes/origin/main',
+      true,
+      expect.any(AbortSignal),
+    );
+    expect(JSON.parse(failed.taskConfig!)).toMatchObject({ useSavedRef: true });
+    // A plain retry keeps the saved choice and its resolved revision.
+    await service.retry(task.id, { confirmOverLimit: true });
     expect(await settled(task.id)).toMatchObject({
       taskState: 'ready',
       startingCommit: initial,
     });
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it('offers an independent pinned snapshot when another task owns the branch', async () => {
@@ -3274,8 +3346,8 @@ describe('Task lifecycle with real Git and migrations', () => {
     });
     jest.spyOn(gitService, 'refresh').mockImplementation(
       () =>
-        new Promise<void>((resolve) => {
-          release = resolve;
+        new Promise<null>((resolve) => {
+          release = () => resolve(null);
           entered();
         }),
     );
@@ -3347,8 +3419,8 @@ describe('Task lifecycle with real Git and migrations', () => {
     });
     jest.spyOn(gitService, 'refresh').mockImplementation(
       () =>
-        new Promise<void>((resolve) => {
-          release = resolve;
+        new Promise<null>((resolve) => {
+          release = () => resolve(null);
           entered();
         }),
     );
@@ -3376,3 +3448,5 @@ describe('Task lifecycle with real Git and migrations', () => {
     expect(await gitService.hasLocalBranch(repoPath, 'waiting')).toBe(false);
   });
 });
+
+type RetryTaskBody = new (...args: never[]) => unknown;

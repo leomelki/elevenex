@@ -1088,6 +1088,18 @@ describe('WorkspaceStore', () => {
     expect(bridge.workspaceRetryTask).toHaveBeenCalledWith('scope', task.id, 'exceed-worktree-limit');
     expect(bridge.workspaceCreateTask).toHaveBeenCalledTimes(1);
   });
+  it('starts from the saved revision only when the failed refresh advertises one', async () => {
+    const { store, bridge, start } = setup(); await start();
+    const failed: WorkspaceTask = { ...task, state: 'failed', setupIssue: { code: 'other', message: 'Could not refresh origin/main.', canUseSnapshot: false } };
+    bridge.workspaceTask.mockResolvedValue(ok(failed));
+    await store.openNewTask(); await store.createTask({ title: 'Task', branch: 'existing', base: null, existing: true, workspace: 'auto' }); await settle();
+    await store.retryPreparation('use-saved-ref');
+    expect(bridge.workspaceRetryTask).not.toHaveBeenCalled();
+    bridge.workspaceTask.mockResolvedValueOnce(ok({ ...failed, setupIssue: { ...failed.setupIssue!, canUseSavedRef: true } }));
+    await store.reconcilePreparation();
+    await store.retryPreparation('use-saved-ref'); await settle();
+    expect(bridge.workspaceRetryTask).toHaveBeenCalledWith('scope', task.id, 'use-saved-ref');
+  });
   it('rejects a recovery reply after navigating away from its task', async () => {
     const { store, bridge, start } = setup(); await start();
     const failed: WorkspaceTask = { ...task, state: 'failed', setupIssue: { code: 'external-checkout', message: 'The branch is checked out.', canUseSnapshot: true } };

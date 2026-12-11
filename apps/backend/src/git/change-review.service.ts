@@ -33,7 +33,7 @@ import {
   WorktreeStatusFingerprintSnapshot,
   readWorktreeStatusSnapshot,
 } from './git-worktree-fingerprint.js';
-import { refreshCommitGraphAfterFetch } from './commit-graph-refresh.js';
+import { remoteRefRefresher } from './remote-ref-refresh.js';
 import { verbatimPathspecArgs } from './git-pathspec.js';
 import { trackedStatusPaths } from './worktree-status-reader.js';
 
@@ -88,6 +88,8 @@ const FULL_FILE_CONTEXT = 1_000_000;
  * "large" and would otherwise stream 20k rows on a full-file request.
  */
 const FULL_FILE_MAX_LINES = 8_000;
+/** How long a review waits for its base refresh before using the saved ref. */
+const REVIEW_BASE_FETCH_WAIT_MS = 8_000;
 /** Context width used when a full-file request exceeds `FULL_FILE_MAX_LINES`. */
 const FULL_FILE_FALLBACK_CONTEXT = 200;
 const DEFAULT_LIMIT = 400;
@@ -2845,18 +2847,22 @@ export class ChangeReviewService {
     if (!branch) return;
 
     const trackingRef = `refs/remotes/${remote.name}/${branch}`;
-    const fetched = await this.execFileSafe(
-      'git',
-      [
-        'fetch',
-        '--no-tags',
-        remote.name,
-        `+refs/heads/${branch}:${trackingRef}`,
-      ],
-      repoRoot,
-      8_000,
-    );
-    if (fetched !== null) refreshCommitGraphAfterFetch(repoRoot, [trackingRef]);
+    // Join the fetch task setup shares instead of racing it for the ref lock.
+    // Review waits briefly but never kills the fetch: killing a slow fetch
+    // keeps nothing, so a stale base would never catch up. It keeps running
+    // and later reviews and task setups see the updated ref.
+    const fetched = remoteRefRefresher
+      .refresh(repoRoot, { remote: remote.name, branch, ref: trackingRef })
+      .catch(() => undefined);
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      fetched,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, REVIEW_BASE_FETCH_WAIT_MS);
+        timer.unref();
+      }),
+    ]);
+    clearTimeout(timer);
   }
 
   /**

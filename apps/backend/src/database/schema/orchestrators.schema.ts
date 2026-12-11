@@ -281,6 +281,8 @@ export const orchestratorLaunches = sqliteTable(
         mode?: 'new' | 'existing';
         preset: LeadAgentPreset;
         permissions?: string;
+        /** Explicitly start from the saved base after a failed remote refresh. */
+        useSavedRef?: boolean;
       }>()
       .notNull(),
     prompt: text('prompt').notNull(),

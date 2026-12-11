@@ -189,7 +189,11 @@ export class OrchestratorPlan {
     this.navigation.orchestratorChanged(leadId);
     return { warnings, entries: savedEntries, title };
   }
-  start(leadId: number, keys: readonly string[]) {
+  start(
+    leadId: number,
+    keys: readonly string[],
+    options: { readonly useSavedRef?: boolean } = {},
+  ) {
     const lead = this.board.active(leadId);
     if (!keys.length || keys.length !== new Set(keys).size)
       throw new BadRequestException('Choose distinct plan entries.');
@@ -251,6 +255,22 @@ export class OrchestratorPlan {
         });
         decisionId = raised.id;
       }
+      // Retried launches keep their setup; record the explicit saved-base choice.
+      if (options.useSavedRef)
+        for (const row of batch) {
+          if (!row.startRequestId || !retryable.has(row.startRequestId))
+            continue;
+          const launch = tx
+            .select({ setup: launches.setup })
+            .from(launches)
+            .where(eq(launches.key, row.startRequestId))
+            .get();
+          if (launch)
+            tx.update(launches)
+              .set({ setup: { ...launch.setup, useSavedRef: true } })
+              .where(eq(launches.key, row.startRequestId))
+              .run();
+        }
       tx.update(entries)
         .set({
           stage: 'queued',

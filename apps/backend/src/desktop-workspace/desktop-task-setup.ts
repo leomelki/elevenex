@@ -1,4 +1,5 @@
 import { workspaceTaskError } from '../workspaces/workspace-checkout-errors.js';
+import { describeSavedRef } from '../git/remote-ref-refresh.js';
 
 /** Bounded display data; raw Git errors and setup configuration never cross the bridge. */
 export interface DesktopTaskSetupIssue {
@@ -11,6 +12,8 @@ export interface DesktopTaskSetupIssue {
   readonly workspacePath?: string;
   readonly canUseSnapshot: boolean;
   readonly canExceedWorktreeLimit?: boolean;
+  /** The base could not be refreshed; a saved revision can be used instead. */
+  readonly canUseSavedRef?: boolean;
   readonly closeFailed?: true;
   readonly workspaceRecovery?: 'prepare' | 'restore-branch' | 'new-workspace';
 }
@@ -47,6 +50,17 @@ export function desktopTaskSetupStep(
   return step ?? (state === 'preparing' ? 'queued' : undefined);
 }
 
+const FETCH_FAILURES: ReadonlyMap<string, string> = new Map([
+  ['idle_timeout', ' Git stopped making progress while fetching.'],
+  ['hard_timeout', ' The fetch took too long and was stopped.'],
+  ['cancelled', ' The fetch was cancelled.'],
+  ['auth', ' Git could not authenticate with the remote.'],
+  ['network', ' The remote could not be reached.'],
+  ['missing_ref', ' The branch does not exist on the remote.'],
+  ['locked', ' Another Git process holds a lock in this repository.'],
+  ['other', ' git fetch failed.'],
+]);
+
 export function desktopTaskSetupIssue(
   value: unknown,
 ): DesktopTaskSetupIssue | undefined {
@@ -78,6 +92,41 @@ export function desktopTaskSetupIssue(
       canUseSnapshot: false,
       // Older clients can still submit their named retry action for this failure.
       canExceedWorktreeLimit: true,
+    };
+  }
+  if (code === 'fetch_failed') {
+    const ref =
+      typeof error.ref === 'string'
+        ? error.ref.replace(/^refs\/(?:remotes|heads)\//, '').slice(0, 120)
+        : 'the base branch';
+    // Only the classified cause crosses the bridge, never raw Git output.
+    const failure =
+      (typeof error.reason === 'string' && FETCH_FAILURES.get(error.reason)) ||
+      '';
+    const saved =
+      typeof error.savedCommit === 'string' &&
+      /^[0-9a-f]{40,64}$/.test(error.savedCommit)
+        ? describeSavedRef({
+            commit: error.savedCommit,
+            committedAt:
+              typeof error.savedCommittedAt === 'string'
+                ? error.savedCommittedAt
+                : null,
+            fetchedAt:
+              typeof error.savedFetchedAt === 'string'
+                ? error.savedFetchedAt
+                : null,
+          })
+        : null;
+    return {
+      code: 'other',
+      message: `Could not refresh ${ref}.${failure}${
+        saved
+          ? ` Retry, or start from the saved revision (${saved}); it may be behind the remote.`
+          : ' Your task has been saved; retry setup or check the repository.'
+      }`,
+      canUseSnapshot: false,
+      ...(saved ? { canUseSavedRef: true } : {}),
     };
   }
   const canUseSnapshot =

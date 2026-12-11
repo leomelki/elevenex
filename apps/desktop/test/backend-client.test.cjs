@@ -538,6 +538,9 @@ test('workspace response mapping strips unknown fields and rejects malformed or 
   }
   for (const workspaceRecovery of [null, 'arbitrary', 1]) assert.throws(() => parseWorkspaceTask({ ...task, setupIssue: { ...quotaIssue, workspaceRecovery } }));
   for (const canExceedWorktreeLimit of [null, 'yes', 1]) assert.throws(() => parseWorkspaceTask({ ...task, setupIssue: { ...quotaIssue, canExceedWorktreeLimit } }));
+  const fetchIssue = { code: 'other', message: 'Could not refresh origin/main. Retry, or start from the saved revision (aaaaaaa, last fetched 19 hours ago).', canUseSnapshot: false, canUseSavedRef: true };
+  assert.deepEqual(parseWorkspaceTask({ ...task, state: 'failed', setupIssue: fetchIssue }).setupIssue, fetchIssue);
+  for (const canUseSavedRef of [null, 'yes', 1]) assert.throws(() => parseWorkspaceTask({ ...task, setupIssue: { ...fetchIssue, canUseSavedRef } }));
   const closeIssue = { code: 'other', message: 'Retry closing the task.', canUseSnapshot: false, closeFailed: true };
   assert.deepEqual(parseWorkspaceTask({ ...task, state: 'failed', setupIssue: closeIssue }).setupIssue, closeIssue);
   assert.throws(() => parseWorkspaceTask({ ...task, setupIssue: { ...closeIssue, closeFailed: 'yes' } }));
@@ -737,7 +740,7 @@ test('task recovery IPC preserves default retries and sends only named consent t
   const frame = {}, sender = { id: 42 }, event = { senderFrame: frame, sender };
   const stop = workspace.registerWorkspaceIpc(client, (candidate, contents) => candidate === frame && contents === sender);
   context.after(stop);
-  for (const recovery of [undefined, 'use-existing', 'snapshot', 'exceed-worktree-limit']) {
+  for (const recovery of [undefined, 'use-existing', 'snapshot', 'exceed-worktree-limit', 'use-saved-ref']) {
     const args = recovery === undefined ? [scope, 1] : [scope, 1, recovery];
     assert.equal((await handlers.get('workspace:retry-task')(event, ...args)).ok, true);
   }
@@ -746,6 +749,7 @@ test('task recovery IPC preserves default retries and sends only named consent t
     { method: 'POST', path: '/api/desktop-workspace/tasks/1/retry', body: { recovery: 'use-existing' } },
     { method: 'POST', path: '/api/desktop-workspace/tasks/1/retry', body: { recovery: 'snapshot' } },
     { method: 'POST', path: '/api/desktop-workspace/tasks/1/retry', body: { recovery: 'exceed-worktree-limit' } },
+    { method: 'POST', path: '/api/desktop-workspace/tasks/1/retry', body: { recovery: 'use-saved-ref' } },
   ]);
   for (const recovery of ['arbitrary', { confirmOverLimit: true }, true]) {
     assert.throws(() => handlers.get('workspace:retry-task')(event, scope, 1, recovery));
@@ -754,7 +758,7 @@ test('task recovery IPC preserves default retries and sends only named consent t
   assert.equal((await handlers.get('workspace:retry-task')(event, scope, 1, 'snapshot')).error.code, 'outcome-unknown');
   client.reset(42);
   assert.equal((await handlers.get('workspace:retry-task')(event, scope, 1, 'use-existing')).error.code, 'stale-scope');
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 6);
 });
 
 test('commit preview is scoped, bounded and validated; optional-message commits retain explicit selection', async context => {

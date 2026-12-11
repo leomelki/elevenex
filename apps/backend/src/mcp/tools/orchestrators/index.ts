@@ -180,6 +180,12 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
         .array(z.union([key, draft]))
         .min(1)
         .max(40),
+      useSavedRef: z
+        .boolean()
+        .optional()
+        .describe(
+          'Only for retrying entries whose setup failed to refresh the remote base: start from the last fetched base instead. The failure names that commit and its age; the assignment brief repeats it.',
+        ),
       requestId: req,
     },
     handler: (a, ctx) => {
@@ -196,6 +202,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
           const result = s.plan.start(
             host.id,
             a.entries.map((v) => (typeof v === 'string' ? v : v.entryKey)),
+            { useSavedRef: a.useSavedRef },
           );
           return {
             decisionId: result.decisionId,

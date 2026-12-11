@@ -743,6 +743,31 @@ describe('DesktopWorkspaceService', () => {
       { mode: 'new', branchName: 'build', baseRef: savedCommit },
       JSON.stringify({ code: 'branch_missing', savedCommit }),
     );
+    const fetchFailure = JSON.stringify({
+      code: 'fetch_failed',
+      ref: 'refs/remotes/origin/main',
+      reason: 'idle_timeout',
+      failure: 'git fetch made no progress for 90s.',
+      savedCommit,
+      savedFetchedAt: new Date(Date.now() - 19 * 3_600_000).toISOString(),
+    });
+    await database.db
+      .update(schema.workspaces)
+      .set({ taskError: fetchFailure })
+      .where(eq(schema.workspaces.id, taskId));
+    expect((await service.task(taskId)).setupIssue).toEqual({
+      code: 'other',
+      message:
+        'Could not refresh origin/main. Git stopped making progress while fetching. Retry, or start from the saved revision (aaaaaaa, last fetched 19 hours ago); it may be behind the remote.',
+      canUseSnapshot: false,
+      canUseSavedRef: true,
+    });
+    await service.retryTask(taskId, { recovery: 'use-saved-ref' });
+    expect(retryTask).toHaveBeenLastCalledWith(
+      taskId,
+      { useSavedRef: true },
+      fetchFailure,
+    );
     await database.db
       .update(schema.workspaces)
       .set({ taskError: JSON.stringify({ code: 'worktree_not_clean' }) })

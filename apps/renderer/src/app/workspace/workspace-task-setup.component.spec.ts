@@ -41,6 +41,19 @@ describe('Saved task setup recovery', () => {
     expect(retry).not.toHaveBeenCalled(); button.click(); expect(retry).toHaveBeenCalledWith(recovery);
     fixture.componentRef.setInput('busy', true); fixture.detectChanges(); expect(button.disabled).toBe(true);
   });
+  it('offers the saved revision after a failed base refresh, beside an ordinary retry', () => {
+    const fixture = TestBed.createComponent(WorkspaceTaskSetupComponent);
+    const message = 'Could not refresh origin/main. Git stopped making progress while fetching. Retry, or start from the saved revision (aaaaaaa, last fetched 19 hours ago); it may be behind the remote.';
+    fixture.componentRef.setInput('task', { ...failed, setupIssue: { code: 'other', message, canUseSnapshot: false, canUseSavedRef: true } });
+    const retry = vi.fn(); fixture.componentInstance.retryRequested.subscribe(retry); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('last fetched 19 hours ago');
+    const buttons: HTMLButtonElement[] = [...fixture.nativeElement.querySelectorAll('.actions button')];
+    expect(buttons.map(button => button.textContent?.trim())).toEqual(['Use saved revision', 'Retry setup']);
+    buttons[0]!.click(); expect(retry).toHaveBeenCalledWith('use-saved-ref');
+    buttons[1]!.click(); expect(retry).toHaveBeenLastCalledWith(undefined);
+    fixture.componentRef.setInput('task', { ...failed, setupIssue: { code: 'other', message, canUseSnapshot: false } }); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Use saved revision');
+  });
   it('offers explicit quota consent only when advertised and disables it during setup', () => {
     const fixture = TestBed.createComponent(WorkspaceTaskSetupComponent);
     fixture.componentRef.setInput('task', { ...failed, setupIssue: { code: 'other', message: 'This repository has 23 workspaces, meeting or exceeding the configured limit of 5.', canUseSnapshot: false, canExceedWorktreeLimit: true } });

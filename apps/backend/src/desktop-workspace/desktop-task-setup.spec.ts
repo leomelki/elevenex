@@ -34,6 +34,40 @@ describe('Desktop task setup display boundary', () => {
     expect(issue?.message).toContain('already checked out');
     expect(JSON.stringify(issue)).not.toMatch(/Private|private|token/);
   });
+  it('names the fetch cause and saved revision without forwarding Git output', () => {
+    const issue = desktopTaskSetupIssue(
+      JSON.stringify({
+        code: 'fetch_failed',
+        ref: 'refs/remotes/origin/main',
+        reason: 'auth',
+        failure: 'fatal: private stderr https://token@example.test',
+        detail: { stderr: 'private stderr' },
+        savedCommit: 'b'.repeat(40),
+        savedCommittedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(),
+        savedFetchedAt: null,
+      }),
+    );
+    expect(issue).toEqual({
+      code: 'other',
+      message:
+        'Could not refresh origin/main. Git could not authenticate with the remote. Retry, or start from the saved revision (bbbbbbb, committed 3 days ago); it may be behind the remote.',
+      canUseSnapshot: false,
+      canUseSavedRef: true,
+    });
+    expect(JSON.stringify(issue)).not.toMatch(/private|token/);
+  });
+  it('offers no saved revision when none was fetched before', () => {
+    const issue = desktopTaskSetupIssue({
+      code: 'fetch_failed',
+      ref: 'origin/main',
+      reason: 'network',
+      savedCommit: null,
+    });
+    expect(issue?.canUseSavedRef).toBeUndefined();
+    expect(issue?.message).toBe(
+      'Could not refresh origin/main. The remote could not be reached. Your task has been saved; retry setup or check the repository.',
+    );
+  });
   it.each([null, undefined])('omits absent failure metadata: %s', (value) =>
     expect(desktopTaskSetupIssue(value)).toBeUndefined(),
   );

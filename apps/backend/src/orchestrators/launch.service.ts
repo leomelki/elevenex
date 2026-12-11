@@ -24,6 +24,8 @@ import {
 } from '../database/schema/index.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { TaskGitService, taskBranchSlug } from '../tasks/task-git.service.js';
+import type { TaskSetup } from '../tasks/task.types.js';
+import { describeSavedRef } from '../git/remote-ref-refresh.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import { OrchestratorBoard } from './board.service.js';
@@ -344,6 +346,12 @@ export class OrchestratorLaunches
       { behavior: 'immediate' },
     );
     void this.start(`lead:${lead.id}`);
+    // Assignments usually follow within seconds and start from the default
+    // base; begin its (possibly slow) refresh now so they join it.
+    void this.tasks
+      .repo(lead.repoId)
+      .then((repo) => this.git.prewarm(repo.path))
+      .catch(() => undefined);
     this.navigation.orchestratorChanged(lead.id);
     return this.board.summary(lead.id);
   }
@@ -541,9 +549,20 @@ export class OrchestratorLaunches
     const branchName = setup.branch ?? (await this.tasks.defaults(row.repoId, setup.name)).branchName;
     this.lifetime.signal.throwIfAborted();
     if (this.row(row.key).state !== 'preparing') throw new ConflictException('Launch already settled.');
-    return this.tasks.create(row.repoId, {
-      requestId, name: setup.name, branchName, baseRef: base, mode, checkoutMode: 'branch',
-    }, undefined, row.orchestratorId ?? undefined);
+    return this.tasks.create(
+      row.repoId,
+      {
+        requestId,
+        name: setup.name,
+        branchName,
+        baseRef: base,
+        mode,
+        checkoutMode: 'branch',
+        ...(setup.useSavedRef ? { useSavedRef: true } : {}),
+      },
+      undefined,
+      row.orchestratorId ?? undefined,
+    );
   }
 
   private async prepare(key: string) {
@@ -579,8 +598,16 @@ export class OrchestratorLaunches
     }
     let prepared = task;
     try {
-      if (row.taskId && prepared.taskState === 'failed' && !isLeadDirectory(prepared))
-        prepared = await this.tasks.retry(task.id);
+      if (
+        row.taskId &&
+        prepared.taskState === 'failed' &&
+        !isLeadDirectory(prepared)
+      )
+        // An explicit saved-base choice from start_tasks survives the retry.
+        prepared = await this.tasks.retry(
+          task.id,
+          setup.useSavedRef ? { useSavedRef: true } : {},
+        );
       while (prepared.taskState === 'preparing')
         prepared = (
           await this.tasks.waitForPreparation(
@@ -593,10 +620,7 @@ export class OrchestratorLaunches
       if (isHost) this.leadCheckouts.delete(task.id);
     }
     if (prepared.taskState !== 'ready' || prepared.archivedAt)
-      throw new ConflictException(
-        prepared.error?.message ??
-          'Task setup failed. Inspect its workspace and retry.',
-      );
+      throw new ConflictException(launchFailureMessage(prepared.error, setup));
     if (isHost && lead) this.navigation.orchestratorPreparationChanged(lead.id);
     const session = await this.tasks.openConversation(task.id);
     const canLaunch = () => {
@@ -667,7 +691,7 @@ export class OrchestratorLaunches
     const text =
       row.kind === 'assignment' && lead?.sessionId
         ? sessionAgentPrompt(
-            `${row.prompt}\nBase commit: ${prepared.startingCommit}\nTask #${task.id} · session #${session.id}`,
+            `${row.prompt}\nBase commit: ${prepared.startingCommit}${savedBaseNote(prepared.taskConfig)}\nTask #${task.id} · session #${session.id}`,
             {
               sessionId: lead.sessionId,
               taskId: lead.checkoutWorkspaceId ?? undefined,
@@ -724,5 +748,35 @@ export class OrchestratorLaunches
           : 'The provider did not confirm the launch.',
       );
     }
+  }
+}
+
+/** Launch failures reach the lead; name the saved base and how to use it. */
+export function launchFailureMessage(
+  error: Record<string, unknown> | null | undefined,
+  setup: { useSavedRef?: boolean },
+): string {
+  const message =
+    typeof error?.message === 'string'
+      ? error.message
+      : 'Task setup failed. Inspect its workspace and retry.';
+  if (
+    error?.code === 'fetch_failed' &&
+    typeof error.savedCommit === 'string' &&
+    !setup.useSavedRef
+  )
+    return `${message} To start from that saved revision instead, call start_tasks for this entry with useSavedRef: true.`;
+  return message;
+}
+
+/** Tells an assignment its base was not refreshed, with the commit's age. */
+export function savedBaseNote(taskConfig: string | null | undefined): string {
+  if (!taskConfig) return '';
+  try {
+    const saved = (JSON.parse(taskConfig) as TaskSetup).savedBase;
+    if (!saved?.commit) return '';
+    return ` (saved ${saved.ref.replace(/^refs\/remotes\//, '')} ${describeSavedRef(saved)}; the remote refresh was skipped, so it may be behind)`;
+  } catch {
+    return '';
   }
 }
