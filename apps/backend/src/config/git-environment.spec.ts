@@ -54,11 +54,13 @@ describe('Git repository environment isolation', () => {
       GIT_CONFIG_KEY_0: 'core.worktree',
       GIT_CONFIG_VALUE_0: foreign,
     });
-  });
+    // Fourteen Git processes per test can exceed Jest's 5 s default on Windows runners.
+  }, 30_000);
   afterEach(async () => {
     process.env = originalEnv;
     jest.restoreAllMocks();
-    await rm(root, { recursive: true, force: true });
+    // Windows may briefly keep a directory busy after a Git process exits.
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   });
 
   it('keeps discovery, scheduled reads and staging in the requested repository', async () => {
