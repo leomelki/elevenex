@@ -13,7 +13,7 @@ import {
   type ToolDefinition,
 } from './tool.types.js';
 import { envelopeToResult, errorToResult } from './result-envelope.js';
-import { ALL_TOOLS } from '../tools/index.js';
+import { orchestratorAuthority, orchestratorCatalog, noteOrchestratorAction } from './orchestrator-authority.js';
 import { NavigationEventsService } from '../../navigation/navigation-events.service.js';
 import { normalizeAutonomyMode } from '../../elevenex-agent/meta-agent-prompt.js';
 import {
@@ -56,11 +56,16 @@ export class ToolRegistryService {
   ) {}
 
   /** Register all known tools on a freshly created server. */
-  registerAll(server: McpServer, toolActivity?: (delta: 1 | -1) => void): void {
-    for (const tool of ALL_TOOLS) {
+  async catalogRole(token?:string) {
+    return this.services.orchestrators?.callerRole(await this.tokens.resolveSessionId(token)) ?? 'session';
+  }
+
+  registerAll(server: McpServer, toolActivity?: (delta: 1 | -1) => void, role:'lead'|'agent'|'session'='session'): void {
+    const catalog=orchestratorCatalog(role);
+    for (const tool of catalog) {
       this.registerOne(server, tool, toolActivity);
     }
-    this.logger.log(`Registered ${ALL_TOOLS.length} elevenex MCP tools`);
+    this.logger.log(`Registered ${catalog.length} elevenex MCP tools`);
   }
 
   private registerOne(
@@ -76,6 +81,8 @@ export class ToolRegistryService {
       try {
         const ctx = await this.buildContext(extra);
         this.enforceCaps(tool, ctx);
+        const handled=orchestratorAuthority(tool,args,ctx);
+        if(handled)return envelopeToResult(handled);
         args = await this.applyCurrentSessionScope(tool, args, ctx);
         this.enforceGuards(tool, args);
         await this.enforceSelfTarget(tool, args, ctx);
@@ -85,7 +92,8 @@ export class ToolRegistryService {
         // folder. Recheck containment immediately before executing side effects.
         await this.enforceSelfTarget(tool, args, ctx);
         const env = await tool.handler(args, ctx);
-        if (tool.mutates || tool.destructive) {
+        noteOrchestratorAction(tool,ctx);
+        if ((tool.mutates || tool.destructive) && tool.invalidatesNavigation !== false) {
           this.navEvents.invalidate();
         }
         return envelopeToResult(env);
@@ -267,14 +275,15 @@ export class ToolRegistryService {
     // it must remain available if the mission changes to plan autonomy.
     if (`${ELEVENEX_MCP_TOOL_PREFIX}${tool.name}` === CANCEL_FINISH_TASK_TOOL)
       return;
+    if (tool.usesHarnessExecutionPolicy) return;
     const risky =
       tool.destructive ||
       isDestructiveElevenexTool(`${ELEVENEX_MCP_TOOL_PREFIX}${tool.name}`);
     if (ctx.agentSessionId == null || (!risky && !tool.mutates)) return;
     const session = await this.services.sessions.findOne(ctx.agentSessionId);
-    if (session.surface !== 'agent' || session.activeAgentProvider === 'claude')
-      return;
+    if (session.surface !== 'agent') return;
     const mode = normalizeAutonomyMode(session.agentAutonomyMode);
+    if (session.activeAgentProvider === 'claude') return;
     if (mode === 'full' || (mode === 'review' && !risky)) return;
     ctx.signal.throwIfAborted();
     const approval = await ctx.human.requestApproval({

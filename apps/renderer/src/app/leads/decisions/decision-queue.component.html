@@ -1,0 +1,93 @@
+@let current = shown();
+<section class="queue" aria-labelledby="decision-queue-title">
+  <header class="bar">
+    <h2 id="decision-queue-title">
+      <ex-status-glyph status="attention" [size]="14" aria-hidden="true" />
+      Needs you
+      @if (current) {<span class="position">· {{ position().index }} of {{ position().total }}</span>}
+    </h2>
+    @if (current) {
+      <span class="steps">
+        <ex-icon-button icon="chevron-up" label="Previous (K)" size="sm" tooltipSide="bottom" [disabled]="position().index <= 1" (pressed)="step(-1)" />
+        <ex-icon-button icon="chevron-down" label="Next (J)" size="sm" tooltipSide="bottom" [disabled]="position().index >= position().total" (pressed)="step(1)" />
+      </span>
+    }
+  </header>
+
+  <div class="body">
+    @if (current; as shown) {
+      @let item = shown.item;
+      @switch (item.kind) {
+        @case ('decision') {
+          @if (currentDecision(); as decision) {
+            <ex-decision-card variant="focus" idPrefix="queue" [readOnly]="stale()" [decision]="decision" [lifecycle]="lifecycle()" [now]="now()"
+              [reviewAvailable]="reviewAvailable()" [reviewProgress]="reviewProgress()" [approvalNote]="approvalNote()"
+              (approvalNoteChange)="approvalNoteChange.emit($event)" (reviewRequested)="reviewRequested.emit($event)"
+              (answer)="!stale() && answer.emit($event)" (openLead)="openLead.emit($event)" (openSource)="openSession.emit($event)"
+              (openEvidence)="openEvidence.emit($event)" (openFile)="openFile.emit($event)" (openLink)="openLink.emit($event)"
+              (addNote)="addNote.emit($event)" (changePlan)="changePlan.emit($event)" />
+          } @else if (decisionError(); as error) {
+            <div class="item-card">
+              <h3 #itemHeading tabindex="-1">{{ item.decision.question }}</h3>
+              <p class="problem" role="alert"><ex-status-glyph status="failed" [size]="14" aria-hidden="true" />Couldn't load this decision. {{ error }}</p>
+              <div class="actions"><button exButton variant="secondary" size="sm" type="button" (click)="retryDecision.emit(item.decision.id)">Retry</button></div>
+            </div>
+          } @else {
+            <div class="item-card" aria-busy="true">
+              <h3 #itemHeading tabindex="-1">{{ item.decision.question }}</h3>
+              <ex-skeleton variant="rows" [count]="4" />
+            </div>
+          }
+          <nav class="links" aria-label="Where it came from">
+            <button class="link" type="button" (click)="openLead.emit(item.decision.lead.id)">
+              <ex-lead-mark size="xs" [hue]="item.decision.lead.project?.hue ?? 'steel'" />Open {{ item.decision.lead.title }}
+            </button>
+            @if (item.decision.source; as from) {
+              <span aria-hidden="true">·</span>
+              <button class="link" type="button" (click)="openSession.emit({ taskId: from.taskId, sessionId: from.sessionId })">Open {{ from.title }}</button>
+            }
+          </nav>
+        }
+        @case ('session') {
+          <div class="item-card">
+            <p class="kicker"><ex-status-glyph [status]="item.session.status" [size]="14" aria-hidden="true" />{{ item.context }}</p>
+            <h3 #itemHeading tabindex="-1">{{ item.session.title }}</h3>
+            @if (sessionCard()) {
+              <div class="projected"><ng-content select="[exQueueSessionCard]" /></div>
+            } @else {
+              <p class="hint">{{ item.session.status === 'failed' ? 'The agent stopped on an error.' : 'The agent is waiting for your answer in its session.' }}</p>
+            }
+            <div class="actions">
+              <button exButton [variant]="sessionCard() ? 'ghost' : 'primary'" size="sm" type="button" (click)="openSession.emit({ taskId: item.taskId, sessionId: item.session.id })">
+                Open session@if (!sessionCard()) {<ex-kbd aria-hidden="true">↵</ex-kbd>}
+              </button>
+            </div>
+          </div>
+        }
+        @case ('stuck') {
+          <div class="item-card stuck">
+            <p class="kicker"><ex-lead-mark size="sm" [hue]="item.stuck.lead.project?.hue ?? 'steel'" />{{ context(item) }}</p>
+            <h3 #itemHeading tabindex="-1"><ex-status-glyph status="failed" [size]="16" aria-hidden="true" />{{ title(item) }}</h3>
+            <p class="hint">
+              {{ item.stuck.reason === 'delivery' ? 'Elevenex keeps its updates and delivers them when you retry.' : 'Its last turn stopped. Its agents keep working and their updates wait for it.' }}
+              Nothing is lost.
+            </p>
+            <div class="actions">
+              <button exButton variant="ghost" size="sm" type="button" (click)="openLead.emit(item.stuck.lead.id)">Open lead</button>
+              <button exButton variant="primary" size="sm" type="button" (click)="retryLead.emit(item.stuck.lead.id)">
+                {{ item.stuck.reason === 'delivery' ? 'Retry delivery' : 'Retry' }}
+              </button>
+            </div>
+          </div>
+        }
+      }
+    } @else {
+      <div class="empty">
+        <ex-status-glyph status="done" [size]="20" aria-hidden="true" />
+        <h3 #emptyHeading tabindex="-1">Nothing waiting on you</h3>
+        @if (runningSummary(); as summary) {<p>{{ summary }}</p>}
+      </div>
+    }
+  </div>
+  <p class="visually-hidden" role="status" aria-live="polite">{{ announcement() }}</p>
+</section>

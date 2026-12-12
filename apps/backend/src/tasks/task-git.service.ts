@@ -2,15 +2,24 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
+  type OnModuleDestroy,
 } from '@nestjs/common';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { worktreeSimpleGit } from '../config/system-paths.js';
+import { copyCacheString } from '../git/git-cache.js';
+import { getElevenexDataRoot } from '../config/app-data-paths.js';
+import { BoundedLogFile } from '../backend-logs/bounded-log-file.js';
 import {
-  buildAugmentedEnv,
-  worktreeSimpleGit,
-} from '../config/system-paths.js';
-import { refreshCommitGraphAfterFetch } from '../git/commit-graph-refresh.js';
-import { execFileAsync } from '../terminal/async-process.js';
+  describeSavedRef,
+  gitRepositoryKey,
+  RemoteRefRefreshError,
+  remoteRefRefresher,
+  savedRefInfo,
+  type RemoteRefRefresher,
+  type SavedRefInfo,
+} from '../git/remote-ref-refresh.js';
 
 export interface WorktreeStatus {
   dirty: boolean;
@@ -33,20 +42,44 @@ export function taskBranchSlug(name: string): string {
   );
 }
 
+export function taskRemoteRef(
+  ref: string,
+  remotes: readonly string[],
+): { remote: string; branch: string; ref: string } | null {
+  if (ref.startsWith('refs/heads/')) return null;
+  const value = ref.replace(/^refs\/remotes\//, '');
+  let remote: string | undefined;
+  for (const name of remotes) {
+    if (value.startsWith(`${name}/`) && (!remote || name.length > remote.length))
+      remote = name;
+  }
+  return remote
+    ? {
+        remote,
+        branch: value.slice(remote.length + 1),
+        ref: `refs/remotes/${value}`,
+      }
+    : null;
+}
+
 @Injectable()
-export class TaskGitService {
+export class TaskGitService implements OnModuleDestroy {
+  private readonly logger = new Logger(TaskGitService.name);
   private readonly queues = new Map<string, Promise<unknown>>();
-  private readonly fetches = new Map<string, Promise<void>>();
+  /** Background prewarms stop with the backend; task waits stop with their task. */
+  private readonly lifetime = new AbortController();
+  /** Shared with change review so one ref is never fetched twice at once. */
+  protected readonly refresher: RemoteRefRefresher = remoteRefRefresher;
+  /**
+   * Refresh failures, readable after the fact even when backend stdio is
+   * discarded. The stored task error holds the same summary for the UI.
+   */
+  protected readonly refreshLog = new BoundedLogFile(() =>
+    path.join(getElevenexDataRoot(), 'logs', 'git-refresh.log'),
+  );
 
   async repositoryKey(repoPath: string): Promise<string> {
-    const common = (
-      await worktreeSimpleGit(repoPath).raw([
-        'rev-parse',
-        '--path-format=absolute',
-        '--git-common-dir',
-      ])
-    ).trim();
-    return fs.realpath(path.resolve(repoPath, common));
+    return gitRepositoryKey(repoPath);
   }
 
   async exclusive<T>(key: string, operation: () => Promise<T>): Promise<T> {
@@ -106,107 +139,171 @@ export class TaskGitService {
     ref: string,
   ): Promise<{ remote: string; branch: string; ref: string } | null> {
     if (ref.startsWith('refs/heads/')) return null;
-    const value = ref.replace(/^refs\/remotes\//, '');
     const remotes = await worktreeSimpleGit(repoPath).getRemotes();
-    const remote = remotes
-      .map((entry) => entry.name)
-      .sort((a, b) => b.length - a.length)
-      .find((name) => value.startsWith(`${name}/`));
-    return remote
-      ? {
-          remote,
-          branch: value.slice(remote.length + 1),
-          ref: `refs/remotes/${value}`,
-        }
-      : null;
+    return taskRemoteRef(
+      ref,
+      remotes.map(({ name }) => name),
+    );
   }
 
+  /**
+   * Refreshes a remote-tracking base before task setup. With `useSavedRef`
+   * the fetch is skipped and the saved revision, with its age, is returned so
+   * callers can surface that the base may be stale.
+   */
   async refresh(
     repoPath: string,
     ref: string,
     useSavedRef = false,
-  ): Promise<void> {
+    signal?: AbortSignal,
+  ): Promise<SavedRefInfo | null> {
     const target = await this.remoteRef(repoPath, ref);
-    if (!target || useSavedRef) return;
-    const key = `${await this.repositoryKey(repoPath)}:${target.ref}`;
-    let pending = this.fetches.get(key);
-    if (!pending) {
-      pending = execFileAsync(
-        'git',
-        [
-          'fetch',
-          '--no-tags',
-          target.remote,
-          `+refs/heads/${target.branch}:${target.ref}`,
-        ],
-        {
-          cwd: repoPath,
-          env: {
-            ...buildAugmentedEnv(process.env, repoPath),
-            GIT_TERMINAL_PROMPT: '0',
-            GCM_INTERACTIVE: 'never',
-          },
-          timeout: 30_000,
-          killSignal: 'SIGKILL',
-        },
-      ).then(() => {
-        refreshCommitGraphAfterFetch(repoPath, [target.ref]);
-      });
-      this.fetches.set(key, pending);
+    if (!target) return null;
+    if (useSavedRef) {
+      const saved = await savedRefInfo(repoPath, target.ref);
+      if (saved)
+        this.logger.log(
+          `Using saved ${target.ref} (${describeSavedRef(saved)}) in ${repoPath} without refreshing it.`,
+        );
+      return saved;
     }
     try {
-      await pending;
-    } catch {
-      let savedCommit: string | null = null;
-      try {
-        savedCommit = await this.resolve(repoPath, target.ref);
-      } catch {
-        /* No cached revision. */
+      await this.refresher.refresh(repoPath, target, {
+        signal,
+        repositoryKey: await this.repositoryKey(repoPath),
+      });
+      return null;
+    } catch (error) {
+      const failure =
+        error instanceof RemoteRefRefreshError
+          ? error
+          : new RemoteRefRefreshError(
+              'other',
+              error instanceof Error ? error.message : String(error),
+              {
+                exitCode: null,
+                signal: null,
+                stderr: '',
+                lastProgress: null,
+                durationMs: 0,
+              },
+            );
+      const saved = await savedRefInfo(repoPath, target.ref);
+      const savedText = saved
+        ? ` The saved revision is ${describeSavedRef(saved)}.`
+        : '';
+      const log = `Could not refresh ${target.ref} in ${repoPath} (${failure.reason}, exit ${failure.detail.exitCode ?? '-'}, signal ${failure.detail.signal ?? '-'}, ${Math.round(failure.detail.durationMs / 1000)}s): ${failure.message}${savedText}${failure.detail.stderr ? `\n${failure.detail.stderr}` : ''}`;
+      if (failure.reason === 'cancelled') this.logger.log(log);
+      else {
+        this.logger.warn(log);
+        void this.refreshLog.append(log);
       }
       throw new ConflictException({
         code: 'fetch_failed',
-        message: `Could not refresh ${ref}.`,
+        message: `Could not refresh ${ref}: ${failure.message}${savedText}`,
         ref,
-        savedCommit,
+        reason: failure.reason,
+        failure: failure.message,
+        detail: failure.detail,
+        savedCommit: saved?.commit ?? null,
+        savedCommittedAt: saved?.committedAt ?? null,
+        savedFetchedAt: saved?.fetchedAt ?? null,
       });
-    } finally {
-      if (this.fetches.get(key) === pending) this.fetches.delete(key);
     }
   }
 
+  /**
+   * Starts a background refresh of the base a coming task setup will use, so
+   * that setup joins the running fetch or finds the ref current. Callers pass
+   * the same ref their setup resolves. Attempts are spaced out per ref, with
+   * backoff after failures. Never throws; the promise only aids tests.
+   */
+  prewarm(repoPath: string, ref: string | null): Promise<void> {
+    return (async () => {
+      if (!ref) return;
+      const target = await this.remoteRef(repoPath, ref);
+      if (!target) return;
+      const repositoryKey = await this.repositoryKey(repoPath);
+      const wait = await this.refresher.prewarmWaitMs(
+        repoPath,
+        target,
+        repositoryKey,
+      );
+      if (wait > 0) return;
+      await this.refresher.refresh(repoPath, target, {
+        signal: this.lifetime.signal,
+        repositoryKey,
+      });
+    })().catch((error: unknown) => {
+      if (
+        error instanceof RemoteRefRefreshError &&
+        error.reason === 'cancelled'
+      )
+        return;
+      const message = `Background refresh of ${ref} in ${repoPath} failed${
+        error instanceof RemoteRefRefreshError ? ` (${error.reason})` : ''
+      }: ${error instanceof Error ? error.message : String(error)}`;
+      this.logger.debug(message);
+      // Prewarms start only when the per-ref backoff allows, which also
+      // bounds how often this is written.
+      void this.refreshLog.append(message);
+    });
+  }
+
+  onModuleDestroy(): void {
+    this.lifetime.abort();
+    // Fetches run in their own process groups; do not leave them behind.
+    this.refresher.abortAll();
+  }
+
   async defaultBase(repoPath: string): Promise<string | null> {
+    return (await this.branchDefaults(repoPath)).baseRef;
+  }
+
+  async branchDefaults(
+    repoPath: string,
+  ): Promise<{ baseRef: string | null; remotes: readonly string[] }> {
     const git = worktreeSimpleGit(repoPath);
-    const remotes = (await git.getRemotes()).sort((a, b) =>
+    // Only inspect candidate defaults, without reading every branch's subject
+    // or launching a rev-parse process for each missing candidate.
+    const [configuredRemotes, output] = await Promise.all([
+      git.getRemotes(),
+      git.raw([
+        'for-each-ref',
+        '--format=%(refname)%00%(symref)%00%(objecttype)',
+        'refs/remotes/*/HEAD',
+        'refs/remotes/*/main',
+        'refs/remotes/*/master',
+        'refs/heads/main',
+        'refs/heads/master',
+      ]),
+    ]);
+    const candidates = new Map(
+      output.split('\n').flatMap((line) => {
+        const [ref, target, type] = line.split('\0');
+        return type === 'commit' ? [[ref, target] as const] : [];
+      }),
+    );
+    const remotes = configuredRemotes.sort((a, b) =>
       a.name === 'origin'
         ? -1
         : b.name === 'origin'
           ? 1
           : a.name.localeCompare(b.name),
     );
-    for (const { name } of remotes) {
-      try {
-        const ref = (
-          await git.raw(['symbolic-ref', '-q', `refs/remotes/${name}/HEAD`])
-        ).trim();
-        await this.resolve(repoPath, ref);
-        return ref;
-      } catch {
-        /* Some clones lack a remote HEAD symref. */
-      }
+    const remoteNames = remotes.map(({ name }) => name);
+    for (const name of remoteNames) {
+      const target = candidates.get(`refs/remotes/${name}/HEAD`);
+      if (target) return { baseRef: target, remotes: remoteNames };
       for (const branch of ['main', 'master']) {
         const ref = `refs/remotes/${name}/${branch}`;
-        try {
-          await this.resolve(repoPath, ref);
-          return ref;
-        } catch {
-          /* Try next default. */
-        }
+        if (candidates.has(ref)) return { baseRef: ref, remotes: remoteNames };
       }
     }
-    for (const branch of ['main', 'master'])
-      if (await this.hasLocalBranch(repoPath, branch))
-        return `refs/heads/${branch}`;
-    return null;
+    const local = ['refs/heads/main', 'refs/heads/master'].find((ref) =>
+      candidates.has(ref),
+    );
+    return { baseRef: local ?? null, remotes: remoteNames };
   }
 
   /** A clean index can still belong to a paused rebase, bisect, or sequencer. */
@@ -279,17 +376,46 @@ export class TaskGitService {
   ): Promise<WorktreeStatus> {
     const git = worktreeSimpleGit(worktreePath);
     if (options.persistIndex) git.env('GIT_OPTIONAL_LOCKS', '1');
-    const [status, branch, head] = await Promise.all([
-      git.raw(['status', '--porcelain=v1', '--untracked-files=normal']),
-      git.raw(['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => ''),
-      this.resolve(worktreePath, 'HEAD'),
+    const output = await git.raw([
+      'status',
+      '--porcelain=v2',
+      '--branch',
+      '--no-ahead-behind',
+      // Task ownership needs dirty/conflict flags, not rename identities.
+      '--no-renames',
+      '-z',
+      '--untracked-files=normal',
     ]);
+    let branch: string | null = null;
+    let head: string | undefined;
+    let offset = 0;
+    // Headers precede file records. Read only those small fields instead of
+    // allocating one string per changed path in a very dirty repository.
+    while (output.startsWith('# ', offset)) {
+      const end = output.indexOf('\0', offset);
+      if (end === -1) throw new Error('Incomplete task status headers.');
+      const record = output.slice(offset, end);
+      if (record.startsWith('# branch.head ')) {
+        const value = record.slice('# branch.head '.length);
+        branch = value === '(detached)' ? null : copyCacheString(value);
+      } else if (record.startsWith('# branch.oid ')) {
+        head = copyCacheString(record.slice('# branch.oid '.length));
+      }
+      offset = end + 1;
+    }
+    if (!head || !/^[a-f0-9]{40,64}$/.test(head))
+      throw new BadRequestException(
+        'Could not find “HEAD”. Choose another branch or revision.',
+      );
+    const firstRecord = output.slice(offset, offset + 2);
+    // With --no-renames every pathname stays inside its prefixed record, so
+    // looking for a NUL-delimited unmerged prefix cannot match filename text.
+    if (offset < output.length && !/^[1u?] $/.test(firstRecord))
+      throw new Error('Unknown task status record.');
     return {
-      dirty: status.trim().length > 0,
-      conflicts: status
-        .split('\n')
-        .some((line) => /^(DD|AU|UD|UA|DU|AA|UU)/.test(line)),
-      branch: branch.trim() || null,
+      dirty: offset < output.length,
+      conflicts: firstRecord === 'u ' || output.includes('\0u ', offset),
+      branch,
       head,
     };
   }

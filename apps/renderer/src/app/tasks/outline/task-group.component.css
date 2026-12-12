@@ -1,0 +1,186 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+article {
+  position: relative;
+}
+header {
+  position: sticky;
+  /* Below the sidebar section heading that owns this task, when there is one. */
+  top: var(--outline-sticky-top, 0);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--outline-sticky-surface, var(--surface));
+  transition: background var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+header:hover,
+header:focus-within {
+  background: color-mix(in oklab, var(--surface-sunken) 65%, var(--surface));
+}
+/* The status sizes the resting row. Tools float over its trailing edge and leave the disclosure and + in place. */
+.task-trailing { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: flex-end; }
+.task-trailing.inspectable { min-width: var(--space-6); }
+.signals { display: flex; align-items: center; gap: var(--space-1); }
+.tools, .compact-tools {
+  position: absolute; right: 0; visibility: hidden; opacity: 0; border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--surface-sunken) 65%, var(--surface)); pointer-events: none;
+}
+.tools { padding-left: 2px; }
+.compact-tools { display: none; justify-content: center; align-items: center; width: var(--space-6); height: var(--space-6); padding: 0; border: 0; color: var(--ink-muted); cursor: pointer; }
+header:hover :is(.tools, .compact-tools) {
+  visibility: visible; opacity: 1; pointer-events: auto;
+  transition: visibility 0s var(--dur-fast), opacity var(--dur-fast) var(--dur-fast);
+}
+header:focus-within :is(.tools, .compact-tools) { visibility: visible; opacity: 1; pointer-events: auto; transition: none; }
+@container workspace-sidebar (max-width: 240px) {
+  .tools { display: none; }
+  .compact-tools { display: inline-flex; }
+}
+@media (hover: none) {
+  .tools { display: none; }
+  .compact-tools { display: inline-flex; position: static; visibility: visible; opacity: 1; pointer-events: auto; }
+}
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+.chevron {
+  flex: none;
+  color: var(--ink-muted);
+  transition: transform var(--dur-glide) var(--ease-glide);
+}
+.chevron.closed {
+  transform: rotate(-90deg);
+}
+.task-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+.title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 18px;
+  letter-spacing: -0.005em;
+}
+.temporary {
+  display: inline-flex;
+  flex: none;
+  color: var(--ink-muted);
+}
+.tree {
+  margin-left: 13px;
+  padding: 0 0 var(--space-1) var(--space-2);
+  box-shadow: inset 1px 0 0 var(--line);
+}
+.merged-summary {
+  padding-bottom: 2px;
+}
+.outline-action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-caption-size);
+  text-align: left;
+  cursor: pointer;
+}
+.outline-action:hover {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.fresh > header {
+  animation: fresh 1.6s var(--ease-out);
+}
+@keyframes fresh {
+  0%,
+  25% {
+    background: var(--accent-soft);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+  .fresh > header {
+    animation: none;
+  }
+}
+
+.toggle ex-repo-tag {
+  margin-left: 2px;
+  max-width: 84px;
+  min-width: 30px;
+  flex-shrink: 6;
+}
+.toggle:has(ex-repo-tag) .task-name {
+  flex: 1 1 auto;
+}
+.merged {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+}
+.merged-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.diff {
+  display: inline-flex;
+  gap: var(--space-1);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.diff-add {
+  color: var(--diff-add);
+}
+.diff-del {
+  color: var(--diff-del);
+}
+/* A depth destination on existing chrome; pickup never inserts a drop strip. */
+/* Dragging a child: the header is the task-level destination. */
+header.session-drop-ready { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--line-strong) 45%, transparent); }
+header.session-drop-root { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent); }
+header.session-drop-root .title { color: var(--accent); }

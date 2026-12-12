@@ -1,4 +1,8 @@
+import { TaskAppHost } from '../../task-apps/task-app-host.js';
+import { TaskArtefactsService } from '../../task-artefacts/task-artefacts.service.js';
+import { DesktopBrowserService } from '../../desktop-browser/desktop-browser.service.js';
 import { BranchesService } from '../../branches/branches.service.js';
+import { OrchestratorsService } from '../../orchestrators/orchestrators.service.js';
 import { Injectable } from '@nestjs/common';
 import { TasksService } from '../../tasks/tasks.service.js';
 import { ProjectsService } from '../../projects/projects.service.js';
@@ -14,7 +18,7 @@ import { WorkspacesService } from '../../workspaces/workspaces.service.js';
 import { GitService } from '../../git/git.service.js';
 import { ChangeReviewService } from '../../git/change-review.service.js';
 import { FilesService } from '../../files/files.service.js';
-import { ActionsService } from '../../actions/actions.service.js';
+import { AgentTerminalService } from '../../user-terminal/agent/agent-terminal.service.js';
 import { TodosService } from '../../todos/todos.service.js';
 import { ScratchpadService } from '../../scratchpad/scratchpad.service.js';
 import { WorktreeContextService } from '../../worktree-context/worktree-context.service.js';
@@ -22,6 +26,7 @@ import { AgentRuntimeRegistryService } from '../../agent-runtime/agent-runtime-r
 import { ConversationExportService } from '../../agent-runtime/conversation-export.service.js';
 import { AgentFocusService } from '../../agent-focus/agent-focus.service.js';
 import { DesktopPortForwardingGateway } from '../port-forwarding/desktop-port-forwarding.gateway.js';
+import { SessionEventSubscriptions } from '../session-event-subscriptions.js';
 
 /**
  * Injectable bag of the existing domain services the MCP tools reuse
@@ -30,6 +35,8 @@ import { DesktopPortForwardingGateway } from '../port-forwarding/desktop-port-fo
  */
 @Injectable()
 export class McpToolServices {
+  readonly sessionEvents = new SessionEventSubscriptions();
+
   constructor(
     readonly projects: ProjectsService,
     readonly repos: ReposService,
@@ -44,7 +51,6 @@ export class McpToolServices {
     readonly git: GitService,
     readonly changeReview: ChangeReviewService,
     readonly files: FilesService,
-    readonly actions: ActionsService,
     readonly todos: TodosService,
     readonly scratchpad: ScratchpadService,
     readonly worktreeContext: WorktreeContextService,
@@ -54,5 +60,10 @@ export class McpToolServices {
     readonly tasks: TasksService,
     readonly branches: BranchesService,
     readonly portForwarding: DesktopPortForwardingGateway,
+    readonly browsers: DesktopBrowserService,
+    readonly apps: TaskAppHost,
+    readonly artefacts: TaskArtefactsService,
+    readonly terminals: AgentTerminalService,
+    readonly orchestrators: OrchestratorsService,
   ) {}
 }

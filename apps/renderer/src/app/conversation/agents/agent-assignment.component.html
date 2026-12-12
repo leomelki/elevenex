@@ -1,0 +1,14 @@
+<section class="assignment" aria-label="Assignment">
+  <header>
+    <strong>Assignment</strong>
+    <button exButton variant="ghost" size="sm" type="button" [disabled]="controlsDisabled()" (click)="link($event)">
+      <ex-agent-mark [harness]="sender().session.selection?.provider" mark="A" />
+      <span>From {{ title() }}</span>
+    </button>
+    @if (time()) { <time>{{ time() }}</time> }
+  </header>
+  <div class="brief"><ng-content /></div>
+  <footer>
+    <span class="workspace"><ex-icon name="subtask" [size]="12" />Works in this task’s shared workspace</span>
+  </footer>
+</section>

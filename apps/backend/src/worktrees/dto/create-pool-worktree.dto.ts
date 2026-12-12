@@ -17,10 +17,7 @@ export class CreatePoolWorktreeDto {
   @IsOptional()
   path?: string;
 
-  /**
-   * Set once the human has acknowledged the "you have reached the worktree
-   * limit" warning and asked to create one anyway.
-   */
+  /** @deprecated Accepted for compatibility. Worktree creation is uncapped. */
   @IsBoolean()
   @IsOptional()
   confirmOverLimit?: boolean;

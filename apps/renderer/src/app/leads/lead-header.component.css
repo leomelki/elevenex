@@ -1,0 +1,120 @@
+:host { display: block; min-width: 0; container: lead-header / inline-size; }
+header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: calc(2 * var(--space-6) - 1px);
+  padding-inline: var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+.identity, .actions { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.identity { flex: 1; overflow: hidden; }
+.actions { flex: none; }
+/*
+ * Shrink order: the chip yields first, down to its icon; the title never shrinks
+ * while the chip can (fractional flex shares would ellipsize it), and is capped
+ * so the chip's icon always fits beside it.
+ */
+h1 {
+  flex: none;
+  /* Leaves exactly the mark (26px), the chip's icon box (20px) and their two gaps. */
+  max-width: calc(100% - 46px - 2 * var(--space-2));
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-title-size);
+  font-weight: var(--text-title-weight);
+  line-height: var(--text-title-line);
+  letter-spacing: var(--text-title-tracking);
+}
+.checkout {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 0 1 auto;
+  min-width: calc(12px + 2 * var(--space-1));
+  overflow: hidden;
+  min-height: var(--space-6);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+  color: var(--ink-muted);
+  font: var(--text-mono-meta-weight) var(--text-mono-meta-size) / var(--text-mono-meta-line) var(--font-mono);
+  white-space: nowrap;
+}
+.has-completion h1 { flex: 0 1 auto; min-width: 0; max-width: none; }
+.goal-completion {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-6);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-size: var(--text-caption-size);
+  font-weight: var(--text-ui-weight);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+.completion-detail { color: var(--ink-muted); font-weight: var(--text-caption-weight); }
+.progress, .more {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.more { justify-content: center; width: var(--control-height); padding: 0; }
+.progress:hover, .more:hover, .more[aria-expanded='true'] { background: var(--surface-sunken); color: var(--ink); }
+.checkout ex-icon { flex: none; }
+.chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.checkout:focus-visible, .progress:focus-visible, .more:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+.divider { width: 1px; height: 18px; margin-inline: var(--space-1); background: var(--line); }
+
+/* The progress label goes before anything else shrinks. */
+@container lead-header (max-width: 880px) {
+  ex-lead-progress { --lead-progress-label-display: none; }
+}
+@container lead-header (max-width: 760px) {
+  .has-completion .chip-text { display: none; }
+}
+@container lead-header (max-width: 520px) {
+  .has-completion .progress-preview { display: none; }
+  .has-completion .checkout, .has-completion .progress, .has-completion .divider, .completion-detail { display: none; }
+}
+@container lead-header (max-width: 400px) {
+  .progress-preview { display: none; }
+}
+@container lead-header (max-width: 300px) {
+  header.has-completion {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'mark title actions' 'completion completion completion';
+    row-gap: var(--space-1);
+    padding-block: var(--space-1) var(--space-2);
+  }
+  .has-completion .identity { display: contents; }
+  .has-completion ex-lead-mark { grid-area: mark; }
+  .has-completion h1 { grid-area: title; }
+  .has-completion .actions { grid-area: actions; }
+  .goal-completion { grid-area: completion; justify-self: start; }
+}
+
+.lead-menu { min-width: 240px; }
+.lead-menu .name { flex: 1; }
+.lead-menu .value { color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.lead-menu .sub { color: var(--ink-muted); }
+.lead-menu.autonomy { width: 300px; }
+.option { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.detail { color: var(--ink-muted); font-size: var(--text-caption-size); line-height: var(--text-caption-line); white-space: normal; }
+.separator { height: 1px; margin: var(--space-1) 0; background: var(--line); }

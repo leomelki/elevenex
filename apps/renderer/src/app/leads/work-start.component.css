@@ -1,0 +1,92 @@
+:host { display: flex; flex: 1; min-height: 0; overflow: auto; }
+.start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: var(--chat-max);
+  /* Anchored from the top, not centered: the hint and examples fold below the composer without moving it. */
+  margin: 0 auto;
+  padding: max(var(--space-8), 14vh) var(--space-6) var(--space-8);
+  text-align: center;
+  animation: rise var(--dur-slow) var(--ease-out);
+}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+.switch { margin-bottom: var(--space-6); }
+.mark { display: grid; width: 44px; height: 44px; }
+.tile { grid-area: 1 / 1; transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out); }
+.tile.task {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+}
+:host([data-mode='task']) .tile.lead, :host([data-mode='lead']) .tile.task { opacity: 0; transform: scale(0.86); }
+h1 {
+  margin: var(--space-4) 0 var(--space-2);
+  font-size: var(--text-display-size);
+  font-weight: var(--text-display-weight);
+  line-height: var(--text-display-line);
+  letter-spacing: var(--text-display-tracking);
+}
+/* Both lines share one cell, so the taller one sets the height and switching never moves the composer. */
+.lede {
+  display: grid;
+  max-width: 54ch;
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+}
+.line { grid-area: 1 / 1; transition: opacity var(--dur-base) var(--ease-out), visibility var(--dur-base); }
+:host([data-mode='task']) .line.lead, :host([data-mode='lead']) .line.task { opacity: 0; visibility: hidden; }
+.composer { width: 100%; margin-top: var(--space-6); text-align: left; }
+ex-fold { width: 100%; }
+.hint, .error, .notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding-top: var(--space-3);
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+}
+.error { color: var(--danger); }
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px var(--space-1) 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.link:hover:not(:disabled) { background: var(--accent-soft); }
+.link:disabled { opacity: 0.45; cursor: default; }
+.examples { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin: 0; padding: var(--space-4) 0 0; list-style: none; }
+.examples button {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-caption-size);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
+}
+.examples button:hover { background: var(--surface-sunken); color: var(--ink); }
+.link:focus-visible, .examples button:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+@media (prefers-reduced-motion: reduce) {
+  .start { animation: none; }
+  .tile, .line, .examples button { transition: none; }
+}

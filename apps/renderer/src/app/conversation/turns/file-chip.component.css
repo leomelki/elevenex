@@ -1,0 +1,95 @@
+:host {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-2);
+  font: var(--text-caption-size)/var(--text-caption-line) var(--font-sans);
+  color: var(--ink-muted);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+button:hover {
+  background: var(--surface-sunken);
+}
+button:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
+.status {
+  flex: none;
+  color: var(--ink-muted);
+}
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-weight: 500;
+}
+/* The folder only takes space the name leaves, so it elides before the name does. */
+.folder {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.counts {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  font: var(--text-mono-meta-size)/var(--text-mono-meta-line) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.add,
+.status[data-status="A"] {
+  color: var(--diff-add);
+}
+.del,
+.status[data-status="D"] {
+  color: var(--diff-del);
+}
+
+/* Row: one aligned line of a list. The list owns the frame. */
+:host([data-appearance="row"]) {
+  display: flex;
+}
+:host([data-appearance="row"]) button {
+  width: 100%;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:host([data-appearance="row"]) button:hover {
+  background: var(--surface-sunken);
+}
+:host([data-appearance="row"]) .status {
+  display: inline-flex;
+  justify-content: center;
+  width: 14px;
+  font: var(--text-mono-meta-size)/var(--text-mono-meta-line) var(--font-mono);
+}
+:host([data-appearance="row"]) .counts {
+  margin-inline-start: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+}

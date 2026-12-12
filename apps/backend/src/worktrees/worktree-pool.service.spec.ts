@@ -12,7 +12,6 @@ import {
   WorktreePoolService,
 } from './worktree-pool.service.js';
 import { ClaudeHooksService } from '../claude-hooks/claude-hooks.service.js';
-import { SettingsService } from '../settings/settings.service.js';
 import { worktreeSimpleGit } from '../config/system-paths.js';
 import { isMissingWorktreePath } from './worktree-path.js';
 
@@ -66,9 +65,6 @@ describe('WorktreePoolService', () => {
   >;
   let claudeHooksServiceMock: jest.Mocked<
     Pick<ClaudeHooksService, 'getStatus'>
-  >;
-  let settingsServiceMock: jest.Mocked<
-    Pick<SettingsService, 'getMaxWorktreesPerRepo'>
   >;
   let gitMock: {
     raw: jest.Mock;
@@ -134,11 +130,6 @@ describe('WorktreePoolService', () => {
     claudeHooksServiceMock = {
       getStatus: jest.fn().mockReturnValue('running'),
     };
-    settingsServiceMock = {
-      // 0 = no cap, so the tests below exercise the pool logic itself; the
-      // limit gets its own describe block.
-      getMaxWorktreesPerRepo: jest.fn().mockResolvedValue(0),
-    };
     gitMock = {
       raw: jest.fn(async (args: string[]) => {
         if (args[0] === 'rev-parse' && args[1] === 'stash@{0}')
@@ -160,7 +151,6 @@ describe('WorktreePoolService', () => {
       sessionsServiceMock as unknown as SessionsService,
       projectsServiceMock as unknown as ProjectsService,
       claudeHooksServiceMock as unknown as ClaudeHooksService,
-      settingsServiceMock as unknown as SettingsService,
     );
   });
 
@@ -265,6 +255,13 @@ describe('WorktreePoolService', () => {
               row.linkStatus === 'unlinked' &&
               row.taskState === 'failed' &&
               row.poolWorktreeId === null,
+          ),
+      ).toBe(true);
+      expect(
+        preserved
+          .filter((row) => !row.isDefault)
+          .every(
+            (row) => JSON.parse(row.taskError!).code === 'environment_missing',
           ),
       ).toBe(true);
       expect(await db.select().from(schema.sessions)).toEqual([session]);
@@ -480,16 +477,15 @@ describe('WorktreePoolService', () => {
     const featurePath = FEATURE_PATH;
     gitMock.status
       .mockReset()
-      .mockResolvedValueOnce({
-        current: 'main',
-        isClean: () => true,
-        conflicted: [],
-      })
-      .mockResolvedValueOnce({
-        current: 'feature',
-        isClean: () => false,
-        conflicted: ['src/x.ts'],
-      });
+      .mockImplementation(async (cwd: string) => ({
+        current: cwd === REPO_PATH ? 'main' : 'feature',
+        isClean: () => cwd === REPO_PATH,
+        conflicted: cwd === REPO_PATH ? [] : ['src/x.ts'],
+      }));
+    // Concurrent status reads may arrive in either order; identify the checkout.
+    jest.mocked(worktreeSimpleGit).mockImplementation(cwd => ({
+      ...gitMock, status: () => gitMock.status(cwd),
+    }) as never);
 
     const items = await service.listForRepo(repo);
     pathExists.mockRestore();
@@ -862,63 +858,37 @@ describe('WorktreePoolService', () => {
     expect(feature.owner).toBeNull();
     expect(feature.projectWorkspace?.linkStatus).toBe('unlinked');
   });
-  describe('worktree limit', () => {
-    it("does not count the repo's own working tree against the limit", async () => {
-      settingsServiceMock.getMaxWorktreesPerRepo.mockResolvedValue(1);
 
-      // The pool holds the main working tree plus one real worktree, so a cap
-      // of 1 is exactly met — not exceeded by the main tree tagging along.
-      await expect(service.getWorktreeQuota(repo)).resolves.toEqual({
-        limit: 1,
-        count: 1,
-        atLimit: true,
-      });
+  it('reports an uncapped quota and excludes the main checkout from the count', async () => {
+    await expect(service.getWorktreeQuota(repo)).resolves.toEqual({
+      limit: 0,
+      count: 1,
+      atLimit: false,
+    });
+  });
+
+  it('creates a pool worktree without confirmation past a saved limit', async () => {
+    await db.insert(schema.appSettings).values({ id: 1, maxWorktreesPerRepo: 1 });
+    const newPath = path.resolve('/repo-extra');
+    gitMock.raw.mockImplementationOnce(async () => {
+      worktreesServiceMock.listWorktrees.mockResolvedValue([
+        mainWorktree,
+        featureWorktree,
+        { ...featureWorktree, path: newPath, branch: 'extra' },
+      ]);
+      return '';
     });
 
-    it('reports headroom below the limit', async () => {
-      settingsServiceMock.getMaxWorktreesPerRepo.mockResolvedValue(4);
-
-      await expect(service.getWorktreeQuota(repo)).resolves.toEqual({
-        limit: 4,
-        count: 1,
-        atLimit: false,
-      });
-    });
-
-    it('never reaches the limit when it is disabled', async () => {
-      settingsServiceMock.getMaxWorktreesPerRepo.mockResolvedValue(0);
-
-      const quota = await service.getWorktreeQuota(repo);
-      expect(quota.atLimit).toBe(false);
-      await expect(
-        service.assertWithinWorktreeLimit(repo),
-      ).resolves.toMatchObject({ atLimit: false });
-    });
-
-    it('blocks an unconfirmed creation at the limit and says by how much', async () => {
-      settingsServiceMock.getMaxWorktreesPerRepo.mockResolvedValue(1);
-
-      await expect(
-        service.createForRepo(repo, { name: 'extra', startPoint: 'main' }),
-      ).rejects.toMatchObject({
-        response: expect.objectContaining({
-          code: 'worktree_limit_reached',
-          limit: 1,
-          count: 1,
-        }),
-      });
-      // Rejected before git was asked to do anything.
-      expect(gitMock.raw).not.toHaveBeenCalledWith(
-        expect.arrayContaining(['worktree', 'add']),
-      );
-    });
-
-    it('lets a confirmed creation through at the limit', async () => {
-      settingsServiceMock.getMaxWorktreesPerRepo.mockResolvedValue(1);
-
-      await expect(
-        service.assertWithinWorktreeLimit(repo, true),
-      ).resolves.toMatchObject({ atLimit: true });
-    });
+    await expect(
+      service.createForRepo(repo, {
+        name: 'extra',
+        path: newPath,
+        startPoint: 'main',
+        branchName: 'extra',
+      }),
+    ).resolves.toMatchObject({ name: 'extra', path: newPath, managed: true });
+    expect(gitMock.raw).toHaveBeenCalledWith([
+      'worktree', 'add', newPath, '-b', 'extra', 'main',
+    ]);
   });
 });

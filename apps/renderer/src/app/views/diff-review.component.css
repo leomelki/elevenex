@@ -1,0 +1,55 @@
+:host { display: block; height: 100%; min-height: 0; }
+.review { display: flex; flex-direction: column; height: 100%; min-height: 0; outline: none; background: var(--surface); container-type: inline-size; }
+.review:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.toolbar { display: flex; flex: none; align-items: center; gap: var(--space-1); min-height: calc(var(--control-height) + var(--space-2)); padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line); }
+.file-navigation, .review-tools { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.file-navigation { flex: 1; }
+.review-tools { flex: none; margin-left: auto; }
+.jump:disabled, .modes button:disabled { opacity: .45; cursor: default; }
+.jump { display: flex; flex: 0 1 auto; align-items: center; gap: var(--space-2); min-width: 0; height: var(--control-height); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); font: inherit; font-size: var(--text-caption-size); font-weight: 600; cursor: pointer; }
+.jump > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jump ex-icon { flex: none; color: var(--ink-muted); }
+.jump:hover:not(:disabled) { background: var(--surface-sunken); }
+.jump:focus-visible, .modes button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.viewed-count { margin-left: auto; padding-inline: var(--space-1); color: var(--ink-muted); font-size: var(--text-overline-size); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.viewed-count.complete { color: var(--accent); }
+.modes { display: flex; gap: var(--space-1); padding: var(--space-1); border-radius: var(--radius-sm); background: var(--surface-sunken); }
+.modes button { min-height: var(--space-6); border: 0; border-radius: var(--radius-xs); padding: 0 var(--space-2); background: transparent; color: var(--ink-muted); font: inherit; font-size: var(--text-caption-size); cursor: pointer; }
+.modes button[aria-pressed="true"] { color: var(--ink); background: var(--surface-raised); box-shadow: var(--shadow-raised); }
+.main { display: flex; flex: 1; min-height: 0; }
+.toolbar-fold { flex: none; }
+/* The navigator's contents hang from its moving edge, so they slide out from
+   behind the diff column instead of being uncovered by it. */
+aside { display: flex; flex-direction: column; align-items: flex-end; width: 0; flex: none; overflow: hidden; opacity: 0; box-shadow: inset -1px 0 transparent; }
+.navigator aside { width: 264px; opacity: 1; box-shadow: inset -1px 0 var(--line); }
+/* Entering or leaving wider review moves the column with the panel, on its curve and duration. */
+.layout-motion aside { transition: width var(--dur-slow) var(--ease-in-out), opacity var(--dur-fast) var(--ease-in), box-shadow var(--dur-fast) var(--ease-in); }
+.layout-motion.navigator aside { transition: width var(--dur-slow) var(--ease-in-out), opacity var(--dur-slow) var(--ease-out) 40ms, box-shadow var(--dur-base) var(--ease-out); }
+.navigator-head { flex: none; display: flex; flex-direction: column; gap: var(--space-2); width: 264px; box-sizing: border-box; padding: var(--space-3) var(--space-3) var(--space-1); }
+aside ex-change-list { flex: 1; min-height: 0; width: 264px; padding: 0 var(--space-2) var(--space-2); box-sizing: border-box; }
+.filter { display: flex; align-items: center; gap: var(--space-2); min-width: 0; height: var(--control-height); padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--ink-muted); background: var(--surface); transition: border-color var(--dur-fast) var(--ease-out); }
+.filter:focus-within { border-color: var(--accent); }
+.filter input { flex: 1; min-width: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ink); font: var(--text-caption-size)/var(--text-ui-line) var(--font-sans); }
+.filter input::placeholder { color: var(--ink-muted); }
+.progress { display: grid; grid-template-columns: 1fr auto; row-gap: var(--space-1); padding-inline: var(--space-1); color: var(--ink-muted); font-size: var(--text-overline-size); font-variant-numeric: tabular-nums; }
+.progress i { grid-column: 1 / -1; height: 2px; border-radius: var(--radius-full); overflow: hidden; background: var(--line); }
+.progress b { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width var(--dur-base) var(--ease-out); }
+.scroller { flex: 1; min-width: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
+.stream { --inset: var(--space-2); --end-inset: var(--space-6); display: flex; flex-direction: column; gap: var(--inset); padding: calc(var(--inset) + var(--before, 0px)) var(--inset) calc(var(--end-inset) + var(--after, 0px)); }
+.roomy .stream { --inset: var(--space-4); --end-inset: var(--space-8); }
+.placeholder { box-sizing: border-box; padding: var(--space-3); background: var(--surface-sunken); border-radius: var(--radius-sm); }
+.layout-motion .stream { transition: gap var(--dur-slow) var(--ease-in-out), padding-inline var(--dur-slow) var(--ease-in-out); }
+.stream:empty { display: none; }
+.empty { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100%; gap: var(--space-2); padding: var(--space-8); box-sizing: border-box; color: var(--ink-muted); font-size: var(--text-ui-size); text-align: center; }
+.empty p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.file-menu { display: flex; flex-direction: column; gap: var(--space-2); width: min(360px, calc(100vw - var(--space-8))); height: 360px; max-height: 70vh; padding: var(--space-2); box-sizing: border-box; border-radius: var(--radius-md); background: var(--surface-raised); color: var(--ink); box-shadow: var(--shadow-pop), inset 0 0 0 1px var(--line); }
+.file-menu h3 { display: flex; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--space-2) 0; font-size: var(--text-ui-size); font-weight: 600; }
+.file-menu h3 small { color: var(--ink-muted); font-size: inherit; font-weight: 400; }
+.file-menu ex-change-list { flex: 1; min-height: 0; height: auto; }
+.file-menu p { margin: auto; color: var(--ink-muted); font-size: var(--text-caption-size); }
+@container (max-width: 600px) {
+  .toolbar { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .layout-motion aside, .layout-motion.navigator aside, .layout-motion .stream, .filter, .progress b { transition: none; }
+}

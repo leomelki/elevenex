@@ -1,9 +1,9 @@
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { createWriteStream } from 'node:fs';
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
+import { createRequire } from 'node:module';
 import { pipeline as streamPipeline } from 'node:stream/promises';
 import { Subject } from 'rxjs';
 import { SettingsService } from '../../settings/settings.service.js';
@@ -25,6 +25,9 @@ import {
   type LocalWhisperModelSpec,
 } from './whisper-catalog.js';
 import { describeUnsupportedPlatform } from './whisper-platform.js';
+import { getElevenexDataRoot } from '../../config/app-data-paths.js';
+import { runtimeComponents } from '../../config/runtime-components.js';
+import { getBackendRuntimeRoot } from '../../config/runtime-paths.js';
 
 /**
  * Weights live under the user's home rather than inside the app bundle so they
@@ -38,7 +41,7 @@ import { describeUnsupportedPlatform } from './whisper-platform.js';
 function resolveCacheDir(): string {
   return (
     process.env.ELEVENEX_WHISPER_CACHE_DIR?.trim() ||
-    join(homedir(), '.elevenex', 'whisper-models')
+    join(getElevenexDataRoot(), 'whisper-models')
   );
 }
 
@@ -679,9 +682,18 @@ export class LocalWhisperService implements OnModuleDestroy {
     }
 
     this.transformersPromise = (async () => {
+      const component = await runtimeComponents.ensure('onnx').catch((error: unknown) => {
+        this.transformersPromise = null;
+        // A temporary release download failure must leave local model setup retryable.
+        throw new SpeechToTextProviderError(describeError(error));
+      });
       try {
-        const transformers =
-          (await import('@huggingface/transformers')) as unknown as TransformersModule;
+        const require = createRequire(__filename);
+        const transformers = component
+          ? (require(join(getBackendRuntimeRoot(), 'whisper.cjs')) as (onnx: unknown) => TransformersModule)(
+              require(join(component, 'node_modules', 'onnxruntime-node')),
+            )
+          : (await import('@huggingface/transformers')) as unknown as TransformersModule;
 
         transformers.env.cacheDir = this.cacheDir;
         // Resolve strictly through our cache directory. Transformers.js

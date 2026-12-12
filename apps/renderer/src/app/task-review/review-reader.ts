@@ -1,0 +1,77 @@
+import { Injectable, inject } from '@angular/core';
+import type { BackendResult, CodeTarget, SessionChatChangesPage, SessionChatChangeSource, TaskReviewComparison,
+  TaskReviewContextRead, TaskReviewFile, TaskReviewFilePage, TaskReviewPage } from '@elevenex/shared';
+import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { SessionChatClient } from '../backend/session-chat-client.service';
+
+export interface ChatReviewTarget extends CodeTarget {
+  readonly sessionId: number;
+  readonly turnId: string;
+  readonly path?: string;
+}
+export type ReviewTarget = CodeTarget | ChatReviewTarget;
+export type ReviewComparison = TaskReviewComparison | 'turn';
+export interface ReviewPage extends Omit<SessionChatChangesPage, 'turnId' | 'files'> {
+  readonly head?: string | null;
+  readonly turnId?: string;
+  readonly files: readonly TaskReviewFile[];
+  readonly description?: string;
+  readonly guard?: TaskReviewPage['guard'];
+}
+export interface ReviewSource {
+  readonly target: ReviewTarget;
+  readonly comparison: ReviewComparison;
+  readonly evidence: SessionChatChangeSource;
+  readonly forceLoad: boolean;
+}
+type ReviewContent = NonNullable<SessionChatChangesPage['content']> & Partial<Pick<TaskReviewFilePage, 'notice' | 'fileRevision' | 'gaps'>>;
+
+const disconnected = { ok: false, error: { code: 'transport', message: 'Could not load changes from the task machine.' } } as const;
+
+@Injectable()
+export class ReviewReader {
+  private readonly chat = inject(SessionChatClient);
+  readonly bridge = inject(ELEVENEX_BRIDGE);
+
+  async list(source: ReviewSource, requestId: string, offset: number, query?: string, path?: string, revision?: string): Promise<BackendResult<ReviewPage>> {
+    const { target, comparison, forceLoad } = source;
+    if (comparison === 'turn') {
+      if (!('turnId' in target)) return disconnected;
+      return this.chat.changes(target.scopeId, { ...target, requestId, offset, source: source.evidence, path, query, revision });
+    }
+    try {
+      const result = await this.bridge.taskReviewList?.(target.scopeId, {
+        taskId: target.taskId, comparison, requestId, offset, query, revision, forceLoad,
+      });
+      if (!result?.ok) return result ?? disconnected;
+      const page = result.value;
+      const branch = page.branch || 'Detached HEAD';
+      const base = page.base && /^[a-f0-9]{40,64}$/.test(page.base) ? 'Task start ' + page.base.slice(0, 8) : page.base ?? 'HEAD';
+      const description = comparison === 'branch' ? `${base} → ${branch} (working tree)` : comparison === 'last-commit'
+        ? [branch, page.head?.slice(0, 8)].filter(Boolean).join(' · ') : branch;
+      return { ok: true, value: { ...page, content: null, description } };
+    } catch { return disconnected; }
+  }
+
+  async file(source: ReviewSource, requestId: string, page: ReviewPage, path: string, offset: number, forceFileLoad: boolean, fileRevision?: string, context?: TaskReviewContextRead): Promise<BackendResult<ReviewContent>> {
+    const { target, comparison, forceLoad } = source;
+    if (comparison === 'turn') {
+      if (context || !('turnId' in target)) return disconnected;
+      const result = await this.chat.changes(target.scopeId, { ...target, requestId, offset: page.offset,
+        path, lineOffset: offset, revision: page.revision, source: source.evidence });
+      if (!result.ok) return result;
+      const { content, revision } = result.value;
+      if (!content || content.path !== path || revision !== page.revision) return disconnected;
+      return { ok: true, value: content };
+    }
+    try {
+      return await this.bridge.taskReviewFile?.(target.scopeId, { taskId: target.taskId, comparison, requestId, path,
+        offset, revision: page.revision, forceLoad, forceFileLoad, fileRevision, context }) ?? disconnected;
+    } catch { return disconnected; }
+  }
+
+  cancel(source: ReviewSource, id: string): void {
+    if (source.comparison === 'turn') this.chat.cancel(source.target.scopeId, id);
+    else void this.bridge.taskReviewCancel?.(source.target.scopeId, id).catch(() => undefined);
+  }
+}

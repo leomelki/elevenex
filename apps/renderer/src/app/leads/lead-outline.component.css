@@ -1,0 +1,218 @@
+:host { display: block; min-width: 0; }
+ul { list-style: none; margin: 0; padding: 0; }
+/*
+ * The heading sticks while the leads pass beneath it: its spacing band scrolls
+ * away, the label stays, and lead task headers stick just below it. The owner
+ * supplies the shared metrics (see WorkspaceNavigation).
+ */
+h3 {
+  position: sticky;
+  top: calc(-1 * var(--outline-heading-gap, var(--space-4)));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: content-box;
+  height: var(--outline-heading-height, 22px);
+  margin: 0;
+  padding: var(--outline-heading-gap, var(--space-4)) var(--space-1) 0;
+  background: var(--outline-sticky-surface, var(--surface));
+}
+/* Folded: the combined signal sits at the end, left of the hover +, so nothing shifts when it appears. */
+h3 > .combined { margin-right: var(--space-1); }
+h3 > .combined ~ .add { margin-left: 0; }
+.heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-overline-size);
+  font-weight: var(--text-overline-weight);
+  line-height: var(--text-overline-line);
+  letter-spacing: var(--text-overline-tracking);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.heading:hover { color: var(--ink); }
+.count { font-weight: 500; font-variant-numeric: tabular-nums; opacity: 0.8; }
+.chevron { flex: none; color: var(--ink-muted); transition: transform var(--dur-glide) var(--ease-glide); }
+.chevron.closed { transform: rotate(-90deg); }
+.add {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: auto;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.add:hover { background: var(--surface-sunken); color: var(--ink); }
+/* The sidebar head's New is the main way in; this + appears on hover and focus. */
+@media (hover: hover) {
+  .add { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+  section:hover .add, section:focus-within .add { opacity: 1; }
+}
+button:focus-visible, [tabindex='-1']:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+
+.leads { display: flex; flex-direction: column; gap: 1px; }
+/*
+ * One surface per lead: hover and selection cover the chevron, the mark, the
+ * title and the caption alike. Columns (from the row's left edge): chevron
+ * 4–16, mark 22–42, text from 50. Entries and fold rows below reuse the text
+ * column, so every title in the section starts on the same line.
+ */
+/*
+ * An open lead's row sticks below the section heading while its tasks pass
+ * beneath, so you always know whose tasks you are reading; those tasks'
+ * headers stick below the row (7 + 20 + 7px, plus the caption line).
+ */
+.lead-row {
+  position: sticky;
+  top: var(--outline-sticky-top, 0px);
+  /* Above its task headers (3), below the section heading (5). */
+  z-index: 4;
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  background: var(--outline-sticky-surface, var(--surface));
+  transition: background var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
+}
+.lead.open > ex-fold { --outline-sticky-top: calc(var(--outline-heading-height, 0px) + 34px + var(--text-caption-line)); }
+.lead-row:hover { background: var(--surface-sunken); }
+.lead-row.current { background: var(--surface-raised); box-shadow: var(--shadow-raised); }
+.fold {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.fold:hover, .fold:hover .chevron { color: var(--ink); }
+.select {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  grid-template-rows: 20px auto;
+  align-items: center;
+  column-gap: var(--space-2);
+  min-width: 0;
+  padding: 7px var(--space-2) 7px 2px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.select ex-lead-mark { grid-area: 1 / 1; }
+.title {
+  grid-area: 1 / 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.select ex-lead-signal { grid-area: 1 / 3; }
+/* The caption folds in under the title, inside the row, only while the lead is open. */
+.caption-fold {
+  grid-area: 2 / 2 / 3 / 4;
+  display: grid;
+  grid-template-rows: 0fr;
+  min-width: 0;
+  transition: grid-template-rows var(--dur-glide) var(--ease-glide);
+}
+.lead.open > .lead-row .caption-fold { grid-template-rows: 1fr; }
+.caption {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+  /* EaseSwap keeps its words unbroken, so a long caption fades at the edge; the full text is in the row's tooltip and name. */
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--space-4)), transparent);
+}
+
+.entries {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0 var(--space-1) 28px;
+}
+.entries.done { padding: 0; }
+.task-entry { position: relative; border-radius: var(--radius-sm); }
+.planned, .fold-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 var(--space-2) 0 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-base) var(--ease-out);
+}
+.planned:hover, .fold-row:hover { background: var(--surface-sunken); color: var(--ink); }
+.planned[aria-current='true'] { background: var(--surface-raised); box-shadow: var(--shadow-raised); color: var(--ink); }
+/* A planned entry's glyph sits in the task rows' chevron column, its title on the text column. */
+.planned .glyph { width: 12px; justify-content: center; }
+.entry-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trailing {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption-size);
+}
+.fold-row .chevron { width: 12px; }
+.entry-fold { height: 26px; }
+/* The next page loads as this 1px line nears the visible edge. */
+.reach-end { height: 1px; }
+.loading-more {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding-left: 50px;
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+}
+.fold-label { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; }
+.combined { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; font-size: var(--text-caption-size); font-variant-numeric: tabular-nums; }
+.part { display: inline-flex; align-items: center; gap: 3px; }
+.part.attention { color: var(--attention); }
+.part.failed { color: var(--danger); }
+.part.running { color: var(--running); }
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron, .add, .lead-row, .caption-fold, .planned, .fold-row { transition: none; }
+}

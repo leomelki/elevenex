@@ -1,0 +1,2 @@
+CREATE INDEX `orchestrator_closed_page_idx` ON `orchestrators` (`closed_at`,`id`) WHERE "orchestrators"."state"='closed';--> statement-breakpoint
+CREATE INDEX `orchestrator_closed_project_idx` ON `orchestrators` (`project_id`,`closed_at`,`id`) WHERE "orchestrators"."state"='closed';

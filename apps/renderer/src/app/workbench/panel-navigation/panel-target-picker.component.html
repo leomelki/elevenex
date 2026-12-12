@@ -1,0 +1,48 @@
+@let current = target();
+<div class="scope-row">
+  <button type="button" class="target" [cdkMenuTriggerFor]="menu" [disabled]="!canChoose()"
+    [attr.aria-label]="current ? 'Task shown: ' + current.label : 'Choose a task'">
+    @if (current) { <ex-panel-target-mark [target]="current" /> } @else { <ex-icon name="task" [size]="15" /> }
+    <span class="target-name">{{ current?.label ?? 'Choose a task' }}</span>
+    @if (canChoose()) { <ex-icon name="chevron-down" [size]="12" /> }
+  </button>
+  @if (current?.detail; as detail) {
+    <span class="state">{{ detail }}</span>
+  }
+  @if (followAvailable() && following()) {
+    <button class="pin" type="button" [disabled]="!active()" aria-pressed="true" aria-label="Stop following lead updates"
+      exTooltip="Stop following lead updates" [tooltipDescribe]="false" (click)="followChange.emit(false)">
+      <ex-icon name="eye" [size]="13" /><span>Following lead</span>
+    </button>
+  } @else if (allowPin() && (pinned() || (current && current.id !== null))) {
+    @let pinLabel = pinned() ? 'Unpin panel and follow the open chat' : 'Pin panel to ' + current?.label;
+    <button class="pin" type="button" [disabled]="!active()" [attr.aria-pressed]="pinned()" [attr.aria-label]="pinLabel"
+      [exTooltip]="pinLabel" [tooltipDescribe]="false" (click)="pinRequested.emit(!pinned())">
+      <ex-icon [name]="pinned() || !chatTarget() ? 'lock' : 'link'" [size]="12" />
+      <span>{{ pinned() ? 'Pinned' : chatTarget() ? 'Follows chat' : 'Pin task' }}</span>
+    </button>
+  }
+</div>
+<ng-template #menu>
+  <ex-dropdown-menu label="Task shown in the side panel">
+    @for (candidate of targets(); track candidate.id; let last = $last) {
+      <button exDropdownRadio [checked]="candidate.id === taskId()" [typeaheadLabel]="candidate.label" [attr.aria-label]="labelFor(candidate)"
+        (triggered)="targetRequested.emit(candidate.id)">
+        <ex-panel-target-mark [target]="candidate" />
+        <span class="menu-name">{{ candidate.label }}</span>
+        @if (candidate.detail) { <span class="menu-state">{{ candidate.detail }}</span> }
+      </button>
+      @if (candidate.id === null && !last) { <div role="separator" class="menu-rule"></div> }
+    }
+    @if (followAvailable()) {
+      @if (targets().length) { <div role="separator" class="menu-rule"></div> }
+      <button exDropdownItem [typeaheadLabel]="following() ? 'Stop following lead updates' : 'Follow lead updates'" (triggered)="followChange.emit(!following())">
+        <ex-icon name="eye" [size]="15" />
+        <span class="follow-option">
+          <strong>{{ following() ? 'Stop following lead updates' : 'Follow lead updates' }}</strong>
+          <small>Show the task that reports or needs you.</small>
+        </span>
+      </button>
+    }
+  </ex-dropdown-menu>
+</ng-template>

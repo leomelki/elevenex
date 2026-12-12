@@ -1,0 +1,58 @@
+:host { display: block; min-width: 0; flex: none; container-type: inline-size; }
+.scope-row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: calc(var(--space-8) + var(--space-2));
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+button.target, .pin {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font: 600 var(--text-ui-size)/var(--text-ui-line) var(--font-sans);
+}
+button.target:disabled { cursor: default; }
+.target:enabled:hover, .target[aria-expanded="true"], .pin:hover { background: var(--surface-sunken); }
+.target-name, .state, .menu-name, .menu-state {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.state, .menu-state {
+  color: var(--ink-muted);
+  font: var(--text-caption-weight) var(--text-caption-size)/var(--text-caption-line) var(--font-sans);
+}
+.state { flex: 1 4 auto; }
+.pin {
+  flex: none;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+  min-height: var(--space-6);
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  font-weight: var(--text-ui-weight);
+  white-space: nowrap;
+}
+.pin[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.pin[aria-pressed="true"]:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+.menu-name { flex: 1 1 auto; }
+.menu-state { flex: 0 3 auto; max-width: 13ch; }
+.menu-rule { margin: var(--space-1); border-top: 1px solid var(--line); }
+.follow-option { display: grid; min-width: 0; gap: 2px; padding-block: 2px; }
+.follow-option strong { font-weight: 600; }
+.follow-option small { color: var(--ink-muted); font: var(--text-caption-weight) var(--text-caption-size)/var(--text-caption-line) var(--font-sans); }
+@container (max-width: 470px) { .state { display: none; } }
+@container (max-width: 265px) { .pin span { display: none; } }

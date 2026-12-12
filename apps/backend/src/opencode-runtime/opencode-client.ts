@@ -1,4 +1,7 @@
 import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpenCodeMessage } from './opencode-transcript-store.js';
+
+export type OpenCodeSteerReceipt = (signal: AbortSignal) => Promise<boolean>;
 
 export interface OpenCodeTurnSelection {
   model?: { providerID: string; modelID: string };
@@ -30,12 +33,18 @@ export interface OpenCodeClient {
     | 'messages'
     | 'status'
     | 'children'
-    | 'prompt'
     | 'command'
     | 'abort'
     | 'fork'
     | 'deleteMessage'
-  >;
+  > & {
+    prompt(
+      input: Parameters<OpencodeClient['session']['prompt']>[0] & {
+        skill?: { id: string; name: string };
+      },
+      options?: Parameters<OpencodeClient['session']['prompt']>[1],
+    ): ReturnType<Operation<OpencodeClient['session']['prompt']>>;
+  };
   command: Operations<OpencodeClient['command'], 'list'>;
   config: Operations<OpencodeClient['config'], 'get'>;
   global: Operations<OpencodeClient['global'], 'health'>;
@@ -57,10 +66,20 @@ export interface OpenCodeClient {
     auth: Operations<OpencodeClient['mcp']['auth'], 'start'>;
   };
   event: Pick<OpencodeClient['event'], 'subscribe'>;
-  /** Native V2 operations where the newer protocol improves on V1. */
+  /** Protocol-specific operations implemented by the adapters. */
+  childHistory(
+    sessionID: string,
+    cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<{ messages: OpenCodeMessage[]; next?: string; partial?: true }>;
   moveSession?(sessionID: string, directory: string): Promise<void>;
   rewindHistory?(sessionID: string, messageID: string): Promise<void>;
-  steerPrompt?(sessionID: string, prompt: string): Promise<void>;
+  steerPrompt?(
+    sessionID: string,
+    prompt: string,
+    selection?: OpenCodeTurnSelection,
+    options?: { signal?: AbortSignal },
+  ): Promise<void | OpenCodeSteerReceipt>;
   answerForm?(
     requestID: string,
     content: Record<string, string | number | boolean | string[]>,

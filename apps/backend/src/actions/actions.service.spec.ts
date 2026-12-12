@@ -1,52 +1,37 @@
-import { BadRequestException } from '@nestjs/common';
+import { createTestDb } from '../database/testing/create-test-db.js';
+import { actions } from '../database/schema/index.js';
 import { ActionsService } from './actions.service.js';
 
-describe('ActionsService', () => {
-  let service: ActionsService;
-  let ptyManager: {
-    registerPersistence: jest.Mock;
-    isRunning: jest.Mock;
-    start: jest.Mock;
-    reserveIdleAction: jest.Mock;
+it('retains saved definitions and protects surviving runs across the retirement migration', async () => {
+  const db = createTestDb();
+  const manager = {
+    registerPersistence: jest.fn(),
+    hasTmuxSessionForAction: jest.fn(async (id: number) => id === 2),
+    reattach: jest.fn(async () => false),
+    stop: jest.fn(async () => true),
   };
-
-  beforeEach(() => {
-    ptyManager = {
-      registerPersistence: jest.fn(),
-      isRunning: jest.fn(() => false),
-      start: jest.fn(),
-      reserveIdleAction: jest.fn(() => jest.fn()),
-    };
-    service = new ActionsService({} as never, ptyManager as never);
-  });
-
-  it('maps duplicate async starts to the same already-running response as the pre-check', async () => {
-    jest.spyOn(service, 'findOne').mockResolvedValue({
-      id: 12,
-      worktreePath: '/repo/worktree',
-      command: 'pnpm test',
-      name: 'Tests',
-      status: 'idle',
-    } as never);
-    ptyManager.start.mockRejectedValue(
-      new Error('Action 12 is already running'),
-    );
-
-    let caught: unknown;
-    try {
-      await service.run(12);
-    } catch (error) {
-      caught = error;
-    }
-
-    expect(caught).toBeInstanceOf(BadRequestException);
-    expect((caught as Error).message).toBe('Action "Tests" is already running');
-  });
-  it('releases delete ownership if loading the action fails', async () => {
-    const release = jest.fn();
-    ptyManager.reserveIdleAction.mockReturnValue(release);
-    jest.spyOn(service, 'findOne').mockRejectedValue(new Error('missing'));
-    await expect(service.remove(12)).rejects.toThrow('missing');
-    expect(release).toHaveBeenCalledTimes(1);
-  });
+  try {
+    db.db
+      .insert(actions)
+      .values(
+        ['old build', 'old server', 'favorite'].map((name, i) => ({
+          name,
+          command: 'echo saved',
+          currentOutput: 'partial output from the old engine',
+          worktreePath: '/recovery',
+          status: i < 2 ? 'running' : 'idle',
+        })),
+      )
+      .run();
+    const recovery = new ActionsService(db.db, manager as never);
+    await recovery.onModuleInit();
+    expect(await recovery.findOne(1)).toMatchObject({ status: 'stopped', currentOutput: 'partial output from the old engine' });
+    expect((await recovery.findOne(2)).status).toBe('running');
+    expect((await recovery.findOne(3)).command).toBe('echo saved');
+    expect(await recovery.getRunningCount('/recovery')).toEqual({ count: 1 });
+    await recovery.stop(2, true);
+    expect(manager.stop).toHaveBeenCalledWith(2, true);
+  } finally {
+    db.sqlite.close();
+  }
 });

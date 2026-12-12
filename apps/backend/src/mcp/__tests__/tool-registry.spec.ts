@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { ToolRegistryService } from '../tool-registry/tool-registry.service.js';
@@ -334,7 +335,7 @@ describe('coding session identity and default scopes', () => {
       (await bag.call('read_file', { path: 'README.md' })).isError,
     ).toBeUndefined();
     expect(bag.services.files.readFile).toHaveBeenCalledWith(
-      '/wt/current/README.md',
+      resolve('/wt/current', 'README.md'),
       '/wt/current',
     );
   });
@@ -407,7 +408,9 @@ describe('coding session identity and default scopes', () => {
     expect(
       (await bag.call('finish_task', { taskId: 17 })).isError,
     ).toBeUndefined();
-    expect(bag.services.tasks.finish).toHaveBeenCalledWith(17, false);
+    expect(bag.services.tasks.finish).toHaveBeenCalledWith(17, false, undefined, {
+      agent: { sessionId: 42, userRequested: false },
+    });
   });
 
   it('allows an explicit user-requested self-finish while preserving destructive capability checks', async () => {
@@ -487,7 +490,7 @@ describe('coding session identity and default scopes', () => {
       worktreePath: '/wt/other',
     });
     expect(bag.services.files.readFile).toHaveBeenCalledWith(
-      '/wt/other/README.md',
+      resolve('/wt/other', 'README.md'),
       '/wt/other',
     );
   });
@@ -586,7 +589,7 @@ describe('coding session identity and default scopes', () => {
     bag.session.branchName = 'feat/rebound';
     await bag.call('read_file', { path: 'README.md' });
     expect(bag.services.files.readFile).toHaveBeenLastCalledWith(
-      '/wt/rebound/README.md',
+      resolve('/wt/rebound', 'README.md'),
       '/wt/rebound',
     );
     expect(parse(await bag.call('get_current_session'))).toMatchObject({

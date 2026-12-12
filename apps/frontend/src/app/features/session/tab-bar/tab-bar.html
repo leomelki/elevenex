@@ -155,20 +155,6 @@
               <ng-icon name="lucideTerminal" size="16" />
             </button>
           }
-          @case ('actions') {
-            <button
-              class="relative flex size-8 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-muted-foreground transition-all duration-150 hover:bg-muted hover:text-foreground"
-              [ngClass]="showActions() ? '!bg-primary !text-primary-foreground !border-primary' : ''"
-              title="Actions"
-              aria-label="Toggle Actions panel"
-              (click)="toggleActions.emit()"
-            >
-              <ng-icon name="lucidePlay" size="16" />
-              @if (runningActionsCount() > 0) {
-                <span class="absolute -top-1 -right-1 h-4 min-w-4 rounded-full bg-[color-mix(in_oklch,var(--primary)_84%,white)] px-1 text-[10px] leading-4 font-bold text-white">{{ runningActionsCount() }}</span>
-              }
-            </button>
-          }
           @case ('changes') {
             <button
               class="relative flex size-8 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-muted-foreground transition-all duration-150 hover:bg-muted hover:text-foreground"
@@ -178,17 +164,6 @@
               (click)="toggleChanges.emit()"
             >
               <ng-icon name="lucideGitPullRequest" size="16" />
-            </button>
-          }
-          @case ('files') {
-            <button
-              class="relative flex size-8 cursor-pointer items-center justify-center rounded-md border border-transparent bg-transparent p-0 text-muted-foreground transition-all duration-150 hover:bg-muted hover:text-foreground"
-              [ngClass]="showFiles() ? '!bg-primary !text-primary-foreground !border-primary' : ''"
-              title="Files"
-              aria-label="Toggle Files panel"
-              (click)="toggleFiles.emit()"
-            >
-              <ng-icon name="lucideFolderTree" size="16" />
             </button>
           }
           @case ('browser') {

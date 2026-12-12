@@ -1,4 +1,12 @@
 import {
+  DesktopTerminalStream,
+  DESKTOP_TERMINAL_INITIAL_SIZE,
+} from './desktop-terminal-stream.js';
+import { TerminalOutputSpools } from './agent/terminal-output-spool.js';
+import { taskProcessEnvironment } from '../config/task-process-environment.js';
+import { randomUUID } from 'node:crypto';
+import { desktopShellIntegration } from './desktop-shell-integration.js';
+import {
   Injectable,
   OnModuleDestroy,
   OnApplicationShutdown,
@@ -23,6 +31,15 @@ import {
 import { execFileQuiet } from '../terminal/async-process.js';
 import { shouldUseTmux } from '../config/backend-runtime-mode.js';
 import { terminatePtyAndWait } from '../terminal/pty-termination.js';
+import { TerminalPortDiscovery } from './ports/terminal-port-discovery.js';
+import { TerminalScreenHost } from './screen/terminal-screen-host.js';
+import {
+  applyTerminalProfileEnvironment,
+  type TerminalLaunchOptions,
+} from './terminal-launch.js';
+import { disposeExitedConpty } from '../terminal/windows-pty-cleanup.js';
+import { WindowsTerminalPath } from './windows-terminal-path.js';
+import { assertSubprocessEnvironment } from '../config/subprocess-environment.js';
 
 const TMUX_SESSION_PREFIX = 'elevenex-uterm';
 
@@ -33,6 +50,7 @@ interface UserPtySession {
   pid: number;
   useTmux: boolean;
   output?: TerminalOutputBuffer;
+  stopPortDiscovery?: () => void;
 }
 
 interface TmuxResizeState {
@@ -46,7 +64,135 @@ interface TmuxResizeState {
 
 @Injectable()
 export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
+  readonly screens = new TerminalScreenHost(undefined, () => { for (const stream of this.desktopStreams.values()) stream.changed(); });
+  private readonly outputSpools = new TerminalOutputSpools();
   private shuttingDown = false;
+  // Metadata remains until explicit close. No attachment can create/restart a desktop shell.
+  private readonly desktopStreams = new Map<number, DesktopTerminalStream>();
+  private readonly desktopCleanup = new Map<number, () => Promise<void>>();
+  private readonly windowsTerminalPath = new WindowsTerminalPath();
+  private readonly portDiscovery = new TerminalPortDiscovery(
+    undefined,
+    (error) =>
+      this.logger.warn(
+        `Terminal port discovery unavailable: ${error instanceof Error ? error.message.slice(0, 240) : 'unknown collector error'}`,
+      ),
+  );
+  refreshDesktopPorts(fresh = false): Promise<void> {
+    return this.portDiscovery.refresh(fresh);
+  }
+  desktopStream(id: number): DesktopTerminalStream | undefined {
+    return this.desktopStreams.get(id);
+  }
+
+  detachLegacyViewer(id: number): void {
+    this.gateway.onProcessExit(id);
+  }
+
+  async spawnDesktop(
+    id: number,
+    cwd: string,
+    shell: string,
+    script: DesktopTerminalStream['script'] = null,
+    generation = this.getGeneration(id),
+    shellIntegration = true,
+    launch: TerminalLaunchOptions = {},
+  ): Promise<void> {
+    if (
+      this.shuttingDown ||
+      this.strictStops.has(id) ||
+      generation !== this.getGeneration(id)
+    )
+      throw new Error('Terminal startup was cancelled');
+    if (
+      this.desktopStreams.has(id) ||
+      this.isAlive(id) ||
+      this.spawnInFlight.has(id)
+    )
+      throw new Error('Terminal already started');
+    if (this.desktopStreams.size >= 128) {
+      const expired = [...this.desktopStreams.keys()].find(
+        (key) => !this.isAlive(key) && !this.spawnInFlight.has(key),
+      );
+      if (expired !== undefined) this.forgetDesktop(expired);
+      else throw new Error('User terminal process limit reached');
+    }
+    const promptToken = randomUUID();
+    const stream = new DesktopTerminalStream(script, promptToken, launch, launch.agent?.captureOutput ? this.outputSpools : undefined);
+    stream.protocolOwned = launch.protocol === 1;
+    this.desktopStreams.set(id, stream);
+    const promise = Promise.resolve()
+      .then(async () => {
+        // Scripts and ordinary shells rely on captured login exports.
+        // An explicitly configured login shell reads its own profile.
+        const inherited = stripInheritedTmuxEnv(
+          await buildAugmentedEnvAsync(process.env, cwd, {
+            refreshWorktree: Boolean(script) || !launch.profile?.login,
+          }),
+        );
+        const overrides = launch.profile?.env;
+        if (
+          process.platform === 'win32' &&
+          !Object.keys(overrides ?? {}).some((key) => key.toLowerCase() === 'path')
+        )
+          await this.windowsTerminalPath.supplement(inherited);
+        applyTerminalProfileEnvironment(inherited, overrides);
+        assertSubprocessEnvironment(inherited);
+        const baseEnv = {
+          ...(launch.agent ? taskProcessEnvironment(inherited) : inherited),
+          ELEVENEX_USER_CWD: cwd,
+          TERM_PROGRAM: 'elevenex',
+        };
+        const selectedShell = launch.profile?.executable ?? normalizeShellForPlatform(shell);
+        const customArgs = launch.profile ? [...(launch.profile.login ? ['-l'] : []), ...launch.profile.args] : [];
+        const integration = script
+          ? { args: script.args, env: baseEnv, cleanup: async () => {} }
+          : await desktopShellIntegration(
+              selectedShell,
+              baseEnv,
+              promptToken,
+              shellIntegration && customArgs.length === 0,
+            );
+        if ('integration' in integration)
+          stream.configureIntegration(integration.integration);
+        this.desktopCleanup.set(id, integration.cleanup);
+        await launch.agent?.beforeSpawn();
+        if (
+          this.shuttingDown ||
+          this.cancelledSpawns.has(id) ||
+          this.getGeneration(id) !== generation
+        ) {
+          this.cancelledSpawns.delete(id);
+          await integration.cleanup();
+          this.desktopCleanup.delete(id);
+          return null;
+        }
+        return this.spawnDirect(
+          id,
+          cwd,
+          script?.file ?? selectedShell,
+          {
+            ...integration.env,
+            TERM: 'xterm-256color',
+            COLORTERM: 'truecolor',
+          },
+          this.getTmuxSessionName(id),
+          customArgs.length && !script ? customArgs : integration.args,
+          launch.size,
+        );
+      })
+      .finally(() => {
+        if (this.spawnInFlight.get(id) === promise)
+          this.spawnInFlight.delete(id);
+      });
+    this.spawnInFlight.set(id, promise);
+    try {
+      if (!(await promise)) throw new Error('Terminal startup was cancelled');
+    } catch (error) {
+      stream.exited(1);
+      throw error;
+    }
+  }
   private processes = new Map<number, UserPtySession>();
   private readonly spawnInFlight = new Map<number, Promise<pty.IPty | null>>();
   private readonly cancelledSpawns = new Set<number>();
@@ -144,6 +290,9 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
     worktreePath: string,
     rawShell: string,
   ): Promise<pty.IPty | null> {
+    // A legacy replacement keeps its original replay protocol. Old desktop
+    // cursors/keystrokes must not silently attach to that new process.
+    this.forgetDesktop(terminalId);
     // Persisted shells may be POSIX paths (e.g. /bin/zsh) that cannot launch on
     // Windows; fall back to the platform default so the terminal still opens.
     const shell = normalizeShellForPlatform(rawShell);
@@ -335,18 +484,22 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
     shell: string,
     env: NodeJS.ProcessEnv,
     tmuxSessionName: string,
+    args: string[] = [],
+    size: { readonly cols: number; readonly rows: number } = DESKTOP_TERMINAL_INITIAL_SIZE,
   ): pty.IPty {
-    const ptyProcess = pty.spawn(shell, [], {
+    const ptyProcess = pty.spawn(shell, args, {
       name: 'xterm-256color',
-      cols: 80,
-      rows: 24,
+      ...size,
       cwd: worktreePath,
       env,
     });
 
     const pid = ptyProcess.pid;
-    const output = new TerminalOutputBuffer();
+    const output = this.desktopStreams.has(terminalId)
+      ? undefined
+      : new TerminalOutputBuffer();
 
+    const stream = this.desktopStreams.get(terminalId);
     this.processes.set(terminalId, {
       pty: ptyProcess,
       terminalId,
@@ -354,24 +507,57 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
       pid,
       useTmux: false,
       output,
+      ...(stream
+        ? {
+            stopPortDiscovery: this.portDiscovery.register(
+              terminalId,
+              pid,
+              (listeners) => { stream.services.reconcile(listeners); stream.changed(); },
+            ),
+          }
+        : {}),
     });
 
+    if (stream) {
+      stream.resize(size.cols, size.rows);
+      this.screens.open(terminalId, size.cols, size.rows, {
+        pause: () => { if (this.processes.get(terminalId)?.pty === ptyProcess) ptyProcess.pause(); },
+        resume: () => { if (this.processes.get(terminalId)?.pty === ptyProcess) ptyProcess.resume(); },
+        reply: data => {
+          if (stream.protocolOwned && this.processes.get(terminalId)?.pty === ptyProcess) ptyProcess.write(data);
+        },
+      });
+    }
     ptyProcess.onData((data) => {
       if (this.processes.get(terminalId)?.pty !== ptyProcess) {
         return;
       }
-      output.append(data);
-      this.gateway.sendToTerminal(terminalId, data);
+      output?.append(data);
+      // Post to the model before notifying consumers. A checkpoint requested
+      // by that notification must include the bytes which advanced its cursor.
+      if (stream) this.screens.write(terminalId, data, stream.sequence + data.length);
+      this.desktopStreams.get(terminalId)?.append(data);
+      if (!stream?.agentOutput) this.gateway.sendToTerminal(terminalId, data);
     });
 
     ptyProcess.onExit(({ exitCode, signal }) => {
       this.logger.log(
         `PTY exited for terminal ${terminalId}: code=${exitCode}, signal=${signal}`,
       );
+      if (stream) disposeExitedConpty(ptyProcess);
       if (this.processes.get(terminalId)?.pty !== ptyProcess) {
         return;
       }
+      this.processes.get(terminalId)?.stopPortDiscovery?.();
+      this.desktopStreams.get(terminalId)?.exited(exitCode, signal);
+      const cleanup = this.desktopCleanup.get(terminalId);
+      this.desktopCleanup.delete(terminalId);
+      if (cleanup)
+        void cleanup().catch(() =>
+          this.logger.warn('Terminal integration cleanup failed'),
+        );
       this.processes.delete(terminalId);
+      stream?.changed();
       if (!this.pendingKills.get(terminalId)?.has(ptyProcess)) {
         this.gateway.onProcessExit(terminalId);
       }
@@ -383,7 +569,14 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
   write(terminalId: number, data: string): void {
     const session = this.processes.get(terminalId);
     if (!session) return;
+    this.desktopStreams.get(terminalId)?.input(data);
     session.pty.write(data);
+  }
+  writeBinary(terminalId: number, data: string): void {
+    const session = this.processes.get(terminalId);
+    if (!session) return;
+    this.desktopStreams.get(terminalId)?.input('\x1b');
+    session.pty.write(Buffer.from(data, 'latin1'));
   }
 
   resize(terminalId: number, cols: number, rows: number): void {
@@ -392,6 +585,8 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
     if (cols < 2 || rows < 1) return;
 
     session.pty.resize(cols, rows);
+    if (this.desktopStreams.has(terminalId)) this.screens.resize(terminalId, cols, rows);
+    this.desktopStreams.get(terminalId)?.resize(cols, rows);
 
     if (session.useTmux) {
       this.queueTmuxResize(terminalId, session.tmuxSessionName, cols, rows);
@@ -427,8 +622,19 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
     const session = this.processes.get(terminalId);
 
     if (!session) return false;
+    session.stopPortDiscovery?.();
+    const stream = this.desktopStreams.get(terminalId);
+    if (stream) { stream.stopRequested = true; if (!stream.launch.agent) stream.exited(0); }
     this.processes.delete(terminalId);
-    void this.terminateProcess(terminalId, session.pty, true).catch((error) => {
+    const cleanup = this.desktopCleanup.get(terminalId);
+    this.desktopCleanup.delete(terminalId);
+    if (cleanup)
+      void cleanup().catch((error) =>
+        this.logger.warn(
+          `Terminal integration cleanup failed: ${String(error)}`,
+        ),
+      );
+    void this.terminateProcess(terminalId, session.pty, true).then(() => stream?.exited(0)).catch((error) => {
       this.logger.error(
         `Failed to kill PTY for terminal ${terminalId}: ${error}`,
       );
@@ -461,6 +667,10 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
   }
 
   async destroy(terminalId: number, requireStopped = false): Promise<boolean> {
+    const cleanup = this.desktopCleanup.get(terminalId);
+    this.desktopCleanup.delete(terminalId);
+    // Retire the process before asynchronous adapter cleanup. An unavailable
+    // temporary directory must never keep a shell alive or revive a launch.
     this.generations.set(terminalId, this.getGeneration(terminalId) + 1);
     if (requireStopped) this.strictStops.add(terminalId);
     try {
@@ -471,6 +681,8 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
           await pending;
         }
         const session = this.processes.get(terminalId);
+        const stream = this.desktopStreams.get(terminalId);
+        if (session && stream) stream.stopRequested = true;
         const retiring = new Set(this.pendingKills.get(terminalId));
         if (session) retiring.add(session.pty);
         await Promise.all(
@@ -479,12 +691,13 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
           ),
         );
         if (session && this.processes.get(terminalId) === session) {
+          session.stopPortDiscovery?.();
           this.processes.delete(terminalId);
         }
       } else this.kill(terminalId);
       this.tmuxResizeState.delete(terminalId);
 
-      if (this.isTmuxAvailable()) {
+      if (!this.desktopStreams.get(terminalId)?.launch.agent && this.isTmuxAvailable()) {
         const tmuxSessionName = this.getTmuxSessionName(terminalId);
         try {
           await execFileQuiet(this.tmuxBin, [
@@ -500,10 +713,25 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
             throw error;
         }
       }
+      this.desktopStreams.get(terminalId)?.exited(0);
       return true;
     } finally {
       if (requireStopped) this.strictStops.delete(terminalId);
+      if (cleanup)
+        await cleanup().catch(() =>
+          this.logger.warn('Terminal integration cleanup failed'),
+        );
     }
+  }
+
+  forgetDesktop(terminalId: number): void {
+    const stream = this.desktopStreams.get(terminalId);
+    stream?.agentOutput?.dispose();
+    this.desktopStreams.delete(terminalId);
+    stream?.changed();
+    this.screens.close(terminalId);
+    // Keep the existing cancellation fence: a legacy service can still be
+    // awaiting workspace validation before registering its manager spawn.
   }
 
   isAlive(terminalId: number): boolean {
@@ -538,6 +766,9 @@ export class UserPtyManager implements OnModuleDestroy, OnApplicationShutdown {
       `Killing ${this.processes.size} user terminal PTY processes...`,
     );
     this.shuttingDown = true;
+    void this.outputSpools.dispose();
+    this.portDiscovery.dispose();
+    this.screens.dispose();
     const ids = new Set([
       ...this.processes.keys(),
       ...this.spawnInFlight.keys(),

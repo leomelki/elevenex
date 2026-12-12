@@ -1,0 +1,49 @@
+:host { display: block; height: 100%; min-height: 0; }
+.live-content { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; text-align: start; }
+/* Confine xterm's link canvas so it cannot intercept notification controls. */
+.surface { isolation: isolate; flex: 1; min-height: 0; padding: var(--space-2) var(--space-3); overflow: hidden; }
+.notice { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-3); color: var(--ink-muted); background: var(--surface); border-bottom: 1px solid var(--line); font: var(--text-caption-size)/var(--text-caption-line) var(--font-sans); overflow-wrap: anywhere; }
+.error { color: var(--danger); background: var(--danger-soft); }
+.connection-notice { position: absolute; z-index: 1; top: var(--space-2); inset-inline-end: var(--space-3); max-width: calc(100% - 2 * var(--space-3)); }
+
+.surface[hidden] { display: none; }
+
+/* Mirrors a fresh shell's first frame so the hand-off to xterm barely moves: the
+ * surface's padding plus one prompt row and xterm's accent block cursor, sized in the
+ * measured xterm cells (--cell-*), not the line-height token. Restored history or a
+ * longer prompt only moves the cursor along the first row. */
+.startup-skeleton {
+  --cell-width: 1ch;
+  --cell-height: var(--text-terminal-line);
+  position: absolute;
+  inset: 0;
+  padding: var(--space-2) var(--space-3);
+  font: var(--text-terminal-size)/var(--text-terminal-line) var(--font-mono);
+  pointer-events: none;
+  animation: startup-in var(--dur-fast) var(--ease-out) both;
+}
+.startup-line {
+  display: flex;
+  align-items: center;
+  block-size: var(--cell-height);
+}
+.startup-prompt {
+  flex: 0 1 auto;
+  inline-size: calc(var(--cell-width) * 24);
+  min-inline-size: 0;
+  /* Roughly the cap height of the glyphs that will replace it. */
+  block-size: 0.75em;
+  margin-inline-end: var(--cell-width);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--ink-muted) 24%, transparent);
+  animation: startup-pulse calc(var(--dur-slow) * 4) var(--ease-in-out) infinite alternate;
+}
+.startup-cursor {
+  flex: none;
+  inline-size: var(--cell-width);
+  block-size: 100%;
+  background: var(--accent);
+}
+@keyframes startup-in { from { opacity: 0; } }
+@keyframes startup-pulse { to { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .startup-skeleton, .startup-prompt { animation: none; } }

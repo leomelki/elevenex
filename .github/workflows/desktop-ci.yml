@@ -1,0 +1,46 @@
+name: Desktop CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build-runtimes:
+        description: Build and verify unsigned runtime archives as well as desktop installers
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-scripts:
+    name: Release orchestration tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - run: node --test .github/scripts/*.test.cjs
+
+  desktop:
+    name: Build and smoke-test desktop
+    uses: ./.github/workflows/reusable-build-desktop.yml
+    with:
+      source-sha: ${{ github.sha }}
+      allow-custom-runner: ${{ github.event_name == 'workflow_dispatch' }}
+
+  runtimes:
+    name: Build and smoke-test runtimes
+    if: github.event_name == 'workflow_dispatch' && inputs.build-runtimes
+    uses: ./.github/workflows/reusable-build-runtime.yml
+    with:
+      source-sha: ${{ github.sha }}
+      release-tag: ${{ format('runtime-{0}', github.sha) }}
+      allow-custom-runner: true

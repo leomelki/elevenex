@@ -2,6 +2,7 @@ import {
   mergeClaudeTask,
   mergeClaudeSubagent,
   retainClaudeTasks,
+  savedClaudeSubagents,
   taskSubagent,
 } from './claude-subagents.js';
 import type { ClaudeTaskState } from './claude-runtime.types.js';
@@ -15,6 +16,30 @@ const task = (
   updatedAt: '2026-10-12T10:00:00Z',
 });
 describe('Claude native task state', () => {
+  it('keeps a completed worker’s resolved model and report after a cold read', () => {
+    const timestamp = '2026-12-01T23:30:27Z';
+    const [child] = savedClaudeSubagents(['worker'], [
+      { kind: 'tool_use', toolKind: 'task_agent', id: 'tool', toolUseId: 'c', timestamp, toolInput: { model: 'sonnet' } },
+      { kind: 'tool_result', id: 'receipt', toolUseId: 'c', timestamp, content: '[Subagent hand-back] Harness frame',
+        providerToolResult: { status: 'completed', agentId: 'worker', resolvedModel: 'claude-sonnet-5-5',
+          content: [{ type: 'text', text: 'The other agent is still running.' }] } },
+      { kind: 'system', id: 'notice', timestamp, nativeTask: { agentId: 'worker', provider: 'claude', status: 'completed', detail: 'Finished' } },
+    ]);
+    expect(child).toMatchObject({ model: 'claude-sonnet-5-5', executionStatus: 'completed', lastAssistantMessage: 'The other agent is still running.' });
+  });
+  it('restores structured launch receipts and the later handback only for verified children', () => {
+    const timestamp = '2026-11-01T10:00:00Z';
+    const agents = savedClaudeSubagents(['worker', 'unknown'], [
+      { kind: 'tool_use', toolKind: 'task_agent', id: 'tool', toolUseId: 'launch', timestamp, toolInput: { description: 'Review errors', model: 'sonnet' } },
+      { kind: 'tool_result', id: 'dispatch', toolUseId: 'launch', timestamp, providerToolResult: { agentId: 'worker', isAsync: true } },
+      { kind: 'system', id: 'handback', timestamp, nativeTask: { agentId: 'worker', provider: 'claude', status: 'error', detail: 'Could not read log' } },
+      { kind: 'system', id: 'other', timestamp, nativeTask: { agentId: 'foreign', provider: 'claude', status: 'completed' } },
+    ]);
+    expect(agents).toMatchObject([
+      { agentId: 'worker', executionStatus: 'error', parentToolUseId: 'launch', displayName: 'Review errors', model: 'sonnet', lastAssistantMessage: 'Could not read log' },
+      { agentId: 'unknown', executionStatus: 'unavailable' },
+    ]);
+  });
   it('does not revive a completed run from metadata or late progress', () => {
     const done = task('completed');
     expect(

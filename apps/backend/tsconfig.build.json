@@ -9,6 +9,7 @@
     "test",
     "dist",
     "drizzle.config.ts",
-    "**/*spec.ts"
+    "**/*spec.ts",
+    "src/test-setup"
   ]
 }

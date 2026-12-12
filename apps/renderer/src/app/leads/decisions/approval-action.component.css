@@ -1,0 +1,9 @@
+:host { display: block; min-width: 0; max-width: 100%; }
+:host(:has(section)) { max-height: 36vh; overflow-y: auto; flex: 1 1 100%; }
+section { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line-strong); border-radius: var(--radius-md);
+  background: var(--surface); overflow-wrap: anywhere; color: var(--ink-muted); font-size: var(--text-ui-size); }
+strong { color: var(--ink); }
+ex-icon { margin-right: var(--space-2); color: var(--attention); }
+code { font-size: var(--text-caption-size); user-select: all; }
+div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+button { max-width: 100%; height: auto; min-height: 26px; white-space: normal; overflow-wrap: anywhere; }

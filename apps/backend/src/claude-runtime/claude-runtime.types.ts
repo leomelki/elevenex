@@ -34,6 +34,7 @@ export type ClaudeTranscriptItemKind =
 
 export type AgentToolKind =
   | 'read'
+  | 'image_view'
   | 'write'
   | 'edit'
   | 'notebook_edit'
@@ -86,15 +87,27 @@ export interface ClaudeTranscriptItem {
   agentId?: string;
   id: string;
   kind: ClaudeTranscriptItemKind;
+  assistantPhase?: import('@elevenex/shared').AssistantMessagePhase;
+  notice?: import('@elevenex/shared').SessionChatNotice;
   contentType?: 'message' | 'plan';
   content?: string;
   /** Routing and readable payload of an incoming agent message, not assistant output. */
   agentMessage?: {
     sender: string;
+    senderId?: string;
     recipient?: string;
     messageType: 'message' | 'result';
+    resultStatus?: 'error' | 'stopped' | 'unavailable';
     body?: string;
     bodyUnavailable: boolean;
+  };
+  /** Claude task notifications can precede their tool receipt or arrive after a turn. */
+  claudeTaskNotice?: {
+    taskId: string;
+    status: 'running' | 'completed' | 'stopped' | 'error';
+    toolUseId?: string;
+    summary?: string;
+    result?: string;
   };
   images?: ClaudeTranscriptImage[];
   toolUseId?: string;
@@ -106,10 +119,20 @@ export interface ClaudeTranscriptItem {
   toolInput?: unknown;
   providerToolInput?: unknown;
   providerToolResult?: unknown;
+  /** Native child identity reported by the tool before its terminal receipt. */
+  nativeTask?: {
+    readonly agentId: string;
+    readonly provider: string;
+    readonly model?: string;
+    readonly status?: 'running' | 'completed' | 'error' | 'stopped';
+    readonly detail?: string;
+  };
   interaction?: ClaudeToolInteractionSummary;
   isError?: boolean;
   isSynthetic?: boolean;
   sourceMessageId?: string;
+  /** The provider can display this prompt but cannot rewind safely at its boundary. */
+  editUnsupported?: true;
   transcriptMessageId?: string;
   timestamp: string;
   authoredAt?: string;
@@ -157,6 +180,7 @@ export interface ClaudeUserInputRequest {
   isBlocking?: boolean;
   serverName: string;
   message: string;
+  decision?: 'confirm' | 'unsupported';
   mode?: 'form' | 'url';
   url?: string;
   elicitationId?: string;
@@ -231,6 +255,8 @@ export interface ClaudeAutocompleteItem {
 
 export interface ClaudeModelOption {
   id: string;
+  /** Canonical wire ID reported by Claude for this catalog alias. */
+  resolvedModel?: string;
   displayName: string;
   description: string;
   supportsEffort?: boolean;
@@ -451,6 +477,8 @@ export interface ClaudeSubagentState {
   canBackground?: boolean;
   canFollowUp?: boolean;
   agentPath?: string;
+  /** Stable delegated task title, separate from the agent's nickname and role. */
+  taskTitle?: string;
   agentType: string;
   status: 'started' | 'stopped';
   transcriptPath?: string;
@@ -509,6 +537,10 @@ export interface ClaudeSubagentHistoryPayload {
   transcriptAvailable: boolean;
   transcriptState?: 'starting' | 'available' | 'unavailable' | 'error';
   hasEarlier?: boolean;
+  nativeWindow?: true;
+  currentNativePage?: string;
+  nextNativePage?: string;
+  retention?: 'partial';
   transcriptError?: string;
 }
 
@@ -614,6 +646,7 @@ export interface ClaudeRuntimePromptTiming {
 }
 
 export interface ClaudeRuntimeStatePayload {
+  dispatchingPrompts?: readonly import('../agent-runtime/queued-prompt-dispatches.js').QueuedPromptDispatch[];
   sessionId: number;
   claudeSessionId: string | null;
   runPhase: ClaudeRunPhase;
@@ -678,6 +711,7 @@ export interface ClaudeSessionSnapshotPayload extends ClaudeRuntimeStatePayload 
 }
 
 export type ClaudeRuntimeEvent =
+  | { type: 'turn_usage'; payload: { sessionId:number; eventId:string; costUsd:number; tokens:number } }
   | { type: 'session_snapshot'; payload: ClaudeSessionSnapshotPayload }
   | { type: 'runtime_snapshot'; payload: ClaudeRuntimeStatePayload }
   | {
@@ -720,6 +754,7 @@ export type ClaudeRuntimeEvent =
         pendingPermissionRequest: ClaudePermissionRequest | null;
         pendingUserInputRequest: ClaudeUserInputRequest | null;
         pendingPrompts: ClaudePendingPrompt[];
+        dispatchingPrompts?: ClaudeRuntimeStatePayload['dispatchingPrompts'];
         queuePaused: boolean;
       };
     }
@@ -838,7 +873,7 @@ export type ClaudeRuntimeEvent =
     }
   | {
       type: 'message_start';
-      payload: { sessionId: number; item: ClaudeTranscriptItem };
+      payload: { sessionId: number; item: ClaudeTranscriptItem; historyChanged?: true };
     }
   | {
       type: 'message_delta';
@@ -859,7 +894,7 @@ export type ClaudeRuntimeEvent =
     }
   | {
       type: 'tool_use';
-      payload: { sessionId: number; item: ClaudeTranscriptItem };
+      payload: { sessionId: number; item: ClaudeTranscriptItem; historyChanged?: true };
     }
   | {
       type: 'tool_result';
@@ -884,6 +919,7 @@ export type ClaudeRuntimeEvent =
       payload: { sessionId: number; request: ClaudeUserInputRequest };
     }
   | { type: 'error'; payload: { sessionId: number; message: string } }
+  | { type: 'conversation_rewound'; payload: { sessionId: number } }
   | { type: 'complete'; payload: { sessionId: number } };
 
 export type ClaudeRuntimeClientAction =

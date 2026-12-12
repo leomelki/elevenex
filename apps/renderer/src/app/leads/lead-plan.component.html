@@ -1,0 +1,50 @@
+<section class="plan" [attr.aria-label]="'Plan, ' + rows().length + ' tasks'">
+  @if (collapsible()) {
+    <button class="toggle" type="button" [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
+      <ex-icon name="plan" [size]="14" />Plan
+      <span class="count">{{ rows().length }} {{ rows().length === 1 ? 'task' : 'tasks' }}</span>
+      <span class="grow"></span>
+      <ex-icon [name]="expanded() ? 'chevron-up' : 'chevron-down'" [size]="13" />
+    </button>
+  } @else {
+  <header>
+    <ex-icon name="plan" [size]="14" />
+    <strong>Plan</strong>
+    <span class="count">{{ now() }} {{ now() === 1 ? 'task' : 'tasks' }} now@if (later()) {, {{ later() }} after}</span>
+    <span class="grow"></span>
+    @if (proposed()) {
+      <button exButton variant="ghost" size="sm" type="button" [disabled]="starting()" (click)="changeRequested.emit()">Change</button>
+      <button exButton variant="primary" size="sm" type="button" [disabled]="starting() || !now()" [attr.aria-busy]="starting()" (click)="start.emit()">
+        {{ starting() ? 'Starting…' : startLabel() }}
+      </button>
+    }
+  </header>
+  }
+  @if (!collapsible() || expanded()) {
+  <ol>
+    @for (row of rows(); track row.entry.entryKey) {
+      <li>
+        @if (!proposed() && row.entry.taskId; as taskId) {
+          <button type="button" class="row" [exTaskPeek]="row.entry" [peekProvider]="peek()" (peekToolRequested)="toolRequested.emit($event)" [attr.aria-label]="'Open ' + rowLabel(row)" (click)="openTask.emit(taskId)">
+            <ng-container *ngTemplateOutlet="content; context: { $implicit: row }" />
+          </button>
+          @if (peek()) { <ex-task-tool-actions [taskId]="taskId" [title]="row.entry.title" (toolRequested)="toolRequested.emit($event)" /> }
+        } @else {
+          <div class="row" [attr.aria-label]="rowLabel(row)" role="group">
+            <ng-container *ngTemplateOutlet="content; context: { $implicit: row }" />
+          </div>
+        }
+      </li>
+    }
+  </ol>
+  }
+</section>
+
+<ng-template #content let-row>
+  <span class="number" aria-hidden="true">{{ row.number }}</span>
+  <span class="body" aria-hidden="true">
+    <span class="title">@if (row.adopted) {<span class="given">Given by you:&#32;</span>}{{ row.entry.title }}</span>
+    @if (row.entry.brief) {<span class="brief">{{ row.entry.brief }}</span>}
+  </span>
+  @if (row.after) {<span class="after" aria-hidden="true">{{ row.after }}</span>}
+</ng-template>

@@ -1,3 +1,6 @@
+import { OrchestratorsModule } from '../orchestrators/orchestrators.module.js';
+import { DesktopBrowserModule } from '../desktop-browser/desktop-browser.module.js';
+import { TaskArtefactsModule } from '../task-artefacts/task-artefacts.module.js';
 import { BranchesModule } from '../branches/branches.module.js';
 import { Module } from '@nestjs/common';
 import { TasksModule } from '../tasks/tasks.module.js';
@@ -9,7 +12,7 @@ import { WorktreesModule } from '../worktrees/worktrees.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { GitModule } from '../git/git.module.js';
 import { FilesModule } from '../files/files.module.js';
-import { ActionsModule } from '../actions/actions.module.js';
+import { UserTerminalModule } from '../user-terminal/user-terminal.module.js';
 import { TodosModule } from '../todos/todos.module.js';
 import { ScratchpadModule } from '../scratchpad/scratchpad.module.js';
 import { WorktreeContextModule } from '../worktree-context/worktree-context.module.js';
@@ -26,6 +29,7 @@ import { McpAgentTokenService } from './identity/mcp-agent-token.service.js';
 import { McpConnectionRegistryService } from './connection/mcp-connection-registry.service.js';
 import { McpServerFactory } from './transport/mcp-server.factory.js';
 import { ElevenexMcpHttpTransport } from './transport/elevenex-mcp-http.transport.js';
+import { McpAgentEndpointService } from './transport/mcp-agent-endpoint.service.js';
 import { DesktopPortForwardingGateway } from './port-forwarding/desktop-port-forwarding.gateway.js';
 
 /**
@@ -36,6 +40,9 @@ import { DesktopPortForwardingGateway } from './port-forwarding/desktop-port-for
  */
 @Module({
   imports: [
+    OrchestratorsModule,
+    DesktopBrowserModule,
+    TaskArtefactsModule,
     DatabaseModule,
     TasksModule,
     BranchesModule,
@@ -46,7 +53,7 @@ import { DesktopPortForwardingGateway } from './port-forwarding/desktop-port-for
     WorkspacesModule,
     GitModule,
     FilesModule,
-    ActionsModule,
+    UserTerminalModule,
     TodosModule,
     ScratchpadModule,
     WorktreeContextModule,
@@ -63,6 +70,7 @@ import { DesktopPortForwardingGateway } from './port-forwarding/desktop-port-for
     ToolRegistryService,
     McpServerFactory,
     ElevenexMcpHttpTransport,
+    McpAgentEndpointService,
     AgentChannelGateway,
     DesktopPortForwardingGateway,
   ],
@@ -71,6 +79,7 @@ import { DesktopPortForwardingGateway } from './port-forwarding/desktop-port-for
     // service is reused by the agent-session creation path to mint
     // ELEVENEX_AGENT_TOKEN.
     ElevenexMcpHttpTransport,
+    McpAgentEndpointService,
     AgentChannelGateway,
     DesktopPortForwardingGateway,
     McpAgentTokenService,

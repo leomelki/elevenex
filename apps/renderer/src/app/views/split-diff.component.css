@@ -1,0 +1,16 @@
+:host { display: block; min-width: 0; }
+.scroll { overflow-x: auto; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); font: var(--text-code-size)/var(--text-code-line) var(--font-mono); }
+.grid.nowrap { grid-template-columns: repeat(2, minmax(50%, max-content)); }
+.grid > :nth-child(even) { border-inline-start: 1px solid var(--line); }
+.blank { background: var(--surface-sunken); }
+.cell[data-kind="add"] { background: var(--diff-add-soft); }
+.cell[data-kind="del"] { background: var(--diff-del-soft); }
+.line { display: flex; min-height: var(--text-code-line); }
+.number, .sign { flex: none; user-select: none; color: var(--ink-muted); }
+.number { width: max(var(--space-8), var(--line-number-width)); box-sizing: border-box; padding-right: var(--space-1); text-align: right; font-size: var(--text-overline-size); }
+.sign { width: var(--space-4); text-align: center; }
+[data-kind="add"] .sign { color: var(--diff-add); }
+[data-kind="del"] .sign { color: var(--diff-del); }
+code { flex: 1; min-width: 0; padding-right: var(--space-2); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; font: inherit; }
+.nowrap code { white-space: pre; overflow-wrap: normal; }

@@ -1,0 +1,88 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* Spacing is inside each folding row, so closed rows leave no empty gaps. */
+  gap: 0;
+}
+.row-content {
+  padding-bottom: var(--space-1);
+  min-width: 0;
+}
+/*
+ * A heading sticks while its rows pass beneath: its spacing band scrolls away
+ * and the label stays at the top, with task headers sticking just below it
+ * (the owner supplies the shared metrics; see WorkspaceNavigation).
+ */
+ex-fold.heading-row {
+  position: sticky;
+  top: calc(-1 * var(--outline-heading-gap, var(--space-4)));
+  z-index: 5;
+  background: var(--outline-sticky-surface, var(--surface));
+}
+.heading-row .row-content {
+  padding: var(--outline-heading-gap, var(--space-4)) 0 0;
+}
+h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: var(--outline-heading-height, auto);
+  margin: 0;
+  padding: 0 var(--space-2);
+  color: var(--ink-muted);
+  font-size: var(--text-overline-size);
+  font-weight: var(--text-overline-weight);
+  line-height: var(--text-overline-line);
+  letter-spacing: var(--text-overline-tracking);
+  text-transform: uppercase;
+}
+h3 span {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.attention-heading span {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--attention-soft);
+  color: var(--attention);
+  opacity: 1;
+}
+.empty,
+.loading {
+  margin: var(--space-4) var(--space-2);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+  color: var(--ink-muted);
+}
+.closed {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--row-height);
+  margin-top: var(--space-4);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-caption-size);
+  text-align: left;
+  cursor: pointer;
+}
+.closed:hover {
+  background: var(--surface-sunken);
+  color: var(--ink);
+}
+.closed:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}

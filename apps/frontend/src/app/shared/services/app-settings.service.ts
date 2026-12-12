@@ -127,22 +127,6 @@ export class AppSettingsService {
     return this.saveSettings({ sessionToolbarButtons });
   }
 
-  /**
-   * Caps how many worktrees a repo may hold before creating one more has to be
-   * confirmed. `0` removes the cap.
-   */
-  saveMaxWorktreesPerRepo(maxWorktreesPerRepo: number): Promise<AppSettings> {
-    if (
-      !Number.isInteger(maxWorktreesPerRepo) ||
-      maxWorktreesPerRepo < 0 ||
-      maxWorktreesPerRepo > MAX_WORKTREES_PER_REPO_CEILING
-    ) {
-      return Promise.reject(new Error('Unsupported worktree limit.'));
-    }
-
-    return this.saveSettings({ maxWorktreesPerRepo });
-  }
-
   saveRunTimeLimitHours(runTimeLimitHours: number): Promise<AppSettings> {
     if (!this.isValidRunTimeLimitHours(runTimeLimitHours)) {
       return Promise.reject(new Error('Unsupported run time limit.'));

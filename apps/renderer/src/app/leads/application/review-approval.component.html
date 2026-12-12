@@ -1,0 +1,17 @@
+@if (approval(); as approval) {
+  <footer>
+    <div class="summary"><ex-icon name="changes" [size]="15" /><div>
+      <strong>{{ approval.action }}</strong>
+      @if (commit(); as oid) { <span [title]="oid">Approval commit {{ oid.slice(0, 12) }} · branch review includes working edits</span> }
+      @if (progress(); as count) { <span>Working tree · {{ count.viewed }} of {{ count.total }} files viewed</span> }
+    </div></div>
+    @if (status(); as message) { <span class="status" role="status">{{ message }}</span> }
+    @if (current() && progress() && !differentCommit() && !evidencePending()) {
+      @if (decision(); as item) {
+        <ex-approval-action [inReview]="true" [decision]="item" [saving]="saving()" [note]="note()" (approve)="approve()" />
+      }
+    } @else if (record()?.state === 'open') {
+      <button exButton size="sm" (click)="openDecision()">Open decision</button>
+    }
+  </footer>
+}

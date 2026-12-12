@@ -18,6 +18,8 @@ import {
   v2Session,
 } from './opencode-v2-mapping.js';
 
+const CHILD_PAGE_LIMIT = 120;
+
 function configuredModel(entries: ConfigEntry[]): string | undefined {
   for (const entry of [...entries].reverse()) {
     if (entry.type !== 'document' || !entry.info.model) continue;
@@ -208,6 +210,31 @@ export function createOpenCodeV2Client(
     return result;
   };
   const client: OpenCodeClient = {
+    childHistory: async (sessionID, cursor, signal) => {
+      const page = await native.message.list(
+        {
+          sessionID,
+          limit: CHILD_PAGE_LIMIT,
+          ...(cursor ? { cursor } : { order: 'desc' }),
+        },
+        { signal },
+      );
+      let next = page.cursor.next;
+      // OpenCode 2.4 also returns a cursor with the oldest page, and the API does not promise
+      // full pages. Treat a short page as the session's start only when nothing follows its
+      // cursor, so the child inspector can recognize the opening without losing older messages.
+      if (next && next !== cursor && next.length <= 500 && page.data.length < CHILD_PAGE_LIMIT) {
+        const beyond = await native.message.list(
+          { sessionID, limit: 1, cursor: next },
+          { signal },
+        );
+        if (!beyond.data.length) next = undefined;
+      }
+      return {
+        messages: page.data.flatMap(message => v2Message(sessionID, message) ?? []),
+        ...(next ? next !== cursor && next.length <= 500 ? { next } : { partial: true as const } : {}),
+      };
+    },
     global: {
       health: async () => {
         const info = await native.server.info();
@@ -521,6 +548,7 @@ export function createOpenCodeV2Client(
                 files: (input.parts ?? [])
                   .filter((part) => part.type === 'file')
                   .map((part) => ({ uri: part.url, name: part.filename })),
+                ...(input.skill ? { skills: [input.skill] } : {}),
               },
               { signal },
             ),
@@ -702,10 +730,15 @@ export function createOpenCodeV2Client(
     },
     rewindHistory: async (sessionID, messageID) => {
       await native.session.revert.stage({ sessionID, messageID, files: false });
-      await native.session.revert.commit({ sessionID });
+      try {
+        await native.session.revert.commit({ sessionID });
+      } catch (error) {
+        await native.session.revert.clear({ sessionID }).catch(() => undefined);
+        throw error;
+      }
     },
-    steerPrompt: async (sessionID, text) => {
-      await native.session.prompt({ sessionID, text, delivery: 'steer' });
+    steerPrompt: async (sessionID, text, _selection, options) => {
+      await native.session.prompt({ sessionID, text, delivery: 'steer' }, options);
     },
     answerForm: async (requestID, answer) => {
       const form = forms.get(requestID);

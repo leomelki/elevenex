@@ -1,0 +1,102 @@
+name: Git compatibility
+
+on:
+  pull_request:
+    paths:
+      - "apps/backend/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/git-compatibility.yml"
+      - ".github/actions/setup-js/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  git-compatibility:
+    name: ${{ matrix.runner }} / Node ${{ matrix.node }} / Git ${{ matrix.git }}
+    runs-on: >-
+      ${{ github.event_name == 'workflow_dispatch'
+        && (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+            || (vars.BUILD_RUNNER_BRANCH != '' && github.ref == format('refs/heads/{0}', vars.BUILD_RUNNER_BRANCH))
+            || (matrix.runner == 'macos-15' && vars.MACOS_BUILD_RUNNER_BRANCH != ''
+                && github.ref == format('refs/heads/{0}', vars.MACOS_BUILD_RUNNER_BRANCH)))
+        && matrix.local-runner || matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            local-runner: ${{ vars.BUILD_RUNNER_LABEL }}
+            node: 24
+            git: "2.25.1"
+          - runner: ubuntu-24.04
+            local-runner: ${{ vars.BUILD_RUNNER_LABEL }}
+            node: 24
+            git: "2.56.0"
+          - runner: ubuntu-24.04
+            local-runner: ${{ vars.BUILD_RUNNER_LABEL }}
+            node: 22
+            git: system
+          - runner: macos-15
+            local-runner: ${{ vars.MACOS_BUILD_RUNNER_LABEL }}
+            node: 24
+            git: system
+          - runner: windows-2022
+            local-runner: ${{ vars.WINDOWS_BUILD_RUNNER_LABEL }}
+            node: 24
+            git: system
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-js
+        with:
+          node-version: ${{ matrix.node }}
+      # This focused suite needs no native addons.
+      - name: Install backend test dependencies
+        run: pnpm --filter elevenex-backend... install --frozen-lockfile --ignore-scripts
+      - name: Build and type-check backend
+        run: pnpm --dir apps/backend run build
+      - name: Build isolated Git version
+        if: matrix.git != 'system'
+        shell: bash
+        env:
+          GIT_VERSION: ${{ matrix.git }}
+        run: |
+          set -euo pipefail
+          if ! dpkg-query -W -f='${db:Status-Status}' zlib1g-dev 2>/dev/null | grep -qx installed; then
+            sudo apt-get update
+            sudo apt-get install -y zlib1g-dev
+          fi
+          curl --fail --location --connect-timeout 15 --max-time 120 --retry 3 "https://www.kernel.org/pub/software/scm/git/git-$GIT_VERSION.tar.xz" --output "$RUNNER_TEMP/git.tar.xz"
+          tar -xJf "$RUNNER_TEMP/git.tar.xz" -C "$RUNNER_TEMP"
+          git_directory="$RUNNER_TEMP/git-$GIT_VERSION"
+          make -C "$git_directory" -j2 NO_RUST=YesPlease NO_CURL=YesPlease NO_OPENSSL=YesPlease NO_EXPAT=YesPlease NO_GETTEXT=YesPlease NO_PERL=YesPlease NO_TCLTK=YesPlease git git-upload-pack git-receive-pack
+          # Per-cwd login-shell refreshes must retain the Git under test.
+          cat > "$RUNNER_TEMP/git-compatibility-shell" <<EOF
+          #!/bin/sh
+          export PATH="$git_directory:\$PATH"
+          exec /bin/bash --noprofile --norc "\$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/git-compatibility-shell"
+      - name: Verify Git discovery, isolation and storage formats
+        if: matrix.git == 'system'
+        run: pnpm --dir apps/backend run test:git
+      - name: Verify the isolated Git build
+        if: matrix.git != 'system'
+        shell: bash
+        env:
+          GIT_VERSION: ${{ matrix.git }}
+        run: |
+          git_directory="$RUNNER_TEMP/git-$GIT_VERSION"
+          export PATH="$git_directory:$PATH" GIT_EXEC_PATH="$git_directory" SHELL="$RUNNER_TEMP/git-compatibility-shell"
+          pnpm --dir apps/backend run test:git
+
+      - name: Reclaim Mac runner workspace space
+        if: always() && runner.os == 'macOS' && runner.environment == 'self-hosted' && steps.checkout.outcome == 'success'
+        run: |
+          git clean -fdx
+          df -h .

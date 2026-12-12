@@ -1,6 +1,6 @@
 import { resolveWorktreeScope } from '../observe/_resolve-scope.js';
 import { z } from 'zod';
-import { DEFAULT_AGENT_PROVIDERS } from '../../../settings/settings.types.js';
+import { TEXT_GENERATION_AGENT_PROVIDERS } from '../../../settings/settings.types.js';
 import { defineTool, ToolError } from '../../tool-registry/tool.types.js';
 
 /**
@@ -46,7 +46,7 @@ export const generateWorktreeContextTool = defineTool({
       .default(false)
       .describe('Regenerate even if a cached sentence exists. Default false.'),
     provider: z
-      .enum(DEFAULT_AGENT_PROVIDERS)
+      .enum(TEXT_GENERATION_AGENT_PROVIDERS)
       .optional()
       .describe(
         'LLM provider; defaults to the scoped session’s active provider, or claude for an explicit checkout.',

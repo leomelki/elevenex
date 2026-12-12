@@ -2,8 +2,8 @@ import { BadRequestException, ValidationPipe } from '@nestjs/common';
 import type { DrizzleDB } from '../database/database.provider.js';
 import { UpdateAppSettingsDto } from './dto/update-app-settings.dto.js';
 import { SettingsService } from './settings.service.js';
+import { createTestDb } from '../database/testing/create-test-db.js';
 import {
-  DEFAULT_MAX_WORKTREES_PER_REPO,
   DEFAULT_SPEECH_TO_TEXT_SETTINGS,
   MAX_WORKTREES_PER_REPO_CEILING,
 } from './settings.types.js';
@@ -22,11 +22,11 @@ const SPEECH_ENV_VARS = [
 function createDbMock(initialRows: unknown[] = []) {
   const rows = [...initialRows];
   const limit = jest.fn(async () => rows);
-  const where = jest.fn(() => ({ limit }));
+  const where = jest.fn(() => ({ limit, get: () => rows[0] }));
   const from = jest.fn(() => ({ where }));
   const select = jest.fn(() => ({ from }));
   const onConflictDoUpdate = jest.fn(
-    async ({ set }: { set: Record<string, unknown> }) => {
+    ({ set }: { set: Record<string, unknown> }) => {
       const values = valuesMock.mock.calls.at(-1)?.[0] as Record<
         string,
         unknown
@@ -47,13 +47,18 @@ function createDbMock(initialRows: unknown[] = []) {
           ...set,
         };
       }
+      return { run: () => undefined };
     },
   );
   const valuesMock = jest.fn(() => ({ onConflictDoUpdate }));
   const insert = jest.fn(() => ({ values: valuesMock }));
 
   return {
-    db: { select, insert } as unknown as DrizzleDB,
+    db: {
+      select,
+      insert,
+      transaction: (run: (tx: unknown) => unknown) => run({ select, insert }),
+    } as unknown as DrizzleDB,
     getRows: () => rows,
     mocks: {
       select,
@@ -68,6 +73,227 @@ function createDbMock(initialRows: unknown[] = []) {
 }
 
 describe('SettingsService', () => {
+  it('persists the last mix across service restarts without creating or changing defaults', async () => {
+    const { db, sqlite } = createTestDb();
+    try {
+      const settings = new SettingsService(db);
+      const config = {
+        provider: 'codex',
+        model: 'gpt',
+        reasoningEffort: 'high',
+        fastMode: true,
+      };
+      const before = settings.getAgentPresetDefault();
+      await settings.rememberAgentConfig(config);
+      const restarted = new SettingsService(db);
+      await restarted.onModuleInit();
+      expect(restarted.getInitialAgentProvider('claude')).toBe('codex');
+      expect(restarted.getAgentProviderDefaults('codex')).toEqual({
+        model: 'gpt',
+        reasoningEffort: 'high',
+        fastMode: true,
+      });
+      expect(restarted.getAgentProviderDefaults('claude')).toEqual({
+        model: null,
+        reasoningEffort: null,
+      });
+      expect(restarted.getAgentPresetDefault()).toEqual(before);
+      expect((await restarted.findOne()).defaultAgentProvider).toBe('claude');
+      await restarted.update({ runTimeLimitHours: 2 });
+      await restarted.findOne();
+      expect(restarted.getAgentProviderDefaults('codex').fastMode).toBe(true);
+      await restarted.rememberAgentConfig({
+        ...config,
+        model: null,
+        reasoningEffort: null,
+        fastMode: false,
+      });
+      expect(restarted.getAgentProviderDefaults('codex')).toEqual({
+        model: null,
+        reasoningEffort: null,
+        fastMode: false,
+      });
+    } finally {
+      sqlite.close();
+    }
+  });
+  it('prefers explicit preset and legacy defaults over the last used mix', async () => {
+    const { db } = createDbMock();
+    const settings = new SettingsService(db);
+    await settings.rememberAgentConfig({
+      provider: 'codex',
+      model: 'recent',
+      reasoningEffort: 'low',
+      fastMode: true,
+    });
+    await settings.update({ defaultModelByProvider: { codex: 'pinned' } });
+    expect(settings.getInitialAgentProvider('codex')).toBe('codex');
+    expect(settings.getAgentProviderDefaults('codex')).toMatchObject({
+      model: 'pinned',
+      reasoningEffort: null,
+    });
+    settings.addAgentModelPreset(
+      {
+        id: 'pinned',
+        name: 'Pinned',
+        provider: 'claude',
+        model: null,
+        reasoningEffort: null,
+      },
+      true,
+      settings.getAgentPresetDefault().revision,
+    );
+    expect(settings.getInitialAgentProvider('claude')).toBe('claude');
+    expect(settings.getAgentProviderDefaults('claude')).toEqual({
+      model: null,
+      reasoningEffort: null,
+      fastMode: false,
+    });
+    await settings.rememberAgentConfig({
+      provider: 'claude',
+      model: 'recent',
+      reasoningEffort: 'high',
+      fastMode: true,
+    });
+    expect(settings.getAgentProviderDefaults('claude')).toEqual({
+      model: null,
+      reasoningEffort: null,
+      fastMode: false,
+    });
+  });
+  it.each([
+    '{',
+    JSON.stringify({
+      provider: 'unknown',
+      model: 'm',
+      reasoningEffort: null,
+      fastMode: false,
+    }),
+    JSON.stringify({
+      provider: 'codex',
+      model: 'x'.repeat(1001),
+      reasoningEffort: null,
+      fastMode: false,
+    }),
+  ])(
+    'ignores malformed persisted last configs (%s)',
+    async (lastUsedAgentConfig) => {
+      const { db } = createDbMock([{ id: 1, lastUsedAgentConfig }]);
+      const settings = new SettingsService(db);
+      await settings.onModuleInit();
+      expect(settings.getInitialAgentProvider('claude')).toBe('claude');
+      expect(settings.getAgentProviderDefaults('codex')).toEqual({
+        model: null,
+        reasoningEffort: null,
+      });
+      await expect(
+        settings.rememberAgentConfig({ provider: 'unknown' }),
+      ).rejects.toThrow('Invalid agent');
+    },
+  );
+  it('appends presets without losing concurrent additions or changing existing startup defaults', async () => {
+    const { db, getRows } = createDbMock();
+    const service = new SettingsService(db);
+    const deep = {
+      id: 'deep',
+      name: 'Deep work',
+      provider: 'codex',
+      model: 'gpt',
+      reasoningEffort: 'high',
+      fastMode: false,
+      isDefault: false,
+    };
+    service.addAgentModelPreset(deep);
+    service.addAgentModelPreset({ ...deep, id: 'quick', name: 'Quick pass' });
+    service.addAgentModelPreset(deep);
+    expect(service.getAgentModelPresets().map((p) => p.id)).toEqual([
+      'quick',
+      'deep',
+    ]);
+    expect(
+      JSON.parse(
+        (getRows()[0] as { agentModelPresets: string }).agentModelPresets,
+      ),
+    ).toHaveLength(2);
+    expect(service.getAgentProviderDefaults('codex')).toEqual({
+      model: null,
+      reasoningEffort: null,
+    });
+    expect(() =>
+      service.addAgentModelPreset({
+        ...deep,
+        id: 'collision',
+        name: 'DEEP WORK',
+      }),
+    ).toThrow('already exists');
+    expect(() =>
+      service.addAgentModelPreset({ ...deep, name: 'Different' }),
+    ).toThrow('identity');
+    expect(service.getAgentModelPresets()).toHaveLength(2);
+  });
+  it('saves a global preset default, preserves other harness defaults and restores the exact previous choice', async () => {
+    const { db } = createDbMock();
+    const settings = new SettingsService(db);
+    settings.addAgentModelPreset({
+      id: 'deep',
+      name: 'Deep',
+      provider: 'codex',
+      model: 'gpt',
+      reasoningEffort: 'high',
+    });
+    settings.addAgentModelPreset({
+      id: 'quick',
+      name: 'Quick',
+      provider: 'codex',
+      model: 'gpt',
+      reasoningEffort: 'low',
+    });
+    const original = settings.getAgentPresetDefault();
+    const changed = settings.setAgentPresetDefault('quick', original.revision);
+    expect(changed.before).toEqual(original);
+    expect((await settings.findOne()).defaultAgentProvider).toBe('codex');
+    expect(settings.getAgentProviderDefaults('codex').reasoningEffort).toBe(
+      'low',
+    );
+    expect(() =>
+      settings.setAgentPresetDefault('deep', original.revision),
+    ).toThrow('changed');
+    settings.restoreAgentPresetDefault(changed.before, changed.after.revision);
+    expect(settings.getAgentPresetDefault()).toEqual(original);
+    expect(
+      settings.getAgentProviderDefaults('codex').reasoningEffort,
+    ).toBeNull();
+  });
+  it('creates a default atomically and rejects stale Undo after another settings edit', () => {
+    const { db } = createDbMock();
+    const settings = new SettingsService(db);
+    const before = settings.getAgentPresetDefault();
+    const change = settings.addAgentModelPreset(
+      {
+        id: 'review',
+        name: 'Review',
+        provider: 'codex',
+        model: 'gpt',
+        reasoningEffort: 'high',
+      },
+      true,
+      before.revision,
+    )!;
+    expect(change.before).toEqual(before);
+    expect(settings.getAgentPresetDefault().id).toBe('review');
+    settings.addAgentModelPreset({
+      id: 'new',
+      name: 'Another',
+      provider: 'claude',
+      model: null,
+      reasoningEffort: null,
+    });
+    expect(() =>
+      settings.restoreAgentPresetDefault(change.before, change.after.revision),
+    ).toThrow('changed');
+    expect(settings.getAgentPresetDefault().id).toBe('review');
+    expect(settings.getAgentModelPresets()).toHaveLength(2);
+  });
   const savedEnv = new Map<string, string | undefined>();
 
   beforeEach(() => {
@@ -99,7 +325,8 @@ describe('SettingsService', () => {
       defaultModelByProvider: {},
       defaultReasoningEffortByProvider: {},
       agentModelPresets: [],
-      maxWorktreesPerRepo: DEFAULT_MAX_WORKTREES_PER_REPO,
+      maxWorktreesPerRepo: 0,
+      leadsMaxRunningAgents: 12,
       runTimeLimitHours: 0,
       speechToText: DEFAULT_SPEECH_TO_TEXT_SETTINGS,
       speechToTextApiKeyConfigured: false,
@@ -896,28 +1123,22 @@ describe('SettingsService', () => {
     });
   });
 
-  describe('worktree limit', () => {
-    it('stores a new limit and reads it back', async () => {
-      const { db, getRows } = createDbMock();
+  describe('legacy worktree limit settings', () => {
+    it('reports unlimited and preserves stored values through writes and onboarding', async () => {
+      const { db, getRows } = createDbMock([{ id: 1, maxWorktreesPerRepo: 5 }]);
       const service = new SettingsService(db);
 
-      const settings = await service.update({ maxWorktreesPerRepo: 12 });
-
-      expect(settings.maxWorktreesPerRepo).toBe(12);
-      expect(getRows()[0]).toMatchObject({ maxWorktreesPerRepo: 12 });
-      await expect(service.getMaxWorktreesPerRepo()).resolves.toBe(12);
-    });
-
-    it('accepts 0 as "no limit"', async () => {
-      const { db } = createDbMock();
-      const service = new SettingsService(db);
-
+      await expect(service.findOne()).resolves.toMatchObject({ maxWorktreesPerRepo: 0 });
+      await expect(service.update({ maxWorktreesPerRepo: 12 })).resolves.toMatchObject({
+        maxWorktreesPerRepo: 0,
+      });
       await expect(
-        service.update({ maxWorktreesPerRepo: 0 }),
+        service.completeOnboarding({ defaultAgentProvider: 'claude' }),
       ).resolves.toMatchObject({ maxWorktreesPerRepo: 0 });
+      expect(getRows()[0]).toMatchObject({ maxWorktreesPerRepo: 5 });
     });
 
-    it('rejects negative, fractional and absurd limits', async () => {
+    it('preserves validation of legacy patches', async () => {
       const { db } = createDbMock();
       const service = new SettingsService(db);
 
@@ -926,39 +1147,6 @@ describe('SettingsService', () => {
           service.update({ maxWorktreesPerRepo: value }),
         ).rejects.toBeInstanceOf(BadRequestException);
       }
-    });
-
-    it('keeps the stored limit when another setting is patched', async () => {
-      const { db } = createDbMock();
-      const service = new SettingsService(db);
-
-      await service.update({ maxWorktreesPerRepo: 3 });
-      const settings = await service.update({ defaultAgentProvider: 'codex' });
-
-      expect(settings.maxWorktreesPerRepo).toBe(3);
-    });
-
-    it('preserves the limit through onboarding', async () => {
-      const { db } = createDbMock();
-      const service = new SettingsService(db);
-
-      await service.update({ maxWorktreesPerRepo: 2 });
-      const settings = await service.completeOnboarding({
-        defaultAgentProvider: 'claude',
-      });
-
-      expect(settings.maxWorktreesPerRepo).toBe(2);
-    });
-
-    it('falls back to the default for a hand-edited row', async () => {
-      const { db } = createDbMock([
-        { id: 1, maxWorktreesPerRepo: -7, createdAt: 'c', updatedAt: 'u' },
-      ]);
-      const service = new SettingsService(db);
-
-      await expect(service.getMaxWorktreesPerRepo()).resolves.toBe(
-        DEFAULT_MAX_WORKTREES_PER_REPO,
-      );
     });
   });
 });

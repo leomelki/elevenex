@@ -1,0 +1,30 @@
+@if (files().length) {
+  <section class="card" [attr.aria-label]="title()">
+    <header>
+      <span class="title">{{ title() }}</span>
+      @if (totals(); as lines) {
+        @if (lines.add || lines.del) {
+          <span class="totals" [attr.aria-label]="lines.add + ' added, ' + lines.del + ' removed'">
+            @if (lines.add) { <span class="add" aria-hidden="true">+{{ lines.add }}</span> }
+            @if (lines.del) { <span class="del" aria-hidden="true">−{{ lines.del }}</span> }
+          </span>
+        }
+      }
+      @if (action()) {
+        <button exButton class="action" variant="ghost" size="sm" type="button" (click)="review.emit()">
+          <ex-icon [name]="actionIcon()" [size]="14" />{{ action() }}
+        </button>
+      }
+    </header>
+    <div class="files">
+      @for (file of visible(); track file.path) {
+        <ex-file-chip appearance="row" [file]="file" (selected)="openFile.emit($event)" />
+      }
+      @if (remaining() > 0) {
+        <button class="more" type="button" (click)="review.emit()">
+          {{ remaining() }} more {{ remaining() === 1 ? "file" : "files" }}
+        </button>
+      }
+    </div>
+  </section>
+}

@@ -12,6 +12,9 @@ import { OpenCodeServer } from './opencode-server.js';
 import { loadOpenCodeModels } from './opencode-model-catalog.js';
 import { clearOpenCodeVersionCache } from './opencode-version.js';
 
+const CATALOG_TTL_MS = 5 * 60_000;
+const AUTH_STATUS_TTL_MS = 30_000;
+
 @Injectable()
 export class OpenCodeCatalogService
   extends EventEmitter
@@ -79,7 +82,7 @@ export class OpenCodeCatalogService
     force = false,
   ): Promise<AgentProviderModelCatalogPayload> {
     if (force && !this.login) await this.refreshNow(true);
-    else if (!force && Date.now() - this.refreshedAt > 5 * 60_000)
+    else if (!force && Date.now() - this.refreshedAt > CATALOG_TTL_MS)
       void this.refreshNow().catch(() => undefined);
     return {
       ...this.catalog,
@@ -90,8 +93,13 @@ export class OpenCodeCatalogService
           : this.catalog.unavailableReason,
     };
   }
-  async getAuthStatus(): Promise<AgentAuthStatus> {
-    if (Date.now() - this.refreshedAt > 30_000) await this.refreshNow();
+  async getAuthStatus(source: 'foreground' | 'chat' = 'foreground'): Promise<AgentAuthStatus> {
+    // Chat snapshots also read the catalog. Only a dedicated auth read needs
+    // to recheck a working connection on the shorter auth cadence.
+    if (!this.refreshedAt || (
+      (source === 'foreground' || !this.status.authenticated) &&
+      Date.now() - this.refreshedAt > AUTH_STATUS_TTL_MS
+    )) await this.refreshNow();
     return this.status;
   }
 

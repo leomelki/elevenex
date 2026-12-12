@@ -1,12 +1,13 @@
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { homedir } from 'os';
+import { Injectable, Logger } from '@nestjs/common';
 import { join } from 'path';
 import { mkdir, writeFile, readFile, access } from 'fs/promises';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { getElevenexProxyPort } from '../config/ports.js';
+import { elevenexMcpUrl } from '../mcp/session-tool-context.js';
+import { getElevenexDataRoot } from '../config/app-data-paths.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { ReposService } from '../repos/repos.service.js';
+import { isolateGitEnvironment } from '../config/git-environment.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -26,7 +27,7 @@ export const AGENT_PROJECT_NAME = 'Elevenex Agent';
  * so it never couples to the MCP module (no dependency cycle).
  */
 @Injectable()
-export class ElevenexAgentService implements OnModuleInit {
+export class ElevenexAgentService {
   private readonly logger = new Logger(ElevenexAgentService.name);
 
   /** Cached ids of the hidden agent project + workspace repo, once resolved. */
@@ -76,51 +77,20 @@ export class ElevenexAgentService implements OnModuleInit {
     'await_session_event',
     'get_pending_action',
     'assess_worktree_pool',
-    // Actions: reading and waiting are harmless. run/stop/set/delete_action
-    // mutate the human's worktree and panel, so they still prompt.
-    'list_actions',
-    'read_action_output',
-    'poll_action_status',
+    'list_terminals',
+    'read_terminal',
   ];
 
   /** Absolute path of the shared agent workspace. */
   get workspaceDir(): string {
-    return join(homedir(), '.elevenex', 'agent');
+    return join(getElevenexDataRoot(), 'agent');
   }
 
   /** The URL the inner Claude process uses to reach the MCP server. */
   get mcpUrl(): string {
-    return (
-      process.env.ELEVENEX_MCP_URL?.trim() ||
-      `http://127.0.0.1:${getElevenexProxyPort()}/api/mcp`
-    );
+    return elevenexMcpUrl();
   }
 
-  async onModuleInit(): Promise<void> {
-    try {
-      await this.ensureWorkspace();
-    } catch (err) {
-      // The workspace is a convenience for running the agent brain; never let a
-      // write failure crash backend startup.
-      this.logger.warn(
-        `Could not bootstrap agent workspace: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-
-    try {
-      await this.ensureAgentRepo();
-    } catch (err) {
-      // Same rule: provisioning the hidden project/repo is best-effort at boot.
-      // It is retried lazily on the first mission via ensureAgentRepo().
-      this.logger.warn(
-        `Could not bootstrap agent repo: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-  }
 
   /**
    * Ensure the hidden "Elevenex Agent" project + workspace repo exist, returning
@@ -142,6 +112,7 @@ export class ElevenexAgentService implements OnModuleInit {
 
     this.ensureAgentRepoInFlight = (async () => {
       const worktreePath = this.workspaceDir;
+      await this.ensureWorkspace();
       await this.ensureGitRepo(worktreePath);
       const projectId = await this.ensureAgentProject();
       const repoId = await this.ensureAgentRepoRow(projectId, worktreePath);
@@ -167,23 +138,26 @@ export class ElevenexAgentService implements OnModuleInit {
       // Not a repo yet — initialize below.
     }
 
-    await execFileAsync('git', ['init'], { cwd: dir });
+    const options = { cwd: dir, env: isolateGitEnvironment(process.env) };
+    await execFileAsync('git', ['init'], options);
     // Local identity so the seed commit succeeds even on machines with no global
     // git user configured.
-    await execFileAsync('git', ['config', 'user.name', 'Elevenex Agent'], {
-      cwd: dir,
-    });
+    await execFileAsync(
+      'git',
+      ['config', 'user.name', 'Elevenex Agent'],
+      options,
+    );
     await execFileAsync(
       'git',
       ['config', 'user.email', 'agent@elevenex.local'],
-      { cwd: dir },
+      options,
     );
     await writeFile(join(dir, '.gitkeep'), '', 'utf-8');
-    await execFileAsync('git', ['add', '.gitkeep'], { cwd: dir });
+    await execFileAsync('git', ['add', '.gitkeep'], options);
     await execFileAsync(
       'git',
       ['commit', '--no-gpg-sign', '-m', 'chore: init elevenex agent workspace'],
-      { cwd: dir },
+      options,
     );
   }
 

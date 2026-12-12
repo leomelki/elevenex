@@ -1,4 +1,11 @@
 const {
+  formatSize,
+  getDirectorySize,
+  removeGitArtifacts,
+  restoreDriverLicenses,
+} = require("./runtime-stage-utils");
+const { installRuntimeFfmpeg } = require("./install-runtime-ffmpeg.cjs");
+const {
   cpSync,
   existsSync,
   mkdirSync,
@@ -13,13 +20,6 @@ const https = require("https");
 const path = require("path");
 const { execSync, spawnSync } = require("child_process");
 const {
-  assembleRuntime,
-  formatSize,
-  getDirectorySize,
-  removeGitArtifacts,
-  stagedVSCodeRoot,
-} = require("./prepare-vscode-web-runtime");
-const {
   REMOTE_HOME_DIRNAME,
 } = require("../apps/electron/remote-server-utils.cjs");
 
@@ -30,6 +30,10 @@ const stageBaseRoot = path.join(repoRoot, "apps", "electron", ".stage");
 const remoteRuntimeRoot = path.join(stageBaseRoot, "remote-runtime");
 const tempRoot = path.join(stageBaseRoot, "remote-runtime-tmp");
 const backendPackageJson = require(path.join(backendRoot, "package.json"));
+// Git for Windows can put GNU tar first, which cannot read ZIP files.
+const windowsTar = process.platform === "win32"
+  ? path.join(process.env.SystemRoot, "System32", "tar.exe")
+  : null;
 const NODE_MAJOR = 22;
 // Exit code the backend uses to ask its launcher for a restart (see
 // apps/backend/src/runtime-control/runtime-control.service.ts). The launchers
@@ -51,6 +55,10 @@ const TARGETS = [
   },
 ];
 const NATIVE_RUNTIME_DEPENDENCIES = [
+  // Externalized browser driver, including its managed Chromium installer assets.
+  "patchright-core",
+  "patchright",
+  "ffmpeg-static",
   "better-sqlite3",
   "node-pty",
   "@openai/codex-sdk",
@@ -152,46 +160,17 @@ function removeSourceMaps(rootDir) {
   }
 }
 
-function stageExtensionRuntime(extensionDirName, destinationRoot) {
-  const sourceRoot = path.join(repoRoot, extensionDirName);
-  const extensionDestinationRoot = path.join(destinationRoot, extensionDirName);
-
-  ensureDir(extensionDestinationRoot);
-  copyRequiredPath(
-    path.join(sourceRoot, "dist"),
-    path.join(extensionDestinationRoot, "dist"),
-  );
-  copyRequiredPath(
-    path.join(sourceRoot, "package.json"),
-    path.join(extensionDestinationRoot, "package.json"),
-  );
-
-  const packageNlsPath = path.join(sourceRoot, "package.nls.json");
-  if (existsSync(packageNlsPath)) {
-    copyRequiredPath(
-      packageNlsPath,
-      path.join(extensionDestinationRoot, "package.nls.json"),
-    );
-  }
-
-  removeSourceMaps(extensionDestinationRoot);
-}
-
 function shouldBuildNativeDependenciesOnHost(target) {
   return target.platform === process.platform && target.arch === process.arch;
 }
 
 function buildRuntimePackageJson(target) {
-  const onlyBuiltDependencies = shouldBuildNativeDependenciesOnHost(target)
-    ? ["better-sqlite3", "node-pty"]
-    : [];
-
   return {
     name: "elevenex-remote-runtime",
     private: true,
     type: "commonjs",
     pnpm: {
-      onlyBuiltDependencies,
+      onlyBuiltDependencies: shouldBuildNativeDependenciesOnHost(target) ? ["better-sqlite3", "node-pty"] : [],
     },
     dependencies: Object.fromEntries(
       NATIVE_RUNTIME_DEPENDENCIES.map((name) => [
@@ -368,7 +347,9 @@ async function stageBundledNodeRuntime(targetRoot, target, nodeVersion) {
 
   rmSync(extractRoot, { recursive: true, force: true });
   ensureDir(extractRoot);
-  if (isZipArchive) {
+  if (isZipArchive && windowsTar) {
+    runCommand(windowsTar, ["-xf", archivePath, "-C", extractRoot]);
+  } else if (isZipArchive) {
     runCommand("powershell", [
       "-NoProfile",
       "-NonInteractive",
@@ -394,20 +375,12 @@ function prepareNodeGypShim() {
             Number.parseInt(left.slice("node-gyp@".length), 10),
         )[0]
     : null;
-  if (!nodeGypPackage) {
-    throw new Error(
-      "Could not locate node-gyp required to build remote native modules",
-    );
-  }
-
-  const entrypoint = path.join(
-    pnpmRoot,
-    nodeGypPackage,
-    "node_modules",
-    "node-gyp",
-    "bin",
-    "node-gyp.js",
-  );
+  // A backend-only CI install may not include electron-builder's node-gyp.
+  // The official Node distribution includes a compatible copy with npm.
+  const entrypoint = nodeGypPackage
+    ? path.join(pnpmRoot, nodeGypPackage, "node_modules", "node-gyp", "bin", "node-gyp.js")
+    : path.resolve(path.dirname(process.execPath), process.platform === "win32" ? "." : "../lib",
+      "node_modules", "npm", "node_modules", "node-gyp", "bin", "node-gyp.js");
   if (!existsSync(entrypoint)) {
     throw new Error(`node-gyp entrypoint is missing: ${entrypoint}`);
   }
@@ -432,18 +405,17 @@ function prepareNodeGypShim() {
   return shimRoot;
 }
 
-function installRuntimeDependencies(targetRoot, target) {
-  writeFileSync(
-    path.join(targetRoot, "package.json"),
-    `${JSON.stringify(buildRuntimePackageJson(target), null, 2)}\n`,
-    "utf8",
-  );
+async function installRuntimeDependencies(targetRoot, target, nodeVersion) {
+  const manifest = path.join(targetRoot, "package.json");
+  writeFileSync(manifest, `${JSON.stringify(buildRuntimePackageJson(target), null, 2)}\n`, "utf8");
 
   const nodeGypShimRoot = prepareNodeGypShim();
   const env = buildChildEnv({
     PATH: `${nodeGypShimRoot}${path.delimiter}${process.env.PATH || ""}`,
     npm_config_platform: target.platform,
     npm_config_arch: target.arch,
+    // prebuild-install and node-gyp must use the bundled Node ABI.
+    npm_config_target: nodeVersion.slice(1),
     npm_config_target_platform: target.platform,
     npm_config_target_arch: target.arch,
     npm_config_build_from_source: "false",
@@ -451,14 +423,13 @@ function installRuntimeDependencies(targetRoot, target) {
     prebuild_install_arch: target.arch,
   });
 
-  runCommand(
-    "pnpm",
-    ["install", "--prod", "--ignore-workspace", "--no-lockfile"],
-    {
-      cwd: targetRoot,
-      env,
-    },
-  );
+  // pnpm keys cached native build output by the host Node, regardless of npm_config_target.
+  runCommand("pnpm", ["install", "--prod", "--ignore-workspace", "--no-lockfile", "--config.side-effects-cache=false"], {
+    cwd: targetRoot,
+    env,
+  });
+  await installRuntimeFfmpeg(manifest, env);
+  restoreDriverLicenses(path.join(targetRoot, "node_modules"));
 }
 
 function validateRemoteNativeRuntime(targetRoot, target) {
@@ -783,10 +754,20 @@ function writeLauncher(targetRoot, target) {
   chmodSync(launcherPath, 0o755);
 }
 
+function archiveWindowsRuntime(targetRoot, archivePath) {
+  // Dereference pnpm's junctions so the remote host can extract regular files
+  // with Expand-Archive and load dependencies without recreating links.
+  runCommand(windowsTar, ["-cL", "--format", "zip", "--options", "zip:compression-level=6", "-f", archivePath, "-C", targetRoot, "."]);
+}
+
 function archiveTarget(targetRoot, target) {
   if (target.archiveExtension === "zip") {
     const archivePath = path.join(remoteRuntimeRoot, `${target.key}.zip`);
     rmSync(archivePath, { force: true });
+    if (windowsTar) {
+      archiveWindowsRuntime(targetRoot, archivePath);
+      return;
+    }
     runCommand("powershell", [
       "-NoProfile",
       "-NonInteractive",
@@ -810,18 +791,25 @@ async function stageTarget(target, commitSha, nodeVersion) {
     path.join(backendBundleRoot, "main.cjs"),
     path.join(targetRoot, "main.cjs"),
   );
+  copyRequiredPath(path.join(backendBundleRoot, "browser-setup.cjs"), path.join(targetRoot, "browser-setup.cjs"));
+  copyRequiredPath(path.join(backendBundleRoot, "terminal-screen-worker.cjs"), path.join(targetRoot, "terminal-screen-worker.cjs"));
+  copyRequiredPath(
+    path.join(backendBundleRoot, "shell-integration"),
+    path.join(targetRoot, "shell-integration"),
+  );
   copyRequiredPath(
     path.join(backendRoot, "drizzle"),
     path.join(targetRoot, "drizzle"),
   );
   copyRequiredPath(path.join(backendRoot, "bin"), path.join(targetRoot, "bin"));
+  if (target.platform === "darwin" && process.platform === "darwin") {
+    copyRequiredPath(path.join(backendBundleRoot, "bin", "Elevenex Agent.app"),
+      path.join(targetRoot, "bin", "Elevenex Agent.app"));
+  }
   copyRequiredPath(
     path.join(repoRoot, "apps", "frontend", "proxy.conf.json"),
     path.join(targetRoot, "proxy.conf.json"),
   );
-  copyRequiredPath(stagedVSCodeRoot, path.join(targetRoot, "vscode-web-dist"));
-  stageExtensionRuntime("vscode-filesystem-provider", targetRoot);
-  stageExtensionRuntime("vscode-scm-extension", targetRoot);
   writeFileSync(path.join(targetRoot, "version"), `${commitSha}\n`, "utf8");
   writeFileSync(
     path.join(targetRoot, "runtime-target"),
@@ -830,7 +818,7 @@ async function stageTarget(target, commitSha, nodeVersion) {
   );
 
   await stageBundledNodeRuntime(targetRoot, target, nodeVersion);
-  installRuntimeDependencies(targetRoot, target);
+  await installRuntimeDependencies(targetRoot, target, nodeVersion);
   pruneOnnxRuntimeBinaries(targetRoot, target);
   removeEmbeddedAgentExecutables(targetRoot);
   validateRemoteNativeRuntime(targetRoot, target);
@@ -893,7 +881,6 @@ async function main() {
     ensureDir(remoteRuntimeRoot);
     ensureDir(tempRoot);
   }
-  await assembleRuntime();
 
   const commitSha = execSync("git rev-parse HEAD", { cwd: repoRoot })
     .toString()
@@ -942,4 +929,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { removeEmbeddedAgentExecutables, pruneOnnxRuntimeBinaries };
+module.exports = { archiveWindowsRuntime, removeEmbeddedAgentExecutables, pruneOnnxRuntimeBinaries };

@@ -28,6 +28,10 @@ export const workspaces = sqliteTable(
     sortOrder: integer('sort_order'),
     createdFromRef: text('created_from_ref'),
     archivedAt: text('archived_at'),
+    role: text('role', { enum: ['task', 'lead_checkout'] }).notNull().default('task'),
+    // The orchestrator deletion trigger clears ownership and advances its version together.
+    ownerOrchestratorId: integer('owner_orchestrator_id'),
+    ownershipVersion: integer('ownership_version').notNull().default(0),
     taskState: text('task_state').notNull().default('ready'),
     taskBranch: text('task_branch'),
     sourceRef: text('source_ref'),
@@ -44,6 +48,9 @@ export const workspaces = sqliteTable(
     }>(),
     taskDraft: text('task_draft').notNull().default(''),
     taskRequestId: text('task_request_id').unique(),
+    // Keep the creator after Keep open so an old agent can no longer close it autonomously.
+    taskCreatedBySessionId: integer('task_created_by_session_id'),
+    taskTemporary: integer('task_temporary', { mode: 'boolean' }).notNull().default(false),
     linkStatus: text('link_status').notNull().default('linked'),
     desiredBranch: text('desired_branch'),
     unlinkedAt: text('unlinked_at'),
@@ -63,6 +70,7 @@ export const workspaces = sqliteTable(
     uniqueIndex('workspaces_repo_default_unique')
       .on(table.repoId)
       .where(sql`${table.isDefault} = 1`),
+    index('workspaces_orchestrator_idx').on(table.ownerOrchestratorId),
     index('workspaces_repo_lifecycle_idx').on(table.repoId, table.archivedAt),
     index('workspaces_assignment_idx').on(
       table.poolWorktreeId,

@@ -89,10 +89,12 @@ export class ElevenexMcpHttpTransport implements OnModuleDestroy {
     res: ServerResponse,
   ): Promise<void> {
     let connection: LiveConnection;
+    const token = (req as IncomingMessage & {auth?:{token?:string}}).auth?.token;
+    const role = await this.serverFactory.catalogRole?.(token) ?? 'session';
     const server = this.serverFactory.create((delta) => {
       connection.activeTools += delta;
       this.touch(connection);
-    });
+    },role);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: (sid: string) => {

@@ -43,11 +43,6 @@ describe('AgentStandbyService lifecycle', () => {
       sessions as any,
       tokens as any,
       runtime as any,
-      {
-        findOne: jest
-          .fn()
-          .mockResolvedValue({ defaultAgentProvider: 'claude' }),
-      } as any,
     );
     const warm = async (mode: 'review' | 'full' = 'review') => {
       service.scheduleStandby(mode);

@@ -1,4 +1,6 @@
-import { promises as fs } from 'node:fs';
+import nodeFs, { promises as fs } from 'node:fs';
+import { once } from 'node:events';
+import type { RegistrationScan } from './registration-monitor.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -9,7 +11,7 @@ import {
 
 interface WatcherInternals {
   sessionsDir: string;
-  poll(): Promise<void>;
+  poll(): Promise<RegistrationScan>;
   matchToElevenexSession(
     session: PlannotatorSessionInfo,
   ): Promise<SessionMatchResult>;
@@ -41,11 +43,13 @@ describe('PlannotatorSessionWatcher', () => {
     internals.sessionsDir = directory;
     matchSpy = jest
       .spyOn(internals, 'matchToElevenexSession')
-      .mockImplementation(async (data) => ({
-        plannotatorSession: data,
-        elevenexSessionId: 1,
-        worktreePath: data.project,
-      }));
+      .mockImplementation((data) =>
+        Promise.resolve({
+          plannotatorSession: data,
+          elevenexSessionId: 1,
+          worktreePath: data.project,
+        }),
+      );
   });
 
   afterEach(async () => {
@@ -183,6 +187,68 @@ describe('PlannotatorSessionWatcher', () => {
     expect(service.getSessionByPid(session.pid)).toEqual(session);
   });
 
+  it('reconciles an idle registry twice per minute and releases its timer on shutdown', async () => {
+    const reads = jest.spyOn(fs, 'readdir').mockResolvedValue([]);
+    service.onModuleInit();
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(reads).toHaveBeenCalledTimes(3); // startup and two reconciliations
+    service.onModuleDestroy();
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(reads).toHaveBeenCalledTimes(3);
+  });
+
+  it('discovers the first registration when both parent directories appear after startup', async () => {
+    jest.useRealTimers();
+    internals.sessionsDir = join(directory, '.plannotator', 'sessions');
+    let sawMissingDirectory!: () => void;
+    const firstScan = new Promise<void>((resolve) => {
+      sawMissingDirectory = resolve;
+    });
+    jest.spyOn(fs, 'readdir').mockImplementationOnce(() => {
+      sawMissingDirectory();
+      return Promise.reject(
+        Object.assign(new Error('missing'), { code: 'ENOENT' }),
+      );
+    });
+    const started = once(service, 'session-started');
+    service.onModuleInit();
+    await firstScan;
+    await fs.mkdir(internals.sessionsDir, { recursive: true });
+    const file = join(internals.sessionsDir, 'session.json');
+    await fs.writeFile(file, JSON.stringify(session));
+    await started;
+    expect(service.getActiveSessions()).toEqual([session]);
+    const ended = once(service, 'session-ended');
+    await fs.unlink(file);
+    await ended;
+    expect(service.getActiveSessions()).toEqual([]);
+  });
+
+  it('detects an exited process without waiting for another file change', async () => {
+    jest.useRealTimers();
+    const file = await writeRegistration();
+    const started = once(service, 'session-started');
+    service.onModuleInit();
+    await started;
+    const ended = once(service, 'session-ended');
+    killSpy.mockImplementation(() => {
+      throw Object.assign(new Error('dead'), { code: 'ESRCH' });
+    });
+    await ended;
+    expect(await fs.stat(file).catch(() => undefined)).toBeUndefined();
+    expect(service.getActiveSessions()).toEqual([]);
+  });
+
+  it('keeps polling promptly on filesystems without a working watch', async () => {
+    jest.spyOn(nodeFs, 'watch').mockImplementation(() => {
+      throw Object.assign(new Error('unsupported watch'), { code: 'ENOSYS' });
+    });
+    const reads = jest.spyOn(fs, 'readdir').mockResolvedValue([]);
+    service.onModuleInit();
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(reads).toHaveBeenCalledTimes(3);
+  });
+
   it('coalesces polls and suppresses matching results after destruction', async () => {
     await writeRegistration();
     let finishMatch!: (result: SessionMatchResult) => void;
@@ -224,7 +290,7 @@ describe('PlannotatorSessionWatcher', () => {
     jest.spyOn(fs, 'readFile').mockImplementationOnce(() => {
       readStarted();
       return new Promise((resolve) => {
-        finishRead = resolve as (contents: string) => void;
+        finishRead = resolve;
       });
     });
     killSpy.mockImplementation(() => {

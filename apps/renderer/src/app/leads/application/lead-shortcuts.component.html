@@ -1,0 +1,78 @@
+@if (lead(); as current) {
+  <nav aria-label="Lead shortcuts">
+    <button type="button" class="switch" aria-label="Switch lead or agent" [attr.aria-description]="model.header()?.project.name" [exTooltip]="'Switch lead or agent · ' + model.header()?.project.name"
+      [cdkMenuTriggerFor]="switcher" (cdkMenuOpened)="loadTargets()" [disabled]="!leads.scopeId()">
+      <ex-icon name="lead" [size]="14" /><span>{{ model.header()?.project.name }}</span><ex-icon name="chevron-down" [size]="11" />
+    </button>
+    <button type="button" aria-label="Jump to a reply" exTooltip="Jump to a reply in this conversation"
+      [cdkMenuTriggerFor]="history" [disabled]="!replies().length">
+      <ex-icon name="chat" [size]="13" /><span>Replies</span><b>{{ replies().length }}</b><ex-icon name="chevron-down" [size]="11" />
+    </button>
+    @if (current.state !== 'closed' && tasks().length && tools.peek()) {
+      <i aria-hidden="true"></i>
+      @if (workspace.taskReviewAvailable()) {
+        @if (ready()) {
+          <button type="button" class="ready" [attr.aria-label]="'Review ' + ready() + ' ready ' + (ready() === 1 ? 'task' : 'tasks')"
+            exTooltip="Review ready branches" (click)="tools.reviewLead(current.id)">
+            <ex-icon name="changes" [size]="14" /><span>Review</span><b>{{ ready() }}</b>
+          </button>
+        } @else {
+          <button type="button" aria-label="Changes across tasks" exTooltip="Changes across tasks" (click)="tools.openOverview(current.id, 'changes')">
+            <ex-icon name="changes" [size]="14" /><span>Changes</span>
+          </button>
+        }
+      }
+      <button type="button" aria-label="Code across tasks" exTooltip="Browse task code" (click)="tools.openOverview(current.id, 'code')">
+        <ex-icon name="code" [size]="14" /><span>Code</span>
+      </button>
+      <button type="button" aria-label="Previews across tasks" exTooltip="Open pages and services" (click)="tools.openOverview(current.id, 'browser')">
+        <ex-icon name="globe" [size]="14" /><span>Previews</span>
+      </button>
+      @if (workspace.taskArtefactsAvailable()) {
+        <button type="button" aria-label="Artefacts across tasks" exTooltip="Browse saved artefacts" (click)="tools.openOverview(current.id, 'artefacts')">
+          <ex-icon name="layers" [size]="14" /><span>Artefacts</span>
+        </button>
+      }
+    }
+  </nav>
+
+  <ng-template #history>
+    <ex-dropdown-menu label="Replies in this conversation">
+      @for (reply of replies(); track reply.id) {
+        @let info = preview(reply);
+        <button exDropdownItem [typeaheadLabel]="info.label || info.artefact || info.context" (triggered)="reveal.emit(reply.id)">
+          <span class="item">
+            <small>{{ info.context }}</small>
+            @if (info.label) { <span>{{ info.label }}</span> }
+            @if (info.artefact) { <small class="asset"><ex-icon name="layers" [size]="12" />{{ info.artefact }}</small> }
+          </span>
+          <time>{{ reply.time }}</time>
+        </button>
+      }
+    </ex-dropdown-menu>
+  </ng-template>
+  <ng-template #switcher>
+    <ex-dropdown-menu label="Switch lead or agent">
+      <button exDropdownItem typeaheadLabel="Find a task or tool" (triggered)="find.emit()">
+        <ex-icon name="search" [size]="14" />Find a task or tool
+      </button>
+      @if (others().length) {
+        <div class="group">Recent leads</div>
+        @for (other of others(); track other.id) {
+          <button exDropdownItem [attr.data-switch-lead]="other.id" [typeaheadLabel]="other.project.name + ' ' + other.title" (triggered)="selectLead(other.id)">
+            <ex-lead-mark size="sm" [hue]="other.project.hue ?? 'steel'" />
+            <span class="item"><span>{{ other.title }}</span><small>{{ other.project.name }}@if (other.openDecisions) { · {{ other.openDecisions }} waiting }</small></span>
+          </button>
+        }
+      }
+      @if (current.state !== 'closed' && tasks().length) {
+        <div class="group">Agents · {{ model.header()?.project.name }}</div>
+        @for (task of tasks(); track task.id) {
+          <button exDropdownItem [attr.data-switch-task]="task.taskId" [typeaheadLabel]="task.title" (triggered)="openTask.emit('' + task.taskId)">
+            <ex-icon name="chat" [size]="14" /><span class="item"><span>{{ task.title }}</span><small>Task #{{ task.taskId }} · {{ task.branch || task.stage }}</small></span>
+          </button>
+        }
+      }
+    </ex-dropdown-menu>
+  </ng-template>
+}

@@ -1,0 +1,39 @@
+@let item = brief();
+@let titleId = idPrefix() + '-' + item.id + '-title';
+@let excerptId = idPrefix() + '-' + item.id + '-excerpt';
+<article class="brief" [attr.aria-labelledby]="titleId">
+  <header>
+    <ex-icon name="brief" [size]="13" />
+    <span class="overline">Brief</span>
+    <span class="source">{{ item.source }}</span>
+  </header>
+  <h4 [id]="titleId">{{ item.title }}</h4>
+  <ex-markdown [linksEnabled]="false" class="summary" [source]="item.summary" (openFile)="openFile.emit($event)" (openLink)="openLink.emit($event)" />
+  @if (item.evidence.length) {
+    <ul class="evidence" aria-label="Evidence">
+      @for (evidence of item.evidence; track evidence.kind + ':' + evidence.label) {
+        <li>
+          <button type="button" [disabled]="!evidence.resource" [attr.data-kind]="evidence.kind" [attr.aria-label]="evidenceName(evidence)" (click)="openEvidence.emit(evidence)">
+            <ex-icon [name]="icon(evidence.kind)" [size]="12" />
+            <span class="label">{{ evidence.label }}</span>
+            @if (evidence.resource) { <ex-icon name="forward" [size]="11" /> }
+            @if (evidence.detail) {<span class="detail">{{ evidence.detail }}</span>}
+          </button>
+        </li>
+      }
+    </ul>
+  }
+  @if (item.excerpt; as excerpt) {
+    <ex-fold [open]="expanded()">
+      <figure [id]="excerptId" [attr.inert]="expanded() ? null : ''">
+        <figcaption>{{ excerpt.label }}</figcaption>
+        <pre tabindex="0" [attr.aria-label]="excerpt.label">@for (line of excerpt.lines; track $index) {<span [attr.data-tone]="tone(line)">{{ line }}</span>
+}</pre>
+      </figure>
+    </ex-fold>
+    <button class="toggle" type="button" [attr.aria-expanded]="expanded()" [attr.aria-controls]="excerptId" (click)="expanded.set(!expanded())">
+      {{ expanded() ? 'Hide the excerpt' : 'Show the excerpt' }}
+      <ex-icon [name]="expanded() ? 'chevron-up' : 'chevron-down'" [size]="12" />
+    </button>
+  }
+</article>

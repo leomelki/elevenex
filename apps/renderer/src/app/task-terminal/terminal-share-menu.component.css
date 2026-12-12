@@ -1,0 +1,48 @@
+:host { display: inline-flex; flex: none; align-self: center; }
+
+/* Matches the tab strip's small icon buttons, such as Find. */
+.trigger {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast), transform var(--dur-glide) var(--ease-spring);
+}
+.trigger:hover:not(:disabled), .trigger[aria-expanded="true"] { background: var(--surface-sunken); color: var(--ink); }
+.trigger.shared { background: var(--accent-soft); color: var(--accent); }
+.trigger:active:not(:disabled) { transform: scale(0.94); transition-duration: var(--dur-instant); }
+.trigger:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.trigger:disabled { opacity: 0.45; cursor: default; }
+
+/* A live-access marker; amber when the agent also holds the keyboard. */
+.live {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+.trigger.typing .live { background: var(--attention); }
+
+.share-menu { width: 300px; }
+.heading { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2) var(--space-2) var(--space-1); }
+.title { overflow: hidden; color: var(--ink); font: 600 var(--text-caption-size)/var(--text-caption-line) var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.caption, .detail { color: var(--ink-muted); font: var(--text-caption-size)/var(--text-caption-line) var(--font-sans); }
+.share-menu button { align-items: flex-start; padding-block: var(--space-2); }
+.glyph { flex: none; margin-top: 3px; color: var(--ink-muted); }
+.share-menu button[aria-checked="true"] .glyph { color: var(--accent); }
+.share-menu button.danger .glyph { color: inherit; }
+.option { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.name { color: inherit; }
+.divider { height: 1px; margin-block: var(--space-1); background: var(--line); }

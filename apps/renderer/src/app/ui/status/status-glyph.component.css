@@ -1,0 +1,50 @@
+:host {
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+}
+svg {
+  display: block;
+  color: var(--ink-muted);
+  overflow: visible;
+}
+.glyph {
+  /* One-shot status changes stay independent of the host's continuous spin. */
+  display: inline-flex;
+  flex: none;
+}
+.burst {
+  opacity: 0;
+  transform-origin: center;
+}
+[data-status="running"] {
+  color: var(--running);
+}
+[data-status="attention"] {
+  color: var(--attention);
+}
+[data-status="review"] {
+  color: var(--accent);
+}
+[data-status="failed"] {
+  color: var(--danger);
+}
+.inverse {
+  stroke: var(--surface-raised);
+}
+:host(.spin) {
+  /* Rotate the HTML host so the SVG artwork can stay on a composited layer. */
+  transform-origin: center;
+  animation: spin 1.1s linear infinite;
+  animation-play-state: var(--ex-live-play-state, running);
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :host(.spin) {
+    animation: none;
+  }
+}

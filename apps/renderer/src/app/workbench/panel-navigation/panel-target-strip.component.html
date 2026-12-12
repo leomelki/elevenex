@@ -1,0 +1,16 @@
+<div class="targets" role="toolbar" aria-orientation="vertical" aria-label="Panel task shortcuts">
+  @for (target of targets(); track target.id; let index = $index; let last = $last) {
+    @let label = labelFor(target);
+    <button type="button" [attr.data-panel-target]="target.id ?? 'all'" [attr.aria-label]="label"
+      [attr.aria-pressed]="target.id === taskId()" [exTooltip]="label" tooltipSide="end" [tooltipDescribe]="false"
+      [attr.tabindex]="focusKey() === target.id ? 0 : -1" (keydown)="focusNeighbor($event)"
+      (focus)="focusKey.set(target.id)" (click)="targetRequested.emit(target.id)">
+      <ex-panel-target-mark [target]="target" />
+      @if (target.harness) {
+        <span class="ordinal" aria-hidden="true">{{ index + (targets()[0]?.id === null ? 0 : 1) }}</span>
+      }
+      @if (target.tone) { <span class="status" aria-hidden="true" [attr.data-tone]="target.tone"></span> }
+    </button>
+    @if (target.id === null && !last) { <span class="divider" aria-hidden="true"></span> }
+  }
+</div>

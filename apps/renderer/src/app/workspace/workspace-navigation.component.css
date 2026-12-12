@@ -1,0 +1,101 @@
+:host { display: block; height: 100%; min-height: 0; container: workspace-sidebar / inline-size; }
+.sidebar { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2); }
+header { display: flex; flex: none; align-items: center; gap: var(--space-1); min-height: calc(var(--row-height) + 2 * var(--space-1)); padding: var(--space-1); }
+h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; font-size: var(--text-ui-size); font-weight: var(--text-title-weight); }
+.tool-search { display: flex; align-items: center; gap: var(--space-2); height: var(--control-height); margin: 0 var(--space-1); padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--ink-muted); font: inherit; font-size: var(--text-caption-size); text-align: left; cursor: pointer; }
+.tool-search span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tool-search ex-kbd { flex: none; white-space: nowrap; }
+.tool-search:hover { color: var(--ink); background: var(--surface-raised); }
+header > h1 { padding-inline: var(--space-1); }
+.project-title { display: flex; flex: 1; align-items: center; min-width: 0; gap: var(--space-1); min-height: var(--row-height); background: none; border: 0; border-radius: var(--radius-sm); padding: var(--space-1); color: var(--ink); cursor: pointer; text-align: left; transition: background var(--dur-fast) var(--ease-out); }
+.project-title:hover:not(:disabled) { background: var(--surface-sunken); }
+.project-title:disabled { opacity: 0.45; cursor: default; }
+.project-title ex-icon { color: var(--ink-muted); flex: none; }
+h2 { margin: 0; font-size: var(--text-caption-size); color: var(--ink-muted); font-weight: var(--text-title-weight); }
+/*
+ * The only scroll region: waiting work, Needs you, Leads and Tasks share it, so
+ * no section squeezes another. Sections render their headings with these
+ * metrics; a heading sticks at the top while its rows pass beneath, and task
+ * headers stick just below it.
+ */
+.sections {
+  --outline-heading-gap: var(--space-3);
+  --outline-heading-height: 28px;
+  --outline-sticky-top: var(--outline-heading-height);
+  /* The glass sidebar over the canvas, as an opaque fill for rows that stick. */
+  --outline-sticky-surface: linear-gradient(var(--glass), var(--glass)), var(--canvas);
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  /* Focus and reveals land below the tallest sticky stack: heading, open lead row (34px plus its caption) and task header (34px). */
+  scroll-padding-block: calc(var(--outline-heading-height) + 2 * 34px + var(--text-caption-line)) var(--space-2);
+  padding: 0 var(--space-1) var(--space-2);
+}
+.sections > * { flex: none; }
+ex-status-summary { flex: none; }
+.notice { display: grid; gap: var(--space-2); padding: var(--space-3); color: var(--danger); font-size: var(--text-caption-size); }
+.notice button { justify-self: start; }
+.loading { color: var(--ink-muted); padding: var(--space-3); font-size: var(--text-caption-size); }
+.closed-tasks { padding: 0 var(--space-1) var(--space-2); }
+.section-heading {
+  position: sticky;
+  top: calc(-1 * var(--outline-heading-gap));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  box-sizing: content-box;
+  height: var(--outline-heading-height);
+  margin: 0;
+  padding: var(--outline-heading-gap) var(--space-1) 0;
+  background: var(--outline-sticky-surface, var(--surface));
+  font-size: var(--text-overline-size);
+  font-weight: var(--text-overline-weight);
+  letter-spacing: var(--text-overline-tracking);
+  text-transform: uppercase;
+}
+.closed-task { padding-block: var(--space-2); border-bottom: 1px solid var(--line); }
+.closed-task-actions { display: flex; justify-content: flex-end; padding: var(--space-1); }
+.closed-tasks p { color: var(--ink-muted); font-size: var(--text-caption-size); }
+footer { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: var(--space-1); border-top: 1px solid var(--line); padding-top: var(--space-2); margin-top: auto; }
+.refresh { margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { .project-title { transition: none; } }
+
+.waiting-tasks { display: grid; gap: var(--space-1); padding-block-start: var(--space-1); }
+.waiting-tasks button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2); border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font: inherit; font-size: var(--text-caption-size); text-align: left; cursor: pointer; }
+.waiting-tasks span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.waiting-tasks small { flex: none; color: var(--attention); }
+
+.last-seen { margin: 0; padding-inline: var(--space-2); color: var(--ink-muted); font-size: var(--text-caption-size); }
+
+/* Slim overlay-style scrollbar: a 6px track narrows the reserved gutter, the thumb is a 2px pill that
+   fades in with the sections and thickens under the pointer. Forced-colors keeps the system scrollbar. */
+@media (forced-colors: none) {
+  .sections::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+    background: transparent;
+  }
+  .sections::-webkit-scrollbar-button,
+  .sections::-webkit-scrollbar-corner {
+    display: none;
+  }
+  .sections::-webkit-scrollbar-thumb {
+    border: 2px solid transparent;
+    border-radius: var(--radius-full);
+    background-color: color-mix(in srgb, var(--line-strong) 40%, transparent);
+    background-clip: padding-box;
+  }
+  .sections:is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--line-strong) 80%, transparent);
+  }
+  .sections::-webkit-scrollbar-thumb:hover,
+  .sections::-webkit-scrollbar-thumb:active {
+    border-width: 1px;
+    background-color: var(--ink-muted);
+  }
+}

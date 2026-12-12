@@ -1,0 +1,86 @@
+<div class="demo" [attr.data-scene]="scene()">
+  <div class="toolbar">
+    <ex-segmented label="Scene" size="sm" [options]="scenes" [value]="scene()" (changed)="scene.set($event === 'start' ? 'start' : 'lead')" />
+    <span class="log" aria-live="polite">{{ log()[0] ?? '' }}</span>
+  </div>
+
+  @if (scene() === 'lead') {
+    <div class="workspace" [class.panel-open]="panelOpen()">
+      <nav class="sidebar glass" aria-label="Sidebar">
+        <ex-lead-outline
+          [leads]="shownLeads()"
+          [tasks]="tasks"
+          [selectedLead]="selectedLead()"
+          [selectedTask]="selectedTask()"
+          [selectedSession]="selectedSession()"
+          [folds]="folds()"
+          [sectionCollapsed]="sectionCollapsed()"
+          [hasMoreLeads]="false"
+          (leadSelected)="selectLead($event)"
+          (foldChange)="fold($event)"
+          (sectionCollapsedChange)="sectionCollapsed.set($event)"
+          (selectSession)="selectSession($event)"
+          (plannedSelected)="note('Planned entry ' + $event.entryKey)"
+          (addSession)="note('New session in ' + $event)"
+          (newLead)="scene.set('start'); mode.set('lead')"
+        />
+      </nav>
+
+      <main class="main glass">
+        <ex-lead-header [lead]="header()" [panelOpen]="panelOpen()" (panelToggle)="panelOpen.set(!panelOpen())" (action)="headerAction($event)" />
+        <div class="chat">
+          <p class="turn">I split the settings work into three tasks by file, so they never collide.</p>
+          <ex-lead-plan [entries]="recordPlan()" [proposed]="!planStarted()" [starting]="planStarting()"
+            (start)="startPlan()" (changeRequested)="note('Change the plan')" (openTask)="selectSession({ taskId: $event, sessionId: $event + '-0' })" />
+          <p class="turn">The checkout plan, as a record (no live state):</p>
+          <ex-lead-plan [entries]="entries()" (openTask)="selectSession({ taskId: $event, sessionId: $event + '-0' })" />
+        </div>
+      </main>
+
+      @if (panelOpen()) {
+        <aside class="panel glass" aria-label="Tasks">
+          <ex-lead-tasks
+            [lead]="{ id: 'checkout', title: 'Checkout revamp' }"
+            [entries]="entries()"
+            [selectedTask]="selectedTask()"
+            [messageStates]="messageStates()"
+            (openTask)="selectSession({ taskId: $event, sessionId: $event + '-0' })"
+            (openDecision)="note('Open decision for ' + $event)"
+            (messageRequested)="message($event)"
+            (takeOver)="takeOver($event)"
+            (stopRequested)="note('Stop ' + $event)"
+          />
+        </aside>
+      }
+    </div>
+  } @else {
+    <main class="start glass">
+      @let task = mode() === 'task';
+      @let selectedAgent = task ? agent : leadAgent;
+      <ex-work-start [(mode)]="mode" [project]="project()" [suggestLead]="task && suggestLead()" [examples]="examples"
+        [busy]="startBusy()" [error]="startError()" (example)="draft.set($event)" (retry)="submitStart(draft())">
+        <ex-composer [(draft)]="draft" [clearOnSubmit]="false" [submitLabel]="startLabel()" [submitLabelVisible]="false"
+          [sending]="startBusy()" [submissionDisabled]="!draft().trim()"
+          [agent]="selectedAgent()" [harnesses]="harnesses" [agentLocked]="!task"
+          (agentChanged)="selectedAgent.set($event)" [settingsDisabled]="startBusy()"
+          [showSettings]="false" [showTools]="false" [showFork]="false" [showSavePreset]="false"
+          [mentionsEnabled]="false" [showDictation]="false" [stoppable]="false" [modeAvailable]="false"
+          [placeholder]="task ? 'Describe the task' : 'Describe the goal. The lead plans it and starts the tasks.'"
+          (submitted)="submitStart($event.text)">
+          <div composerSettings class="start-settings" role="group" [attr.aria-label]="task ? 'Where the task runs' : 'Where the lead works'">
+            <ex-dropdown label="Project" appearance="quiet" icon="folder" [options]="projectOptions" [value]="projectId()" [disabled]="startBusy()" (changed)="chooseProject($event)" />
+            <ex-dropdown label="Repository" appearance="quiet" icon="repo" [mono]="true" [options]="repoOptions" [value]="repoId()" [disabled]="startBusy()" (changed)="repoId.set($event)" />
+            @if (task) {
+              <ex-work-start-branch-menu [branch]="newBranch()" [existing]="existingBranch()" base="main" [query]="branchQuery()"
+                [results]="branchResults()" [loading]="branchLoading()" [error]="branchError()" [disabled]="startBusy()"
+                (opened)="searchBranches('')" (closed)="cancelBranchSearch()" (searched)="searchBranches($event)"
+                (existingChosen)="existingBranch.set($event.name)" (newChosen)="existingBranch.set(null)" />
+            } @else {
+              <ex-dropdown label="Autonomy" prefix="Autonomy:" appearance="quiet" [options]="autonomyOptions" [value]="startAutonomy()" [disabled]="startBusy()" (changed)="setStartAutonomy($event)" />
+            }
+          </div>
+        </ex-composer>
+      </ex-work-start>
+    </main>
+  }
+</div>
