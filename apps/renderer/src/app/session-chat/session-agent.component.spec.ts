@@ -286,7 +286,8 @@ it.each([false, true])('keeps agent scrolling contiguous when the evicted tail g
   expect(items.at(-1)?.id).toBe(String(history.length - 1));
   expect(items.every((item, i) => !i || Number(item.id) === Number(items[i - 1]!.id) + 1)).toBe(true);
   expect(owner.page()!.items.length).toBeLessThanOrEqual(320);
-}, 15_000);
+  // Renders up to 320 rows on each of ~24 page steps: ~6 s locally, over 15 s on a busy CI runner.
+}, 30_000);
 
 
 it("forwards shell copies and reports native command failures in delegated work", async () => {

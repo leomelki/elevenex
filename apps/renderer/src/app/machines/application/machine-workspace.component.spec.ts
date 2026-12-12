@@ -47,7 +47,9 @@ function mountLeadWorkspace() {
     intents: services.get(PanelToolIntents), decisions: services.get(DecisionsStore), history: services.get(WorkspacePanelHistory) };
 }
 
-describe('Connected workspace composition', () => {
+// Each test mounts the full connected workspace (the first also pays its one-time
+// setup), which takes 1–2 s locally and several times longer on a busy CI runner.
+describe('Connected workspace composition', { timeout: 20_000 }, () => {
   beforeEach(() => {
     vi.stubGlobal('matchMedia', (query: string) => ({ matches: !query.includes('max-width'), addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
