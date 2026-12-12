@@ -165,6 +165,14 @@ describe('Task lifecycle with real Git and migrations', () => {
             .from(schema.workspaces)
             .where(eq(schema.workspaces.id, workspaceId))
         )[0];
+        // Like SessionsService.create, a lead directory's conversation uses the lead's harness.
+        const leadAgent = task.role === 'lead_checkout'
+          ? db
+            .select({ agent: schema.orchestrators.leadAgent })
+            .from(schema.orchestrators)
+            .where(eq(schema.orchestrators.checkoutWorkspaceId, workspaceId))
+            .get()?.agent ?? { provider: 'codex' as const }
+          : undefined;
         return (
           await db
             .insert(schema.sessions)
@@ -175,6 +183,9 @@ describe('Task lifecycle with real Git and migrations', () => {
               transcriptWorktreePath: task.path,
               branchName: task.taskBranch ?? '',
               name: 'Conversation',
+              ...(leadAgent
+                ? { activeAgentProvider: leadAgent.provider, agentSelection: leadAgent }
+                : {}),
             })
             .returning()
         )[0];
@@ -415,6 +426,13 @@ describe('Task lifecycle with real Git and migrations', () => {
       expect(await sessions.findOne(sessionId)).toMatchObject({ worktreePath: host.path });
       await new OrchestratorCheckout(db, gitService).refresh(sessionId, new AbortController().signal);
       expect(refresh).not.toHaveBeenCalled();
+      // Each createLead starts a background prewarm after resolving the
+      // assignments' base; wait for those to settle before counting.
+      await until(
+        () =>
+          prewarm.mock.calls.length > 0 &&
+          prewarm.mock.calls.length === defaultBase.mock.calls.length,
+      );
       // Only resolving the assignments' base for the prewarm reads defaults.
       expect(defaultBase).toHaveBeenCalledTimes(prewarm.mock.calls.length);
       expect(prewarm).toHaveBeenCalledWith(
