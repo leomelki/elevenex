@@ -5,6 +5,8 @@
     <li
       class="timeline-row"
       [class.reply]="!entry.summary && step.id === replyId()"
+      [attr.data-chat-answer]="compactWork() && !entry.summary && step.id === replyId() ? '' : null"
+      [attr.tabindex]="compactWork() && !entry.summary && step.id === replyId() ? -1 : null"
       [attr.data-work-section]="entry.summary ? step.id : null"
       [attr.data-work-step]="entry.summary ? null : step.id"
       [attr.data-chat-row]="entry.summary ? entry.key : step.id"

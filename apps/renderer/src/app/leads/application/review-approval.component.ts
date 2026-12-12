@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, untracked } from '@angular/core';
 import { ButtonComponent, IconComponent } from '../../ui';
+import { ApprovalActionComponent } from '../decisions/approval-action.component';
 import { DecisionsStore } from './decisions.store';
 import { LeadsStore } from './leads.store';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
@@ -7,7 +8,7 @@ import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 /** The action at the foot of a branch review answers exactly the decision that opened it. */
 @Component({
   selector: 'ex-review-approval',
-  imports: [ButtonComponent, IconComponent],
+  imports: [ApprovalActionComponent, ButtonComponent, IconComponent],
   templateUrl: './review-approval.component.html',
   styleUrl: './review-approval.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -27,12 +28,11 @@ export class ReviewApprovalComponent {
     const task = record.taskId ?? this.leads.details().get(record.leadId)?.entries.find(entry => entry.id === record.entryId)?.taskId;
     return task === this.taskId() ? record : null;
   });
-  protected readonly approval = computed(() => this.record() && this.decisions.view(this.decisionId())?.approval);
-  protected readonly commit = computed(() => {
-    const evidence = this.decisions.brief(this.record()?.briefId ?? null)?.evidence;
-    return evidence?.find(item => item.kind === 'metric' && item.label === 'Exact commit' &&
-      /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(item.detail ?? ''))?.detail;
-  });
+  protected readonly decision = computed(() => this.record() && this.decisions.view(this.decisionId()));
+  protected readonly approval = computed(() => this.decision()?.approval);
+  protected readonly note = computed(() => this.intents.approvalNote(this.decisionId(), this.version()));
+  protected readonly evidencePending = computed(() => this.record()?.briefId != null && !this.decision()?.brief);
+  protected readonly commit = computed(() => this.approval()?.commit);
   protected readonly differentCommit = computed(() => !!this.commit() && !!this.progress() && this.commit() !== this.progress()?.head);
   private readonly lifecycle = computed(() => this.decisions.lifecycles().get(this.decisionId()));
   protected readonly saving = computed(() => this.lifecycle()?.phase === 'saving');
@@ -42,6 +42,7 @@ export class ReviewApprovalComponent {
     if (record?.state === 'withdrawn') return 'Decision withdrawn';
     if (record?.state === 'answered') return 'Answer recorded';
     if (record?.version !== this.version()) return 'The decision changed. Reopen it to review the latest request.';
+    if (this.evidencePending()) return 'Open the decision to check the requested revision.';
     if (this.differentCommit()) return 'The checkout is at a different commit. Review the requested revision in the decision.';
     return lifecycle?.error ?? '';
   });
@@ -58,8 +59,8 @@ export class ReviewApprovalComponent {
     });
   }
   protected approve(): void {
-    if (!this.current() || !this.progress() || this.saving() || this.differentCommit()) return;
-    void this.decisions.answer(this.decisionId(), { choice: { kind: 'approve' }, note: this.intents.approvalNote(this.decisionId(), this.version()), delegated: false, remember: false });
+    if (!this.current() || !this.progress() || this.saving() || this.evidencePending() || this.differentCommit()) return;
+    void this.decisions.answer(this.decisionId(), { choice: { kind: 'approve' }, note: this.note(), delegated: false, remember: false }, this.version());
   }
   protected openDecision(): void {
     if (this.record()?.state === 'open') this.leads.open('queue', { key: 'decision:' + this.decisionId() });

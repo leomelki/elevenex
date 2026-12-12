@@ -159,6 +159,7 @@ export type StepKind =
 export interface WorkStep {
   readonly id: string;
   readonly kind: StepKind;
+  readonly assistantPhase?: 'final' | 'commentary';
   /** A specific icon for the step, overriding its kind's icon. */
   readonly icon?: string;
   readonly detail?: string;
@@ -172,6 +173,8 @@ export interface WorkStep {
   /** Parsed, bounded evidence. Original output stays separately inspectable. */
   readonly presentation?: ToolPresentation;
   readonly deferredTool?: SessionChatToolSource;
+  /** A delivered result stays with the answer when activity is collapsed. */
+  readonly inlineResult?: boolean;
   /** Inline previews from this receipt, in transcript order. */
   readonly media?: readonly MarkdownEmbed[];
   /** Viewed images belong inside the tool disclosure. */
@@ -261,6 +264,11 @@ export interface ChatHistoryRequest {
  * owner's templates; it never interprets the content.
  */
 export interface ChatExchangeProjection {
+  /** Public title for a synthetic prompt in the turn navigator. */
+  readonly navigationLabel?: string;
+  /** Start with the work summary, including during a live turn. */
+  readonly compactWork?: boolean;
+  readonly workLabel?: string;
   /** Render nothing for this exchange: an earlier projected row stands for it. */
   readonly hidden?: boolean;
   /** Exchanges an owner row stands for (including this one), in order. */
@@ -317,6 +325,7 @@ export interface ChatExchange {
   readonly answerBeforeStepId?: string;
   /** Identity of the latest assistant message, retained when it becomes commentary. */
   readonly answerId?: string;
+  readonly answerPhase?: 'final' | 'commentary';
   readonly answer: string;
   /** Settled turn length in seconds, from the prompt to its last activity. */
   readonly duration?: number;

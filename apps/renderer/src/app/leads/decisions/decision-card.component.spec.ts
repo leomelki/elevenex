@@ -51,7 +51,7 @@ describe('DecisionCard', () => {
     fixture.detectChanges();
     button('Send').click();
     expect(answers).toEqual([{
-      decisionId: 'dc-8',
+      decisionId: 'dc-8', version: 3,
       draft: { choice: { kind: 'option', optionId: 'remove', label: 'Remove it now' }, note: '', delegated: false, remember: false },
     }]);
   });
@@ -83,12 +83,18 @@ describe('DecisionCard', () => {
     expect(answers).toEqual([]);
   });
 
-  it('picks with number keys, sends with Enter and delegates with L', () => {
+  it('picks with number keys and sends once, L only focuses delegation', () => {
     press('2');
     expect(host().querySelector<HTMLInputElement>('input[data-option="remove"]')!.checked).toBe(true);
     press('Enter');
     expect(answers.at(-1)?.draft.choice).toEqual({ kind: 'option', optionId: 'remove', label: 'Remove it now' });
     press('l');
+    expect(answers).toHaveLength(1);
+    set('decision', { ...question, id: 'dc-9' });
+    press('l');
+    expect(document.activeElement?.hasAttribute('data-delegate')).toBe(true);
+    expect(answers).toHaveLength(1);
+    button('Let the lead decide').click();
     expect(answers.at(-1)?.draft).toEqual({ choice: { kind: 'option', optionId: 'shim', label: 'Keep it behind a shim' }, note: '', delegated: true, remember: false });
   });
 
@@ -157,6 +163,17 @@ describe('DecisionCard', () => {
     expect(answers).toHaveLength(0);
     expect(document.activeElement?.getAttribute('data-answer')).toBe('approve');
     host().querySelector<HTMLButtonElement>('[data-answer="approve"]')!.click();
+    fixture.detectChanges();
+    expect(answers).toHaveLength(0);
+    expect(button('Cancel')).toBe(document.activeElement);
+    press('Escape', button('Cancel'));
+    expect(document.activeElement?.getAttribute('data-answer')).toBe('approve');
+    button('Merge #1931').click();
+    fixture.detectChanges();
+    const confirm = button('Confirm Merge #1931');
+    confirm.click();
+    confirm.click();
+    expect(answers).toHaveLength(1);
     expect(answers[0]?.draft.choice).toEqual({ kind: 'approve' });
   });
 
@@ -168,15 +185,55 @@ describe('DecisionCard', () => {
     expect(answers[0]?.draft.choice).toEqual({ kind: 'retry' });
   });
 
-  it('starts a plan with Enter and asks for changes', () => {
+  it('requires an explicit plan start and asks for changes', () => {
     const changes: string[] = [];
     fixture.componentInstance.changePlan.subscribe(id => changes.push(id));
     set('decision', { ...question, kind: 'plan', options: [], plan: [{ key: 'a', title: 'Retries' }, { key: 'b', title: 'Coupons', after: 'after 1' }] } satisfies Decision);
     expect(button('Start 2 tasks')).toBeTruthy();
     press('Enter');
-    expect(answers[0]?.draft.choice).toEqual({ kind: 'start' });
+    expect(answers).toHaveLength(0);
     button('Change').click();
+    button('Start 2 tasks').click();
+    expect(answers[0]?.draft.choice).toEqual({ kind: 'start' });
     expect(changes).toEqual(['dc-8']);
+  });
+
+  it('drops stale choices, confirmation and retry when the version changes', () => {
+    press('2');
+    set('decision', { ...question, version: 4 });
+    expect(button('Pick one').disabled).toBe(true);
+    const approval: Decision = { ...question, id: '21', kind: 'approval', options: [],
+      approval: { action: 'Force-push topic', primaryLabel: 'Force-push', deliberate: true, commit: 'a'.repeat(40) } };
+    set('decision', approval);
+    host().querySelector<HTMLButtonElement>('[data-answer="approve"]')!.click();
+    fixture.detectChanges();
+    const confirm = host().querySelector<HTMLButtonElement>('[data-confirm-approval]')!;
+    expect(confirm).toBeTruthy();
+    set('decision', { ...approval, version: 5 });
+    expect(host().querySelector('[data-confirm-approval]')).toBeNull();
+    confirm.click();
+    set('reviewProgress', { decisionId: 21, version: 5, head: 'b'.repeat(40), viewed: 3, total: 3 });
+    expect(host().querySelector<HTMLButtonElement>('[data-answer="approve"]')!.disabled).toBe(true);
+    expect(host().textContent).toContain('different commit');
+    expect(answers).toHaveLength(0);
+  });
+
+  it('never sends a pending choice while opening evidence or a rule', () => {
+    press('2');
+    press('Enter', host().querySelector('summary')!);
+    press('Enter', host().querySelector('.remember input')!);
+    expect(answers).toHaveLength(0);
+  });
+
+  it('ignores repeated keys, composition and read-only input', () => {
+    press('2');
+    for (const mode of [{ repeat: true }, { isComposing: true }]) {
+      host().querySelector('section')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...mode }));
+    }
+    set('readOnly', true);
+    press('Enter');
+    expect(host().querySelector('fieldset')).toBeNull();
+    expect(answers).toHaveLength(0);
   });
 
   it('focuses the question heading for the queue', () => {

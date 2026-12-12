@@ -669,11 +669,14 @@ export class MachineWorkspaceComponent {
   togglePanel(): void { if (this.nav.open()) this.closePanel(); else this.nav.setOpen(true); }
 
   /** A decision's source link opens the agent session at the turn that asked. */
-  openLeadSource(target: SourceTarget): void {
-    const scope = this.leads.scopeId();
-    if (!scope) return;
-    this.leads.closeMain();
-    void this.store.openSession(scope, { taskId: Number(target.taskId), sessionId: Number(target.sessionId) });
+  async openLeadSource(target: SourceTarget): Promise<void> {
+    const scope = this.leads.scopeId(), view = this.leads.viewing();
+    if (!scope || view?.kind !== 'lead' || this.store.offline()) return;
+    const opened = await this.store.openSession(scope, {
+      taskId: Number(target.taskId), sessionId: Number(target.sessionId), projectId: this.leads.selectedLead()?.projectId,
+    });
+    if (opened && this.store.selected() === opened && this.leads.viewing() === view && this.leads.scopeId() === scope)
+      this.leads.closeMain();
   }
   setStartMode(mode: 'task' | 'lead'): void { this.leads.open('start', { mode }); }
 

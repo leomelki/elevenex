@@ -97,22 +97,15 @@
 .diff { flex: none; font-variant-numeric: tabular-nums; }
 .add { color: var(--diff-add); }
 .del { color: var(--diff-del); }
-/* Actions replace the state on hover or focus; they stay in the tab order. */
+/* Actions stay discoverable without replacing the state on hover. */
 .actions {
-  position: absolute;
-  top: 6px;
-  right: var(--space-2);
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding-left: var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--surface-raised);
-  opacity: 0;
-  transition: opacity var(--dur-fast) var(--ease-out);
+  display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1);
+  margin: 0 var(--space-2); padding: var(--space-1) 0; border-top: 1px solid var(--line);
 }
-.card:hover .actions, .card:focus-within .actions, .actions.pinned { opacity: 1; }
-.card:hover .state, .card:focus-within .state { opacity: 0; }
+.actions .decide, .task-ref { margin-right: auto; }
+.task-ref { min-width: 0; padding-left: var(--space-1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--text-caption-size); color: var(--ink-muted); }
+.feedback { margin: 0; padding: var(--space-3); color: var(--ink-muted); font-size: var(--text-caption-size); overflow-wrap: anywhere; }
+.feedback.error { color: var(--danger); }
 .decide {
   display: inline-flex;
   align-items: center;
@@ -159,7 +152,7 @@
 .facts button:hover, .facts a:hover { background: var(--surface-sunken); color: var(--accent); }
 .facts .pr, .facts .diff { flex: none; }
 .facts .compact-card-tools { display: none; }
-.facts ex-task-tool-actions { margin-left: auto; opacity: 0; }
+.facts ex-task-tool-actions { margin-left: auto; opacity: .8; }
 .card:hover ex-task-tool-actions, .card:focus-within ex-task-tool-actions { opacity: 1; }
 .review-action { margin: 0 var(--space-3) var(--space-2) calc(var(--space-3) + 28px); padding: 0 var(--space-2); color: var(--review); background: var(--review-soft); font-size: var(--text-caption-size); font-weight: 600; }
 .review-action:hover { box-shadow: inset 0 0 0 1px var(--review); }

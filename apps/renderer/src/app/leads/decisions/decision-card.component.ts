@@ -13,6 +13,7 @@ import {
 import { AutoHeightDirective, ButtonComponent, EaseSwapComponent, FoldComponent, IconComponent, KbdComponent, StatusGlyphComponent } from '../../ui';
 import { AgentMarkComponent } from '../../conversation/agents';
 import { LeadMarkComponent } from '../lead-mark.component';
+import { ApprovalActionComponent } from './approval-action.component';
 import { BriefComponent } from './brief.component';
 import type {
   BriefEvidence,
@@ -70,6 +71,7 @@ interface Draft {
     KbdComponent,
     StatusGlyphComponent,
     AgentMarkComponent,
+    ApprovalActionComponent,
     BriefComponent,
     LeadMarkComponent,
   ],
@@ -96,6 +98,7 @@ export class DecisionCardComponent {
   readonly idPrefix = input('decision');
   readonly answer = output<DecisionAnswerIntent>();
   readonly reviewAvailable = input(false);
+  readonly readOnly = input(false);
   readonly reviewProgress = input<DecisionReviewProgress | null>(null);
   readonly approvalNote = input<string | null>(null);
   readonly approvalNoteChange = output<{ readonly decision: Decision; readonly text: string }>();
@@ -127,13 +130,32 @@ export class DecisionCardComponent {
   });
   /** Draft, saving and error keep the full card; the rest settle to one line. */
   protected readonly open = computed(() => ['draft', 'saving', 'error'].includes(this.phase()));
-  protected readonly saving = computed(() => this.phase() === 'saving');
+  // A second DOM event can arrive before the owner reflects 'saving'.
+  private readonly sent = linkedSignal({ source: () => [this.decision().id, this.decision().version, this.phase()].join('/'), computation: () => false });
+  protected readonly saving = computed(() => this.sent() || this.phase() === 'saving');
+  protected readonly mismatched = computed(() => {
+    const progress = this.viewed(), commit = this.decision().approval?.commit;
+    return !!commit && !!progress && progress.head !== commit;
+  });
+  protected readonly heading = computed(() => this.decision().approval?.action || this.decision().question);
+  protected readonly summary = computed(() => {
+    const item = this.decision(), summary = item.approval?.summary;
+    return summary && summary !== this.heading() ? summary : '';
+  });
+  protected readonly caption = computed(() => {
+    switch (this.decision().kind) {
+      case 'approval': return 'Approval';
+      case 'plan': return 'Proposed plan';
+      case 'stuck': return 'Agent blocked';
+      default: return 'Question';
+    }
+  });
   protected readonly settled = computed<DecisionSettledAnswer | null>(() =>
     this.phase() === 'conflict' ? this.lifecycle()?.conflict ?? this.decision().answer ?? null
       : this.lifecycle()?.answer ?? this.decision().answer ?? null);
 
-  private readonly draft = linkedSignal<string, Draft>({
-    source: () => this.decision().id,
+  protected readonly draft = linkedSignal<string, Draft>({
+    source: () => this.decision().id + '/' + this.decision().version,
     computation: decisionId => ({ decisionId, picked: null, customText: '', note: '', noting: false, remember: false, lastSent: null }),
   });
   protected readonly picked = computed(() => this.draft().picked);
@@ -148,7 +170,7 @@ export class DecisionCardComponent {
     if (decision.kind === 'stuck') options.push({ id: RETRY, label: `Tell ${decision.lead.title} to retry`, detail: 'It picks the question up again with your note.' });
     return options;
   });
-  protected readonly canDelegate = computed(() => this.decision().kind === 'question' || this.decision().kind === 'stuck');
+  protected readonly canDelegate = computed(() => this.decision().kind === 'question');
   protected readonly canRemember = computed(() => this.canDelegate());
   protected readonly suggestion = computed(() => this.decision().options.find(option => option.suggested) ?? null);
 
@@ -231,8 +253,9 @@ export class DecisionCardComponent {
   }
 
   protected keydown(event: KeyboardEvent): void {
-    if (!this.open() || this.saving() || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (this.readOnly() || event.repeat || event.isComposing || event.defaultPrevented || !this.open() || this.saving() || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target;
+    if (target instanceof HTMLElement && target.closest('details, ex-approval-action section, [contenteditable=true]')) return;
     const typing = target instanceof HTMLInputElement && target.type === 'text' || target instanceof HTMLTextAreaElement;
     const kind = this.decision().kind;
     if (typing) {
@@ -248,22 +271,20 @@ export class DecisionCardComponent {
       }
       return;
     }
-    if (kind === 'plan') {
-      if (event.key === 'Enter' && !(target instanceof HTMLButtonElement)) { event.preventDefault(); this.respond({ kind: 'start' }); }
-      return;
-    }
+    if (kind === 'plan') return;
     const index = Number(event.key) - 1;
     const pickable = Number.isInteger(index) && index >= 0 ? this.pickables()[index] : undefined;
     if (pickable) {
       event.preventDefault();
       this.pick(pickable.id);
       (event.currentTarget as HTMLElement).querySelector<HTMLInputElement>(`input[data-option="${pickable.id}"]`)?.focus();
-    } else if (event.key === 'Enter' && !(target instanceof HTMLButtonElement) && this.choice()) {
+    } else if (event.key === 'Enter' && !(target instanceof HTMLButtonElement) &&
+      !(target instanceof HTMLInputElement && target.type === 'checkbox') && this.choice()) {
       event.preventDefault();
       this.send();
     } else if (event.key.toLowerCase() === 'l' && this.canDelegate()) {
       event.preventDefault();
-      this.delegate();
+      this.host.querySelector<HTMLButtonElement>('[data-delegate]')?.focus();
     }
   }
 
@@ -292,7 +313,7 @@ export class DecisionCardComponent {
   /** Retry re-sends exactly the answer that failed to save. */
   protected retry(): void {
     const draft = this.draft().lastSent;
-    if (draft && !this.saving()) this.answer.emit({ decisionId: this.decision().id, draft });
+    if (draft && this.decision().kind !== 'approval') this.emit(draft);
   }
 
   protected source(): SourceTarget | null {
@@ -303,8 +324,11 @@ export class DecisionCardComponent {
   protected text(event: Event): string { return event.target instanceof HTMLInputElement ? event.target.value : ''; }
 
   private emit(draft: DecisionAnswerDraft): void {
+    const decision = this.decision();
+    if (this.readOnly() || this.saving() || !this.open() || decision.state !== 'open' || (draft.choice?.kind === 'approve' && this.mismatched())) return;
+    this.sent.set(true);
     this.patch({ lastSent: draft });
-    this.answer.emit({ decisionId: this.decision().id, draft });
+    this.answer.emit({ decisionId: decision.id, version: decision.version, draft });
   }
 
   private patch(change: Partial<Omit<Draft, 'decisionId'>>): void {

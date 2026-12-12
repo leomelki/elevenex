@@ -1,0 +1,4 @@
+.owner { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--space-4); border-bottom: 1px solid var(--line); color: var(--ink-muted); font-size: var(--text-caption-size); }
+.owner span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.back { min-width: 0; max-width: 65%; } .back span { color: var(--ink); font-weight: 600; }
+.owner b { color: var(--ink); }

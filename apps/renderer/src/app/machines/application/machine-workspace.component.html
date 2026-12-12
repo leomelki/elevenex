@@ -15,7 +15,7 @@
       <ex-fold class="snapshot-region" [open]="store.offline()"><p class="as-of" role="status">As of {{ store.asOfLabel() }} · updates resume when {{ machine().name }} is back</p></ex-fold>
       @if (leadsMain(); as view) {
         @switch (view.kind) {
-          @case ('lead') { <ex-lead-view [active]="active()" [panelOpen]="nav.open()" [machineName]="machine().name" [reconnectAction]="reconnectAction()" (reconnectRequested)="reconnectRequested.emit()" (panelToggle)="togglePanel()" (sourceRequested)="openLeadSource($event)" /> }
+          @case ('lead') { <ex-lead-view [active]="active()" [panelOpen]="nav.open()" [machineName]="machine().name" [reconnectAction]="reconnectAction()" (reconnectRequested)="reconnectRequested.emit()" (panelToggle)="togglePanel()" (sourceRequested)="openLeadSource($event)" (findRequested)="palette.set('all')" /> }
           @case ('queue') { <ex-decision-queue-view /> }
           @case ('start') { <ex-work-start-view [mode]="view.kind === 'start' ? view.mode : 'task'" (modeChange)="setStartMode($event)" /> }
         }

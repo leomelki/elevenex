@@ -8,7 +8,7 @@ import { transcriptToolHeading } from './desktop-chat-tool-details.js';
 import { chatItemFailed, commandExecution } from './desktop-chat-tool-outcome.js';
 import { chatAgentEntry } from './desktop-chat-agent-tools.js';
 
-function inlineResultMedia(raw: AgentTranscriptItem, cache?: ChatMediaCache) {
+export function inlineResultMedia(raw: AgentTranscriptItem, cache?: ChatMediaCache) {
   const cached = cache?.get(raw);
   const media = cached ? cached.media ?? [] : chatMedia(raw, false).media;
   return media.filter(value => value.inline && value.kind !== 'file')

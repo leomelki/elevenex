@@ -17,6 +17,7 @@ import type { LeadEntryView } from '../lead.models';
 import type { SessionChatLeadGoal, SessionChatLeadPlan } from '@elevenex/shared';
 import { LeadChatProjection, placedDecisions } from './lead-chat-projection';
 import type { DecisionAnswerIntent, DecisionPhase, SourceTarget } from '../decisions/decision.models';
+import { LeadShortcutsComponent } from './lead-shortcuts.component';
 import { LeadHeaderComponent } from '../lead-header.component';
 import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeaderAction } from '../lead.models';
 import { LeadsWorkspace } from './leads-workspace';
@@ -62,7 +63,7 @@ const settledHoldMs = 4000;
         if (detail?.entries.some(entry => String(entry.taskId) === request.taskId && entry.stage !== 'released')) tools.openTask(request, detail.id);
       } };
   } }],
-  imports: [SessionChatComponent, LeadHeaderComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadContinuationComponent, LeadPlanComponent, LeadToolHandoffComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
+  imports: [SessionChatComponent, LeadHeaderComponent, LeadShortcutsComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadContinuationComponent, LeadPlanComponent, LeadToolHandoffComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
   templateUrl: './lead-view.component.html',
   styleUrl: './lead-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -75,6 +76,7 @@ export class LeadViewComponent {
   readonly machineName = input('the machine');
   readonly reconnectAction = input('Reconnect');
   readonly panelToggle = output<void>();
+  readonly findRequested = output<void>();
   readonly reconnectRequested = output<void>();
   /** An answer card's link to the agent session that asked. */
   readonly sourceRequested = output<SourceTarget>();
@@ -91,7 +93,14 @@ export class LeadViewComponent {
   protected readonly lead = this.leads.selectedLead;
   protected readonly detail = this.leads.selectedDetail;
   protected readonly header = this.model.header;
-  private readonly chatView = viewChild(SessionChatComponent);
+  protected readonly chatView = viewChild(SessionChatComponent);
+  protected revealReply(id: string): void {
+    const scroll = this.chatView()?.chat()?.scroll();
+    // CDK restores focus to its menu trigger during selection.
+    if (scroll) queueMicrotask(() => {
+      if (this.active() && scroll === this.chatView()?.chat()?.scroll()) scroll.focusReply(id);
+    });
+  }
   private readonly headerView = viewChild(LeadHeaderComponent);
   /** One projection per mounted lead view; it folds silent update turns (plan §4.4). */
   protected readonly projection = new LeadChatProjection();
@@ -103,6 +112,8 @@ export class LeadViewComponent {
     return 'Review ' + ready.length + ' ' + noun + (ready.length > 1 ? 's' : '');
   });
   protected readonly editor = signal<LeadEditor | null>(null);
+  private closeRequest = 0;
+  protected readonly closeFailed = signal(false);
   protected readonly closePreview = signal<LeadResult<'leadsPreviewClose'> | null>(null);
   protected readonly detailError = computed(() => { const id = this.leads.selectedLeadId(); return id === null ? null : this.leads.detailErrors().get(id) ?? null; });
   protected readonly startupStep = computed(() => {
@@ -137,9 +148,11 @@ export class LeadViewComponent {
    * An answered decision isn't pinned above the chat for good: it stays while
    * saving or failed, and for a moment after it settles.
    */
+  protected readonly showingDecisions = signal(false);
+  protected readonly readOnly = computed(() => this.closed() || this.earlierSessionId() !== null || !this.leads.scopeId());
   protected readonly leadDecisions = computed(() => {
     const id = this.leads.selectedLeadId(), placed = this.placed(), settling = this.settling();
-    if (id === null) return [];
+    if (id === null || this.closed() || this.earlierSessionId() !== null) return [];
     const lifecycles = this.decisions.lifecycles();
     const ids = new Set([
       ...this.decisions.open().filter(decision => decision.leadId === id).map(decision => decision.id),
@@ -156,8 +169,9 @@ export class LeadViewComponent {
   protected readonly nowLine = computed(() => {
     const lead = this.lead();
     if (!lead || !this.chat() || lead.state === 'closed' || lead.health === 'failed') return '';
+    if (this.earlierSessionId() !== null) return '';
     if (lead.state === 'paused') return 'Paused';
-    if (this.decisions.visibleCount(lead.id, lead.openDecisions) > 0) return 'Waiting for your decision';
+    if (this.decisions.visibleCount(lead.id, lead.openDecisions) > 0) return this.leadDecisions().length || this.pinned() ? '' : 'Waiting for your decision';
     if (lead.working > 0) return `Watching ${lead.working} ${lead.working === 1 ? 'task' : 'tasks'} · wakes when one reports or asks`;
     if (lead.goalCompletedAt && lead.done === lead.total) return 'Waiting for a follow-up';
     if (lead.goalState === 'planning') return 'Planning the work';
@@ -169,6 +183,7 @@ export class LeadViewComponent {
   protected readonly decisionErrors = signal<ReadonlySet<number>>(new Set());
   protected readonly pinned = computed(() => {
     const visible = this.visibleDecisions(), id = this.leads.selectedLeadId();
+    if (this.readOnly()) return null;
     const waiting = [...this.placed().keys()].filter(decisionId => {
       const record = this.decisions.record(decisionId);
       return record?.state === 'open' && record.leadId === id && !visible.has(decisionId);
@@ -187,7 +202,7 @@ export class LeadViewComponent {
       onCleanup(() => cancelAnimationFrame(frame));
     });
     // A different lead resets local editing; a brief is fetched for each visible decision.
-    effect(() => { this.leads.selectedLeadId(); untracked(() => { this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); this.earlierSessionId.set(null); this.continuing.set(false); }); });
+    effect(() => { this.leads.selectedLeadId(); untracked(() => { this.showingDecisions.set(false); this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); this.earlierSessionId.set(null); this.continuing.set(false); }); });
     effect(() => {
       const ids = [...this.leadDecisions().map(item => item.id), ...this.placed().keys()];
       untracked(() => {
@@ -260,7 +275,7 @@ export class LeadViewComponent {
   });
   protected setAutonomy(value: string): void {
     const lead = this.lead(), level = LEAD_AUTONOMY_LEVELS.find(item => item === value);
-    if (lead && level && level !== lead.autonomy && !this.closed()) void this.leads.update(lead.id, { autonomy: level });
+    if (lead && level && level !== lead.autonomy && !this.readOnly()) void this.leads.update(lead.id, { autonomy: level });
   }
 
   /**
@@ -306,6 +321,8 @@ export class LeadViewComponent {
     else view?.restoreDraft(note);
   }
   protected openEarlier(sessionId: number): void {
+    if (this.closing()) return;
+    this.closeEditor();
     this.continuing.set(false);
     this.earlierSessionId.set(sessionId);
   }
@@ -316,16 +333,21 @@ export class LeadViewComponent {
   protected async act(action: LeadHeaderAction): Promise<void> {
     const lead = this.lead();
     if (!lead) return;
-    if (this.closed() && action.kind !== 'rules') return;
+    if (this.readOnly() && action.kind !== 'rules') return;
     switch (action.kind) {
       case 'autonomy': await this.leads.update(lead.id, { autonomy: action.autonomy }); return;
       case 'pause': await this.leads.pause(lead.id); return;
       case 'resume': await this.leads.resume(lead.id); return;
       case 'rules': this.editor.set('rules'); await this.leads.loadRules(lead.id); if (this.editor() === 'rules') this.focusEditor(); return;
       case 'close': {
-        this.editor.set('close'); this.closePreview.set(null);
+        const request = ++this.closeRequest;
+        this.editor.set('close'); this.closePreview.set(null); this.closeFailed.set(false);
+        this.focusEditor();
         const preview = await this.leads.previewClose(lead.id);
-        if (this.lead()?.id === lead.id && this.editor() === 'close') this.closePreview.set(preview);
+        if (request === this.closeRequest && this.lead()?.id === lead.id && this.editor() === 'close') {
+          this.closePreview.set(preview);
+          this.closeFailed.set(!preview);
+        }
         return;
       }
       default: this.editor.set(action.kind);
@@ -351,18 +373,36 @@ export class LeadViewComponent {
   /** Stopping work can take a while; say so instead of only disabling the buttons. */
   protected readonly closing = signal(false);
   /** An unconfirmed earlier change blocks edits until “Check now” reconciles it. */
-  protected readonly closeBlocked = computed(() => this.leads.busy() || !!this.leads.uncertain());
+  protected readonly closeChanged = computed(() => {
+    const preview = this.closePreview(), lead = this.lead();
+    return !!preview && (preview.leadId !== lead?.id || preview.version !== lead.version);
+  });
+  protected readonly closeBlocked = computed(() => this.readOnly() || !this.closePreview() || this.closing() ||
+    this.closeChanged() || this.leads.busy() || !!this.leads.uncertain());
   protected async close(openTasks: 'stop' | 'release'): Promise<void> {
     const lead = this.lead();
-    if (!lead || this.closeBlocked()) return;
+    const preview = this.closePreview();
+    if (!lead || !preview || this.editor() !== 'close' || this.closeBlocked()) return;
     this.closing.set(true);
     try {
-      if (await this.leads.close(lead.id, openTasks)) this.closeEditor();
+      if (await this.leads.close(lead.id, openTasks, preview.version) && this.lead()?.id === lead.id) this.editor.set(null);
     } finally { this.closing.set(false); }
   }
   protected retry(): void { const lead = this.lead(); if (lead) void this.leads.retry(lead.id); }
 
-  protected answer(intent: DecisionAnswerIntent): void { void this.decisions.answer(Number(intent.decisionId), intent.draft); }
+  protected answer(intent: DecisionAnswerIntent): void {
+    const id = Number(intent.decisionId);
+    if (!this.readOnly() && this.decisions.record(id)?.leadId === this.lead()?.id)
+      void this.decisions.answer(id, intent.draft, intent.version);
+  }
+
+  protected hideDecisions(event: Event): void {
+    if (!this.showingDecisions() || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.showingDecisions.set(false);
+    this.root.querySelector<HTMLButtonElement>('.decision-toggle')?.focus();
+  }
 
   /** “Add a note” stages the decision, quoted, in the lead's composer draft. */
   protected addNote(decisionId: string): void {
@@ -388,26 +428,10 @@ export class LeadViewComponent {
     this.planViews.set(plan, { detail, entries });
     return entries;
   }
-  /** Start and Change act through the plan decision, the one interactive source. */
-  protected planAwaitingStart(plan: SessionChatLeadPlan): boolean {
-    return plan.proposed && plan.decisionId !== undefined && this.decisions.record(plan.decisionId)?.state === 'open';
-  }
-  protected planStarting(plan: SessionChatLeadPlan): boolean {
-    return plan.decisionId !== undefined && this.decisions.lifecycles().get(plan.decisionId)?.phase === 'saving';
-  }
-  protected async startPlan(plan: SessionChatLeadPlan): Promise<void> {
-    if (plan.decisionId === undefined) return;
-    if (!this.decisions.record(plan.decisionId)) await this.decisions.load(plan.decisionId);
-    await this.decisions.answer(plan.decisionId, { choice: { kind: 'start' }, note: '', delegated: false, remember: false });
-  }
-  protected changePlan(plan: SessionChatLeadPlan): void {
-    if (plan.decisionId !== undefined) this.addNote(String(plan.decisionId));
-    else requestAnimationFrame(() => this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true }));
-  }
   protected openTask(taskId: string): void {
     const task = this.model.ledTasks().get(taskId), entry = this.detail()?.entries.find(item => String(item.taskId) === taskId);
     const sessionId = entry?.agentSessionId ?? task?.sessions.find(item => !item.local && !item.parentId)?.id ?? task?.sessions[0]?.id;
-    if (sessionId) this.sourceRequested.emit({ taskId, sessionId: String(sessionId) });
+    if (!this.closed() && entry && entry.stage !== 'released' && sessionId) this.sourceRequested.emit({ taskId, sessionId: String(sessionId) });
   }
   protected openWake(event: WakeEvent): void {
     if (event.task.taskId && event.sessionId) this.sourceRequested.emit({ taskId: event.task.taskId, sessionId: event.sessionId });
@@ -427,6 +451,8 @@ export class LeadViewComponent {
    * a saved change), it returns to ⋯, which opened the strip, rather than `<body>`.
    */
   protected closeEditor(): void {
+    if (this.closing()) return;
+    this.closeRequest++;
     const active = this.root.ownerDocument.activeElement;
     const hadFocus = !!active && !!this.root.querySelector('[data-lead-editor]')?.contains(active);
     this.editor.set(null);

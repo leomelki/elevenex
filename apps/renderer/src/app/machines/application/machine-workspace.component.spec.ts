@@ -1,9 +1,10 @@
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import { taskArtefactLink } from '@elevenex/shared';
-import type { BackendResult, ElevenexBridge, TaskAppRun } from '@elevenex/shared';
+import type { BackendResult, ElevenexBridge, SessionChatItem, TaskAppRun } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspace-fixture';
+import { previewChatState } from '../../../../preview/session-chat-fixture';
 import { LeadsWorkspaceFixture } from '../../../../preview/leads-workspace-fixture';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { LeadsPreferenceService } from '../../leads/application/leads-preference.service';
@@ -191,6 +192,79 @@ describe('Connected workspace composition', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('renders final replies only once after silent updates, on reopening, and while inspecting work', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, root, leads, platform } = mountLeadWorkspace();
+    const item = (id: string, kind: SessionChatItem['kind'], text: string): SessionChatItem => ({
+      id, kind, text, toolId: null, toolName: null, toolKind: null, input: '', timestamp: '2026-12-01T10:00:00Z',
+      error: false, truncated: false,
+    });
+    const wake = (id: string) => ({ ...item(id, 'user', 'Private lead instructions'),
+      leadUpdate: { notable: false, events: [{ id: 1, kind: 'agent_message', at: '', summary: 'Private agent update' }] } });
+    platform.chat.seed(901, {
+      state: previewChatState(),
+      items: [
+        wake('quiet'), wake('quiet2'), wake('work'), item('t', 'thinking', 'Private reasoning'),
+        { ...item('call', 'tool_use', ''), toolKind: 'mcp', toolName: 'mcp__elevenex__lead_board', input: 'Private input', toolId: 'read' },
+        { ...item('response', 'tool_result', 'Private response'), toolId: 'read' },
+        { ...item('milestone', 'assistant', 'First milestone.\n\n**Everything passed.**'), assistantPhase: 'final' },
+        item('next', 'user', 'Next task'), item('next-answer', 'assistant', 'The second task is ready.'),
+      ],
+    });
+    await settle(fixture);
+    for (let pass = 0; pass < 2; pass++) {
+      leads.open('lead', { leadId: 7 });
+      await settle(fixture);
+      const chat = root.querySelector<HTMLElement>('ex-lead-view ex-session-chat')!;
+      expect(chat.querySelectorAll('ex-lead-activity')).toHaveLength(1);
+      expect(chat.querySelectorAll('.timeline-row.reply')).toHaveLength(2);
+      expect(chat.querySelector('.timeline-row.reply strong')?.textContent?.trim()).toBe('Everything passed.');
+      expect(chat.querySelectorAll('.timeline-row.reply strong')).toHaveLength(1);
+      expect(chat.textContent).toContain('First milestone');
+      expect(chat.textContent).toContain('The second task is ready.');
+      expect(root.querySelector('ex-lead-shortcuts [aria-label="Jump to a reply"]')?.textContent).toContain('2');
+      chat.querySelector<HTMLButtonElement>('button.work')!.click();
+      await settle(fixture);
+      expect(chat.textContent).not.toContain('Private');
+      const session = fixture.debugElement.query(By.directive(SessionChatComponent)).injector.get(SessionChatComponent);
+      expect(session.chat()?.navigation().map(row => row.label)).toEqual(['2 task updates', 'Task update', 'Next task']);
+      leads.closeMain(); await settle(fixture);
+    }
+  });
+
+  it('invalidates both armed approvals after a revision change and prevents a cross-surface double answer', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, root, leads, intents, decisions, platform } = mountLeadWorkspace();
+    await settle(fixture);
+    leads.open('queue', { key: 'decision:32' }); await settle(fixture);
+    const record = decisions.record(32)!;
+    const queue = 'ex-decision-queue ex-decision-card';
+    const footer = 'ex-review-approval';
+    const arm = (area: string) => root.querySelector<HTMLButtonElement>(area + ' [data-answer="approve"]')!.click();
+    const confirm = (area: string) => root.querySelector<HTMLButtonElement>(area + ' [data-confirm-approval]');
+    arm(queue); arm(footer); await settle(fixture);
+    const staleCard = confirm(queue)!, staleFooter = confirm(footer)!;
+    expect(staleCard && staleFooter).toBeTruthy();
+    const newer = { ...record, version: record.version + 1, approvalAction: { ...record.approvalAction!, target: '#1976 into stable' } };
+    vi.spyOn(platform, 'decisionsGet').mockResolvedValue({ ok: true, value: newer });
+    await decisions.load(32);
+    await settle(fixture);
+    expect(root.querySelector(queue)?.textContent).toContain('#1976 into stable');
+    expect(root.querySelector(footer)?.textContent).toContain('decision changed');
+    expect(confirm(queue)).toBeNull();
+    expect(confirm(footer)).toBeNull();
+    staleCard.click(); staleFooter.click();
+    expect(platform.sentAnswers).toHaveLength(0);
+    intents.reviewDecision(decisions.view(32)!);
+    await settle(fixture);
+    arm(queue); arm(footer); await settle(fixture);
+    const currentCard = confirm(queue)!, currentFooter = confirm(footer)!;
+    currentCard.click(); currentFooter.click(); currentCard.click();
+    await settle(fixture);
+    expect(platform.sentAnswers).toHaveLength(1);
+    expect(platform.sentAnswers[0]).toMatchObject({ decisionId: 32, expectedVersion: newer.version, choice: 'approve' });
+  });
+
   it('opens approval evidence without answering and sends the current note only on the named footer action', async ({ onTestFinished }) => {
     onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
     const { fixture, root, leads, nav, intents, decisions, platform } = mountLeadWorkspace();
@@ -205,6 +279,11 @@ describe('Connected workspace composition', () => {
     expect(approve.textContent).toContain('Merge #1931');
     expect(approve.disabled).toBe(false);
     approve.click(); await settle(fixture);
+    expect(platform.sentAnswers).toHaveLength(0);
+    const confirm = root.querySelector<HTMLButtonElement>('ex-review-approval [data-confirm-approval]')!;
+    expect(confirm.textContent).toContain('Merge #1931');
+    confirm.click(); confirm.click();
+    await settle(fixture);
     expect(platform.sentAnswers).toHaveLength(1);
     expect(platform.sentAnswers[0]).toMatchObject({ decisionId: 32, expectedVersion: decision.version, note: 'Ship after the rollout window.' });
   });

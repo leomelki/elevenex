@@ -667,9 +667,11 @@ export class WorkspaceStore {
     if (this.scopeId() === scope) this.loading.set(false);
   }
 
-  async selectProject(id: string): Promise<void> {
+  async selectProject(id: string, options: { restoreSession?: boolean } = {}): Promise<void> {
     if (id !== 'all' && !this.projects().some(project => project.id === id)) return;
-    const remembered = this.rememberedSession(id);
+    // An explicit lead selection owns the destination. Restoring this project's
+    // last coding session asynchronously would immediately replace that lead.
+    const remembered = options.restoreSession === false ? undefined : this.rememberedSession(id);
     this.localSessionId.set(null);
     this.leaveResume();
     const scope = this.scopeId();

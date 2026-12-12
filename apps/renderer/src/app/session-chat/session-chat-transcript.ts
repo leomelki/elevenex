@@ -444,7 +444,10 @@ function projectExchanges(
               : undefined;
             // Text receipts update the call. Previews stay at the result's
             // position, including when it arrives after another message.
-            if (item.agent?.result?.reply) return [{ id, kind: 'note', agentEntry: item.agent }];
+            if (item.agent?.result?.reply) return [
+              { id, kind: 'note', agentEntry: item.agent },
+              ...(media?.length ? [{ id: id + ':media', kind: 'media' as const, media }] : []),
+            ];
             if (pairedResult) return media?.length ? [{ id, kind: 'media', media }] : [];
             const invocation = item.invocation;
             const deferredTool = sessionToolDetailsSource(item, undefined, turnId);
@@ -475,6 +478,7 @@ function projectExchanges(
                       ? "tool"
                       : "note",
               text: messageText(item),
+              ...(item.assistantPhase ? { assistantPhase: item.assistantPhase } : {}),
               agentEntry: item.agent,
               detail: item.kind === "error" ? item.text : undefined,
               status:
@@ -568,6 +572,7 @@ function projectExchanges(
           ? steps.find((step) => followingIds.has(step.id))?.id
           : undefined,
       answerId: finalEnd > finalStart ? renderId(records[finalStart]!) : undefined,
+      ...(replyPhase ? { answerPhase: replyPhase } : {}),
       replyIds: records.slice(finalStart, finalEnd).filter(item => item.kind === 'assistant').map(item => item.id),
       answer,
       // Name the harness as the picker does ("Claude Code", not "claude").

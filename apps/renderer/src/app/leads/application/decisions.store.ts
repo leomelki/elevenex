@@ -13,6 +13,18 @@ const decisionPage = 50;
 const briefCacheLimit = 24;
 const lifecycleLimit = 64;
 
+/** A list snapshot and a focused read can finish after an answer receipt.
+ * Preserve the newest version and never regress a settled decision to open. */
+function latestDecision(previous: LeadDecision | undefined, incoming: LeadDecision): LeadDecision {
+  if (!previous) return incoming;
+  if (previous.version > incoming.version) return previous;
+  if (previous.state === 'answered' || previous.state === 'withdrawn') {
+    if (incoming.state === 'open' || incoming.state === 'drafting') return previous;
+    if (previous.version === incoming.version && previous.delivery === 'acted') return previous;
+  }
+  return incoming;
+}
+
 interface PendingAnswer {
   readonly requestId: string;
   readonly fingerprint: string;
@@ -127,13 +139,17 @@ export class DecisionsStore {
       if (!this.current(scope, generation)) return;
       if (!result.ok) { this.error.set(result.error.message); return; }
       this.error.set(null);
+      const knownDecisions = new Map(this.extra());
+      for (const decision of this.records()) knownDecisions.set(decision.id, decision);
+      const page = result.value.items.map(item => latestDecision(knownDecisions.get(item.id), item))
+        .filter(item => item.state === 'open');
       this.records.update(previous => {
-        if (!cursor) return result.value.items;
+        if (!cursor) return page;
         const known = new Set(previous.map(item => item.id));
-        return [...previous, ...result.value.items.filter(item => !known.has(item.id))];
+        return [...previous, ...page.filter(item => !known.has(item.id))];
       });
       this.cursor = result.value.nextCursor; this.hasMore.set(!!result.value.nextCursor);
-      for (const decision of result.value.items) this.observe(decision);
+      for (const decision of page) this.observe(decision);
     })().finally(() => {
       if (this.listRead === read) { this.listRead = undefined; if (this.current(scope, generation)) this.loading.set(false); }
     });
@@ -155,6 +171,7 @@ export class DecisionsStore {
     const result = await callLead(this.bridge, 'decisionsGet', scope, decisionId);
     if (!this.current(scope, generation)) return false;
     if (!result.ok) return false;
+    if (latestDecision(this.record(decisionId) ?? undefined, result.value) !== result.value) return true;
     this.remember(result.value);
     this.observe(result.value);
     return true;
@@ -209,13 +226,15 @@ export class DecisionsStore {
   }
 
   /** Sends an answer at the decision's current version. */
-  async answer(decisionId: number, draft: DecisionAnswerDraft): Promise<void> {
+  async answer(decisionId: number, draft: DecisionAnswerDraft, expectedVersion: number): Promise<void> {
     const scope = this.leads.scopeId(), decision = this.record(decisionId), generation = this.generation;
-    if (!scope || !decision || decision.state !== 'open' || this.lifecycleRecords().get(decisionId)?.phase === 'saving') return;
+    const phase = this.lifecycleRecords().get(decisionId)?.phase;
+    if (!scope || !decision || decision.state !== 'open' || expectedVersion !== decision.version ||
+      (phase && phase !== 'draft' && phase !== 'error')) return;
     const view = this.view(decisionId);
     if (!view) return;
     const answer = settleDraft(view, draft), choice = answerChoice(view, draft);
-    const fingerprint = JSON.stringify([choice, draft.note, draft.delegated, draft.remember]);
+    const fingerprint = JSON.stringify([decision.version, choice, draft.note, draft.delegated, draft.remember]);
     const previous = this.pending.get(decisionId);
     // Retrying the same draft reuses its request ID; a different draft is a new request.
     const requestId = previous?.fingerprint === fingerprint ? previous.requestId : crypto.randomUUID();
@@ -225,14 +244,22 @@ export class DecisionsStore {
       decisionId, expectedVersion: decision.version, requestId,
       choice, note: draft.note, delegated: draft.delegated, remember: draft.remember,
     });
-    if (!this.current(scope, generation)) return;
+    if (!this.current(scope, generation) || this.pending.get(decisionId)?.requestId !== requestId) return;
     if (!result.ok) {
-      if (outcomeUnknown(result.error) && await this.refreshOne(decisionId) && this.lifecycleRecords().get(decisionId)?.phase !== 'saving') return;
+      if (outcomeUnknown(result.error)) {
+        await this.refreshOne(decisionId);
+        if (!this.current(scope, generation) || this.pending.get(decisionId)?.requestId !== requestId) return;
+      }
       this.setLifecycle(decisionId, { phase: 'error', answer, error: outcomeUnknown(result.error) ? 'Not confirmed. Try again; it will not be sent twice.' : result.error.message });
       return;
     }
-    const recorded = result.value.decision;
+    const recorded = latestDecision(this.record(decisionId) ?? undefined, result.value.decision);
     this.remember(recorded);
+    if (recorded.state === 'open') {
+      this.pending.delete(decisionId);
+      this.setLifecycle(decisionId, { phase: 'error', error: 'The request changed. Review the current decision.' });
+      return;
+    }
     if (result.value.status === 'conflict') {
       this.pending.delete(decisionId);
       this.setLifecycle(decisionId, recorded.state === 'withdrawn'

@@ -15,6 +15,9 @@ export interface BriefEvidence {
   readonly detail?: string;
   /** Opaque target the owner resolves (a path, a session turn, a URL, an artefact id). */
   readonly target?: string;
+  /** Resolved against the decision's source task, never the active editor. */
+  readonly resource?: { readonly taskId: number; readonly path: string }
+    | { readonly taskId: number; readonly artefact: import('@elevenex/shared').TaskArtefactAddress };
 }
 
 /** A small, durable document that lets you decide without opening a session. */
@@ -43,6 +46,9 @@ export interface DecisionOption {
 
 /** An `approval` decision names the exact action and its target. */
 export interface DecisionApproval {
+  /** Effect of the engine-checked operation. Never inferred from the question. */
+  readonly consequence?: string;
+  readonly commit?: string;
   /** “Merge #1931 into main”. */
   readonly action: string;
   /** “3 files · checks passed”. */
@@ -135,6 +141,7 @@ export interface DecisionAnswerDraft {
 }
 
 export interface DecisionAnswerIntent {
+  readonly version: number;
   readonly decisionId: string;
   readonly draft: DecisionAnswerDraft;
 }
@@ -144,6 +151,7 @@ export interface DecisionReviewProgress {
   readonly version: number;
   readonly viewed: number;
   readonly total: number;
+  readonly head?: string | null;
 }
 
 export type DecisionPhase = 'draft' | 'saving' | 'sent' | 'acted' | 'error' | 'conflict' | 'withdrawn';

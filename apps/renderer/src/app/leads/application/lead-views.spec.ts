@@ -25,9 +25,22 @@ describe('lead views', () => {
     const invalid = { ...entry, pr: { ...entry.pr!, url: 'javascript:noop()' } };
     expect(leadEntryView(invalid, [invalid], context).prUrl).toBeUndefined();
   });
+  it('scopes brief files and saved artefacts to the source task, keeping foreign or unsafe targets inert', () => {
+    const view = decisionView(decision, { id: 1, title: 'Checks', leadId: decision.leadId, version: 1,
+      source: 'Tests', summary: 'Ready', evidence: [
+        { kind: 'file', label: 'src/auth.ts' }, { kind: 'file', label: 'unsafe', target: '../other.txt' },
+        { kind: 'artefact', label: 'Client', target: 'elevenex-artefact:3/report@2' },
+        { kind: 'artefact', label: 'Other', target: 'elevenex-artefact:7/report@3' },
+      ] }, [], []);
+    expect(view.brief?.evidence.map(item => item.resource)).toEqual([
+      { taskId: 3, path: 'src/auth.ts' }, undefined,
+      { taskId: 3, artefact: { taskId: 3, id: 'report', revision: 2 } }, undefined,
+    ]);
+  });
+
   it('uses the engine-checked approval target and marks merges deliberate', () => {
     const merge = decisionView({ ...decision, approvalAction: { action: 'merge', target: '#1931 into main', summary: '3 files · checks passed' } }, null, [], []);
-    expect(merge.approval).toEqual({ action: 'Merge #1931 into main', summary: '3 files · checks passed', primaryLabel: 'Merge #1931', deliberate: true });
+    expect(merge.approval).toMatchObject({ action: 'Merge #1931 into main', consequence: expect.stringContaining('Squash'), summary: '3 files · checks passed', primaryLabel: 'Merge #1931', deliberate: true });
     const push = decisionView({ ...decision, approvalAction: { action: 'push', target: 'feat/retries', summary: '2 commits' } }, null, [], []);
     expect(push.approval?.deliberate).toBe(false);
     // Without a checked target, nothing is treated as one-keystroke safe.
@@ -57,7 +70,7 @@ describe('inline decision placement', () => {
 
   it('renders each decision once, in the first visible turn that raised it', () => {
     const projected = new LeadChatProjection().project([turn('a', [20]), turn('b', [20, 21]), turn('c')]);
-    expect(projected[0]!.projection).toEqual({ after: true });
+    expect(projected[0]!.projection).toMatchObject({ after: true });
     expect([...placedDecisions(projected)]).toEqual([[20, 'a'], [21, 'b']]);
   });
 });

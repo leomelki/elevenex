@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { TaskPeekDirective, TaskToolActionsComponent, type TaskPeekProvider, type TaskToolRequest } from '../tasks';
 import { ButtonComponent, IconComponent } from '../ui';
@@ -29,6 +29,8 @@ interface PlanRow {
 })
 export class LeadPlanComponent {
   readonly entries = input.required<readonly LeadEntryView[]>();
+  readonly collapsible = input(false);
+  protected readonly expanded = signal(false);
   /** Ask first: the plan waits for Start. */
   readonly proposed = input(false);
   /** Start is being saved. */

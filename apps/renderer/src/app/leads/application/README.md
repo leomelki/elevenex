@@ -88,6 +88,8 @@ connected workspace (window) has its own instances and cleans them up with it.
   Card facts, progress previews and update rows send task-scoped navigation
   through `PanelToolIntents`. The queue opens a task's branch changes beside
   a selected approval. The card and diff share the current version's note.
+- The project control opens a bounded list of leads across projects and the current lead’s agents. An explicit lead choice skips automatic restoration of the destination project’s last coding session. The agent owner line links back to its lead.
+- Replies focuses a full rendered answer in the loaded conversation window. The standard history controls load older turns. Review, Code, Previews and Artefacts use the existing task-panel routes without moving the selected conversation.
 - Each state is said once. A closed lead says so in its read-only composer; a
   stopped lead in its notice with Retry; startup in its startup panel. The line
   under the composer only says what a working lead does now.
@@ -112,15 +114,15 @@ Projection reads durable markers only (`SessionChatRecord.leadUpdate`,
 `leadPlan`, `leadGoal`, carried on the turn's prompt so compact history keeps
 them), never transcript text:
 
-- consecutive settled `leadUpdate.notable === false` turns fold into one
-  `LeadActivity` row; a live update stays in full until it settles;
-- a notable update shows `LeadWake` in place of the update message, then the turn;
+- Routine settled updates without a delivered answer fold into one `LeadActivity` row. Live updates, reports, questions, failures and handoffs stay in the conversation.
+- Final and unclassified answers remain full Markdown replies. The provider phase distinguishes progress from final text. If a single lead turn contains multiple separate final spans, the backend uses its bounded raw window to retain them. The projection preserves them in the answer, so they also survive copying and reloading.
+- Lead work starts collapsed. Its public operation labels and statuses exclude reasoning, internal messages, tool arguments and raw responses. The turn navigator uses public titles and skips hidden entries.
 - `leadPlan` renders a `LeadPlan` record after its turn. Start and Change act
   through the plan decision, so decisions keep one interactive source;
 - `leadGoal` renders the goal row and offers Close lead. The composer stays available for follow-ups. The header and sidebar read the first completion time from the lead summary, so the badge remains visible when the walkthrough scrolls away or follow-up work starts.
 - `leadHandoff` is the latest explicit `show_user` destination on that turn. It carries an owned task, ownership version, a short label and either Browser or Changes. The card remains readable in history. Live handoffs can select a tool when the person has enabled Follow lead updates. Returning to history never replays a handoff.
 
-Chats without these markers render exactly as before.
+Coding sessions outside the lead view keep the ordinary conversation projection.
 
 On a machine with artefact support, links in lead chat open the saved revision
 from the lead's workspace or a task in its plan. The Artefacts panel targets the
@@ -164,14 +166,14 @@ ordinary lead chat; the header menus are not involved.
 
 Each decision has one interactive placement. A turn's prompt lists the
 decisions it raised (`SessionChatRecord.leadDecisionIds`); the card renders
-after the first visible turn that lists it. Decisions whose raising turn isn't
-in the loaded window (or older engines without the marker) render above the
-chat instead; an answer there keeps its one-line record for a few seconds, then
-folds away, so settled decisions never stay pinned above the chat. While an inline card is scrolled out of view, a pinned
+after the first visible turn that lists it. Decisions whose raising turn is outside the window share a compact disclosure above the chat. Escape closes it and restores focus. While an inline card is scrolled out of view, a pinned
 “N decisions waiting · Answer” line scrolls to it and focuses its question. A
 decision that can't be loaded shows Try again. Approval copy uses the engine's
 checked `approvalAction` (merge, force-push and delete are deliberate-only);
 without it every approval is treated as deliberate.
+
+The decision and its diff share the approval control, note and version. Deliberate operations require a separate confirmation. Cancel gets initial focus, Escape returns to the action and editing the note or changing the target invalidates confirmation. A mismatch between the reviewed head and the requested commit blocks approval. Number keys only focus approval choices. L focuses delegation for ordinary questions. Plan start requires activation of its button.
+File evidence uses a repository-relative path in the source task. Artefact evidence must name that same task in a valid Elevenex link. No evidence selection submits an answer.
 
 ## Ownership in task views
 

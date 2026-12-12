@@ -12,7 +12,7 @@
       @for (update of updates(); track update.id) {
         <li>
           <ex-lead-wake [peek]="peek()" (toolRequested)="toolRequested.emit($event)" [events]="update.events" [bare]="true" [idPrefix]="idPrefix() + '-' + update.id" (openSession)="openSession.emit($event)" />
-          <p class="answer">{{ update.answer }}</p>
+          @if (update.answer) { <p class="answer">{{ update.answer }}</p> }
         </li>
       }
     </ol>

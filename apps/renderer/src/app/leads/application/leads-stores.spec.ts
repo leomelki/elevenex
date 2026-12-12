@@ -93,6 +93,29 @@ describe('LeadsStore', () => {
     const count = test.calls.length;
     expect(await test.leads.messageAgent(88, 'Old target', 7)).toBe(false); expect(test.calls).toHaveLength(count);
   });
+  it('coalesces switcher reads without replacing the filtered lead list or applying an old project reply', async () => {
+    const test = setup();
+    test.workspace.activeProject.set('1');
+    await test.start();
+    const other = { ...lead, id: 8, projectId: 2, title: 'Docs' };
+    test.handlers.leadsList = async input => ok({ items: input.projectId ? [lead] : [lead, other], nextCursor: null });
+    const first = test.leads.switchTargets();
+    expect(test.leads.switchTargets()).toBe(first);
+    expect((await first).map(item => item.id)).toEqual([7, 8]);
+    expect(test.leads.summaries().map(item => item.id)).toEqual([7]);
+    const stale = test.leads.switchTargets();
+    test.workspace.activeProject.set('2');
+    TestBed.tick();
+    expect(await stale).toEqual([]);
+  });
+
+  it('rejects a close preview for a different version', async () => {
+    const test = setup();
+    await test.start();
+    expect(await test.leads.close(7, 'stop', lead.version - 1)).toBe(false);
+    expect(test.calls.some(call => call.operation === 'leadsClose')).toBe(false);
+  });
+
   it('moves a lead to a new conversation at its version and reconciles an unconfirmed move instead of repeating it', async () => {
     const test = setup();
     test.handlers.leadsNewConversation = async input => ok({ ...lead, sessionId: 72, version: input.expectedVersion + 1, startupPending: true });
@@ -336,12 +359,45 @@ describe('LeadsStore closed history', () => {
 describe('DecisionsStore', () => {
   const draft = (label: string, optionId: string) => ({ choice: { kind: 'option' as const, optionId, label }, note: '', delegated: false, remember: false });
 
+  it('rejects stale decision intents and coalesces rapid dispatches', async () => {
+    const test = setup();
+    await test.start();
+    const input = draft('Remove it now', '1');
+    await test.decisions.answer(12, input, 1);
+    expect(test.calls.filter(call => call.operation === 'decisionsAnswer')).toHaveLength(0);
+    await Promise.all([test.decisions.answer(12, input, 2), test.decisions.answer(12, input, 2)]);
+    expect(test.calls.filter(call => call.operation === 'decisionsAnswer')).toHaveLength(1);
+  });
+
+  it('never restores an answered decision from a late detail read or stale list', async () => {
+    const test = setup();
+    await test.start();
+    let finish!: (value: BackendResult<LeadDecision>) => void;
+    test.handlers.decisionsGet = () => new Promise(resolve => { finish = resolve; });
+    const slow = test.decisions.load(12);
+    test.handlers.decisionsAnswer = async input => ok({ status: 'answered', decision: {
+      ...decision, state: 'answered', version: 3, delivery: 'sent',
+      answer: { choice: input.choice, note: input.note, delegated: false, remember: false },
+    } });
+    const answer = draft('Remove it now', '1');
+    await test.decisions.answer(12, answer, 2);
+    finish(ok(decision));
+    await slow;
+    test.handlers.decisionsGet = async () => ok(decision);
+    test.workspace.leadsRevision.set(2);
+    await settle();
+    expect(test.decisions.record(12)).toMatchObject({ state: 'answered', version: 3 });
+    expect(test.decisions.open()).toEqual([]);
+    await test.decisions.answer(12, answer, 2);
+    expect(test.calls.filter(call => call.operation === 'decisionsAnswer')).toHaveLength(1);
+  });
+
   it('records exactly the non-suggested choice at the current version', async () => {
     const test = setup();
     await test.start();
     test.handlers.decisionsAnswer = async input => ok({ status: 'answered', decision: { ...decision, state: 'answered', version: 3, delivery: 'sent',
       answer: { choice: input.choice, note: input.note, delegated: input.delegated, remember: input.remember } } });
-    await test.decisions.answer(12, draft('Remove it now', '1'));
+    await test.decisions.answer(12, draft('Remove it now', '1'), decision.version);
     expect(test.calls.at(-1)?.input).toMatchObject({ decisionId: 12, expectedVersion: 2, choice: 'Remove it now', delegated: false });
     expect(test.decisions.lifecycles().get(12)).toMatchObject({ phase: 'sent', answer: { label: 'Remove it now' } });
     expect(test.decisions.open()).toEqual([]);
@@ -352,7 +408,7 @@ describe('DecisionsStore', () => {
     await test.start();
     test.handlers.decisionsAnswer = async () => ok({ status: 'conflict', decision: { ...decision, state: 'answered', version: 3, delivery: 'sent',
       answer: { choice: 'Keep it behind a shim', note: '', delegated: false, remember: false } } });
-    await test.decisions.answer(12, draft('Remove it now', '1'));
+    await test.decisions.answer(12, draft('Remove it now', '1'), decision.version);
     expect(test.decisions.lifecycles().get(12)).toEqual({ phase: 'conflict', conflict: { label: 'Keep it behind a shim', delegated: false, remember: false } });
   });
 
@@ -360,11 +416,11 @@ describe('DecisionsStore', () => {
     const test = setup();
     await test.start();
     test.handlers.decisionsAnswer = async () => fail('http', 'Server busy');
-    await test.decisions.answer(12, draft('Remove it now', '1'));
+    await test.decisions.answer(12, draft('Remove it now', '1'), decision.version);
     expect(test.decisions.lifecycles().get(12)).toMatchObject({ phase: 'error', error: 'Server busy' });
     test.handlers.decisionsAnswer = async () => ok({ status: 'answered', decision: { ...decision, state: 'answered', version: 3, delivery: 'acted',
       answer: { choice: 'Remove it now', note: '', delegated: false, remember: false } } });
-    await test.decisions.answer(12, draft('Remove it now', '1'));
+    await test.decisions.answer(12, draft('Remove it now', '1'), decision.version);
     const ids = test.calls.filter(call => call.operation === 'decisionsAnswer').map(call => (call.input as { requestId: string }).requestId);
     expect(ids[0]).toBe(ids[1]);
     expect(test.decisions.lifecycles().get(12)?.phase).toBe('acted');
@@ -375,7 +431,7 @@ describe('DecisionsStore', () => {
     await test.start();
     test.handlers.decisionsAnswer = async () => fail('outcome-unknown');
     test.handlers.decisionsGet = async () => ok({ ...decision, state: 'answered', version: 3, delivery: 'sent', answer: { choice: 'Remove it now', note: '', delegated: false, remember: false } });
-    await test.decisions.answer(12, draft('Remove it now', '1'));
+    await test.decisions.answer(12, draft('Remove it now', '1'), decision.version);
     expect(test.decisions.lifecycles().get(12)).toMatchObject({ phase: 'sent', answer: { label: 'Remove it now' } });
   });
 });

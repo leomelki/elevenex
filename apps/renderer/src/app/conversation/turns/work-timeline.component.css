@@ -15,6 +15,11 @@ li {
   display: grid;
   grid-template-rows: minmax(0, 1fr);
 }
+[data-chat-answer]:focus-visible {
+  border-radius: var(--radius-sm);
+  outline: 2px solid transparent;
+  box-shadow: var(--focus-ring);
+}
 .row-clip {
   min-height: 0;
   min-width: 0;

@@ -10,6 +10,8 @@ import type { LeadAgentMark } from '../lead.models';
  * long command; you wrote in a led session or answered; a task changed hands.
  */
 export type WakeKind =
+  | 'message'
+  | 'git'
   | 'reported'
   | 'asked'
   | 'failed'

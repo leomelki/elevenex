@@ -426,17 +426,22 @@ describe('durable orchestration', () => {
       h.lead.id,
     );
     const sessionId = h.hostSession.id;
+    const summary = 'The browser client is verified. ' + 'Evidence. '.repeat(60) + 'Server validation is pending.';
     enqueue(h.db, h.lead, {
       kind: 'completed',
       key: 'workshop-ready',
-      summary: 'The browser client is verified. Server validation is pending.',
+      summary,
+      report: 'Private command receipts',
     });
     const outbox = new SessionCompletionOutbox(h.db);
-    const event = outbox.ready(sessionId)[0];
+    const event = outbox.ready(sessionId).find(row => row.kind === 'completed')!;
     const wakeId = '10000000-0000-4000-8000-000000000001';
     outbox.bindWake(outbox.claim(sessionId, [event.id], 'codex'), wakeId);
     bindOrchestratorTurn(h.db, sessionId, 'worker-update', `[Elevenex lead update ${wakeId}]`);
-    expect(leadChatCards(h.db, sessionId, 'worker-update').leadUpdate?.notable).toBe(false);
+    const update = leadChatCards(h.db, sessionId, 'worker-update').leadUpdate;
+    expect(update?.notable).toBe(false);
+    expect(update?.events[0].summary).toBe(summary);
+    expect(JSON.stringify(update)).not.toContain('Private command receipts');
 
     const notify = orchestratorCatalog('lead').find((tool) => tool.name === 'notify_user')!;
     const ctx = {

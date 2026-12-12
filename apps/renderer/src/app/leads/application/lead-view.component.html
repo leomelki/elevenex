@@ -1,16 +1,20 @@
 @if (lead(); as lead) {
   @if (header(); as header) {
-    <ex-lead-header [lead]="header" [peek]="tools.peek()" (toolRequested)="tools.openTask($event, lead.id)" (tasksRequested)="tools.openPlan(lead.id)" [readOnly]="closed() || !leads.scopeId()" [tasksAvailable]="!!chat()" [panelOpen]="panelOpen()" (panelToggle)="panelToggle.emit()" (action)="act($event)" />
+    <ex-lead-header [lead]="header" [peek]="tools.peek()" (toolRequested)="tools.openTask($event, lead.id)" (tasksRequested)="tools.openPlan(lead.id)" [readOnly]="readOnly()" [tasksAvailable]="!!chat()" [panelOpen]="panelOpen()" (panelToggle)="panelToggle.emit()" (action)="act($event)" />
   } @else {
     <header class="lead-loading"><h1>{{ lead.title }}</h1>@if (detailError(); as error) { <span role="alert">{{ error }}</span><button exButton size="sm" (click)="leads.loadDetail(lead.id, true)">Try again</button> }</header>
   }
 
+  @if (chat() && header()) {
+    <ex-lead-shortcuts [exchanges]="chatView()?.exchanges() ?? []" (reveal)="revealReply($event)"
+      (openTask)="openTask($event)" (find)="findRequested.emit()" />
+  }
   @if (leads.uncertain(); as message) {
     <div class="lead-notice attention" role="alert"><span>{{ message }}</span><button exButton size="sm" (click)="leads.reconcile()">Check now</button></div>
   } @else if (leads.error(); as error) {
     <div class="lead-notice attention" role="alert"><span>{{ error }}</span></div>
   }
-  @if (lead.health === 'failed' && !closed() && chat() && detail()?.health === 'failed' && detail()?.error !== 'The lead was stopped.') {
+  @if (lead.health === 'failed' && !readOnly() && chat() && detail()?.health === 'failed' && detail()?.error !== 'The lead was stopped.') {
     <div class="lead-notice attention" role="status"><ex-status-glyph status="failed" [size]="14" /><span>{{ detail()?.error || 'The lead turn failed.' }}</span><button exButton size="sm" [disabled]="leads.busy()" (click)="retry()">Retry</button></div>
   }
 
@@ -51,7 +55,7 @@
           @if (rules.items.length) {
             <ul class="rules-list">
               @for (rule of rules.items; track rule.id) {
-                <li class="rule"><span><b>{{ rule.text }}</b><span class="scope">{{ rule.scope }}</span></span>@if (!closed()) { <button exButton size="sm" variant="ghost" (click)="leads.revokeRule(lead.id, rule.id)">Revoke</button> }</li>
+                <li class="rule"><span><b>{{ rule.text }}</b><span class="scope">{{ rule.scope }}</span></span>@if (!readOnly()) { <button exButton size="sm" variant="ghost" (click)="leads.revokeRule(lead.id, rule.id)">Revoke</button> }</li>
               }
             </ul>
           } @else if (!rules.loading) {
@@ -63,24 +67,32 @@
     }
     @case ('close') {
       <section class="lead-editor close" data-lead-editor aria-labelledby="lead-close-title">
-        <h2 id="lead-close-title">Close this lead?</h2>
-        @if (closePreview(); as preview) {
+        <h2 id="lead-close-title">Close “{{ lead.title }}”?</h2>
+        @if (closing()) {
+          <p role="status">Closing the lead…</p>
+        } @else if (closeFailed() || closeChanged()) {
+          <p role="alert">{{ closeFailed() ? 'Could not check the open work.' : 'The lead changed. Check its open work again.' }}</p>
+        } @else if (closePreview(); as preview) {
+          <p>The lead stops and its conversation becomes read only under Closed. Branches are kept.
+            @if (preview.openDecisions) { {{ preview.openDecisions }} pending {{ preview.openDecisions === 1 ? 'decision is' : 'decisions are' }} withdrawn. }
+          </p>
           @if (preview.openTasks) {
-            <p>{{ preview.openTasks }} {{ preview.openTasks === 1 ? 'task is' : 'tasks are' }} still open@if (preview.running) {, {{ preview.running }} running}. Make {{ preview.openTasks === 1 ? 'it' : 'them' }} yours to keep working, or stop {{ preview.openTasks === 1 ? 'it' : 'them' }}.@if (preview.openDecisions) { {{ preview.openDecisions }} {{ preview.openDecisions === 1 ? 'decision is' : 'decisions are' }} still waiting on you.} Its chat and branches stay under Closed.</p>
-            <div class="actions">
-              <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button>
-              <button exButton size="sm" variant="danger" [disabled]="closeBlocked()" (click)="close('stop')">Stop and close</button>
-              <button exButton size="sm" variant="primary" [disabled]="closeBlocked()" (click)="close('release')">Make mine and close</button>
-            </div>
-          } @else {
-            <p>@if (preview.openDecisions) { {{ preview.openDecisions }} {{ preview.openDecisions === 1 ? 'decision is' : 'decisions are' }} still waiting on you. }Its chat, tasks and branches stay under Closed.</p>
-            <div class="actions">
-              <button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button>
-              <button exButton size="sm" variant="primary" [disabled]="closeBlocked()" (click)="close('release')">Close lead</button>
-            </div>
+            <p><strong>{{ preview.openTasks }} open {{ preview.openTasks === 1 ? 'task' : 'tasks' }} · {{ preview.running }} running</strong></p>
+            <p><strong>Make mine</strong> keeps these tasks running under your control.</p>
+            <p><strong>Stop</strong> interrupts their agents and archives the tasks and conversations.</p>
           }
-          @if (closing()) { <p role="status">Stopping work and closing…</p> }
-        } @else { <p role="status">Checking what is still open…</p> <div class="actions"><button exButton size="sm" variant="ghost" (click)="closeEditor()">Cancel</button></div> }
+        } @else { <p role="status">Checking open work…</p> }
+        <div class="actions">
+          <button exButton size="sm" variant="ghost" [disabled]="closing()" (click)="closeEditor()">Cancel</button>
+          @if (closeFailed() || closeChanged()) {
+            <button exButton size="sm" [disabled]="closing()" (click)="act({ kind: 'close' })">Check again</button>
+          } @else if (closePreview(); as preview) {
+            @if (preview.openTasks) {
+              <button exButton size="sm" variant="danger" [disabled]="closeBlocked()" (click)="close('stop')">Stop and close</button>
+            }
+            <button exButton size="sm" variant="primary" [disabled]="closeBlocked()" (click)="close('release')">{{ preview.openTasks ? 'Make mine and close' : 'Close lead' }}</button>
+          }
+        </div>
       </section>
     }
   }
@@ -93,10 +105,20 @@
   }
   <!-- Always present (hidden by CSS while empty) so the last card's leave animation can play. -->
   <section class="lead-decisions" aria-label="Decisions for you">
+    @if (leadDecisions()[0]; as first) {
+      <button type="button" class="decision-toggle" [attr.aria-expanded]="showingDecisions()" (click)="showingDecisions.set(!showingDecisions())">
+        <ex-status-glyph status="attention" [size]="13" />
+        <strong>{{ leadDecisions().length }} {{ leadDecisions().length === 1 ? 'decision' : 'decisions' }}</strong>
+        <span>{{ first.view.question }}</span>
+        <b>{{ showingDecisions() ? 'Hide' : 'Review' }}</b>
+      </button>
+    }
+    @if (showingDecisions()) {
     @for (item of leadDecisions(); track item.id) {
-      <ex-decision-card animate.leave="decision-leave" [decision]="item.view" [reviewAvailable]="workspace.taskReviewAvailable() && !workspace.offline()" [reviewProgress]="tools.progressFor(item.id, item.view.version)" [approvalNote]="tools.approvalNote(item.id, item.view.version)"
-        (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" [lifecycle]="item.lifecycle" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + item.id"
-        (answer)="answer($event)" (openSource)="sourceRequested.emit($event)" (addNote)="addNote($event)" />
+      <ex-decision-card [readOnly]="readOnly()" (keydown.escape)="hideDecisions($event)" animate.leave="decision-leave" [decision]="item.view" [reviewAvailable]="workspace.taskReviewAvailable() && !workspace.offline()" [reviewProgress]="tools.progressFor(item.id, item.view.version)" [approvalNote]="tools.approvalNote(item.id, item.view.version)"
+        (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" (openEvidence)="tools.openEvidence($event)" [lifecycle]="item.lifecycle" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + item.id"
+        (answer)="answer($event)" (openSource)="sourceRequested.emit($event)" (addNote)="addNote($event)" (changePlan)="changePlanDecision($event)" />
+    }
     }
   </section>
 
@@ -162,8 +184,8 @@
       @if (placed().get(decisionId) === exchange.id) {
         @if (decisions.view(decisionId); as view) {
           <div class="inline-decision" [attr.data-lead-decision]="decisionId">
-            <ex-decision-card [decision]="view" [reviewAvailable]="workspace.taskReviewAvailable() && !workspace.offline()" [reviewProgress]="tools.progressFor(decisionId, view.version)" [approvalNote]="tools.approvalNote(decisionId, view.version)"
-              (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" [lifecycle]="decisions.lifecycles().get(decisionId) ?? null" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + decisionId"
+            <ex-decision-card [readOnly]="readOnly()" [decision]="view" [reviewAvailable]="workspace.taskReviewAvailable() && !workspace.offline()" [reviewProgress]="tools.progressFor(decisionId, view.version)" [approvalNote]="tools.approvalNote(decisionId, view.version)"
+              (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" (openEvidence)="tools.openEvidence($event)" [lifecycle]="decisions.lifecycles().get(decisionId) ?? null" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + decisionId"
               (answer)="answer($event)" (openSource)="sourceRequested.emit($event)" (addNote)="addNote($event)" (changePlan)="changePlanDecision($event)" />
           </div>
         } @else if (decisionErrors().has(decisionId)) {
@@ -172,8 +194,7 @@
       }
     }
     @if (exchange.lead?.plan; as plan) {
-      <ex-lead-plan [peek]="tools.peek()" (toolRequested)="tools.openTask($event, lead.id)" [entries]="planEntries(plan)" [proposed]="planAwaitingStart(plan)" [starting]="planStarting(plan)"
-        (start)="startPlan(plan)" (changeRequested)="changePlan(plan)" (openTask)="openTask($event)" />
+      <ex-lead-plan [collapsible]="!plan.proposed || !plan.decisionId || decisions.record(plan.decisionId)?.state !== 'open'" [peek]="tools.peek()" (toolRequested)="tools.openTask($event, lead.id)" [entries]="planEntries(plan)" [proposed]="false" (openTask)="openTask($event)" />
     }
     @if (exchange.lead?.handoff; as handoff) {
       <ex-lead-tool-handoff [handoff]="handoff" [leadId]="lead.id" [live]="active() && !!exchange.isNew" />
@@ -183,7 +204,7 @@
         <ex-status-glyph [status]="goal.state === 'done' ? 'done' : 'review'" [size]="14" />
         <span>{{ goalLine(goal) }}</span>
         @if (reviewLabel(); as label) { <button exButton size="sm" type="button" [disabled]="!tools.peek()" (click)="tools.reviewLead(lead.id)">{{ label }}</button> }
-        @if (lead.state !== 'closed') {
+        @if (!readOnly()) {
           <button exButton size="sm" (click)="act({ kind: 'close' })">Close lead</button>
           @if (goal.state === 'done' && lead.state !== 'done') {
             <p class="goal-hint">The lead stays open for follow-ups until you close it.</p>

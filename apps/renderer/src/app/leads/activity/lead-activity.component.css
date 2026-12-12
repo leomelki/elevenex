@@ -45,7 +45,7 @@
 }
 .updates li + li { padding-top: var(--space-2); border-top: 1px solid var(--line); }
 .answer {
-  margin: 2px 0 0 36px;
+  margin: 2px 0 0 36px; white-space: pre-wrap; overflow-wrap: anywhere;
   color: var(--ink);
   font-size: var(--text-ui-size);
   line-height: var(--text-ui-line);

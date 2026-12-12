@@ -264,7 +264,7 @@ export class LeadsStore {
    */
   openLead(leadId: number, projectId?: number): void {
     if (projectId !== undefined && this.workspace.activeProject() !== 'all' && this.workspace.activeProject() !== String(projectId))
-      void this.workspace.selectProject(String(projectId));
+      void this.workspace.selectProject(String(projectId), { restoreSession: false });
     this.open('lead', { leadId });
   }
   openDecision(decisionId: number): void { this.open('queue', { key: `decision:${decisionId}` }); }
@@ -330,7 +330,7 @@ export class LeadsStore {
 
   private invalidateRequests(): void {
     this.generation++;
-    this.listRead = undefined; this.detailReads.clear(); this.detailTickets.clear();
+    this.listRead = undefined; this.switchRead = undefined; this.detailReads.clear(); this.detailTickets.clear();
     this.detailErrors.set(new Map()); this.error.set(null); this.loading.set(false); this.loadingMore.set(false);
     this.moving.set(new Set()); this.rules.set(null);
     if (this.busy()) this.uncertain.set('The change to this lead could not be confirmed. Check its state before trying again.');
@@ -349,6 +349,21 @@ export class LeadsStore {
     this.lastMove.set(null); this.takenOver.set(new Map()); this.moveError.set(null); this.uncertain.set(null);
     this.messageStates.set(new Map()); this.creating.set(null); this.main.set(null);
     this.folds.set(new Map()); this.taskFolds.set(new Map()); this.sectionCollapsed.set(false);
+  }
+
+  /** A switcher can span projects without replacing the sidebar's filtered page. */
+  private switchRead?: Promise<readonly LeadSummary[]>;
+  switchTargets(): Promise<readonly LeadSummary[]> {
+    const scope = this.scopeId(), generation = this.generation;
+    if (!scope) return Promise.resolve([]);
+    if (this.projectFilter() === null) return Promise.resolve(this.summaries().slice(0, leadPage));
+    if (this.switchRead) return this.switchRead;
+    const read = callLead(this.bridge, 'leadsList', scope, { limit: leadPage }).then(result =>
+      result.ok && this.current(scope, generation)
+        ? result.value.items.filter(lead => lead.state !== 'closed') : [],
+    ).finally(() => { if (this.switchRead === read) this.switchRead = undefined; });
+    this.switchRead = read;
+    return read;
   }
 
   async reloadList(): Promise<void> {
@@ -448,7 +463,9 @@ export class LeadsStore {
     const text = note.trim().slice(0, 4000);
     return this.editLead(leadId, 'leadsNewConversation', base => ({ ...base, leadAgent, ...(text ? { note: text } : {}) }));
   }
-  close(leadId: number, openTasks: 'stop' | 'release'): Promise<boolean> {
+  close(leadId: number, openTasks: 'stop' | 'release', version: number): Promise<boolean> {
+    const current = this.summaryRecords().find(item => item.id === leadId) ?? this.detailRecords().get(leadId);
+    if (!current || current.version !== version) return Promise.resolve(false);
     return this.editLead(leadId, 'leadsClose', base => ({ ...base, openTasks }));
   }
 
@@ -496,8 +513,8 @@ export class LeadsStore {
   }
 
   /** Take over: only a confirmed release puts the task in your list. */
-  releaseTask(taskId: number, titles: { readonly task: string; readonly lead: string }): Promise<boolean> {
-    return this.move(taskId, 'release', null, titles);
+  releaseTask(taskId: number, titles: { readonly task: string; readonly lead: string }, expectedLead?: number): Promise<boolean> {
+    return this.move(taskId, 'release', expectedLead ?? null, titles);
   }
   /** Give to a lead, or Undo a takeover while the ownership version is unchanged. */
   adoptTask(taskId: number, leadId: number, titles: { readonly task: string; readonly lead: string }): Promise<boolean> {
@@ -507,8 +524,8 @@ export class LeadsStore {
   private async move(taskId: number, kind: 'release' | 'adopt', leadId: number | null, titles: { readonly task: string; readonly lead: string }): Promise<boolean> {
     const scope = this.scopeId(), key = String(taskId);
     if (!scope || this.moving().has(taskId)) return false;
-    const previous = this.owners().get(key) ?? null;
-    const expectedOwnershipVersion = this.ownershipVersion(taskId);
+    const previous = this.actionOwner(taskId, kind === 'release' ? leadId ?? undefined : undefined) ?? null;
+    const expectedOwnershipVersion = previous?.version ?? this.ownershipVersion(taskId);
     if (kind === 'release' && !previous) return false;
     const generation = this.generation;
     this.moving.update(ids => new Set(ids).add(taskId)); this.moveError.set(null);
@@ -552,17 +569,23 @@ export class LeadsStore {
   async messageAgent(taskId: number, text: string, leadId?: number): Promise<boolean> {
     return this.agentAction(taskId, 'leadsMessageAgent', text, leadId);
   }
-  async stopAgent(taskId: number): Promise<boolean> { return this.agentAction(taskId, 'leadsStopAgent'); }
+  async stopAgent(taskId: number, leadId?: number): Promise<boolean> { return this.agentAction(taskId, 'leadsStopAgent', undefined, leadId); }
+
+  /** A plan may include a task off the sidebar's current page. Never use a
+   * cached plan to override newer ownership reported by the task itself. */
+  private actionOwner(taskId: number, leadId?: number): TaskOwner | undefined {
+    const key = String(taskId), owner = this.owners().get(key);
+    if (leadId === undefined) return owner;
+    if (owner) return owner.leadId === leadId ? owner : undefined;
+    if (this.workspace.taskRecord(taskId) || this.ownershipOverrides().has(key)) return undefined;
+    const entry = this.details().get(leadId)?.entries.find(item => item.taskId === taskId && item.stage !== 'released');
+    return entry ? { leadId, version: entry.ownershipVersion } : undefined;
+  }
 
   private async agentAction(taskId: number, operation: 'leadsMessageAgent' | 'leadsStopAgent', text?: string, leadId?: number): Promise<boolean> {
     const scope = this.scopeId(), key = String(taskId);
-    let owner = this.owners().get(key);
-    if (leadId !== undefined && !owner) {
-      // A lead's bounded plan may include a task outside the sidebar's current task page.
-      const entry = this.details().get(leadId)?.entries.find(item => item.taskId === taskId && item.stage !== 'released');
-      if (entry && !this.workspace.taskRecord(taskId) && !this.ownershipOverrides().has(key)) owner = { leadId, version: entry.ownershipVersion };
-    }
-    if (!scope || !owner || (leadId !== undefined && owner.leadId !== leadId) || this.moving().has(taskId) || this.messageStates().get(key) === 'sending') return false;
+    const owner = this.actionOwner(taskId, leadId);
+    if (!scope || !owner || this.moving().has(taskId) || this.messageStates().get(key) === 'sending') return false;
     const generation = this.generation, requestId = crypto.randomUUID();
     this.messageStates.update(states => new Map(states).set(key, 'sending'));
     const target = { taskId, expectedOwnershipVersion: owner.version, requestId };

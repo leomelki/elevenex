@@ -3,6 +3,7 @@
  * contracts) and the loaded task window into the lead family's view models.
  * No platform calls and no clocks: callers pass `now`.
  */
+import { isTaskReviewPath, parseTaskArtefactLink } from '@elevenex/shared';
 import type { LeadBrief, LeadDecision, LeadDetail, LeadPlanEntry, LeadSummary } from '@elevenex/shared';
 import type { Project, ProjectMark, TaskOutline, TaskSession } from '../../tasks';
 import type { Brief, Decision, DecisionAnswerDraft, DecisionSettledAnswer, DecisionSummary } from '../decisions/decision.models';
@@ -10,7 +11,7 @@ import type { LeadEntryView, LeadHeaderView, LeadRef, LeadRowView } from '../lea
 
 export function leadProject(projectId: number, projects: readonly Project[]): ProjectMark {
   const project = projects.find(item => item.id === String(projectId));
-  return project ?? { name: 'Project' };
+  return project ?? { name: 'Project #' + projectId };
 }
 
 export function leadRef(lead: Pick<LeadSummary, 'id' | 'title' | 'projectId'>, projects: readonly Project[]): LeadRef {
@@ -82,6 +83,11 @@ export function leadEntryView(entry: LeadPlanEntry, entries: readonly LeadPlanEn
     stage: entry.stage,
     origin: entry.origin,
     taskId: entry.taskId === null ? null : String(entry.taskId),
+    ownershipVersion: entry.ownershipVersion,
+    agentSessionId: entry.agentSessionId,
+    ...(session?.agentSelection?.provider ? { agent: {
+      harness: session.agentSelection.provider, mark: session.agentSelection.provider[0]!.toUpperCase(), label: session.agentSelection.provider,
+    } } : {}),
     ...(entry.brief ? { brief: firstLine(entry.brief) } : {}),
     ...(execution ? { execution } : {}),
     waitingOn: facts?.waitingOn === 'lead' ? 'lead' : session?.status === 'attention' ? 'you' : entry.stage === 'queued' ? (after.length ? 'task' : 'slot') : 'none',
@@ -196,12 +202,23 @@ export function decisionSummaryView(decision: LeadDecision, tasks: readonly Task
   };
 }
 
-export function briefView(brief: LeadBrief): Brief {
+export function briefView(brief: LeadBrief, taskId: number | null = null): Brief {
   return {
     id: String(brief.id),
     title: brief.title,
     summary: brief.summary,
-    evidence: brief.evidence,
+    evidence: brief.evidence.map(item => {
+      if (taskId === null) return item;
+      if (item.kind === 'file') {
+        const path = item.target ?? item.label;
+        if (isTaskReviewPath(path) && !path.includes(':')) return { ...item, resource: { taskId, path } };
+      }
+      if (item.kind === 'artefact' && item.target) {
+        const artefact = parseTaskArtefactLink(item.target);
+        if (artefact?.taskId === taskId) return { ...item, resource: { taskId, artefact } };
+      }
+      return item;
+    }),
     ...(brief.excerpt?.length ? { excerpt: { label: 'Excerpt', lines: brief.excerpt } } : {}),
     source: brief.source,
   };
@@ -210,13 +227,14 @@ export function briefView(brief: LeadBrief): Brief {
 /** Option IDs are positional: the platform keeps options in a fixed order per version. */
 export function decisionView(decision: LeadDecision, brief: LeadBrief | null, tasks: readonly TaskOutline[], projects: readonly Project[]): Decision {
   const approval = decision.kind === 'approval';
+  const ownBrief = brief?.leadId === decision.leadId ? brief : null;
   return {
     ...decisionSummaryView(decision, tasks, projects),
-    brief: brief ? briefView(brief) : null,
+    brief: ownBrief ? briefView(ownBrief, decision.taskId) : null,
     options: approval ? [] : decision.options.map((option, index) => ({
       id: String(index), label: option.label, ...(option.detail ? { detail: option.detail } : {}), ...(option.suggested ? { suggested: true } : {}),
     })),
-    ...(approval ? { approval: approvalView(decision) } : {}),
+    ...(approval ? { approval: approvalView(decision, ownBrief) } : {}),
     blocks: 0,
     state: decision.state === 'drafting' ? 'open' : decision.state,
     ...(decision.answer ? { answer: settledAnswer(decision) } : {}),
@@ -225,23 +243,38 @@ export function decisionView(decision: LeadDecision, brief: LeadBrief | null, ta
 }
 
 /** Irreversible actions on shared history are never one keystroke away (plan §4.6). */
-const deliberateActions = new Set(['merge', 'force_push', 'force-push', 'delete_branch', 'delete-branch', 'delete']);
+const consequences = new Map([
+  ['merge', 'Squash the pull request into the target branch. This changes shared history.'],
+  ['force_push', 'Replace the remote branch with the approved commit. Remote commits may be removed.'],
+  ['delete_branch', 'Remove the branch from the remote repository. Other people may still use it.'],
+  ['delete', 'Remove the named target. This may be irreversible.'],
+  ['push', 'Publish the approved commit to the remote branch.'],
+  ['draft_pr', 'Open a draft pull request visible to repository collaborators.'],
+]);
+
+function approvalCommit(brief: LeadBrief | null): string | undefined {
+  return brief?.evidence.find(item => item.kind === 'metric' && item.label === 'Exact commit' &&
+    /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(item.detail ?? ''))?.detail;
+}
 
 /**
  * The exact action and its checked target from the engine. Older engines send
  * only the question; then every approval is treated as deliberate.
  */
-function approvalView(decision: LeadDecision): NonNullable<Decision['approval']> {
+function approvalView(decision: LeadDecision, brief: LeadBrief | null = null): NonNullable<Decision['approval']> {
   const action = decision.approvalAction;
   if (!action) return { action: decision.question, primaryLabel: decision.options[0]?.label ?? 'Approve', deliberate: true,
     ...(decision.options[0]?.detail ? { summary: decision.options[0].detail } : {}) };
+  const operation = action.action.toLowerCase().replaceAll('-', '_');
   const verb = action.action.replace(/[_-]+/g, ' ');
   const label = verb.charAt(0).toUpperCase() + verb.slice(1);
   return {
     action: label + ' ' + action.target,
     summary: action.summary,
     primaryLabel: decision.options[0]?.label ?? label + ' ' + (action.target.split(/\s+/, 1)[0] ?? ''),
-    deliberate: deliberateActions.has(action.action.toLowerCase()),
+    consequence: consequences.get(operation) ?? 'Authorize this request once for the named target.',
+    commit: approvalCommit(brief),
+    deliberate: operation !== 'push' && operation !== 'draft_pr',
   };
 }
 

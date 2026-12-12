@@ -55,6 +55,8 @@ export default async function* (capture) {
     const focusedLabel = await capture.evaluate(() => document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.closest('ex-icon-button')?.getAttribute('label'));
     assert.match(String(focusedLabel), /Take over Refund rounding errors/);
     await capture.press('Enter'); await finish();
+    await capture.waitFor(() => document.activeElement?.hasAttribute('data-cancel-task'));
+    await capture.press('Tab'); await capture.press('Enter'); await finish();
     assert.equal(await capture.evaluate(() => document.activeElement?.closest('[data-entry-key]')?.getAttribute('data-entry-key')), 'contrast', 'focus passes to the next card');
     yield { name: `${theme}-took-over-focus-next`, inspect: ['ex-lead-tasks'] };
 

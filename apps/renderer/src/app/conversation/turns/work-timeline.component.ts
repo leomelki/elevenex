@@ -74,6 +74,7 @@ export class WorkTimelineComponent implements OnChanges {
   readonly steps = input<readonly WorkStep[]>([]);
   readonly live = input(false);
   readonly expanded = input(true);
+  readonly compactWork = input(false);
   readonly revealWork = input(false);
   readonly workReady = input(true);
   readonly maxVisible = input(5);
@@ -320,9 +321,10 @@ export class WorkTimelineComponent implements OnChanges {
     }, { injector: this.injector });
   }
   protected visible(row: WorkTimelineRow): boolean {
+    if (row.step.inlineResult) return true;
     // The outer disclosure owns settled activity, including messages and
     // unfinished receipts. Inner tool and section disclosures stay independent.
-    if (!this.live() && !this.expanded())
+    if ((!this.live() || this.compactWork()) && !this.expanded())
       return row.step.id === (this.answerHasText() ? this.replyId() : this.lastMessageId());
     if (!this.expanded() && !isProse(row.step) && !isUnfinishedWork(row.step))
       return false;
@@ -337,7 +339,7 @@ export class WorkTimelineComponent implements OnChanges {
   }
   protected groupVisible(section: WorkSection): boolean {
     return (
-      (this.live() || this.expanded()) &&
+      ((this.live() && !this.compactWork()) || this.expanded()) &&
       section.folded.size > 0
     );
   }

@@ -23,6 +23,8 @@
               <strong>{{ event.task.title }}</strong>
               <span class="verb" [attr.data-kind]="event.kind">
                 @switch (event.kind) {
+                  @case ('message') {<ex-icon name="chat" [size]="12" />}
+                  @case ('git') {<ex-icon name="branch" [size]="12" />}
                   @case ('reported') {<ex-status-glyph status="done" [size]="12" aria-hidden="true" />}
                   @case ('failed') {<ex-status-glyph status="failed" [size]="12" aria-hidden="true" />}
                   @case ('decision') {<ex-status-glyph status="attention" [size]="12" aria-hidden="true" />}
@@ -43,12 +45,18 @@
           </span>
           @if (event.report) {<ex-icon class="chevron" [name]="open ? 'chevron-up' : 'chevron-down'" [size]="12" />}
         </button>
+        @if (!event.report && event.sessionId && event.task.taskId) {
+          <button exButton variant="ghost" size="sm" type="button" class="agent"
+            [attr.aria-label]="'Open agent for ' + event.task.title" (click)="openSession.emit(event)">
+            <ex-icon name="chat" [size]="13" />Agent
+          </button>
+        }
         @if (peek() && event.task.taskId) { <ex-task-tool-actions [title]="event.task.title" [taskId]="event.task.taskId" (toolRequested)="toolRequested.emit($event)" /> }
         </div>
         @if (event.report) {
           <ex-fold [open]="open">
             <div class="report" [id]="reportId" [attr.inert]="open ? null : ''">
-              <ex-markdown [source]="event.report" />
+              <ex-markdown [source]="event.report" [linksEnabled]="false" />
               <div class="foot">
                 @for (fact of event.facts ?? []; track fact) {<span class="fact">{{ fact }}</span>}
                 <span class="grow"></span>

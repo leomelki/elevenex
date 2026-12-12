@@ -16,7 +16,7 @@ import { LeadsWorkspace } from './leads-workspace';
   template: `
     <ex-decision-queue [items]="model.needsYou()" [currentKey]="currentKey()" [decision]="decision()" [decisionLoading]="loading()" [decisionError]="loadError()"
       [reviewAvailable]="canReview()" [reviewProgress]="progress()" [approvalNote]="approvalNote()"
-      (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)"
+      (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" (openEvidence)="tools.openEvidence($event)"
       [lifecycle]="lifecycle()" [runningSummary]="model.runningSummary()" [now]="model.now()"
       (currentChange)="advance($event)" (answer)="answer($event)" (openLead)="openLead($event)" (openSession)="openSession($event)"
       (retryLead)="retryLead($event)" (retryDecision)="load($event)" (addNote)="openLeadFor($event)" (changePlan)="openLeadFor($event)" />`,
@@ -88,14 +88,26 @@ export class DecisionQueueViewComponent {
   private advancedTo: string | null = null;
   protected advance(key: string | null): void { this.advancedTo = key; this.leads.open('queue', { key }); }
   private readonly queue = viewChild(DecisionQueueComponent);
-  protected answer(intent: DecisionAnswerIntent): void { void this.decisions.answer(Number(intent.decisionId), intent.draft); }
-  protected openLead(leadId: string): void { this.leads.open('lead', { leadId: Number(leadId) }); }
-  protected openLeadFor(decisionId: string): void { const record = this.decisions.record(Number(decisionId)); if (record) this.openLead(String(record.leadId)); }
+  protected answer(intent: DecisionAnswerIntent): void {
+    const current = this.decision();
+    if (current?.id === intent.decisionId && current.version === intent.version && this.leads.viewing()?.kind === 'queue')
+      void this.decisions.answer(Number(intent.decisionId), intent.draft, intent.version);
+  }
+  protected openLead(leadId: string): void {
+    const decision = this.decisions.record(this.decisionId() ?? -1);
+    this.leads.openLead(Number(leadId), decision?.leadId === Number(leadId) ? decision.projectId : undefined);
+  }
+  protected openLeadFor(decisionId: string): void { const record = this.decisions.record(Number(decisionId)); if (record) this.leads.openLead(record.leadId, record.projectId); }
   protected retryLead(leadId: string): void { void this.leads.retry(Number(leadId)); }
-  protected openSession(target: SourceTarget): void {
-    const scope = this.leads.scopeId();
-    if (!scope) return;
-    this.leads.closeMain();
-    void this.workspace.openSession(scope, { taskId: Number(target.taskId), sessionId: Number(target.sessionId) });
+  protected async openSession(target: SourceTarget): Promise<void> {
+    const scope = this.leads.scopeId(), view = this.leads.viewing();
+    if (!scope || view?.kind !== 'queue') return;
+    const source = this.decisions.record(this.decisionId() ?? -1);
+    const opened = await this.workspace.openSession(scope, {
+      taskId: Number(target.taskId), sessionId: Number(target.sessionId),
+      projectId: source?.taskId === Number(target.taskId) ? source.projectId : undefined,
+    });
+    if (opened && this.workspace.selected() === opened && this.leads.viewing() === view && this.leads.scopeId() === scope)
+      this.leads.closeMain();
   }
 }

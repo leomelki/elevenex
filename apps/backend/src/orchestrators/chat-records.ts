@@ -56,7 +56,9 @@ export function bindOrchestratorTurn(
       kind: row.kind,
       at: row.at ?? '',
       sessionId: row.sessionId,
-      summary: (row.summary ?? '').slice(0, 320),
+      // Completed reports are bounded public summaries; never attach the
+      // internal report (commands and raw evidence) to a chat record.
+      summary: (row.summary ?? '').slice(0, row.kind === 'completed' ? 1500 : 320),
       ...(row.entryKey ? { entryKey: row.entryKey } : {}),
       ...(row.title ? { title: row.title } : {}),
       ...(row.taskId ? { taskId: row.taskId } : {}),

@@ -1,0 +1,28 @@
+:host { display: block; min-width: 0; container: shortcuts / inline-size; }
+nav { display: flex; align-items: center; gap: 2px; padding: 4px var(--space-3); border-bottom: 1px solid var(--line); overflow-x: auto; }
+nav button {
+  display: inline-flex; align-items: center; flex: none; gap: 5px; background: transparent; color: var(--ink-muted);
+  font: inherit; font-size: var(--text-caption-size); font-weight: 500; border: 0; border-radius: var(--radius-sm);
+  padding: 0 7px; min-height: 27px; cursor: pointer;
+}
+nav .switch { flex: 0 1 auto; min-width: 46px; color: var(--ink); }
+.switch span { max-width: 18ch; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+nav i { margin-left: auto; }
+nav .ready { background: var(--accent-soft); color: var(--ink); }
+.ready ex-icon { color: var(--accent); }
+nav button:disabled { opacity: .6; cursor: default; }
+nav button:is(:hover:not(:disabled),[aria-expanded=true]) { color: var(--ink); background: var(--surface-sunken); }
+nav button:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+b, time { font-variant-numeric: tabular-nums; }
+ex-icon { flex: none; }
+ex-dropdown-menu { width: min(350px, calc(100vw - 32px)); max-height: min(470px, 70dvh); }
+.item { display: grid; min-width: 0; gap: 2px; }
+.item > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+time, small, .group { color: var(--ink-muted); font-size: var(--text-caption-size); }
+.asset { color: var(--accent); }
+.asset ex-icon { margin-right: var(--space-1); vertical-align: middle; }
+time { margin-left: auto; white-space: nowrap; }
+.group { padding: var(--space-2); border-top: 1px solid var(--line); font-weight: 500; }
+@container shortcuts (max-width: 545px) { nav button:not(.switch,.ready) span { display: none; } }
+@container shortcuts (max-width: 405px) { nav button span { display: none; } nav { padding-inline: 5px; } }
+@container shortcuts (max-width: 320px) { nav button { padding-inline: 4px; gap: 3px; } nav .switch { min-width: 36px; } }

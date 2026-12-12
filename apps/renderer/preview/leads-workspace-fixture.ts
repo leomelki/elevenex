@@ -57,6 +57,45 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
     this.seedLeads();
   }
 
+  /** Same title and entry key, different machine-scoped task and project. */
+  seedProjectSwitch(): void {
+    const source = this.leads.find(lead => lead.id === 7)!;
+    this.leads.push({ ...source, id: 87, projectId: 2, repoId: 2, sessionId: 987, checkoutWorkspaceId: 9870,
+      goal: 'Review keyboard access in checkout.', goalState: 'working', entries: [
+        entryOf({ id: 87, entryKey: 'retries', position: 0, title: 'Improve checkout accessibility',
+          taskId: 13, agentSessionId: 104, ownershipVersion: 1, stage: 'working', branch: 'feat/checkout-focus' }),
+      ] });
+    this.taskRows = this.taskRows.map(task => task.id === 13 ? { ...task, ownerOrchestratorId: 87, ownershipVersion: 1 } : task);
+    this.chat.seed(987, { items: [
+      item('store-goal', 'user', 'Review keyboard access in checkout.', 3),
+      item('store-reply', 'assistant', 'The checkout keyboard review is underway.', 1),
+    ], state: leadChatState() });
+    this.bump();
+  }
+
+  /** A long turn with an inline image, a native agent reply and another long turn below it. */
+  seedLongReply(): void {
+    const progress: SessionChatItem[] = Array.from({ length: 42 }, (_, i) => ({
+      ...item('progress-' + i, 'assistant', 'Checking the payment flow in environment ' + (i + 1) + '.', 50 - i),
+      assistantPhase: 'commentary',
+    }));
+    const link = taskArtefactMarkdownLink({ taskId: 21, id: 'retry-results', revision: 1 }, 'Retry validation');
+    this.chat.seed(LEAD_SESSION, { state: leadChatState(), items: [
+      item('long', 'user', 'Check the retry flow and share the results.', 54),
+      ...progress,
+      { ...item('chart', 'tool_result', 'Private tool payload', 7), toolId: 'earlier-call',
+        media: [{ id: '0', path: 'report.png', caption: 'Checkout validation', inline: true }] },
+      { ...item('agent-result', 'system', 'Review finished\n\nThe reviewer confirmed the duplicate charge fix.', 6),
+        notice: { kind: 'agent', title: 'Review finished', tone: 'success', inbound: { name: 'Checkout review', delivery: 'completed' } } },
+      { ...item('long-final', 'assistant', 'The **retry checks passed**. See [check details](https://example.test/validation).\n\n' + link, 5), assistantPhase: 'final' },
+      item('follow-up', 'user', 'What about the storefront?', 3),
+      { ...item('follow-up-answer', 'assistant', 'The storefront review is next.\n\n' +
+        Array.from({ length: 20 }, (_, i) => 'Scenario ' + (i + 1) + ' checks the keyboard path from cart to confirmation.').join('\n\n'), 2),
+        assistantPhase: 'final' },
+    ] });
+    this.bump();
+  }
+
   seedPanelTools(): void {
     Object.assign(this, leadPanelToolsFixture());
     // This checkout lives on the next sidebar page. Search and direct task reads use the complete catalogue.

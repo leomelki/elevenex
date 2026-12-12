@@ -102,6 +102,7 @@ footer {
   font-weight: 600;
   color: var(--ink);
 }
+.work-label.compact { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .work-time {
   /* Nested in the label so verb and time read and wrap as one phrase. */
   font-weight: 400;

@@ -97,6 +97,44 @@ describe('LeadTasks', () => {
     expect(input.value).toBe('');
   });
 
+  it('confirms one task only, cancels on Escape and discards a confirmation after ownership changes', () => {
+    const stop = vi.fn(), take = vi.fn();
+    fixture.componentInstance.stopRequested.subscribe(stop);
+    fixture.componentInstance.takeOver.subscribe(take);
+    const trigger = card('e2e').querySelector<HTMLButtonElement>('[data-task-action="stop"] button')!;
+    trigger.click();
+    fixture.detectChanges();
+    const cancel = card('e2e').querySelector<HTMLButtonElement>('[data-cancel-task]')!;
+    expect(document.activeElement).toBe(cancel);
+    cancel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(trigger);
+    trigger.click();
+    fixture.detectChanges();
+    set('entries', ENTRIES.map(entry => ({ ...entry, ownershipVersion: 4 })));
+    expect(root.querySelector('[data-confirm-task]')).toBeNull();
+    expect(stop).not.toHaveBeenCalled();
+    card('e2e').querySelector<HTMLButtonElement>('[data-task-action="take"] button')!.click();
+    fixture.detectChanges();
+    const confirm = card('e2e').querySelector<HTMLButtonElement>('[data-confirm-task]')!;
+    confirm.click(); confirm.click();
+    expect(take.mock.calls).toEqual([['t3']]);
+  });
+
+  it('keeps unsent messages and confirmations scoped to their agent when switching leads', () => {
+    const row = card('e2e');
+    row.querySelector<HTMLButtonElement>('[data-message-trigger] button')!.click();
+    fixture.detectChanges();
+    const input = row.querySelector<HTMLInputElement>('input')!;
+    input.value = 'Only for the first agent';
+    input.dispatchEvent(new Event('input'));
+    row.querySelector<HTMLButtonElement>('[data-task-action="stop"] button')!.click();
+    fixture.detectChanges();
+    set('lead', { id: 'another', title: 'Refunds' });
+    expect(root.querySelector('[data-confirm-task]')).toBeNull();
+    expect(card('e2e').querySelector<HTMLInputElement>('input')!.value).toBe('');
+  });
+
   it('passes focus to the next card when a taken-over card leaves', async () => {
     const open = card('coupons').querySelector<HTMLButtonElement>('.open')!;
     open.focus();

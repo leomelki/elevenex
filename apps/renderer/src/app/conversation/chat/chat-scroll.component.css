@@ -50,7 +50,7 @@
 .content {
   display: flex;
   flex-direction: column;
-  gap: var(--space-8);
+  gap: var(--chat-exchange-gap, var(--space-8));
   max-width: var(--chat-max);
   margin: 0 auto;
   padding: var(--space-6) var(--space-4) calc(var(--space-8) + var(--chat-scroll-end-inset, 0px));

@@ -67,11 +67,13 @@ pre [data-tone='del'] { background: var(--diff-del-soft); color: var(--diff-del)
   font-size: var(--text-caption-size);
   cursor: pointer;
 }
-.evidence button:hover { background: var(--surface-raised); border-color: var(--line-strong); }
+.evidence li { min-width: 0; max-width: 100%; }
+.evidence button:disabled { cursor: default; opacity: 1; }
+.evidence button:not(:disabled):hover { background: var(--surface-raised); border-color: var(--line-strong); }
 .evidence button ex-icon { color: var(--ink-muted); }
 .evidence [data-kind='file'] .label, .evidence [data-kind='pr'] .label { font: var(--text-mono-meta-weight) var(--text-mono-meta-size) / 1 var(--font-mono); }
 .evidence .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.evidence .detail { color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.evidence .detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .toggle {
   display: inline-flex;
   align-items: center;

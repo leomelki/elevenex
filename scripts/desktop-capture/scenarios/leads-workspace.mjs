@@ -23,7 +23,7 @@ export default async function* (capture) {
   const clickText = async (selector, text) => {
     const index = await capture.evaluate((sel, label) => Array.from(document.querySelectorAll(sel)).findIndex(node => (node.getAttribute('aria-label') ?? node.textContent ?? '').trim().includes(label)), selector, text);
     assert.ok(index >= 0, `no ${selector} with “${text}”`);
-    await capture.evaluate((sel, at) => { const node = document.querySelectorAll(sel)[at]; node.setAttribute('data-capture-target', ''); const box = node.getBoundingClientRect(); if (box.top < 0 || box.bottom > innerHeight) node.scrollIntoView({ block: 'center' }); }, selector, index);
+    await capture.evaluate((sel, at) => { const node = document.querySelectorAll(sel)[at]; node.setAttribute('data-capture-target', ''); const box = node.getBoundingClientRect(); if (!node.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) node.scrollIntoView({ block: 'center', behavior: 'instant' }); }, selector, index);
     await capture.settle();
     await capture.click('[data-capture-target]');
     await capture.evaluate(() => document.querySelector('[data-capture-target]')?.removeAttribute('data-capture-target'));
@@ -232,6 +232,9 @@ export default async function* (capture) {
   yield { name: 'light-led-session-owner-line', inspect: ['ex-lead-owner-line', 'ex-workspace-task-header'] };
   await capture.evaluate(() => document.querySelector('ex-lead-owner-line [data-owner-action]').focus());
   await capture.press('Enter');
+  await capture.waitFor(() => document.activeElement?.hasAttribute('data-cancel-task'));
+  assert.equal(await demo(component => component.fixture.sentReleases.length), 0);
+  await capture.press('Tab'); await capture.press('Enter');
   await capture.waitFor(() => document.querySelector('ex-lead-owner-line [data-owner-action]')?.textContent?.includes('Give back'));
   await finish();
   assert.equal(await demo(component => component.fixture.sentReleases.at(-1)?.taskId), 23);

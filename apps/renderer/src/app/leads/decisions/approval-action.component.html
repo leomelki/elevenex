@@ -1,0 +1,23 @@
+@if (decision().approval; as approval) {
+  @if (confirming()) {
+    <section role="group" [attr.aria-label]="'Confirm ' + approval.action">
+      @if (inReview()) {
+        <strong><ex-icon name="shield" [size]="14" />{{ approval.action }}</strong>
+        <span>{{ approval.consequence || 'Authorize this request once.' }}</span>
+      } @else {
+        <strong><ex-icon name="shield" [size]="14" />Confirm this action once?</strong>
+      }
+      @if (approval.commit; as commit) { <code>{{ commit }}</code> }
+      @if (note().trim()) { <span>With your note “{{ note().trim() }}”</span> }
+      <div>
+        <button exButton variant="danger" size="sm" [disabled]="blocked()" data-confirm-approval (click)="confirm()">Confirm {{ approval.primaryLabel }}</button>
+        <button exButton #cancel size="sm" data-cancel-approval (click)="dismiss()">Cancel</button>
+      </div>
+    </section>
+  } @else {
+    <button exButton #trigger variant="primary" size="sm" data-answer="approve"
+      [disabled]="blocked()" [attr.aria-expanded]="approval.deliberate ? false : null" (click)="review()">
+      {{ saving() ? 'Sending…' : approval.primaryLabel + (approval.deliberate ? '…' : '') }}
+    </button>
+  }
+}

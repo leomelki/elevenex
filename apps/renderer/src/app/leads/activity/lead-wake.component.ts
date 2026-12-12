@@ -6,6 +6,8 @@ import { MarkdownComponent } from '../../conversation/markdown/markdown.componen
 import type { WakeEvent, WakeKind } from './activity.models';
 
 export const WAKE_VERBS: Readonly<Record<WakeKind, string>> = {
+  message: 'Messaged lead',
+  git: 'Branch update',
   reported: 'Reported',
   asked: 'Asked',
   failed: 'Failed',

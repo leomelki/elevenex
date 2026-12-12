@@ -1,4 +1,12 @@
 <section class="plan" [attr.aria-label]="'Plan, ' + rows().length + ' tasks'">
+  @if (collapsible()) {
+    <button class="toggle" type="button" [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
+      <ex-icon name="plan" [size]="14" />Plan
+      <span class="count">{{ rows().length }} {{ rows().length === 1 ? 'task' : 'tasks' }}</span>
+      <span class="grow"></span>
+      <ex-icon [name]="expanded() ? 'chevron-up' : 'chevron-down'" [size]="13" />
+    </button>
+  } @else {
   <header>
     <ex-icon name="plan" [size]="14" />
     <strong>Plan</strong>
@@ -11,6 +19,8 @@
       </button>
     }
   </header>
+  }
+  @if (!collapsible() || expanded()) {
   <ol>
     @for (row of rows(); track row.entry.entryKey) {
       <li>
@@ -27,6 +37,7 @@
       </li>
     }
   </ol>
+  }
 </section>
 
 <ng-template #content let-row>

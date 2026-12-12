@@ -149,7 +149,7 @@ function historyCandidates(
       if (first >= start && first !== lastPrompt && history[first].id !== options.keepTurnId) {
         const through = forward ? endOfChatTurn(history, position) : position + 1;
         const summary = through <= end
-          ? turns.summarize(history, first, through, liveIds, projectTool, options.summarizeRecent)
+          ? turns.summarize(history, first, through, liveIds, projectTool, options.summarizeRecent, !!options.leadCards)
           : undefined;
         if (summary) {
           result.push({ item: history[first], summary, historyIndex: first, historyEnd: through - 1 });

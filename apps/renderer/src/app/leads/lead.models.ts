@@ -69,6 +69,8 @@ export interface LeadEntryView {
   readonly origin?: 'planned' | 'adopted';
   /** Set once started; started entries render as standard task rows. */
   readonly taskId?: string | null;
+  readonly ownershipVersion?: number;
+  readonly agentSessionId?: number | null;
   /** One line: what the task is for. */
   readonly brief?: string;
   readonly execution?: LeadExecution;

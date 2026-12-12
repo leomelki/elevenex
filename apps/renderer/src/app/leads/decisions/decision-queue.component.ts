@@ -113,6 +113,11 @@ export class DecisionQueueComponent {
     const decision = this.decision();
     return shown?.kind === 'decision' && decision?.id === shown.decision.id ? decision : null;
   });
+  protected readonly stale = computed(() => {
+    const shown = this.shown(), current = this.currentDecision();
+    return !shown || shown.retained || shown.item.kind !== 'decision' ||
+      current?.version !== shown.item.decision.version || current.lead.id !== shown.item.decision.lead.id;
+  });
   protected readonly announcement = signal('');
 
   /** Set by stepping or advancing; the next render focuses the new item's heading. */
@@ -177,7 +182,7 @@ export class DecisionQueueComponent {
   }
 
   protected keydown(event: KeyboardEvent): void {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.defaultPrevented || event.isComposing || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target;
     if (target instanceof HTMLInputElement && (target.type === 'text' || target.type === 'search') || target instanceof HTMLTextAreaElement ||
       target instanceof HTMLElement && target.isContentEditable) return;

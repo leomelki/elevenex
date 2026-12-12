@@ -8,10 +8,12 @@ import {
   effect,
   inject,
   input,
+  linkedSignal,
   output,
   signal,
   untracked,
 } from '@angular/core';
+import { TaskConfirmationComponent } from './task-confirmation.component';
 import { EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent } from '../ui';
 import { AgentMarkComponent } from '../conversation/composer/agent-mark.component';
 import { TaskPeekDirective, TaskToolActionsComponent, type TaskPeekProvider, type TaskToolRequest } from '../tasks';
@@ -66,7 +68,7 @@ export function cardState(entry: LeadEntryView, signal: LeadSignal, numberOf: (e
  */
 @Component({
   selector: 'ex-lead-tasks',
-  imports: [EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent, AgentMarkComponent, LeadSignalComponent, TaskToolActionsComponent, TaskPeekDirective, VisibleTaskPreviewDirective, LeadTaskPageComponent],
+  imports: [TaskConfirmationComponent, EaseSwapComponent, FoldComponent, IconButtonComponent, IconComponent, SkeletonComponent, AgentMarkComponent, LeadSignalComponent, TaskToolActionsComponent, TaskPeekDirective, VisibleTaskPreviewDirective, LeadTaskPageComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './lead-tasks.component.html',
   styleUrl: './lead-tasks.component.css',
@@ -82,6 +84,9 @@ export class LeadTasksComponent {
   readonly loading = input(false);
   /** Messages in flight or failed, by task ID. A settled message is absent. */
   readonly messageStates = input<ReadonlyMap<string, LeadMessageState>>(new Map());
+  readonly moving = input<ReadonlySet<number>>(new Set());
+  readonly disabled = input(false);
+  readonly stoppedTask = input<string | null>(null);
   readonly openTask = output<string>();
   readonly peek = input<TaskPeekProvider | null>(null);
   readonly pageVersions = input<ReadonlyMap<string, string>>(new Map());
@@ -94,10 +99,17 @@ export class LeadTasksComponent {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
   /** The open message field, by entry key, and its retained draft. */
-  protected readonly messaging = signal<string | null>(null);
-  protected readonly drafts = signal<ReadonlyMap<string, string>>(new Map());
+  protected readonly messaging = linkedSignal({ source: () => this.lead().id, computation: (): string | null => null });
+  protected readonly drafts = linkedSignal({ source: () => this.lead().id, computation: (): ReadonlyMap<string, string> => new Map() });
   /** Sends awaiting their outcome, by entry key. */
-  private readonly pending = signal<ReadonlySet<string>>(new Set());
+  private readonly pending = linkedSignal({ source: () => this.lead().id, computation: (): ReadonlySet<string> => new Set() });
+  private readonly requested = signal<{ key: string; identity: string; kind: 'take' | 'stop' } | null>(null);
+  protected readonly confirmation = computed(() => {
+    const request = this.requested(), card = this.cards().find(item => item.entry.entryKey === request?.key);
+    if (!request || !card || this.disabled() || this.identity(card) !== request.identity ||
+      (request.kind === 'stop' && !card.canStop)) return null;
+    return request;
+  });
   private focusKey: string | null = null;
   private order: readonly string[] = [];
 
@@ -134,6 +146,9 @@ export class LeadTasksComponent {
   });
 
   constructor() {
+    effect(() => {
+      if (this.requested() && !this.confirmation()) this.requested.set(null);
+    });
     // Input signals update on the owner's next change detection, so the outcome is read here, not in send().
     // `sending` keeps the draft; removal settles it; an error keeps it for Retry.
     // An owner that never reports a state settles at once.
@@ -167,6 +182,33 @@ export class LeadTasksComponent {
     });
   }
 
+  private identity(card: LeadTaskCard): string {
+    const entry = card.entry;
+    return JSON.stringify([this.lead().id, entry.taskId, entry.agentSessionId, entry.ownershipVersion, entry.stage]);
+  }
+
+  protected request(card: LeadTaskCard, kind: 'take' | 'stop'): void {
+    this.messaging.set(null);
+    this.requested.set({ kind, key: card.entry.entryKey, identity: this.identity(card) });
+  }
+
+  protected cancel(): void {
+    const pending = this.confirmation();
+    if (!pending) return;
+    this.requested.set(null);
+    this.host.querySelector<HTMLButtonElement>('[data-entry-key="' + CSS.escape(pending.key) +
+      '"] [data-task-action="' + pending.kind + '"] button')?.focus();
+  }
+
+  protected confirm(card: LeadTaskCard): void {
+    const pending = this.confirmation(), taskId = card.entry.taskId;
+    if (!pending || !taskId || pending.identity !== this.identity(card) ||
+      this.messageState(card) === 'sending' || this.moving().has(Number(taskId))) return;
+    this.cancel();
+    if (pending.kind === 'stop') this.stopRequested.emit(taskId);
+    else this.takeOver.emit(taskId);
+  }
+
   protected messageState(card: LeadTaskCard): LeadMessageState | undefined {
     return card.entry.taskId ? this.messageStates().get(card.entry.taskId) : undefined;
   }
@@ -177,16 +219,22 @@ export class LeadTasksComponent {
   }
 
   protected draft(card: LeadTaskCard): string {
-    return this.drafts().get(card.entry.entryKey) ?? '';
+    return this.drafts().get(this.destination(card)) ?? '';
+  }
+
+  private destination(card: LeadTaskCard): string {
+    const { taskId, agentSessionId, ownershipVersion } = card.entry;
+    return [taskId, agentSessionId, ownershipVersion].join('/');
   }
 
   protected setDraft(card: LeadTaskCard, event: Event): void {
     const value = event.target instanceof HTMLInputElement ? event.target.value : '';
-    this.drafts.update(drafts => new Map(drafts).set(card.entry.entryKey, value));
+    this.drafts.update(drafts => new Map(drafts).set(this.destination(card), value));
   }
 
   protected toggleMessage(card: LeadTaskCard): void {
     const key = card.entry.entryKey;
+    this.requested.set(null);
     const opening = this.messaging() !== key;
     this.messaging.set(opening ? key : null);
     if (opening) afterNextRender({ write: () => this.host.querySelector<HTMLInputElement>(`[data-message="${CSS.escape(key)}"]`)?.focus() }, { injector: this.injector });
@@ -200,13 +248,15 @@ export class LeadTasksComponent {
   protected send(card: LeadTaskCard): void {
     const text = this.draft(card).trim();
     const taskId = card.entry.taskId;
-    if (!text || !taskId || this.messageState(card) === 'sending') return;
-    this.messageRequested.emit({ taskId, text });
+    if (!text || !taskId || this.disabled() || this.pending().has(card.entry.entryKey) ||
+      this.moving().has(Number(taskId)) || this.messageState(card) === 'sending') return;
     this.pending.update(pending => new Set(pending).add(card.entry.entryKey));
+    this.messageRequested.emit({ taskId, text });
   }
 
   private settle(entryKey: string): void {
-    this.drafts.update(drafts => { const next = new Map(drafts); next.delete(entryKey); return next; });
+    const card = this.cards().find(item => item.entry.entryKey === entryKey);
+    if (card) this.drafts.update(drafts => { const next = new Map(drafts); next.delete(this.destination(card)); return next; });
     if (this.messaging() !== entryKey) return;
     // The field folds and becomes inert: return focus to its Message trigger rather than <body>.
     const field = this.host.querySelector(`[data-message="${CSS.escape(entryKey)}"]`);

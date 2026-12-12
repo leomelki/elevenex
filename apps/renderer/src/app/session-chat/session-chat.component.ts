@@ -1094,7 +1094,7 @@ export class SessionChatComponent {
   }): void {
     if (intent.action === "copy")
       void this.copy(
-        this.store.exchanges().find((exchange) => exchange.id === intent.id)
+        this.exchanges().find((exchange) => exchange.id === intent.id)
           ?.answer ?? "",
       );
   }

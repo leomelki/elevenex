@@ -1,11 +1,12 @@
-:host { display: block; max-width: var(--chat-max); min-width: 0; }
+:host { display: block; container: wake / inline-size; max-width: var(--chat-max); min-width: 0; }
 :host(.is-new) .wake { animation: arrive var(--dur-slow) var(--ease-out); }
 @keyframes arrive { from { opacity: 0; transform: translateY(6px) scale(0.985); } }
 @media (prefers-reduced-motion: reduce) { :host(.is-new) .wake { animation: none; } }
 .wake {
   padding: var(--space-2);
   border-radius: var(--radius-md);
-  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
 }
 .overline {
   display: flex;
@@ -36,9 +37,10 @@ ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: col
   cursor: pointer;
 }
 .row:disabled { cursor: default; }
-.task-update { display: flex; align-items: flex-start; }
+.task-update { display: flex; align-items: flex-start; gap: var(--space-1); }
+.agent { margin-top: 2px; }
 .task-update .row { flex: 1; min-width: 0; }
-.task-update ex-task-tool-actions { opacity: 0; margin-top: var(--space-1); }
+.task-update ex-task-tool-actions { opacity: .8; margin-top: var(--space-1); }
 .task-update:is(:hover, :focus-within) ex-task-tool-actions { opacity: 1; }
 @media (hover: none) { .task-update ex-task-tool-actions { opacity: 1; } }
 .row:not(:disabled):hover { background: var(--surface); }
@@ -75,7 +77,14 @@ time { margin-left: auto; flex: none; color: var(--ink-muted); font-size: var(--
 }
 .grow { flex: 1; }
 
-.wake.bare { padding: 0; background: transparent; }
+@container wake (max-width: 470px) {
+  .task-update { flex-wrap: wrap; }
+  .task-update .row { flex: 1 1 100%; }
+  .agent { margin-left: var(--space-5); }
+  .head { flex-wrap: wrap; gap: var(--space-1); }
+  .head strong { flex-basis: 100%; }
+}
+.wake.bare { border: 0; padding: 0; background: transparent; }
 .you-mark {
   display: inline-grid;
   place-items: center;

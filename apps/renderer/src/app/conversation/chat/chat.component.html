@@ -70,6 +70,8 @@
         [reach]="reach()"
         [isNew]="exchange.isNew || false"
         [status]="exchange.status"
+        [compactWork]="!!projection?.compactWork"
+        [activityLabel]="projection?.workLabel"
         [actions]="actions()"
         [stoppable]="stoppable()"
         [retryable]="retryable()"

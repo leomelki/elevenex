@@ -24,7 +24,7 @@
           (focus)="focusWork()"
           (blur)="workFocused.set(false)"
         >
-          <span class="work-label" [class.failed]="status() === 'failed'"
+          <span class="work-label" [class.compact]="compactWork()" [class.failed]="status() === 'failed'"
             >{{ header.verb
             }}@if (header.time) {<span class="work-time">
                 {{ header.time }}</span
@@ -85,6 +85,7 @@
     [steps]="timelineSteps()"
     [live]="status() === 'live'"
     [expanded]="expanded()"
+    [compactWork]="compactWork()"
     [maxVisible]="maxVisible()"
     [answer]="answer()"
     [answerId]="answerId()"

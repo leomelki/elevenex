@@ -1,8 +1,8 @@
-:host { display: block; max-width: var(--chat-max); min-width: 0; }
+:host { display: block; max-width: var(--chat-max); min-width: 0; container: decision / inline-size; overflow-wrap: anywhere; }
 .decision {
   border-radius: var(--radius-md);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-raised), inset 0 0 0 1px color-mix(in oklab, var(--attention) 45%, var(--line));
+  box-shadow: inset 0 0 0 1px var(--line-strong);
   transition: box-shadow var(--dur-slow) var(--ease-out), background-color var(--dur-slow) var(--ease-out);
 }
 /* Settled (sent, acted, conflict, withdrawn): one quiet line, no attention edge. */
@@ -29,7 +29,14 @@ header {
   line-height: var(--text-caption-line);
 }
 .who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
-.via { flex: none; }
+.caption { color: var(--ink); font-weight: 600; }
+.project { overflow: hidden; text-overflow: ellipsis; }
+.context { margin: 0 0 var(--space-2); }
+summary { display: flex; align-items: center; gap: var(--space-2); color: var(--ink-muted); font-size: var(--text-ui-size); cursor: pointer; border-radius: var(--radius-xs); }
+summary:hover { color: var(--ink); }
+summary:focus-visible { box-shadow: var(--focus-ring); }
+details[open] summary { margin-bottom: var(--space-2); }
+details[open] summary ex-icon:last-child { transform: rotate(180deg); }
 .lead-link, .source-link {
   display: inline-flex;
   align-items: center;
@@ -139,7 +146,16 @@ button ex-kbd {
   line-height: var(--text-ui-line);
 }
 .action ex-icon { flex: none; margin-top: 2px; color: var(--attention); }
-.action span { color: var(--ink-muted); }
+.action span { display: block; color: var(--ink-muted); }
+.action code { margin-left: var(--space-2); user-select: all; }
+.actions:has(ex-approval-action[data-confirming]) { flex: 1 1 100%; }
+footer:has(ex-approval-action[data-confirming]) :is([data-answer=decline], .quiet-action) { display: none; }
+@container decision (max-width: 460px) {
+  header { flex-wrap: wrap; }
+  .who { order: 2; flex: 1 1 100%; }
+  .actions { width: 100%; }
+  .actions button { white-space: normal; height: auto; min-height: 26px; }
+}
 .action strong { color: var(--ink); font-weight: 600; }
 .decision-review { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; }
 .decision-review span { color: var(--ink-muted); font-size: var(--text-caption-size); font-variant-numeric: tabular-nums; }
@@ -220,7 +236,7 @@ button:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-r
   animation: settle var(--dur-base) var(--ease-out);
 }
 .settled-line > ex-icon { flex: none; color: var(--ink-muted); }
-.settled-line .line { flex: 1 1 12em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-muted); }
+.settled-line .line { flex: 1 1 12em; min-width: 0; overflow-wrap: anywhere; color: var(--ink-muted); }
 .settled-line strong { color: var(--ink); font-weight: 600; }
 /* At narrow widths the receipt wraps under the choice instead of scrolling. */
 .sent { flex: 0 1 auto; min-width: 0; color: var(--ink-muted); font-size: var(--text-caption-size); overflow-wrap: anywhere; }

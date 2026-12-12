@@ -22,7 +22,7 @@ import { chatDisplayContent, chatItem, type ChatChangesCache, type ChatMediaCach
 import { chatItemFailed, commandExecution } from './desktop-chat-tool-outcome.js';
 import type { ChatToolDetails, ProjectChatTool } from './desktop-chat-tool-details.js';
 import { ChatToolLinks } from './desktop-chat-tool-links.js';
-import { savedTimelineRow } from './desktop-chat-turn-timeline.js';
+import { inlineResultMedia, savedTimelineRow } from './desktop-chat-turn-timeline.js';
 import { chatAgentEntry } from './desktop-chat-agent-tools.js';
 import { CompactChatAgentIndex } from './desktop-chat-agent-index.js';
 import { chatTurnWorkedSeconds, isAgentMessagePrompt, startsChatTurn } from './desktop-chat-turn-boundary.js';
@@ -40,6 +40,24 @@ function captureMarker(item: AgentTranscriptItem): boolean {
 /** Projects complete saved turns. The feed owns these weak fingerprints for one history revision. */
 export class ChatCompletedTurns {
   private readonly digests = new WeakMap<AgentTranscriptItem, Buffer>();
+  private readonly resultMedia = new WeakMap<AgentTranscriptItem, boolean>();
+
+  // Only test result references on Leads. A compact turn has no inline output
+  // slots for a second delivery. Keep its bounded raw page in those cases.
+  private hasDeliveredResult(item: AgentTranscriptItem, links: ChatToolLinks): boolean {
+    if (item.kind === 'assistant') return item.assistantPhase === 'final';
+    if (item.kind === 'system') return !!item.notice?.inbound || item.agentMessage?.messageType === 'result';
+    if (item.kind !== 'tool_result' || item.isError) return false;
+    const call = links.peer(item);
+    if (call && chatAgentEntry(item, call)?.result?.reply) return true;
+    if (call?.toolKind === 'image_view' || item.toolKind === 'image_view') return false;
+    let media = this.resultMedia.get(item);
+    if (media === undefined) {
+      media = inlineResultMedia(item, this.mediaCache).length > 0;
+      this.resultMedia.set(item, media);
+    }
+    return media;
+  }
 
   constructor(private readonly changesCache?: ChatChangesCache, private readonly mediaCache?: ChatMediaCache) {}
 
@@ -151,7 +169,7 @@ export class ChatCompletedTurns {
 
   summarize(
     history: readonly AgentTranscriptItem[], start: number, end: number,
-    liveIds: ReadonlySet<string>, projectTool?: ProjectChatTool, summarizeRecent = false,
+    liveIds: ReadonlySet<string>, projectTool?: ProjectChatTool, summarizeRecent = false, lead = false,
   ): SessionChatItem | undefined {
     if (end - start < 2) return undefined;
     const items = history.slice(start, end);
@@ -160,6 +178,7 @@ export class ChatCompletedTurns {
     const prepared = this.prepare(items);
     if (!prepared) return undefined;
     const { rows, reply, hidden, links } = prepared;
+    if (lead && hidden.some(row => this.hasDeliveredResult(row, links))) return undefined;
     if (!summarizeRecent && start >= history.length - RECENT_RECORDS && rows.length <= INLINE_RECORDS) {
       const bytes = Buffer.byteLength(JSON.stringify(rows.map(item => {
         const call = item.kind === 'tool_result' ? links.peer(item) : undefined;

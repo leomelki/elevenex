@@ -24,6 +24,21 @@ describe('LeadPlan', () => {
     expect(root.querySelector<HTMLButtonElement>('header button[data-variant="primary"]')?.textContent?.trim()).toBe('Starting…');
   });
 
+  it('discloses a past plan on demand without offering another Start', () => {
+    const fixture = TestBed.createComponent(LeadPlanComponent);
+    fixture.componentRef.setInput('entries', ENTRIES);
+    fixture.componentRef.setInput('collapsible', true);
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const toggle = root.querySelector<HTMLButtonElement>('.toggle')!;
+    expect(toggle.textContent).toContain('4 tasks');
+    expect(root.querySelector('ol')).toBeNull();
+    toggle.click(); fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(root.querySelectorAll('li')).toHaveLength(4);
+    expect(root.querySelector('header button')).toBeNull();
+  });
+
   it('is a record once started: no live glyphs, dependencies by number, adopted copy, rows open tasks', () => {
     const fixture = TestBed.createComponent(LeadPlanComponent);
     fixture.componentRef.setInput('entries', ENTRIES);

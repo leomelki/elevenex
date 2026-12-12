@@ -1,0 +1,20 @@
+@if (owner(); as owner) {
+  <p class="owner" role="note" [attr.aria-label]="'Led by ' + owner.title">
+    <ex-lead-mark size="sm" [hue]="owner.hue ?? 'steel'" />
+    <button exButton size="sm" variant="ghost" class="back" type="button" [disabled]="!leads.scopeId()"
+      [attr.aria-label]="'Back to lead ' + owner.title" (click)="leads.openLead(owner.leadId)">
+      <ex-icon name="back" [size]="13" />Back to <span>{{ owner.title }}</span>
+    </button>
+    <span>The lead handles questions and reports</span>
+    <button exButton size="sm" variant="ghost" data-owner-action [disabled]="!leads.scopeId() || leads.moving().has(owner.taskId)" [attr.aria-expanded]="taking()" (click)="taking.set(!taking())">Take over…</button>
+  </p>
+  @if (taking()) {
+    <ex-task-confirmation [taskId]="'' + owner.taskId" [title]="owner.taskTitle" [lead]="owner.title"
+      [busy]="leads.moving().has(owner.taskId)" (cancelled)="cancel()" (confirmed)="takeOver()" />
+  }
+} @else if (released(); as released) {
+  <p class="owner" role="note">
+    <span>Yours now · you took it over from <b>{{ released.leadTitle }}</b></span>
+    <button exButton size="sm" variant="ghost" data-owner-action [disabled]="!leads.scopeId() || leads.moving().has(released.taskId)" [attr.aria-label]="'Give back to ' + released.leadTitle" (click)="giveBack()">Give back</button>
+  </p>
+}

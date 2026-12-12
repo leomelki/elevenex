@@ -136,6 +136,8 @@ export class TurnComponent implements OnChanges {
   readonly error = input("");
   readonly open = input(false);
   readonly maxVisible = input(5);
+  readonly compactWork = input(false);
+  readonly activityLabel = input<string>();
   readonly author = input("Agent");
   readonly mark = input("EX");
   readonly harness = input<string>();
@@ -171,7 +173,7 @@ export class TurnComponent implements OnChanges {
   readonly expanded = computed(
     () =>
       this.toggled() ??
-      (this.status() === "live" || this.open() || this.inspecting()),
+      ((this.status() === "live" && !this.compactWork()) || this.open() || this.inspecting()),
   );
   /** Dwell before warming closed saved activity, or undefined without intent. */
   private readonly workIntentDelay = computed(() => {
@@ -211,6 +213,8 @@ export class TurnComponent implements OnChanges {
       seconds >= 1
         ? `${status === "stopped" || status === "failed" ? "after" : "for"} ${formatDuration(seconds)}`
         : "";
+    const label = this.activityLabel();
+    if (label && (live || status === 'done')) return { verb: label, time: seconds >= 1 ? ' · ' + formatDuration(seconds) : '' };
     return { verb, time };
   });
   readonly stepCount = computed(
@@ -219,13 +223,13 @@ export class TurnComponent implements OnChanges {
   protected readonly timelineSteps = computed(() =>
     this.deferredWork() || this.stepCount()
       ? this.steps()
-      : this.steps().filter((step) => step.kind === "say"),
+      : this.steps().filter((step) => step.kind === "say" || step.inlineResult),
   );
   protected readonly showWork = computed(
-    () => !!this.deferredWork() || this.status() === "live" || this.timelineSteps().length > 0,
+    () => !!this.deferredWork() || this.status() === "live" || this.timelineSteps().some(step => !step.inlineResult),
   );
   protected readonly facts = computed(() =>
-    this.status() === "live"
+    this.status() === "live" && !this.compactWork()
       ? []
       : summarizeWork(
           this.steps().filter((step) => step.status !== "running"),

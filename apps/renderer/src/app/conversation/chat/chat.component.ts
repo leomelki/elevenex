@@ -108,19 +108,19 @@ export class ChatComponent {
   readonly active = signal("");
   readonly scroll = viewChild(ChatScrollComponent);
   readonly navigation = linkedSignal<readonly ChatExchange[], readonly TurnNavigationItem[]>({
-    source: this.exchanges,
+    source: () => this.exchanges().filter(exchange => !exchange.projection?.hidden),
     computation: (exchanges, previous) => {
       // Answer chunks update the exchange without changing any CDK marker.
       if (previous && exchanges.length === previous.value.length && exchanges.every((exchange, index) => {
         if (exchange === previous.source[index]) return true;
         const marker = previous.value[index]!;
-        return marker.id === exchange.id && marker.label === exchange.prompt && marker.state === navigationState(exchange);
+          return marker.id === exchange.id && marker.label === (exchange.projection?.navigationLabel ?? exchange.prompt) && marker.state === navigationState(exchange);
       })) return previous.value;
-      return exchanges.map(exchange => ({ id: exchange.id, label: exchange.prompt, state: navigationState(exchange) }));
+      return exchanges.map(exchange => ({ id: exchange.id, label: exchange.projection?.navigationLabel ?? exchange.prompt, state: navigationState(exchange) }));
     },
   }).asReadonly();
   focusLastMessage(): void {
-    const id = this.exchanges().at(-1)?.id;
+    const id = this.navigation().at(-1)?.id;
     if (id) this.scroll()?.scrollToMessage(id);
   }
   protected openSender(session: SessionAgentReference, event: Event): void {

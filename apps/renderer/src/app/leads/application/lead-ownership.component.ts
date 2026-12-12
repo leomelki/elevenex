@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, linkedSignal } from '@angular/core';
 import { CdkMenuTrigger } from '@angular/cdk/menu';
 import { ButtonComponent, DropdownItemComponent, DropdownMenuComponent, IconComponent, ToastComponent, TooltipDirective } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
+import { TaskConfirmationComponent } from '../task-confirmation.component';
 import { LeadMarkComponent } from '../lead-mark.component';
 import { LeadsWorkspace } from './leads-workspace';
 
@@ -12,24 +13,9 @@ import { LeadsWorkspace } from './leads-workspace';
  */
 @Component({
   selector: 'ex-lead-owner-line',
-  imports: [ButtonComponent, LeadMarkComponent],
-  template: `
-    @if (owner(); as owner) {
-      <p class="owner" role="note">
-        <ex-lead-mark size="sm" [hue]="owner.hue ?? 'steel'" />
-        <span>Led by <b>{{ owner.title }}</b> · it answers this agent and gets its reports</span>
-        <button exButton size="sm" variant="ghost" data-owner-action [disabled]="leads.moving().has(owner.taskId)" (click)="takeOver(owner.taskId, owner.title)">Take over</button>
-      </p>
-    } @else if (released(); as released) {
-      <p class="owner" role="note">
-        <span>Yours now · you took it over from <b>{{ released.leadTitle }}</b></span>
-        <button exButton size="sm" variant="ghost" data-owner-action [disabled]="leads.moving().has(released.taskId)" [attr.aria-label]="'Give back to ' + released.leadTitle" (click)="giveBack()">Give back</button>
-      </p>
-    }`,
-  styles: `
-    .owner { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--space-4); border-bottom: 1px solid var(--line); color: var(--ink-muted); font-size: var(--text-caption-size); }
-    .owner span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .owner b { color: var(--ink); font-weight: 600; }`,
+  imports: [ButtonComponent, IconComponent, LeadMarkComponent, TaskConfirmationComponent],
+  templateUrl: './lead-owner-line.component.html',
+  styleUrl: './lead-owner-line.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class LeadOwnerLineComponent {
@@ -44,7 +30,7 @@ export class LeadOwnerLineComponent {
     const owner = this.leads.owners().get(String(task.id));
     if (!owner) return null;
     const row = this.model.rows().find(item => item.id === String(owner.leadId));
-    return { taskId: task.id, leadId: owner.leadId, title: row?.title ?? 'its lead', hue: row?.project.hue };
+    return { taskId: task.id, taskTitle: task.name, version: owner.version, leadId: owner.leadId, title: row?.title ?? 'its lead', hue: row?.project.hue };
   });
   protected readonly released = computed(() => {
     const task = this.workspace.selectedTask();
@@ -52,9 +38,20 @@ export class LeadOwnerLineComponent {
     return task && taken ? { taskId: task.id, taskTitle: task.name, leadId: taken.leadId, leadTitle: taken.leadTitle } : null;
   });
 
-  protected async takeOver(taskId: number, leadTitle: string): Promise<void> {
-    const task = this.workspace.selectedTask();
-    if (await this.leads.releaseTask(taskId, { task: task?.name ?? 'This task', lead: leadTitle })) this.focusAction();
+  protected readonly taking = linkedSignal({
+    source: () => [this.leads.scopeId(), this.owner()?.leadId, this.owner()?.taskId, this.owner()?.version].join('/'),
+    computation: () => false,
+  });
+  protected cancel(): void {
+    this.taking.set(false);
+    this.focusAction();
+  }
+  protected async takeOver(): Promise<void> {
+    const owner = this.owner();
+    if (!this.taking() || !owner || !this.leads.scopeId()) return;
+    this.taking.set(false);
+    await this.leads.releaseTask(owner.taskId, { task: owner.taskTitle, lead: owner.title });
+    if (this.workspace.selectedTask()?.id === owner.taskId) this.focusAction();
   }
   protected async giveBack(): Promise<void> {
     const released = this.released();

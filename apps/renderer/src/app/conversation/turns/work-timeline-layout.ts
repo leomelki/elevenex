@@ -75,7 +75,7 @@ export function workTimelineRows(
     pending = [];
   };
   for (const step of steps) {
-    if (isProse(step) && (step === replyWithText || step.text?.trim())) {
+    if (step.inlineResult || (isProse(step) && (step === replyWithText || step.text?.trim()))) {
       flush(true);
       rows.push({ step });
       sectionId = "after:" + step.id;

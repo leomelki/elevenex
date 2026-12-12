@@ -77,23 +77,39 @@
           @if (preview.snapshot()?.browser; as page) {
             <ex-lead-task-page [page]="page" [title]="entry.title" (openBrowser)="toolRequested.emit({ taskId, tool: 'browser' })" />
           }
-          <div class="actions" [class.pinned]="messaging() === entry.entryKey">
+          @let busy = sending || disabled() || moving().has(+taskId);
+          <div class="actions">
+            @if (card.tone !== 'attention') {
+              <span class="task-ref">Task #{{ taskId }}@if (entry.agentSessionId) { · Agent #{{ entry.agentSessionId }} }</span>
+            }
             @if (card.tone === 'attention') {
               <button class="decide" type="button" (click)="openDecision.emit(entry.entryKey)">Decide<ex-icon name="forward" [size]="12" /></button>
             }
             <span [attr.data-message-trigger]="entry.entryKey">
-              <ex-icon-button icon="chat" size="sm" [label]="(card.tone === 'failed' ? 'Message to retry ' : 'Message ') + entry.title"
+              <ex-icon-button icon="chat" size="sm" [disabled]="busy" [label]="(card.tone === 'failed' ? 'Message to retry ' : 'Message ') + entry.title"
                 [expanded]="messaging() === entry.entryKey" [controls]="'message-' + entry.entryKey" (pressed)="toggleMessage(card)" />
             </span>
-            <ex-icon-button icon="hand" size="sm" [label]="'Take over ' + entry.title + ' (it becomes yours)'" (pressed)="takeOver.emit(taskId)" />
+            <ex-icon-button icon="hand" size="sm" data-task-action="take" [disabled]="busy" [label]="'Take over ' + entry.title + ' (it becomes yours)'" (pressed)="request(card, 'take')" />
             @if (card.canStop) {
-              <ex-icon-button icon="stop" size="sm" [label]="'Stop ' + entry.title" (pressed)="stopRequested.emit(taskId)" />
+              <ex-icon-button icon="stop" size="sm" data-task-action="stop" [disabled]="busy" [label]="'Stop ' + entry.title" (pressed)="request(card, 'stop')" />
             }
           </div>
+          @if (confirmation(); as pending) {
+            @if (pending.key === entry.entryKey) {
+              <ex-task-confirmation [stop]="pending.kind === 'stop'" [taskId]="taskId" [title]="entry.title"
+                [sessionId]="entry.agentSessionId" [lead]="item.title" [busy]="busy" (cancelled)="cancel()" (confirmed)="confirm(card)" />
+            }
+          }
+          @if (moving().has(+taskId)) { <p class="feedback" role="status">Taking over…</p> }
+          @if (messaging() !== entry.entryKey) {
+            @if (error) { <p class="feedback error" role="alert">{{ error }}</p> }
+            @else if (sending) { <p class="feedback" role="status">Sending request…</p> }
+            @else if (stoppedTask() === taskId) { <p class="feedback" role="status">Stop sent</p> }
+          }
           <ex-fold [open]="messaging() === entry.entryKey">
             <form class="message" [id]="'message-' + entry.entryKey" (submit)="$event.preventDefault(); send(card)">
-              <input type="text" [attr.data-message]="entry.entryKey" [placeholder]="'Message ' + entry.title + '…'" [value]="draft(card)"
-                [readOnly]="sending" [attr.aria-busy]="sending" [attr.aria-label]="'Message ' + entry.title"
+              <input type="text" maxlength="16000" [attr.data-message]="entry.entryKey" [placeholder]="'Message ' + entry.title + '…'" [value]="draft(card)"
+                [readOnly]="busy" [attr.aria-busy]="sending" [attr.aria-label]="'Message ' + entry.title"
                 [attr.aria-describedby]="'message-hint-' + entry.entryKey" (input)="setDraft(card, $event)" (keydown.escape)="closeMessage(card)" />
               <span class="hint" [id]="'message-hint-' + entry.entryKey" [class.error]="!!error" [attr.role]="error ? 'alert' : null">
                 @if (error) { Not sent: {{ error }} · press ↵ to retry }

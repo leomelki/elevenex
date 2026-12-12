@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, output, signal } from '@angular/core';
 import { IconButtonComponent } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
@@ -16,7 +16,7 @@ import { LeadsWorkspace } from './leads-workspace';
   template: `
     @if (chrome()) { <header><h2>Tasks</h2><ex-icon-button icon="x" label="Close side panel" size="sm" (pressed)="closed.emit()" /></header> }
     @if (lead(); as lead) {
-      <ex-lead-tasks [lead]="lead" [entries]="entries()" [loading]="loading()" [selectedTask]="selectedTask()" [messageStates]="leads.messageStates()"
+      <ex-lead-tasks [lead]="lead" [entries]="entries()" [loading]="loading()" [selectedTask]="selectedTask()" [messageStates]="leads.messageStates()" [moving]="leads.moving()" [disabled]="!leads.scopeId()" [stoppedTask]="stoppedTask()"
         [peek]="active() ? tools.peek() : null" [pageVersions]="tools.pageVersions()" (toolRequested)="tools.openTask($event, id())"
         [inspect]="inspect()" (openTask)="openCard($event)" (openDecision)="openDecision($event)" (messageRequested)="message($event)"
         (takeOver)="takeOver($event)" (stopRequested)="stop($event)" />
@@ -95,15 +95,32 @@ export class LeadPanelComponent {
     else if (entry.taskId !== null) void this.openTask(String(entry.taskId));
   }
 
-  protected message(intent: { readonly taskId: string; readonly text: string }): void { void this.leads.messageAgent(Number(intent.taskId), intent.text); }
-  protected stop(taskId: string): void { void this.leads.stopAgent(Number(taskId)); }
+  private readonly stopped = signal<{ id: number; task: string } | null>(null);
+  protected readonly stoppedTask = computed(() => {
+    const stopped = this.stopped();
+    return stopped && stopped.id === this.id() ? stopped.task : null;
+  });
+
+  protected message(intent: { readonly taskId: string; readonly text: string }): void {
+    const id = this.id();
+    this.stopped.set(null);
+    if (id) void this.leads.messageAgent(Number(intent.taskId), intent.text, id);
+  }
+  protected async stop(taskId: string): Promise<void> {
+    const id = this.id();
+    this.stopped.set(null);
+    if (id && await this.leads.stopAgent(Number(taskId), id) && this.id() === id)
+      this.stopped.set({ id, task: taskId });
+  }
 
   protected async takeOver(taskId: string): Promise<void> {
     const row = this.lead(), task = this.model.ledTasks().get(taskId);
-    if (!row) return;
+    if (!row || Number(row.id) !== this.id()) return;
     const index = this.entries().findIndex(entry => entry.taskId === taskId);
-    const moved = await this.leads.releaseTask(Number(taskId), { task: task?.title ?? 'This task', lead: row.title });
-    if (!moved) return;
+    const moved = await this.leads.releaseTask(Number(taskId), {
+      task: task?.title ?? this.entries()[index]?.title ?? 'This task', lead: row.title,
+    }, Number(row.id));
+    if (!moved || !this.active() || this.id() !== Number(row.id)) return;
     // Focus moves to the next card, never to <body> (plan §4.12).
     requestAnimationFrame(() => {
       const cards = [...this.root.querySelectorAll<HTMLElement>('ex-lead-tasks [data-entry-key] button, ex-lead-tasks [tabindex="0"]')];

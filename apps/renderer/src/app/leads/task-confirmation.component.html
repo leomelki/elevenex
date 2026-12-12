@@ -1,0 +1,9 @@
+<section class="confirm" role="group" [attr.aria-label]="stop() ? 'Stop agent' : 'Take over task'">
+  <strong>{{ stop() ? 'Stop the agent on' : 'Take over' }} “{{ title() }}”?</strong>
+  <span>Task #{{ taskId() }}@if (sessionId()) { · Session #{{ sessionId() }} } · {{ lead() }}</span>
+  <p>{{ stop() ? 'Interrupt this turn. The task stays with the lead and existing edits remain.' : 'Work continues. You receive the agent’s questions and reports. Pending decisions and queued lead messages may be dropped.' }}</p>
+  <div>
+    <button exButton size="sm" #cancel data-cancel-task (click)="cancelled.emit()">Cancel</button>
+    <button exButton [variant]="stop() ? 'danger' : 'primary'" size="sm" data-confirm-task [disabled]="busy()" (click)="confirmed.emit()">{{ stop() ? 'Stop agent' : 'Take over task' }}</button>
+  </div>
+</section>

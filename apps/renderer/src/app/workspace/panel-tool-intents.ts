@@ -1,7 +1,7 @@
 import { DestroyRef, Injectable, inject, linkedSignal } from '@angular/core';
 import { Subject } from 'rxjs';
 import type { TaskArtefactAddress } from '@elevenex/shared';
-import type { Decision, DecisionReviewProgress } from '../leads/decisions/decision.models';
+import type { BriefEvidence, Decision, DecisionReviewProgress } from '../leads/decisions/decision.models';
 import type { TaskToolRequest } from '../tasks/navigation/task-tools';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { WorkspaceStore } from './workspace.store';
@@ -54,6 +54,13 @@ export class PanelToolIntents {
       this.emit({ taskId: address.taskId, tool: 'artefacts', artefact: address });
   }
 
+  openEvidence(evidence: BriefEvidence): void {
+    const resource = evidence.resource, scopeId = this.workspace.scopeId();
+    if (!scopeId || !resource) return;
+    if ('path' in resource) this.openTask({ tool: 'code', taskId: String(resource.taskId), path: resource.path });
+    else if (resource.taskId === resource.artefact.taskId) this.openArtefact(scopeId, resource.artefact);
+  }
+
   reviewDecision(decision: Decision): void {
     if (decision.kind !== 'approval' || decision.state !== 'open' || !decision.reviewTaskId) return;
     this.emit({ tool: 'changes', taskId: Number(decision.reviewTaskId), leadId: Number(decision.lead.id),
@@ -66,7 +73,7 @@ export class PanelToolIntents {
   saveReview(value: DecisionReviewProgress): void {
     this.reviews.update(previous => {
       const current = previous.get(value.decisionId);
-      if (current?.version === value.version && current.total === value.total && current.viewed === value.viewed) return previous;
+      if (current?.version === value.version && current.total === value.total && current.viewed === value.viewed && current.head === value.head) return previous;
       const next = new Map(previous);
       next.delete(value.decisionId); next.set(value.decisionId, value);
       if (next.size > 24) next.delete(next.keys().next().value!);
@@ -90,6 +97,12 @@ export class PanelToolIntents {
   }
 
   openPlan(leadId: number): void { this.emit({ tool: 'tasks', taskId: null, leadId }); }
+
+  openOverview(leadId: number, tool: 'code' | 'changes' | 'browser' | 'artefacts'): void {
+    if (tool === 'artefacts' && !this.workspace.taskArtefactsAvailable()) return;
+    if (tool === 'changes' && !this.workspace.taskReviewAvailable()) return;
+    this.emit({ tool, taskId: null, leadId });
+  }
 
   reviewLead(leadId: number): void {
     this.emit({ tool: 'changes', taskId: null, leadId, startReview: true });

@@ -17,6 +17,29 @@ function activity(prefix: string, count: number): AgentTranscriptItem[] {
 }
 
 describe('completed turn history', () => {
+  it('keeps each delivered final available before expanding a resumed lead’s saved work', () => {
+    const history = [row('prompt', 'user'), { ...row('milestone', 'assistant'), assistantPhase: 'final' } as const,
+      ...activity('next', 10), { ...row('handoff', 'assistant'), assistantPhase: 'final' } as const];
+    const options = { completedTurns: new ChatCompletedTurns(), summarizeRecent: true };
+    expect(chatWindow(history, [], options)!.items[0].completedTurn?.reply.map(item => item.id)).toEqual(['handoff']);
+    const page = chatWindow(history, [], { ...options, leadCards: () => ({ leadUpdate: { notable: false, events: [] } }) })!;
+    expect(page.items.filter(item => item.kind === 'assistant').map(item => item.id)).toEqual(['milestone', 'handoff']);
+    expect(page.items[0].leadUpdate?.notable).toBe(false);
+  });
+  it('keeps inline lead media outside deferred work through reload, without embedding its binary payload', () => {
+    const call = { ...row('call', 'tool_use'), toolUseId: 'generate' };
+    const receipt: AgentTranscriptItem = { ...row('result', 'tool_result'), toolUseId: 'generate',
+      images: [{ mediaType: 'image/png', data: 'aW1hZ2U=' }] };
+    const history = [row('prompt', 'user'), ...activity('before', 25), call, receipt, row('reply', 'assistant')];
+    const options = { completedTurns: new ChatCompletedTurns(), summarizeRecent: true, leadCards: () => ({}) };
+    const items = chatWindow(history, [], options)!.items;
+    expect(items.find(item => item.id === 'result')?.media).toMatchObject([{ inline: true, id: '0' }]);
+    expect(JSON.stringify(items)).not.toContain('aW1hZ2U=');
+    // Images the agent viewed itself remain available only in the tool disclosure.
+    const inspected = [history[0], { ...call, toolKind: 'image_view' as const }, receipt, history.at(-1)!];
+    expect(chatWindow(inspected, [], options)!.items[0].completedTurn?.reply[0].text).toBe('reply');
+  });
+
   it('preserves a stop in the saved summary and in its timeline even with no reply', () => {
     const history = [
       row('prompt', 'user'),

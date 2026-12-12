@@ -6,8 +6,10 @@
       @if (progress(); as count) { <span>Working tree · {{ count.viewed }} of {{ count.total }} files viewed</span> }
     </div></div>
     @if (status(); as message) { <span class="status" role="status">{{ message }}</span> }
-    @if (current() && progress() && !differentCommit()) {
-      <button exButton size="sm" variant="primary" [disabled]="saving()" (click)="approve()">{{ saving() ? 'Sending…' : approval.primaryLabel }}</button>
+    @if (current() && progress() && !differentCommit() && !evidencePending()) {
+      @if (decision(); as item) {
+        <ex-approval-action [inReview]="true" [decision]="item" [saving]="saving()" [note]="note()" (approve)="approve()" />
+      }
     } @else if (record()?.state === 'open') {
       <button exButton size="sm" (click)="openDecision()">Open decision</button>
     }

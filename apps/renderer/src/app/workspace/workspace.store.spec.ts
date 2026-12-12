@@ -229,6 +229,8 @@ describe('Workspace resume', () => {
     await store.selectProject('2');
     store.selectSession({ taskId: '7', sessionId: '9' });
     expect(store.collapsedTasks().has('7')).toBe(false);
+    await store.selectProject('1', { restoreSession: false });
+    expect(store.selected()).toBeNull();
     newer = true;
     await store.selectProject('1');
     expect(store.selected()?.sessionId).toBe(5);

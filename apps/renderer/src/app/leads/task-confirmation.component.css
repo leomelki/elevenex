@@ -1,0 +1,5 @@
+:host { display: block; font-size: var(--text-caption-size); overflow-wrap: anywhere; }
+.confirm { padding: var(--space-3); display: grid; gap: var(--space-1); border-top: 1px solid var(--line); background: var(--surface-sunken); border-radius: 0 0 var(--radius-md) var(--radius-md); }
+.confirm span { color: var(--ink-muted); }
+.confirm p { margin: var(--space-1) 0; }
+.confirm div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
