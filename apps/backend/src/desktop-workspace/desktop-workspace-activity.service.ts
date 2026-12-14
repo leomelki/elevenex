@@ -76,6 +76,53 @@ interface ObservedActivity {
   readonly activity: Activity;
   readonly turn: Activity;
   readonly commands: number;
+  readonly work: WorkActivity;
+}
+
+export interface WorkActivity {
+  readonly working: boolean;
+  readonly queuePaused: boolean;
+  readonly since: string | null;
+  readonly request?: {
+    readonly kind: 'permission' | 'question';
+    /** Backend-only matching key. Never send provider request IDs to the overview. */
+    readonly key: string | null;
+    readonly blocking: boolean;
+    readonly question: string | null;
+  };
+}
+
+function workActivity(raw: unknown, turn: Activity, previous?: ObservedActivity): WorkActivity {
+  const state = record(raw);
+  const permission = record(state.pendingPermissionRequest);
+  const asksQuestion = permission.toolKind === 'ask_user_question' ||
+    String(permission.toolName).toLowerCase() === 'askuserquestion';
+  const input = record(state.pendingUserInputRequest);
+  const selected = permission.requestId ? permission : input;
+  const questions = asksQuestion ? record(permission.input).questions : input.questions;
+  const first = Array.isArray(questions) ? record(questions[0]).question : undefined;
+  const kind = permission.requestId && !asksQuestion ? 'permission' : 'question';
+  // Permission descriptions and raw tool arguments can contain commands or secrets.
+  const body = kind === 'question' ? first ?? (asksQuestion ? undefined : input.message) : undefined;
+  const request: WorkActivity['request'] = typeof selected.requestId === 'string' && selected.requestId
+    ? {
+        kind, key: 'session:' + state.sessionId + ':' + selected.requestId,
+        blocking: selected.isBlocking !== false,
+        question: typeof body === 'string' ? body.slice(0, 300).trim() || null : null,
+      } : undefined;
+  const working = state.runPhase === 'running' || state.sessionState === 'running' ||
+    state.backgroundRunActive === true ||
+    (Array.isArray(state.backgroundWork) && state.backgroundWork.some(item => record(item).kind !== 'task'));
+  const queuePaused = state.queuePaused === true && Array.isArray(state.pendingPrompts) && !!state.pendingPrompts.length;
+  const old = previous?.work;
+  if (old && old.working === working && old.queuePaused === queuePaused &&
+      old.request?.kind === request?.kind && old.request?.key === request?.key &&
+      old.request?.blocking === request?.blocking && old.request?.question === request?.question &&
+      previous.turn === turn) return old;
+  // Progress can continue during a non-blocking question. Keep its original
+  // place among other asks when the foreground turn finishes.
+  const since = request && old?.request?.key === request.key ? old.since : new Date().toISOString();
+  return { working, queuePaused, since, request };
 }
 
 /** Scalar sidebar activity only. Never hydrates provider histories, catalogs or runtimes. */
@@ -109,11 +156,13 @@ export class DesktopWorkspaceActivityService
           return;
         }
         const activity = stateActivity(event.payload),
+          turn = stateActivity(event.payload, false),
           next: ObservedActivity = {
             sessionId: event.payload.sessionId,
             activity,
-            turn: stateActivity(event.payload, false),
+            turn,
             commands: commandCount(event.payload),
+            work: workActivity(event.payload, turn, previous),
           };
         this.runtime.delete(key);
         // Idle is recoverable from persisted session metadata. Keeping idle
@@ -128,7 +177,8 @@ export class DesktopWorkspaceActivityService
         const changed = (
           next.activity !== (previous?.activity ?? 'idle') ||
           next.turn !== (previous?.turn ?? 'idle') ||
-          next.commands !== (previous?.commands ?? 0)
+          next.commands !== (previous?.commands ?? 0) ||
+          (previous !== undefined && next.work !== previous.work)
         );
         if (changed) this.navigation.invalidate();
         this.delegation.update(event, previous?.turn, next.turn, changed);
@@ -211,6 +261,21 @@ export class DesktopWorkspaceActivityService
 
   turnStatus(session: WorkspaceSessionActivity): string {
     return this.resolve(session, false);
+  }
+  workActivity(session: WorkspaceSessionActivity): WorkActivity {
+    const observed = this.runtime.get(`${sessionAgentProvider(session)}:${session.id}`);
+    const hook = this.hooks.getActivity(session.id);
+    const request = observed?.work.request ?? (hook.activityStatus === 'waiting' && hook.actionKind ? {
+      kind: hook.actionKind === 'permission' ? 'permission' as const : 'question' as const,
+      key: null, blocking: true, question: null,
+    } : undefined);
+    return {
+      working: observed?.work.working === true || hook.activityStatus === 'running' ||
+        (!observed && hook.backgroundActive),
+      queuePaused: observed?.work.queuePaused ?? false,
+      since: observed?.work.since ?? null,
+      request,
+    };
   }
   status(session: WorkspaceSessionActivity): string {
     return this.resolve(session, true);

@@ -14,8 +14,9 @@ import { LeadsWorkspace } from './leads-workspace';
   selector: 'ex-decision-queue-view',
   imports: [DecisionQueueComponent],
   template: `
-    <ex-decision-queue [items]="model.needsYou()" [currentKey]="currentKey()" [decision]="decision()" [decisionLoading]="loading()" [decisionError]="loadError()"
+    <ex-decision-queue [active]="active()" [items]="model.needsYou()" [currentKey]="currentKey()" [decision]="decision()" [decisionLoading]="loading()" [decisionError]="loadError()"
       [reviewAvailable]="canReview()" [reviewProgress]="progress()" [approvalNote]="approvalNote()"
+      [initialDraft]="decisions.draft(decisionId())" (draftChange)="decisions.editDraft($event)"
       (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" (openEvidence)="tools.openEvidence($event)"
       [lifecycle]="lifecycle()" [runningSummary]="model.runningSummary()" [now]="model.now()"
       (currentChange)="advance($event)" (answer)="answer($event)" (openLead)="openLead($event)" (openSession)="openSession($event)"
@@ -26,8 +27,9 @@ import { LeadsWorkspace } from './leads-workspace';
 export class DecisionQueueViewComponent {
   protected readonly model = inject(LeadsWorkspace);
   protected readonly leads = this.model.leads;
-  private readonly decisions = this.model.decisions;
+  protected readonly decisions = this.model.decisions;
   private readonly workspace = inject(WorkspaceStore);
+  protected readonly active = computed(() => !this.workspace.overviewOpen() && this.leads.viewing()?.kind === 'queue');
   protected readonly tools = inject(PanelToolIntents);
   protected readonly canReview = computed(() => this.workspace.taskReviewAvailable() && !this.workspace.offline());
   protected readonly approvalNote = computed(() => {
@@ -41,7 +43,7 @@ export class DecisionQueueViewComponent {
 
   protected readonly currentKey = computed(() => { const view = this.leads.main(); return view?.kind === 'queue' ? view.key : null; });
   /** The decision shown: the selected key, or the first item when none is selected. */
-  private readonly decisionId = computed(() => {
+  protected readonly decisionId = computed(() => {
     const key = this.currentKey() ?? this.model.needsYou()[0]?.key ?? null;
     return key?.startsWith('decision:') ? Number(key.slice('decision:'.length)) : null;
   });
@@ -57,7 +59,7 @@ export class DecisionQueueViewComponent {
     let inspectedView: object | null = null, inspectedId: string | null = null;
     effect(() => {
       const view = this.leads.viewing(), decision = this.decision();
-      if (view?.kind !== 'queue' || !decision?.reviewTaskId || !this.canReview() || decision.state !== 'open') return;
+      if (!this.active() || view?.kind !== 'queue' || !decision?.reviewTaskId || !this.canReview() || decision.state !== 'open') return;
       if (inspectedView === view && inspectedId === decision.id) return;
       inspectedView = view;
       inspectedId = decision.id;
@@ -71,7 +73,7 @@ export class DecisionQueueViewComponent {
     let opened: object | null = null;
     afterRenderEffect(() => {
       const view = this.leads.viewing(), queue = this.queue();
-      if (!queue || view?.kind !== 'queue' || view === opened) return;
+      if (!this.active() || !queue || view?.kind !== 'queue' || view === opened) return;
       const fromAdvance = opened !== null && view.key !== null && view.key === this.advancedTo;
       opened = view;
       if (!fromAdvance) queue.focusCurrent();
@@ -81,16 +83,21 @@ export class DecisionQueueViewComponent {
   protected async load(decisionId: string): Promise<void> {
     const id = Number(decisionId);
     this.loadErrors.update(errors => { const next = new Map(errors); next.delete(id); return next; });
-    if (!await this.decisions.load(id) && !this.decisions.record(id))
+    await this.decisions.load(id);
+    if (this.decisionId() === id && !this.decisions.view(id))
       this.loadErrors.update(errors => new Map([...errors].slice(-16)).set(id, 'This decision could not be loaded.'));
   }
   /** The queue moved itself (J/K or after an answer settled); it already owns focus for that. */
   private advancedTo: string | null = null;
-  protected advance(key: string | null): void { this.advancedTo = key; this.leads.open('queue', { key }); }
+  protected advance(key: string | null): void {
+    if (!this.active()) return;
+    this.advancedTo = key;
+    this.leads.open('queue', { key });
+  }
   private readonly queue = viewChild(DecisionQueueComponent);
   protected answer(intent: DecisionAnswerIntent): void {
     const current = this.decision();
-    if (current?.id === intent.decisionId && current.version === intent.version && this.leads.viewing()?.kind === 'queue')
+    if (this.active() && current?.id === intent.decisionId && current.version === intent.version)
       void this.decisions.answer(Number(intent.decisionId), intent.draft, intent.version);
   }
   protected openLead(leadId: string): void {

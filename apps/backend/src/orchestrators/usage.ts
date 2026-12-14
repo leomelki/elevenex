@@ -1,6 +1,9 @@
 import { eq, sql } from 'drizzle-orm';
 import type { AgentRuntimeEvent } from '../agent-runtime/agent-runtime.types.js';
-import { orchestrators as leads } from '../database/schema/index.js';
+import {
+  orchestrators as leads,
+  leadParallelRequests as routes,
+} from '../database/schema/index.js';
 import { record } from '../desktop-workspace/desktop-chat-projection.js';
 import type { OrchestratorBoard } from './board.service.js';
 import type { OrchestratorDecisions } from './decisions.service.js';
@@ -14,9 +17,16 @@ export function recordReportedUsage(
   navigation: NavigationEventsService,
 ) {
   const value = record(event.payload),
-    b = board.binding(event.payload.sessionId);
+    sessionId = event.payload.sessionId;
+  const leadId =
+    board.binding(sessionId)?.lead.id ??
+    board.db
+      .select({ id: routes.leadId })
+      .from(routes)
+      .where(eq(routes.sessionId, sessionId))
+      .get()?.id;
   if (
-    !b ||
+    !leadId ||
     typeof value.eventId !== 'string' ||
     typeof value.costUsd !== 'number' ||
     !Number.isFinite(value.costUsd) ||
@@ -32,7 +42,7 @@ export function recordReportedUsage(
       : 0;
   once(
     board.db,
-    `usage:${b.session.id}:${value.eventId}`,
+    `usage:${sessionId}:${value.eventId}`,
     { micros, tokens },
     Boolean,
     () => {
@@ -42,7 +52,7 @@ export function recordReportedUsage(
           costMicros: sql`coalesce(${leads.costMicros},0)+${micros}`,
           billedTokens: sql`${leads.billedTokens}+${tokens}`,
         })
-        .where(eq(leads.id, b.lead.id))
+        .where(eq(leads.id, leadId))
         .returning()
         .get();
       if (
@@ -72,5 +82,5 @@ export function recordReportedUsage(
       return true;
     },
   );
-  navigation.orchestratorChanged(b.lead.id, true);
+  navigation.orchestratorChanged(leadId, true);
 }

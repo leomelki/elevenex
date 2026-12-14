@@ -1,6 +1,9 @@
 /** Grants for the lead's runtime. Each call still passes the MCP authority gate. */
 export const orchestratorToolNames = [
   'lead_board',
+  'read_lead_messages',
+  'post_lead_message',
+  'set_lead_progress',
   'set_plan',
   'start_tasks',
   'start_session',
@@ -22,7 +25,6 @@ export const orchestratorToolNames = [
   'read_session',
   'read_session_range',
   'find_branches',
-  'await_session_event',
   'notify_user',
   'show_user',
 ] as const;

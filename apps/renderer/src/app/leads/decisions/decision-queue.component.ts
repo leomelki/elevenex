@@ -21,6 +21,7 @@ import type {
   BriefEvidence,
   Decision,
   DecisionAnswerIntent,
+  DecisionEditorDraft,
   DecisionLifecycle,
   DecisionPhase,
   DecisionReviewProgress,
@@ -38,6 +39,8 @@ interface Shown {
   readonly index: number;
   /** No longer in `items`: kept on screen until the queue moves on. */
   readonly retained: boolean;
+  /** Resolved by ID outside the loaded queue. Never replace it with a different item on refresh. */
+  readonly pinned?: boolean;
 }
 
 /**
@@ -56,11 +59,15 @@ interface Shown {
   host: { '(keydown)': 'keydown($event)' },
 })
 export class DecisionQueueComponent {
+  /** While covered by Overview, retain the draft without moving focus or advancing. */
+  readonly active = input(true);
   readonly items = input<readonly NeedsYouItem[]>([]);
   /** The owner's selection; null opens the first item. */
   readonly currentKey = input<string | null>(null);
   /** The full current decision (the owner loads it by id). */
   readonly decision = input<Decision | null>(null);
+  readonly initialDraft = input<DecisionEditorDraft | null>(null);
+  readonly draftChange = output<DecisionEditorDraft>();
   readonly decisionLoading = input(false);
   readonly reviewAvailable = input(false);
   readonly reviewProgress = input<DecisionReviewProgress | null>(null);
@@ -93,19 +100,25 @@ export class DecisionQueueComponent {
   private readonly emptyHeading = viewChild<ElementRef<HTMLElement>>('emptyHeading');
 
   /** The item on screen, retained after it leaves `items` until the queue moves on. */
-  protected readonly shown = linkedSignal<{ items: readonly NeedsYouItem[]; key: string | null }, Shown | null>({
-    source: () => ({ items: this.items(), key: this.currentKey() }),
-    computation: ({ items, key }, previous) => {
+  protected readonly shown = linkedSignal<{ items: readonly NeedsYouItem[]; key: string | null; decision: Decision | null }, Shown | null>({
+    source: () => ({ items: this.items(), key: this.currentKey(), decision: this.decision() }),
+    computation: ({ items, key, decision }, previous) => {
       const index = key === null ? 0 : items.findIndex(item => item.key === key);
       if (index >= 0 && items[index]) return { item: items[index], index, retained: false };
       const before = previous?.value;
-      if (before && key !== null && before.item.key === key) return { ...before, retained: true };
+      if (before && key !== null && before.item.key === key && !before.pinned &&
+          (decision?.state !== 'open' || SETTLED.has(this.lifecycle()?.phase ?? 'draft')))
+        return { ...before, retained: true };
+      if (decision && key === 'decision:' + decision.id) {
+        return { item: { kind: 'decision', key: `decision:${decision.id}`, since: decision.since, decision },
+          index: items.length, retained: false, pinned: true };
+      }
       return null;
     },
   });
   protected readonly position = computed(() => {
     const shown = this.shown();
-    const total = this.items().length + (shown?.retained ? 1 : 0);
+    const total = this.items().length + (shown?.retained || shown?.pinned ? 1 : 0);
     return shown ? { index: shown.index + 1, total } : { index: 0, total };
   });
   protected readonly currentDecision = computed(() => {
@@ -130,7 +143,7 @@ export class DecisionQueueComponent {
     // Move on once the shown item settles (answered, withdrawn, conflict) or leaves the list.
     effect(onCleanup => {
       const shown = this.shown();
-      if (!shown) return;
+      if (!this.active() || !shown || shown.pinned) return;
       const phase = shown.item.kind === 'decision' ? this.lifecycle()?.phase ?? null : null;
       const settled = shown.retained || (phase !== null && SETTLED.has(phase));
       if (!settled) return;
@@ -141,7 +154,9 @@ export class DecisionQueueComponent {
       // Track what can change the focus target.
       this.shown();
       this.currentDecision();
-      if (this.focusPending) untracked(() => this.focusNow());
+      this.decisionLoading();
+      this.decisionError();
+      if (this.active() && this.focusPending) untracked(() => this.focusNow());
     });
   }
 
@@ -156,8 +171,9 @@ export class DecisionQueueComponent {
   }
 
   private focusNow(): void {
+    if (!this.active()) return;
     const shown = this.shown();
-    if (shown?.item.kind === 'decision' && !this.currentDecision() && this.decisionLoading()) return;
+    if ((!shown || shown.item.kind === 'decision') && !this.currentDecision() && this.decisionLoading()) return;
     const card = this.card();
     const target = card ? null : (this.itemHeading() ?? this.emptyHeading())?.nativeElement;
     if (!card && !target) return;
@@ -206,6 +222,7 @@ export class DecisionQueueComponent {
   }
 
   private advance(): void {
+    if (!this.active()) return;
     const shown = this.shown();
     if (!shown) return;
     const items = this.items();

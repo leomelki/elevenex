@@ -33,6 +33,8 @@ export function transcriptWindow(
     refresh?: boolean;
     maxTurns?: number;
     maxCharacters?: number;
+    /** A Lead inspecting one worker can start at the tail and continue by delta. */
+    recent?: boolean;
   },
 ) {
   const totalTurns = model.turns.length;
@@ -69,7 +71,10 @@ export function transcriptWindow(
         (previous.pending !== undefined && previous.pending.end > totalTurns)));
   if (reset) previous = undefined;
   let delta = previous !== undefined;
-  let fromTurn = previous?.turns ?? 0;
+  const maxTurns = Math.min(50, Math.max(1, options.maxTurns ?? 20));
+  let fromTurn =
+    previous?.turns ??
+    (options.recent ? Math.max(0, totalTurns - maxTurns) : 0);
   // A growing/replaced final turn can retain both its item count and ID. Compare
   // its content too, so streamed completion and edited history are re-delivered.
   if (previous && previous.boundary !== boundaryAt(fromTurn)) {
@@ -89,7 +94,6 @@ export function transcriptWindow(
       truncated: false,
     };
   }
-  const maxTurns = Math.min(50, Math.max(1, options.maxTurns ?? 20));
   const maxCharacters = Math.min(
     24000,
     Math.max(1000, options.maxCharacters ?? 12000),
@@ -135,7 +139,8 @@ export function transcriptWindow(
   return {
     data: {
       delta,
-      newTurns: Math.max(0, end - (previous?.turns ?? 0)),
+      newTurns: Math.max(0, end - (previous?.turns ?? fromTurn)),
+      ...(!delta && fromTurn > 0 && { omittedEarlierTurns: fromTurn }),
       totalTurns,
       returnedTurns: end - fromTurn,
       firstTurn: fromTurn + 1,

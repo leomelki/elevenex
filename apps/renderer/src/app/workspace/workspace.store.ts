@@ -8,6 +8,7 @@ import { SessionChatOutbox } from '../session-chat/session-chat-outbox';
 import { DOCUMENT } from '@angular/common';
 import { Subject } from 'rxjs';
 import { isWorkspacePriorityStatus, workspaceNavigationLimits } from '@elevenex/shared';
+import type { WorkspaceLeadDestination } from '@elevenex/shared';
 import type { BackendResult, EnvironmentContext, EnvironmentSelection, WorkspacePage, WorkspaceViewState, WorkspaceCreateProject, WorkspaceBranch, WorkspaceProject, WorkspaceProjectDetail, WorkspacePageQuery, WorkspaceProjectPage, WorkspaceProjectQuery, WorkspaceProjectSession, WorkspaceRepository, WorkspaceRevision, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { sameBackendData } from '../backend/same-backend-data';
@@ -38,6 +39,23 @@ interface SessionRemovalIntent {
 }
 
 const rememberedPanelLimit = 64;
+
+/** Navigation memory holds identities and bounded page cursors, never a backend lease or content. */
+export interface WorkspaceLocation {
+  readonly projectId: number | null;
+  readonly taskId?: number;
+  readonly sessionId?: number;
+  readonly closed?: boolean;
+  readonly filter?: SummaryStatus | null;
+  readonly projectCursor?: string | null;
+  readonly taskCursor?: string | null;
+}
+
+/** The connected shell owns the lead feed. Keep its stores out of the workspace's dependencies. */
+interface LeadResume {
+  publicLead(): WorkspaceLeadDestination | undefined;
+  preparePublicLead(scope: string, address: WorkspaceLeadDestination, current: () => boolean): Promise<(() => void) | null>;
+}
 
 /** The lead that currently drives a task, and the version a move must expect. */
 export interface TaskOwner { readonly leadId: number; readonly version: number }
@@ -115,8 +133,22 @@ export class WorkspaceStore {
   private resumeContext: EnvironmentContext | null = null;
   private resumeLoaded = false;
   private resumeNavigationCancelled = false;
+  private leadResume?: LeadResume;
+  bindLeadResume(owner: LeadResume): void { this.leadResume = owner; }
   readonly taskRequestsAvailable = signal(false);
   readonly taskSearchAvailable = signal(false);
+  readonly workAvailable = signal(false);
+  readonly workspaceRevision = signal<number | null>(null);
+  private readonly showingOverview = signal(false);
+  readonly overviewOpen = this.showingOverview.asReadonly();
+
+  /** A newer main-area choice wins over any unresolved project or session link. */
+  setOverview(open: boolean): void {
+    if (this.restoring()) this.resumeNavigationCancelled = true;
+    this.navigationIntent++;
+    this.linkedSessionRequest++;
+    this.showingOverview.set(open);
+  }
   readonly commitPanelAvailable = signal(false);
   readonly taskReviewAvailable = signal(false);
   readonly projectImagesAvailable = signal(false);
@@ -431,6 +463,8 @@ export class WorkspaceStore {
     if (this.suspended) return;
     this.suspended = true; this.asOf.set(Date.now()); this.outageTasks = this.taskRecords();
     this.advertisedLeadsScope.set(null);
+    this.workspaceRevision.set(null);
+    this.workAvailable.set(false);
     this.outbox?.connect(null); this.taskOutbox.connect(null); this.sessionOutbox.connect(null);
     this.closeUndo.set(null); this.archiveUndo.set(null); this.sessionArchiveUndo.set(null);
     this.revision++; this.listRevision++; this.preparationRevision++;
@@ -517,6 +551,7 @@ export class WorkspaceStore {
     const scope = this.scopeId();
     if (!scope) return;
     const revision = ++this.revision;
+    const startup = !this.resumeLoaded, intent = this.navigationIntent;
     this.loading.set(true); this.error.set(null);
     if (!this.resumeLoaded) {
       const environment = this.backend.state().scope?.environment;
@@ -552,8 +587,24 @@ export class WorkspaceStore {
       this.projectWindow.set(projects);
       this.projectPage.set(!!this.currentProjectCursor);
       if (this.activeProject() !== 'all' && !projects.items.some(project => String(project.id) === this.activeProject())) this.activeProject.set('all');
-      if (saved) await this.restoreTasks(scope, revision, saved);
-      else {
+      if (saved) {
+        // A reconnect has live navigation already. Only a fresh launch may apply
+        // this optional address, and it must never supersede an explicit choice.
+        const destination = startup ? saved.workspace?.destination : undefined;
+        const current = () => this.current(scope, revision) && this.restoring() && intent === this.navigationIntent &&
+          !this.resumeNavigationCancelled && this.activeProjectId() === saved.projectId;
+        let showLead: (() => void) | null = null;
+        if (destination?.kind === 'lead' && !saved.workspace?.closed && this.leadResume && current() &&
+            (saved.projectId === null || saved.projectId === destination.projectId)) {
+          showLead = await this.leadResume.preparePublicLead(scope, destination, current);
+        }
+        if (!this.current(scope, revision) || !this.restoring()) return;
+        await this.restoreTasks(scope, revision, saved);
+        if (current() && !this.error()) {
+          if (destination?.kind === 'overview') this.showingOverview.set(true);
+          else showLead?.();
+        }
+      } else {
         // A failed settings read can be retried until the user navigates.
         this.leaveResume(false);
         const remembered = !this.closed() && !this.chosen() && !this.pendingTask() && !this.selectedCreation()
@@ -588,7 +639,9 @@ export class WorkspaceStore {
   }
 
   private viewState(): WorkspaceViewState {
+    const destination = this.overviewOpen() ? { kind: 'overview' } as const : this.leadResume?.publicLead();
     return {
+      ...(destination && { destination }),
       panel: this.panel(), panelOpen: this.panelOpen(), wideReview: this.panelOpen() && this.wideReview(),
       // Older clients still expect the project focus field in saved layouts.
       closed: this.closed(), focused: false, filter: this.filter(),
@@ -662,13 +715,145 @@ export class WorkspaceStore {
     const scope = this.scopeId(), cursor = this.projectsCursor();
     if (!scope || !cursor || this.loading()) return;
     this.loading.set(true);
-    const result = await this.read(scope, () => this.bridge.workspaceProjects(scope, this.projectQuery({ limit: 50, cursor })));
+    const request = ++this.navigationIntent;
+    const result = await this.read(scope, () => this.bridge.workspaceProjects(scope, this.projectQuery({ limit: 50, cursor })), () => request === this.navigationIntent);
     if (result) { this.currentProjectCursor = cursor; this.projectWindow.set(result); this.projectPage.set(true); this.activeProject.set('all'); await this.loadTasks(); }
     if (this.scopeId() === scope) this.loading.set(false);
   }
 
+  location(): WorkspaceLocation {
+    const selected = this.selected();
+    return {
+      projectId: this.activeProjectId(), closed: this.closed(), filter: this.filter(),
+      projectCursor: this.currentProjectCursor ?? null, taskCursor: this.currentTaskCursor ?? null,
+      taskId: selected?.taskId ?? this.pendingTask()?.id, sessionId: selected?.sessionId,
+    };
+  }
+
+  /**
+   * Validate both ends of a jump before replacing the visible project. A task or session
+   * may have moved outside every sidebar page, or disappeared since the row was drawn.
+   * Publish the exact conversation first. The remaining sidebar rows hydrate independently.
+   */
+  async openLocation(scope: string, target: WorkspaceLocation, accept: () => boolean = () => true): Promise<boolean> {
+    if (!this.valid(scope) || this.offline() || !accept()) return false;
+    const request = ++this.navigationIntent;
+    this.linkedSessionRequest++;
+    const current = () => this.valid(scope) && request === this.navigationIntent && accept();
+    const { projectId, taskId, sessionId } = target;
+    const closed = target.closed ?? false;
+    const missing = projectId !== null && !this.projectRecords().some(row => row.id === projectId);
+    const pageChanged = target.projectCursor !== undefined && target.projectCursor !== (this.currentProjectCursor ?? null);
+    const sameWindow = !missing && !pageChanged && this.activeProjectId() === projectId && this.closed() === closed &&
+      (target.taskCursor === undefined || target.taskCursor === (this.currentTaskCursor ?? null));
+    if (sameWindow && taskId === undefined && target.taskCursor === undefined && !this.restoring()) return true;
+    this.error.set(null);
+    // A selected project's visible history already owns these rows. Recheck just
+    // the requested identity instead of rehydrating every task for one click.
+    if (sameWindow && !this.restoring() && taskId !== undefined && sessionId !== undefined &&
+        target.taskCursor === undefined && this.taskRecord(taskId)?.projectId === projectId &&
+        this.navigationSessions().get(taskId)?.some(row => row.id === sessionId)) {
+      const page = await this.read(scope, () => this.bridge.workspaceSessions(scope, {
+        taskId, limit: 1, ...(sessionId > 1 ? { cursor: String(sessionId - 1) } : {}),
+      }), current);
+      if (!current() || !page) return false;
+      if (!page.items.some(row => row.id === sessionId && row.taskId === taskId) ||
+          !this.navigationSessions().get(taskId)?.some(row => row.id === sessionId)) {
+        this.error.set('This session is no longer available.');
+        return false;
+      }
+      this.filter.set(null);
+      this.stopPreparation();
+      this.closeNativeAgent();
+      this.localSessionId.set(null);
+      this.setTaskCollapsed(String(taskId), false);
+      this.chooseSession({ scopeId: scope, taskId, sessionId });
+      return true;
+    }
+    const saved = {
+      projectId, taskId: taskId ?? null, sessionId: sessionId ?? null,
+      workspace: {
+        closed, taskCursor: target.taskCursor ?? null,
+        projectCursor: target.projectCursor ?? (missing ? projectWindowCursor(projectId) : undefined) ?? null,
+      },
+    };
+    const [projects, tasks] = await Promise.all([
+      missing || pageChanged
+        ? this.read(scope, () => this.restoration.projects(scope, saved, current), current)
+        : { page: this.projectWindow(), cursor: this.currentProjectCursor },
+      this.read(scope, () => this.restoration.tasks(scope, {
+        saved, projectId, archiveHistory: this.sessionArchiveHistoryAvailable(), view: 'linked',
+      }, current), current),
+    ]);
+    if (!current() || !projects || !tasks) return false;
+    if (projectId !== null && !projects.page.items.some(row => row.id === projectId)) {
+      this.error.set('This project is no longer available.');
+      return false;
+    }
+    const task = tasks.page.items.find(row => row.id === taskId);
+    if (taskId !== undefined && (!task || projectId !== null && task.projectId !== projectId ||
+        sessionId !== undefined && !tasks.selection || sessionId === undefined && tasks.closed && !closed)) {
+      this.error.set(sessionId === undefined ? 'This task is no longer available.' : 'This session is no longer available.');
+      return false;
+    }
+    this.applyLocation(scope, target, tasks);
+    if (missing || pageChanged) {
+      this.projectWindow.set(projects.page);
+      this.currentProjectCursor = projects.cursor;
+      this.projectPage.set(!!projects.cursor);
+    }
+    return true;
+  }
+
+  private applyLocation(scope: string, target: WorkspaceLocation, tasks: RestoredTaskWindow): void {
+    this.leaveResume(false);
+    this.stopPreparation();
+    this.closeNativeAgent();
+    this.localSessionId.set(null);
+    this.detail.set(null);
+    this.revision++;
+    const revision = ++this.listRevision;
+    this.activeProject.set(target.projectId === null ? 'all' : String(target.projectId));
+    this.closed.set(tasks.closed);
+    this.filter.set(target.filter ?? null);
+    this.currentTaskCursor = tasks.cursor;
+    this.tasksCursor.set(tasks.page.nextCursor);
+    this.taskPage.set(!!tasks.cursor);
+    this.taskRecords.set(tasks.page.items);
+    const sessions = tasks.sessions, ids = new Set(tasks.page.items.map(row => row.id));
+    const records = new Map([...this.sessionRecords()].filter(([id]) => ids.has(id)));
+    const cursors = new Map([...this.sessionCursors()].filter(([id]) => ids.has(id)));
+    if (sessions) {
+      records.set(sessions.taskId, sessions.page.items);
+      cursors.set(sessions.taskId, sessions.page.nextCursor);
+    }
+    this.sessionRecords.set(records);
+    this.sessionCursors.set(cursors);
+    if (tasks.selection) {
+      this.chooseSession({ scopeId: scope, ...tasks.selection });
+      if (target.taskCursor === undefined) this.setTaskCollapsed(String(tasks.selection.taskId), false);
+    } else {
+      this.chosen.set(null);
+      const task = this.taskRecord(target.taskId ?? -1);
+      if (task) {
+        this.pendingTask.set(task);
+        if (task.state === 'preparing') void this.prepareTask(scope, task.id, this.preparationRevision, Date.now(), 0);
+      }
+    }
+    this.loading.set(true);
+    void this.hydrateTasks(scope, revision, tasks.page, { cursor: tasks.cursor, restored: tasks })
+      .catch(() => { if (this.valid(scope) && revision === this.listRevision) this.error.set('Could not load the rest of the sidebar. Refresh to try again.'); })
+      .finally(() => { if (this.valid(scope) && revision === this.listRevision) this.loading.set(false); });
+  }
+
   async selectProject(id: string, options: { restoreSession?: boolean } = {}): Promise<void> {
-    if (id !== 'all' && !this.projects().some(project => project.id === id)) return;
+    if (id !== 'all' && !this.projects().some(project => project.id === id)) {
+      const scope = this.scopeId(), projectId = Number(id);
+      if (!scope || !Number.isSafeInteger(projectId) || projectId < 1 || String(projectId) !== id) return;
+      const remembered = options.restoreSession === false ? undefined : this.rememberedSession(id);
+      await this.openLocation(scope, remembered ?? { projectId });
+      return;
+    }
     // An explicit lead selection owns the destination. Restoring this project's
     // last coding session asynchronously would immediately replace that lead.
     const remembered = options.restoreSession === false ? undefined : this.rememberedSession(id);
@@ -907,12 +1092,14 @@ export class WorkspaceStore {
     }
     const local = this.sessionCreation.items().find(item => item.id === selection.sessionId && String(item.taskId) === selection.taskId);
     if (local && this.taskRecords().some(task => task.id === local.taskId)) {
+      this.setOverview(false);
       this.closeNativeAgent(); this.leaveResume(); this.stopPreparation(); this.chosen.set(null); this.localSessionId.set(local.id);
       this.setTaskCollapsed(selection.taskId, false); return;
     }
     const scopeId = this.scopeId(), taskId = Number(selection.taskId), sessionId = Number(selection.sessionId);
     if (!scopeId || !this.taskRecords().some(task => task.id === taskId) || !this.navigationSessions().get(taskId)?.some(session => session.id === sessionId) && !this.archives.pages().get(taskId)?.sessions.some(session => session.id === sessionId)) return;
     this.closeNativeAgent();
+    this.setOverview(false);
     this.leaveResume();
     this.stopPreparation();
     this.localSessionId.set(null);
@@ -1053,13 +1240,17 @@ export class WorkspaceStore {
   async openSession(scopeId: string, target: { readonly taskId: number; readonly sessionId: number; readonly projectId?: number }): Promise<WorkspaceSelection | null> {
     const source = this.chosen();
     if (!this.valid(scopeId) || this.offline() || (source && source.scopeId !== scopeId)) return null;
-    if (source?.taskId === target.taskId && source.sessionId === target.sessionId) return source;
     const project = this.activeProjectId();
+    if (target.projectId !== undefined && project !== null && target.projectId !== project) {
+      return await this.openLocation(scopeId, { ...target, projectId: target.projectId }) ? this.chosen() : null;
+    }
+    if (source?.taskId === target.taskId && source.sessionId === target.sessionId) return source;
     return this.resolveSession(scopeId, source, target.taskId, target.sessionId, target.projectId === project ? project : null);
   }
   openEmptyTask(id: string): void {
     const task = this.taskRecords().find(task => String(task.id) === id), scope = this.scopeId();
     if (!task || !scope || this.busy()) return;
+    this.setOverview(false);
     this.leaveResume();
     if (task.state === 'ready') { void this.createSession(id); return; }
     this.stopPreparation(); this.localSessionId.set(null); this.chosen.set(null); this.pendingTask.set(task);
@@ -1080,6 +1271,7 @@ export class WorkspaceStore {
     if (!this.valid(scope) || !this.capable || this.restoring() || this.mutationUncertain()) return;
     const starting = this.sessionCreation.start(scope, taskId);
     if (!starting) { this.error.set('Up to 10 unfinished sessions can stay open. Resolve or discard one first.'); return; }
+    this.setOverview(false);
     this.leaveResume(); this.stopPreparation(); this.filter.set(null); this.chosen.set(null); this.localSessionId.set(starting.id);
     this.setTaskCollapsed(id, false);
     await this.sessionCreation.send(starting.id);
@@ -1770,6 +1962,8 @@ export class WorkspaceStore {
   }
   private valid(scope: string): boolean { return !this.disposed && this.scopeId() === scope && this.backend.state().scope?.id === scope; }
   private applyCapabilities(scope: string, capability: WorkspaceRevision): void {
+    this.workspaceRevision.set(capability.revision);
+    this.workAvailable.set(capability.work === true && !!this.bridge.workspaceWorkOverview);
     if (!this.valid(scope) || this.suspended || capability.version !== 1) return;
     this.chatStreamScope.set(capability?.chatStream ? scope : null);
     this.taskRequestsAvailable.set(capability?.taskRequests === true);
@@ -1795,6 +1989,9 @@ export class WorkspaceStore {
   private current(scope: string, revision: number): boolean { return this.valid(scope) && this.revision === revision; }
   private reset(scope: string | null): void {
     this.navigationEpoch.update(epoch => epoch + 1);
+    this.workspaceRevision.set(null);
+    this.workAvailable.set(false);
+    this.setOverview(false);
     this.taskSearchAvailable.set(false);
     this.chatStreamScope.set(null);
     this.taskAppsAvailable.set(false); this.agentTerminalsAvailable.set(false); this.appLink.set(null); this.terminalLink.set(null); this.restoreTerminal.set(false); this.appReveal.reset();

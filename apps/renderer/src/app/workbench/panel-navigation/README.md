@@ -1,5 +1,9 @@
 # Workspace panel navigation
 
+The palette emits `closed` once the modal has restored focus to its opener.
+Wait for this event before navigating to a surface that owns entry focus.
+The connected workspace uses it for Overview, Resume, Back and Forward.
+
 The connected workspace owns the current conversation, panel destination, available tools, and recent places. These standalone components from `workbench/panel-navigation` accept readonly view models and emit navigation requests. Looking at another task's tools does not select its chat.
 
 - `PanelToolRailComponent` stays in the shell when the panel closes. Supply the available `PanelToolItem[]` in shortcut order. A badge needs words explaining its count or dot. The active button emits the same tool ID so the owner can collapse the panel. Separate search and toggle buttons emit `paletteRequested` and `toggleRequested`. Set `mac` for macOS shortcut labels.

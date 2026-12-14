@@ -37,7 +37,7 @@ function setup(options: { readonly enabled?: boolean; readonly capability?: bool
   const offline = signal(false);
   const owners = signal<ReadonlyMap<string, TaskOwner>>(new Map([['3', { leadId: 7, version: 1 }]]));
   const workspace = {
-    scopeId: scope, offline, activeProject: signal('all'), restoring: signal(false), navigationEpoch: signal(1),
+    scopeId: scope, offline, activeProject: signal('all'), restoring: signal(false), navigationEpoch: signal(1), setOverview: vi.fn(),
     leadsScopeId: computed(() => offline() ? null : scope()),
     leadsAvailable: signal(options.capability ?? true), leadsRevision: signal<number | null>(1), closed: signal(false),
     taskOwners: owners, selected: signal<WorkspaceSelection | null>(null), taskSelection: signal<{ scopeId: string; taskId: number } | null>(null),
@@ -107,6 +107,23 @@ describe('LeadsStore', () => {
     test.workspace.activeProject.set('2');
     TestBed.tick();
     expect(await stale).toEqual([]);
+  });
+
+  it('keeps an explicitly opened off-page lead visible without enlarging the page or changing its cursor', async () => {
+    const { leads, handlers, start, calls } = setup();
+    const first = Array.from({ length: 24 }, (_, i) => ({ ...lead, id: i + 10 }));
+    handlers.leadsList = async () => ok({ items: first, nextCursor: '33' });
+    await start();
+    await leads.openLead(7);
+    await settle();
+    expect(leads.summaries().map(row => row.id)).toEqual([7, ...first.map(row => row.id)]);
+    await leads.reloadList();
+    await leads.loadMore();
+    expect(calls.filter(call => call.operation === 'leadsList').map(call => call.input)).toEqual([
+      { limit: 24 }, { limit: 24 }, { limit: 24, cursor: '33' },
+    ]);
+    leads.closeMain();
+    expect(leads.summaries()).toEqual(first);
   });
 
   it('rejects a close preview for a different version', async () => {

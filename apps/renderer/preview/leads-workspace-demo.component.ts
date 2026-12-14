@@ -6,6 +6,8 @@ import { SessionChatLoadingPolicy } from '../src/app/session-chat/session-chat-l
 import { MachineWorkspaceComponent } from '../src/app/machines/application/machine-workspace.component';
 import { IslandNameComponent, TitleBarComponent, TitleIslandComponent, type Machine } from '../src/app/machines';
 import { LeadsWorkspaceFixture } from './leads-workspace-fixture';
+import { LeadDeliveryFixture } from './lead-delivery-fixture';
+import { ProjectJourneyFixture } from './project-journey-fixture';
 
 /** The device opt-in key read by `LeadsPreferenceService`. */
 const LEADS_PREFERENCE = 'elevenex.leads.enabled';
@@ -20,7 +22,12 @@ const LEADS_PREFERENCE = 'elevenex.leads.enabled';
   selector: 'ex-leads-workspace-demo',
   imports: [MachineWorkspaceComponent, TitleBarComponent, TitleIslandComponent, IslandNameComponent],
   providers: [
-    LeadsWorkspaceFixture,
+    { provide: LeadsWorkspaceFixture, useFactory: () => {
+      const query = inject(ActivatedRoute).snapshot.queryParamMap;
+      if (query.get('delivery') === '1') return new LeadDeliveryFixture();
+      const scene = query.get('journey');
+      return scene ? new ProjectJourneyFixture(scene) : new LeadsWorkspaceFixture();
+    } },
     BackendClientService,
     SessionChatLoadingPolicy,
     { provide: ELEVENEX_BRIDGE, useExisting: LeadsWorkspaceFixture },
@@ -40,6 +47,7 @@ export class LeadsWorkspaceDemoComponent {
     else localStorage.removeItem(LEADS_PREFERENCE);
     if (query.get('scale') === '1') this.fixture.seedScale();
     if (query.get('tools') === '1') this.fixture.seedPanelTools();
+    if (query.get('threads') === '1') this.fixture.seedThreads(query.get('side') !== 'off');
     if (query.get('switch') === '1') this.fixture.seedProjectSwitch();
     if (query.get('long') === '1') this.fixture.seedLongReply();
     const completion = query.get('completion');

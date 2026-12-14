@@ -9,7 +9,11 @@ import {
   orchestrators as leads,
   orchestratorPlanEntries as entries,
   orchestratorLaunches as launches,
+  leadParallelRequests as parallel,
+  leadMessages,
 } from '../database/schema/index.js';
+import { coordinatorFor } from './parallel-identity.js';
+import { MessageStoreService } from './message-store.service.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import { OrchestratorBoard } from './board.service.js';
 import { OrchestratorDecisions } from './decisions.service.js';
@@ -95,6 +99,7 @@ export class OrchestratorPlan {
     drafts: readonly PlanDraft[],
     remove: readonly string[] = [],
     goalTitle?: string,
+    placement: 'host' | 'parallel' = 'host',
   ) {
     const db = this.board.db;
     const warnings = db.transaction(
@@ -147,7 +152,11 @@ export class OrchestratorPlan {
         let next = (old.at(-1)?.position ?? -1) + 1;
         for (const draft of drafts) {
           const prior = old.find((row) => row.entryKey === draft.entryKey);
-          const values = { ...draft, base: draft.base ?? ('default' as const), agent: draft.agent ?? null };
+          const values = {
+            ...draft,
+            base: draft.base ?? ('default' as const),
+            agent: draft.agent ?? null,
+          };
           if (prior) {
             if (prior.stage !== 'planned') {
               if (
@@ -184,7 +193,7 @@ export class OrchestratorPlan {
     );
     const savedEntries = this.board.entries(leadId);
     const { sessionId, title } = this.board.row(leadId);
-    if (sessionId)
+    if (placement === 'host' && sessionId)
       annotateTurn(db, sessionId, { plan: planCard(savedEntries) });
     this.navigation.orchestratorChanged(leadId);
     return { warnings, entries: savedEntries, title };
@@ -192,7 +201,10 @@ export class OrchestratorPlan {
   start(
     leadId: number,
     keys: readonly string[],
-    options: { readonly useSavedRef?: boolean } = {},
+    options: {
+      readonly useSavedRef?: boolean;
+      readonly placement?: 'parallel';
+    } = {},
   ) {
     const lead = this.board.active(leadId);
     if (!keys.length || keys.length !== new Set(keys).size)
@@ -238,21 +250,25 @@ export class OrchestratorPlan {
     const decision = this.board.db.transaction((tx) => {
       let decisionId: number | undefined;
       if (lead.autonomy === 'ask') {
-        const raised = this.decisions.raise(leadId, {
-          kind: 'plan',
-          question: `Start ${batch.length} planned task${batch.length === 1 ? '' : 's'}?`,
-          options: [{ label: 'Start tasks' }, { label: 'Change plan' }],
-          brief: {
-            title: 'Proposed work',
-            summary: batch
-              .map((r) => r.title)
-              .join('\n')
-              .slice(0, 1200),
-            evidence: [],
+        const raised = this.decisions.raise(
+          leadId,
+          {
+            kind: 'plan',
+            question: `Start ${batch.length} planned task${batch.length === 1 ? '' : 's'}?`,
+            options: [{ label: 'Start tasks' }, { label: 'Change plan' }],
+            brief: {
+              title: 'Proposed work',
+              summary: batch
+                .map((r) => r.title)
+                .join('\n')
+                .slice(0, 1200),
+              evidence: [],
+            },
+            planBatch: ids,
+            pendingActionKey: `plan:${leadId}:${fingerprint(ids)}`,
           },
-          planBatch: ids,
-          pendingActionKey: `plan:${leadId}:${fingerprint(ids)}`,
-        });
+          options.placement,
+        );
         decisionId = raised.id;
       }
       // Retried launches keep their setup; record the explicit saved-base choice.
@@ -289,12 +305,114 @@ export class OrchestratorPlan {
       return decisionId;
     });
     const saved = this.board.entries(leadId);
-    if (lead.sessionId)
+    if (!options.placement && lead.sessionId)
       annotateTurn(this.board.db, lead.sessionId, {
         plan: planCard(saved, decision),
         action: 'started',
       });
     this.navigation.orchestratorChanged(leadId, !!decision);
     return { entries: saved, decisionId: decision };
+  }
+
+  /** One append-only assignment, committed with its approval and public route.
+   * Never attach an auxiliary proposal to the primary host's current turn. */
+  startParallel(
+    sessionId: number,
+    draft: Pick<
+      PlanDraft,
+      'title' | 'brief' | 'doneWhen' | 'reportSpec' | 'scope'
+    >,
+  ) {
+    return this.board.db.transaction(
+      (tx) => {
+        const owner = coordinatorFor(tx, sessionId);
+        if (!owner || owner.phase !== 'initial')
+          throw new ConflictException(
+            'This parallel request is no longer assigning work.',
+          );
+        const { leadId, messageId, entryKey } = owner;
+        const request = tx
+          .select()
+          .from(parallel)
+          .where(eq(parallel.messageId, messageId))
+          .get()!;
+        if (
+          !request.promptId ||
+          request.state !== 'working' ||
+          !tx
+            .select({ id: leadMessages.id })
+            .from(leadMessages)
+            .where(
+              and(
+                eq(leadMessages.id, messageId),
+                eq(leadMessages.hostSessionId, sessionId),
+                eq(leadMessages.promptId, request.promptId),
+                eq(leadMessages.delivery, 'accepted'),
+              ),
+            )
+            .get()
+        )
+          throw new ConflictException(
+            'Wait for the coordinator prompt receipt.',
+          );
+        const prior = this.board
+          .entries(leadId)
+          .find((entry) => entry.entryKey === entryKey);
+        if (request.entryId || prior) {
+          if (
+            !prior ||
+            request.entryId !== prior.id ||
+            prior.stage === 'released' ||
+            prior.title !== draft.title ||
+            prior.brief !== draft.brief ||
+            prior.doneWhen !== draft.doneWhen ||
+            prior.reportSpec !== draft.reportSpec ||
+            JSON.stringify(prior.scope) !== JSON.stringify(draft.scope)
+          )
+            throw new ConflictException(
+              'This request already has a different assignment.',
+            );
+          return {
+            entryKey,
+            taskId: prior.taskId ?? undefined,
+            decisionId: request.decisionId ?? undefined,
+          };
+        }
+        const { title, brief, doneWhen, reportSpec, scope } = draft;
+        this.set(
+          leadId,
+          [{ entryKey, title, brief, doneWhen, reportSpec, scope, after: [] }],
+          [],
+          undefined,
+          'parallel',
+        );
+        const batch = this.start(leadId, [entryKey], { placement: 'parallel' });
+        const entry = batch.entries.find((item) => item.entryKey === entryKey)!;
+        const decisionId = batch.decisionId;
+        tx.update(parallel)
+          .set({
+            entryId: entry.id,
+            decisionId,
+            reason: decisionId
+              ? 'Waiting for plan approval.'
+              : 'Waiting for the task to start.',
+          })
+          .where(eq(parallel.messageId, messageId))
+          .run();
+        if (decisionId)
+          new MessageStoreService(this.board.db).publish({
+            leadId,
+            rootId: request.rootId === messageId ? undefined : request.rootId,
+            requestId: 'parallel-plan:' + messageId,
+            text: '',
+            cards: {
+              leadDecisionIds: [decisionId],
+              leadPlan: planCard([entry], decisionId),
+            },
+          });
+        return { entryKey, decisionId, taskId: entry.taskId ?? undefined };
+      },
+      { behavior: 'immediate' },
+    );
   }
 }

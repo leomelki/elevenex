@@ -13,6 +13,7 @@ import { RepoContextResolverService } from '../github/repo-context-resolver.serv
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import { TaskGitService } from '../tasks/task-git.service.js';
 import { OrchestratorBoard } from './board.service.js';
+import { latestLeadTurn } from './chat-records.js';
 import { OrchestratorDecisions } from './decisions.service.js';
 import { OrchestratorOwnership } from './ownership.service.js';
 import { enqueue, fingerprint, touch } from './orchestrator-events.js';
@@ -213,6 +214,9 @@ export class OrchestratorGitJobs
         throw new ConflictException('Request ID already used.');
       return this.view(prior);
     }
+    const host = this.board.active(leadId).sessionId;
+    if (!host) throw new ConflictException('This lead has no active conversation.');
+    const initiatingTurn = latestLeadTurn(this.db, host);
     const target = await this.target(leadId, input).catch((error: unknown) => {
       if (
         error instanceof ConflictException ||
@@ -225,6 +229,9 @@ export class OrchestratorGitJobs
     });
     const row = this.db.transaction((tx) => {
       const lead = this.board.active(leadId);
+      const current = latestLeadTurn(tx, host);
+      if (host !== lead.sessionId || current?.id !== initiatingTurn?.id || current?.delivery?.completed)
+        throw new ConflictException('The lead turn changed during target verification.');
       this.ownership.task(input.taskId, input.ownershipVersion, leadId);
       const approval = requiresGitApproval(input.action, lead.autonomy);
       const inserted = tx

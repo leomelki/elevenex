@@ -114,6 +114,31 @@ The provider still supplies the complete source snapshot for history reads.
 
 The optional `leads` capability on the workspace revision enables named, scope-bound operations for lead creation, ownership, decisions and briefs. The per-window store tracks `leadsRevision` independently of ordinary workspace updates. Bounded `leadChanges` identify affected detail windows and decision or history collections. A client that missed a revision reconciles its visible pages. Lead checkouts stay out of task pages. The [Leads engine guide](../apps/backend/src/orchestrators/README.md) describes the durable records, role boundary and supported host.
 
+The existing `leadMessages` page can report per-message `progress` for a
+public human request. A delivery remains accepted while its final reply is
+being synchronized. Ordinary history reads never start recovery. The explicit
+status action sends `checkMessageId` with `view: 'main'`, the original thread
+root if applicable, `before: id + 1` and `limit: 1`. The engine verifies the
+exact public source and coalesces overlapping checks. It waits briefly for a
+fresh receipt and signals later changes through the existing Lead revision.
+Only a new human submission invokes `leadSendMessage`. The client never
+resends a claimed message to discover its status.
+
+A public message uses the same `leadSendMessage` input whether the host is
+idle or busy. Desktop main includes an internal version marker so older
+desktops keep their original delivery order. The engine can run independent
+messages concurrently within the Lead's resource and approval limits. A
+follow-up in the same thread waits for earlier replies. Side questions
+remain isolated.
+
+Public messages can include a `response` with a stable `sourceMessageId`,
+the exact `resultMessageId` on a completed source, and an optional worker
+`taskId`. Main answers stay on main and thread answers stay under the original
+root. Either end can be outside the current page. Open the exact public
+message using its ID and original root, then check both identities. A newer
+reply in the same discussion does not change this link. The existing
+`progress` field can give a public reason when the user needs to wait.
+
 ### Task changes review
 
 Engines advertising `taskReview` serve task-scoped file lists and diff pages
@@ -140,6 +165,30 @@ and applies the sidebar's agent turn status. Waiting and failed turns count
 toward attention. Detached commands alone do not count as running agents.
 An empty candidate set skips the activity query. Existing navigation revisions
 refresh the counts. Omitting the option preserves the original response.
+
+### Machine Work overview
+
+The optional `WorkspaceRevision.work` capability enables
+`workspaceWorkOverview(scopeId, input)` on the authenticated desktop viewer
+transport. This read uses `POST /api/desktop-workspace/work-overview` to keep
+search text out of URLs. Each request covers one machine and optionally a
+project. `includeLeads` reflects the window's Leads preference. The optional
+`query` searches names across pages, with a 100-character limit. The engine
+reads metadata only and never opens a checkout, provider history or chat.
+
+Omit `section` for the first page of attention, results, progress and recent.
+Subsequent reads specify the section and its opaque `nextCursor`, preserving
+the filters. Each section defaults to 12 items and accepts up to 40. Display
+`count` as a lower bound when `countExact` is false. Use the existing workspace
+revision wait for invalidation. The response carries the engine's `revision`
+and `asOf` time. Discard superseded reads on navigation or scope changes.
+
+The oldest human requests precede failures. A nonblocking question can coexist
+with active work. A Lead's decision and a ready review have distinct keys.
+Only public posts and replies can supply Lead excerpts. An ordinary completion
+records a turn result at its saved time and conveys no task completion claim.
+Destinations identify the existing task, session, decision version, review,
+post or thread. Reading a page never starts a session or acknowledges an item.
 
 ### Sidebar priority sessions
 

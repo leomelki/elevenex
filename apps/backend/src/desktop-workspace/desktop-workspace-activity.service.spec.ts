@@ -82,6 +82,41 @@ describe('bounded workspace sidebar activity', () => {
     navigation = module.get(NavigationEventsService);
   });
   afterEach(async () => module.close());
+  it('distinguishes asynchronous input from approvals and invalidates changes within attention', () => {
+    const target = session(1);
+    const question = { runPhase: 'running', pendingUserInputRequest: {
+      requestId: 'q1', isBlocking: false, questions: [{ question: 'Choose a name?' }],
+    } };
+    emit(1, question);
+    const at = navigation.revision;
+    expect(service.workActivity(target)).toMatchObject({
+      working: true, request: { kind: 'question', blocking: false, key: 'session:1:q1', question: 'Choose a name?' },
+    });
+    emit(1, { ...question, tokens: 10 });
+    expect(navigation.revision).toBe(at);
+    const since = service.workActivity(target).since;
+    emit(1, { ...question, runPhase: 'idle' });
+    expect(service.workActivity(target)).toMatchObject({ working: false, since });
+    expect(navigation.revision).toBeGreaterThan(at);
+    emit(1, { runPhase: 'waiting', pendingPermissionRequest: {
+      requestId: 'q2', toolName: 'AskUserQuestion', input: { questions: [{ question: 'Use UTC?' }] },
+    } });
+    expect(navigation.revision).toBeGreaterThan(at);
+    expect(service.workActivity(target)).toMatchObject({
+      working: false, request: { kind: 'question', blocking: true, question: 'Use UTC?' },
+    });
+    emit(1, { runPhase: 'waiting', pendingPermissionRequest: {
+      requestId: 'q3', toolName: 'Bash', description: 'private command', input: { command: 'secret' },
+    } });
+    expect(service.workActivity(target).request).toEqual({
+      kind: 'permission', key: 'session:1:q3', blocking: true, question: null,
+    });
+    emit(1, { runPhase: 'idle', pendingPrompts: [{}], queuePaused: true });
+    expect(service.workActivity(target)).toMatchObject({ working: false, queuePaused: true });
+    expect(service.workActivity(target).request).toBeUndefined();
+    expect(provider.getHistory).not.toHaveBeenCalled();
+    expect(provider.getRuntimeState).not.toHaveBeenCalled();
+  });
   it.each(['claude', 'codex', 'pi', 'opencode', 'custom-harness'])(
     'normalizes every scalar status for %s without hydrating a runtime', providerId => {
       const target = session(1, { activeAgentProvider: providerId, status: 'active' });

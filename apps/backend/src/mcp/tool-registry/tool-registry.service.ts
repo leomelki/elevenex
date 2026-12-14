@@ -13,7 +13,14 @@ import {
   type ToolDefinition,
 } from './tool.types.js';
 import { envelopeToResult, errorToResult } from './result-envelope.js';
-import { orchestratorAuthority, orchestratorCatalog, noteOrchestratorAction } from './orchestrator-authority.js';
+import {
+  orchestratorAuthority,
+  orchestratorCatalog,
+  noteOrchestratorAction,
+  type CatalogRole,
+} from './orchestrator-authority.js';
+import { eq } from 'drizzle-orm';
+import { leadParallelRequests } from '../../database/schema/index.js';
 import { NavigationEventsService } from '../../navigation/navigation-events.service.js';
 import { normalizeAutonomyMode } from '../../elevenex-agent/meta-agent-prompt.js';
 import {
@@ -56,11 +63,28 @@ export class ToolRegistryService {
   ) {}
 
   /** Register all known tools on a freshly created server. */
-  async catalogRole(token?:string) {
-    return this.services.orchestrators?.callerRole(await this.tokens.resolveSessionId(token)) ?? 'session';
+  async catalogRole(token?: string): Promise<CatalogRole> {
+    const service = this.services.orchestrators;
+    const sessionId = await this.tokens.resolveSessionId(token);
+    const role = service?.callerRole(sessionId) ?? 'session';
+    // Discovery runs before prompt acceptance. A paused or retired coordinator
+    // must not acquire the primary catalog when its execution grant lapses.
+    if (role === 'lead' && sessionId) {
+      const request = service.board.db
+        .select({ id: leadParallelRequests.messageId })
+        .from(leadParallelRequests)
+        .where(eq(leadParallelRequests.sessionId, sessionId))
+        .get();
+      if (request) return 'parallel';
+    }
+    return role;
   }
 
-  registerAll(server: McpServer, toolActivity?: (delta: 1 | -1) => void, role:'lead'|'agent'|'session'='session'): void {
+  registerAll(
+    server: McpServer,
+    toolActivity?: (delta: 1 | -1) => void,
+    role: CatalogRole = 'session',
+  ): void {
     const catalog=orchestratorCatalog(role);
     for (const tool of catalog) {
       this.registerOne(server, tool, toolActivity);
@@ -92,7 +116,16 @@ export class ToolRegistryService {
         // folder. Recheck containment immediately before executing side effects.
         await this.enforceSelfTarget(tool, args, ctx);
         const env = await tool.handler(args, ctx);
-        noteOrchestratorAction(tool,ctx);
+        // Reading back a receipt is not a new coordination action.
+        if (
+          tool.name === 'message_agent' &&
+          env.data &&
+          typeof env.data === 'object' &&
+          'repeated' in env.data &&
+          env.data.repeated === true
+        )
+          return envelopeToResult(env);
+        noteOrchestratorAction(tool, ctx);
         if ((tool.mutates || tool.destructive) && tool.invalidatesNavigation !== false) {
           this.navEvents.invalidate();
         }

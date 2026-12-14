@@ -53,9 +53,11 @@ export class WorkspacePanelNavigation {
   readonly following = linkedSignal({ source: () => [this.boundary(), this.contextKey(), this.followAvailable()], computation: () => false });
   private readonly memoryKey = computed(() => this.workspace.activeProject() + '/' + this.contextKey());
   private readonly context = computed(() => this.contexts().get(this.memoryKey()));
-  readonly open = computed(() => this.pinned() ? this.pinnedOpen() : this.view() ? this.context()?.open ??
+  readonly preferredOpen = computed(() => this.pinned() ? this.pinnedOpen() : this.view() ? this.context()?.open ??
     (this.wideWindow() && this.mainLead() !== null && this.entries().length > 0) : this.workspace.panelOpen());
-  readonly wide = computed(() => this.view() ? this.context()?.wide === true : this.workspace.wideReview());
+  readonly preferredWide = computed(() => this.view() ? this.context()?.wide === true : this.workspace.wideReview());
+  readonly open = computed(() => !this.workspace.overviewOpen() && this.preferredOpen());
+  readonly wide = computed(() => this.open() && this.preferredWide());
   private readonly detail = computed(() => this.leads.details().get(this.mainLead() ?? -1));
   readonly entries = computed(() => this.detail()?.entries ?? []);
   readonly leadTitle = computed(() => this.detail()?.title ?? this.leads.summaries().find(row => row.id === this.mainLead())?.title ?? '');
@@ -170,7 +172,7 @@ export class WorkspacePanelNavigation {
       this.remember({ place });
       if (this.pinned()) this.pinnedPlace.set(place.taskId === null ? null : place);
     });
-    effect(() => this.workspace.followSessionReveals.set(!this.view() && !this.pinned() && this.chatMatches()));
+    effect(() => this.workspace.followSessionReveals.set(!this.workspace.overviewOpen() && !this.view() && !this.pinned() && this.chatMatches()));
   }
 
   setOpen(open: boolean): void {

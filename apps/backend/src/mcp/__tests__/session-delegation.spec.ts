@@ -288,7 +288,10 @@ describe('cross-harness delegation through MCP', () => {
       const prompt = f.parentRuntime.submitPrompt.mock.calls[0][1];
       expect(prompt).toMatch(/^\[Elevenex lead update [a-f0-9-]+\]/);
       expect(prompt).toContain('The browser client is verified. Server validation is pending.');
-      expect(prompt).toContain('give the person a consolidated handoff that turn, even if other work is pending');
+      expect(prompt).toContain('Handle routine coordination silently');
+      expect(prompt).toContain('verified deliverable or unresolved blocker');
+      expect(prompt).toContain('post_lead_message');
+      expect(prompt).toContain('read_report');
       expect(prompt).toContain('notify_user');
       expect(prompt).toContain('write the handoff in your final reply');
     } finally {

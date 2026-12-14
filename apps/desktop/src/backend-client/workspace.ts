@@ -21,6 +21,8 @@ import type {
   WorkspaceCommitSelection,
 } from '@elevenex/shared';
 import { handleForWindow, type TrustedSender } from '../ipc';
+import { readWorkOverviewQuery } from '@elevenex/shared';
+import { parseWorkOverview } from './work-overview';
 import type { BackendClient } from './client';
 import {
   invalidResponse,
@@ -102,6 +104,7 @@ function parseRevision(value: unknown): WorkspaceRevision {
     }) : undefined;
   };
   if (response['taskSearch'] !== undefined && response['taskSearch'] !== true) throw invalidResponse();
+  if (response['work'] !== undefined && response['work'] !== true) throw invalidResponse();
   const appOpens = parseOpens(response['appOpens']);
   const terminalOpens = parseOpens(response['terminalOpens']);
   const rawArtefacts = response['artefactChanges'];
@@ -119,6 +122,7 @@ function parseRevision(value: unknown): WorkspaceRevision {
   }
   return {
     revision, version: 1,
+    ...(response['work'] === true ? { work: true } : {}),
     ...(response['taskSearch'] === true ? { taskSearch: true } : {}),
     ...(terminalOpens?.length ? { terminalOpens } : {}),
     ...(appOpens?.length ? { appOpens } : {}),
@@ -633,6 +637,14 @@ export function registerWorkspaceIpc(
       },
     ),
   );
+  register('workspace:work-overview', (window, scope, input) => {
+    const body = readWorkOverviewQuery(input);
+    // Keep search strings out of URLs. This is a cancellable, coalesced read.
+    return client.execute(window, scope, 'work:' + JSON.stringify(body), false, async (endpoint, signal) =>
+      parseWorkOverview(await requestBackendJson(endpoint, {
+        path: `${base}/work-overview`, method: 'POST', body, limit: 1024 * 1024,
+      }, signal), body));
+  });
   register('workspace:projects', (window, scope, input) => {
     const page = query(input);
     const leadAttention = projectLeadAttention(input);

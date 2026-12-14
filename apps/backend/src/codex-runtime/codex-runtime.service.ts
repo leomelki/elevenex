@@ -34,15 +34,23 @@ import { randomUUID } from 'crypto';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import { claudeToolInteractions, type SessionAgentSelection } from '../database/schema/index.js';
-import { orchestratorThreadConfig } from './codex-orchestrator-policy.js';
-import { bindOrchestratorTurn } from '../orchestrators/chat-records.js';
+import {
+  coordinatorPolicy,
+  orchestratorThreadConfig,
+  requireCoordinatorPolicy,
+} from './codex-orchestrator-policy.js';
 import { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
 import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
+import { PARALLEL_INSTRUCTIONS } from '../orchestrators/parallel-tools.js';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { SessionsService } from '../sessions/sessions.service.js';
-import type { AgentImageInput, AgentPromptOptions } from '../agent-runtime/agent-runtime.types.js';
+import type {
+  AgentHistoryOptions,
+  AgentImageInput,
+  AgentPromptOptions,
+} from '../agent-runtime/agent-runtime.types.js';
 import { markSessionAgentTurn } from '../sessions/session-agent-message.js';
 import { QueuedPromptDispatches } from '../agent-runtime/queued-prompt-dispatches.js';
 import type {
@@ -387,8 +395,13 @@ export class CodexRuntimeService
     this.modelCatalogRetry.stop();
   }
 
-  async getHistory(sessionId: number, options?: { changeDetails?: 'summary' }): Promise<ClaudeTranscriptItem[]> {
-    const saved = await this.loadProviderHistory(sessionId);
+  async getHistory(
+    sessionId: number,
+    options?: AgentHistoryOptions,
+  ): Promise<ClaudeTranscriptItem[]> {
+    options?.signal?.throwIfAborted();
+    const saved = await this.loadProviderHistory(sessionId, options?.signal);
+    options?.signal?.throwIfAborted();
     const state = this.runtimeStates.get(sessionId);
     const history = state?.notices.merge(saved, state.liveItems) ?? saved;
     if (!this.turnChanges) return history;
@@ -396,14 +409,17 @@ export class CodexRuntimeService
     return this.turnChanges.attachHistory(sessionId, 'codex', session.codexSessionId, history, options?.changeDetails);
   }
 
-  private async loadProviderHistory(sessionId: number): Promise<ClaudeTranscriptItem[]> {
+  private async loadProviderHistory(
+    sessionId: number,
+    signal?: AbortSignal,
+  ): Promise<ClaudeTranscriptItem[]> {
     const session = await this.sessionsService.findOne(sessionId);
     const codexSessionId = session.codexSessionId ?? null;
     if (!codexSessionId || codexSessionId === '-1') {
       return [];
     }
     const [history, denials] = await Promise.all([
-      this.historyService.getHistory(codexSessionId),
+      this.historyService.getHistory(codexSessionId, signal),
       this.db
         .select()
         .from(claudeToolInteractions)
@@ -1786,6 +1802,10 @@ export class CodexRuntimeService
     await Promise.race([receipt, completion]);
   }
 
+  pendingTurnRelease(sessionId: number): Promise<void> | undefined {
+    return this.activeRuns.get(sessionId)?.completionPromise;
+  }
+
   private queuePromptIfBusy(
     sessionId: number, prompt: string, images: AgentImageInput[], options: AgentPromptOptions,
   ): boolean {
@@ -1985,6 +2005,7 @@ export class CodexRuntimeService
     let changeCapture: TurnChangeCapture | undefined;
     let completed = false;
     let interrupted = false;
+    let confirmedFinal: { promptId: string; text: string } | undefined;
     try {
       changeCapture = await this.turnChanges?.begin(sessionId, 'codex', resolvedWorktreePath);
       if (!ownsSession() || abortController.signal.aborted || activeRun.interruptRequested) return;
@@ -2002,6 +2023,12 @@ export class CodexRuntimeService
         changeCapture,
         beforeDispatch,
         beforeDispatch ? () => onAccepted?.('running') : undefined,
+        options.onTurnFinal
+          ? (promptId, text) => {
+              confirmedFinal = { promptId, text };
+            }
+          : undefined,
+        beforeDispatch ? options.onDispatchRejected : undefined,
       )) {
         if (!ownsSession() || this.activeRuns.get(sessionId) !== activeRun) {
           break;
@@ -2020,8 +2047,18 @@ export class CodexRuntimeService
       if (!ownsSession()) return;
       if (interrupted || abortController.signal.aborted || activeRun.interruptRequested)
         this.finalizeInterruptedRun(sessionId);
-      else
+      else {
+        if (
+          completed &&
+          confirmedFinal &&
+          !state.lastError &&
+          this.activeRuns.get(sessionId) === activeRun &&
+          !this.unconfirmedStops.has(sessionId)
+        ) {
+          options.onTurnFinal?.(confirmedFinal.promptId, confirmedFinal.text);
+        }
         this.finishRun(sessionId);
+      }
     } catch (error) {
       if (!ownsSession()) return;
       const run = this.activeRuns.get(sessionId);
@@ -2708,7 +2745,6 @@ export class CodexRuntimeService
     cwd: string,
   ): void {
     if (event.type === 'user.message') {
-      if(this.activeRuns.get(sessionId)?.orchestratorHost)bindOrchestratorTurn(this.db,sessionId,event.message.id,event.message.text);
       const existing = state.liveItems.find(item => item.id === event.message.id);
       if (existing?.content === event.message.text) return;
       // Explicitly submitted answers remain tool receipts, including when an
@@ -4042,6 +4078,8 @@ export class CodexRuntimeService
     changeCapture?: TurnChangeCapture,
     beforeDispatch?: () => void,
     accepted?: () => void,
+    confirmFinal?: AgentPromptOptions['onTurnFinal'],
+    rejected?: AgentPromptOptions['onDispatchRejected'],
   ): AsyncGenerator<CodexTurnEvent> {
     this.appServer.addRef();
     const queue: CodexTurnEvent[] = [];
@@ -4079,6 +4117,10 @@ export class CodexRuntimeService
         : null;
     let endStream = false;
     let turnIdFilter: string | null = null;
+    // Older servers omit native identities. Keep those on the history path.
+    let receiptPrompt: string | undefined;
+    let receiptFinal: string | undefined;
+    let confirmedCompletion = false;
     let turnStartSent = false;
     let turnStartAcknowledged = false;
     const pendingNotifications: CodexAppServerNotification[] = [];
@@ -4130,6 +4172,21 @@ export class CodexRuntimeService
           return;
         }
         if (!matchesTurn(params)) return;
+        if (
+          confirmFinal &&
+          (notification.method === 'item/started' ||
+            notification.method === 'item/completed')
+        ) {
+          const receipt = record(notification.params);
+          const prompt = codexUserMessage(receipt.item);
+          if (prompt && prompt.id !== receiptPrompt) {
+            receiptPrompt =
+              turnIdFilter && receipt.turnId === turnIdFilter
+                ? prompt.id
+                : undefined;
+            receiptFinal = undefined;
+          }
+        }
       }
       switch (notification.method) {
         case 'serverRequest/resolved': {
@@ -4216,6 +4273,10 @@ export class CodexRuntimeService
           } else if (turnStatus === 'interrupted') {
             push({ type: 'turn.interrupted' });
           } else {
+            confirmedCompletion =
+              turnStatus === 'completed' &&
+              !!turnIdFilter &&
+              record(record(notification.params).turn).id === turnIdFilter;
             push({ type: 'turn.completed', usage: lastUsage });
           }
           endStream = true;
@@ -4289,6 +4350,16 @@ export class CodexRuntimeService
             planText,
             { isFinal: true },
           );
+          if (
+            confirmFinal &&
+            receiptPrompt &&
+            item?.type === 'agent_message' &&
+            item.assistantPhase === 'final'
+          )
+            receiptFinal =
+              record(notification.params).turnId === turnIdFilter
+                ? item.text
+                : undefined;
           if (item) push({ type: 'item.completed', item });
           if (item?.type === 'agent_message') messagePhases.delete(item.id);
           return;
@@ -4489,20 +4560,21 @@ export class CodexRuntimeService
         state.planMode = policy.planMode;
       }
       const isLead = session.workspaceRole === 'lead_checkout';
-      const hostRun=this.activeRuns.get(sessionId);
-      if (hostRun) hostRun.orchestratorHost = isLead;
+      let parallel = false;
       if (isLead) {
         if (!this.leadCheckout) throw new Error('Lead checkout not available.');
-        await this.leadCheckout.refresh(sessionId, signal);
+        parallel =
+          (await this.leadCheckout.refresh(sessionId, signal)) === 'parallel';
         state.planMode = false;
-        state.selectedPermissionMode = 'bypassPermissions';
+        if (!parallel) state.selectedPermissionMode = 'bypassPermissions';
       }
-      const permissionOptions = state.planMode
-        ? {
-            sandboxMode: 'read-only' as const,
-            approvalPolicy: 'never' as const,
-          }
-        : this.mapPermissionMode(state.selectedPermissionMode);
+      const permissionOptions =
+        state.planMode || parallel
+          ? {
+              sandboxMode: 'read-only' as const,
+              approvalPolicy: 'never' as const,
+            }
+          : this.mapPermissionMode(state.selectedPermissionMode);
       const artefactDirectory = !isLead && !isMission && session.workspaceId && permissionOptions.sandboxMode !== 'read-only'
         ? await resolveNativeArtefactDirectory(this.db, sessionId, session.workspaceId, worktreePath)
           .catch(error => {
@@ -4511,11 +4583,15 @@ export class CodexRuntimeService
           })
         : undefined;
       if (signal.aborted) return;
-      const instructions = isLead ? ORCHESTRATOR_INSTRUCTIONS : isMission
-        ? buildMetaAgentPrompt(session.agentAutonomyMode)
-        : artefactDirectory
-          ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
-          : SESSION_TOOL_INSTRUCTIONS;
+      const instructions = parallel
+        ? PARALLEL_INSTRUCTIONS
+        : isLead
+          ? ORCHESTRATOR_INSTRUCTIONS
+          : isMission
+            ? buildMetaAgentPrompt(session.agentAutonomyMode)
+            : artefactDirectory
+              ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
+              : SESSION_TOOL_INSTRUCTIONS;
       const sandboxPolicies = {
         'read-only': { type: 'readOnly' },
         'workspace-write': {
@@ -4533,6 +4609,17 @@ export class CodexRuntimeService
       const approvalsReviewer = permissionOptions.approvalsReviewer ?? 'user';
       const serviceTier = state.fastMode ? 'fast' : null;
       const mcpAgentToken = await this.mcpAgentTokens.ensureToken(sessionId);
+      const coordinator = parallel
+        ? coordinatorPolicy(
+            sessionId,
+            (
+              await this.appServer.request<{ config: Record<string, unknown> }>(
+                'config/read',
+                { cwd: worktreePath, includeLayers: false },
+              )
+            ).config,
+          )
+        : undefined;
       if (signal.aborted) return;
 
       // Load or create the thread before dispatching the turn. Calling
@@ -4546,10 +4633,17 @@ export class CodexRuntimeService
           : {}),
         serviceTier,
         developerInstructions: instructions,
-        sandbox: permissionOptions.sandboxMode,
+        ...(coordinator
+          ? { permissions: coordinator.profile, runtimeWorkspaceRoots: [] }
+          : { sandbox: permissionOptions.sandboxMode }),
         approvalPolicy: approvalMap[permissionOptions.approvalPolicy],
         approvalsReviewer,
-        config: isLead ? orchestratorThreadConfig(this.elevenexMcpConfig(mcpAgentToken)) : this.elevenexMcpConfig(mcpAgentToken),
+        config: isLead
+          ? orchestratorThreadConfig(
+              this.elevenexMcpConfig(mcpAgentToken),
+              coordinator,
+            )
+          : this.elevenexMcpConfig(mcpAgentToken),
       };
 
       const startFreshThread = async (): Promise<string> => {
@@ -4557,8 +4651,14 @@ export class CodexRuntimeService
           'thread/start',
           {
             ...commonThreadParams,
+            ...(coordinator && {
+              environments: [],
+              selectedCapabilityRoots: [],
+            }),
           },
         );
+        if (coordinator)
+          requireCoordinatorPolicy(response, coordinator.profile);
         const newId =
           typeof response.thread?.id === 'string' ? response.thread.id : null;
         if (!newId) {
@@ -4569,11 +4669,13 @@ export class CodexRuntimeService
 
       if (threadIdFilter) {
         try {
-          await this.appServer.request('thread/resume', {
+          const resumed = await this.appServer.request('thread/resume', {
             threadId: threadIdFilter,
             excludeTurns: true,
             ...commonThreadParams,
           });
+          if (coordinator)
+            requireCoordinatorPolicy(resumed, coordinator.profile);
           // thread/resume does NOT emit a thread/started notification
           // (unlike thread/start) — emit our own so handleCodexEvent runs
           // emitSessionMetadata and the frontend sees a populated header.
@@ -4617,13 +4719,20 @@ export class CodexRuntimeService
       contextModel = state.selectedModel ?? this.codexDefaultModel ?? 'unknown';
       beforeDispatch?.();
       turnStartSent = true;
-      const turnStart = await this.appServer.request<CodexTurnStartResult>(
-        'turn/start',
-        {
+      const turnStart = await this.appServer
+        .request<CodexTurnStartResult>('turn/start', {
           threadId: threadIdFilter,
           input,
           cwd: worktreePath,
-          sandboxPolicy: sandboxPolicies[permissionOptions.sandboxMode],
+          ...(coordinator
+            ? {
+                permissions: coordinator.profile,
+                runtimeWorkspaceRoots: [],
+                environments: [],
+              }
+            : {
+                sandboxPolicy: sandboxPolicies[permissionOptions.sandboxMode],
+              }),
           approvalPolicy: approvalMap[permissionOptions.approvalPolicy],
           // Reviewer selection is sticky too; explicitly reset it when
           // leaving auto mode instead of retaining the earlier reviewer.
@@ -4632,8 +4741,23 @@ export class CodexRuntimeService
           // on every turn; null clears a previous fast tier when Fast is off.
           serviceTier,
           ...this.buildCollaborationModeParams(state, instructions),
-        },
-      );
+        })
+        .catch((error: unknown) => {
+          // Only a matching JSON-RPC validation rejection proves that no turn
+          // began. Preserve uncertain delivery on any evidence of acceptance.
+          if (
+            error instanceof CodexAppServerResponseError &&
+            (error.code === -32600 ||
+              error.code === -32601 ||
+              error.code === -32602) &&
+            !pendingNotifications.some(
+              (n) =>
+                n.method.startsWith('turn/') || n.method.startsWith('item/'),
+            )
+          )
+            rejected?.();
+          throw error;
+        });
       const startedTurnId = turnStart.turn?.id;
       if (typeof startedTurnId === 'string' && startedTurnId) {
         accepted?.();
@@ -4659,6 +4783,13 @@ export class CodexRuntimeService
         }
         const event = queue.shift()!;
         yield event;
+        if (
+          event.type === 'turn.completed' &&
+          confirmedCompletion &&
+          receiptPrompt &&
+          receiptFinal?.trim()
+        )
+          confirmFinal?.(receiptPrompt, receiptFinal);
         if (
           event.type === 'turn.completed' ||
           event.type === 'turn.failed' ||

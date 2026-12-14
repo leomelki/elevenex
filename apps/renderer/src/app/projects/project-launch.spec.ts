@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { jumpHome, settleMark } from './project-launch';
 
 describe('Project launch ownership', () => {
+  const originalMedia = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
   const originalAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'animate');
   beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })));
   afterEach(() => {
+    if (originalMedia) Object.defineProperty(globalThis, 'matchMedia', originalMedia);
+    else Reflect.deleteProperty(globalThis, 'matchMedia');
     if (originalAnimate) Object.defineProperty(HTMLElement.prototype, 'animate', originalAnimate);
     else Reflect.deleteProperty(HTMLElement.prototype, 'animate');
     document.body.replaceChildren();

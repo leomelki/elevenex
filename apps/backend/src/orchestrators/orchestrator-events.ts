@@ -76,6 +76,14 @@ export function enqueue(
   event: OrchestratorEvent,
 ) {
   if (!lead.sessionId) return;
+  // Launch receipts, elapsed-time observations and already published replies
+  // stay inspectable without starting a model turn just to check progress.
+  const informational =
+    event.kind === 'task_started' ||
+    event.kind === 'parallel_result' ||
+    event.kind === 'quiet' ||
+    event.kind === 'long_command';
+  const now = new Date().toISOString();
   db.insert(sessionCompletionNotices)
     .values({
       orchestratorId: lead.id,
@@ -83,13 +91,14 @@ export function enqueue(
       ownershipVersion: event.ownershipVersion,
       recipientId: lead.sessionId,
       sessionId: event.sessionId ?? lead.sessionId,
-      state: 'ready',
+      state: informational ? 'consumed' : 'ready',
+      processedAt: informational ? now : null,
       outcome: event.kind === 'failed' ? 'failed' : 'completed',
       eventKey: `${lead.id}:${event.key}`,
       kind: event.kind,
       payload: event.summary.slice(0, 1500),
       replyText: event.report?.slice(0, 8000),
-      createdAt: new Date().toISOString(),
+      createdAt: now,
     })
     .onConflictDoNothing({ target: sessionCompletionNotices.eventKey })
     .run();

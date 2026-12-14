@@ -1,4 +1,5 @@
 import { CodexHistoryService } from './codex-history.service.js';
+import fs from 'node:fs';
 import { appendFile, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -989,6 +990,41 @@ describe('CodexHistoryService', () => {
     }
   });
 
+  it('closes a cancelled rollout stream and can read the complete snapshot on the next check', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-history-cancel-'));
+    const controller = new AbortController();
+    const open = fs.createReadStream;
+    const streams = jest.spyOn(fs, 'createReadStream');
+    try {
+      const service = new CodexHistoryService(root);
+      await writeFile(
+        join(root, 'thread-cancel.jsonl'),
+        jsonl([
+          { type: 'session_meta', payload: { id: 'cancel' } },
+          ...turnRecords('saved', 'check the answer'),
+        ]),
+      );
+      const closed = new Promise<string | undefined>((resolve) => {
+        streams.mockImplementationOnce((path, options) => {
+          const stream = open(path, options);
+          stream.once('open', () => controller.abort());
+          stream.once('close', () => resolve(stream.errored?.name));
+          return stream;
+        });
+      });
+      await expect(
+        service.getHistory('cancel', controller.signal),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(closed).resolves.toBe('AbortError');
+      expect(
+        (await service.getHistory('cancel')).map((item) => item.content),
+      ).toEqual(['check the answer', 'answer: check the answer']);
+    } finally {
+      streams.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('reuses a resolved rollout and reloads history after appends and replacement', async () => {
     const root = await mkdtemp(join(tmpdir(), 'codex-history-cache-'));
     try {
@@ -1092,6 +1128,57 @@ describe('CodexHistoryService', () => {
   function jsonl(records: unknown[]) {
     return records.map((record) => JSON.stringify(record)).join('\n') + '\n';
   }
+
+  it('keeps Lead Activity and legacy history anchors across large native tool receipts', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-lead-history-'));
+    try {
+      const path = join(root, 'rollout-lead.jsonl');
+      const tool = {
+        type: 'event_msg',
+        payload: {
+          type: 'item_completed',
+          item: {
+            type: 'McpToolCall',
+            id: 'tool',
+            tool: 'read_report',
+            result: { content: [{ type: 'text', text: 'é'.repeat(100_000) }] },
+          },
+        },
+      };
+      const first = turnRecords('first', 'Initial goal');
+      const last = turnRecords('last', 'Follow up');
+      await writeFile(
+        path,
+        jsonl([first[0], first[1], first[2], tool, first[3]]) +
+          '\r\n{incomplete}\r\n' +
+          jsonl(last).trimEnd(),
+      );
+      const service = new CodexHistoryService(root);
+      const history = await service.getHistory('lead');
+      expect(
+        history.find((item) => item.kind === 'tool_result')?.content,
+      ).toHaveLength(100_000);
+      const latest = history.findLast((item) => item.kind === 'user')!;
+      expect(latest.transcriptMessageId).toBe('codex-record:7');
+      const activity = chatWindow(history, [], {
+        loadingMode: 'progressive',
+        opening: true,
+        leadCards: (id) => (id === latest.id ? { leadDecisionIds: [17] } : {}),
+      });
+      expect(
+        activity?.items.find((item) => item.id === latest.id)?.leadDecisionIds,
+      ).toEqual([17]);
+      expect(activity?.items.at(-1)?.text).toBe('answer: Follow up');
+      expect(
+        chatWindow(history, [], { loadingMode: 'window' })?.items.at(-1)?.id,
+      ).toBe(history.at(-1)?.id);
+      expect(
+        chatWindow(history, [], { before: latest.id })?.items.at(-1)?.text,
+      ).toBe('answer: Initial goal');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 
   it('replays rollbacks without renumbering surviving edit and fork anchors', async () => {
     const root = await mkdtemp(join(tmpdir(), 'codex-history-'));

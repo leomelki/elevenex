@@ -6,6 +6,20 @@ h1 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-spa
 .tool-search span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tool-search ex-kbd { flex: none; white-space: nowrap; }
 .tool-search:hover { color: var(--ink); background: var(--surface-raised); }
+.workspace-links { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-inline: var(--space-1); }
+.overview { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; min-height: var(--row-height); padding: var(--space-1) var(--space-2); background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--ink); font: inherit; font-size: var(--text-ui-size); font-weight: var(--text-title-weight); cursor: pointer; }
+.overview span { flex: 1; overflow: hidden; white-space: nowrap; text-align: left; text-overflow: ellipsis; }
+.overview:hover { background: var(--surface-sunken); }
+.overview[aria-current] { color: var(--accent); background: var(--accent-soft); }
+.overview:disabled { opacity: .5; cursor: default; }
+.overview .attention { flex: none; width: var(--space-2); height: var(--space-2); border-radius: var(--radius-full); background: var(--attention); }
+@container workspace-sidebar (max-width: 220px) {
+  .overview { padding-inline: var(--space-1); gap: var(--space-1); }
+  .tool-search ex-kbd { display: none; }
+}
+@container workspace-sidebar (max-width: 190px) {
+  .overview ex-icon { display: none; }
+}
 header > h1 { padding-inline: var(--space-1); }
 .project-title { display: flex; flex: 1; align-items: center; min-width: 0; gap: var(--space-1); min-height: var(--row-height); background: none; border: 0; border-radius: var(--radius-sm); padding: var(--space-1); color: var(--ink); cursor: pointer; text-align: left; transition: background var(--dur-fast) var(--ease-out); }
 .project-title:hover:not(:disabled) { background: var(--surface-sunken); }

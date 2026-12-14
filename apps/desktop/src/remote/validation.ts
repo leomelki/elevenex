@@ -78,8 +78,19 @@ function environmentContext(value: unknown, workspace: (value: unknown) => Works
     cursor: input['cursor'] === null ? null : text(input['cursor'], 1024, true),
     ...(view === undefined ? {} : { workspace: view }) };
 }
+function workspaceDestination(value: unknown): WorkspaceViewState['destination'] {
+  if (value === undefined) return undefined;
+  const input = object(value, ['kind', 'projectId', 'leadId', 'rootId']);
+  if (input['kind'] === 'overview' && Object.keys(input).length === 1) return { kind: 'overview' };
+  if (input['kind'] !== 'lead') throw new Error('Invalid workspace destination');
+  return {
+    kind: 'lead', projectId: domainId(input['projectId']), leadId: domainId(input['leadId']),
+    ...(input['rootId'] === undefined ? {} : { rootId: domainId(input['rootId']) }),
+  };
+}
 function workspaceView(value: unknown): WorkspaceViewState {
-  const input = object(value, ['panel', 'panelOpen', 'wideReview', 'closed', 'focused', 'filter', 'projectCursor', 'taskCursor', 'collapsedTaskIds', 'projectSessions']);
+  const input = object(value, ['panel', 'panelOpen', 'wideReview', 'closed', 'focused', 'filter', 'projectCursor', 'taskCursor', 'collapsedTaskIds', 'projectSessions', 'destination']);
+  const destination = workspaceDestination(input['destination']);
   const migratedActions = input['panel'] === 'actions';
   const panel = migratedActions ? 'terminal' : input['panel'], filter = input['filter'];
   if (panel !== 'terminal' && panel !== 'changes' && panel !== 'artefacts' && panel !== 'code' && panel !== 'browser' && panel !== 'apps') throw new Error('Invalid workspace panel');
@@ -102,7 +113,7 @@ function workspaceView(value: unknown): WorkspaceViewState {
   return { panel, filter, panelOpen: flag('panelOpen'), wideReview: flag('wideReview'), closed: flag('closed'), focused: flag('focused'),
     projectCursor: input['projectCursor'] === null ? null : text(input['projectCursor'], 1024),
     taskCursor: input['taskCursor'] === null ? null : text(input['taskCursor'], 1024),
-    ...(collapsedTaskIds && { collapsedTaskIds }), ...(projectSessions && { projectSessions }) };
+    ...(destination && { destination }), ...(collapsedTaskIds && { collapsedTaskIds }), ...(projectSessions && { projectSessions }) };
 }
 export function forward(value: unknown): RemoteForwardInput {
   const input = object(value, ['remotePort', 'localPort', 'label']);

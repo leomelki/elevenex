@@ -203,6 +203,7 @@ import type {
   AgentAuthStatus,
   AgentForkConversationRequest,
   AgentForkConversationResult,
+  AgentHistoryOptions,
   AgentPlanUsage,
   AgentProviderModelCatalogPayload,
   AgentPromptOptions,
@@ -735,14 +736,22 @@ export class ClaudeRuntimeService
     }
   }
 
-  async getHistory(sessionId: number, options?: { changeDetails?: 'summary' }): Promise<ClaudeTranscriptItem[]> {
-    const history = await this.loadProviderHistory(sessionId);
+  async getHistory(
+    sessionId: number,
+    options?: AgentHistoryOptions,
+  ): Promise<ClaudeTranscriptItem[]> {
+    options?.signal?.throwIfAborted();
+    const history = await this.loadProviderHistory(sessionId, options?.signal);
+    options?.signal?.throwIfAborted();
     if (!this.turnChanges) return history;
     const session = await this.sessionsService.findOne(sessionId);
     return this.turnChanges.attachHistory(sessionId, 'claude', session.claudeSessionId, history, options?.changeDetails);
   }
 
-  private async loadProviderHistory(sessionId: number): Promise<ClaudeTranscriptItem[]> {
+  private async loadProviderHistory(
+    sessionId: number,
+    signal?: AbortSignal,
+  ): Promise<ClaudeTranscriptItem[]> {
     const session = await this.sessionsService.findOne(sessionId);
     const state = this.ensureSessionState(sessionId, session);
     if (!session.claudeSessionId || session.claudeSessionId === '-1') {
@@ -762,7 +771,9 @@ export class ClaudeRuntimeService
       session.transcriptWorktreePath ?? session.worktreePath,
       session.claudeSessionId,
       interactionsByToolUseId,
+      signal,
     );
+    signal?.throwIfAborted();
     if (transcriptHistory.length > 0) {
       return state.notices.merge(transcriptHistory, state.liveItems);
     }
@@ -7956,11 +7967,13 @@ export class ClaudeRuntimeService
     worktreePath: string,
     claudeSessionId: string,
     interactionsByToolUseId: Map<string, ClaudeToolInteractionSummary>,
+    signal?: AbortSignal,
   ): Promise<ClaudeTranscriptItem[]> {
     const transcriptPath = await this.findTranscriptPath(
       worktreePath,
       claudeSessionId,
     );
+    signal?.throwIfAborted();
 
     if (!transcriptPath) {
       this.recordHistorySnapshot(
@@ -7974,10 +7987,13 @@ export class ClaudeRuntimeService
     try {
       const normalized = await this.transcriptHistoryCache.read(
         transcriptPath,
-        async () =>
+        async (loadSignal) =>
           this.normalizeTranscriptRecords(
-            await this.loadTranscriptRecords(transcriptPath),
+            await this.loadTranscriptRecords(transcriptPath, loadSignal),
           ),
+        undefined,
+        undefined,
+        signal,
       );
       // Decisions live in SQLite and can change without a transcript append.
       // Attach them after cache retrieval so permission feedback stays fresh.
@@ -7993,6 +8009,7 @@ export class ClaudeRuntimeService
       );
       return normalized;
     } catch (error) {
+      signal?.throwIfAborted();
       this.logger.warn(
         `Failed to load Claude transcript fallback for session ${sessionId}: ${String(error)}`,
       );
@@ -9051,8 +9068,9 @@ export class ClaudeRuntimeService
 
   private async loadTranscriptRecords(
     transcriptPath: string,
+    signal?: AbortSignal,
   ): Promise<ClaudeTranscriptRecord[]> {
-    const raw = await readFile(transcriptPath, 'utf8');
+    const raw = await readFile(transcriptPath, { encoding: 'utf8', signal });
     const records: ClaudeTranscriptRecord[] = [];
     for (const line of raw.split(/\r?\n/)) {
       const trimmed = line.trim();

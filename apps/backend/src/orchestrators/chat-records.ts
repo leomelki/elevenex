@@ -1,15 +1,17 @@
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { LeadPlanEntry, SessionChatRecord } from '@elevenex/shared';
 import type { DrizzleDB } from '../database/database.provider.js';
 import {
   orchestratorTurns as turns,
+  leadMessages,
+  orchestrators,
   sessionCompletionNotices as notices,
   orchestratorPlanEntries as entries,
   sessions,
 } from '../database/schema/index.js';
 import { readContinuation } from './continuation-prompt.js';
 
-type Cards = Pick<
+export type Cards = Pick<
   SessionChatRecord,
   'leadUpdate' | 'leadPlan' | 'leadGoal' | 'leadDecisionIds' | 'leadHandoff' | 'leadContinuation'
 >;
@@ -20,7 +22,7 @@ type Action = NonNullable<
 /** The native prompt ID is stable across compact history and live replay. Only a
  * batch the outbox claimed for this recipient can become an activity line. */
 export function bindOrchestratorTurn(
-  db: Pick<DrizzleDB, 'select' | 'insert'>,
+  db: Pick<DrizzleDB, 'select' | 'insert' | 'update'>,
   sessionId: number,
   promptId: string,
   text: string,
@@ -45,7 +47,7 @@ export function bindOrchestratorTurn(
         and(
           eq(notices.wakeId, wake[1]),
           eq(notices.recipientId, sessionId),
-          inArray(notices.state, ['accepted', 'dispatching']),
+          inArray(notices.state, ['accepted', 'dispatching', 'unconfirmed']),
         ),
       )
       .orderBy(notices.id)
@@ -64,16 +66,48 @@ export function bindOrchestratorTurn(
       ...(row.taskId ? { taskId: row.taskId } : {}),
     }));
   }
-  return db.insert(turns)
+  const host = db.select({ id: orchestrators.id }).from(orchestrators)
+    .where(eq(orchestrators.sessionId, sessionId)).get();
+  // Match a receipt reserved before dispatch. Text alone never selects a thread.
+  const token = /^\[Elevenex lead message ([a-f0-9-]{36})\]/.exec(text)?.[1];
+  const claim = host && token ? db.select({ id: leadMessages.id }).from(leadMessages)
+    .where(and(eq(leadMessages.leadId, host.id), eq(leadMessages.side, false),
+      eq(leadMessages.hostSessionId, sessionId), eq(leadMessages.promptId, 'claim:' + token),
+      inArray(leadMessages.delivery, ['dispatching', 'accepted', 'unconfirmed'])))
+    .get() : undefined;
+  // Late provider events for stopped or consumed deliveries must never
+  // be reclassified as new top-level turns.
+  if ((token && !claim) || (wake && !events.length)) return false;
+  const inserted = db.insert(turns)
     .values({
       sessionId,
       promptId,
+      delivery: host ? {
+        leadId: host.id,
+        ...(claim && { messageId: claim.id }),
+        ...(events.length && wake ? { wakeId: wake[1] } : {}),
+      } : null,
       cards: events.length
         ? { leadUpdate: { notable: false, events } }
         : continuation(db, sessionId, text),
     })
     .onConflictDoNothing()
     .run().changes > 0;
+  if (inserted && claim) {
+    db.update(leadMessages).set({ promptId, delivery: 'accepted', error: null })
+      .where(eq(leadMessages.id, claim.id)).run();
+  }
+  if (!inserted && host && wake && events.length) {
+    // A pre-threading installation may have persisted the native prompt
+    // and its cards before shutting down with this exact batch accepted.
+    const saved = db.select().from(turns).where(and(
+      eq(turns.sessionId, sessionId), eq(turns.promptId, promptId), isNull(turns.delivery),
+    )).get();
+    if (saved?.cards.leadUpdate?.events.some(e => events.some(event => event.id === e.id)))
+      db.update(turns).set({ delivery: { leadId: host.id, wakeId: wake[1] } })
+        .where(and(eq(turns.id, saved.id), isNull(turns.delivery))).run();
+  }
+  return inserted;
 }
 /** A hand-over names an earlier conversation of the same lead, never another workspace's session. */
 function continuation(
@@ -91,26 +125,26 @@ function continuation(
     ? { leadContinuation: card }
     : {};
 }
+export function latestLeadTurn(db: Pick<DrizzleDB, 'select'>, sessionId: number) {
+  return db.select().from(turns).where(eq(turns.sessionId, sessionId))
+    .orderBy(desc(turns.id)).limit(1).get();
+}
+
 export function annotateTurn(
   db: DrizzleDB,
   sessionId: number,
   change: {
     action?: Action;
     notable?: boolean;
+    milestone?: string;
     decisionId?: number;
     plan?: Cards['leadPlan'];
     goal?: Cards['leadGoal'];
     handoff?: Cards['leadHandoff'];
   },
 ) {
-  const turn = db
-    .select()
-    .from(turns)
-    .where(eq(turns.sessionId, sessionId))
-    .orderBy(desc(turns.id))
-    .limit(1)
-    .get();
-  if (!turn) return false;
+  const turn = latestLeadTurn(db, sessionId);
+  if (!turn || turn.delivery?.completed) return false;
   const { leadUpdate, ...others } = turn.cards;
   const actions = new Set(leadUpdate?.actions);
   if (change.action) actions.add(change.action);
@@ -141,7 +175,12 @@ export function annotateTurn(
         }
       : {}),
   };
-  db.update(turns).set({ cards }).where(eq(turns.id, turn.id)).run();
+  db.update(turns).set({
+    cards,
+    ...(change.milestone && turn.delivery
+      ? { delivery: { ...turn.delivery, milestone: change.milestone.slice(0, 1200) } }
+      : {}),
+  }).where(eq(turns.id, turn.id)).run();
   return true;
 }
 export function planCard(

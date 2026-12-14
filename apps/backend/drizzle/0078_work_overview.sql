@@ -1,0 +1,5 @@
+CREATE INDEX `workspaces_work_idx` ON `workspaces` (`task_state`,`created_at`,`id`) WHERE role = 'task' and is_default = 0 and archived_at is null;--> statement-breakpoint
+CREATE INDEX `sessions_work_results_idx` ON `sessions` (`last_completion_at`,`id`) WHERE surface = 'session' and is_temporary = 0 and status != 'archived' and last_completion_at is not null and has_unreviewed_completion = 1;--> statement-breakpoint
+CREATE INDEX `sessions_work_recent_idx` ON `sessions` (`last_completion_at`,`id`) WHERE surface = 'session' and is_temporary = 0 and status != 'archived' and last_completion_at is not null and has_unreviewed_completion = 0;--> statement-breakpoint
+CREATE INDEX `sessions_work_created_idx` ON `sessions` (`created_at`,`id`) WHERE surface = 'session' and is_temporary = 0 and status != 'archived' and last_completion_at is null;--> statement-breakpoint
+CREATE INDEX `lead_message_author_idx` ON `lead_messages` (`lead_id`,`side`,`author`,`id`);

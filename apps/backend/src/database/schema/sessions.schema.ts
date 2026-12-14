@@ -127,6 +127,14 @@ export const sessions = sqliteTable(
     ),
     index('sessions_workspace_unseen_idx').on(table.workspaceId, table.id)
       .where(sql`has_unreviewed_completion = 1 and last_completion_at is not null`),
+    // The Work view seeks by time across workspaces. Keep archived history
+    // and temporary tabs out of all three candidate lists.
+    index('sessions_work_results_idx').on(table.lastCompletionAt, table.id)
+      .where(sql`surface = 'session' and is_temporary = 0 and status != 'archived' and last_completion_at is not null and has_unreviewed_completion = 1`),
+    index('sessions_work_recent_idx').on(table.lastCompletionAt, table.id)
+      .where(sql`surface = 'session' and is_temporary = 0 and status != 'archived' and last_completion_at is not null and has_unreviewed_completion = 0`),
+    index('sessions_work_created_idx').on(table.createdAt, table.id)
+      .where(sql`surface = 'session' and is_temporary = 0 and status != 'archived' and last_completion_at is null`),
     index('sessions_workspace_activity_idx').on(
       table.workspaceId,
       table.surface,

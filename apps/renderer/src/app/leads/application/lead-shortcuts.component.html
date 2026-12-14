@@ -4,10 +4,17 @@
       [cdkMenuTriggerFor]="switcher" (cdkMenuOpened)="loadTargets()" [disabled]="!leads.scopeId()">
       <ex-icon name="lead" [size]="14" /><span>{{ model.header()?.project.name }}</span><ex-icon name="chevron-down" [size]="11" />
     </button>
+    @if (threaded()) {
+      <button type="button" [attr.aria-pressed]="activity()" aria-label="Activity and history" exTooltip="Activity, history and agent settings" (click)="toggleActivity.emit()">
+        <ex-icon name="clock" [size]="13" /><span>Activity</span>
+      </button>
+    }
+    @if (!threaded() || activity()) {
     <button type="button" aria-label="Jump to a reply" exTooltip="Jump to a reply in this conversation"
       [cdkMenuTriggerFor]="history" [disabled]="!replies().length">
       <ex-icon name="chat" [size]="13" /><span>Replies</span><b>{{ replies().length }}</b><ex-icon name="chevron-down" [size]="11" />
     </button>
+    }
     @if (current.state !== 'closed' && tasks().length && tools.peek()) {
       <i aria-hidden="true"></i>
       @if (workspace.taskReviewAvailable()) {

@@ -21,6 +21,7 @@
         @case ('decision') {
           @if (currentDecision(); as decision) {
             <ex-decision-card variant="focus" idPrefix="queue" [readOnly]="stale()" [decision]="decision" [lifecycle]="lifecycle()" [now]="now()"
+              [initialDraft]="initialDraft()" (draftChange)="draftChange.emit($event)"
               [reviewAvailable]="reviewAvailable()" [reviewProgress]="reviewProgress()" [approvalNote]="approvalNote()"
               (approvalNoteChange)="approvalNoteChange.emit($event)" (reviewRequested)="reviewRequested.emit($event)"
               (answer)="!stale() && answer.emit($event)" (openLead)="openLead.emit($event)" (openSource)="openSession.emit($event)"
@@ -81,6 +82,16 @@
           </div>
         }
       }
+    } @else if (currentKey()?.startsWith('decision:')) {
+      <div class="item-card">
+        @if (decisionLoading()) {
+          <p role="status">Loading decision…</p>
+        } @else {
+          <h3 #itemHeading tabindex="-1">Decision unavailable</h3>
+          <p class="problem" role="alert">{{ decisionError() || 'This decision is no longer available.' }}</p>
+          <button exButton size="sm" type="button" (click)="retryDecision.emit(currentKey()!.slice(9))">Retry</button>
+        }
+      </div>
     } @else {
       <div class="empty">
         <ex-status-glyph status="done" [size]="20" aria-hidden="true" />

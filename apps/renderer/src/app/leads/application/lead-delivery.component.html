@@ -1,0 +1,45 @@
+@if (phase(); as state) {
+  <div class="receipt" [attr.data-delivery-phase]="state" [class.uncertain]="state === 'unconfirmed'">
+    <div class="line">
+      <span class="label" role="status">
+        @switch (state) {
+          @case ('waiting') { <ex-icon name="clock" [size]="13" /> }
+          @case ('queued') { <ex-icon name="clock" [size]="13" /> }
+          @case ('accepted') { <ex-icon name="check" [size]="14" /> }
+          @case ('unconfirmed') { <ex-status-glyph status="attention" [size]="13" aria-hidden="true" /> }
+          @default { <ex-status-glyph status="running" [size]="13" aria-hidden="true" /> }
+        }
+        {{ labels[state] }}
+      </span>
+      @if (state === 'queued' && paused()) { <span>Lead paused</span> }
+      @if (age(); as update) {
+        <time [attr.datetime]="message().progress?.updatedAt">
+          <span aria-hidden="true">· {{ update.short }}</span>
+          <span class="visually-hidden">Updated {{ update.full }}</span>
+        </time>
+      }
+      @if (state !== 'queued') {
+        <span class="actions">
+          <button exButton size="sm" variant="ghost" data-check-delivery
+            [attr.aria-disabled]="lane().loading() || offline() || null" (click)="check()">{{ checking() ? 'Checking…' : 'Check status' }}</button>
+          @if (activity(); as label) {
+            <button exButton size="sm" variant="ghost" data-open-activity [disabled]="offline()"
+              (click)="activityRequested.emit(message())">{{ label }} <ex-icon name="forward" [size]="12" /></button>
+          }
+        </span>
+      }
+    </div>
+    @if (milestone(); as update) {
+      <p data-delivery-milestone aria-live="polite">{{ update }}</p>
+    } @else if (message().progress?.reason; as reason) {
+      <p>{{ reason }}</p>
+    } @else if (state === 'accepted') {
+      <p>Waiting for a reply to this message.</p>
+    } @else if (state === 'syncing') {
+      <p>The lead received this message. Waiting for the final update.</p>
+    } @else if (state === 'unconfirmed') {
+      <p>Your message is saved. The lead may already have it. Check its status before continuing.</p>
+    }
+    @if (feedback(); as note) { <p role="status">{{ note }}</p> }
+  </div>
+}

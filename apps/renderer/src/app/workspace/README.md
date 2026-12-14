@@ -63,6 +63,59 @@ their target conversation, including read-only history for finished tasks.
 Old contexts without layout fields retain the default closed Changes panel.
 Unsent input and domain-event cursors in the existing context are preserved.
 
+### Overview and returning to work
+
+**Overview** in the sidebar opens work across all projects on the connected
+machine. The command palette and Ctrl/⌘ Shift O open the same view. The
+shortcut toggles back. Opening a workspace restores its saved destination.
+The rail and Ctrl/⌘ 1–9 return to that project's most recent conversation,
+including an open lead in the window's recent history. Ctrl/⌘ 0 returns to
+All projects. A project's sidebar lists its own asks. The Overview entry's
+dot uses machine-wide attention reported with the project page.
+
+Needs you puts human requests first. Results links to published replies,
+session completions and available reviews. In progress and Recent link to
+existing work. Searching or filtering within Overview leaves the sidebar's
+project selection alone. Focus starts in search. Arrow Down moves to the
+results and Enter opens a focused destination. **Resume** returns to the
+previous surface. Back and Forward work across projects, including the
+Overview search, page, scroll position and last focused result.
+
+`MachineWorkspaceComponent` provides the Overview store and navigation
+controller for the current machine. While Overview is open, the underlying
+conversation stays mounted, inactive and inert. The tools panel keeps its
+target, pin and layout. Browsing Overview sends no read receipts or answers.
+Only opening a destination can resume the conversation's normal foreground
+read behavior. Setup and empty-task links never create sessions.
+
+`overview/workspace-overview.store.ts` reads bounded pages through
+`workspaceWorkOverview` when the engine advertises `work` and the bridge
+supports it. It observes the general workspace revision so session updates
+also refresh the view. Lead data additionally requires the existing Leads
+opt-in and capability. Older engines show a labelled view of loaded work.
+
+`WorkspaceOverviewNavigation` checks the current lease and the target's
+identity before changing surfaces. `WorkspaceStore.openLocation` resolves
+projects, tasks and sessions outside loaded pages using the same keysets as
+startup restoration. A newer choice supersedes pending reads. The exact
+session opens before the rest of the sidebar finishes loading.
+`WorkspacePanelHistory` keeps up to 40 visits in memory per window and
+machine. It discards history on machine change and never replays prompts,
+approval actions, app launches or terminal commands. This history and exact
+scroll positions last for this workspace's lifetime.
+
+On relaunch the same per-window, per-machine layout may contain one optional
+destination. Overview stores just its name. A public lead stores its project
+and lead IDs and, for an open public thread, its root ID. Search text, drafts,
+activity history, side questions, decision responses and tool actions are
+excluded. The workspace still restores the underlying coding selection.
+Before opening a lead it checks the current project, opt-in and engine support,
+reads the lead, and verifies any thread against the public message lane.
+Missing or unavailable destinations fall back to the coding selection.
+An explicit navigation choice takes precedence over delayed startup reads.
+Reconnecting in the same window retains the live navigation instead of
+reapplying the launch destination.
+
 ### Task tools beside a conversation
 
 The connected shell projects its persistent tool rail into `shellTools`. Its target is independent of the conversation. The first visit to a lead opens Tasks on a wide window once it has a plan. The task picker and agent marks switch between the combined lead and individual checkouts. Pin keeps the selected tool and task while moving among conversations in the project. Expanding a tool offers the task plan alongside it when both fit. Narrow windows use the shell's drawer and restore focus on close.
@@ -74,6 +127,7 @@ Unique task names in a lead's Markdown prose open the same inspection card as a 
 | Keyboard | Action |
 | --- | --- |
 | Ctrl/⌘ K | Find a task or tool |
+| Ctrl/⌘ Shift O | Toggle Overview |
 | Ctrl/⌘ Tab | Recent places |
 | Ctrl/⌘ \\ | Show or hide tools |
 | Alt 1–7 | Open the corresponding visible rail tool |

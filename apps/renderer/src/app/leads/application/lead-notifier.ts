@@ -80,7 +80,7 @@ export class LeadNotifier {
   }
 
   private viewingDecision(decision: LeadDecision): boolean {
-    if (!this.focused()) return false;
+    if (!this.focused() || this.workspace.overviewOpen()) return false;
     const view = this.leads.viewing();
     if (view?.kind === 'lead') return view.leadId === decision.leadId;
     if (view?.kind !== 'queue') return false;

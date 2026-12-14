@@ -185,16 +185,33 @@ export interface AgentPromptOptions {
   waitForCompletion?: boolean;
   /** Desktop persists its dispatch fence immediately before the runtime accepts or writes this prompt. */
   beforeDispatch?: (disposition?: AgentPromptDisposition) => void;
+  /** The provider explicitly rejected the start request before accepting a
+   * prompt. A timeout, disconnected transport or failed turn is not proof. */
+  onDispatchRejected?: () => void;
   onAccepted?: (disposition: AgentPromptDisposition) => void;
+  /** Optional fast path for a provider-confirmed final on this exact native
+   * prompt. Missing evidence is recovered from persisted history instead. */
+  onTurnFinal?: (promptId: string, text: string) => void;
 }
 
 /** Set by desktop chat handlers, never copied from prompt request bodies. */
 export type InteractivePromptOrigin = 'desktop-chat';
 
+export interface AgentHistoryOptions {
+  changeDetails?: 'summary';
+  /** Cancels this reader only. Other consumers may share the same file load. */
+  signal?: AbortSignal;
+}
+
 export interface AgentRuntimeProviderBase extends EventEmitter {
   readonly info: AgentRuntimeProviderInfo;
 
-  getHistory(sessionId: number, options?: { changeDetails?: 'summary' }): Promise<AgentTranscriptItem[]>;
+  getHistory(
+    sessionId: number,
+    options?: AgentHistoryOptions,
+  ): Promise<AgentTranscriptItem[]>;
+  /** Some providers report idle before releasing the previous prompt's slot. */
+  pendingTurnRelease?(sessionId: number): Promise<void> | undefined;
   /** initialize=false permits pre-start selection without creating a native conversation. */
   getRuntimeState(
     sessionId: number,

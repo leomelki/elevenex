@@ -37,8 +37,11 @@ export function turnReport(
         `${(call?.toolDisplayName ?? call?.toolName ?? 'Command').slice(0, 100)}: exit ${execution.exitCode}.`,
       );
   }
+  // Only the digest rides every wake. The event id retrieves checks, evidence
+  // and command outcomes through read_report.
+  const digest = summary.slice(0, 6000).replace(/\s+/g, ' ').trim();
   return {
-    summary: summary.slice(0, 1500),
+    summary: digest.length > 360 ? digest.slice(0, 359) + '…' : digest,
     full: lines.join('\n').slice(0, 8000),
   };
 }

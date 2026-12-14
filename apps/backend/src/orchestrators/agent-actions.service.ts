@@ -3,7 +3,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, like, ne } from 'drizzle-orm';
 import type { LeadInput } from '@elevenex/shared';
 import { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import {
@@ -22,6 +22,12 @@ import { SessionsService } from '../sessions/sessions.service.js';
 import { OrchestratorBoard } from './board.service.js';
 import { OrchestratorOwnership } from './ownership.service.js';
 import { fingerprint } from './orchestrator-events.js';
+import { latestLeadTurn } from './chat-records.js';
+import {
+  linkedWorkerWake,
+  turnAssignmentId,
+  workerAssignment,
+} from './worker-assignment.js';
 
 @Injectable()
 export class OrchestratorAgentActions {
@@ -63,6 +69,8 @@ export class OrchestratorAgentActions {
     input: LeadInput<'leadsMessageAgent'>,
     leadId?: number,
     sessionId?: number,
+    replacePendingId?: number,
+    continuity?: { assignmentId: string; reason: string },
   ) {
     const task = this.ownership.task(
       input.taskId,
@@ -75,45 +83,153 @@ export class OrchestratorAgentActions {
     const entry = this.entry(task.id, lead.id);
     const targetId = this.target(task.id, entry, sessionId);
     const key = `message:${lead.id}:${input.requestId}`;
-    const hash = fingerprint(sessionId === undefined ? input : { ...input, sessionId });
-    this.board.db.transaction((tx) => {
-      const prior = tx
-        .select()
-        .from(messages)
-        .where(eq(messages.key, key))
-        .get();
-      if (prior) {
-        if (prior.fingerprint !== hash)
-          throw new ConflictException('Request ID already used.');
-        return;
-      }
-      if (
-        tx
-          .select({ key: messages.key })
-          .from(messages)
-          .where(
-            and(eq(messages.taskId, task.id), eq(messages.state, 'pending')),
-          )
-          .limit(20)
-          .all().length === 20
-      )
-        throw new ConflictException(
-          'The agent already has 20 waiting messages.',
-        );
-      tx.insert(messages)
-        .values({
-          key,
-          fingerprint: hash,
-          orchestratorId: lead.id,
-          taskId: task.id,
-          sessionId: targetId,
-          ownershipVersion: task.ownershipVersion,
-          text: input.text,
-        })
-        .run();
+    const target = sessionId === undefined ? input : { ...input, sessionId };
+    const hash = fingerprint({
+      ...target,
+      ...(replacePendingId && { replacePendingId }),
+      ...(continuity && { continuity }),
     });
-    await this.deliver(targetId);
-    return { accepted: true };
+    // Older receipts and desktop-originated messages lack proof of a Lead
+    // author. Keep their retries valid, but never let MCP replace them.
+    const signature = leadId === undefined ? hash : 'lead:' + hash;
+    const db = this.board.db;
+    const receipt = db.transaction(
+      (tx) => {
+        const prior = tx
+          .select()
+          .from(messages)
+          .where(eq(messages.key, key))
+          .get();
+        if (prior) {
+          if (
+            (prior.fingerprint !== signature &&
+              prior.fingerprint !== hash &&
+              !prior.fingerprint.startsWith(signature + ':')) ||
+            prior.sessionId !== targetId
+          )
+            throw new ConflictException('Request ID already used.');
+          return { id: prior.id, repeated: true };
+        }
+        const owned = and(
+          eq(messages.orchestratorId, lead.id),
+          eq(messages.taskId, task.id),
+          eq(messages.sessionId, targetId),
+          eq(messages.ownershipVersion, task.ownershipVersion),
+        );
+        let scope = '';
+        if (leadId !== undefined) {
+          const current = workerAssignment(
+            db,
+            lead.id,
+            entry,
+            task.ownershipVersion,
+            targetId,
+          );
+          const linked =
+            lead.sessionId &&
+            (continuity
+              ? continuity.assignmentId ===
+                  turnAssignmentId(
+                    current.assignmentId,
+                    latestLeadTurn(db, lead.sessionId)?.id,
+                  ) && continuity.reason.trim().length >= 20
+              : linkedWorkerWake(
+                  db,
+                  lead.sessionId,
+                  lead.id,
+                  entry.id,
+                  task.ownershipVersion,
+                  targetId,
+                ));
+          if (!linked)
+            throw new ConflictException(
+              'Inspect lead_board(entryKey) for this session. For the same assignment provide continuity with its assignmentId and a specific reason. Use start_session for independent work within scope or set_plan for a different objective.',
+            );
+          scope = ':' + current.assignmentId;
+          const duplicate = tx
+            .select({ id: messages.id, state: messages.state })
+            .from(messages)
+            .where(
+              and(
+                owned,
+                inArray(messages.state, [
+                  'pending',
+                  'dispatching',
+                  'unconfirmed',
+                ]),
+                eq(messages.text, input.text),
+              ),
+            )
+            .get();
+          if (duplicate)
+            throw new ConflictException(
+              `Identical message #${duplicate.id} is ${duplicate.state} for session #${targetId}. No new message added.`,
+            );
+        }
+        if (replacePendingId !== undefined) {
+          // Keep the old receipt so even a late retry cannot restore it.
+          // Dispatch competes for the same pending row before provider I/O.
+          const withdrawn = tx
+            .update(messages)
+            .set({ state: 'dropped' })
+            .where(
+              and(
+                owned,
+                eq(messages.id, replacePendingId),
+                like(messages.fingerprint, 'lead:%'),
+                eq(messages.state, 'pending'),
+              ),
+            )
+            .run();
+          if (!withdrawn.changes)
+            throw new ConflictException(
+              'Only an unsent pending message for this session can be replaced. No message added.',
+            );
+        }
+        if (
+          tx
+            .select({ key: messages.key })
+            .from(messages)
+            .where(
+              and(eq(messages.taskId, task.id), eq(messages.state, 'pending')),
+            )
+            .limit(20)
+            .all().length === 20
+        )
+          throw new ConflictException(
+            'The agent already has 20 waiting messages.',
+          );
+        const inserted = tx
+          .insert(messages)
+          .values({
+            key,
+            fingerprint: signature + scope,
+            orchestratorId: lead.id,
+            taskId: task.id,
+            sessionId: targetId,
+            ownershipVersion: task.ownershipVersion,
+            text: input.text,
+          })
+          .returning({ id: messages.id })
+          .get();
+        return { id: inserted.id, repeated: false };
+      },
+      { behavior: 'immediate' },
+    );
+    if (!receipt.repeated) await this.deliver(targetId);
+    if (leadId === undefined) return { accepted: true };
+    const current = db
+      .select({ state: messages.state })
+      .from(messages)
+      .where(eq(messages.id, receipt.id))
+      .get();
+    return {
+      accepted: true,
+      sessionId: targetId,
+      messageId: receipt.id,
+      delivery: current?.state ?? 'unconfirmed',
+      repeated: receipt.repeated,
+    };
   }
   private readonly delivery = new Map<number, Promise<void>>();
   deliver(sessionId: number): Promise<void> {
@@ -125,7 +241,7 @@ export class OrchestratorAgentActions {
     this.delivery.set(sessionId, operation);
     return operation;
   }
-  private async sendNext(sessionId: number) {
+  private async sendNext(sessionId: number): Promise<void> {
     const db = this.board.db;
     const row = db
       .select()
@@ -145,6 +261,7 @@ export class OrchestratorAgentActions {
     if (
       state.runPhase === 'running' ||
       state.runPhase === 'waiting' ||
+      state.backgroundWork?.length ||
       state.pendingPrompts?.length ||
       state.dispatchingPrompts?.length
     )
@@ -152,11 +269,25 @@ export class OrchestratorAgentActions {
     const lead = this.board.row(row.orchestratorId);
     if (lead.state !== 'active' || !lead.sessionId) return;
     if (session.status === 'archived') return;
+    const checkScope = () => {
+      const expected = row.fingerprint.split(':')[2];
+      if (!expected) return;
+      const entry = this.entry(row.taskId, lead.id);
+      if (
+        workerAssignment(db, lead.id, entry, row.ownershipVersion, sessionId)
+          .assignmentId !== expected
+      )
+        throw new ConflictException(
+          'Worker assignment changed. Replace the pending instruction after reviewing its scope.',
+        );
+    };
+    checkScope();
     // A reopened task restores its conversations stopped; start one before sending.
     if (session.status !== 'active' && session.status !== 'running')
       await this.sessions.start(sessionId);
     // Keep ownership of pending messages until the native dispatch fence.
     let busy = false;
+    let withdrawn = false;
     try {
       await provider.submitPrompt(
         sessionId,
@@ -171,7 +302,7 @@ export class OrchestratorAgentActions {
           waitForCompletion: false,
           agentMessage: true,
           beforeDispatch: (disposition) => {
-            if (disposition === 'queued') {
+            if (disposition === 'queued' || disposition === 'steered') {
               busy = true;
               throw new ConflictException(
                 'Leave the message in its owned queue until the agent settles.',
@@ -183,6 +314,7 @@ export class OrchestratorAgentActions {
               row.ownershipVersion,
               row.orchestratorId,
             );
+            checkScope();
             if (
               !db
                 .update(messages)
@@ -191,8 +323,10 @@ export class OrchestratorAgentActions {
                   and(eq(messages.id, row.id), eq(messages.state, 'pending')),
                 )
                 .run().changes
-            )
+            ) {
+              withdrawn = true;
               throw new ConflictException('This message was withdrawn.');
+            }
           },
           onAccepted: () => {
             db.update(messages)
@@ -204,6 +338,9 @@ export class OrchestratorAgentActions {
       );
     } catch (error) {
       if (busy) return;
+      // Replacement may have joined this in-flight operation during startup.
+      // Only a failed pre-dispatch claim can advance without a completion.
+      if (withdrawn) return this.sendNext(sessionId);
       db.update(messages)
         .set({ state: 'unconfirmed' })
         .where(and(eq(messages.id, row.id), eq(messages.state, 'dispatching')))

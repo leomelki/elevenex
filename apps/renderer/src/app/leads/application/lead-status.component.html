@@ -1,0 +1,69 @@
+@let lead = detail();
+<section aria-label="Goal and progress">
+  <div class="summary">
+    <button #toggle type="button" class="disclosure" [attr.aria-expanded]="expanded()"
+      (click)="expanded.set(!expanded())">
+      <ex-icon [name]="expanded() ? 'chevron-up' : 'chevron-down'" [size]="12" />
+      <strong>{{ lead.walkthrough ? 'Walkthrough' : latest() ? 'Goal & updates' : 'Goal' }}</strong>
+      @if (!expanded()) {
+        <span>{{ preview() }}</span>
+        @if (latest(); as update) {
+          @if (!lead.walkthrough && update.short) { <time [attr.aria-label]="update.age">{{ update.short }}</time> }
+        }
+      }
+    </button>
+    @if (progress(); as status) {
+      @if (lead.total && model.leads.scopeId()) {
+        <button type="button" class="tasks" (click)="tools.openPlan(lead.id)" [attr.aria-label]="'View tasks · ' + status">{{ status }}<ex-icon name="forward" [size]="12" /></button>
+      } @else { <span class="tasks">{{ status }}</span> }
+    }
+  </div>
+  @if (messages() && work().length && !expanded() && lead.state !== 'closed') {
+    <div class="live" role="group" aria-label="Active tasks across this lead">
+      <span class="live-label"><ex-status-glyph status="running" [size]="13" aria-hidden="true" />Lead tasks</span>
+      @for (entry of work().slice(0, 2); track entry.id) {
+        @if (entry.taskId && entry.agentSessionId) {
+          <button type="button" [attr.data-live-task]="entry.taskId" [disabled]="!active() || !model.leads.scopeId()"
+            [attr.aria-label]="'Open agent for ' + entry.title" [exTooltip]="entry.title" [tooltipDescribe]="false"
+            (click)="openTask.emit('' + entry.taskId)">
+            <span>{{ entry.title }}</span><ex-icon name="forward" [size]="12" />
+          </button>
+        } @else {
+          <span class="starting">{{ entry.title }}</span>
+        }
+      }
+      @if (work().length > 2) {
+        <button type="button" [disabled]="!active() || !model.leads.scopeId()" aria-label="View all lead tasks"
+          (click)="tools.openPlan(lead.id)">+{{ work().length - 2 }}</button>
+      }
+    </div>
+  }
+  <ex-fold [open]="expanded()">
+    <div class="details">
+      @if (lead.walkthrough; as result) {
+        <ex-markdown [source]="result.summary" [copiedCode]="content.copied()" (copyCode)="content.copy($event)"
+          (openFile)="content.open($event)" (openLink)="content.open($event)" (openPage)="content.open($event)" />
+        @if (content.notice(); as notice) { <p role="status">{{ notice }}</p> }
+      }
+      @if (lead.goal !== lead.title || !lead.walkthrough) {
+        <h2>Original goal</h2><p class="goal">{{ lead.goal }}</p>
+      }
+      @if (work().length && lead.state !== 'closed') {
+        <h2>{{ lead.goalCompletedAt || lead.walkthrough ? 'Follow-up in progress' : 'In progress' }}</h2>
+        <ul>
+          @for (entry of work().slice(0, 3); track entry.id) { <li>{{ entry.title }}</li> }
+        </ul>
+        @if (work().length > 3 && model.leads.scopeId()) {
+          <button exButton variant="ghost" size="sm" (click)="tools.openPlan(lead.id)">View all tasks</button>
+        }
+      }
+      @if (latest(); as update) {
+        <h2>Latest update <span>{{ update.age }}</span></h2>
+        <p>{{ update.label }}</p>
+        @if (messages() && model.leads.scopeId()) {
+          <button exButton size="sm" (click)="expanded.set(false); reveal.emit()">{{ lead.latestPublicUpdate?.rootId ? 'Open reply' : 'Open message' }}</button>
+        }
+      }
+    </div>
+  </ex-fold>
+</section>

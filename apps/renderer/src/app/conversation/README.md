@@ -52,6 +52,7 @@ These standalone OnPush components consume renderer view models and emit typed i
   label independently of its live menu catalog, so later model discovery does
   not resize the composer toolbar. Without it the picker resolves the catalog
   label, then the configured model ID as before.
+- `Composer.editorLabel` gives the textarea its accessible name. Use distinct names for concurrently mounted main and reply composers. It defaults to “Message the agent”.
 - `Composer` and `AgentPicker` accept `modelsRefreshAvailable`, `modelsLoading` and `modelsError`, and emit `modelsRefreshRequested`. The owner performs the scoped read and retains the current choices during refresh. The provider header's icon keeps focus while loading and offers a retry on failure.
 - `QuestionCard` owns unfinished answers and navigation. Listed single choices answer immediately; multiple questions emit one answer map only when complete. Custom answers remain selected as they are edited. Pass `answers` to render a resolved result. `ApprovalCard` remains controlled and emits the exact resolution intent.
 - Use `ApprovalCard.kind="confirmation"` for an engine-advertised empty-form confirmation. Supply the provider's `heading`, `tool` label and `reason`, and set `responding` while the answer is in flight. The focused Allow button uses native activation, and Escape within the card declines. The owner sends an empty answer to the current request and removes the card when that request is no longer pending.

@@ -6,6 +6,7 @@ import { ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, Tool
 import { SidebarPreferencesService } from './sidebar-preferences.service';
 import { PanelToolIntents } from './panel-tool-intents';
 import { WorkspaceStore } from './workspace.store';
+import { WorkspacePanelHistory } from './workspace-panel-history';
 import { LeadsSidebarComponent } from '../leads/application/leads-sidebar.component';
 import { ClosedLeadsComponent } from '../leads/application/closed-leads.component';
 import { LeadsWorkspace } from '../leads/application/leads-workspace';
@@ -20,6 +21,10 @@ import { LeadsWorkspace } from '../leads/application/leads-workspace';
 export class WorkspaceNavigationComponent {
   readonly toolSearch = input(false);
   readonly searchRequested = output<void>();
+  readonly overviewRequested = output<void>();
+  protected readonly history = inject(WorkspacePanelHistory, { optional: true });
+  protected readonly overviewShortcut = /Mac/i.test(navigator.userAgent) ? 'Meta+Shift+O' : 'Control+Shift+O';
+  protected readonly overviewHint = /Mac/i.test(navigator.userAgent) ? 'Overview · ⌘ Shift O' : 'Overview · Ctrl Shift O';
   protected readonly tools = inject(PanelToolIntents);
   protected readonly searchShortcut = /Mac/i.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K';
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -33,7 +38,7 @@ export class WorkspaceNavigationComponent {
   protected readonly store = inject(WorkspaceStore);
   /** Present in the connected workspace; absent where navigation is composed without Leads. */
   protected readonly leads = inject(LeadsWorkspace, { optional: true });
-  protected readonly selectedSession = this.leads?.sidebarSessionId ?? this.store.selectedSessionId;
+  protected readonly selectedSession = computed(() => this.store.overviewOpen() ? null : this.leads ? this.leads.sidebarSessionId() : this.store.selectedSessionId());
   /** Tasks a lead drives appear under that lead, not in your task list. */
   protected readonly ownTasks = computed(() => this.leads?.ownTasks() ?? this.store.tasks());
   protected readonly leadsShown = computed(() => this.leads?.enabled() === true && !this.store.closed());
@@ -46,7 +51,7 @@ export class WorkspaceNavigationComponent {
    */
   protected readonly summaryCounts = computed(() => {
     const counts = this.store.counts();
-    return this.leadsShown() && this.leads ? { ...counts, attention: this.leads.needsYou().length } : counts;
+    return this.leadsShown() && this.leads ? { ...counts, attention: this.leads.sidebarNeedsYou().length } : counts;
   });
   // Mount initial history after its first read, then let the outline own exits
   // even when a project switch temporarily has no matching tasks.

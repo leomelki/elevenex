@@ -2,7 +2,7 @@ import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } f
 import type { LeadBrief, LeadDecision } from '@elevenex/shared';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { WorkspaceStore } from '../../workspace/workspace.store';
-import type { Decision, DecisionAnswerDraft, DecisionLifecycle, DecisionSettledAnswer } from '../decisions/decision.models';
+import type { Decision, DecisionAnswerDraft, DecisionEditorDraft, DecisionLifecycle, DecisionSettledAnswer } from '../decisions/decision.models';
 import { settleDraft } from '../decisions/needs-you';
 import { LeadsStore } from './leads.store';
 import { callLead, outcomeUnknown } from './leads-client';
@@ -47,6 +47,22 @@ export class DecisionsStore {
   private readonly records = signal<readonly LeadDecision[]>([]);
   /** Open decisions, oldest first. Answered ones leave the queue once the server says so. */
   readonly open = computed(() => this.records().filter(decision => decision.state === 'open' && !isLeadHealthAlert(decision)));
+  // A Lead can have actionable questions beyond the global queue's first page.
+  // Keep this small window separate so selecting a Lead never reorders Needs you.
+  private readonly leadPage = signal<readonly LeadDecision[]>([]);
+  private readonly selectedCount = computed(() => this.leads.selectedLead()?.openDecisions ?? 0);
+  readonly leadError = signal<string | null>(null);
+  private readonly retry = signal(0);
+  retryLead(): void { this.retry.update(value => value + 1); }
+  forLead(leadId: number): readonly LeadDecision[] {
+    const records = new Map<number, LeadDecision>();
+    for (const decision of [...this.open(), ...this.leadPage()]) {
+      if (decision.leadId !== leadId || isLeadHealthAlert(decision)) continue;
+      const current = this.record(decision.id);
+      if (current?.state === 'open') records.set(current.id, current);
+    }
+    return [...records.values()].sort((a, b) => a.id - b.id);
+  }
   /** Older engines included one open health card in the lead's decision count. */
   private readonly healthAlertLeads = computed(() => new Set(this.records()
     .filter(decision => decision.state === 'open' && isLeadHealthAlert(decision))
@@ -68,12 +84,43 @@ export class DecisionsStore {
   private readonly lifecycleRecords = signal<ReadonlyMap<number, DecisionLifecycle>>(new Map());
   readonly lifecycles = this.lifecycleRecords.asReadonly();
   private readonly pending = new Map<number, PendingAnswer>();
+  private readonly drafts = new Map<number, DecisionEditorDraft>();
+  draft(id: number | null): DecisionEditorDraft | null {
+    return id === null ? null : this.drafts.get(id) ?? null;
+  }
+  editDraft(draft: DecisionEditorDraft): void {
+    const id = Number(draft.decisionId), record = this.record(id);
+    if (record?.state !== 'open' || record.version !== draft.version || record.kind === 'approval') return;
+    this.drafts.delete(id);
+    this.drafts.set(id, draft);
+    if (this.drafts.size > lifecycleLimit) this.drafts.delete(this.drafts.keys().next().value!);
+  }
   private disposed = false;
 
   constructor() {
+    effect(() => { this.workspace.navigationEpoch(); this.drafts.clear(); });
     effect(() => {
       const scope = this.leads.scopeId();
       untracked(() => this.reset(scope));
+    });
+    effect(onCleanup => {
+      const scope = this.leads.scopeId(), leadId = this.leads.selectedLeadId();
+      const reported = this.selectedCount(), records = this.records();
+      this.retry();
+      this.leadError.set(null);
+      if (!scope || leadId === null || reported <= records.filter(item => item.leadId === leadId).length) {
+        this.leadPage.set([]);
+        return;
+      }
+      let live = true;
+      onCleanup(() => { live = false; });
+      const generation = this.generation;
+      void callLead(this.bridge, 'decisionsList', scope, { leadId, limit: 10 }).then(result => {
+        if (!live || !this.current(scope, generation) || this.leads.selectedLeadId() !== leadId) return;
+        if (!result.ok) { this.leadError.set(result.error.message); return; }
+        this.leadPage.set(result.value.items.filter(item => item.leadId === leadId)
+          .map(item => latestDecision(this.record(item.id) ?? undefined, item)).filter(item => item.state === 'open'));
+      });
     });
     let seen: { scope: string; revision: number } | null = null;
     effect(() => {
@@ -89,7 +136,11 @@ export class DecisionsStore {
 
   /** The full record for one decision, from the open page or the side cache. */
   record(decisionId: number): LeadDecision | null {
-    return this.records().find(decision => decision.id === decisionId) ?? this.extra().get(decisionId) ?? null;
+    const saved = this.extra().get(decisionId);
+    const queued = this.records().find(decision => decision.id === decisionId);
+    const local = this.leadPage().find(decision => decision.id === decisionId);
+    const current = queued ? latestDecision(saved, queued) : saved;
+    return local ? latestDecision(current, local) : current ?? null;
   }
   brief(briefId: number | null): LeadBrief | null { return briefId === null ? null : this.briefRecords().get(briefId) ?? null; }
 
@@ -98,11 +149,13 @@ export class DecisionsStore {
     const record = this.record(decisionId);
     if (!record || isLeadHealthAlert(record)) return null;
     const brief = this.brief(record.briefId), projects = this.workspace.projects();
-    const source = record.taskId === null ? '' : this.workspace.tasks().find(task => task.id === String(record.taskId))?.title ?? '';
+    const source = record.taskId === null ? '' : this.workspace.tasks().find(task => task.id === String(record.taskId))?.title ??
+      this.leads.details().get(record.leadId)?.entries.find(entry => entry.taskId === record.taskId)?.title ?? 'Task #' + record.taskId;
     // Same inputs, same object: cards and the queue keep their state and timers across unrelated updates.
     const cached = this.views.get(decisionId);
     if (cached && cached.record === record && cached.brief === brief && cached.source === source && cached.projects === projects) return cached.view;
-    const view = decisionView(record, brief, this.workspace.tasks(), projects);
+    const mapped = decisionView(record, brief, this.workspace.tasks(), projects);
+    const view = mapped.source && source ? { ...mapped, source: { ...mapped.source, title: source } } : mapped;
     this.views.delete(decisionId);
     this.views.set(decisionId, { record, brief, source, projects, view });
     if (this.views.size > lifecycleLimit) this.views.delete(this.views.keys().next().value!);
@@ -114,7 +167,7 @@ export class DecisionsStore {
 
   private reset(scope: string | null): void {
     this.generation++;
-    this.records.set([]); this.extra.set(new Map()); this.briefRecords.set(new Map()); this.briefReads.clear(); this.views.clear();
+    this.records.set([]); this.leadPage.set([]); this.extra.set(new Map()); this.briefRecords.set(new Map()); this.briefReads.clear(); this.views.clear();
     this.lifecycleRecords.set(new Map()); this.pending.clear(); this.cursor = null; this.listRead = undefined;
     this.hasMore.set(false); this.error.set(null); this.loading.set(false);
     if (scope) void this.readPage(null);
@@ -170,7 +223,7 @@ export class DecisionsStore {
     if (!scope) return false;
     const result = await callLead(this.bridge, 'decisionsGet', scope, decisionId);
     if (!this.current(scope, generation)) return false;
-    if (!result.ok) return false;
+    if (!result.ok || result.value.id !== decisionId) return false;
     if (latestDecision(this.record(decisionId) ?? undefined, result.value) !== result.value) return true;
     this.remember(result.value);
     this.observe(result.value);
@@ -196,7 +249,7 @@ export class DecisionsStore {
     const generation = this.generation;
     const read = (async () => {
       const result = await callLead(this.bridge, 'briefsGet', scope, briefId);
-      if (!this.current(scope, generation) || !result.ok) return;
+      if (!this.current(scope, generation) || !result.ok || result.value.id !== briefId) return;
       this.briefRecords.update(briefs => {
         const next = new Map(briefs); next.delete(briefId); next.set(briefId, result.value);
         return new Map([...next].slice(-briefCacheLimit));
@@ -208,6 +261,7 @@ export class DecisionsStore {
 
   /** Server facts move the lifecycle forward; local saving/error states are kept until settled. */
   private observe(decision: LeadDecision): void {
+    if (decision.state !== 'open' || this.drafts.get(decision.id)?.version !== decision.version) this.drafts.delete(decision.id);
     const local = this.lifecycleRecords().get(decision.id), mine = this.pending.get(decision.id);
     let next: DecisionLifecycle | null = null;
     if (decision.state === 'withdrawn') next = { phase: 'withdrawn', withdrawnReason: decision.withdrawReason ?? undefined };
@@ -272,6 +326,8 @@ export class DecisionsStore {
   }
 
   private setLifecycle(decisionId: number, lifecycle: DecisionLifecycle): void {
+    if (lifecycle.phase === 'sent' || lifecycle.phase === 'acted' || lifecycle.phase === 'withdrawn' || lifecycle.phase === 'conflict')
+      this.drafts.delete(decisionId);
     this.lifecycleRecords.update(records => {
       const next = new Map(records); next.delete(decisionId); next.set(decisionId, lifecycle);
       return new Map([...next].slice(-lifecycleLimit));

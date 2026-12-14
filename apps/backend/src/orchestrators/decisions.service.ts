@@ -172,7 +172,11 @@ export class OrchestratorDecisions {
       .returning({ id: briefs.id })
       .get().id;
   }
-  raise(leadId: number, input: RaiseDecision) {
+  raise(
+    leadId: number,
+    input: RaiseDecision,
+    placement: 'host' | 'parallel' = 'host',
+  ) {
     const id = this.db.transaction(
       (tx) => {
         const lead = this.board.row(leadId);
@@ -270,7 +274,11 @@ export class OrchestratorDecisions {
     );
     this.navigation.orchestratorChanged(leadId, true);
     const host = this.board.row(leadId);
-    if (host.sessionId && input.escalatedBy !== 'elevenex')
+    if (
+      placement === 'host' &&
+      host.sessionId &&
+      input.escalatedBy !== 'elevenex'
+    )
       annotateTurn(this.db, host.sessionId, { decisionId: id, notable: true });
     return this.get(id);
   }

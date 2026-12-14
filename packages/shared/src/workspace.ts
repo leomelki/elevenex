@@ -301,6 +301,7 @@ export interface WorkspaceMoveSession {
 
 /** Optional capability retains compatibility with engines using revision polling. */
 export interface WorkspaceRevision {
+  readonly work?: true;
   readonly taskSearch?: true;
   readonly revision: number;
   readonly version: 1;

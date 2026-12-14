@@ -307,6 +307,7 @@ export class ComposerComponent implements OnChanges {
   readonly stoppable = input(true);
   readonly recording = input<RecordingState | false>(false);
   readonly placeholder = input("Ask anything, or @ to mention");
+  readonly editorLabel = input("Message the agent");
   /** Optional text label for the primary button, such as “Start task”. Omit for the icon-only Send. */
   readonly submitLabel = input<string>();
   /**

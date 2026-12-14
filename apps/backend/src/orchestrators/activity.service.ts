@@ -20,7 +20,10 @@ import { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-regi
 import { splitSessionAgentPrompt } from '../sessions/session-agent-message.js';
 import { turnReport } from './report-builder.js';
 import { TaskGitService } from '../tasks/task-git.service.js';
-import type { AgentRuntimeEvent } from '../agent-runtime/agent-runtime.types.js';
+import type {
+  AgentRunLifecycle,
+  AgentRuntimeEvent,
+} from '../agent-runtime/agent-runtime.types.js';
 import { isSessionSettled } from '../mcp/tools/session-runtime-state.util.js';
 import { record } from '../desktop-workspace/desktop-chat-projection.js';
 import {
@@ -43,6 +46,23 @@ import { enqueue, once, touch } from './orchestrator-events.js';
 import { OrchestratorHealth } from './health.service.js';
 import { recordReportedUsage } from './usage.js';
 import { bindOrchestratorTurn } from './chat-records.js';
+import { LeadDispatchService } from './lead-dispatch.service.js';
+import { DEFERRED_LEAD_WAKE } from './host-availability.js';
+
+function observedState(
+  state: AgentRunLifecycle,
+  waiting: boolean,
+  finished: boolean,
+) {
+  if (state.runPhase === 'error') return 'failed';
+  if (waiting || state.runPhase === 'waiting') return 'waiting';
+  if (state.runPhase === 'running' || state.backgroundWork?.length)
+    return 'working';
+  if (state.pendingPrompts?.length || state.dispatchingPrompts?.length)
+    return state.queuePaused ? 'paused' : 'queued';
+  if (!isSessionSettled(state)) return 'unknown';
+  return finished ? 'finished' : 'idle';
+}
 
 function firstText(...values: unknown[]): string | undefined {
   return values.find(
@@ -83,6 +103,16 @@ export class OrchestratorActivity
     Map<string, { command: string; startedAt: string }>
   >();
   private readonly watches = new Map<number, Watch>();
+  // Session lifecycle ("active") is not turn activity. Retain the last
+  // observed worker facts without fetching provider state on board reads.
+  private readonly observed = new Map<
+    number,
+    {
+      leadId: number;
+      version: number;
+      state: ReturnType<typeof observedState>;
+    }
+  >();
   private readonly pending = new Set<number>();
   private readonly rerun = new Set<number>();
   private readonly busy = new Set<number>();
@@ -101,6 +131,7 @@ export class OrchestratorActivity
     private readonly navigation: NavigationEventsService,
     private readonly git: TaskGitService,
     private readonly health: OrchestratorHealth,
+    private readonly dispatch?: LeadDispatchService,
   ) {}
   onApplicationBootstrap() {
     this.enabled = !!this.db
@@ -154,6 +185,7 @@ export class OrchestratorActivity
     );
     for (const event of [
       'session-completion-changed',
+      'orchestrator-wake-delivery',
       'session-status-changed',
       'session-turn-interrupted',
     ]) {
@@ -209,6 +241,7 @@ export class OrchestratorActivity
     clearTimeout(this.wakeTimer);
     for (const w of this.watches.values()) clearTimeout(w.timer);
     this.watches.clear();
+    this.observed.clear();
     this.pending.clear();
   }
   private async recover() {
@@ -315,6 +348,15 @@ export class OrchestratorActivity
       .run();
     return value;
   }
+  isWorking(sessionId: number): boolean {
+    return this.watches.has(sessionId);
+  }
+  workerState(sessionId: number, leadId: number, version: number) {
+    const snapshot = this.observed.get(sessionId);
+    if (snapshot?.leadId !== leadId || snapshot.version !== version)
+      return 'unknown';
+    return snapshot.state;
+  }
   messageFromAgent(sessionId: number, text: string, requestId: string) {
     const source = this.board.binding(sessionId);
     if (!source || !source.lead.sessionId)
@@ -355,11 +397,12 @@ export class OrchestratorActivity
   private async reconcile(id: number) {
     const b = this.board.binding(id);
     if (!b) {
+      this.observed.delete(id);
       this.clearWatch(id);
       const lead = this.db
         .select()
         .from(leads)
-        .where(and(eq(leads.sessionId, id), eq(leads.state, 'active')))
+        .where(and(eq(leads.sessionId, id), ne(leads.state, 'closed')))
         .get();
       if (lead) await this.reconcileHost(lead);
       return;
@@ -378,6 +421,18 @@ export class OrchestratorActivity
       native.requestId ?? (input.isBlocking !== false ? input.requestId : null);
     const key =
       !ended && typeof actionId === 'string' ? `session:${id}:${actionId}` : null;
+    this.observed.delete(id);
+    if (b.session.status !== 'archived') {
+      if (this.observed.size >= 2048) {
+        const oldest = this.observed.keys().next();
+        if (!oldest.done) this.observed.delete(oldest.value);
+      }
+      this.observed.set(id, {
+        leadId: b.lead.id,
+        version: b.version,
+        state: observedState(state, !!key, !!b.session.lastCompletionAt),
+      });
+    }
     if (saved.pendingKey !== key) {
       if (saved.pendingKey) this.withdrawPending(b.lead.id, saved.pendingKey);
       this.db
@@ -395,7 +450,7 @@ export class OrchestratorActivity
           entryId: b.entry.id,
           sessionId: id,
           ownershipVersion: b.version,
-          summary: `Session #${id} in task #${b.entry.taskId}: ${(firstText(native.title, native.description, input.title, input.message) ?? 'Agent needs an answer.').slice(0, 600)}. Use lead_board and answer_agent or ask_user for action ${actionId}.`,
+          summary: `${native.requestId ? 'Permission' : 'Question'}: ${(firstText(native.title, native.description, input.title, input.message) ?? 'Agent needs an answer.').slice(0, 600)}`,
         });
       this.navigation.orchestratorChanged(b.lead.id, true);
     }
@@ -420,7 +475,7 @@ export class OrchestratorActivity
           this.navigation.orchestratorChanged(b.lead.id);
         }
         this.observe(b, state.backgroundWork ?? [], raw);
-      }
+      } else this.clearWatch(id);
       return;
     }
     this.clearWatch(id);
@@ -436,9 +491,13 @@ export class OrchestratorActivity
       b.session.lastCompletionAt !== saved.lastReportAt
     ) {
       const stamp = b.session.lastCompletionAt;
-      const history = await runtime
-        .getHistory(id, { changeDetails: 'summary' })
-        .catch(() => []);
+      // report_to_lead already supplies the worker's summary, checks and
+      // evidence. Only recover an automatic reply when no report was supplied.
+      const history = saved.turnReport
+        ? []
+        : await runtime
+            .getHistory(id, { changeDetails: 'summary' })
+            .catch(() => []);
       const head = await this.git.resolve(b.checkout, 'HEAD').catch(() => null);
       // Read scalar totals only. Retained diff evidence can be many megabytes.
       const stats = this.db
@@ -523,7 +582,7 @@ export class OrchestratorActivity
       });
       if (newTurn && host.state === 'active' && host.health === 'failed')
         this.health.recordTurnError(host, null);
-      if (newTurn && (host.turnInterrupted || host.health === 'failed')) this.schedule(source);
+      if (newTurn) this.schedule(source);
       return;
     }
     if (splitSessionAgentPrompt(item.content).sender) return;
@@ -728,11 +787,12 @@ export class OrchestratorActivity
       this.failed(b, 'The agent was interrupted.');
     } else {
       const host = this.db.select().from(leads)
-        .where(and(eq(leads.sessionId, id), eq(leads.state, 'active'))).get();
+        .where(and(eq(leads.sessionId, id), ne(leads.state, 'closed'))).get();
       if (host) {
+        this.dispatch?.interrupted(host.id, id);
         this.db.update(leads).set({ turnInterrupted: true, thinking: false })
           .where(eq(leads.id, host.id)).run();
-        this.health.recordTurnError(host, null);
+        if (host.state === 'active') this.health.recordTurnError(host, null);
         if (host.thinking) this.navigation.orchestratorChanged(host.id);
       }
     }
@@ -745,7 +805,7 @@ export class OrchestratorActivity
       .getRuntimeState(lead.sessionId!, { initialize: false });
     if (this.stopped || this.rerun.has(lead.sessionId!)) return;
     const current = this.board.row(lead.id);
-    if (current.state !== 'active' || current.sessionId !== lead.sessionId ||
+    if (current.state === 'closed' || current.sessionId !== lead.sessionId ||
         current.leadAgent.provider !== lead.leadAgent.provider) return;
     if (current.version !== lead.version) {
       this.schedule(lead.sessionId!);
@@ -761,26 +821,16 @@ export class OrchestratorActivity
       this.navigation.orchestratorChanged(lead.id);
     }
     if (state.runPhase === 'error') {
-      if (current.turnInterrupted) return;
+      this.dispatch?.schedule(lead.id);
+      if (current.turnInterrupted || current.state !== 'active') return;
       const reason = firstText(record(state).lastError)?.trim().slice(0, 1000);
+      if (reason === DEFERRED_LEAD_WAKE) return;
       this.health.recordTurnError(lead, reason || 'The lead turn failed.');
       return;
     }
-    if (thinking || state.runPhase === 'waiting')
+    if (current.state === 'active' && (thinking || state.runPhase === 'waiting'))
       this.health.recordTurnError(lead, null);
-    if (isSessionSettled(state)) {
-      const processed = this.db
-        .update(notices)
-        .set({ state: 'consumed', processedAt: new Date().toISOString() })
-        .where(
-          and(
-            eq(notices.orchestratorId, lead.id),
-            eq(notices.state, 'accepted'),
-          ),
-        )
-        .run().changes;
-      if (processed) this.navigation.orchestratorChanged(lead.id, true);
-    }
+    if (isSessionSettled(state)) this.dispatch?.schedule(lead.id);
   }
   private readonly scheduleWake = () => {
     if (this.stopped) return;

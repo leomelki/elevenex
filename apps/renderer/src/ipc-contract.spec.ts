@@ -4,6 +4,9 @@ import type { BackendClientState, BackendInfo, BackendResult, MachineState } fro
 
 describe('IPC bridge contract', () => {
   it('keeps the public API arguments and replies typed', () => {
+    expectTypeOf<import('@elevenex/shared').WorkspaceLeadDestination>().toEqualTypeOf<{
+      readonly kind: 'lead'; readonly projectId: number; readonly leadId: number; readonly rootId?: number;
+    }>();
     expectTypeOf<Parameters<NonNullable<ElevenexBridge['taskBrowserPreview']>>>().toEqualTypeOf<[scopeId: string, taskId: number]>();
     expectTypeOf<ReturnType<NonNullable<ElevenexBridge['taskBrowserPreview']>>>().toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').TaskBrowserPreview>>>();
     expectTypeOf<Parameters<ElevenexBridge['codePresent']>>().toEqualTypeOf<[target: import('@elevenex/shared').CodeTarget, presentation: import('@elevenex/shared').CodePresentation]>();
@@ -39,6 +42,10 @@ describe('IPC bridge contract', () => {
 // These negative assertions are checked by tsc in pnpm test. Vitest alone only
 // transpiles tests, which would silently miss an accidentally weakened contract.
 function checkContract(invoke: Invoke, subscribe: Subscribe): void {
+  expectTypeOf(invoke('workspace:work-overview', 'scope', { includeLeads: true, section: 'attention' }))
+    .toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').WorkOverviewPage>>>();
+  // @ts-expect-error The public overview accepts only the four work sections.
+  void invoke('workspace:work-overview', 'scope', { includeLeads: true, section: 'transcripts' });
   expectTypeOf(invoke('task-artefact:open', 'scope', { taskId: 1, id: 'report', revision: 2 }, 'request')).toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').TaskArtefactView>>>();
   // @ts-expect-error The artifact address never accepts a renderer-provided resource URL or path.
   void invoke('task-artefact:open', 'scope', { taskId: 1, id: 'report', url: 'file:///report.html' }, 'request');

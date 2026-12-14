@@ -11,6 +11,7 @@ import {
   DELEGATION_UPDATE_GUIDANCE, DELEGATION_UPDATE_HEADER, delegationDecisionLine, delegationOutcomeLine, sessionAgentPrompt,
 } from '../sessions/session-agent-message.js';
 import {
+  hasQueuedWork,
   isSessionSettled,
   pendingActionKey,
 } from '../mcp/tools/session-runtime-state.util.js';
@@ -18,7 +19,11 @@ import { submitSessionPrompt } from '../mcp/tools/drive/session-prompt-delivery.
 import { untilSessionDeadline } from '../mcp/tools/session-deadline.js';
 import { latestConversationReply } from './conversation-export.service.js';
 import { sessionAssignmentReply } from './session-assignment-reply.js';
-import { LEAD_HANDOFF_GUIDANCE } from '../orchestrators/instructions.js';
+import {
+  LEAD_HANDOFF_GUIDANCE,
+  LEAD_WAIT_GUIDANCE,
+} from '../orchestrators/instructions.js';
+import { DEFERRED_LEAD_WAKE } from '../orchestrators/host-availability.js';
 import { AgentRuntimeRegistryService } from './agent-runtime-registry.service.js';
 import type {
   AgentRuntimeEvent,
@@ -295,8 +300,18 @@ export class SessionCompletionNoticesService
   private deliveryMode(
     runtime: AgentRuntimeProvider,
     state: AgentRuntimeStatePayload | undefined,
+    leadWake?: 'update' | 'retry',
   ): 'queue' | 'prefer-steering' | undefined {
     if (!state || state.planMode || state.queuePaused) return;
+    if (leadWake) {
+      // Only a human Retry may bring a failed host back. Workers never
+      // steer a running turn, even on providers supporting live steering.
+      if (pendingActionKey(state) || hasQueuedWork(state)) return;
+      if (isSessionSettled(state) ||
+          (leadWake === 'retry' && state.runPhase === 'error'))
+        return 'queue';
+      return;
+    }
     if (isSessionSettled(state)) return 'queue';
     if (
       runtime.info.capabilities.nonInterruptingSteering &&
@@ -337,6 +352,9 @@ export class SessionCompletionNoticesService
         return rows.slice(0, 16);
       };
       const ready = available((after) => this.outbox.ready(recipientId, after));
+      const leadWake = ready.some(row => row.orchestratorId != null)
+        ? ready.some(row => row.kind === 'retry') ? 'retry' : 'update'
+        : undefined;
       const actions = available((after) =>
         this.outbox.readyActions(recipientId, after),
       );
@@ -351,7 +369,7 @@ export class SessionCompletionNoticesService
         return;
       const runtime = this.registry.getProvider(recipient.activeAgentProvider);
       const state = await this.readRuntime(runtime, recipientId);
-      if (!this.deliveryMode(runtime, state)) return;
+      if (!this.deliveryMode(runtime, state, leadWake)) return;
       await this.sessions.assertSessionWorkspaceLinked(recipientId);
       if (this.shutdown.signal.aborted) return;
       const replies = new Map<number, { id: string; content?: string }>();
@@ -391,7 +409,7 @@ export class SessionCompletionNoticesService
       );
       if (this.shutdown.signal.aborted) return;
       const current = await this.readRuntime(runtime, recipientId);
-      const mode = this.deliveryMode(runtime, current);
+      const mode = this.deliveryMode(runtime, current, leadWake);
       if (
         !mode ||
         this.shutdown.signal.aborted ||
@@ -418,24 +436,41 @@ export class SessionCompletionNoticesService
       const lines = ready
         .filter((row) => claimed.includes(row.id))
         .map((row) => {
-          if (row.orchestratorId) return `[${row.kind} #${row.id}] ${row.payload?.slice(0, Math.floor(1800 / claimed.length)) ?? ''}`;
+          if (row.orchestratorId) {
+            const source = [
+              `sessionId=${row.sessionId}`,
+              row.entryKey && `entryKey=${row.entryKey}`,
+              row.taskId && `taskId=${row.taskId}`,
+              row.ownershipVersion !== null &&
+                `ownershipVersion=${row.ownershipVersion}`,
+              row.pendingActionKey &&
+                row.pendingActionKey.length <= 240 &&
+                `pendingActionKey=${JSON.stringify(row.pendingActionKey)}`,
+            ].filter(Boolean);
+            const summary =
+              row.payload?.slice(0, Math.floor(1800 / claimed.length)) ?? '';
+            return `[${row.kind} #${row.id}] ${source.join(' ')} · read_report(eventId=${row.id})\n${summary}`;
+          }
           const reply = replies.get(row.id)?.content?.trim();
           return delegationOutcomeLine(row.sessionId, row.outcome, row.id, reply, replyLimit);
         });
       const leadUpdate = ready.some(row => row.orchestratorId && claimed.includes(row.id));
       const wakeId=leadUpdate?randomUUID():undefined;
       if(wakeId)this.outbox.bindWake(claimed,wakeId);
-      const text = leadUpdate ? [
-        `[Elevenex lead update ${wakeId}]`,
-        ...lines,
-        'Read lead_board for current ownership and unresolved decisions.',
-        LEAD_HANDOFF_GUIDANCE,
-      ].join('\n\n') : [
-          DELEGATION_UPDATE_HEADER,
-        ...requested.map(delegationDecisionLine),
-        ...lines,
-          DELEGATION_UPDATE_GUIDANCE,
-      ].join('\n\n');
+      const text = leadUpdate
+        ? [
+            `[Elevenex lead update ${wakeId}]`,
+            ...lines,
+            'Handle routine coordination silently. Use the supplied facts. Open evidence only if needed. Permissions require ask_user.',
+            LEAD_HANDOFF_GUIDANCE,
+            LEAD_WAIT_GUIDANCE,
+          ].join('\n\n')
+        : [
+            DELEGATION_UPDATE_HEADER,
+            ...requested.map(delegationDecisionLine),
+            ...lines,
+            DELEGATION_UPDATE_GUIDANCE,
+          ].join('\n\n');
       const message = leadUpdate ? text : sessionAgentPrompt(
         text,
         {
@@ -447,6 +482,7 @@ export class SessionCompletionNoticesService
       );
       // The provider owns the steering-to-queue fallback. A transport error
       // can leave acceptance unknown, so the outbox must not replay the notice.
+      let deferred = false;
       const disposition = await submitSessionPrompt(
         runtime,
         recipientId,
@@ -456,13 +492,27 @@ export class SessionCompletionNoticesService
           queue: mode === 'queue',
           preferSteering: mode === 'prefer-steering',
           ...(!leadUpdate ? { agentMessage: true } : {}),
-          ...(leadUpdate ? { beforeDispatch: () => { if (!this.outbox.mayDeliverLeadEvents(recipientId, claimed)) throw new Error('Lead ownership changed before delivery.'); } } : {}),
+          ...(wakeId ? {
+            beforeDispatch: () => {
+              this.shutdown.signal.throwIfAborted();
+              const admission = this.outbox.admitLeadWake(recipientId, claimed, wakeId);
+              if (admission === 'stale') throw new Error('Lead ownership changed before delivery.');
+              if (admission === 'deferred') {
+                deferred = true;
+                this.sessions.emit('orchestrator-wake-delivery', { sessionId: recipientId });
+                throw new Error(DEFERRED_LEAD_WAKE);
+              }
+            },
+          } : {}),
           recordDelivery: (delivery) => {
-            if (!claimed.length) return;
+            if (!claimed.length || deferred) return;
             this.outbox.record(
               claimed,
               delivery === 'accepted' ? 'accepted' : 'unconfirmed',
+              wakeId,
             );
+            if (wakeId && !this.shutdown.signal.aborted)
+              this.sessions.emit('orchestrator-wake-delivery', { sessionId: recipientId });
             if (delivery === 'accepted') {
               for (const id of claimed) {
                 const item = replies.get(id);
@@ -473,7 +523,14 @@ export class SessionCompletionNoticesService
             }
           },
         },
-      );
+      ).catch((error: unknown) => {
+        if (!deferred) throw error;
+        return undefined;
+      });
+      if (wakeId && !deferred && !disposition && !this.shutdown.signal.aborted) {
+        this.outbox.record(claimed, 'unconfirmed', wakeId);
+        this.sessions.emit('orchestrator-wake-delivery', { sessionId: recipientId });
+      }
       // A steered batch may not produce an idle event for a long-running turn.
       if (
         disposition &&

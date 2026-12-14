@@ -28,7 +28,7 @@ export class LeadsSidebarComponent {
   protected readonly preferences = inject(SidebarPreferencesService);
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
-  protected readonly selectedLead = computed(() => { const id = this.leads.selectedLeadId(); return id === null ? null : String(id); });
+  protected readonly selectedLead = computed(() => { const id = this.leads.selectedLeadId(); return this.store.overviewOpen() || id === null ? null : String(id); });
   protected readonly selectedSession = this.model.sidebarSessionId;
   protected readonly selectedTask = computed(() => {
     if (this.selectedSession() === null) return null;

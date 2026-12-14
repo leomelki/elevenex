@@ -49,6 +49,8 @@ export class PanelCommandPaletteComponent implements OnChanges {
   readonly placeRequested = output<PanelPlace>();
   readonly actionRequested = output<string>();
   readonly closeRequested = output<void>();
+  /** The modal has restored focus. It is now safe for a destination to claim it. */
+  readonly closed = output<void>();
   protected readonly id = `panel-command-${crypto.randomUUID()}`;
   protected readonly retained = signal(false);
   protected readonly query = signal('');
@@ -124,6 +126,7 @@ export class PanelCommandPaletteComponent implements OnChanges {
   protected layerClosed(): void {
     this.retained.set(false);
     this.remote.set(null);
+    this.closed.emit();
   }
 
   protected move(index: number, refocus = false): void {

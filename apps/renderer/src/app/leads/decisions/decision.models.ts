@@ -146,6 +146,18 @@ export interface DecisionAnswerIntent {
   readonly draft: DecisionAnswerDraft;
 }
 
+/** Unfinished writing is local to one question version. It never authorizes an action. */
+export interface DecisionEditorDraft {
+  readonly decisionId: string;
+  readonly version: number;
+  readonly picked: string | null;
+  readonly customText: string;
+  readonly note: string;
+  readonly noting: boolean;
+  readonly remember: boolean;
+  readonly lastSent: DecisionAnswerDraft | null;
+}
+
 export interface DecisionReviewProgress {
   readonly decisionId: number;
   readonly version: number;

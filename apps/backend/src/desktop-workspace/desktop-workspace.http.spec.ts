@@ -1,4 +1,5 @@
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
+import { localDesktopAccess } from '../config/desktop-access.js';
 import { eq, inArray } from 'drizzle-orm';
 import * as schema from '../database/schema/index.js';
 import { Test } from '@nestjs/testing';
@@ -129,6 +130,32 @@ describe('desktop workspace HTTP resource slice', () => {
       headers: { 'Content-Type': 'application/json' },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+
+  it('advertises and serves Work only over the viewer transport, enforcing filter bounds', async () => {
+    const previous = process.env.ELEVENEX_CODE_ACCESS;
+    process.env.ELEVENEX_CODE_ACCESS = 'e'.repeat(64);
+    try {
+      const headers = { 'x-elevenex-code-access': localDesktopAccess()!, 'Content-Type': 'application/json' };
+      const query = { includeLeads: true, section: 'attention', limit: 6 };
+      const root = url + '/api/desktop-workspace/';
+      expect(await (await request('/revision')).json()).not.toHaveProperty('work');
+      expect((await request('/work-overview', 'POST', query)).status).toBe(403);
+      const capability = object(await (await fetch(root + 'revision', { headers })).json());
+      expect(capability.work).toBe(true);
+      const work = (input: unknown, extra = {}) => fetch(root + 'work-overview', {
+        method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify(input),
+      });
+      expect((await work(query, { Origin: 'https://example.test' })).status).toBe(403);
+      expect((await work({ ...query, limit: 41 })).status).toBe(400);
+      expect((await work({ ...query, includeLeads: 'true' })).status).toBe(400);
+      expect(await (await work(query)).json()).toMatchObject({
+        revision: capability.revision, sections: [{ section: 'attention', nextCursor: null }],
+      });
+    } finally {
+      if (previous === undefined) delete process.env.ELEVENEX_CODE_ACCESS;
+      else process.env.ELEVENEX_CODE_ACCESS = previous;
+    }
+  });
 
   it('browses and searches bounded local and remote task refs with accurate default and ownership metadata', async () => {
     const repository = join(root, 'branch-picker');

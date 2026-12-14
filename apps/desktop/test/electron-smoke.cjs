@@ -96,9 +96,32 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
     };
     const http = createServer((request, response) => {
       const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1');
+      if (pathname === '/api/desktop-workspace/work-overview') {
+        assert.equal(request.method, 'POST');
+        let body = '';
+        request.setEncoding('utf8');
+        request.on('data', chunk => { body += chunk; });
+        request.on('end', () => {
+          const { section } = JSON.parse(body);
+          const sections = section ? [section] : ['attention', 'results', 'progress', 'recent'];
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ revision: 0, asOf: new Date().toISOString(),
+            sections: sections.map(section => ({ section, items: [], count: 0, countExact: true, nextCursor: null })) }));
+        });
+        return;
+      }
       if(pathname === '/api/desktop-workspace/orchestrators/leadsList'){
         assert.equal(request.method,'POST');
         request.resume();response.writeHead(200,{'content-type':'application/json'});response.end(JSON.stringify({items:[],nextCursor:null}));return;
+      }
+      if (pathname === '/api/desktop-workspace/orchestrators/leadMessages') {
+        assert.equal(request.method, 'POST');
+        request.resume();
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({
+          messages: [], unreadThreads: 2, unreadSide: 0, pendingCount: 0, sideAvailable: true,
+        }));
+        return;
       }
       if (pathname === '/api/desktop-workspace/tasks/1/artefacts/benchmark/versions') {
         assert.equal(request.method, 'GET');
@@ -269,7 +292,7 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
           taskId: 1, sessionId: 2, provider: 'claude',
           items: [{ label: '/review', token: '/review', kind: 'skill', description: 'Review changes' }],
         },
-        '/api/desktop-workspace/revision': { revision: 0, version: 1 },
+        '/api/desktop-workspace/revision': { revision: 0, version: 1, work: true },
         '/api/desktop-workspace/projects': { items: [], nextCursor: null },
         '/api/desktop-workspace/tasks': { items: [], nextCursor: null },
         '/api/desktop-browser/tasks/1': { id: 1, repoId: 1, state: 'ready', identity: 'c'.repeat(64) },
@@ -411,13 +434,23 @@ void (async () => {
   assert.equal(await window.webContents.executeJavaScript('window.elevenex.openMachineWindow({kind:"remote",hostId:"unknown"}).then(()=>false,()=>true)'), true);
   const firstScope = await window.webContents.executeJavaScript('window.elevenex.backendClientState()');
   assert.equal(firstScope.scope.environment.kind, 'local');
+  const workProbe = await window.webContents.executeJavaScript(`(async () => {
+    const scope = ${JSON.stringify(firstScope.scope.id)};
+    const revision = await window.elevenex.workspaceRevision(scope);
+    const page = await window.elevenex.workspaceWorkOverview(scope, { includeLeads: false, section: 'attention' });
+    const rejected = await window.elevenex.workspaceWorkOverview(scope, { includeLeads: true, limit: 41 }).then(() => false, () => true);
+    return { available: revision.value.work, section: page.value.sections[0].section, rejected };
+  })()`);
+  assert.deepEqual(workProbe, { available: true, section: 'attention', rejected: true });
+  console.log('Work capability, scoped preload read and page bounds passed.');
   const leadProbe=await window.webContents.executeJavaScript(`(async()=>{
     const scope=${JSON.stringify(firstScope.scope.id)};
     const page=await window.elevenex.leadsList(scope,{limit:6});
     const rejected=await window.elevenex.leadsList(scope,{limit:600}).then(()=>false,()=>true);
-    return {page,rejected};
+    const messages=await window.elevenex.leadMessages(scope,{leadId:1,view:'threads'});
+    return {page,rejected,unread:messages.value.unreadThreads};
   })()`);
-  assert.deepEqual(leadProbe,{page:{ok:true,value:{items:[],nextCursor:null}},rejected:true});
+  assert.deepEqual(leadProbe,{page:{ok:true,value:{items:[],nextCursor:null}},rejected:true,unread:2});
   console.log('Leads native preload, scoped HTTP and page bounds passed.');
   const chatStream = await window.webContents.executeJavaScript(`(async () => {
     const scope = ${JSON.stringify(firstScope.scope.id)};

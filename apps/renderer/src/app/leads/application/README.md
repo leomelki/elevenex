@@ -90,9 +90,14 @@ connected workspace (window) has its own instances and cleans them up with it.
   a selected approval. The card and diff share the current version's note.
 - The project control opens a bounded list of leads across projects and the current lead’s agents. An explicit lead choice skips automatic restoration of the destination project’s last coding session. The agent owner line links back to its lead.
 - Replies focuses a full rendered answer in the loaded conversation window. The standard history controls load older turns. Review, Code, Previews and Artefacts use the existing task-panel routes without moving the selected conversation.
-- Each state is said once. A closed lead says so in its read-only composer; a
-  stopped lead in its notice with Retry; startup in its startup panel. The line
-  under the composer only says what a working lead does now.
+- `LeadStatus` expands in place to show the original goal, work in progress,
+  the latest public message and the saved walkthrough when available. It uses
+  optional facts on the selected detail. A completion remains readable while
+  follow-up work runs. A simple chat with the full goal as its title can omit
+  this row. The Tasks panel can render a selected detail outside the sidebar page.
+- Public messages and walkthroughs use `LeadPublicContent` for copying and for
+  opening scoped artefacts and validated web links. The summary never reads
+  provider history, worker transcripts or side questions.
 - Closing a lead offers a choice only when tasks are still open (Make mine and
   close, Stop and close); otherwise it is one Close lead.
 - After a task is taken over, its owner line offers Give back and the task
@@ -105,9 +110,91 @@ options, the typed text for “Something else”, and the reserved words
 `approve`, `decline`, `start` and `retry` for those actions. Let the lead decide
 without a pick sends an empty choice with `delegated: true`.
 
-## Lead chat projection
+## Lead messages
 
-The lead's conversation is the ordinary `SessionChat`. `LeadView` passes a
+When the selected detail advertises `threadedMessages` and all three named
+bridge calls exist, `LeadView` opens `LeadFeed`. **Messages** shows published
+roots, **Threads** lists active discussions with unread ones first on each
+loaded page, and **Side questions** keeps isolated questions and their replies
+separate. Side writing requires the engine's `sideAvailable` capability.
+**Activity** opens the agent history and its settings without a second message
+input. Return to Messages to write. A decision note returns there automatically.
+Only explicitly starting a new conversation opens the handover editor.
+Earlier conversations remain read only. Older engines open the
+agent conversation directly.
+
+`LeadFeedStore` belongs to the machine workspace. In-memory drafts and pending
+receipts are independent per lead, lane and root. They survive navigation and
+lease renewal in the same workspace and clear when its identity resets.
+Each submission has a request ID. Retry after an IPC failure keeps that ID.
+For a confirmed failure without a response link, **Send again** creates
+a new post in the same lane. The original and any draft stay intact.
+**Copy to draft** allows edits.
+See [side question setup](../../../../../../docs/lead-side-questions.md) for
+provider requirements and separate Codex API billing. Reconnecting
+refreshes visible pages without replaying writes. The store uses the returned
+`nextBefore` cursor, including for threads ordered by last reply. Each pane
+retains at most 100 messages. Older history beyond this window pauses following
+until **Latest**. Only visible foreground panes at the live edge mark messages
+read. Opening the thread index never acknowledges individual replies.
+
+`LeadDelivery` shows the receipt for one public user message. A saved post can
+still be waiting on an earlier reply. An accepted post has reached the Lead.
+Only the message's own
+active phase can show work in progress. One explicitly published milestone
+can change in place. It is plain text and disappears when the active phase
+ends. Syncing still means the Lead received the message. An older host that
+only reports acceptance cannot establish which turn is currently working.
+The separate Lead task links and latest public update describe the whole
+Lead. Agent reports, host commentary and side questions never supply a
+message's milestone.
+
+An anchored public window with pending work refreshes up to its saved tail.
+**Check status** reads one matching message in its original lane with an
+exclusive cursor. The store verifies the lease, Lead, root, author, message
+and request identity before updating the receipt. An uncertain public post
+can open **View activity** for its verified current host. Older hosts without
+that link offer **Current activity**. Side questions keep their separate
+**Check delivery** action. Checking never resends, changes the draft or
+opens a new conversation.
+
+### Sending and finding replies
+
+Each composer has one action, **Send** in Messages or **Reply** in a thread.
+Enter submits the draft even while the Lead is working. There is no scheduling
+choice. The engine receives a request ID, the text and the selected lane.
+Each reply stays in the conversation where the person wrote the original.
+The Lead can answer messages in a different order from when they were sent.
+
+A public answer with a response link shows **In reply to** and a short excerpt
+when its source is loaded, or **View message** otherwise. **View reply** on a
+completed post goes to its exact answer, independent of later replies. Both
+directions verify the Lead, lane and linked message IDs. Older engines can
+omit links. The renderer never guesses a pairing from the order or timestamps.
+A linked task can open its agent only when the current plan still contains it.
+
+The connected `/leads-workspace?leads=on&delivery=1` preview uses isolated
+transport for the message, delivery and same-thread reply scenarios.
+
+`LeadFeedStore` remembers up to 64 Lead visits in this workspace. Switching
+back restores the lane, open thread, first visible message and its pixel offset,
+focused control and draft selection. This state is in memory and clears on a
+workspace identity change. A fresh public message destination takes priority
+once. Its scope, Lead, root, side flag and exact message ID must match. A stale
+target offers recovery without moving to a neighbouring answer. Reading an
+anchored page pauses following until **Latest**. The store saves the tail
+cursor and window size to recover older content in a bounded read.
+
+`LeadFeedPane` owns its scroll and writing controls. At 820 px of available
+conversation width the reply pane fits beside the list. In smaller spaces Back
+and Escape restore the original location. The Tasks and tools panel keeps its
+own target. Use `/leads-workspace?leads=on&threads=1&tools=1` for the connected
+preview and append `&side=off` for the unavailable state. The desktop scenario
+`lead-threads.mjs` exercises both layouts and the isolated preview bridge.
+
+## Agent activity and legacy chat projection
+
+The full agent conversation uses `SessionChat`. `LeadView` passes a
 `LeadChatProjection` and two templates; Chat only places them
 (`ChatExchange.projection`), so the conversation family never imports Leads.
 Projection reads durable markers only (`SessionChatRecord.leadUpdate`,
@@ -166,9 +253,15 @@ ordinary lead chat; the header menus are not involved.
 
 Each decision has one interactive placement. A turn's prompt lists the
 decisions it raised (`SessionChatRecord.leadDecisionIds`); the card renders
-after the first visible turn that lists it. Decisions whose raising turn is outside the window share a compact disclosure above the chat. Escape closes it and restores focus. While an inline card is scrolled out of view, a pinned
-“N decisions waiting · Answer” line scrolls to it and focuses its question. A
-decision that can't be loaded shows Try again. Approval copy uses the engine's
+after the first visible turn that lists it. **Needs you** names the oldest
+question. **Next decision** cycles through the loaded questions for this Lead.
+Opening one focuses its existing card or expands the card above the chat if
+the source is outside the window. Escape closes this disclosure and restores
+focus. The store reads a separate bounded Lead page when the global queue has
+only some of the questions. A queue link resolves its exact ID even when the
+item falls outside the global page. Missing records offer Retry. The queue
+pauses focus, automatic review and advancement while Overview covers it.
+Approval copy uses the engine's
 checked `approvalAction` (merge, force-push and delete are deliberate-only);
 without it every approval is treated as deliberate.
 

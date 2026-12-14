@@ -30,3 +30,5 @@ export * from './task-artefacts.schema.js';
 
 export * from './session-reply-returns.schema.js';
 export * from './orchestrators.schema.js';
+export * from './lead-messages.schema.js';
+export * from './lead-parallel-requests.schema.js';

@@ -1,4 +1,5 @@
 import type { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
+import { parallelToolNames } from '../orchestrators/parallel-tools.js';
 import { readFile } from 'node:fs/promises';
 import { SESSION_TOOL_INSTRUCTIONS } from '../mcp/session-tool-context.js';
 import * as artefactTarget from '../task-artefacts/task-artefact-target.js';
@@ -210,6 +211,72 @@ describe('CodexRuntimeService', () => {
       service.onModuleDestroy();
     }
   });
+
+  it.each([
+    'completed',
+    'failed',
+    'interrupted',
+    'foreign',
+    'commentary',
+    'unidentified',
+  ] as const)(
+    'reports an authoritative final only for the matching completed native turn (%s)',
+    async (scenario) => {
+      const { service, appServer } = createService();
+      const wire = wireAppServerTurn(appServer);
+      const finals: { promptId: string; text: string }[] = [];
+      const notify = (method: string, fields: Record<string, unknown>) =>
+        wire.notificationHandler({
+          method,
+          params: { threadId: 'thread-1', turnId: 'turn-1', ...fields },
+        });
+      try {
+        const run = service.submitPrompt(7, 'Question', undefined, undefined, {
+          onTurnFinal: (promptId, text) => finals.push({ promptId, text }),
+        });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        notify('item/completed', {
+          item: {
+            type: 'userMessage',
+            id: 'human',
+            content: [{ type: 'text', text: 'Question' }],
+          },
+        });
+        notify('item/completed', {
+          turnId:
+            scenario === 'foreign'
+              ? 'other'
+              : scenario === 'unidentified'
+                ? undefined
+                : 'turn-1',
+          item: {
+            type: 'agentMessage',
+            id: 'answer',
+            phase: scenario === 'commentary' ? 'commentary' : 'final_answer',
+            text: 'Verified result',
+          },
+        });
+        expect(finals).toEqual([]);
+        notify('turn/completed', {
+          turn: {
+            id: 'turn-1',
+            status:
+              scenario === 'failed' || scenario === 'interrupted'
+                ? scenario
+                : 'completed',
+          },
+        });
+        await run;
+        expect(finals).toEqual(
+          scenario === 'completed'
+            ? [{ promptId: 'human', text: 'Verified result' }]
+            : [],
+        );
+      } finally {
+        service.onModuleDestroy();
+      }
+    },
+  );
 
   it('updates a native patch and interleaved commentary at their first live positions', async () => {
     const { service, appServer } = createService();
@@ -1961,6 +2028,42 @@ describe('CodexRuntimeService', () => {
     expect(appServer.request).not.toHaveBeenCalledWith('turn/start', expect.anything());
   });
 
+  it('exposes native slot ownership until idle change capture finishes', async () => {
+    let release!: () => void;
+    const cleanup = new Promise<void>((done) => {
+      release = done;
+    });
+    const { service, appServer } = createService(undefined, {
+      begin: () => Promise.resolve(undefined),
+      finish: async () => {
+        await cleanup;
+        return undefined;
+      },
+    });
+    const wire = wireAppServerTurn(appServer);
+    try {
+      const run = service.submitPrompt(7, 'Run checks');
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      wire.notificationHandler({
+        method: 'turn/completed',
+        params: {
+          threadId: 'thread-1',
+          turn: { id: 'turn-1', status: 'completed' },
+        },
+      });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect((await service.getRuntimeState(7)).runPhase).toBe('idle');
+      const pending = service.pendingTurnRelease(7);
+      expect(pending).toBeDefined();
+      release();
+      await Promise.all([pending, run]);
+      expect(service.pendingTurnRelease(7)).toBeUndefined();
+    } finally {
+      release();
+      service.onModuleDestroy();
+    }
+  });
+
   it('publishes cleanup failures after a desktop send was acknowledged', async () => {
     const turnChanges = {
       begin: jest.fn<TurnChangesService['begin']>().mockResolvedValue(undefined),
@@ -2233,11 +2336,17 @@ describe('CodexRuntimeService', () => {
 
   function wireAppServerTurn(
     appServer: ReturnType<typeof createService>['appServer'],
+    response?: {
+      threadPolicy: Record<string, unknown>;
+      turnError?: Error;
+      earlyStart?: boolean;
+    },
   ) {
     let notificationHandler:
       | ((notification: { method: string; params: unknown }) => void)
       | null = null;
     let requestHandler: unknown = null;
+    let threadStartParams: unknown = null;
     let turnStartParams: unknown = null;
 
     appServer.onNotification.mockImplementation((handler) => {
@@ -2254,11 +2363,21 @@ describe('CodexRuntimeService', () => {
           return { data: [{ id: 'gpt-test', isDefault: true }] };
         if (method === 'config/read') return { config: { mcp_servers: { external: {} } } };
         if (method === 'mcpServerStatus/list') return { data: [{name:'elevenex',tools:{lead_board:{}}}] };
-        if (method === 'thread/start') {
-          return { thread: { id: 'thread-1' } };
+        if (
+          method === 'thread/start' ||
+          (response && method === 'thread/resume')
+        ) {
+          threadStartParams = params;
+          return { thread: { id: 'thread-1' }, ...response?.threadPolicy };
         }
         if (method === 'turn/start') {
           turnStartParams = params;
+          if (response?.earlyStart)
+            notificationHandler?.({
+              method: 'turn/started',
+              params: { threadId: 'thread-1', turn: { id: 'turn-1' } },
+            });
+          if (response?.turnError) throw response.turnError;
           return { turn: { id: 'turn-1' } };
         }
         return {};
@@ -2274,6 +2393,9 @@ describe('CodexRuntimeService', () => {
       },
       get requestHandler() {
         return requestHandler;
+      },
+      get threadStartParams() {
+        return threadStartParams;
       },
       get turnStartParams() {
         return turnStartParams;
@@ -4423,6 +4545,190 @@ describe('CodexRuntimeService', () => {
       ),
     ).toHaveLength(1);
   });
+
+  const coordinatorProfile = 'elevenex-coordinator-' + session.id;
+  const restrictedThread = {
+    activePermissionProfile: { id: coordinatorProfile, extends: null },
+    sandbox: { type: 'readOnly', networkAccess: false },
+    approvalPolicy: 'never',
+    runtimeWorkspaceRoots: [],
+  };
+
+  function coordinatorService(resume = false) {
+    const refresh = () => Promise.resolve('parallel' as const);
+    const { service, appServer, sessionsService } = createService(
+      undefined,
+      undefined,
+      { refresh } as OrchestratorCheckout,
+    );
+    Object.assign(sessionsService, {
+      findOne: () =>
+        Promise.resolve({
+          ...session,
+          workspaceRole: 'lead_checkout',
+          codexSessionId: resume ? 'thread-1' : '-1',
+        }),
+    });
+    return { service, appServer };
+  }
+
+  it.each([false, true])(
+    'confines the Codex coordinator on thread and turn startup (resume=%s)',
+    async (resume) => {
+      const { service, appServer } = coordinatorService(resume);
+      const wire = wireAppServerTurn(appServer, {
+        threadPolicy: restrictedThread,
+      });
+      const accepted: string[] = [];
+      const running = service.submitPrompt(
+        session.id,
+        'Start this request',
+        undefined,
+        undefined,
+        {
+          beforeDispatch: () => accepted.push('dispatch'),
+          onAccepted: () => accepted.push('accepted'),
+        },
+      );
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(accepted).toEqual(['dispatch', 'accepted']);
+        expect(appServer.request).toHaveBeenCalledWith(
+          resume ? 'thread/resume' : 'thread/start',
+          wire.threadStartParams,
+        );
+        expect(wire.threadStartParams).toMatchObject({
+          permissions: coordinatorProfile,
+          runtimeWorkspaceRoots: [],
+          ...(!resume && { environments: [], selectedCapabilityRoots: [] }),
+          config: {
+            project_doc_max_bytes: 0,
+            default_permissions: coordinatorProfile,
+            ['permissions.' + coordinatorProfile]: {
+              filesystem: { ':root': 'deny' },
+              network: { enabled: false },
+            },
+            'features.shell_tool': false,
+            'features.multi_agent': false,
+            'mcp_servers.external.enabled': false,
+            'mcp_servers.elevenex': {
+              enabled_tools: parallelToolNames,
+            },
+          },
+        });
+        expect(wire.threadStartParams).not.toHaveProperty('sandbox');
+        expect(wire.turnStartParams).toMatchObject({
+          permissions: coordinatorProfile,
+          runtimeWorkspaceRoots: [],
+          environments: [],
+          approvalPolicy: 'never',
+        });
+        expect(wire.turnStartParams).not.toHaveProperty('sandboxPolicy');
+      } finally {
+        wire.notificationHandler({
+          method: 'turn/completed',
+          params: {
+            threadId: 'thread-1',
+            turn: { id: 'turn-1', status: 'completed' },
+          },
+        });
+        await running;
+        service.onModuleDestroy();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'refuses to dispatch when Codex ignores the named profile (resume=%s)',
+    async (resume) => {
+      const { service, appServer } = coordinatorService(resume);
+      const wire = wireAppServerTurn(appServer, {
+        threadPolicy: { ...restrictedThread, activePermissionProfile: null },
+      });
+      const events: string[] = [];
+      try {
+        await service.submitPrompt(
+          session.id,
+          'Never send',
+          undefined,
+          undefined,
+          {
+            beforeDispatch: () => events.push('dispatch'),
+            onAccepted: () => events.push('accepted'),
+          },
+        );
+        expect(events).toEqual([]);
+        expect(wire.turnStartParams).toBeNull();
+        expect(appServer.request).not.toHaveBeenCalledWith(
+          resume ? 'thread/start' : 'thread/resume',
+          expect.anything(),
+        );
+      } finally {
+        service.onModuleDestroy();
+      }
+    },
+  );
+
+  it.each([
+    {
+      label: 'an explicit 0.177.3 refusal',
+      error: new CodexAppServerResponseError(
+        'Invalid request: readOnly.access is no longer supported; use permissionProfile for restricted reads',
+        -32600,
+      ),
+      rejected: true,
+    },
+    {
+      label: 'invalid parameters',
+      error: new CodexAppServerResponseError('Invalid params', -32602),
+      rejected: true,
+    },
+    {
+      label: 'an ambiguous internal error',
+      error: new CodexAppServerResponseError('Internal error', -32603),
+      rejected: false,
+    },
+    {
+      label: 'a lost reply',
+      error: new Error('turn/start timed out'),
+      rejected: false,
+    },
+    {
+      label: 'a conflicting start notification',
+      error: new CodexAppServerResponseError('Invalid request', -32600),
+      earlyStart: true,
+      rejected: false,
+    },
+  ])(
+    'classifies $label only at turn/start',
+    async ({ error, rejected, earlyStart }) => {
+      const { service, appServer } = coordinatorService();
+      wireAppServerTurn(appServer, {
+        threadPolicy: restrictedThread,
+        turnError: error,
+        earlyStart,
+      });
+      const events: string[] = [];
+      try {
+        await service.submitPrompt(
+          session.id,
+          'Check this message',
+          undefined,
+          undefined,
+          {
+            beforeDispatch: () => events.push('dispatch'),
+            onDispatchRejected: () => events.push('rejected'),
+            onAccepted: () => events.push('accepted'),
+          },
+        );
+        expect(events).toEqual(
+          rejected ? ['dispatch', 'rejected'] : ['dispatch'],
+        );
+      } finally {
+        service.onModuleDestroy();
+      }
+    },
+  );
 
   it('uses full native access and the delegation prompt for a lead turn', async () => {
     const refresh = jest.fn(async () => undefined);

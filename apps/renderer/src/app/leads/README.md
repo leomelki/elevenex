@@ -22,6 +22,14 @@ Import from `leads/index.ts`. Components take readonly view models and emit type
 
 ## Contracts worth knowing
 
+- **Returning to a question.** `DecisionCard` and `DecisionQueue` accept an
+  optional `initialDraft` and emit `draftChange` for unfinished answers. Only
+  the same decision ID and version can reuse it. The connected store retains
+  up to 64 drafts per workspace. Approval notes use the separate review
+  binding and approval actions always require a fresh activation.
+  Set the queue's `active` input to false while another view covers it so
+  it keeps the draft without advancing or moving focus.
+
 - **Needs you and desktop notifications.** Lead decisions appear in the queue, and new decisions can notify you while you're elsewhere. A failed lead shows its status and Retry in its conversation.
 - **One signal per row.** Rows show `entrySignal`/`leadSignal`; accessible names carry the words. Only the Needs you row is tinted. Ready for review (`stage: 'ready'`) is never Done. An open lead with `goalCompleted` stays in the ordinary Leads list. Its completion check yields to live signals such as a working agent.
 - **Plan order is stable, and nothing hides behind “Show more”.** `LeadOutline` shows every open lead and every open entry of an open lead; finished ones fold into “N done”. Its heading and an open lead's row stick while their rows pass beneath, inside the owner's one scroll region, and the folded heading carries the combined signal. With `hasMoreLeads`, a `ReachEnd` sentinel emits `moreLeadsRequested` as the end nears; pass `loadingMoreLeads` while that page reads. Released entries leave every lead surface. Supply `entries` for the open and selected leads, and the started tasks' `TaskOutline`s by task ID (the same objects `TaskList` renders).

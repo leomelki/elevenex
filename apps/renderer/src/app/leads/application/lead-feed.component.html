@@ -1,0 +1,27 @@
+@let summary = feed.summary();
+<nav aria-label="Lead messages">
+  <button type="button" [attr.aria-pressed]="view() === 'main'" (click)="select('main')">
+    <ex-icon name="chat" [size]="15" /> Messages
+  </button>
+  <button type="button" [attr.aria-pressed]="view() === 'threads'" (click)="select('threads')">
+    <ex-icon name="side-chat" [size]="15" /> Threads
+    @if (summary?.unreadThreads; as unread) { <b>{{ unread }}<span> unread</span></b> }
+  </button>
+  <button type="button" [attr.aria-pressed]="view() === 'side'" (click)="select('side')">
+    <ex-icon name="question" [size]="15" /> Side questions
+    @if (summary?.unreadSide; as unread) { <b>{{ unread }}<span> unread</span></b> }
+  </button>
+  @if (otherIssue(); as issue) {
+    <button class="issue" type="button" (click)="showIssue(issue)">{{ issue.status }} · View message</button>
+  }
+</nav>
+<div class="panes">
+  @if (feed.list(); as list) {
+    <ex-lead-feed-pane #mainPane class="main-pane" [class.covered]="compact() && !!feed.thread()" [lane]="list" [cards]="cards()"
+      (activityRequested)="activityRequested.emit($event)" (taskRequested)="taskRequested.emit($event)" (reply)="open($event)" />
+  }
+  @if (feed.thread(); as thread) {
+    <ex-lead-feed-pane #threadPane class="thread-pane" [class.split]="!compact()" [lane]="thread" [cards]="cards()"
+      [showRootStatus]="showRootStatus()" (activityRequested)="activityRequested.emit($event)" (taskRequested)="taskRequested.emit($event)" (back)="close()" />
+  }
+</div>

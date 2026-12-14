@@ -8,6 +8,7 @@ import {
   input,
   linkedSignal,
   output,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { AutoHeightDirective, ButtonComponent, EaseSwapComponent, FoldComponent, IconComponent, KbdComponent, StatusGlyphComponent } from '../../ui';
@@ -21,6 +22,7 @@ import type {
   DecisionAnswerDraft,
   DecisionAnswerIntent,
   DecisionChoice,
+  DecisionEditorDraft,
   DecisionLifecycle,
   DecisionOption,
   DecisionPhase,
@@ -39,18 +41,6 @@ interface Pickable {
   readonly label: string;
   readonly detail?: string;
   readonly suggested?: boolean;
-}
-
-/** One local draft per decision id; switching decisions starts fresh. */
-interface Draft {
-  readonly decisionId: string;
-  readonly picked: string | null;
-  readonly customText: string;
-  readonly note: string;
-  readonly noting: boolean;
-  readonly remember: boolean;
-  /** What was last sent, so Retry re-sends exactly that answer. */
-  readonly lastSent: DecisionAnswerDraft | null;
 }
 
 /**
@@ -97,6 +87,8 @@ export class DecisionCardComponent {
   /** Distinct per mounted instance when the same decision shows twice (chat and queue). */
   readonly idPrefix = input('decision');
   readonly answer = output<DecisionAnswerIntent>();
+  readonly initialDraft = input<DecisionEditorDraft | null>(null);
+  readonly draftChange = output<DecisionEditorDraft>();
   readonly reviewAvailable = input(false);
   readonly readOnly = input(false);
   readonly reviewProgress = input<DecisionReviewProgress | null>(null);
@@ -154,9 +146,13 @@ export class DecisionCardComponent {
     this.phase() === 'conflict' ? this.lifecycle()?.conflict ?? this.decision().answer ?? null
       : this.lifecycle()?.answer ?? this.decision().answer ?? null);
 
-  protected readonly draft = linkedSignal<string, Draft>({
+  protected readonly draft = linkedSignal<string, DecisionEditorDraft>({
     source: () => this.decision().id + '/' + this.decision().version,
-    computation: decisionId => ({ decisionId, picked: null, customText: '', note: '', noting: false, remember: false, lastSent: null }),
+    computation: () => untracked(() => {
+      const { id, version } = this.decision(), saved = this.initialDraft();
+      if (saved?.decisionId === id && saved.version === version) return saved;
+      return { decisionId: id, version, picked: null, customText: '', note: '', noting: false, remember: false, lastSent: null };
+    }),
   });
   protected readonly picked = computed(() => this.draft().picked);
   protected readonly customText = computed(() => this.draft().customText);
@@ -331,7 +327,9 @@ export class DecisionCardComponent {
     this.answer.emit({ decisionId: decision.id, version: decision.version, draft });
   }
 
-  private patch(change: Partial<Omit<Draft, 'decisionId'>>): void {
+  private patch(change: Partial<Omit<DecisionEditorDraft, 'decisionId' | 'version'>>): void {
     this.draft.update(draft => ({ ...draft, ...change }));
+    // Approval notes already belong to the versioned review. Never restore an approval intent.
+    if (this.decision().kind !== 'approval') this.draftChange.emit(this.draft());
   }
 }

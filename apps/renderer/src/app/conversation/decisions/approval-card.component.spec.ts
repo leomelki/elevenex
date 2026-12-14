@@ -1,8 +1,14 @@
 import { TestBed } from "@angular/core/testing";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApprovalCardComponent } from "./approval-card.component";
 
 describe("ApprovalCard keyboard decisions", () => {
+  const originalMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+  afterEach(() => {
+    if (originalMedia) Object.defineProperty(globalThis, "matchMedia", originalMedia);
+    else Reflect.deleteProperty(globalThis, "matchMedia");
+  });
+
   it("preserves the focused decision instead of approving on bubbled Enter", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     await TestBed.configureTestingModule({

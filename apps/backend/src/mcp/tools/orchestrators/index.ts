@@ -5,17 +5,28 @@ import {
 } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { LEAD_WORKER_PROVIDERS } from '@elevenex/shared';
+import { LEAD_WORKER_PROVIDERS, type LeadMessage } from '@elevenex/shared';
 import {
   defineTool,
   type ToolContext,
   type ToolDefinition,
 } from '../../tool-registry/tool.types.js';
 import { createHash } from 'node:crypto';
-import { sessionCompletionNotices as notices } from '../../../database/schema/index.js';
+import {
+  orchestrators,
+  sessionCompletionNotices as notices,
+} from '../../../database/schema/index.js';
+import { availableToHost } from '../../../orchestrators/parallel-identity.js';
+import { recordWorkerAssignment } from '../../../orchestrators/worker-assignment.js';
 import { once } from '../../../orchestrators/orchestrator-events.js';
-import { annotateTurn } from '../../../orchestrators/chat-records.js';
-import { sessionAssignmentText } from '../../../orchestrators/instructions.js';
+import {
+  annotateTurn,
+  latestLeadTurn,
+} from '../../../orchestrators/chat-records.js';
+import {
+  LEAD_WAIT_GUIDANCE,
+  sessionAssignmentText,
+} from '../../../orchestrators/instructions.js';
 import { launchSessionPrompt } from '../setup/session-launch-prompt.js';
 import { resolveLaunchSelection } from '../setup/session-launch-selection.js';
 
@@ -98,47 +109,338 @@ function launchHash(fields: readonly unknown[]) {
 }
 const tool = { costClass: 'instant', requiresAgent: true } as const;
 const mutation = { ...tool, mutates: true } as const;
+
+// Keep long posts retrievable without repeating full plans or transcripts.
+function publicText(message: LeadMessage, offset: number, size: number) {
+  const { id, rootId, author, text, createdAt, cards } = message;
+  if (message.side) throw new NotFoundException('Public message not found.');
+  if (offset > text.length)
+    throw new BadRequestException('Offset exceeds message length.');
+  const end = offset + size;
+  return {
+    id,
+    rootId,
+    author,
+    createdAt,
+    text: text.slice(offset, end),
+    ...(end < text.length && { nextOffset: end }),
+    ...(message.replyCount && {
+      replyCount: message.replyCount,
+      lastReplyId: message.lastReplyId,
+    }),
+    ...(cards?.leadDecisionIds && { decisionIds: cards.leadDecisionIds }),
+    ...(cards?.leadPlan && {
+      planEntries: cards.leadPlan.entries.length,
+      planDecisionId: cards.leadPlan.decisionId,
+    }),
+    ...(cards?.leadHandoff && { handoff: cards.leadHandoff }),
+    ...(cards?.leadGoal && { goal: cards.leadGoal.state }),
+  };
+}
+
+// MCP strips unknown fields. Reject an explicit private target before it can
+// silently become a public post.
+const publicOnly = z
+  .literal(false)
+  .optional()
+  .describe('Public conversation only. Omit.');
+
 export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
+  defineTool({
+    ...tool,
+    name: 'read_lead_messages',
+    description:
+      'Read public posts, active threads or replies oldest first. Follow nextBefore for older pages or messageId and nextOffset for full text.',
+    paginated: true,
+    inputShape: {
+      view: z
+        .enum(['main', 'threads'])
+        .optional()
+        .describe('Defaults to main. Threads sorts roots by latest reply.'),
+      rootId: id
+        .optional()
+        .describe(
+          'Public root ID to read its replies. Include for a specific reply.',
+        ),
+      before: id.optional().describe('Exclusive nextBefore from this view.'),
+      limit: id.max(12).default(6).describe('Page size, 1–12. Defaults to 6.'),
+      messageId: id
+        .max(Number.MAX_SAFE_INTEGER - 1)
+        .optional()
+        .describe('Fetch one post or reply by ID in this conversation.'),
+      offset: version
+        .max(64000)
+        .optional()
+        .describe('UTF-16 nextOffset from the same message.'),
+      side: publicOnly,
+    },
+    handler: (
+      { view, rootId, before, limit, messageId, offset, side },
+      ctx,
+    ) => {
+      if (
+        (side !== undefined && side !== false) ||
+        (view === 'threads' && (rootId || messageId)) ||
+        (messageId && before) ||
+        (!messageId && offset !== undefined)
+      )
+        throw new BadRequestException(
+          'Choose a public page or a single message.',
+        );
+      const page = ctx.services.orchestrators.readLeadMessages(
+        ctx.agentSessionId!,
+        {
+          view,
+          rootId,
+          before: messageId ? messageId + 1 : before,
+          limit: messageId ? 1 : limit,
+        },
+      );
+      if (messageId) {
+        const item = page.root?.id === messageId ? page.root : page.messages[0];
+        if (!item || item.id !== messageId)
+          throw new NotFoundException('Public message not found.');
+        return Promise.resolve({ data: publicText(item, offset ?? 0, 6000) });
+      }
+      return Promise.resolve({
+        data: {
+          ...(page.root && { root: publicText(page.root, 0, 500) }),
+          messages: page.messages.map((item) => publicText(item, 0, 500)),
+          nextBefore: page.nextBefore,
+        },
+      });
+    },
+  }),
+  defineTool({
+    ...mutation,
+    name: 'set_lead_progress',
+    description:
+      'Replace the public progress line on the current human message. Share a verified result and what comes next. Your final reply still goes to the conversation.',
+    annotations: { idempotentHint: true },
+    invalidatesNavigation: false,
+    inputShape: {
+      messageId: id.describe('Current user message ID, even in a thread.'),
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .max(240)
+        .regex(/^[^\r\n\u2028\u2029]+$/),
+      side: publicOnly,
+    },
+    handler: ({ messageId, text }, ctx) => {
+      ctx.services.orchestrators.setLeadProgress(
+        ctx.agentSessionId!,
+        messageId,
+        text,
+      );
+      return Promise.resolve({ data: { messageId } });
+    },
+  }),
+  defineTool({
+    ...mutation,
+    name: 'post_lead_message',
+    description:
+      'Publish an answer directly to main or a thread. A public user post can start a thread. This replaces automatic publication of your final reply for this turn.',
+    annotations: { idempotentHint: true },
+    invalidatesNavigation: false,
+    inputShape: {
+      destination: z
+        .enum(['main', 'thread'])
+        .describe(
+          'Main creates a new post. Thread replies under a public root.',
+        ),
+      rootId: id
+        .optional()
+        .describe(
+          'Required only for thread. Use the root post ID, never a reply ID.',
+        ),
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .max(16000)
+        .describe('User-visible message, up to 16000 characters.'),
+      requestId: req,
+      side: publicOnly,
+    },
+    handler: ({ destination, rootId, text, requestId, side }, ctx) => {
+      if (
+        (side !== undefined && side !== false) ||
+        (destination === 'thread'
+          ? !rootId
+          : destination !== 'main' || rootId !== undefined)
+      )
+        throw new BadRequestException(
+          'Choose main without a rootId or thread with a public rootId.',
+        );
+      const post = ctx.services.orchestrators.postLeadMessage(
+        ctx.agentSessionId!,
+        { text, rootId, requestId },
+      );
+      return Promise.resolve({ data: { id: post.id, rootId: post.rootId } });
+    },
+  }),
   // The lead catalog has its own narrow show_user contract. It cannot open an arbitrary URL or task.
   defineTool({
     ...mutation,
     name: 'show_user',
-    description: 'Point the person to an owned task’s branch changes or browser in this lead conversation. One handoff per turn; a later call updates it.',
-    inputShape: { ...authority, tool: z.enum(['changes', 'browser']).describe('The side view to inspect.'),
-      title: z.string().trim().min(1).max(200).describe('What to inspect, in one short line.') },
-    handler: async (args, ctx) => {
-      const { host, entry, taskId } = owned(ctx, args.entryKey, args.ownershipVersion);
-      if (!annotateTurn(ctx.services.orchestrators.board.db, host.sessionId!, { handoff: {
-        taskId, ownershipVersion: args.ownershipVersion, taskTitle: entry.title, title: args.title, tool: args.tool,
-      } })) throw new ConflictException('The lead turn is not available for a handoff.');
-      return { data: { shown: true, taskId, tool: args.tool }, nextStep: 'The person can open this tool beside your message.' };
+    description:
+      'Point the person to an owned task’s branch changes or browser in this lead conversation. One handoff per turn; a later call updates it.',
+    inputShape: {
+      ...authority,
+      tool: z
+        .enum(['changes', 'browser'])
+        .describe('The side view to inspect.'),
+      title: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .describe('What to inspect, in one short line.'),
     },
+    handler: (args, ctx) =>
+      Promise.resolve().then(() => {
+        const { host, entry, taskId } = owned(
+          ctx,
+          args.entryKey,
+          args.ownershipVersion,
+        );
+        if (
+          !annotateTurn(ctx.services.orchestrators.board.db, host.sessionId!, {
+            handoff: {
+              taskId,
+              ownershipVersion: args.ownershipVersion,
+              taskTitle: entry.title,
+              title: args.title,
+              tool: args.tool,
+            },
+          })
+        )
+          throw new ConflictException(
+            'The lead turn is not available for a handoff.',
+          );
+        return {
+          data: { shown: true, taskId, tool: args.tool },
+          nextStep: 'The person can open this tool beside your message.',
+        };
+      }),
   }),
   defineTool({
     ...tool,
     name: 'lead_board',
     description:
-      'Recover the goal, default worker, owners, questions, decisions and open checkouts. Each entry shows its task checkout (open, preparing or closed) and conversation count. Pass entryKey for a full assignment and its conversations, or workerProvider to look up that harness’s model IDs for an override.',
-    inputShape: { since: version.optional(), entryKey: key.optional(), workerProvider: z.enum(LEAD_WORKER_PROVIDERS).optional() },
+      'Check missing facts. conversations counts open sessions, not workers. See session IDs by state, outstanding follow-ups, asks and outcomes. Use entryKey for detail or workerProvider for models. Updates arrive automatically.',
+    inputShape: {
+      since: version
+        .optional()
+        .describe(
+          'Compare the lead version only. Live fields can still change.',
+        ),
+      compact: z
+        .boolean()
+        .optional()
+        .describe(
+          'Repeat reads return live status and new events. Set false to reread the full board and latest event page.',
+        ),
+      beforeEventId: id
+        .optional()
+        .describe(
+          'Pass nextBeforeEventId for older events. Current asks stay visible.',
+        ),
+      afterEventId: id
+        .optional()
+        .describe(
+          'Only events newer than a previous newestEventId. Keep this bound while paging back.',
+        ),
+      afterQuestionSessionId: id
+        .optional()
+        .describe('Pass nextAfterQuestionSessionId for further pending asks.'),
+      entryKey: key.optional(),
+      workerProvider: z.enum(LEAD_WORKER_PROVIDERS).optional(),
+    },
     handler: async (args, ctx) => {
+      const paging =
+        args.beforeEventId !== undefined ||
+        args.afterEventId !== undefined ||
+        args.afterQuestionSessionId !== undefined;
+      if (paging && (args.workerProvider || args.entryKey))
+        throw new BadRequestException(
+          'Page events on the board without entryKey or workerProvider.',
+        );
       if (args.workerProvider) {
         lead(ctx);
-        const [catalog] = await ctx.services.agentRuntime.listModelCatalogs(false, args.workerProvider);
-        return { data: {
-          provider: args.workerProvider,
-          defaultModel: catalog?.providerDefaultModelId ?? null,
-          models: catalog?.models.slice(0, 100).map(model => ({
-            id: model.id, name: model.displayName, reasoningEfforts: model.reasoningEfforts,
-            fastMode: model.supportsFastMode === true,
-          })) ?? [],
-        } };
+        const [catalog] = await ctx.services.agentRuntime.listModelCatalogs(
+          false,
+          args.workerProvider,
+        );
+        return {
+          data: {
+            provider: args.workerProvider,
+            defaultModel: catalog?.providerDefaultModelId ?? null,
+            models:
+              catalog?.models.slice(0, 100).map((model) => ({
+                id: model.id,
+                name: model.displayName,
+                reasoningEfforts: model.reasoningEfforts,
+                fastMode: model.supportsFastMode === true,
+              })) ?? [],
+          },
+        };
       }
+      // The lead version cannot invalidate live questions, events, checkout
+      // state or machine limits. Always read them, even on a version match.
+      const board = ctx.services.orchestrators.readBoard(
+        ctx.agentSessionId!,
+        args.since,
+        args.entryKey,
+        {
+          beforeEventId: args.beforeEventId,
+          afterEventId: args.afterEventId,
+          afterQuestionSessionId: args.afterQuestionSessionId,
+        },
+      );
+      if (!('entries' in board)) return { data: board };
+      // Remember only the visible page's IDs. A previously reserved coordinator
+      // outcome can become visible below a newer ID. History pages are independent.
+      if (!paging && ctx.mcpSessionId && board.newestEventId) {
+        const key = 'lead-events:' + ctx.agentSessionId;
+        const prior = ctx.cursors.get(ctx.mcpSessionId, key);
+        const ids = [...board.unprocessedEvents, ...board.recentEvents].map(
+          (e) => e.id,
+        );
+        ctx.cursors.set(ctx.mcpSessionId, key, ids.join(','));
+        if (prior && args.compact !== false) {
+          const seen = new Set(prior.split(',').map(Number));
+          board.unprocessedEvents = board.unprocessedEvents.filter(
+            (e) => !seen.has(e.id),
+          );
+          board.recentEvents = board.recentEvents.filter(
+            (e) => !seen.has(e.id),
+          );
+        }
+      }
+      // Remember only whether this connection has received this exact goal.
+      // Worker updates change the board version without changing the goal.
+      const scope = 'lead-goal:' + ctx.agentSessionId;
+      const digest = createHash('sha256').update(board.goal).digest('hex');
+      const repeated =
+        !!ctx.mcpSessionId &&
+        ctx.cursors.get(ctx.mcpSessionId, scope) === digest;
+      if (!(args.compact ?? (paging || repeated))) {
+        if (ctx.mcpSessionId) ctx.cursors.set(ctx.mcpSessionId, scope, digest);
+        return { data: board };
+      }
+      const { goal, entries, ...live } = board;
       return {
-        data: ctx.services.orchestrators.readBoard(
-          ctx.agentSessionId!,
-          args.since,
-          args.entryKey,
-        ),
+        data: {
+          ...live,
+          compact: true,
+          goalPreview: goal.slice(0, 120),
+          entries: entries.map(({ report, ...entry }) =>
+            report ? { ...entry, hasReport: true } : entry,
+          ),
+        },
       };
     },
   }),
@@ -146,7 +448,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'set_plan',
     description:
-      'Save up to 40 entries by stable key. Each entry becomes one task with its own branch and checkout. Group closely related work into one entry; put more questions about existing work into start_session. Use start_tasks for accepted entries. Dependencies require a base. Returns the goal’s current title.',
+      'Save up to 40 tasks by stable key. Each gets its own branch and checkout. Dependencies require a base. Launch with start_tasks.',
     inputShape: {
       entries: z.array(draft).max(40),
       remove: z.array(key).max(40).optional(),
@@ -174,7 +476,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'start_tasks',
     description:
-      'Start entries. Each started entry allocates a task with a new branch and checkout, so start only entries that need their own branch or isolated edits. An inline draft can override the default worker for that entry. Ask first creates a plan decision. Returns immediately with queue state.',
+      'Queue entries by key or draft. Ask first creates a plan decision. Worker replies arrive automatically.',
     inputShape: {
       entries: z
         .array(z.union([key, draft]))
@@ -208,39 +510,71 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
             decisionId: result.decisionId,
             entries: result.entries.map((e) => ({
               entryKey: e.entryKey,
+              ...(e.taskId && {
+                taskId: e.taskId,
+                sessionId: e.agentSessionId,
+                ownershipVersion: e.ownershipVersion,
+              }),
               stage: e.stage,
               queueReason: e.queueReason,
             })),
           };
         },
       );
-      return Promise.resolve({ data });
+      return Promise.resolve({ data, nextStep: LEAD_WAIT_GUIDANCE });
     },
   }),
   defineTool({
     ...mutation,
     name: 'message_agent',
     description:
-      'Message a conversation in a task you own. Follow-ups, fixes and review responses belong in the task that did the work. Undelivered messages are withdrawn if the task changes owner.',
+      'Continue the same assignment only. Compare the task objective and session assignment via lead_board(entryKey). Pending means saved. Reuse requestId on retry.',
     inputShape: {
       ...authority,
       sessionId: targetSession,
+      continuity: z
+        .object({
+          assignmentId: z.string().regex(/^[a-f0-9]{24}$/),
+          reason: z.string().trim().min(20).max(400),
+        })
+        .optional()
+        .describe(
+          'Required unless responding to this worker’s own wake. Give its assignmentId and the specific prior work this follow-up depends on.',
+        ),
+      replacePendingId: id
+        .optional()
+        .describe(
+          'With a new requestId, replace this exact unsent messageId in the same session. Include all still-relevant instructions. Fails if dispatch has begun.',
+        ),
       text: z.string().trim().min(1).max(16000),
       requestId: req,
     },
     handler: async (a, ctx) => {
       const { host, taskId } = owned(ctx, a.entryKey, a.ownershipVersion);
+      const data = await ctx.services.orchestrators.agents.message(
+        {
+          taskId,
+          expectedOwnershipVersion: a.ownershipVersion,
+          text: a.text,
+          requestId: a.requestId,
+        },
+        host.id,
+        a.sessionId,
+        a.replacePendingId,
+        a.continuity,
+      );
       return {
-        data: await ctx.services.orchestrators.agents.message(
-          {
-            taskId,
-            expectedOwnershipVersion: a.ownershipVersion,
-            text: a.text,
-            requestId: a.requestId,
-          },
-          host.id,
-          a.sessionId,
-        ),
+        data,
+        nextStep:
+          data.delivery === 'pending'
+            ? 'Saved for delivery when this session settles. Do not resend. ' +
+              LEAD_WAIT_GUIDANCE
+            : data.delivery === 'dropped'
+              ? 'Withdrawn. This retry did not send anything.'
+              : data.delivery === 'unconfirmed' ||
+                  data.delivery === 'dispatching'
+                ? 'Delivery is uncertain. Do not resend. Inspect the original session if needed.'
+                : LEAD_WAIT_GUIDANCE,
       };
     },
   }),
@@ -270,6 +604,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
           a.answer,
           'lead',
         ),
+        nextStep: LEAD_WAIT_GUIDANCE,
       };
     },
   }),
@@ -298,7 +633,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'start_session',
     description:
-      'Open another conversation in a task you own. It shares that task’s branch and checkout, so no worktree is allocated. Use it for parallel exploration questions, a review of the task’s work, or a separate line of inquiry on the same branch. Give each conversation distinct files to edit, or make it read-only. Its reports arrive as updates; only the assignment conversation changes the entry stage.',
+      'Open a fresh session for independent work within this task objective. Use a new task for a different objective. Separate edits or use readOnly. Reports arrive automatically.',
     inputShape: {
       ...authority,
       title: z.string().trim().min(1).max(160),
@@ -367,10 +702,22 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
         }),
         ctx,
       );
+      if (
+        promptStatus === 'accepted' ||
+        promptStatus === 'running' ||
+        promptStatus === 'queued'
+      )
+        recordWorkerAssignment(
+          orchestrators.board.db,
+          host.id,
+          entry.id,
+          a.ownershipVersion,
+          session.id,
+          a,
+        );
       return {
         data: { taskId, sessionId: session.id, promptStatus },
-        nextStep:
-          'Its report arrives as an update. Target it with sessionId in message_agent or stop_agent. End your turn while waiting.',
+        nextStep: LEAD_WAIT_GUIDANCE,
       };
     },
   }),
@@ -500,17 +847,16 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     handler: async (a, ctx) => {
       const s = ctx.services.orchestrators,
         host = lead(ctx);
-      let sourceSessionId: number | undefined, entryId: number | undefined;
+      const sessionId = ctx.agentSessionId!;
+      let sourceSessionId: number | undefined, turnId: number | undefined;
       if (a.pendingActionKey) {
         const match = /^session:(\d+):(.+)$/.exec(a.pendingActionKey);
         if (!match)
           throw new BadRequestException('Invalid native pending action key.');
         sourceSessionId = Number(match[1]);
-        const p = await s.agents.pending(sourceSessionId),
-          binding = s.board.binding(sourceSessionId);
+        turnId = latestLeadTurn(s.board.db, sessionId)?.id;
+        const p = await s.agents.pending(sourceSessionId);
         if (
-          !binding ||
-          binding.lead.id !== host.id ||
           !p ||
           p.id !== match[2] ||
           (p.kind === 'permission') !== (a.kind === 'approval')
@@ -522,7 +868,6 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
           throw new ConflictException(
             'Show the exact native permission title in the approval.',
           );
-        entryId = binding.entry.id;
       }
       const data = once(
         s.board.db,
@@ -530,6 +875,29 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
         a,
         (value) => value,
         () => {
+          let entryId: number | undefined;
+          if (sourceSessionId !== undefined) {
+            // The provider lookup can outlive a host or turn. Check under the
+            // same write lock as the brief, decision and native card.
+            const current = s.board.forSession(sessionId);
+            const turn = latestLeadTurn(s.board.db, sessionId);
+            if (
+              current.id !== host.id ||
+              current.sessionId !== sessionId ||
+              !turn ||
+              turn.id !== turnId ||
+              turn.delivery?.completed
+            )
+              throw new ConflictException(
+                'The lead turn changed during the request.',
+              );
+            const binding = s.board.binding(sourceSessionId);
+            if (!binding || binding.lead.id !== host.id)
+              throw new ConflictException(
+                'The source action changed. Read lead_board.',
+              );
+            entryId = binding.entry.id;
+          }
           const d = s.decisions.raise(host.id, {
             ...a,
             sourceSessionId,
@@ -638,7 +1006,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...tool,
     name: 'read_report',
     description:
-      'Read an owned event report. Use the event ID from lead_board.',
+      'Read one owned report when the supplied summary lacks evidence. Use the event ID from an update or lead_board.',
     inputShape: { eventId: id },
     handler: (a, ctx) => {
       const host = lead(ctx),
@@ -652,8 +1020,13 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
           report: notices.replyText,
         })
         .from(notices)
+        .innerJoin(orchestrators, eq(orchestrators.id, notices.orchestratorId))
         .where(
-          and(eq(notices.id, a.eventId), eq(notices.orchestratorId, host.id)),
+          and(
+            eq(notices.id, a.eventId),
+            eq(notices.orchestratorId, host.id),
+            availableToHost(db),
+          ),
         )
         .get();
       if (!r) throw new NotFoundException('Report not found.');
@@ -684,7 +1057,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'finish_goal',
     description:
-      'Record goal completion once every entry has a terminal outcome. Also give the person a final handoff in chat. Use notify_user for milestones while work remains open. The lead stays open for follow-ups until the user closes it.',
+      'Record completion after every entry has an outcome. Give one final handoff. The lead stays open for follow-ups.',
     inputShape: {
       walkthrough: z.string().trim().min(1).max(1200),
       requestId: req,

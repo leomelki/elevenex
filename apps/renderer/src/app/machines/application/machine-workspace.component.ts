@@ -20,6 +20,7 @@ import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { WorkspacePanelNavigation } from '../../workspace/workspace-panel-navigation';
 import { WorkspaceToolAccess } from '../../workspace/workspace-tool-access';
 import { WorkspacePanelHistory } from '../../workspace/workspace-panel-history';
+import { WorkspaceOverviewComponent, WorkspaceOverviewNavigation, WorkspaceOverviewStore, type WorkspaceOverviewTarget } from '../../workspace';
 import { workspaceTaskStage } from '../../workspace/workspace.models';
 import { IconButtonComponent } from '../../ui';
 import { LeadToolsComponent, type LeadToolOpen } from '../../leads/lead-tools';
@@ -37,6 +38,7 @@ import { SessionChatOutbox } from '../../session-chat/session-chat-outbox';
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import { SessionChatClient } from '../../backend/session-chat-client.service';
 import { LeadsStore } from '../../leads/application/leads.store';
+import { LeadFeedStore } from '../../leads/application/lead-feed.store';
 import { DecisionsStore } from '../../leads/application/decisions.store';
 import { LeadsWorkspace } from '../../leads/application/leads-workspace';
 import { LeadNotifier } from '../../leads/application/lead-notifier';
@@ -51,8 +53,8 @@ import type { SourceTarget } from '../../leads';
 /** Connected workspace lifetime. The machine owner retains chrome and transport recovery. */
 @Component({
   selector: 'ex-machine-workspace',
-  providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, LeadsStore, DecisionsStore, LeadsWorkspace, LeadNotifier, WorkStartController, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
-  imports: [LeadViewComponent, LeadPanelComponent, LeadOwnerLineComponent, LeadMoveReceiptComponent, DecisionQueueViewComponent, WorkStartViewComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, LeadToolsComponent, ReviewApprovalComponent, PanelToolRailComponent, PanelTargetPickerComponent, PanelTargetStripComponent, PanelCommandPaletteComponent, IconButtonComponent],
+  providers: [WorkspaceStore, WorkspaceOverviewStore, WorkspaceOverviewNavigation, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, LeadsStore, LeadFeedStore, DecisionsStore, LeadsWorkspace, LeadNotifier, WorkStartController, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
+  imports: [WorkspaceOverviewComponent, LeadViewComponent, LeadPanelComponent, LeadOwnerLineComponent, LeadMoveReceiptComponent, DecisionQueueViewComponent, WorkStartViewComponent, TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, LeadToolsComponent, ReviewApprovalComponent, PanelToolRailComponent, PanelTargetPickerComponent, PanelTargetStripComponent, PanelCommandPaletteComponent, IconButtonComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -74,7 +76,11 @@ export class MachineWorkspaceComponent {
   /** Lead, queue or WorkStart replaces the session chat while it belongs to the current scope. */
   protected readonly leadsMain = this.leads.viewing;
   protected readonly access = inject(WorkspaceToolAccess);
-  private readonly history = inject(WorkspacePanelHistory);
+  protected readonly history = inject(WorkspacePanelHistory);
+  protected readonly workNavigation = inject(WorkspaceOverviewNavigation);
+  protected readonly conversationActive = computed(() => this.active() && !this.store.overviewOpen());
+  private readonly conversation = viewChild<ElementRef<HTMLElement>>('conversation');
+  private returnFocus?: HTMLElement;
   private readonly toolPreferences = inject(PanelToolPreferences);
   protected readonly nav = this.access.nav;
   private readonly panelIntents = inject(PanelToolIntents);
@@ -93,6 +99,7 @@ export class MachineWorkspaceComponent {
   protected readonly showStrip = computed(() => this.nav.leadTargets().length > 1 && this.panel() !== 'tasks');
   protected readonly overview = computed(() => this.nav.combined() || this.panel() !== 'tasks' && !this.panelTask());
   protected readonly palette = signal<'all' | 'recent' | null>(null);
+  private afterPalette?: 'overview' | 'resume' | 'back' | 'forward';
   protected readonly splitPlan = linkedSignal({ source: this.nav.mainLead, computation: () => false });
   openSessionDecision(): void {
     const decisionId = this.leadsModel.selectedSessionLead()?.decisionId;
@@ -162,6 +169,8 @@ export class MachineWorkspaceComponent {
       (Number(this.store.tasks().find(task => task.id === String(id))?.sessions.find(row => !row.local && row.kind !== 'native-agent')?.id) || null);
   });
   protected readonly paletteActions = computed<readonly PanelCommandAction[]>(() => [
+    { id: 'overview', label: 'Overview', detail: 'Work across all projects', icon: 'grid', shortcut: this.mac ? '⌘ Shift O' : 'Ctrl Shift O' },
+    ...(this.store.overviewOpen() && this.workNavigation.resumeLabel() ? [{ id: 'resume', label: 'Resume', detail: this.workNavigation.resumeLabel(), icon: 'back' }] : []),
     ...(this.history.back() ? [{ id: 'back', label: 'Go back', detail: 'Previous place', icon: 'back', shortcut: 'Alt ←' }] : []),
     ...(this.history.forward() ? [{ id: 'forward', label: 'Go forward', detail: 'Next place', icon: 'forward', shortcut: 'Alt →' }] : []),
     ...(this.nav.entries().some(entry => entry.stage === 'ready') ? [{ id: 'review', label: 'Start review', detail: this.nav.leadTitle(), icon: 'changes' }] : []),
@@ -175,16 +184,66 @@ export class MachineWorkspaceComponent {
   }
   protected openPlace(place: PanelPlace): void {
     this.palette.set(null);
+    this.store.setOverview(false);
     this.access.visit(place, place.tool === 'changes' && this.nav.mainLead() !== null ? { comparison: 'branch' } : {});
   }
   protected paletteAction(id: string): void {
     this.palette.set(null);
+    if (id === 'overview' || id === 'resume' || id === 'back' || id === 'forward') {
+      // Wait until the modal has restored its opener before focusing the new surface.
+      this.afterPalette = id;
+      return;
+    }
+    this.store.setOverview(false);
     if (id === 'review') this.access.openIntent({ scopeId: this.store.scopeId()!, projectId: this.store.activeProject(),
       taskId: null, leadId: this.nav.mainLead() ?? undefined, tool: 'changes', startReview: true });
     else if (id === 'chat') void this.openPanelChat();
     else if (id === 'follow') this.nav.follow(!this.nav.following());
-    else if (id === 'back' || id === 'forward') void this.history.go(id === 'back' ? -1 : 1);
     else if (id === 'wide') { this.nav.setOpen(true); this.nav.setWide(!this.nav.wide()); }
+  }
+  protected paletteClosed(): void {
+    const action = this.afterPalette;
+    this.afterPalette = undefined;
+    if (!action || !this.active() || this.palette() || this.store.dialogOpen()) return;
+    if (action === 'overview') this.showOverview();
+    else if (action === 'resume') this.resumeWork();
+    else void this.history.go(action === 'back' ? -1 : 1);
+  }
+  protected toggleOverview(): void {
+    if (this.store.overviewOpen()) this.resumeWork();
+    else this.showOverview();
+  }
+  private showOverview(): void {
+    if (!this.store.scopeId() || this.store.overviewOpen()) return;
+    const active = this.root.ownerDocument.activeElement;
+    this.returnFocus = active instanceof HTMLElement && this.conversation()?.nativeElement.contains(active) ? active : undefined;
+    this.store.setOverview(true);
+  }
+  protected resumeWork(): void {
+    if (!this.store.overviewOpen()) return;
+    this.history.resume();
+    const target = this.returnFocus;
+    this.returnFocus = undefined;
+    afterNextRender(() => {
+      if (!this.conversationActive()) return;
+      const region = this.conversation()?.nativeElement;
+      if (!region || region.closest('[inert]')) return;
+      if (target && region.contains(target) && !target.closest('[inert], [hidden]')) target.focus({ preventScroll: true });
+      // The lead feed and decision queue restore their own editors once data arrives.
+      else if (!this.leadsMain() && !region.contains(this.root.ownerDocument.activeElement)) region.focus({ preventScroll: true });
+    }, { injector: this.injector });
+  }
+  protected async openWork(target: WorkspaceOverviewTarget): Promise<void> {
+    const selection = await this.workNavigation.open(target);
+    if (!selection || this.store.selected() !== selection || !this.conversationActive() || this.leadsMain()) return;
+    if (this.nav.wide()) this.nav.setWide(false);
+    if (this.shell()?.compact() && this.nav.open()) this.nav.setOpen(false);
+    if (target.destination.kind === 'task' && target.destination.actionable)
+      this.agentFocus.set({ selection, action: 'answer', from: selection.sessionId });
+    else afterNextRender(() => {
+      if (this.store.selected() === selection && this.conversationActive() && !this.leadsMain())
+        this.conversation()?.nativeElement.focus({ preventScroll: true });
+    }, { injector: this.injector });
   }
   protected async openPanelChat(): Promise<void> {
     const target = this.codeTarget();
@@ -343,6 +402,7 @@ export class MachineWorkspaceComponent {
   private readonly preparationMachineId = computed(() => this.machine().id);
 
   constructor() {
+    this.store.bindLeadResume(this.workNavigation);
     afterRenderEffect({ read: () => {
       const shell = this.shell(), width = shell?.settledPanelWidth();
       const split = shell?.panelWide() && !shell.compact() && this.splitPlan() && this.nav.mainLead() !== null && this.panel() !== 'tasks';
@@ -359,9 +419,9 @@ export class MachineWorkspaceComponent {
     this.panelIntents.requests.pipe(takeUntilDestroyed()).subscribe(intent => {
       if (this.active() && (!intent.followOnly || this.mayFollow())) this.access.openIntent(intent);
     });
-    this.access.observeLeadUpdates(this.active, () => this.mayFollow());
+    this.access.observeLeadUpdates(this.conversationActive, () => this.mayFollow());
     const stopReveal = this.terminalBridge.onTaskBrowserRevealTask?.(target => {
-      if (!this.active() || target.scopeId !== this.store.scopeId() || this.store.offline()) return;
+      if (!this.conversationActive() || target.scopeId !== this.store.scopeId() || this.store.offline()) return;
       if (this.store.activeProject() === 'all' || this.leadsMain() || this.nav.pinned() || this.nav.targets().some(row => row.id === target.taskId))
         this.access.visit({ taskId: target.taskId, tool: 'browser' });
       else void this.store.revealBrowserTask(target.taskId);
@@ -369,6 +429,7 @@ export class MachineWorkspaceComponent {
     inject(DestroyRef).onDestroy(() => stopReveal?.());
     effect(() => {
       this.store.scopeId(); this.store.activeProject(); this.active();
+      this.afterPalette = undefined;
       untracked(() => this.palette.set(null));
     });
     effect(() => {
@@ -661,12 +722,16 @@ export class MachineWorkspaceComponent {
     if (!this.store.selectedNativeAgent()) this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true });
   }
   private mayFollow(): boolean {
-    return this.nav.following() && !this.nav.pinned() && !this.nav.wide() && !this.palette() && !this.store.dialogOpen() &&
+    return this.conversationActive() && this.nav.following() && !this.nav.pinned() && !this.nav.wide() && !this.palette() && !this.store.dialogOpen() &&
       !document.hidden && document.hasFocus() && !document.querySelector('.cdk-overlay-container :is([role="dialog"], [role="menu"])') &&
       !document.activeElement?.closest('ex-code-panel, ex-task-terminal, ex-diff-review, ex-review-approval, ex-lead-review-walk');
   }
   closePanel(): void { this.codeFile.set(null); this.nav.follow(false); this.nav.setOpen(false); }
-  togglePanel(): void { if (this.nav.open()) this.closePanel(); else this.nav.setOpen(true); }
+  togglePanel(): void {
+    if (this.store.overviewOpen()) { this.store.setOverview(false); this.nav.setOpen(true); }
+    else if (this.nav.open()) this.closePanel();
+    else this.nav.setOpen(true);
+  }
 
   /** A decision's source link opens the agent session at the turn that asked. */
   async openLeadSource(target: SourceTarget): Promise<void> {
@@ -687,6 +752,11 @@ export class MachineWorkspaceComponent {
     const key = event.key.toLowerCase();
     const modifier = event.metaKey || event.ctrlKey;
     if (event.getModifierState('AltGraph')) return;
+    if (modifier && event.shiftKey && !event.altKey && key === 'o' && this.store.scopeId()) {
+      event.preventDefault();
+      if (!event.repeat) this.toggleOverview();
+      return;
+    }
     if (modifier && !event.altKey && !event.shiftKey && (key === 'k' || key === 'tab' || key === '\\')) {
       event.preventDefault();
       if (key === '\\') this.togglePanel(); else this.palette.set(key === 'tab' ? 'recent' : 'all');
@@ -700,7 +770,7 @@ export class MachineWorkspaceComponent {
         event.preventDefault(); void this.history.go(key === 'arrowleft' ? -1 : 1);
       } else if (digit) {
         const tool = this.toolPreferences.arrange(this.tools())[Number(digit) - 1];
-        if (tool) { event.preventDefault(); this.access.tool(tool.id); }
+        if (tool) { event.preventDefault(); this.store.setOverview(false); this.access.tool(tool.id); }
       } else if (key === 'arrowup' || key === 'arrowdown') {
         const targets = this.pickerTargets();
         if (targets.length < 2) return;
@@ -721,10 +791,10 @@ export class MachineWorkspaceComponent {
     } else if (key === 'n' && !event.shiftKey && !event.altKey && this.store.projects().length) {
       event.preventDefault(); void this.store.openNewTask();
     } else if (event.shiftKey && key === 'r' && (this.nav.mainLead() !== null || this.nav.taskId() !== null)) {
-      event.preventDefault(); this.access.tool('changes'); this.nav.setWide(!this.nav.wide());
+      event.preventDefault(); this.store.setOverview(false); this.access.tool('changes'); this.nav.setWide(!this.nav.wide());
     } else if (/^[0-9]$/.test(key) && !event.shiftKey && !event.altKey && !this.store.busy()) {
       const projectId = key === '0' ? 'all' : this.store.projects()[Number(key) - 1]?.id;
-      if (projectId) { event.preventDefault(); void this.store.selectProject(projectId); }
+      if (projectId) { event.preventDefault(); this.history.selectProject(projectId); }
     }
   }
 }

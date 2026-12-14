@@ -2,6 +2,7 @@ import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { leadOperations, type LeadInput } from '@elevenex/shared';
 import {
+  leadMessages,
   orchestratorLaunches as launches,
   orchestrators as leads,
   sessionCompletionNotices as notices,
@@ -85,6 +86,16 @@ export class OrchestratorConversations {
           eq(notices.orchestratorId, lead.id),
           eq(notices.recipientId, previous),
           inArray(notices.state, ['waiting', 'ready']),
+        )).run();
+        // Queued human posts have no host binding until claimed. An already
+        // dispatched prompt must never be resubmitted to the replacement.
+        this.db.update(leadMessages).set({
+          delivery: 'failed',
+          error: 'The previous conversation was replaced. Check its history before sending again.',
+        }).where(and(
+          eq(leadMessages.leadId, lead.id),
+          eq(leadMessages.hostSessionId, previous),
+          inArray(leadMessages.delivery, ['dispatching', 'accepted', 'unconfirmed']),
         )).run();
         this.db.update(launches).set({
           state: 'preparing',

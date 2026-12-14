@@ -14,6 +14,10 @@ import { OrchestratorCheckout } from './checkout.service.js';
 import { OrchestratorDecisions } from './decisions.service.js';
 import { OrchestratorOwnership } from './ownership.service.js';
 import { OrchestratorsService } from './orchestrators.service.js';
+import { LeadDispatchService } from './lead-dispatch.service.js';
+import { LeadPublications } from './lead-publications.service.js';
+import { MessageStoreService } from './message-store.service.js';
+import { SideDelivery } from './side-delivery.service.js';
 
 type Running = { agents: number; terminals: number; actions: number };
 
@@ -135,6 +139,10 @@ function setup(
   );
   const tasks = { finishPreview, finish } as unknown as TasksService;
   const unused = {} as never;
+  const messages = new MessageStoreService(db);
+  const publications = new LeadPublications(board, messages, events);
+  const side = new SideDelivery(board, messages, unused, events);
+  const dispatch = new LeadDispatchService(board, messages, publications, side, unused, unused, events);
   const service = new OrchestratorsService(
     board,
     new OrchestratorDecisions(board, events),
@@ -149,6 +157,7 @@ function setup(
     unused,
     tasks,
     events,
+    dispatch,
   );
   const row = () =>
     db
@@ -161,6 +170,9 @@ function setup(
     checkout.refresh(hostSession.id, new AbortController().signal);
   return {
     sqlite,
+    messages,
+    publications,
+    side,
     db,
     events,
     service,
@@ -177,6 +189,8 @@ function setup(
 describe('lead lifecycle', () => {
   let h: ReturnType<typeof setup>;
   afterEach(() => {
+    h.service.dispatch.onModuleDestroy();
+    h.side.onModuleDestroy();
     h.events.onModuleDestroy();
     h.sqlite.close();
   });
@@ -202,6 +216,12 @@ describe('lead lifecycle', () => {
     expect(
       leadChatCards(h.db, h.hostSession.id, 'first-turn').leadGoal,
     ).toMatchObject({ state: 'done', tasks: 1, merged: 1 });
+    const turn = h.publications.latest(h.hostSession.id)!;
+    expect(h.publications.finish(turn, 'Here is the walkthrough')).toBe(true);
+    expect(h.publications.finish(turn, 'Duplicate callback')).toBe(false);
+    expect(h.messages.page({ leadId: id }).messages).toMatchObject([{
+      text: 'Here is the walkthrough', cards: { leadGoal: { state: 'done', merged: 1 } },
+    }]);
     expect(h.service.board.list({ state: 'open' }).items).toMatchObject([
       {
         id,
