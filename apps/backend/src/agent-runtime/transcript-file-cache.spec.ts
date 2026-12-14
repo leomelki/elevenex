@@ -107,4 +107,26 @@ describe('TranscriptFileCache', () => {
     await cache.read(path, load, (value) => value.length);
     expect(load).toHaveBeenCalledTimes(2);
   });
+
+  it('isolates concurrent readers of an oversized snapshot without retaining the result', async () => {
+    const cache = new TranscriptFileCache<{ tool: { input: string } }>(1);
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const load = jest.fn(async () => {
+      await ready;
+      return { tool: { input: 'original' } };
+    });
+    const reads = [cache.read(path, load), cache.read(path, load)];
+    while (!load.mock.calls.length) await new Promise(setImmediate);
+    await new Promise(setImmediate);
+    release();
+    const [first, second] = await Promise.all(reads);
+    expect(load).toHaveBeenCalledTimes(1);
+    first.tool.input = 'edited';
+    expect(second.tool.input).toBe('original');
+    expect((await cache.read(path, load)).tool.input).toBe('original');
+    expect(load).toHaveBeenCalledTimes(2);
+  });
 });

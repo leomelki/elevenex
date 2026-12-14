@@ -11,7 +11,13 @@ export class TranscriptFileCache<T> {
     string,
     { revision: string; bytes: number; value: T }
   >();
-  private readonly inFlight = new Map<string, Promise<T>>();
+  private readonly inFlight = new Map<
+    string,
+    {
+      pending: Promise<{ value: T; oversized: boolean }>;
+      readers: number;
+    }
+  >();
   private bytes = 0;
 
   constructor(
@@ -23,6 +29,7 @@ export class TranscriptFileCache<T> {
     path: string,
     load: () => Promise<T>,
     measureBytes?: (value: T) => number,
+    copyOversized: (value: T) => T = structuredClone,
   ): Promise<T> {
     const file = await stat(path);
     const version = revision(file);
@@ -37,9 +44,9 @@ export class TranscriptFileCache<T> {
     if (cached) this.remove(path);
 
     const key = JSON.stringify([path, version]);
-    let pending = this.inFlight.get(key);
-    if (!pending) {
-      pending = (async () => {
+    let flight = this.inFlight.get(key);
+    if (!flight) {
+      const pending = (async () => {
         const value = await load();
         const bytes = Math.max(file.size, measureBytes?.(value) ?? 0);
         const after = await stat(path).catch(() => null);
@@ -60,14 +67,21 @@ export class TranscriptFileCache<T> {
             this.remove(this.entries.keys().next().value!);
           }
         }
-        return value;
+        return { value, oversized: bytes > this.maxBytes };
       })();
-      this.inFlight.set(key, pending);
+      flight = { pending, readers: 0 };
+      this.inFlight.set(key, flight);
     }
+    flight.readers++;
     try {
-      return structuredClone(await pending);
+      const { value, oversized } = await flight.pending;
+      // An oversized result is never cached. The last reader can own it once
+      // all other callers have taken isolated copies. Cloning a long Codex
+      // session otherwise duplicates hundreds of MB of tool output.
+      if (!oversized) return structuredClone(value);
+      return flight.readers === 1 ? value : copyOversized(value);
     } finally {
-      if (this.inFlight.get(key) === pending) this.inFlight.delete(key);
+      if (--flight.readers === 0) this.inFlight.delete(key);
     }
   }
 
