@@ -1,7 +1,37 @@
-import { leadOperations, type BackendResult } from '@elevenex/shared';
+import {
+  leadOperations, type BackendResult, type LeadMessagePage, type LeadMessagesInput,
+} from '@elevenex/shared';
 import { handleForWindow, type TrustedSender } from '../ipc';
 import type { BackendClient } from './client';
 import { invalidResponse, requestBackendJson } from './transport';
+
+function matchesMessagePage(input: LeadMessagesInput, page: LeadMessagePage): boolean {
+  const { root, messages, nextBefore } = page;
+  if (root?.id !== input.rootId || (root && (root.leadId !== input.leadId || root.rootId !== null)))
+    return false;
+  const side = input.view === undefined ? root?.side ?? false : input.view === 'side';
+  if ((root && root.side !== side) || messages.length > (input.limit ?? 100))
+    return false;
+
+  // The Threads index is ordered by activity, so root ids can run backwards.
+  const threads = !root && input.view === 'threads';
+  const seen = new Set<number>();
+  let previous = 0;
+  for (const message of messages) {
+    if (message.leadId !== input.leadId || message.rootId !== (root?.id ?? null) ||
+        message.side !== side || seen.has(message.id))
+      return false;
+    seen.add(message.id);
+    const position = threads ? message.lastReplyId : message.id;
+    if (position === undefined || position <= previous ||
+        (input.before !== undefined && position >= input.before) ||
+        (threads && (!message.replyCount || position <= message.id)))
+      return false;
+    previous = position;
+  }
+  return nextBefore === undefined ||
+    nextBefore === (threads ? messages[0]?.lastReplyId : messages[0]?.id);
+}
 
 export function registerOrchestratorIpc(
   client: BackendClient,
@@ -14,6 +44,7 @@ export function registerOrchestratorIpc(
       result: (raw: unknown) => O;
       mutation: boolean;
     },
+    matches?: (input: I, result: O) => boolean,
   ) {
     return (
       windowId: number,
@@ -39,13 +70,16 @@ export function registerOrchestratorIpc(
         contract.mutation ? null : name + JSON.stringify(input),
         contract.mutation,
         async (endpoint, signal) => {
+          // A bounded 1 MiB window can include a separate root with cards.
+          const limit = name === 'leadMessages' ? 2 * 1024 * 1024 : 512 * 1024;
           const value = await requestBackendJson(
             endpoint,
-            { path, method: 'POST', body, limit: 512 * 1024 },
+            { path, method: 'POST', body, limit },
             signal,
           );
           try {
             const result = contract.result(value);
+            if (matches && !matches(input, result)) throw invalidResponse();
             if (name === 'workStartAgentCatalog' && input && typeof input === 'object' &&
                 'provider' in input && input.provider !== undefined &&
                 (!result || typeof result !== 'object' || !('provider' in result) || result.provider !== input.provider))
@@ -86,6 +120,26 @@ export function registerOrchestratorIpc(
       'orchestrators:leadsGet',
       trusted,
       handler('leadsGet', leadOperations.leadsGet),
+    ),
+    handleForWindow(
+      'orchestrators:leadMessages',
+      trusted,
+      handler('leadMessages', leadOperations.leadMessages, matchesMessagePage),
+    ),
+    handleForWindow(
+      'orchestrators:leadSendMessage',
+      trusted,
+      handler('leadSendMessage', leadOperations.leadSendMessage, (input, message) => {
+        const side = input.rootId === undefined ? input.side ?? false : input.side;
+        return message.author === 'user' && message.leadId === input.leadId &&
+          message.requestId === input.requestId && message.rootId === (input.rootId ?? null) &&
+          (side === undefined || message.side === side);
+      }),
+    ),
+    handleForWindow(
+      'orchestrators:leadMarkRead',
+      trusted,
+      handler('leadMarkRead', leadOperations.leadMarkRead),
     ),
     handleForWindow(
       'orchestrators:leadsCreate',

@@ -50,6 +50,13 @@ GitHub access, see [offline component setup](REMOTE_DEVELOPMENT.md#offline-compo
 
 Enable **Show leads** under **Project settings → Tasks** on a Leads-capable engine. **New** opens in Lead mode. Leads plan work, start agents in isolated task worktrees, and route decisions to **Needs you**. Choose Codex, Claude Code, Pi, OpenCode or Antigravity as the lead agent. See the [Leads workflow and engine boundaries](../backend/src/orchestrators/README.md) for runtime requirements.
 
+When `leadsGet` reports `threadedMessages`, the scoped bridge exposes
+`leadMessages`, `leadSendMessage` and `leadMarkRead` through the guarded
+orchestrator POST routes. Use `sideAvailable` on the page to check whether the
+engine accepts side questions. Pages run oldest first. Pass `nextBefore` back
+unchanged when loading older rows because Threads sorts roots by latest reply.
+Keep the original request ID when reconciling an interrupted send.
+
 ## Antigravity
 
 Install the [official Antigravity CLI](https://antigravity.google/docs/getting-started#download-and-install)

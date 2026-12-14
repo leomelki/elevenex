@@ -3,6 +3,7 @@ import { LEAD_HOST_PROVIDERS, taskArtefactMarkdownLink, type BackendResult, type
 import { ConnectedWorkspaceFixture } from './connected-workspace-fixture';
 import { previewChatState } from './session-chat-fixture';
 import { leadPanelToolsFixture } from './lead-panel-tools.fixture';
+import { LeadFeedFixture } from './lead-feed-fixture';
 
 type Summary = LeadResult<'leadsGet'>;
 type Entry = Summary['entries'][number];
@@ -31,6 +32,16 @@ const leadModels = [
  */
 @Injectable()
 export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
+  feed = new LeadFeedFixture(true, () => this.bump());
+  seedThreads(sideAvailable = true): void {
+    this.feed = new LeadFeedFixture(sideAvailable, () => this.bump());
+    this.leads = this.leads.map(lead => ({ ...lead, threadedMessages: true }));
+    this.bump();
+  }
+  leadMessages: Handler<'leadMessages'> = (_scope, input) => this.feed.page(input);
+  leadSendMessage: Handler<'leadSendMessage'> = (_scope, input) => this.feed.send(input);
+  leadMarkRead: Handler<'leadMarkRead'> = (_scope, input) => this.feed.mark(input);
+
   readonly sentAnswers: LeadInput<'decisionsAnswer'>[] = [];
   readonly sentLeadCreates: LeadInput<'leadsCreate'>[] = [];
   readonly sentTaskStarts: LeadInput<'tasksCreateWithSession'>[] = [];

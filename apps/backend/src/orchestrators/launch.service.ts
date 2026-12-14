@@ -33,6 +33,7 @@ import { enqueue, fingerprint, touch } from './orchestrator-events.js';
 import { sessionAgentPrompt } from '../sessions/session-agent-message.js';
 import { assignmentText } from './instructions.js';
 import { defaultLeadTitle } from './lead-title.js';
+import { MessageStoreService } from './message-store.service.js';
 
 type Launch = typeof launches.$inferSelect;
 type Lead = typeof leads.$inferSelect;
@@ -57,6 +58,7 @@ export class OrchestratorLaunches
     private readonly sessions: SessionsService,
     private readonly runtime: AgentRuntimeRegistryService,
     private readonly navigation: NavigationEventsService,
+    private readonly messages: MessageStoreService = new MessageStoreService(board.db),
   ) {}
   onApplicationBootstrap() {
     this.navigation.on('orchestrator-changed', this.schedule);
@@ -330,6 +332,7 @@ export class OrchestratorLaunches
           })
           .returning()
           .get();
+        this.messages.seed(row.id, row.goal);
         tx.insert(launches)
           .values({
             key: `lead:${row.id}`,

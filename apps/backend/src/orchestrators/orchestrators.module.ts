@@ -20,6 +20,11 @@ import { OrchestratorActivity } from './activity.service.js';
 import { OrchestratorsService } from './orchestrators.service.js';
 import { OrchestratorTaskLifecycle } from './task-lifecycle.service.js';
 import { OrchestratorConversations } from './conversation.service.js';
+import { MessageStoreService } from './message-store.service.js';
+import { SideQuestionService } from './side-question.service.js';
+import { SideDelivery } from './side-delivery.service.js';
+import { LeadPublications } from './lead-publications.service.js';
+import { LeadDispatchService } from './lead-dispatch.service.js';
 import {
   OrchestratorsController,
   OrchestratorDesktopGuard,
@@ -37,6 +42,11 @@ import {
   ],
   controllers: [OrchestratorsController],
   providers: [
+    MessageStoreService,
+    SideQuestionService,
+    SideDelivery,
+    LeadPublications,
+    LeadDispatchService,
     OrchestratorHealth,
     OrchestratorGitJobs,
     OrchestratorGitObserver,

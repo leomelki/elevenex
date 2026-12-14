@@ -100,6 +100,15 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
         assert.equal(request.method,'POST');
         request.resume();response.writeHead(200,{'content-type':'application/json'});response.end(JSON.stringify({items:[],nextCursor:null}));return;
       }
+      if (pathname === '/api/desktop-workspace/orchestrators/leadMessages') {
+        assert.equal(request.method, 'POST');
+        request.resume();
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({
+          messages: [], unreadThreads: 2, unreadSide: 0, pendingCount: 0, sideAvailable: true,
+        }));
+        return;
+      }
       if (pathname === '/api/desktop-workspace/tasks/1/artefacts/benchmark/versions') {
         assert.equal(request.method, 'GET');
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -415,9 +424,10 @@ void (async () => {
     const scope=${JSON.stringify(firstScope.scope.id)};
     const page=await window.elevenex.leadsList(scope,{limit:6});
     const rejected=await window.elevenex.leadsList(scope,{limit:600}).then(()=>false,()=>true);
-    return {page,rejected};
+    const messages=await window.elevenex.leadMessages(scope,{leadId:1,view:'threads'});
+    return {page,rejected,unread:messages.value.unreadThreads};
   })()`);
-  assert.deepEqual(leadProbe,{page:{ok:true,value:{items:[],nextCursor:null}},rejected:true});
+  assert.deepEqual(leadProbe,{page:{ok:true,value:{items:[],nextCursor:null}},rejected:true,unread:2});
   console.log('Leads native preload, scoped HTTP and page bounds passed.');
   const chatStream = await window.webContents.executeJavaScript(`(async () => {
     const scope = ${JSON.stringify(firstScope.scope.id)};

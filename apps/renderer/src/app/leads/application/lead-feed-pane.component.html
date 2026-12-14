@@ -1,0 +1,144 @@
+@let stream = lane();
+@let page = stream.page();
+@if (target().rootId) {
+  <header class="thread-head">
+    <button exButton variant="ghost" size="sm" (click)="back.emit()" aria-label="Back to messages"><ex-icon name="back" [size]="15" /> Back</button>
+    <h2>{{ title() }}</h2>
+    @if (page?.root?.replyCount; as count) { <span>{{ count }} {{ count === 1 ? 'reply' : 'replies' }}</span> }
+  </header>
+}
+@if (side()) {
+  <p class="side-note"><ex-icon name="shield" [size]="16" />
+    @if (sideReason(); as reason) { {{ reason }} }
+    @else {
+      <span>Questions stay here. Answers won’t change your plan, tasks or files.
+        @if (provider() === 'codex') { The OpenAI API bills these questions separately. }
+      </span>
+    }
+  </p>
+}
+<div class="body">
+  <section class="viewport" #viewport tabindex="0" [attr.aria-label]="title()" (scroll)="scrolled()">
+    <div class="column">
+      @if (page?.root; as root) {
+        <div class="root">
+          <div class="byline"><ex-icon name="chat" [size]="14" /> {{ root.author === 'lead' ? 'Lead' : 'You' }} <time [attr.datetime]="root.createdAt">{{ root.createdAt | date:'MMM d, HH:mm' }}</time></div>
+          <ex-markdown [source]="root.text" [copiedCode]="copied()" (copyCode)="copy($event)" (openLink)="openLink($event)" (openFile)="openLink($event)" (openPage)="openLink($event)" />
+          @if (!root.text) { <p>Shared a decision or work update</p> }
+        </div>
+      }
+      @if (!page && !stream.error()) { <ex-skeleton variant="message" [count]="2" /> }
+      @if (page && !messages().length && !local().length) {
+        <div class="empty">
+          <ex-icon [name]="side() ? 'question' : 'side-chat'" [size]="22" />
+          <strong>{{ index() ? 'No threads yet' : target().rootId ? 'Start the thread' : side() ? 'Ask about the work' : 'Start a conversation' }}</strong>
+          <p>{{ index() ? 'Reply to a message and follow the conversation here.' : target().rootId ? 'Replies stay together here.' : side() ? 'Try “Why did we choose this approach?”' : 'Messages and decisions from your lead will appear here.' }}</p>
+        </div>
+      }
+      @if (page?.nextBefore && !index()) {
+        <button exButton class="earlier" size="sm" variant="ghost" [disabled]="stream.loading()" (click)="earlier()">{{ stream.older() ? 'Loading…' : 'Earlier messages' }}</button>
+      }
+      @for (row of messages(); track row.message.id) {
+        @let message = row.message;
+        @let chosen = feed.thread()?.target?.rootId === message.id;
+        @if (index()) {
+          <button type="button" class="summary" [class.chosen]="chosen" [attr.data-message]="message.id" (click)="reply.emit(message)" [attr.aria-pressed]="chosen">
+            <span class="byline">
+              @if (message.author === 'lead') { <ex-lead-mark size="sm" [hue]="model.header()?.project?.hue ?? 'steel'" /> Lead }
+              @else { You }
+              <time>{{ (message.lastReplyAt ?? message.createdAt) | date:'MMM d, HH:mm' }}</time>
+              @if (feed.replyStatus(message); as status) { <em>{{ status }}</em> }
+              @if (message.unreadCount) { <b>{{ message.unreadCount }} unread</b> }
+            </span>
+            <strong>{{ row.title || 'Work update' }}</strong>
+            <span class="preview"><ex-icon name="side-chat" [size]="14" />{{ message.replyCount }} {{ message.replyCount === 1 ? 'reply' : 'replies' }} <span>{{ row.preview }}</span></span>
+          </button>
+        } @else {
+          <article [attr.data-message]="message.id" [class.chosen]="chosen">
+            <div class="byline">
+              @if (message.author === 'lead') { <ex-lead-mark size="sm" [hue]="model.header()?.project?.hue ?? 'steel'" /> Lead }
+              @else { <span class="you"><ex-icon name="pencil" [size]="13" /></span> You }
+              <time [attr.datetime]="message.createdAt">{{ message.createdAt | date:'MMM d, HH:mm' }}</time>
+              @if (message.delivery && message.delivery !== 'completed') {
+                <span class="state" [class.problem]="message.delivery === 'failed' || message.delivery === 'unconfirmed'">{{ delivery[message.delivery] }}</span>
+              }
+              @if (message.text) { <ex-icon-button class="copy" icon="copy" size="sm" label="Copy message" (pressed)="copy(message.text)" /> }
+            </div>
+            <div class="content">
+              @if (message.text) {
+                <ex-markdown [source]="message.text" [copiedCode]="copied()" (copyCode)="copy($event)" (openLink)="openLink($event)" (openFile)="openLink($event)" (openPage)="openLink($event)" />
+              }
+              @if (message.cards && !side()) { <ng-container [ngTemplateOutlet]="cards()" [ngTemplateOutletContext]="row.cards" /> }
+              @if (message.delivery === 'failed' || message.delivery === 'unconfirmed') {
+                <div class="problem" role="status">{{ message.error }}
+                  @if (message.delivery === 'unconfirmed') {
+                    <button exButton size="sm" variant="ghost" [disabled]="stream.loading() || !model.leads.scopeId()" (click)="feed.refresh()">Check delivery</button>
+                  } @else if (message.author === 'user' && !closed()) {
+                    <button exButton size="sm" [disabled]="!feed.canResend(stream, message)" (click)="focusComposer(); feed.resend(stream, message)">Send again</button>
+                    <button exButton size="sm" variant="ghost" (click)="feed.edit(target(), draft() ? draft() + '\n' + message.text : message.text); focusComposer()">Copy to draft</button>
+                  }
+                </div>
+              }
+              @if (!target().rootId && (message.replyCount || !closed())) {
+                <button type="button" class="reply" [attr.data-reply]="message.id" [attr.aria-pressed]="chosen" (click)="reply.emit(message)">
+                  <ex-icon name="side-chat" [size]="14" />
+                  @if (!chosen && feed.replyStatus(message); as status) { <em>{{ status }}</em> }
+                  @if (message.replyCount) {
+                    <strong>{{ message.replyCount }} {{ message.replyCount === 1 ? 'reply' : 'replies' }}</strong>
+                    @if (message.unreadCount) { <b>{{ message.unreadCount }} unread</b> }
+                    <span>{{ row.preview }}</span>
+                  } @else { {{ side() ? 'Ask a follow-up' : 'Reply' }} }
+                </button>
+              }
+            </div>
+          </article>
+        }
+      }
+      @if (index() && page?.nextBefore) {
+        <button exButton class="earlier" size="sm" variant="ghost" [disabled]="stream.loading()" (click)="earlier()">More threads</button>
+      }
+      @for (item of local(); track item.input.requestId) {
+        <article class="local">
+          <div class="byline">You <span role="status" [class.problem]="item.error">{{ item.status }}</span></div>
+          <p>{{ item.input.text }}</p>
+          @if (item.error) {
+            <div class="problem">{{ item.error }}
+              <button exButton size="sm" [disabled]="!feed.canSend(stream)" (click)="focusComposer(); feed.retry(stream, item)">Retry</button>
+              <button exButton size="sm" variant="ghost" (click)="feed.dismiss(item); focusComposer()">Dismiss</button>
+            </div>
+          }
+        </article>
+      }
+    </div>
+  </section>
+  @if (stream.historical() || (away() && !index())) {
+    <button exButton size="sm" class="latest" (click)="latest()">{{ fresh() ? 'New messages' : 'Latest' }} <ex-icon name="chevron-down" [size]="14" /></button>
+  }
+</div>
+@if (stream.error()) {
+  <div class="feedback problem" role="alert">{{ stream.error() }} <button exButton size="sm" (click)="feed.load(stream)">Try again</button></div>
+}
+@if (notice()) { <div class="feedback" role="status">{{ notice() }}</div> }
+@if (!index()) {
+  @if (closed()) {
+    <div class="feedback">This lead is closed · read only</div>
+  } @else {
+    <div class="writing">
+      <ex-composer [draft]="draft()" (draftChange)="feed.edit(target(), $event)" [clearOnSubmit]="false"
+        [editorLabel]="label()" [placeholder]="label() + '…'" [submitLabel]="label()" [submitLabelVisible]="false"
+        [showSettings]="false" [showTools]="false" [showDictation]="false" [mentionsEnabled]="false"
+        [disabled]="!!sideReason()"
+        [submissionDisabled]="!feed.canSend(stream) || draft().length > 16000 || feed.full()" (submitted)="submit($event.text)">
+        <span composerSettings class="hint" [class.problem]="draft().length > 16000 || feed.full()">
+          @if (draft().length > 16000) { {{ draft().length - 16000 }} characters over limit }
+          @else if (feed.full()) { Resolve unsent messages to send more }
+          @else if (!model.leads.scopeId()) { Offline · draft kept }
+          @else if (target().rootId) { <ex-icon name="side-chat" [size]="13" /> {{ side() ? 'Side question' : 'Thread only' }} }
+          @else if (side()) { <ex-icon name="shield" [size]="13" /> Read only }
+          @else if (feed.summary()?.pendingCount) { <ex-icon name="clock" [size]="13" /> {{ feed.summary()?.pendingCount }} pending }
+          @else { Shift + Enter for a new line }
+        </span>
+      </ex-composer>
+    </div>
+  }
+}

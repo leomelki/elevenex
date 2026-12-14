@@ -16,6 +16,20 @@ Leads give the person a chat handoff when a verified deliverable is ready to use
 
 Leads run with the native access of a full-access session. Their native tools can run commands and modify files wherever the engine account and CLI policies permit. The coordination prompt directs all repository work, including one-line changes, into ordinary task sessions. The autonomy picker governs Elevenex task launches and Git approvals.
 
+## Messages, threads and activity
+
+The desktop checks `leadsGet.threadedMessages` before using the guarded `leadMessages`, `leadSendMessage` and `leadMarkRead` operations. The Lead owns public history across host replacements. Main lists top-level posts. Threads lists public roots by recent reply. Opening a root retrieves its replies oldest first within the requested page. Side questions have an independent history and read position. Each page has a bounded item count and byte budget. Older engines keep the original session chat.
+
+The initial goal is a single public post. A new message is saved with a request ID even while the host is busy or paused. `LeadDispatchService` submits one human message at a time when the active host is free. A private random receipt connects the claimed message to its native prompt. Ordinary answers go to main or the original thread. `LeadPublications` saves the final, cards, delivery state and exact wake acknowledgement together. Queued posts survive a conversation change. An already claimed prompt stays with its original host. Uncertain delivery never causes an automatic resend. Check the original conversation before deciding to start a new one.
+
+The Lead can use `read_lead_messages` for bounded public previews or a single message in character windows. `post_lead_message` targets main or a public thread and uses a stable request ID. An explicit post replaces automatic final publication for the turn. Decisions, plans, review links and goal cards stay attached. The human prompt includes the requested root, up to five recent replies and a digest of up to three other topics. Raw worker evidence is available separately with `read_report`.
+
+The worker outbox batches up to 16 events per wake and waits for an idle host without queued human work. It checks again immediately before the provider writes the prompt. A public post arriving during setup takes priority and the unsent batch returns to the queue. Once the write begins, the host finishes that turn before handling new posts. Side questions do not delay the host.
+
+Task starts remain inspectable without triggering another turn. Routine wake replies stay in execution history. Explicit posts, milestones, approval cards, handoffs and goal completion can appear in the public feed. An interruption leaves delivery uncertain for the affected batch. Human approval and native permission checks remain bound to the exact decision, source action and ownership version.
+
+`SideDelivery` uses a separate, cancellable generator. It cannot wake, steer, or grant permissions to the host. Side messages are excluded from the Lead's tools and prompt builder. See [side question setup and supported providers](../../../../docs/lead-side-questions.md) for availability and provider-specific requirements.
+
 ## Tasks, sessions and checkouts
 
 A plan entry is one task: a branch with one managed checkout. Sessions are conversations inside a task and share its checkout. The lead prompt treats checkouts as a scarce resource:

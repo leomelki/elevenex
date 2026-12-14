@@ -92,6 +92,47 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     expect(currentRows()).toEqual([lead]);
   });
 
+  it('keeps decisions unique and writing separate across the Lead feed, a reply, side questions and agent history', async () => {
+    const { fixture, platform, root } = mountLeadWorkspace();
+    platform.seedThreads();
+    await settle(fixture);
+    const click = async (selector: string) => {
+      root.querySelector<HTMLButtonElement>(selector)!.click();
+      await settle(fixture);
+    };
+    const editor = (name: string) => root.querySelector<HTMLTextAreaElement>('ex-lead-feed textarea[aria-label="' + name + '"]')!;
+    const type = (input: HTMLTextAreaElement, value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      fixture.detectChanges();
+    };
+    await click('[data-focus-key="lead:7"]');
+    expect(root.querySelector('ex-lead-view ex-session-chat')).toBeNull();
+    expect(root.querySelectorAll('[data-lead-decision="31"]')).toHaveLength(1);
+    expect(root.querySelector('ex-lead-tool-handoff')).not.toBeNull();
+    type(editor('Message the lead'), 'Main draft');
+    await click('[data-reply="5"]');
+    type(editor('Reply in thread'), 'Reply draft');
+    await click('[data-reply="2"]');
+    expect(editor('Reply in thread').value).toBe('');
+    await click('[data-reply="5"]');
+    expect(editor('Reply in thread').value).toBe('Reply draft');
+    await click('ex-lead-feed nav button:nth-child(3)');
+    expect(editor('Ask a side question').value).toBe('');
+    expect(root.querySelector('ex-lead-feed')?.textContent).not.toContain('Mobile 3.2 still uses');
+    await click('ex-lead-shortcuts [aria-label="Activity and history"]');
+    expect(root.querySelector('ex-lead-view ex-session-chat')).not.toBeNull();
+    expect(root.querySelector('ex-lead-view ex-session-chat ex-composer')).toBeNull();
+    expect(root.querySelector('ex-lead-view ex-session-chat ex-agent-picker')).not.toBeNull();
+    const activity = fixture.debugElement.query(By.directive(SessionChatComponent)).injector.get(SessionChatComponent);
+    const send = vi.spyOn(activity.store, 'submit');
+    activity.submit({ text: 'Do not route through host chat', intent: 'send', context: [] });
+    expect(send).not.toHaveBeenCalled();
+    await click('ex-lead-shortcuts [aria-label="Activity and history"]');
+    expect(editor('Message the lead').value).toBe('Main draft');
+    expect(platform.feed.sent).toEqual([]);
+  });
+
   it('mounts Terminal on first opening and retains its owner across panel switches', async () => {
     const { fixture, component, root } = setup();
     await settle(fixture);

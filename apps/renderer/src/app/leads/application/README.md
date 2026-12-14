@@ -105,9 +105,44 @@ options, the typed text for “Something else”, and the reserved words
 `approve`, `decline`, `start` and `retry` for those actions. Let the lead decide
 without a pick sends an empty choice with `delegated: true`.
 
-## Lead chat projection
+## Lead messages
 
-The lead's conversation is the ordinary `SessionChat`. `LeadView` passes a
+When the selected detail advertises `threadedMessages` and all three named
+bridge calls exist, `LeadView` opens `LeadFeed`. **Messages** shows published
+roots, **Threads** lists active discussions with unread ones first on each
+loaded page, and **Side questions** keeps isolated questions and their replies
+separate. Side writing requires the engine's `sideAvailable` capability.
+**Activity** opens the agent history and its settings without a second message
+input. Return to Messages to write. A decision note returns there automatically.
+Only explicitly starting a new conversation opens the handover editor.
+Earlier conversations remain read only. Older engines open the
+agent conversation directly.
+
+`LeadFeedStore` belongs to the machine workspace. In-memory drafts and pending
+receipts are independent per lead, lane and root. They survive navigation and
+lease renewal in the same workspace and clear when its identity resets.
+Each submission has a request ID. Retry after an IPC failure keeps that ID.
+An unconfirmed provider receipt offers **Check delivery** only. **Send again**
+creates a new request for a confirmed failure in the original thread and lane,
+leaving the failed record and any draft intact. **Copy to draft** allows edits.
+See [side question setup](../../../../../../docs/lead-side-questions.md) for
+provider requirements and separate Codex API billing. Reconnecting
+refreshes visible pages without replaying writes. The store uses the returned
+`nextBefore` cursor, including for threads ordered by last reply. Each pane
+retains at most 100 messages. Older history beyond this window pauses following
+until **Latest**. Only visible foreground panes at the live edge mark messages
+read. Opening the thread index never acknowledges individual replies.
+
+`LeadFeedPane` owns its scroll and writing controls. At 820 px of available
+conversation width the reply pane fits beside the list. In smaller spaces Back
+and Escape restore the original location. The Tasks and tools panel keeps its
+own target. Use `/leads-workspace?leads=on&threads=1&tools=1` for the connected
+preview and append `&side=off` for the unavailable state. The desktop scenario
+`lead-threads.mjs` exercises both layouts and the isolated preview bridge.
+
+## Agent activity and legacy chat projection
+
+The full agent conversation uses `SessionChat`. `LeadView` passes a
 `LeadChatProjection` and two templates; Chat only places them
 (`ChatExchange.projection`), so the conversation family never imports Leads.
 Projection reads durable markers only (`SessionChatRecord.leadUpdate`,

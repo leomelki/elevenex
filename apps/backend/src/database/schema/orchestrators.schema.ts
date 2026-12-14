@@ -45,6 +45,7 @@ export const orchestrators = sqliteTable(
     title: text('title').notNull(),
     goal: text('goal').notNull(),
     goalCompletedAt: text('goal_completed_at'),
+    messagesReadThroughId: integer('messages_read_through_id'),
     autonomy: text('autonomy').$type<LeadSummary['autonomy']>().notNull(),
     taskPreset: text('task_preset', { mode: 'json' })
       .$type<LeadAgentPreset>()
@@ -366,6 +367,14 @@ export const orchestratorTurns = sqliteTable(
       .notNull()
       .references(() => sessions.id, { onDelete: 'cascade' }),
     promptId: text('prompt_id').notNull(),
+    delivery: text('delivery', { mode: 'json' }).$type<{
+      leadId: number;
+      messageId?: number;
+      wakeId?: string;
+      postId?: number;
+      milestone?: string;
+      completed?: boolean;
+    }>(),
     cards: text('cards', { mode: 'json' })
       .$type<
         Pick<

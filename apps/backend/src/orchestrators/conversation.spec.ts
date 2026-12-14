@@ -11,6 +11,7 @@ import { NavigationEventsService } from '../navigation/navigation-events.service
 import type { SessionsService } from '../sessions/sessions.service.js';
 import { OrchestratorBoard } from './board.service.js';
 import { OrchestratorConversations } from './conversation.service.js';
+import { MessageStoreService } from './message-store.service.js';
 import { bindOrchestratorTurn, leadChatCards } from './chat-records.js';
 import { continuationPrompt, NEW_CONVERSATION_TEXT, readContinuation } from './continuation-prompt.js';
 import type { OrchestratorLaunches } from './launch.service.js';
@@ -84,6 +85,21 @@ function setup(options: { readonly exportFails?: boolean } = {}) {
 }
 
 describe('OrchestratorConversations', () => {
+  it('keeps unsent human posts for the new host without replaying an earlier claim', async () => {
+    const h = setup();
+    try {
+      const store = new MessageStoreService(h.db);
+      const leadId = h.lead.id;
+      const sent = store.send({ leadId, text: 'Already submitted', requestId: 'earlier' });
+      store.transition(leadId, sent.id, ['queued'], 'dispatching', { hostSessionId: h.previous.id });
+      const queued = store.send({ leadId, text: 'Waiting', rootId: sent.id, requestId: 'next' });
+      await h.service.start(h.input({}), () => false);
+      expect(store.get(leadId, sent.id)).toMatchObject({ delivery: 'failed' });
+      expect(store.pending(leadId)).toMatchObject([{ id: queued.id, delivery: 'queued', rootId: sent.id }]);
+      expect(() => h.board.forSession(h.previous.id)).toThrow();
+      expect(h.board.forSession(h.row().sessionId).id).toBe(leadId);
+    } finally { h.sqlite.close(); }
+  });
   it('moves the lead to a new conversation on the chosen harness', async () => {
     const h = setup();
     const version = h.row().version;

@@ -159,6 +159,14 @@ test('preload exposes only the typed bridge and strips event objects', async () 
   listeners.get('task-browser:reveal-task')({ sender: 'private object' }, targetTask);
   assert.deepEqual(received.at(-1), [targetTask]); assert.equal(stopReveal(), undefined);
   calls.length = 0;
+  for (const [name, input] of [
+    ['leadMessages', { leadId: 7, view: 'threads' }],
+    ['leadSendMessage', { leadId: 7, requestId: 'send-1', text: 'Start here' }],
+    ['leadMarkRead', { leadId: 7, throughId: 5 }],
+  ]) {
+    await bridge[name]('scope', input);
+    assert.deepEqual(calls.pop(), ['orchestrators:' + name, 'scope', input]);
+  }
   const notice = { kind: 'decision', decisionId: 8, leadId: 3, leadTitle: 'Checkout revamp', question: 'Keep a shim?' };
   await bridge.notifyLeadAttention('scope', [notice]);
   assert.deepEqual(calls, [['leads:notify-attention', 'scope', [notice]]]);

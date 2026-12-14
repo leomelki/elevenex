@@ -72,6 +72,7 @@ export class OrchestratorsController {
     const agy = body && typeof body === 'object' && Reflect.get(body, 'antigravityLeads') === true;
     return {
       ...detail,
+      threadedMessages: true,
       leadAgent: detail.leadAgent.provider === 'codex' ||
         (hostAware && (detail.leadAgent.provider !== 'antigravity' || agy))
           ? detail.leadAgent : { provider: 'codex' },
@@ -80,6 +81,16 @@ export class OrchestratorsController {
       entries: agy ? detail.entries : detail.entries.map(entry =>
         entry.agent?.provider === 'antigravity' ? { ...entry, agent: undefined } : entry),
     };
+  }
+  @Post('leadMessages') leadMessages(@Body() body: unknown) {
+    return this.service.dispatch.page(parse(body, leadOperations.leadMessages.input));
+  }
+  @Post('leadSendMessage') leadSendMessage(@Body() body: unknown) {
+    return this.service.sendLeadMessage(parse(body, leadOperations.leadSendMessage.input));
+  }
+  @Post('leadMarkRead') leadMarkRead(@Body() body: unknown) {
+    this.service.dispatch.markRead(parse(body, leadOperations.leadMarkRead.input));
+    return { accepted: true };
   }
   @Post('leadsCreate') leadsCreate(@Body() body: unknown) {
     const input = parse(body, leadOperations.leadsCreate.input);

@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import type { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import type { SessionsService } from '../sessions/sessions.service.js';
 import { OrchestratorActivity } from './activity.service.js';
+import { LeadPublications } from './lead-publications.service.js';
+import { MessageStoreService } from './message-store.service.js';
 import { OrchestratorsController } from './orchestrators.controller.js';
 import type { OrchestratorsService } from './orchestrators.service.js';
 import type { SettingsService } from '../settings/settings.service.js';
@@ -459,6 +461,10 @@ describe('durable orchestration', () => {
       notable: true,
       events: [{ id: event.id }],
     });
+    const messages = new MessageStoreService(h.db);
+    const publications = new LeadPublications(h.board, messages, h.events);
+    expect(publications.finish(publications.latest(sessionId)!, undefined)).toBe(true);
+    expect(messages.page({ leadId: h.lead.id }).messages.map(post => post.text)).toEqual([message]);
     expect(h.board.detail(h.lead.id)).toMatchObject({ state: 'active', total: 1, done: 0 });
     expect(h.board.row(h.lead.id).goalCompletedAt).toBeNull();
   });
@@ -598,6 +604,10 @@ describe('durable orchestration', () => {
         action: 'push' as const,
         requestId: 'push',
       };
+      const stale = jobs.propose(h.lead.id, { ...input, requestId: 'stale' });
+      bindOrchestratorTurn(h.db, h.hostSession.id, 'new-turn', 'Changed direction');
+      await expect(stale).rejects.toThrow('lead turn changed');
+      expect(h.decisions.list({}).items).toHaveLength(0);
       const proposed = await jobs.propose(h.lead.id, input);
       expect(proposed.state).toBe('approval');
       expect(raw.mock.calls.some(([args]) => args[0] === 'push')).toBe(false);

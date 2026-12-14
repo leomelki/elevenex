@@ -43,6 +43,8 @@ import { enqueue, once, touch } from './orchestrator-events.js';
 import { OrchestratorHealth } from './health.service.js';
 import { recordReportedUsage } from './usage.js';
 import { bindOrchestratorTurn } from './chat-records.js';
+import { LeadDispatchService } from './lead-dispatch.service.js';
+import { DEFERRED_LEAD_WAKE } from './host-availability.js';
 
 function firstText(...values: unknown[]): string | undefined {
   return values.find(
@@ -101,6 +103,7 @@ export class OrchestratorActivity
     private readonly navigation: NavigationEventsService,
     private readonly git: TaskGitService,
     private readonly health: OrchestratorHealth,
+    private readonly dispatch?: LeadDispatchService,
   ) {}
   onApplicationBootstrap() {
     this.enabled = !!this.db
@@ -154,6 +157,7 @@ export class OrchestratorActivity
     );
     for (const event of [
       'session-completion-changed',
+      'orchestrator-wake-delivery',
       'session-status-changed',
       'session-turn-interrupted',
     ]) {
@@ -359,7 +363,7 @@ export class OrchestratorActivity
       const lead = this.db
         .select()
         .from(leads)
-        .where(and(eq(leads.sessionId, id), eq(leads.state, 'active')))
+        .where(and(eq(leads.sessionId, id), ne(leads.state, 'closed')))
         .get();
       if (lead) await this.reconcileHost(lead);
       return;
@@ -523,7 +527,7 @@ export class OrchestratorActivity
       });
       if (newTurn && host.state === 'active' && host.health === 'failed')
         this.health.recordTurnError(host, null);
-      if (newTurn && (host.turnInterrupted || host.health === 'failed')) this.schedule(source);
+      if (newTurn) this.schedule(source);
       return;
     }
     if (splitSessionAgentPrompt(item.content).sender) return;
@@ -728,11 +732,12 @@ export class OrchestratorActivity
       this.failed(b, 'The agent was interrupted.');
     } else {
       const host = this.db.select().from(leads)
-        .where(and(eq(leads.sessionId, id), eq(leads.state, 'active'))).get();
+        .where(and(eq(leads.sessionId, id), ne(leads.state, 'closed'))).get();
       if (host) {
+        this.dispatch?.interrupted(host.id, id);
         this.db.update(leads).set({ turnInterrupted: true, thinking: false })
           .where(eq(leads.id, host.id)).run();
-        this.health.recordTurnError(host, null);
+        if (host.state === 'active') this.health.recordTurnError(host, null);
         if (host.thinking) this.navigation.orchestratorChanged(host.id);
       }
     }
@@ -745,7 +750,7 @@ export class OrchestratorActivity
       .getRuntimeState(lead.sessionId!, { initialize: false });
     if (this.stopped || this.rerun.has(lead.sessionId!)) return;
     const current = this.board.row(lead.id);
-    if (current.state !== 'active' || current.sessionId !== lead.sessionId ||
+    if (current.state === 'closed' || current.sessionId !== lead.sessionId ||
         current.leadAgent.provider !== lead.leadAgent.provider) return;
     if (current.version !== lead.version) {
       this.schedule(lead.sessionId!);
@@ -761,26 +766,16 @@ export class OrchestratorActivity
       this.navigation.orchestratorChanged(lead.id);
     }
     if (state.runPhase === 'error') {
-      if (current.turnInterrupted) return;
+      this.dispatch?.schedule(lead.id);
+      if (current.turnInterrupted || current.state !== 'active') return;
       const reason = firstText(record(state).lastError)?.trim().slice(0, 1000);
+      if (reason === DEFERRED_LEAD_WAKE) return;
       this.health.recordTurnError(lead, reason || 'The lead turn failed.');
       return;
     }
-    if (thinking || state.runPhase === 'waiting')
+    if (current.state === 'active' && (thinking || state.runPhase === 'waiting'))
       this.health.recordTurnError(lead, null);
-    if (isSessionSettled(state)) {
-      const processed = this.db
-        .update(notices)
-        .set({ state: 'consumed', processedAt: new Date().toISOString() })
-        .where(
-          and(
-            eq(notices.orchestratorId, lead.id),
-            eq(notices.state, 'accepted'),
-          ),
-        )
-        .run().changes;
-      if (processed) this.navigation.orchestratorChanged(lead.id, true);
-    }
+    if (isSessionSettled(state)) this.dispatch?.schedule(lead.id);
   }
   private readonly scheduleWake = () => {
     if (this.stopped) return;

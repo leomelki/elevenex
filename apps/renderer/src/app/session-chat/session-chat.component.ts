@@ -2,7 +2,7 @@ import { taskAppLinkId, taskTerminalLinkId, type ChatExchange } from '../convers
 import type { SessionChatSlashItem } from '@elevenex/shared';
 import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
 import { OpensWhenBackComponent } from '../machines';
-import { DOCUMENT } from '@angular/common';
+import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { SessionChatAttachments } from './session-chat-attachments';
 import { SessionChatMedia } from './session-chat-media';
@@ -29,6 +29,7 @@ import {
 import {
   ApprovalCardComponent,
   AgentUsageNoticeComponent,
+  AgentPickerComponent,
   AgentMarkComponent,
   ChatComponent,
   ChatLoadingComponent,
@@ -128,6 +129,8 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
     ChatComponent,
     ChatLoadingComponent,
     ComposerComponent,
+    NgTemplateOutlet,
+    AgentPickerComponent,
     ApprovalCardComponent,
     AgentUsageNoticeComponent,
     AgentMarkComponent,
@@ -177,6 +180,8 @@ export class SessionChatComponent {
   readonly creationCheck = output<void>();
   readonly creationDiscard = output<void>();
   readonly archived = input(false);
+  /** The host owns normal messaging. Keep inspection and agent controls, without a second input path. */
+  readonly hostManagesMessages = input(false);
   readonly artefactsAvailable = input(true);
   /** Other tasks whose saved artefacts the conversation host can open. */
   readonly allowsArtefactsFromTask = input<((taskId: number) => boolean) | null>(null);
@@ -246,7 +251,7 @@ export class SessionChatComponent {
   readonly fileLinkRequested = output<ChatSelection & { readonly path: string }>();
   readonly reviewRequested = output<ChatSelection & { readonly turnId: string; readonly path?: string }>();
   readonly store = inject(SessionChatStore);
-  readonly canStageArtefact = computed(() => this.active() && !!this.selection() && !this.store.readOnly() &&
+  readonly canStageArtefact = computed(() => !this.hostManagesMessages() && this.active() && !!this.selection() && !this.store.readOnly() &&
     !this.store.historical() && !this.store.busy() && !this.store.uncertain());
 
   stageArtefactReference(reference: string): boolean {
@@ -313,6 +318,7 @@ export class SessionChatComponent {
    * Returns the pin (0 for text-only context), or null when nothing was staged.
    */
   stageBrowserContext(text: string, element?: BrowserElementSnapshot): number | null {
+    if (this.hostManagesMessages()) return null;
     if (this.store.readOnly() || this.store.historical() || this.store.busy() || this.store.uncertain()) { this.attachments.error.set('This conversation cannot add context right now. Finish the pending action or choose an active conversation.'); return null; }
     let marker = 0;
     if (element) {
@@ -756,12 +762,12 @@ export class SessionChatComponent {
 
   dragOver(event: DragEvent): void {
     if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
-    if (this.presetEditing()) event.preventDefault();
+    if (this.presetEditing() || this.hostManagesMessages()) event.preventDefault();
     else if (this.store.state()?.attachments) this.composer()?.dragOver(event);
   }
   dropFiles(event: DragEvent): void {
     if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
-    if (this.presetEditing()) event.preventDefault();
+    if (this.presetEditing() || this.hostManagesMessages()) event.preventDefault();
     else if (this.store.state()?.attachments) this.composer()?.drop(event);
   }
   constructor() {
@@ -1022,7 +1028,15 @@ export class SessionChatComponent {
   }
   protected openContinuation(): void {
     this.continuationIntent.emit({ kind: 'open' });
-    this.focusComposer();
+    afterNextRender(() => this.focusComposer(), { injector: this.injector });
+  }
+  private readonly activityControls = viewChild<ElementRef<HTMLElement>>('activityControls');
+  protected cancelContinuation(): void {
+    this.continuationIntent.emit({ kind: 'cancel' });
+    afterNextRender(() => {
+      if (this.hostManagesMessages()) this.activityControls()?.nativeElement.focus({ preventScroll: true });
+      else this.focusComposer();
+    }, { injector: this.injector });
   }
   /** Like a send, the draft leaves the composer; the host restores it if the start fails. */
   protected startContinuation(text: string): void {
@@ -1040,7 +1054,7 @@ export class SessionChatComponent {
     this.composer()?.focusEditor();
   }
   openPromptEditor(itemId: string): void {
-    if (!this.selection() || this.archived() || this.store.promptEditDisabledReason()) return;
+    if (this.hostManagesMessages() || !this.selection() || this.archived() || this.store.promptEditDisabledReason()) return;
     this.editingPrompt.set(itemId);
   }
   closePromptEditor(edited: boolean): void {
@@ -1050,7 +1064,7 @@ export class SessionChatComponent {
     this.focusComposer();
   }
   submit(submission: ComposerSubmission): void {
-    if (this.presetEditing()) return;
+    if (this.hostManagesMessages() || this.presetEditing()) return;
     void this.store.submit(submission, text => this.composer()?.writeDraft(text));
   }
   queueAction(type: "steer-queued" | "cancel-queued", id: string): void {
@@ -1062,6 +1076,7 @@ export class SessionChatComponent {
     void this.store.perform({ type: 'resume-queue' });
   }
   continue(): void {
+    if (this.hostManagesMessages()) return;
     this.store.setDraft("Please continue.");
     this.focusComposer();
   }

@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import {
   ORCHESTRATOR_TOOLS,
   orchestratorReportTool,
@@ -23,7 +23,15 @@ export function orchestratorCatalog(role: Role): readonly ToolDefinition[] {
   if (role === 'lead')
     return [
       ...ORCHESTRATOR_TOOLS,
-      ...ALL_TOOLS.filter((tool) => observation.has(tool.name)),
+      ...ALL_TOOLS.filter((tool) => observation.has(tool.name)).map((tool) =>
+        tool.name === 'notify_user'
+          ? {
+              ...tool,
+              description:
+                'Mark a verified milestone or unresolved blocker for a visible final reply. Keep routine coordination private. Use ask_user for decisions.',
+            }
+          : tool,
+      ),
     ];
   return role === 'agent' ? [...ALL_TOOLS, orchestratorReportTool] : ALL_TOOLS;
 }
@@ -71,14 +79,22 @@ export function orchestratorAuthority(
   if (tool.name === 'await_session_event')
     return {
       data: { waiting: false },
-      nextStep:
-        'You will be woken by an update. Send any milestone handoff due now, then end your turn.',
+      nextStep: 'End your turn. Updates arrive automatically.',
     };
   if (tool.name === 'notify_user') {
-    annotateTurn(service.board.db, ctx.agentSessionId!, { notable: true });
     const message = (typeof args.message === 'string' ? args.message : '')
       .trim()
       .slice(0, 1200);
+    if (
+      !message ||
+      !annotateTurn(service.board.db, ctx.agentSessionId!, {
+        notable: true,
+        milestone: message,
+      })
+    )
+      throw new ConflictException(
+        'A milestone requires a message and an active lead turn.',
+      );
     return {
       data: {
         briefId: service.decisions.writeBrief(
@@ -126,10 +142,11 @@ export function noteOrchestratorAction(tool: ToolDefinition, ctx: ToolContext) {
   )
     return;
   const action = actions[tool.name];
-  if (action || tool.name === 'ask_user')
+  // Decisions already annotate their originating turn inside the transaction.
+  // A replayed receipt must leave the latest wake alone.
+  if (action)
     annotateTurn(ctx.services.orchestrators.board.db, ctx.agentSessionId, {
       action,
-      notable: tool.name === 'ask_user',
     });
   ctx.services.sessions.emit('session-handoff-changed', {
     sessionId: ctx.agentSessionId,

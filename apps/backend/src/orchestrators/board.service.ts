@@ -15,6 +15,7 @@ import type {
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import {
   orchestrators as leads,
+  leadMessages,
   orchestratorPlanEntries as entries,
   orchestratorDecisions as decisions,
   orchestratorRules as rules,
@@ -61,7 +62,15 @@ const fields = {
   version: leads.version,
   createdAt: leads.createdAt,
   updatedAt: leads.updatedAt,
-  unread: sql<number>`coalesce((select ${sessions.hasUnreviewedCompletion} from ${sessions} where ${sessions.id}=${leads.sessionId}),0)`,
+  // Raw host completions include silent wakes. Only public messages should
+  // draw attention to the Lead, and side answers have their own read marker.
+  unread: sql<number>`exists(select 1 from ${leadMessages}
+    where ${leadMessages.leadId}=${leads.id} and ${leadMessages.side}=0
+      and ${leadMessages.rootId} is null and ${leadMessages.author}='lead'
+      and ${leadMessages.id}>coalesce(${leads.messagesReadThroughId},0))
+    or exists(select 1 from ${leadMessages}
+      where ${leadMessages.leadId}=${leads.id} and ${leadMessages.side}=0
+        and ${leadMessages.unreadCount}>0)`,
   openDecisions: sql<number>`(select count(*) from ${decisions} where ${decisions.orchestratorId}=${leads.id} and ${decisions.state}='open')`,
   working: sql<number>`(select count(*) from ${entries} where ${entries.orchestratorId}=${leads.id} and ${entries.stage} in ('starting','working'))`,
   ready: sql<number>`(select count(*) from ${entries} where ${entries.orchestratorId}=${leads.id} and ${entries.stage}='ready')`,
@@ -238,9 +247,13 @@ export class OrchestratorBoard {
     return pageOf(rows, limit);
   }
   summary(id: number) {
+    // Keep the same join as list(). Drizzle removes table qualifiers from
+    // single-table projections, so a correlated lead.id can become the
+    // inner message/decision/entry id instead.
     const row = this.db
       .select(fields)
       .from(leads)
+      .innerJoin(projects, eq(projects.id, leads.projectId))
       .where(eq(leads.id, id))
       .get();
     if (!row) throw new NotFoundException('Lead not found.');

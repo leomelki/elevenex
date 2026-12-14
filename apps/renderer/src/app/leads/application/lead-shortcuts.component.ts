@@ -25,6 +25,9 @@ interface ReplyPreview {
 })
 export class LeadShortcutsComponent {
   readonly exchanges = input.required<readonly ChatExchange[]>();
+  readonly threaded = input(false);
+  readonly activity = input(false);
+  readonly toggleActivity = output<void>();
   readonly reveal = output<string>();
   readonly openTask = output<string>();
   readonly find = output<void>();

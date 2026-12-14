@@ -1,4 +1,8 @@
 import type { BackendResult } from './backend-client';
+import {
+  readLeadMessagesInput, readLeadMessagePage, readLeadSendMessageInput,
+  readLeadMessage, readLeadMarkReadInput, readLeadMarkReadResult,
+} from './lead-messages';
 import { WORKSPACE_BRANCH_REF_LIMIT } from './workspace';
 import {
   bool,
@@ -140,6 +144,8 @@ const detail = record({
   error: nullable(string(1000)),
   /** The engine accepts `leadsNewConversation`. Older engines omit it. */
   newConversation: optional(bool),
+  /** This engine supports Lead posts, threads and per-thread read positions. */
+  threadedMessages: optional(bool),
   /** While starting, the lead is moving to a new conversation rather than starting its goal. */
   continuing: optional(bool),
 });
@@ -239,6 +245,9 @@ export const leadOperations = {
     page(summary),
   ),
   leadsGet: operation(id, detail),
+  leadMessages: operation(readLeadMessagesInput, readLeadMessagePage),
+  leadSendMessage: operation(readLeadSendMessageInput, readLeadMessage, true),
+  leadMarkRead: operation(readLeadMarkReadInput, readLeadMarkReadResult, true),
   leadsCreate: operation(create, summary, true),
   leadsUpdate: operation(
     record({

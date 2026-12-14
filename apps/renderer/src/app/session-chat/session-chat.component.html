@@ -13,7 +13,7 @@
   [exchangeAfter]="exchangeAfter()"
   [agentNavigationDisabled]="agentNavigationDisabled()"
   (agentRequested)="agentIntent($event)"
-  [promptEditing]="!archived() && !workspaceUnavailable()"
+  [promptEditing]="!hostManagesMessages() && !archived() && !workspaceUnavailable()"
   [promptEditDisabledReason]="store.promptEditDisabledReason()"
   (promptEditRequested)="openPromptEditor($event)"
   [centerComposer]="showWelcome()"
@@ -28,7 +28,7 @@
   (historyCancelled)="store.cancelHistory()"
   (latestRequested)="latest()"
   [stoppable]="!archived() && !store.confirmingLiveState() && !!store.state()?.canInterrupt"
-  [retryable]="!blocked()"
+  [retryable]="!hostManagesMessages() && !blocked()"
   [copiedCode]="copiedCode()"
   (stop)="store.perform({ type: 'stop' })"
   (retry)="continue()"
@@ -323,6 +323,7 @@
         }
       </div>
     }
+    @if (!hostManagesMessages()) {
     @if (store.delivery()?.checking) {
       <p class="feedback delivery-status" role="status">Confirming message delivery…</p>
     }
@@ -384,6 +385,7 @@
         </button>
       </div>
     }
+    }
     @if (!archived()) {
       <ex-agent-usage-notice
         [agent]="agent()"
@@ -391,6 +393,7 @@
         (dismissed)="focusComposer()"
       />
     }
+    @if (!hostManagesMessages()) {
     @if (store.draftError(); as error) {
       <div class="feedback error" role="alert">
         <span>{{ error }}</span>
@@ -412,12 +415,29 @@
         </div>
       }
     }
+    }
     @let next = continuation();
+    @if (hostManagesMessages() && !next) {
+      <div #activityControls class="activity-controls" role="group" aria-label="Agent settings" tabindex="-1">
+        @if (agent(); as current) {
+          <ex-agent-picker [value]="current" [harnesses]="harnesses()" [locked]="true"
+            [disabled]="archived() || workspaceUnavailable() || store.offline() || store.waitingPending() || !!store.uncertain() ||
+              (store.state()?.provider === 'antigravity' && store.state()?.canInterrupt === true)"
+            [busy]="!!store.busy() || store.sending() || store.loading()"
+            [modelsLoading]="modelCatalog.loading()" [modelsError]="modelCatalog.error()" [modelsRefreshAvailable]="canRefreshModels()"
+            (modelsRefreshRequested)="refreshModels()" [showSavePreset]="false"
+            [reasoningAvailable]="!!store.state()?.controls?.reasoning" [fastAvailable]="fastAvailable()"
+            [showFork]="continuationAvailable()" [canCompact]="continuationAvailable()"
+            (changed)="agentChanged($event)" (fork)="openContinuation()" (compactRequested)="openContinuation()" />
+        }
+        <ng-container [ngTemplateOutlet]="workControls" />
+      </div>
+    } @else {
     @if (next) {
       <div class="continuation-note" role="status">
         <ex-icon name="fork" [size]="14" />
         <span><strong>Your next message starts a new conversation.</strong> The lead keeps its plan, tasks and decisions, and reads a summary of this chat.</span>
-        <button exButton variant="ghost" size="sm" type="button" (click)="continuationIntent.emit({ kind: 'cancel' }); focusComposer()">Cancel</button>
+        <button exButton variant="ghost" size="sm" type="button" (click)="cancelContinuation()">Cancel</button>
         <button exButton size="sm" type="button" [disabled]="!next.ready || next.busy" (click)="startContinuation(store.draft())">Start now</button>
       </div>
     } @else if (composerNote()) { <p class="composer-note">{{ composerNote() }}</p> }
@@ -435,7 +455,7 @@
       [submitLabelVisible]="!next"
       [waitingAction]="reconnectAction() === 'Try now' ? 'Reconnect' : reconnectAction()"
       [waitingFor]="store.offline() && !creation() ? machineName() : undefined"
-      [waiting]="store.waitingMessages()"
+      [waiting]="hostManagesMessages() ? [] : store.waitingMessages()"
       (waitingRemoved)="store.outbox?.remove($event); focusComposer()"
       (waitingEdited)="store.outbox?.edit($event.id, $event.text); focusComposer()"
       (waitingEditing)="store.outbox?.setEditing($event)"
@@ -501,7 +521,7 @@
       (contextRemoved)="store.removeMention($event); focusComposer()"
       [queueEditable]="false"
       [queueReorderable]="false"
-      [queue]="store.queue()"
+      [queue]="hostManagesMessages() ? [] : store.queue()"
       [queueDisabled]="store.offline() || !!store.busy() || store.sending() || !!store.uncertain()"
       [placeholder]="
         next ? 'Write to the new conversation, or Start now' :
@@ -537,6 +557,11 @@
         }
       </ng-container>
       <ng-container composerSettings>
+        <ng-container [ngTemplateOutlet]="workControls" />
+      </ng-container>
+    </ex-composer>
+    }
+    <ng-template #workControls>
         @if (store.state()?.work; as work) {
           <!-- Keyed by conversation so seen issues and an open panel never carry across sessions. -->
           @for (key of [identity()]; track key) {
@@ -557,8 +582,7 @@
             />
           }
         }
-      </ng-container>
-    </ex-composer>
+    </ng-template>
   </div>
 </ex-chat>
   } @else if (store.offline() || message()) {

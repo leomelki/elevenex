@@ -29,6 +29,8 @@ import { OrchestratorBriefHelper } from './brief-helper.service.js';
 import { OrchestratorPlan } from './plan.service.js';
 import { OrchestratorTaskLifecycle } from './task-lifecycle.service.js';
 import { OrchestratorConversations } from './conversation.service.js';
+import { LeadDispatchService } from './lead-dispatch.service.js';
+import type { AgentPost, AgentRead } from './lead-publications.service.js';
 import { annotateTurn } from './chat-records.js';
 import { enqueue, expectVersion, once, touch } from './orchestrator-events.js';
 
@@ -49,9 +51,22 @@ export class OrchestratorsService {
     readonly conversations: OrchestratorConversations,
     private readonly tasks: TasksService,
     private readonly navigation: NavigationEventsService,
+    readonly dispatch: LeadDispatchService,
   ) {}
   private get db() {
     return this.board.db;
+  }
+  sendLeadMessage(input: LeadInput<'leadSendMessage'>) {
+    if (this.closing.has(input.leadId)) throw new ConflictException('This lead is closing.');
+    return this.dispatch.send(input);
+  }
+  readLeadMessages(sessionId: number, input: AgentRead) {
+    return this.dispatch.publications.read(sessionId, input);
+  }
+  postLeadMessage(sessionId: number, input: AgentPost) {
+    const host = this.board.forSession(sessionId);
+    if (this.closing.has(host.id)) throw new ConflictException('This lead is closing.');
+    return this.dispatch.publications.post(sessionId, input);
   }
   isCheckout(id: number) {
     return (
@@ -165,6 +180,7 @@ export class OrchestratorsService {
           .update(leads)
           .set({
             state: kind === 'pause' ? 'paused' : 'active',
+            ...(kind !== 'pause' && { turnInterrupted: false }),
             ...(kind === 'retry' ? { health: 'ok' as const, error: null } : {}),
             updatedAt: new Date().toISOString(),
             version: lead.version + 1,
@@ -173,6 +189,7 @@ export class OrchestratorsService {
           .run();
         if (kind === 'retry') this.launches.retryLead(lead.id);
         if (kind === 'resume') this.launches.resume(lead.id);
+        if (kind !== 'pause') this.dispatch.resume(lead.id);
         if (kind === 'resume')
           enqueue(this.db, lead, {
             kind: 'resumed',
@@ -374,6 +391,7 @@ export class OrchestratorsService {
             ),
           )
           .run();
+        this.dispatch.close(lead.id);
         tx.update(leads)
           .set({ state: 'closed', closedAt: new Date().toISOString() })
           .where(eq(leads.id, lead.id))
@@ -391,6 +409,7 @@ export class OrchestratorsService {
           .where(and(eq(leads.id, lead.id), eq(leads.state, 'paused')))
           .run();
         touch(this.db, lead.id);
+        if (lead.state === 'active') this.dispatch.resume(lead.id);
       }
       throw error;
     } finally {
@@ -428,6 +447,9 @@ export class OrchestratorsService {
     }
     const result = this.decisions.answer(input);
     if (result.status === 'answered' && prior.state === 'open') {
+      if (prior.pendingActionKey?.startsWith('budget:') &&
+          this.board.row(prior.orchestratorId).state === 'active')
+        this.dispatch.resume(prior.orchestratorId);
       if (
         prior.kind === 'stuck' &&
         prior.pendingActionKey?.startsWith('health:')
@@ -576,6 +598,7 @@ export class OrchestratorsService {
       );
       if (lead.sessionId)
         annotateTurn(this.db, lead.sessionId, {
+          milestone: walkthrough,
           goal: {
             state: 'done',
             tasks: items.length,

@@ -40,6 +40,7 @@ export class LeadsWorkspaceDemoComponent {
     else localStorage.removeItem(LEADS_PREFERENCE);
     if (query.get('scale') === '1') this.fixture.seedScale();
     if (query.get('tools') === '1') this.fixture.seedPanelTools();
+    if (query.get('threads') === '1') this.fixture.seedThreads(query.get('side') !== 'off');
     if (query.get('switch') === '1') this.fixture.seedProjectSwitch();
     if (query.get('long') === '1') this.fixture.seedLongReply();
     const completion = query.get('completion');

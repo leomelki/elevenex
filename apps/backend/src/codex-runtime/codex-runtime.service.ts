@@ -35,7 +35,6 @@ import { and, eq } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import { claudeToolInteractions, type SessionAgentSelection } from '../database/schema/index.js';
 import { orchestratorThreadConfig } from './codex-orchestrator-policy.js';
-import { bindOrchestratorTurn } from '../orchestrators/chat-records.js';
 import { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
 import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
@@ -2708,7 +2707,6 @@ export class CodexRuntimeService
     cwd: string,
   ): void {
     if (event.type === 'user.message') {
-      if(this.activeRuns.get(sessionId)?.orchestratorHost)bindOrchestratorTurn(this.db,sessionId,event.message.id,event.message.text);
       const existing = state.liveItems.find(item => item.id === event.message.id);
       if (existing?.content === event.message.text) return;
       // Explicitly submitted answers remain tool receipts, including when an
@@ -4489,8 +4487,6 @@ export class CodexRuntimeService
         state.planMode = policy.planMode;
       }
       const isLead = session.workspaceRole === 'lead_checkout';
-      const hostRun=this.activeRuns.get(sessionId);
-      if (hostRun) hostRun.orchestratorHost = isLead;
       if (isLead) {
         if (!this.leadCheckout) throw new Error('Lead checkout not available.');
         await this.leadCheckout.refresh(sessionId, signal);

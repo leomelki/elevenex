@@ -74,6 +74,7 @@ export interface GitStatus {
 }
 
 export * from './leads';
+export * from './lead-messages';
 export { readLeadChatCards } from './lead-chat';
 import type { LeadInvokeContracts, LeadBridge } from './leads';
 export * from './lead-notifications';

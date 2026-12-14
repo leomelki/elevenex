@@ -69,7 +69,7 @@
         #textarea
         [class.words-leaving]="wordsLeaving()"
         (animationend)="wordsLeaving.set(false)"
-        aria-label="Message the agent"
+        [attr.aria-label]="editorLabel()"
         aria-autocomplete="list"
         [attr.aria-controls]="slashMenu()?.listId || mentions()?.listId() || null"
         [attr.aria-activedescendant]="slashMenu()?.activeOptionId() || mentions()?.activeOptionId() || null"

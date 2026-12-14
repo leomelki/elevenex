@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import type { LeadDetail, LeadResult } from '@elevenex/shared';
 import { SessionChatComponent, type HostContinuation, type HostContinuationIntent } from '../../session-chat/session-chat.component';
 import type { ChatSelection } from '../../session-chat/session-chat.store';
@@ -18,6 +18,9 @@ import type { SessionChatLeadGoal, SessionChatLeadPlan } from '@elevenex/shared'
 import { LeadChatProjection, placedDecisions } from './lead-chat-projection';
 import type { DecisionAnswerIntent, DecisionPhase, SourceTarget } from '../decisions/decision.models';
 import { LeadShortcutsComponent } from './lead-shortcuts.component';
+import { LeadFeedComponent } from './lead-feed.component';
+import { messageCards } from './lead-feed-pane.component';
+import { LeadFeedStore } from './lead-feed.store';
 import { LeadHeaderComponent } from '../lead-header.component';
 import { AUTONOMY_DETAILS, AUTONOMY_LABELS, LEAD_AUTONOMY_LEVELS, type LeadHeaderAction } from '../lead.models';
 import { LeadsWorkspace } from './leads-workspace';
@@ -63,7 +66,7 @@ const settledHoldMs = 4000;
         if (detail?.entries.some(entry => String(entry.taskId) === request.taskId && entry.stage !== 'released')) tools.openTask(request, detail.id);
       } };
   } }],
-  imports: [SessionChatComponent, LeadHeaderComponent, LeadShortcutsComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadContinuationComponent, LeadPlanComponent, LeadToolHandoffComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
+  imports: [SessionChatComponent, LeadFeedComponent, LeadHeaderComponent, LeadShortcutsComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadContinuationComponent, LeadPlanComponent, LeadToolHandoffComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
   templateUrl: './lead-view.component.html',
   styleUrl: './lead-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -94,6 +97,18 @@ export class LeadViewComponent {
   protected readonly detail = this.leads.selectedDetail;
   protected readonly header = this.model.header;
   protected readonly chatView = viewChild(SessionChatComponent);
+  private readonly feedView = viewChild(LeadFeedComponent);
+  private readonly feed = inject(LeadFeedStore);
+  private readonly injector = inject(Injector);
+  protected readonly activity = signal(false);
+  protected readonly threaded = computed(() => this.feed.available && this.detail()?.threadedMessages === true && this.earlierSessionId() === null);
+  protected readonly awaitingDetail = computed(() => this.feed.available && !this.detail() && !this.detailError() && !!this.leads.scopeId());
+  protected readonly showingFeed = computed(() => this.threaded() && !this.activity());
+  protected toggleActivity(): void {
+    this.continuing.set(false);
+    this.activity.update(value => !value);
+    if (!this.activity()) afterNextRender(() => this.feedView()?.focusComposer(), { injector: this.injector });
+  }
   protected revealReply(id: string): void {
     const scroll = this.chatView()?.chat()?.scroll();
     // CDK restores focus to its menu trigger during selection.
@@ -138,7 +153,19 @@ export class LeadViewComponent {
 
   /** Open decisions this lead brought you, oldest first; also answered ones while they settle. */
   /** Decisions rendered inline, keyed to the first visible turn that raised them. */
-  protected readonly placed = computed(() => placedDecisions(this.chatView()?.exchanges() ?? []),
+  protected readonly placed = computed(() => {
+    if (!this.showingFeed()) return placedDecisions(this.chatView()?.exchanges() ?? []);
+    const placed = new Map<number, string>();
+    for (const pane of [this.feed.list(), this.feed.thread()]) {
+      if (!pane || pane.target.leadId !== this.lead()?.id || pane.target.view !== 'main') continue;
+      for (const message of pane.page()?.messages ?? []) {
+        if (!message.cards) continue;
+        const { lead, id } = messageCards(message);
+        for (const decision of lead.decisionIds) if (!placed.has(decision)) placed.set(decision, id);
+      }
+    }
+    return placed;
+  },
     { equal: (a, b) => a.size === b.size && [...a].every(([id, turn]) => b.get(id) === turn) });
   /** Decisions answered while this view watched; their one-line record shows briefly, then folds away. */
   private readonly settling = signal<ReadonlySet<number>>(new Set());
@@ -197,12 +224,15 @@ export class LeadViewComponent {
       const document = this.root.ownerDocument;
       if (!document.activeElement?.closest('[data-lead-focus]')) return;
       const frame = requestAnimationFrame(() => {
-        if (document.activeElement === document.body) this.chatView()?.focusComposer();
+        if (document.activeElement === document.body) {
+          this.chatView()?.focusComposer();
+          this.feedView()?.focusComposer();
+        }
       });
       onCleanup(() => cancelAnimationFrame(frame));
     });
     // A different lead resets local editing; a brief is fetched for each visible decision.
-    effect(() => { this.leads.selectedLeadId(); untracked(() => { this.showingDecisions.set(false); this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); this.earlierSessionId.set(null); this.continuing.set(false); }); });
+    effect(() => { this.leads.selectedLeadId(); untracked(() => { this.activity.set(false); this.showingDecisions.set(false); this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); this.earlierSessionId.set(null); this.continuing.set(false); }); });
     effect(() => {
       const ids = [...this.leadDecisions().map(item => item.id), ...this.placed().keys()];
       untracked(() => {
@@ -262,6 +292,10 @@ export class LeadViewComponent {
   protected revealDecision(decisionId: number): void {
     const card = this.root.querySelector<HTMLElement>(`[data-lead-decision="${decisionId}"]`);
     if (!card) { this.leads.open('queue', { key: 'decision:' + decisionId }); return; }
+    if (this.feedView()?.revealMainCard(card)) {
+      requestAnimationFrame(() => { if (card.isConnected) this.revealDecision(decisionId); });
+      return;
+    }
     card.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     card.querySelector<HTMLElement>('[tabindex="-1"], h2, h3, [role="radiogroup"] input')?.focus({ preventScroll: true });
   }
@@ -410,6 +444,15 @@ export class LeadViewComponent {
     if (!view) return;
     const chosen = lifecycle?.answer?.label ?? view.answer?.label;
     const quote = [`> ${view.question}`, ...(chosen ? [`> You chose: ${chosen}`] : [])].join('\n');
+    if (this.feedView()) { this.feedView()?.stageNote(quote); return; }
+    if (this.threaded() && this.activity()) {
+      const leadId = this.lead()?.id;
+      this.toggleActivity();
+      afterNextRender(() => {
+        if (leadId === this.lead()?.id) this.feedView()?.stageNote(quote);
+      }, { injector: this.injector });
+      return;
+    }
     if (!this.chatView()?.stageArtefactReference(quote)) return;
     requestAnimationFrame(() => this.root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.focus({ preventScroll: true }));
   }
