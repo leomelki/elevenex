@@ -94,6 +94,14 @@ model turns or history reads run while waiting. The primary Lead retains
 early questions and permissions and receives the report if delivery fails.
 Successful outcomes stay on the board without prompting another reply.
 
+Codex coordinators select a private named permission profile on thread
+creation, resume and each turn. The profile denies filesystem and network
+access. Project document discovery and native environments are disabled.
+The backend verifies the active profile before sending a prompt. If Codex
+cannot enforce it or explicitly rejects the start request, delivery fails
+without retrying under broader permissions. A lost acknowledgement still
+requires evidence from the original session.
+
 Each request is bound to the current host, temporary session and native
 prompt. Once accepted, a long turn waits for its completion event or an
 explicit stop. If the event lacks an exact final, the engine makes up to

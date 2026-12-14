@@ -34,7 +34,11 @@ import { randomUUID } from 'crypto';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import { claudeToolInteractions, type SessionAgentSelection } from '../database/schema/index.js';
-import { orchestratorThreadConfig } from './codex-orchestrator-policy.js';
+import {
+  coordinatorPolicy,
+  orchestratorThreadConfig,
+  requireCoordinatorPolicy,
+} from './codex-orchestrator-policy.js';
 import { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
 import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
 import { PARALLEL_INSTRUCTIONS } from '../orchestrators/parallel-tools.js';
@@ -2024,6 +2028,7 @@ export class CodexRuntimeService
               confirmedFinal = { promptId, text };
             }
           : undefined,
+        beforeDispatch ? options.onDispatchRejected : undefined,
       )) {
         if (!ownsSession() || this.activeRuns.get(sessionId) !== activeRun) {
           break;
@@ -4074,6 +4079,7 @@ export class CodexRuntimeService
     beforeDispatch?: () => void,
     accepted?: () => void,
     confirmFinal?: AgentPromptOptions['onTurnFinal'],
+    rejected?: AgentPromptOptions['onDispatchRejected'],
   ): AsyncGenerator<CodexTurnEvent> {
     this.appServer.addRef();
     const queue: CodexTurnEvent[] = [];
@@ -4587,17 +4593,7 @@ export class CodexRuntimeService
               ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
               : SESSION_TOOL_INSTRUCTIONS;
       const sandboxPolicies = {
-        'read-only': {
-          type: 'readOnly',
-          ...(parallel && {
-            access: {
-              type: 'restricted',
-              includePlatformDefaults: false,
-              readableRoots: [],
-            },
-            networkAccess: false,
-          }),
-        },
+        'read-only': { type: 'readOnly' },
         'workspace-write': {
           type: 'workspaceWrite',
           writableRoots: artefactDirectory ? [worktreePath, artefactDirectory] : [worktreePath],
@@ -4614,15 +4610,15 @@ export class CodexRuntimeService
       const serviceTier = state.fastMode ? 'fast' : null;
       const mcpAgentToken = await this.mcpAgentTokens.ensureToken(sessionId);
       const coordinator = parallel
-        ? {
-            inheritedServers: Object.keys(
-              (
-                await this.appServer.request<{
-                  config: { mcp_servers?: Record<string, unknown> };
-                }>('config/read', { cwd: worktreePath, includeLayers: false })
-              ).config.mcp_servers ?? {},
-            ),
-          }
+        ? coordinatorPolicy(
+            sessionId,
+            (
+              await this.appServer.request<{ config: Record<string, unknown> }>(
+                'config/read',
+                { cwd: worktreePath, includeLayers: false },
+              )
+            ).config,
+          )
         : undefined;
       if (signal.aborted) return;
 
@@ -4637,7 +4633,9 @@ export class CodexRuntimeService
           : {}),
         serviceTier,
         developerInstructions: instructions,
-        sandbox: permissionOptions.sandboxMode,
+        ...(coordinator
+          ? { permissions: coordinator.profile, runtimeWorkspaceRoots: [] }
+          : { sandbox: permissionOptions.sandboxMode }),
         approvalPolicy: approvalMap[permissionOptions.approvalPolicy],
         approvalsReviewer,
         config: isLead
@@ -4653,8 +4651,14 @@ export class CodexRuntimeService
           'thread/start',
           {
             ...commonThreadParams,
+            ...(coordinator && {
+              environments: [],
+              selectedCapabilityRoots: [],
+            }),
           },
         );
+        if (coordinator)
+          requireCoordinatorPolicy(response, coordinator.profile);
         const newId =
           typeof response.thread?.id === 'string' ? response.thread.id : null;
         if (!newId) {
@@ -4665,11 +4669,13 @@ export class CodexRuntimeService
 
       if (threadIdFilter) {
         try {
-          await this.appServer.request('thread/resume', {
+          const resumed = await this.appServer.request('thread/resume', {
             threadId: threadIdFilter,
             excludeTurns: true,
             ...commonThreadParams,
           });
+          if (coordinator)
+            requireCoordinatorPolicy(resumed, coordinator.profile);
           // thread/resume does NOT emit a thread/started notification
           // (unlike thread/start) — emit our own so handleCodexEvent runs
           // emitSessionMetadata and the frontend sees a populated header.
@@ -4713,13 +4719,20 @@ export class CodexRuntimeService
       contextModel = state.selectedModel ?? this.codexDefaultModel ?? 'unknown';
       beforeDispatch?.();
       turnStartSent = true;
-      const turnStart = await this.appServer.request<CodexTurnStartResult>(
-        'turn/start',
-        {
+      const turnStart = await this.appServer
+        .request<CodexTurnStartResult>('turn/start', {
           threadId: threadIdFilter,
           input,
           cwd: worktreePath,
-          sandboxPolicy: sandboxPolicies[permissionOptions.sandboxMode],
+          ...(coordinator
+            ? {
+                permissions: coordinator.profile,
+                runtimeWorkspaceRoots: [],
+                environments: [],
+              }
+            : {
+                sandboxPolicy: sandboxPolicies[permissionOptions.sandboxMode],
+              }),
           approvalPolicy: approvalMap[permissionOptions.approvalPolicy],
           // Reviewer selection is sticky too; explicitly reset it when
           // leaving auto mode instead of retaining the earlier reviewer.
@@ -4728,8 +4741,23 @@ export class CodexRuntimeService
           // on every turn; null clears a previous fast tier when Fast is off.
           serviceTier,
           ...this.buildCollaborationModeParams(state, instructions),
-        },
-      );
+        })
+        .catch((error: unknown) => {
+          // Only a matching JSON-RPC validation rejection proves that no turn
+          // began. Preserve uncertain delivery on any evidence of acceptance.
+          if (
+            error instanceof CodexAppServerResponseError &&
+            (error.code === -32600 ||
+              error.code === -32601 ||
+              error.code === -32602) &&
+            !pendingNotifications.some(
+              (n) =>
+                n.method.startsWith('turn/') || n.method.startsWith('item/'),
+            )
+          )
+            rejected?.();
+          throw error;
+        });
       const startedTurnId = turnStart.turn?.id;
       if (typeof startedTurnId === 'string' && startedTurnId) {
         accepted?.();

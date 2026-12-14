@@ -1518,6 +1518,160 @@ describe('parallel Lead coordinator', () => {
     });
   });
 
+  it('fails a rejected start once, keeps the original host busy and releases ordered follow-ups', async () => {
+    const root = h.messages.publish({
+      leadId: h.lead.id,
+      requestId: 'topic',
+      text: 'Topic',
+    });
+    const primary = h.send('A');
+    await settle();
+    h.runtime.submitPrompt.mockImplementationOnce(
+      (_id, _text, _title, _images, options) => {
+        options.beforeDispatch?.('running');
+        options.onDispatchRejected?.();
+        return Promise.resolve();
+      },
+    );
+    const source = h.send('Rejected', root.id);
+    const follow = h.send('Follow-up', root.id);
+    const last = h.send('Third', root.id);
+    await settle();
+    const rejected = h
+      .page(root.id)
+      .messages.find((row) => row.id === source.id)!;
+    expect(rejected.delivery).toBe('failed');
+    expect(rejected.error).toContain(
+      'Codex rejected the request before starting',
+    );
+    expect(rejected.error).not.toContain('readOnly.access');
+    expect(h.current(source.id)).toMatchObject({
+      state: 'failed',
+      sessionId: null,
+      promptId: null,
+    });
+    expect(h.current(follow.id)?.state).toBe('working');
+    expect(h.current(last.id)?.state).toBe('waiting');
+    expect(h.messages.get(h.lead.id, primary.id)?.delivery).toBe('accepted');
+    expect(h.runtime.getHistory).not.toHaveBeenCalled();
+    expect(h.send('Rejected', root.id).id).toBe(source.id);
+    h.calls[1].finish('Second reply');
+    await settle();
+    expect(h.calls[2].prompt).toContain('Second reply');
+    h.calls[2].finish('Third reply');
+    await settle();
+    expect(
+      h
+        .page(root.id)
+        .messages.filter((row) => row.author === 'lead')
+        .map((row) => row.response?.sourceMessageId),
+    ).toEqual([follow.id, last.id]);
+    expect(h.runtime.submitPrompt).toHaveBeenCalledTimes(4);
+    expect(h.sessions.delete).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps completed work accessible when only the report turn is rejected', async () => {
+    h.send('A');
+    await settle();
+    const source = h.send('Do a task');
+    await settle();
+    const run = h.calls[1];
+    const job = h.plan.startParallel(run.sessionId, draft);
+    run.finish('Handed off');
+    await settle();
+    const worker = h.setupWorker(job.entryKey);
+    h.runtime.submitPrompt.mockImplementationOnce(
+      (_id, _text, _title, _images, options) => {
+        options.beforeDispatch?.('running');
+        options.onDispatchRejected?.();
+        return Promise.reject(new Error('Rejected before dispatch'));
+      },
+    );
+    worker.complete();
+    await settle();
+    const failed = h.page().messages.find((r) => r.id === source.id)!;
+    expect(failed.delivery).toBe('failed');
+    expect(failed.error).toContain('Open the task');
+    expect(failed.response?.taskId).toBe(worker.task.id);
+    expect(h.board.entries(h.lead.id)).toHaveLength(1);
+    expect(
+      new SessionCompletionOutbox(h.db)
+        .ready(h.primary.id)
+        .some((event) => event.sessionId === worker.worker.id),
+    ).toBe(true);
+    expect(h.runtime.submitPrompt).toHaveBeenCalledTimes(3);
+    expect(h.runtime.getHistory).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed isolation check actionable and never submits to a less restricted host', async () => {
+    h.send('A');
+    await settle();
+    h.runtime.submitPrompt.mockResolvedValueOnce(undefined);
+    const source = h.send('Cannot establish isolation');
+    await settle();
+    const failed = h.messages.get(h.lead.id, source.id)!;
+    expect(failed.delivery).toBe('failed');
+    expect(failed.error).toContain(
+      'Check the installed Codex version and permissions',
+    );
+    expect(h.runtime.submitPrompt).toHaveBeenCalledTimes(2);
+    expect(h.runtime.getHistory).not.toHaveBeenCalled();
+    expect(h.sessions.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a post-write disconnect uncertain without resubmitting to either session', async () => {
+    h.send('A');
+    await settle();
+    h.runtime.submitPrompt.mockImplementationOnce(
+      (_id, _text, _title, _images, options) => {
+        options.beforeDispatch?.('running');
+        return Promise.reject(new Error('turn/start timed out'));
+      },
+    );
+    const source = h.send('Uncertain');
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(h.messages.get(h.lead.id, source.id)?.delivery).toBe('unconfirmed');
+    expect(h.runtime.getHistory).toHaveBeenCalledTimes(3);
+    expect(h.send('Uncertain').id).toBe(source.id);
+    h.navigation.orchestratorChanged(h.lead.id);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(h.runtime.submitPrompt).toHaveBeenCalledTimes(2);
+    expect(h.runtime.getHistory).toHaveBeenCalledTimes(3);
+    expect(h.sessions.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it('honors evidence of acceptance over a conflicting rejection notification', async () => {
+    h.send('A');
+    await settle();
+    h.runtime.submitPrompt.mockImplementationOnce(
+      (id, text, _title, _images, options) => {
+        options.beforeDispatch?.('running');
+        options.onAccepted?.('running');
+        options.onDispatchRejected?.();
+        const timestamp = new Date().toISOString();
+        h.histories.set(id, [
+          { kind: 'user', id: 'native', content: text, timestamp },
+          {
+            kind: 'assistant',
+            id: 'answer',
+            content: 'Saved answer',
+            timestamp,
+            assistantPhase: 'final',
+          },
+        ]);
+        return Promise.resolve();
+      },
+    );
+    const source = h.send('Check receipt');
+    await settle();
+    expect(h.page().messages.at(-1)).toMatchObject({
+      text: 'Saved answer',
+      response: { sourceMessageId: source.id },
+    });
+    expect(h.runtime.submitPrompt).toHaveBeenCalledTimes(2);
+    expect(h.runtime.getHistory).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps acceptance on an empty first read and resolves the delayed exact final, without resending', async () => {
     h.send('A');
     await settle();

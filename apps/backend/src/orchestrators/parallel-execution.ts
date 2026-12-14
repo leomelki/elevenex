@@ -37,6 +37,12 @@ import { enqueue } from './orchestrator-events.js';
 const uncertain =
   'The reply could not be verified. Your message was not resent.';
 const interrupted = 'The Lead changed before the reply could be delivered.';
+const startupFailed =
+  'Codex could not start a restricted session. Check the installed Codex version and permissions.';
+const startRejected =
+  'Codex rejected the request before starting. Check the Codex version and settings before trying again.';
+const reportPending =
+  'The task reported, but Codex could not prepare the reply. Open the task to review its result.';
 const runTimeout = 10 * 60_000;
 
 /** The deadline detaches our waiter. Release this reader's share of the
@@ -307,10 +313,19 @@ export class ParallelExecution {
     if (!started?.success) throw new ConflictException();
     const prompt = parallelPrompt(this.board, this.messages, row);
     const marker = '[Elevenex parallel request ' + row.token + ']';
-    let sent = false;
+    let attempted = false;
+    let accepted = false;
+    let rejected = false;
     let final: { id: string; text: string } | undefined;
+    const knownFailure = (live: ParallelRequest) => {
+      if (attempted && (!rejected || accepted || live.promptId || final))
+        return;
+      if (live.phase === 'outcome') return reportPending;
+      return attempted ? startRejected : startupFailed;
+    };
     const accept = (id?: string) => {
-      if (!sent || signal.aborted) return;
+      if (!attempted || signal.aborted) return;
+      accepted = true;
       const current = this.current(row);
       if (!current || current.promptId || (!id && current.state === 'working'))
         return;
@@ -352,42 +367,46 @@ export class ParallelExecution {
             beforeDispatch: (disposition) => {
               signal.throwIfAborted();
               if (
-                sent ||
+                attempted ||
                 (disposition && disposition !== 'running') ||
                 !this.current(row) ||
                 !coordinatorFor(this.db, sessionId) ||
                 !validWorker(this.board, row)
               )
                 throw new ConflictException();
-              sent = true;
+              attempted = true;
+            },
+            onDispatchRejected: () => {
+              if (attempted && !signal.aborted) rejected = true;
             },
             onAccepted: (disposition) => {
               if (disposition === 'running') accept();
             },
             onTurnFinal: (id, text) => {
-              if (sent && !signal.aborted && text.trim()) final = { id, text };
+              if (attempted && !signal.aborted && text.trim())
+                final = { id, text };
             },
           },
         ),
         signal,
-        () => !!this.current(row)?.promptId,
+        () => accepted,
       );
       if (signal.aborted) return;
       const live = this.current(row);
       if (!live) return;
-      if (live.entryId && live.promptId && live.phase === 'initial')
+      const failure = knownFailure(live);
+      if (failure) this.fail(live, 'failed', failure);
+      else if (live.entryId && live.promptId && live.phase === 'initial')
         this.finish(live, '');
       else if (final && live.promptId === final.id)
         this.finish(live, final.text);
-      else if (sent) await this.reconcile(live, provider, signal);
-      else this.fail(live, 'failed', 'Work on this message did not start.');
+      else await this.reconcile(live, provider, signal);
     } catch {
-      if (!signal.aborted && this.current(row))
-        this.fail(
-          row,
-          sent ? 'unconfirmed' : 'failed',
-          sent ? uncertain : 'Work on this message could not start.',
-        );
+      if (signal.aborted) return;
+      const live = this.current(row);
+      if (!live) return;
+      const failure = knownFailure(live);
+      this.fail(live, failure ? 'failed' : 'unconfirmed', failure ?? uncertain);
     } finally {
       this.receipts.delete(sessionId);
       if (!this.receipts.size) provider.off('event', this.receipt);

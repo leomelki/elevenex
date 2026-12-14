@@ -185,6 +185,9 @@ export interface AgentPromptOptions {
   waitForCompletion?: boolean;
   /** Desktop persists its dispatch fence immediately before the runtime accepts or writes this prompt. */
   beforeDispatch?: (disposition?: AgentPromptDisposition) => void;
+  /** The provider explicitly rejected the start request before accepting a
+   * prompt. A timeout, disconnected transport or failed turn is not proof. */
+  onDispatchRejected?: () => void;
   onAccepted?: (disposition: AgentPromptDisposition) => void;
   /** Optional fast path for a provider-confirmed final on this exact native
    * prompt. Missing evidence is recovered from persisted history instead. */

@@ -2336,6 +2336,11 @@ describe('CodexRuntimeService', () => {
 
   function wireAppServerTurn(
     appServer: ReturnType<typeof createService>['appServer'],
+    response?: {
+      threadPolicy: Record<string, unknown>;
+      turnError?: Error;
+      earlyStart?: boolean;
+    },
   ) {
     let notificationHandler:
       | ((notification: { method: string; params: unknown }) => void)
@@ -2358,12 +2363,21 @@ describe('CodexRuntimeService', () => {
           return { data: [{ id: 'gpt-test', isDefault: true }] };
         if (method === 'config/read') return { config: { mcp_servers: { external: {} } } };
         if (method === 'mcpServerStatus/list') return { data: [{name:'elevenex',tools:{lead_board:{}}}] };
-        if (method === 'thread/start') {
+        if (
+          method === 'thread/start' ||
+          (response && method === 'thread/resume')
+        ) {
           threadStartParams = params;
-          return { thread: { id: 'thread-1' } };
+          return { thread: { id: 'thread-1' }, ...response?.threadPolicy };
         }
         if (method === 'turn/start') {
           turnStartParams = params;
+          if (response?.earlyStart)
+            notificationHandler?.({
+              method: 'turn/started',
+              params: { threadId: 'thread-1', turn: { id: 'turn-1' } },
+            });
+          if (response?.turnError) throw response.turnError;
           return { turn: { id: 'turn-1' } };
         }
         return {};
@@ -4532,7 +4546,15 @@ describe('CodexRuntimeService', () => {
     ).toHaveLength(1);
   });
 
-  it('restricts a parallel coordinator on both Codex thread creation and turn dispatch', async () => {
+  const coordinatorProfile = 'elevenex-coordinator-' + session.id;
+  const restrictedThread = {
+    activePermissionProfile: { id: coordinatorProfile, extends: null },
+    sandbox: { type: 'readOnly', networkAccess: false },
+    approvalPolicy: 'never',
+    runtimeWorkspaceRoots: [],
+  };
+
+  function coordinatorService(resume = false) {
     const refresh = () => Promise.resolve('parallel' as const);
     const { service, appServer, sessionsService } = createService(
       undefined,
@@ -4541,34 +4563,172 @@ describe('CodexRuntimeService', () => {
     );
     Object.assign(sessionsService, {
       findOne: () =>
-        Promise.resolve({ ...session, workspaceRole: 'lead_checkout' }),
+        Promise.resolve({
+          ...session,
+          workspaceRole: 'lead_checkout',
+          codexSessionId: resume ? 'thread-1' : '-1',
+        }),
     });
-    const wire = wireAppServerTurn(appServer);
-    const iterator = await startAppServerTurn(service, 'default', true);
-    try {
-      expect(wire.threadStartParams).toMatchObject({
-        sandbox: 'read-only',
-        config: {
-          'features.shell_tool': false,
-          'features.multi_agent': false,
-          'mcp_servers.external.enabled': false,
-          'mcp_servers.elevenex': {
-            enabled_tools: parallelToolNames,
+    return { service, appServer };
+  }
+
+  it.each([false, true])(
+    'confines the Codex coordinator on thread and turn startup (resume=%s)',
+    async (resume) => {
+      const { service, appServer } = coordinatorService(resume);
+      const wire = wireAppServerTurn(appServer, {
+        threadPolicy: restrictedThread,
+      });
+      const accepted: string[] = [];
+      const running = service.submitPrompt(
+        session.id,
+        'Start this request',
+        undefined,
+        undefined,
+        {
+          beforeDispatch: () => accepted.push('dispatch'),
+          onAccepted: () => accepted.push('accepted'),
+        },
+      );
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(accepted).toEqual(['dispatch', 'accepted']);
+        expect(appServer.request).toHaveBeenCalledWith(
+          resume ? 'thread/resume' : 'thread/start',
+          wire.threadStartParams,
+        );
+        expect(wire.threadStartParams).toMatchObject({
+          permissions: coordinatorProfile,
+          runtimeWorkspaceRoots: [],
+          ...(!resume && { environments: [], selectedCapabilityRoots: [] }),
+          config: {
+            project_doc_max_bytes: 0,
+            default_permissions: coordinatorProfile,
+            ['permissions.' + coordinatorProfile]: {
+              filesystem: { ':root': 'deny' },
+              network: { enabled: false },
+            },
+            'features.shell_tool': false,
+            'features.multi_agent': false,
+            'mcp_servers.external.enabled': false,
+            'mcp_servers.elevenex': {
+              enabled_tools: parallelToolNames,
+            },
           },
-        },
+        });
+        expect(wire.threadStartParams).not.toHaveProperty('sandbox');
+        expect(wire.turnStartParams).toMatchObject({
+          permissions: coordinatorProfile,
+          runtimeWorkspaceRoots: [],
+          environments: [],
+          approvalPolicy: 'never',
+        });
+        expect(wire.turnStartParams).not.toHaveProperty('sandboxPolicy');
+      } finally {
+        wire.notificationHandler({
+          method: 'turn/completed',
+          params: {
+            threadId: 'thread-1',
+            turn: { id: 'turn-1', status: 'completed' },
+          },
+        });
+        await running;
+        service.onModuleDestroy();
+      }
+    },
+  );
+
+  it.each([false, true])(
+    'refuses to dispatch when Codex ignores the named profile (resume=%s)',
+    async (resume) => {
+      const { service, appServer } = coordinatorService(resume);
+      const wire = wireAppServerTurn(appServer, {
+        threadPolicy: { ...restrictedThread, activePermissionProfile: null },
       });
-      expect(wire.turnStartParams).toMatchObject({
-        sandboxPolicy: {
-          type: 'readOnly',
-          networkAccess: false,
-          access: { type: 'restricted', readableRoots: [] },
-        },
-        approvalPolicy: 'never',
+      const events: string[] = [];
+      try {
+        await service.submitPrompt(
+          session.id,
+          'Never send',
+          undefined,
+          undefined,
+          {
+            beforeDispatch: () => events.push('dispatch'),
+            onAccepted: () => events.push('accepted'),
+          },
+        );
+        expect(events).toEqual([]);
+        expect(wire.turnStartParams).toBeNull();
+        expect(appServer.request).not.toHaveBeenCalledWith(
+          resume ? 'thread/start' : 'thread/resume',
+          expect.anything(),
+        );
+      } finally {
+        service.onModuleDestroy();
+      }
+    },
+  );
+
+  it.each([
+    {
+      label: 'an explicit 0.177.3 refusal',
+      error: new CodexAppServerResponseError(
+        'Invalid request: readOnly.access is no longer supported; use permissionProfile for restricted reads',
+        -32600,
+      ),
+      rejected: true,
+    },
+    {
+      label: 'invalid parameters',
+      error: new CodexAppServerResponseError('Invalid params', -32602),
+      rejected: true,
+    },
+    {
+      label: 'an ambiguous internal error',
+      error: new CodexAppServerResponseError('Internal error', -32603),
+      rejected: false,
+    },
+    {
+      label: 'a lost reply',
+      error: new Error('turn/start timed out'),
+      rejected: false,
+    },
+    {
+      label: 'a conflicting start notification',
+      error: new CodexAppServerResponseError('Invalid request', -32600),
+      earlyStart: true,
+      rejected: false,
+    },
+  ])(
+    'classifies $label only at turn/start',
+    async ({ error, rejected, earlyStart }) => {
+      const { service, appServer } = coordinatorService();
+      wireAppServerTurn(appServer, {
+        threadPolicy: restrictedThread,
+        turnError: error,
+        earlyStart,
       });
-    } finally {
-      await iterator.return(undefined);
-    }
-  });
+      const events: string[] = [];
+      try {
+        await service.submitPrompt(
+          session.id,
+          'Check this message',
+          undefined,
+          undefined,
+          {
+            beforeDispatch: () => events.push('dispatch'),
+            onDispatchRejected: () => events.push('rejected'),
+            onAccepted: () => events.push('accepted'),
+          },
+        );
+        expect(events).toEqual(
+          rejected ? ['dispatch', 'rejected'] : ['dispatch'],
+        );
+      } finally {
+        service.onModuleDestroy();
+      }
+    },
+  );
 
   it('uses full native access and the delegation prompt for a lead turn', async () => {
     const refresh = jest.fn(async () => undefined);
