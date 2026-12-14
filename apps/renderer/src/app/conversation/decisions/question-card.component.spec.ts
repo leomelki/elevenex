@@ -1,9 +1,15 @@
 import { TestBed, type ComponentFixture } from "@angular/core/testing";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QuestionAnswers } from "../conversation.models";
 import { QuestionCardComponent } from "./question-card.component";
 
 describe("QuestionCard answer ownership", () => {
+  const originalMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+  afterEach(() => {
+    if (originalMedia) Object.defineProperty(globalThis, "matchMedia", originalMedia);
+    else Reflect.deleteProperty(globalThis, "matchMedia");
+  });
+
   let fixture: ComponentFixture<QuestionCardComponent>;
   let submissions: QuestionAnswers[];
   beforeEach(async () => {
