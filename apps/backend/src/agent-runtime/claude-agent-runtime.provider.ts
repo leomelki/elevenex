@@ -4,6 +4,7 @@ import { ClaudeMcpService } from '../claude-runtime/claude-mcp.service.js';
 import { ClaudeRuntimeService } from '../claude-runtime/claude-runtime.service.js';
 import type {
   AgentImageInput,
+  AgentHistoryOptions,
   AgentPromptOptions,
   AgentForkConversationRequest,
   AgentPermissionMode,
@@ -57,7 +58,7 @@ export class ClaudeAgentRuntimeProvider
     void this.runtimeService.prewarmSession(sessionId);
   }
 
-  getHistory(sessionId: number, options?: { changeDetails?: 'summary' }) {
+  getHistory(sessionId: number, options?: AgentHistoryOptions) {
     return this.runtimeService.getHistory(sessionId, options);
   }
 

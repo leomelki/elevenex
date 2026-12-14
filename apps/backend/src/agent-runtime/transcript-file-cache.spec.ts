@@ -67,6 +67,72 @@ describe('TranscriptFileCache', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it('cancels a recovery reader without interrupting an overlapping viewer', async () => {
+    const cache = new TranscriptFileCache<string>();
+    let release!: (value: string) => void;
+    const load = jest.fn<Promise<string>, [AbortSignal]>(
+      () =>
+        new Promise<string>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const reader = new AbortController();
+    const viewer = cache.read(path, load);
+    while (!load.mock.calls.length) await new Promise(setImmediate);
+    const recovery = cache.read(
+      path,
+      load,
+      undefined,
+      undefined,
+      reader.signal,
+    );
+    await new Promise(setImmediate);
+    reader.abort();
+    await expect(recovery).rejects.toMatchObject({ name: 'AbortError' });
+    expect(load.mock.calls[0][0].aborted).toBe(false);
+    release('saved');
+    await expect(viewer).resolves.toBe('saved');
+    expect(load).toHaveBeenCalledTimes(1);
+    await expect(cache.read(path, load)).resolves.toBe('saved');
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts underlying I/O when the last reader leaves and never caches the abandoned result', async () => {
+    const cache = new TranscriptFileCache<string>();
+    const reader = new AbortController();
+    const cancelled = jest.fn();
+    let started!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const pending = cache.read(
+      path,
+      (signal) =>
+        new Promise<string>((resolve) => {
+          signal.addEventListener('abort', () => {
+            cancelled();
+            resolve('discard');
+          });
+          started();
+        }),
+      undefined,
+      undefined,
+      reader.signal,
+    );
+    await ready;
+    reader.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(cancelled).toHaveBeenCalledTimes(1);
+    await expect(
+      cache.read(path, () => Promise.resolve('fresh')),
+    ).resolves.toBe('fresh');
+    const unused = jest.fn(() => Promise.resolve('unexpected'));
+    await expect(
+      cache.read(path, unused, undefined, undefined, reader.signal),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(unused).not.toHaveBeenCalled();
+  });
+
   it('does not retain snapshots read during a file change or failed loads', async () => {
     const cache = new TranscriptFileCache<string>();
     await cache.read(path, async () => {

@@ -554,11 +554,15 @@ export class LeadDispatchService
       // history just to discard it on every routine update.
       return this.publications.finish(turn, undefined);
     }
+    // Launch and wake recovery also share the transcript with Activity.
+    const deadline = new AbortController();
+    const signal = AbortSignal.any([this.lifetime.signal, deadline.signal]);
     const history = await untilSessionDeadline(
-      provider.getHistory(sessionId, { changeDetails: 'summary' }),
+      provider.getHistory(sessionId, { changeDetails: 'summary', signal }),
       5000,
-      this.lifetime.signal,
+      signal,
     ).catch(() => undefined);
+    if (!history) deadline.abort();
     if (this.stopped || this.board.row(leadId).sessionId !== sessionId)
       return false;
     if (!history && this.retry(leadId)) return false;

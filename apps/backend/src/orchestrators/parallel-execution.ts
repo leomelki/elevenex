@@ -31,13 +31,27 @@ import {
 } from './parallel-identity.js';
 import { parallelPrompt, workerOutcome, validWorker } from './parallel-work.js';
 import { currentHost } from './host-availability.js';
-import { leadCapacity } from './lead-capacity.js';
+import { leadCapacity, oldestWorkerHandoff } from './lead-capacity.js';
 import { enqueue } from './orchestrator-events.js';
 
 const uncertain =
   'The reply could not be verified. Your message was not resent.';
 const interrupted = 'The Lead changed before the reply could be delivered.';
 const runTimeout = 10 * 60_000;
+
+/** The deadline detaches our waiter. Release this reader's share of the
+ * provider operation too, without cancelling other consumers of the file. */
+async function readSavedReply<T>(
+  owner: AbortSignal,
+  read: (signal: AbortSignal) => Promise<T>,
+) {
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([owner, deadline.signal]);
+  signal.throwIfAborted();
+  const result = await untilSessionDeadline(read(signal), 45_000, signal);
+  if (result === undefined) deadline.abort();
+  return result;
+}
 
 /** Once accepted, keep the exact provider operation until it settles or the
  * owner stops it. A long-running native turn is not a failed submission. */
@@ -247,7 +261,8 @@ export class ParallelExecution {
           if (
             !this.current(row) ||
             !withinBudget(lead) ||
-            !leadCapacity(tx, lead).available
+            !leadCapacity(tx, lead).available ||
+            (oldestWorkerHandoff(tx) ?? Infinity) < row.messageId
           )
             return;
           return tx
@@ -423,13 +438,13 @@ export class ParallelExecution {
       if (delay)
         await untilSessionDeadline(new Promise<never>(() => {}), delay, signal);
       if (signal.aborted || !this.current(row)) return;
-      const result = await untilSessionDeadline(
-        provider.getHistory(sessionId, { changeDetails: 'summary' }).then(
-          (history) => ({ history }),
-          () => null,
-        ),
-        45_000,
-        signal,
+      const result = await readSavedReply(signal, (reader) =>
+        provider
+          .getHistory(sessionId, { changeDetails: 'summary', signal: reader })
+          .then(
+            (history) => ({ history }),
+            () => null,
+          ),
       );
       if (signal.aborted || !this.current(row)) return;
       if (result === undefined) break;
@@ -471,10 +486,8 @@ export class ParallelExecution {
       (row.phase === 'initial' && row.entryId)
     )
       return;
-    const items = await untilSessionDeadline(
-      history.getHistory(row.nativeThreadId),
-      45_000,
-      signal,
+    const items = await readSavedReply(signal, (reader) =>
+      history.getHistory(row.nativeThreadId, reader),
     );
     if (
       !items ||

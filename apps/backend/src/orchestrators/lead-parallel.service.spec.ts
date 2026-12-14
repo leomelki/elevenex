@@ -8,6 +8,7 @@ import { readLeadMessagePage } from '@elevenex/shared';
 import * as schema from '../database/schema/index.js';
 import type { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import type {
+  AgentHistoryOptions,
   AgentPromptOptions,
   AgentTranscriptItem,
 } from '../agent-runtime/agent-runtime.types.js';
@@ -127,9 +128,10 @@ function setup() {
         runPhase: phase,
       });
     }),
-    getHistory: jest.fn((id: number) =>
-      Promise.resolve(histories.get(id) ?? []),
-    ),
+    getHistory: jest.fn((id: number, options?: AgentHistoryOptions) => {
+      options?.signal?.throwIfAborted();
+      return Promise.resolve(histories.get(id) ?? []);
+    }),
     submitPrompt: jest.fn(
       (
         id: number,
@@ -521,23 +523,8 @@ describe('parallel Lead coordinator', () => {
     expect(h.active.has(h.primary.id)).toBe(true);
   });
 
-  it('launches two approved assignments and routes reverse-order reports while the original host is still running', async () => {
+  function startWorkerPlatform() {
     const { db, lead, board, decisions, navigation, registry, lifecycle } = h;
-    db.update(schema.orchestrators)
-      .set({ autonomy: 'ask', taskLimit: 2 })
-      .run();
-    const root = h.messages.publish({
-      leadId: lead.id,
-      text: 'Prior topic',
-      requestId: 'topic',
-    });
-    h.send('A');
-    await settle();
-    const b = h.send('Do B');
-    const c = h.send('Do C', root.id);
-    await settle();
-    const runB = h.calls.find((call) => call.prompt.endsWith('Do B'))!;
-    const runC = h.calls.find((call) => call.prompt.endsWith('Do C'))!;
     // Let the real launcher create, claim and submit the assignments. Limit
     // the fake platform boundary to workspace allocation and provider I/O.
     const tasks = {
@@ -613,9 +600,314 @@ describe('parallel Lead coordinator', () => {
       git,
       health,
     );
+
+    launches.onApplicationBootstrap();
+    activity.onApplicationBootstrap();
+    const report = async (call: Call, evidence: string) => {
+      activity.enrich(call.sessionId, evidence);
+      call.finish(evidence);
+      db.update(schema.sessions)
+        .set({ lastCompletionAt: new Date().toISOString() })
+        .where(eq(schema.sessions.id, call.sessionId))
+        .run();
+      h.sessions.emit('session-completion-changed', {
+        sessionId: call.sessionId,
+      });
+      await jest.advanceTimersByTimeAsync(200);
+    };
+
+    return {
+      tasks,
+      report,
+      dispose: () => {
+        activity.onModuleDestroy();
+        health.onModuleDestroy();
+        launches.onModuleDestroy();
+      },
+    };
+  }
+
+  function limitMachine(slots: number) {
+    h.db
+      .insert(schema.appSettings)
+      .values({ id: 1, leadsMaxRunningAgents: slots })
+      .onConflictDoUpdate({
+        target: schema.appSettings.id,
+        set: { leadsMaxRunningAgents: slots },
+      })
+      .run();
+  }
+
+  it.each([1, 2, 3])(
+    'hands off every occupied slot at limit %i before admitting newer messages',
+    async (limit) => {
+      limitMachine(limit);
+      h.db.update(schema.orchestrators).set({ taskLimit: limit }).run();
+      const main = h.send('Running');
+      await settle();
+      const platform = startWorkerPlatform();
+      try {
+        const sources = Array.from({ length: limit }, (_, i) =>
+          h.send('Source ' + i),
+        );
+        await settle();
+        const runs = h.calls.slice(1);
+        expect(runs).toHaveLength(limit);
+        const jobs = runs.map((run, i) =>
+          h.plan.startParallel(run.sessionId, {
+            ...draft,
+            title: 'Assignment ' + i,
+            scope: ['src/' + i],
+          }),
+        );
+        // The worker is approved but cannot start until its coordinator yields.
+        await settle();
+        expect(platform.tasks.create).not.toHaveBeenCalled();
+        const blocked = h.send('Related', main.id);
+        const next = h.send('Next eligible');
+        const later = h.send('Later');
+        await settle();
+        for (const run of runs) run.finish('Handed off');
+        await jest.advanceTimersByTimeAsync(200);
+        expect(platform.tasks.create).toHaveBeenCalledTimes(limit);
+        expect(h.current(next.id)?.state).toBe('waiting');
+        const entries = h.board.entries(h.lead.id);
+        for (const job of jobs.slice().reverse()) {
+          const entry = entries.find((item) => item.entryKey === job.entryKey)!;
+          expect(entry.stage).toBe('working');
+          const worker = h.calls.find(
+            (call) => call.sessionId === entry.agentSessionId,
+          )!;
+          await platform.report(worker, 'Verified ' + entry.title);
+        }
+        const resumed = h.calls.slice(1 + 2 * limit);
+        expect(resumed).toHaveLength(limit);
+        expect(h.current(next.id)?.state).toBe('waiting');
+        for (const [index, run] of runs.entries()) {
+          const answer = resumed.find(
+            (call) => call.sessionId === run.sessionId,
+          )!;
+          expect(answer.prompt).toContain('Verified Assignment ' + index);
+          answer.finish('Answer ' + index);
+        }
+        await settle();
+        expect(sources.map((source) => h.current(source.id)?.state)).toEqual(
+          Array.from({ length: limit }, () => 'completed'),
+        );
+        expect(h.current(blocked.id)?.state).toBe('waiting');
+        expect(h.current(next.id)?.state).toBe('working');
+        if (limit === 1) expect(h.current(later.id)?.state).toBe('waiting');
+        expect(h.runtime.getHistory).not.toHaveBeenCalled();
+        h.dispatch.close(h.lead.id);
+        await settle();
+        expect(
+          h.db
+            .select()
+            .from(schema.sessions)
+            .all()
+            .filter((session) => session.isTemporary),
+        ).toHaveLength(0);
+      } finally {
+        platform.dispose();
+      }
+    },
+  );
+
+  function otherLead(key: string) {
+    const db = h.db,
+      repoId = h.lead.repoId;
+    const host = db
+      .insert(schema.workspaces)
+      .values({
+        name: key,
+        path: key,
+        repoId,
+        role: 'lead_checkout',
+        checkoutMode: 'directory',
+      })
+      .returning()
+      .get();
+    const primary = db
+      .insert(schema.sessions)
+      .values({
+        repoId,
+        workspaceId: host.id,
+        status: 'active',
+        activeAgentProvider: 'codex',
+        worktreePath: key,
+        branchName: '',
+        agentSelection: { provider: 'codex', model: 'other' },
+        codexSessionId: key,
+      })
+      .returning()
+      .get();
+    const lead = db
+      .insert(schema.orchestrators)
+      .values({
+        requestId: key,
+        fingerprint: key,
+        goal: 'Goal ' + key,
+        title: key,
+        thinking: true,
+        taskLimit: 1,
+        projectId: h.lead.projectId,
+        repoId,
+        checkoutWorkspaceId: host.id,
+        sessionId: primary.id,
+        autonomy: 'auto',
+        taskPreset: { provider: 'codex' },
+        leadAgent: { provider: 'codex' },
+      })
+      .returning()
+      .get();
+    h.active.add(primary.id);
+    return {
+      lead,
+      send: (text: string) =>
+        h.dispatch.send({ leadId: lead.id, text, requestId: text }, true),
+    };
+  }
+
+  it.each(['approval', 'paused', 'local limit'])(
+    'does not hold another Lead behind a worker waiting for %s',
+    async (reason) => {
+      limitMachine(2);
+      h.db
+        .update(schema.orchestrators)
+        .set({ taskLimit: 1, autonomy: reason === 'approval' ? 'ask' : 'auto' })
+        .run();
+      h.send('A');
+      const request = h.send('Needs work');
+      await settle();
+      const run = h.calls.find(
+        (call) => call.sessionId === h.current(request.id)?.sessionId,
+      )!;
+      const job = h.plan.startParallel(run.sessionId, draft);
+      run.finish('Handed off');
+      await settle();
+      if (reason === 'paused')
+        h.db.update(schema.orchestrators).set({ state: 'paused' }).run();
+      if (reason === 'local limit') {
+        const current = h.db
+          .select()
+          .from(schema.orchestratorPlanEntries)
+          .where(eq(schema.orchestratorPlanEntries.entryKey, job.entryKey))
+          .get()!;
+        h.db
+          .insert(schema.orchestratorPlanEntries)
+          .values({
+            orchestratorId: h.lead.id,
+            entryKey: 'other',
+            title: 'Current work',
+            position: current.position + 1,
+            stage: 'working',
+            brief: 'Owned',
+            doneWhen: 'Done',
+            reportSpec: 'Evidence',
+            scope: [],
+            base: 'default',
+            after: [],
+          })
+          .run();
+      }
+      const other = otherLead('Elsewhere');
+      const eligible = other.send('Use available capacity');
+      await settle();
+      expect(h.current(eligible.id)?.state).toBe('working');
+      expect(
+        h.board
+          .entries(h.lead.id)
+          .find((entry) => entry.entryKey === job.entryKey)?.stage,
+      ).toBe('queued');
+    },
+  );
+
+  it.each(['stop', 'restart'])(
+    'releases the only machine slot to another Lead after %s',
+    async (action) => {
+      limitMachine(1);
+      h.send('A');
+      const job = h.send('Occupy');
+      await settle();
+      const run = h.calls.find((c) => c.prompt.endsWith('Occupy'))!;
+      const second = otherLead('Elsewhere');
+      const next = second.send('Waiting elsewhere');
+      await settle();
+      expect(h.current(job.id)?.state).toBe('working');
+      expect(h.current(next.id)?.state).toBe('waiting');
+      let replacement: LeadParallelService | undefined;
+      try {
+        if (action === 'stop') h.dispatch.interrupted(h.lead.id, h.primary.id);
+        else {
+          h.parallel.onModuleDestroy();
+          await settle();
+          h.histories.get(run.sessionId)!.push({
+            id: 'answer',
+            kind: 'assistant',
+            content: 'Recovered',
+            assistantPhase: 'final',
+            timestamp: new Date().toISOString(),
+          });
+          replacement = new LeadParallelService(
+            h.board,
+            h.messages,
+            h.lifecycle,
+            h.registry,
+            h.navigation,
+            h.decisions,
+          );
+          const boot = replacement.onApplicationBootstrap();
+          await settle();
+          await boot;
+        }
+        await jest.advanceTimersByTimeAsync(150);
+        expect(h.current(next.id)?.state).toBe('working');
+        expect(h.current(job.id)?.state).toBe(
+          action === 'stop' ? 'failed' : 'completed',
+        );
+        expect(
+          h.calls.filter((c) => c.prompt.endsWith('Waiting elsewhere')),
+        ).toHaveLength(1);
+        const other = h.calls.find((c) =>
+          c.prompt.endsWith('Waiting elsewhere'),
+        )!;
+        expect(other.sessionId).not.toBe(run.sessionId);
+        expect(other.prompt).not.toContain('Occupy');
+        other.finish('All done');
+        await settle();
+        expect(h.current(next.id)?.state).toBe('completed');
+        expect(
+          h.db
+            .select()
+            .from(schema.sessions)
+            .all()
+            .filter((s) => s.isTemporary),
+        ).toHaveLength(0);
+      } finally {
+        replacement?.onModuleDestroy();
+      }
+    },
+  );
+
+  it('launches two approved assignments and routes reverse-order reports while the original host is still running', async () => {
+    const { db, lead, board, decisions } = h;
+    db.update(schema.orchestrators)
+      .set({ autonomy: 'ask', taskLimit: 2 })
+      .run();
+    const root = h.messages.publish({
+      leadId: lead.id,
+      text: 'Prior topic',
+      requestId: 'topic',
+    });
+    h.send('A');
+    await settle();
+    const b = h.send('Do B');
+    const c = h.send('Do C', root.id);
+    await settle();
+    const runB = h.calls.find((call) => call.prompt.endsWith('Do B'))!;
+    const runC = h.calls.find((call) => call.prompt.endsWith('Do C'))!;
+    const { tasks, report, dispose } = startWorkerPlatform();
     try {
-      launches.onApplicationBootstrap();
-      activity.onApplicationBootstrap();
       const askB = h.plan.startParallel(runB.sessionId, {
         ...draft,
         title: 'Assignment B',
@@ -678,18 +970,6 @@ describe('parallel Lead coordinator', () => {
           .from(schema.sessionCompletionNotices)
           .where(eq(schema.sessionCompletionNotices.id, id))
           .get()!;
-      const report = async (call: Call, evidence: string) => {
-        activity.enrich(call.sessionId, evidence);
-        call.finish(evidence);
-        db.update(schema.sessions)
-          .set({ lastCompletionAt: new Date().toISOString() })
-          .where(eq(schema.sessions.id, call.sessionId))
-          .run();
-        h.sessions.emit('session-completion-changed', {
-          sessionId: call.sessionId,
-        });
-        await jest.advanceTimersByTimeAsync(200);
-      };
       await report(workC.call, 'Evidence C');
       expect(h.calls).toHaveLength(6);
       expect(h.calls[5].sessionId).toBe(runC.sessionId);
@@ -729,9 +1009,7 @@ describe('parallel Lead coordinator', () => {
       expect(h.active).toEqual(new Set([h.primary.id]));
       expect(h.runtime.getHistory).not.toHaveBeenCalled();
     } finally {
-      activity.onModuleDestroy();
-      health.onModuleDestroy();
-      launches.onModuleDestroy();
+      dispose();
     }
   });
 
@@ -1080,15 +1358,7 @@ describe('parallel Lead coordinator', () => {
   it.each(['machine', 'lead'])(
     'runs a burst concurrently within the %s limit and unlocks capacity on completion',
     async (limit) => {
-      if (limit === 'machine')
-        h.db
-          .insert(schema.appSettings)
-          .values({ id: 1, leadsMaxRunningAgents: 3 })
-          .onConflictDoUpdate({
-            target: schema.appSettings.id,
-            set: { leadsMaxRunningAgents: 3 },
-          })
-          .run();
+      if (limit === 'machine') limitMachine(3);
       else h.db.update(schema.orchestrators).set({ taskLimit: 3 }).run();
       const a = h.send('A');
       const burst = Array.from({ length: 10 }, (_, i) =>
@@ -1349,7 +1619,7 @@ describe('parallel Lead coordinator', () => {
     for (const result of await checks)
       expect(result.messages[0].delivery).toBe('completed');
     expect(h.saved).toHaveBeenCalledTimes(1);
-    expect(h.saved).toHaveBeenCalledWith('thread-B');
+    expect(h.saved).toHaveBeenCalledWith('thread-B', expect.any(AbortSignal));
     expect(h.page().messages.at(-1)).toMatchObject({
       text: 'Restored',
       response: { sourceMessageId: b.id },
@@ -1392,6 +1662,30 @@ describe('parallel Lead coordinator', () => {
     expect(h.calls).toHaveLength(2);
     expect(h.runtime.getHistory).toHaveBeenCalledTimes(1);
   });
+
+  it.each(['stop', 'deadline'])(
+    'releases a slow saved history reader on %s',
+    async (end) => {
+      h.send('A');
+      await settle();
+      const b = h.send('B');
+      await settle();
+      h.runtime.getHistory.mockReturnValueOnce(
+        new Promise<AgentTranscriptItem[]>(() => {}),
+      );
+      h.calls[1].finish('');
+      await settle();
+      const signal = h.runtime.getHistory.mock.calls[0][1]?.signal;
+      expect(signal?.aborted).toBe(false);
+      if (end === 'stop') h.dispatch.interrupted(h.lead.id, h.primary.id);
+      await jest.advanceTimersByTimeAsync(46_000);
+      expect(signal?.aborted).toBe(true);
+      expect(h.runtime.getHistory).toHaveBeenCalledTimes(1);
+      expect(h.current(b.id)?.state).toBe(
+        end === 'stop' ? 'failed' : 'unconfirmed',
+      );
+    },
+  );
 
   it('admission ignores a lifetime of terminal independent receipts, preserving the primary fence', async () => {
     const primary = h.send('Main');

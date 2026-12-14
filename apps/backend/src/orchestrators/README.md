@@ -47,9 +47,11 @@ successful completion of that same turn can publish directly. Otherwise
 retains only the matching receipt and bounded reply. A slow or unreadable
 history, an unrelated turn, or a partial response leaves the queue fenced.
 On restart an exact saved turn binding also repairs a previously unconfirmed
-acceptance. Primary reply recovery stops waiting for a history read after
-30 seconds and discards late results from that attempt. Up to five automatic
-retries back off before leaving the receipt pending. An exact native receipt
+acceptance. Primary reply recovery cancels a history read after 30 seconds,
+discards late results and pauses automatic checks. A concurrent Activity
+viewer can keep the shared file load alive. If a provider cannot cancel, it
+must finish before another check starts. Empty or failed reads have up to
+five automatic retries with backoff. An exact native receipt
 or an explicit **Check status** can resume recovery without replaying the
 message. Reopening or refreshing an ordinary message page never causes a
 transcript read.

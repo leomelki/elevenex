@@ -42,7 +42,11 @@ import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { SessionsService } from '../sessions/sessions.service.js';
-import type { AgentImageInput, AgentPromptOptions } from '../agent-runtime/agent-runtime.types.js';
+import type {
+  AgentHistoryOptions,
+  AgentImageInput,
+  AgentPromptOptions,
+} from '../agent-runtime/agent-runtime.types.js';
 import { markSessionAgentTurn } from '../sessions/session-agent-message.js';
 import { QueuedPromptDispatches } from '../agent-runtime/queued-prompt-dispatches.js';
 import type {
@@ -387,8 +391,13 @@ export class CodexRuntimeService
     this.modelCatalogRetry.stop();
   }
 
-  async getHistory(sessionId: number, options?: { changeDetails?: 'summary' }): Promise<ClaudeTranscriptItem[]> {
-    const saved = await this.loadProviderHistory(sessionId);
+  async getHistory(
+    sessionId: number,
+    options?: AgentHistoryOptions,
+  ): Promise<ClaudeTranscriptItem[]> {
+    options?.signal?.throwIfAborted();
+    const saved = await this.loadProviderHistory(sessionId, options?.signal);
+    options?.signal?.throwIfAborted();
     const state = this.runtimeStates.get(sessionId);
     const history = state?.notices.merge(saved, state.liveItems) ?? saved;
     if (!this.turnChanges) return history;
@@ -396,14 +405,17 @@ export class CodexRuntimeService
     return this.turnChanges.attachHistory(sessionId, 'codex', session.codexSessionId, history, options?.changeDetails);
   }
 
-  private async loadProviderHistory(sessionId: number): Promise<ClaudeTranscriptItem[]> {
+  private async loadProviderHistory(
+    sessionId: number,
+    signal?: AbortSignal,
+  ): Promise<ClaudeTranscriptItem[]> {
     const session = await this.sessionsService.findOne(sessionId);
     const codexSessionId = session.codexSessionId ?? null;
     if (!codexSessionId || codexSessionId === '-1') {
       return [];
     }
     const [history, denials] = await Promise.all([
-      this.historyService.getHistory(codexSessionId),
+      this.historyService.getHistory(codexSessionId, signal),
       this.db
         .select()
         .from(claudeToolInteractions)

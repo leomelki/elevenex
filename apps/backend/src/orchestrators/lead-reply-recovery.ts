@@ -78,6 +78,8 @@ export class LeadReplyRecovery {
   }
 
   requestCheck(leadId: number) {
+    // A provider that is still unwinding a cancelled read owns this slot.
+    if (this.reads.get(leadId)?.controller.signal.aborted) return;
     this.exhausted.delete(leadId);
   }
 
@@ -116,13 +118,25 @@ export class LeadReplyRecovery {
     provider: AgentRuntimeProvider,
   ) {
     try {
-      const history = await untilSessionDeadline(
-        provider.getHistory(read.sessionId, { changeDetails: 'summary' }),
-        30_000,
-        read.controller.signal,
-      );
+      const { signal } = read.controller;
+      const operation = provider.getHistory(read.sessionId, {
+        changeDetails: 'summary',
+        signal,
+      });
+      const history = await untilSessionDeadline(operation, 30_000, signal);
       if (this.reads.get(leadId) !== read) return;
-      read.result = history ? receipt(history, active) : null;
+      if (!history) {
+        // Stop I/O when this was the last reader. Providers without abort
+        // support must settle before even a manual check can start a new scan.
+        this.pause(leadId, read.sessionId, active);
+        read.controller.abort();
+        const release = () => {
+          if (this.reads.get(leadId) === read) this.reads.delete(leadId);
+        };
+        void operation.then(release, release);
+        return;
+      }
+      read.result = receipt(history, active);
     } catch {
       read.result = null;
     }

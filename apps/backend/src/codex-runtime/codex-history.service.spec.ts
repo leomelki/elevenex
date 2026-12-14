@@ -1,4 +1,5 @@
 import { CodexHistoryService } from './codex-history.service.js';
+import fs from 'node:fs';
 import { appendFile, mkdtemp, readFile, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -985,6 +986,41 @@ describe('CodexHistoryService', () => {
           ?.executionStatus,
       ).toBe('running');
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('closes a cancelled rollout stream and can read the complete snapshot on the next check', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-history-cancel-'));
+    const controller = new AbortController();
+    const open = fs.createReadStream;
+    const streams = jest.spyOn(fs, 'createReadStream');
+    try {
+      const service = new CodexHistoryService(root);
+      await writeFile(
+        join(root, 'thread-cancel.jsonl'),
+        jsonl([
+          { type: 'session_meta', payload: { id: 'cancel' } },
+          ...turnRecords('saved', 'check the answer'),
+        ]),
+      );
+      const closed = new Promise<string | undefined>((resolve) => {
+        streams.mockImplementationOnce((path, options) => {
+          const stream = open(path, options);
+          stream.once('open', () => controller.abort());
+          stream.once('close', () => resolve(stream.errored?.name));
+          return stream;
+        });
+      });
+      await expect(
+        service.getHistory('cancel', controller.signal),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+      await expect(closed).resolves.toBe('AbortError');
+      expect(
+        (await service.getHistory('cancel')).map((item) => item.content),
+      ).toEqual(['check the answer', 'answer: check the answer']);
+    } finally {
+      streams.mockRestore();
       await rm(root, { recursive: true, force: true });
     }
   });

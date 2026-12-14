@@ -12,6 +12,8 @@ import { localDesktopAccess } from '../config/desktop-access.js';
 import { DRIZZLE } from '../database/database.provider.js';
 import { createTestDb } from '../database/testing/create-test-db.js';
 import {
+  leadMessages,
+  leadParallelRequests,
   orchestrators,
   projects,
   repos,
@@ -303,6 +305,62 @@ describe('Lead delivery over the authenticated desktop transport', () => {
     await h?.close();
     if (previous === undefined) delete process.env.ELEVENEX_CODE_ACCESS;
     else process.env.ELEVENEX_CODE_ACCESS = previous;
+  });
+
+  it('admits a new request after 128 retired receipts and keeps an unresolved primary fenced', async () => {
+    const { leadId, primaryId } = h;
+    const old = h.db
+      .insert(leadMessages)
+      .values(
+        Array.from({ length: 128 }, (_, i) => ({
+          leadId,
+          requestId: 'old-' + i,
+          side: false,
+          author: 'user' as const,
+          text: 'Older request',
+          delivery: 'unconfirmed' as const,
+        })),
+      )
+      .returning({ id: leadMessages.id })
+      .all();
+    h.db
+      .insert(leadParallelRequests)
+      .values(
+        old.map(({ id }) => ({
+          leadId,
+          messageId: id,
+          rootId: id,
+          hostSessionId: primaryId,
+          state: 'unconfirmed' as const,
+        })),
+      )
+      .run();
+    expect((await h.page()).pendingCount).toBe(0);
+    const fresh = await h.send({ text: 'Fresh request', requestId: 'fresh' });
+    const run = await h.run(0);
+    expect(run.id).toBe(primaryId);
+    run.finish('Fresh answer');
+    expect((await h.page()).messages.at(-1)?.response?.sourceMessageId).toBe(
+      fresh.id,
+    );
+    h.db
+      .insert(leadMessages)
+      .values({
+        leadId,
+        side: false,
+        author: 'user',
+        text: 'Unresolved primary',
+        requestId: 'lost',
+        delivery: 'unconfirmed',
+        hostSessionId: primaryId,
+        promptId: 'claim:lost',
+      })
+      .run();
+    // A client using the original serial path cannot bypass the primary.
+    const next = await h.send({ text: 'Next', requestId: 'next' }, false);
+    expect(next.delivery).toBe('queued');
+    expect((await h.page()).pendingCount).toBe(2);
+    expect(h.calls).toHaveLength(1);
   });
 
   it('accepts ordinary main requests concurrently and links each result even if the primary finishes last', async () => {

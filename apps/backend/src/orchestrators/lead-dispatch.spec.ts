@@ -19,6 +19,7 @@ import {
 import type { ToolContext } from '../mcp/tool-registry/tool.types.js';
 import * as schema from '../database/schema/index.js';
 import type {
+  AgentHistoryOptions,
   AgentPromptOptions,
   AgentTranscriptItem,
 } from '../agent-runtime/agent-runtime.types.js';
@@ -146,7 +147,10 @@ function setup() {
   const runtime = Object.assign(new EventEmitter(), {
     info: { id: 'codex', capabilities: { nonInterruptingSteering: true } },
     pendingTurnRelease: jest.fn<Promise<void> | undefined, [number]>(),
-    getHistory: jest.fn(() => Promise.resolve(history.slice())),
+    getHistory: jest.fn<
+      Promise<AgentTranscriptItem[]>,
+      [number, AgentHistoryOptions?]
+    >(() => Promise.resolve(history.slice())),
     getRuntimeState: jest.fn(() =>
       Promise.resolve({
         sessionId: session.id,
@@ -303,6 +307,16 @@ function setup() {
     complete,
     close,
   };
+}
+
+function untilHistoryCancelled(cancelled: () => void) {
+  return (_: number, options?: AgentHistoryOptions) =>
+    new Promise<AgentTranscriptItem[]>((_, reject) => {
+      options!.signal!.addEventListener('abort', () => {
+        cancelled();
+        reject(new Error('Cancelled'));
+      });
+    });
 }
 
 describe('Lead host and isolated message delivery', () => {
@@ -699,6 +713,21 @@ describe('Lead host and isolated message delivery', () => {
     expect(h.messages.get(leadId, pending.id)?.delivery).toBe('accepted');
   });
 
+  it('cancels the initial launch lookup before retrying and never submits the goal again', async () => {
+    const cancelled = jest.fn();
+    h.runtime.getHistory.mockImplementationOnce(
+      untilHistoryCancelled(cancelled),
+    );
+    await h.complete('Ready');
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(cancelled).toHaveBeenCalledTimes(1);
+    expect(h.runtime.getHistory).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(h.runtime.getHistory).toHaveBeenCalledTimes(2);
+    expect(h.main().map((row) => row.text)).toEqual(['Build it', 'Ready']);
+    expect(h.runtime.submitPrompt).not.toHaveBeenCalled();
+  });
+
   it('uses the exact saved launch prompt to unblock an unconfirmed restart without a new launch', async () => {
     h.db
       .update(schema.orchestratorLaunches)
@@ -916,9 +945,44 @@ describe('Lead host and isolated message delivery', () => {
     expect(h.runtime.getHistory).toHaveBeenCalledTimes(attempts + 1);
   });
 
-  it('bounds a hung history read and ignores its late answer after successful recovery', async () => {
+  it('cancels a hung history read, then permits one exact manual check without replay', async () => {
+    const first = h.send('Check once');
+    await h.complete('Ready');
+    const cancelled = jest.fn();
+    h.runtime.getHistory
+      .mockClear()
+      .mockImplementationOnce(untilHistoryCancelled(cancelled));
+    await h.complete('Fresh answer');
+    await jest.advanceTimersByTimeAsync(29_000);
+    expect(cancelled).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(cancelled).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(3_600_000);
+    h.dispatch.schedule(h.lead.id);
+    await jest.advanceTimersByTimeAsync(200);
+    expect(h.runtime.getHistory).toHaveBeenCalledTimes(1);
+    expect(h.messages.get(h.lead.id, first.id)?.delivery).toBe('accepted');
+    const check = h.controller.leadMessages({
+      input: {
+        leadId: h.lead.id,
+        view: 'main',
+        before: first.id + 1,
+        checkMessageId: first.id,
+        limit: 1,
+      },
+    });
+    await jest.advanceTimersByTimeAsync(200);
+    expect((await check).messages[0].delivery).toBe('completed');
+    expect(h.runtime.getHistory).toHaveBeenCalledTimes(2);
+    expect(h.main().at(-1)?.text).toBe('Fresh answer');
+    expect(h.runtime.submitPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('never overlaps a non-cancellable read and accepts a late matching native final once', async () => {
     const first = h.send('Only once');
     await h.complete('Ready');
+    const prompt = h.history.at(-1)!;
+    const finish = h.runtime.submitPrompt.mock.calls[0][4]!.onTurnFinal!;
     let late!: (items: AgentTranscriptItem[]) => void;
     h.runtime.getHistory.mockClear().mockImplementationOnce(
       () =>
@@ -927,11 +991,23 @@ describe('Lead host and isolated message delivery', () => {
         }),
     );
     await h.complete('Fresh answer');
-    await jest.advanceTimersByTimeAsync(29_000);
-    expect(h.runtime.getHistory).toHaveBeenCalledTimes(1);
-    expect(h.messages.get(h.lead.id, first.id)?.delivery).toBe('accepted');
+    await jest.advanceTimersByTimeAsync(3_600_000);
+    const check = h.controller.leadMessages({
+      input: {
+        leadId: h.lead.id,
+        view: 'main',
+        before: first.id + 1,
+        checkMessageId: first.id,
+        limit: 1,
+      },
+    });
     await jest.advanceTimersByTimeAsync(2000);
-    expect(h.runtime.getHistory).toHaveBeenCalledTimes(2);
+    expect((await check).messages[0].delivery).toBe('accepted');
+    expect(h.runtime.getHistory).toHaveBeenCalledTimes(1);
+    finish('unrelated', 'Unrelated answer');
+    expect(h.messages.get(h.lead.id, first.id)?.delivery).toBe('accepted');
+    finish(prompt.id, 'Fresh answer');
+    finish(prompt.id, 'Duplicate');
     expect(h.messages.get(h.lead.id, first.id)?.delivery).toBe('completed');
     late([
       ...h.history.slice(0, -1),
@@ -1060,6 +1136,9 @@ describe('Lead host and isolated message delivery', () => {
     );
     await h.complete('Late answer');
     h.sessions.emit('session-turn-interrupted', { sessionId: h.session.id });
+    expect(h.runtime.getHistory.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(
+      true,
+    );
     release(h.history);
     finish(prompt.id, 'Late answer');
     await jest.advanceTimersByTimeAsync(200);

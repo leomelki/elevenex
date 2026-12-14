@@ -112,23 +112,37 @@ export class CodexHistoryService {
 
   async getHistory(
     codexSessionId: string | null,
+    signal?: AbortSignal,
   ): Promise<ClaudeTranscriptItem[]> {
     if (!codexSessionId || codexSessionId === '-1') {
       return [];
     }
-    return (await this.getSubagentSnapshot(codexSessionId))?.history ?? [];
+    return (
+      (await this.getSubagentSnapshot(codexSessionId, undefined, signal))
+        ?.history ?? []
+    );
   }
 
-  async getSubagentSnapshot(threadId: string, prompt?: string) {
+  async getSubagentSnapshot(
+    threadId: string,
+    prompt?: string,
+    signal?: AbortSignal,
+  ) {
+    signal?.throwIfAborted();
     const path = await this.findSessionFile(threadId);
+    signal?.throwIfAborted();
     if (!path) return null;
     const snapshot = await this.subagentCache.read(
       path,
-      async () => {
+      async (loadSignal) => {
         let bytes = 0;
-        const records = await this.readJsonl(path, (size) => {
-          bytes = size;
-        });
+        const records = await this.readJsonl(
+          path,
+          (size) => {
+            bytes = size;
+          },
+          loadSignal,
+        );
         const metaRecord = records.find(
           (entry) => entry.type === 'session_meta',
         );
@@ -222,6 +236,7 @@ export class CodexHistoryService {
         ...structuredClone(metadata),
         history: copyCodexHistory(history),
       }),
+      signal,
     );
     // A forked child can inherit its parent's conversation. Start at its own assignment.
     const ownPromptIndex = prompt && !snapshot.hasChildBoundary
@@ -1253,8 +1268,15 @@ export class CodexHistoryService {
   private async readJsonl(
     path: string,
     measureBytes?: (bytes: number) => void,
+    signal?: AbortSignal,
   ): Promise<JsonRecord[]> {
-    const { records, bytes } = await this.readInheritedRecords(path);
+    const { records, bytes } = await this.readInheritedRecords(
+      path,
+      new Set(),
+      undefined,
+      signal,
+    );
+    signal?.throwIfAborted();
     measureBytes?.(bytes);
     return this.applyRollbacks(records);
   }
@@ -1263,7 +1285,9 @@ export class CodexHistoryService {
     path: string,
     ancestors = new Set<string>(),
     endByteOffset?: number,
+    signal?: AbortSignal,
   ): Promise<{ records: JsonRecord[]; bytes: number }> {
+    signal?.throwIfAborted();
     if (ancestors.has(path)) {
       throw new BadRequestException(
         'Codex fork history contains an invalid parent chain.',
@@ -1274,7 +1298,7 @@ export class CodexHistoryService {
     const limit = endByteOffset ?? (await fs.stat(path)).size;
     if (!limit) return { records: [], bytes: 0 };
     const { records, bytes } = await readCodexRecords(
-      createReadStream(path, { end: limit - 1 }),
+      createReadStream(path, { end: limit - 1, signal }),
     );
     if (endByteOffset !== undefined && bytes !== endByteOffset)
       throw new BadRequestException('Codex fork parent history is incomplete.');
@@ -1303,7 +1327,12 @@ export class CodexHistoryService {
     const parentPath = await this.findSessionFile(parentId);
     if (!parentPath)
       throw new NotFoundException('Codex fork parent history not found.');
-    const inherited = await this.readInheritedRecords(parentPath, seen, offset);
+    const inherited = await this.readInheritedRecords(
+      parentPath,
+      seen,
+      offset,
+      signal,
+    );
     const prefix = inherited.records.filter(
       (entry) => typeof entry.ordinal === 'number' && entry.ordinal < ordinal,
     );

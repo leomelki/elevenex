@@ -10,6 +10,7 @@ import type {
 } from './codex-runtime.types.js';
 import type {
   AgentPermissionMode,
+  AgentHistoryOptions,
   AgentImageInput,
   AgentPromptOptions,
   AgentForkConversationRequest,
@@ -62,7 +63,7 @@ export class CodexAgentRuntimeProvider
     });
   }
 
-  getHistory(sessionId: number, options?: { changeDetails?: 'summary' }) {
+  getHistory(sessionId: number, options?: AgentHistoryOptions) {
     return this.runtimeService.getHistory(sessionId, options);
   }
 

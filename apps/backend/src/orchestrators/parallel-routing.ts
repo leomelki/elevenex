@@ -15,7 +15,7 @@ import type { OrchestratorBoard } from './board.service.js';
 import type { MessageStoreService } from './message-store.service.js';
 import { currentHost, hasHumanInput } from './host-availability.js';
 import { latestLeadTurn } from './chat-records.js';
-import { leadCapacity } from './lead-capacity.js';
+import { leadCapacity, oldestWorkerHandoff } from './lead-capacity.js';
 import {
   slotStates,
   withinBudget,
@@ -165,6 +165,7 @@ export class ParallelRouting {
     return this.db.transaction(
       (tx) => {
         const capacity = leadCapacity(tx, lead);
+        const handoff = capacity.available ? oldestWorkerHandoff(tx) : null;
         const first = this.oldestByRoot(lead.id);
         const waiting = tx
           .select()
@@ -175,7 +176,11 @@ export class ParallelRouting {
           .all();
         for (const row of waiting) {
           const inOrder = first.get(row.rootId) === row.messageId;
-          if (!inOrder || !capacity.available) {
+          if (
+            !inOrder ||
+            !capacity.available ||
+            (handoff && handoff < row.messageId)
+          ) {
             if (inOrder) blocked = true;
             const reason = !inOrder
               ? ordered
