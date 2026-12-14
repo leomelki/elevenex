@@ -25,6 +25,8 @@ import { SideQuestionService } from './side-question.service.js';
 import { SideDelivery } from './side-delivery.service.js';
 import { LeadPublications } from './lead-publications.service.js';
 import { LeadDispatchService } from './lead-dispatch.service.js';
+import { LeadParallelService } from './lead-parallel.service.js';
+import { CodexRuntimeModule } from '../codex-runtime/codex-runtime.module.js';
 import {
   OrchestratorsController,
   OrchestratorDesktopGuard,
@@ -38,6 +40,7 @@ import {
     SessionsModule,
     NavigationEventsModule,
     AgentRuntimeModule,
+    CodexRuntimeModule,
     SettingsModule,
   ],
   controllers: [OrchestratorsController],
@@ -47,6 +50,7 @@ import {
     SideDelivery,
     LeadPublications,
     LeadDispatchService,
+    LeadParallelService,
     OrchestratorHealth,
     OrchestratorGitJobs,
     OrchestratorGitObserver,

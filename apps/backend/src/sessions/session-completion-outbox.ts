@@ -15,6 +15,7 @@ import type { DrizzleDB } from '../database/database.provider.js';
 import {
   sessionCompletionNotices as notices,
   orchestrators, orchestratorPlanEntries,
+  orchestratorActivity,
   sessionLaunches,
   sessionPromptReceipts as prompts,
   sessionReplyReturns,
@@ -23,6 +24,7 @@ import {
 } from '../database/schema/index.js';
 import { sessionAgentProvider } from './session-provider.js';
 import { currentHost, hasHumanInput, hostAvailable } from '../orchestrators/host-availability.js';
+import { availableToHost } from '../orchestrators/parallel-identity.js';
 
 type Notice = typeof notices.$inferSelect;
 type Outcome = NonNullable<Notice['outcome']>;
@@ -209,13 +211,39 @@ export class SessionCompletionOutbox {
         replyText: notices.replyText,
         messageId: notices.messageId,
         orchestratorId: notices.orchestratorId, kind: notices.kind, payload: notices.payload,
+        entryKey: orchestratorPlanEntries.entryKey,
+        taskId: orchestratorPlanEntries.taskId,
+        ownershipVersion: notices.ownershipVersion,
+        pendingActionKey: orchestratorActivity.pendingKey,
       })
       .from(notices)
+      .leftJoin(
+        orchestratorPlanEntries,
+        and(
+          eq(orchestratorPlanEntries.id, notices.entryId),
+          eq(orchestratorPlanEntries.orchestratorId, notices.orchestratorId),
+        ),
+      )
+      .leftJoin(
+        orchestratorActivity,
+        and(
+          eq(notices.kind, 'asked'),
+          eq(orchestratorActivity.sessionId, notices.sessionId),
+          eq(orchestratorActivity.entryId, notices.entryId),
+          eq(orchestratorActivity.orchestratorId, notices.orchestratorId),
+          eq(orchestratorActivity.ownershipVersion, notices.ownershipVersion),
+          eq(
+            notices.eventKey,
+            sql`cast(${notices.orchestratorId} as text) || ':asked:' || ${orchestratorActivity.pendingKey}`,
+          ),
+        ),
+      )
       .where(
         and(
           eq(notices.recipientId, recipientId),
           eq(notices.state, 'ready'),
           gt(notices.id, after),
+          availableToHost(this.db),
         ),
       )
       .orderBy(asc(notices.id))
@@ -236,6 +264,7 @@ export class SessionCompletionOutbox {
               eq(notices.recipientId, recipientId),
               eq(notices.state, 'ready'),
               inArray(notices.id, ids),
+              availableToHost(tx),
             ),
           )
           .returning({ id: notices.id })

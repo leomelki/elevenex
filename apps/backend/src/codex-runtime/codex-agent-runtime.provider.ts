@@ -66,6 +66,10 @@ export class CodexAgentRuntimeProvider
     return this.runtimeService.getHistory(sessionId, options);
   }
 
+  pendingTurnRelease(sessionId: number) {
+    return this.runtimeService.pendingTurnRelease(sessionId);
+  }
+
   nativeAppLaunchPolicy(sessionId: number) {
     return this.runtimeService.nativeAppLaunchPolicy(sessionId);
   }

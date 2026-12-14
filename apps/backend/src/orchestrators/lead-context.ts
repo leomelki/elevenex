@@ -3,6 +3,7 @@ import type { LeadMessage } from '@elevenex/shared';
 type LeadContext = {
   message: LeadMessage;
   root?: LeadMessage;
+  rootAnswer?: LeadMessage;
   replies?: readonly LeadMessage[];
   threads?: readonly LeadMessage[];
 };
@@ -37,6 +38,7 @@ function preview(text: string, limit: number): string {
 export function buildLeadPrompt({
   message,
   root,
+  rootAnswer,
   replies = [],
   threads = [],
 }: LeadContext): string {
@@ -53,6 +55,16 @@ export function buildLeadPrompt({
 
   const context: string[] = [];
   if (root) {
+    const answer =
+      rootAnswer &&
+      publicHere(rootAnswer) &&
+      root.author === 'user' &&
+      rootAnswer.author === 'lead' &&
+      rootAnswer.rootId === null &&
+      rootAnswer.id > root.id &&
+      rootAnswer.response?.sourceMessageId === root.id
+        ? excerpt(rootAnswer, 420)
+        : undefined;
     const recent = replies
       .slice(-8)
       .filter(
@@ -60,16 +72,40 @@ export function buildLeadPrompt({
           publicHere(item) &&
           item.rootId === root.id &&
           item.id > root.id &&
-          item.id < message.id,
+          (item.id < message.id ||
+            (item.id > message.id &&
+              item.author === 'lead' &&
+              item.response !== undefined &&
+              item.response.sourceMessageId > root.id &&
+              item.response.sourceMessageId < message.id)),
       )
-      .slice(-5);
+      .slice(answer ? -4 : -5);
     context.push(
       'Thread history ' +
         JSON.stringify({
           root: excerpt(root, 1200),
+          ...(answer && { answer }),
           replies: recent.map((item) => excerpt(item, 420)),
         }),
     );
+  } else {
+    const outcomes = replies.slice(-3).flatMap((item) =>
+      publicHere(item) &&
+      item.rootId === null &&
+      item.author === 'lead' &&
+      item.response &&
+      item.response.sourceMessageId < message.id &&
+      item.response.sourceMessageId < item.id
+        ? [
+            {
+              sourceMessageId: item.response.sourceMessageId,
+              ...excerpt(item, 420),
+            },
+          ]
+        : [],
+    );
+    if (outcomes.length)
+      context.push('Recent public main results ' + JSON.stringify(outcomes));
   }
   const other = threads
     .slice(-6)
@@ -97,6 +133,7 @@ export function buildLeadPrompt({
   const destination = root ? 'thread rootId=' + root.id : 'main';
   context.push(
     `Current user message #${message.id}. Your final reply goes to ${destination}.`,
+    `For a public checkpoint on this request, set_lead_progress takes messageId=${message.id}.`,
   );
   context.push(message.text);
   return context.join('\n\n');

@@ -98,6 +98,87 @@ const page = {
   messages: [root], unreadThreads: 1, unreadSide: 0, pendingCount: 1, sideAvailable: true,
 };
 
+test('message progress is bounded and scoped to the current public user delivery', async t => {
+  const fixture = await setup(t);
+  const messages = fixture.handlers.get('orchestrators:leadMessages');
+  const read = row => {
+    fixture.response = { ...page, messages: [row] };
+    return messages(42, scope, { leadId: 7, view: 'main', before: 6, limit: 1 });
+  };
+  const progress = { phase: 'active', sessionId: 11, milestone: 'Checking outcomes', updatedAt: root.createdAt };
+  const active = { ...root, delivery: 'accepted', progress };
+  const result = await read({ ...active, progress: { ...progress, promptId: 'private' } });
+  assert.deepEqual(result.value.messages, [active]);
+  for (const phase of ['syncing', 'accepted', 'unconfirmed']) {
+    const row = { ...root, delivery: phase === 'unconfirmed' ? phase : 'accepted', progress: { phase } };
+    assert.deepEqual((await read(row)).value.messages, [row]);
+  }
+  for (const bad of [
+    { delivery: 'failed' }, { delivery: 'unconfirmed' }, { author: 'lead' },
+    { progress: { ...progress, phase: 'syncing' } }, { progress: { ...progress, updatedAt: 'bad' } },
+    { progress: { ...progress, sessionId: -1 } }, { progress: { ...progress, milestone: 'x'.repeat(241) } },
+  ]) await assert.rejects(read({ ...active, ...bad }), /invalid-response/);
+  assert.ok(fixture.calls.every(call => !call.mutation));
+});
+
+test('a delivery check is restricted to one exact public user message', async t => {
+  const fixture = await setup(t);
+  const read = fixture.handlers.get('orchestrators:leadMessages');
+  const input = { leadId: 7, view: 'main', before: 6, limit: 1, checkMessageId: 5 };
+  for (const patch of [{ limit: 2 }, { view: 'side' }, { view: undefined }, { before: 8 }, { rootId: 5 }])
+    assert.throws(() => read(42, scope, { ...input, ...patch }));
+  assert.equal(fixture.calls.length, 0);
+  fixture.response = page;
+  assert.deepEqual((await read(42, scope, input)).value, page);
+  assert.equal(fixture.calls[0].mutation, false);
+  assert.deepEqual(fixture.requests[0].body.input, input);
+  for (const messages of [[], [{ ...root, id: 4 }], [{ ...root, author: 'lead' }]]) {
+    fixture.response = { ...page, messages };
+    await assert.rejects(read(42, scope, input), /invalid-response/);
+  }
+});
+
+test('ordinary sends preserve source and result identity and never expose scheduling controls', async t => {
+  const fixture = await setup(t);
+  const send = fixture.handlers.get('orchestrators:leadSendMessage');
+  const read = fixture.handlers.get('orchestrators:leadMessages');
+  const input = { leadId: 7, text: root.text, requestId: 'independent' };
+  const source = { ...root, requestId: input.requestId, delivery: 'accepted',
+    progress: { phase: 'active' }, response: { sourceMessageId: root.id, taskId: 90 } };
+  fixture.response = source;
+  assert.deepEqual((await send(42, scope, { ...input, mode: 'parallel' })).value, source);
+  assert.equal(fixture.requests.at(-1).body.leadResponseVersion, 1);
+  assert.deepEqual(fixture.requests.at(-1).body.input, input);
+  const answer = { ...root, id: 8, author: 'lead', text: 'Ready',
+    response: { sourceMessageId: root.id, taskId: 90 } };
+  const completed = { ...root, delivery: 'completed', lastReplyId: 10,
+    response: { ...source.response, resultMessageId: answer.id } };
+  const later = { ...root, id: 10, text: 'Follow up' };
+  const result = { ...page, messages: [completed, answer, later] };
+  fixture.response = result;
+  const query = { leadId: root.leadId };
+  assert.deepEqual((await read(42, scope, query)).value, result);
+  fixture.response = { ...page, messages: [answer] };
+  assert.deepEqual((await read(42, scope, query)).value.messages, [answer]);
+  for (const resultMessageId of [root.id, -1, later.id]) {
+    fixture.response = { ...page, messages: [{ ...completed, response: { ...completed.response, resultMessageId } }, answer, later] };
+    await assert.rejects(read(42, scope, query), /invalid-response/);
+  }
+  for (const patch of [{ sourceMessageId: 9 }, { sourceMessageId: 6 }, { taskId: -1 }, { resultMessageId: 9 }]) {
+    fixture.response = { ...page, messages: [completed, { ...answer, response: { ...answer.response, ...patch } }] };
+    await assert.rejects(read(42, scope, query), /invalid-response/);
+  }
+  for (const patch of [
+    { side: true }, { delivery: 'failed' }, { progress: { phase: 'waiting' } },
+    { response: { ...source.response, sourceMessageId: 11 } }, { response: { ...source.response, resultMessageId: 8 } },
+  ]) {
+    fixture.response = { ...source, ...patch };
+    await assert.rejects(send(42, scope, input), /invalid-response/);
+  }
+  fixture.response = { ...source, delivery: 'queued', progress: { phase: 'waiting', reason: 'Waiting for the previous reply.' } };
+  assert.equal((await send(42, scope, input)).value.progress.phase, 'waiting');
+});
+
 test('message pages check root, lane, cursor, activity order and bounded cards', async t => {
   const fixture = await setup(t);
   const messages = fixture.handlers.get('orchestrators:leadMessages');

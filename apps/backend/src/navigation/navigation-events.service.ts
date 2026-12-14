@@ -23,7 +23,7 @@ export class NavigationEventsService
   }
   orchestratorChanged(id?:number, decisions=false, closed=false): void {
     this.publishOrchestratorChange(id, decisions, closed);
-    this.emit('orchestrator-changed');
+    this.emit('orchestrator-changed', id);
   }
   /** Progress wakes the desktop without rerunning the lead scheduler or delivery workers. */
   orchestratorPreparationChanged(id: number): void {

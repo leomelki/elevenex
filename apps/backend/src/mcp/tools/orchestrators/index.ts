@@ -12,13 +12,20 @@ import {
   type ToolDefinition,
 } from '../../tool-registry/tool.types.js';
 import { createHash } from 'node:crypto';
-import { sessionCompletionNotices as notices } from '../../../database/schema/index.js';
+import {
+  orchestrators,
+  sessionCompletionNotices as notices,
+} from '../../../database/schema/index.js';
+import { availableToHost } from '../../../orchestrators/parallel-identity.js';
 import { once } from '../../../orchestrators/orchestrator-events.js';
 import {
   annotateTurn,
   latestLeadTurn,
 } from '../../../orchestrators/chat-records.js';
-import { sessionAssignmentText } from '../../../orchestrators/instructions.js';
+import {
+  LEAD_WAIT_GUIDANCE,
+  sessionAssignmentText,
+} from '../../../orchestrators/instructions.js';
 import { launchSessionPrompt } from '../setup/session-launch-prompt.js';
 import { resolveLaunchSelection } from '../setup/session-launch-selection.js';
 
@@ -205,6 +212,32 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
   }),
   defineTool({
     ...mutation,
+    name: 'set_lead_progress',
+    description:
+      'Replace the public progress line on the current human message. Share a verified result and what comes next. Your final reply still goes to the conversation.',
+    annotations: { idempotentHint: true },
+    invalidatesNavigation: false,
+    inputShape: {
+      messageId: id.describe('Current user message ID, even in a thread.'),
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .max(240)
+        .regex(/^[^\r\n\u2028\u2029]+$/),
+      side: publicOnly,
+    },
+    handler: ({ messageId, text }, ctx) => {
+      ctx.services.orchestrators.setLeadProgress(
+        ctx.agentSessionId!,
+        messageId,
+        text,
+      );
+      return Promise.resolve({ data: { messageId } });
+    },
+  }),
+  defineTool({
+    ...mutation,
     name: 'post_lead_message',
     description:
       'Publish an answer directly to main or a thread. A public user post can start a thread. This replaces automatic publication of your final reply for this turn.',
@@ -296,7 +329,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...tool,
     name: 'lead_board',
     description:
-      'Read live goal, owners, questions and decisions. Use compact for repeat checks, entryKey for one full assignment and its sessions, or workerProvider for model IDs and reasoning levels.',
+      'Check missing facts. conversations counts open sessions, not workers. See session IDs by state, outstanding follow-ups, asks and outcomes. Use entryKey for detail or workerProvider for models. Updates arrive automatically.',
     inputShape: {
       since: version
         .optional()
@@ -307,12 +340,33 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
         .boolean()
         .optional()
         .describe(
-          'Preview the goal and omit entry reports. Omit for the full board.',
+          'Repeat reads return live status and new events. Set false to reread the full board and latest event page.',
         ),
+      beforeEventId: id
+        .optional()
+        .describe(
+          'Pass nextBeforeEventId for older events. Current asks stay visible.',
+        ),
+      afterEventId: id
+        .optional()
+        .describe(
+          'Only events newer than a previous newestEventId. Keep this bound while paging back.',
+        ),
+      afterQuestionSessionId: id
+        .optional()
+        .describe('Pass nextAfterQuestionSessionId for further pending asks.'),
       entryKey: key.optional(),
       workerProvider: z.enum(LEAD_WORKER_PROVIDERS).optional(),
     },
     handler: async (args, ctx) => {
+      const paging =
+        args.beforeEventId !== undefined ||
+        args.afterEventId !== undefined ||
+        args.afterQuestionSessionId !== undefined;
+      if (paging && (args.workerProvider || args.entryKey))
+        throw new BadRequestException(
+          'Page events on the board without entryKey or workerProvider.',
+        );
       if (args.workerProvider) {
         lead(ctx);
         const [catalog] = await ctx.services.agentRuntime.listModelCatalogs(
@@ -339,8 +393,43 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
         ctx.agentSessionId!,
         args.since,
         args.entryKey,
+        {
+          beforeEventId: args.beforeEventId,
+          afterEventId: args.afterEventId,
+          afterQuestionSessionId: args.afterQuestionSessionId,
+        },
       );
-      if (!args.compact || !('entries' in board)) return { data: board };
+      if (!('entries' in board)) return { data: board };
+      // Remember only the visible page's IDs. A previously reserved coordinator
+      // outcome can become visible below a newer ID. History pages are independent.
+      if (!paging && ctx.mcpSessionId && board.newestEventId) {
+        const key = 'lead-events:' + ctx.agentSessionId;
+        const prior = ctx.cursors.get(ctx.mcpSessionId, key);
+        const ids = [...board.unprocessedEvents, ...board.recentEvents].map(
+          (e) => e.id,
+        );
+        ctx.cursors.set(ctx.mcpSessionId, key, ids.join(','));
+        if (prior && args.compact !== false) {
+          const seen = new Set(prior.split(',').map(Number));
+          board.unprocessedEvents = board.unprocessedEvents.filter(
+            (e) => !seen.has(e.id),
+          );
+          board.recentEvents = board.recentEvents.filter(
+            (e) => !seen.has(e.id),
+          );
+        }
+      }
+      // Remember only whether this connection has received this exact goal.
+      // Worker updates change the board version without changing the goal.
+      const scope = 'lead-goal:' + ctx.agentSessionId;
+      const digest = createHash('sha256').update(board.goal).digest('hex');
+      const repeated =
+        !!ctx.mcpSessionId &&
+        ctx.cursors.get(ctx.mcpSessionId, scope) === digest;
+      if (!(args.compact ?? (paging || repeated))) {
+        if (ctx.mcpSessionId) ctx.cursors.set(ctx.mcpSessionId, scope, digest);
+        return { data: board };
+      }
       const { goal, entries, ...live } = board;
       return {
         data: {
@@ -386,7 +475,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'start_tasks',
     description:
-      'Queue entries by key or draft with an optional worker override. Ask first creates a plan decision.',
+      'Queue entries by key or draft. Ask first creates a plan decision. Worker replies arrive automatically.',
     inputShape: {
       entries: z
         .array(z.union([key, draft]))
@@ -420,39 +509,61 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
             decisionId: result.decisionId,
             entries: result.entries.map((e) => ({
               entryKey: e.entryKey,
+              ...(e.taskId && {
+                taskId: e.taskId,
+                sessionId: e.agentSessionId,
+                ownershipVersion: e.ownershipVersion,
+              }),
               stage: e.stage,
               queueReason: e.queueReason,
             })),
           };
         },
       );
-      return Promise.resolve({ data });
+      return Promise.resolve({ data, nextStep: LEAD_WAIT_GUIDANCE });
     },
   }),
   defineTool({
     ...mutation,
     name: 'message_agent',
     description:
-      'Message a conversation in a task you own. Follow-ups, fixes and review responses belong in the task that did the work. Undelivered messages are withdrawn if the task changes owner.',
+      'Send concrete new work or a correction to one owned conversation. Reuse requestId on retry. Pending means saved for later delivery. Never resend to check status.',
     inputShape: {
       ...authority,
       sessionId: targetSession,
+      replacePendingId: id
+        .optional()
+        .describe(
+          'With a new requestId, replace this exact unsent messageId in the same session. Include all still-relevant instructions. Fails if dispatch has begun.',
+        ),
       text: z.string().trim().min(1).max(16000),
       requestId: req,
     },
     handler: async (a, ctx) => {
       const { host, taskId } = owned(ctx, a.entryKey, a.ownershipVersion);
+      const data = await ctx.services.orchestrators.agents.message(
+        {
+          taskId,
+          expectedOwnershipVersion: a.ownershipVersion,
+          text: a.text,
+          requestId: a.requestId,
+        },
+        host.id,
+        a.sessionId,
+        a.replacePendingId,
+      );
       return {
-        data: await ctx.services.orchestrators.agents.message(
-          {
-            taskId,
-            expectedOwnershipVersion: a.ownershipVersion,
-            text: a.text,
-            requestId: a.requestId,
-          },
-          host.id,
-          a.sessionId,
-        ),
+        data,
+        nextStep:
+          data.delivery === 'pending'
+            ? 'Saved for delivery when this session settles. Do not resend. ' +
+              LEAD_WAIT_GUIDANCE
+            : data.delivery === 'dropped'
+              ? 'Withdrawn. This retry did not send anything.'
+              : data.delivery === 'unconfirmed' ||
+                  data.delivery === 'dispatching'
+                ? 'Delivery is uncertain. Do not resend. Inspect the original session if needed.'
+                : LEAD_WAIT_GUIDANCE,
       };
     },
   }),
@@ -482,6 +593,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
           a.answer,
           'lead',
         ),
+        nextStep: LEAD_WAIT_GUIDANCE,
       };
     },
   }),
@@ -581,8 +693,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
       );
       return {
         data: { taskId, sessionId: session.id, promptStatus },
-        nextStep:
-          'Its report arrives as an update. Target it with sessionId in message_agent or stop_agent. End your turn while waiting.',
+        nextStep: LEAD_WAIT_GUIDANCE,
       };
     },
   }),
@@ -871,7 +982,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...tool,
     name: 'read_report',
     description:
-      'Read an owned event report. Use the event ID from lead_board.',
+      'Read one owned report when the supplied summary lacks evidence. Use the event ID from an update or lead_board.',
     inputShape: { eventId: id },
     handler: (a, ctx) => {
       const host = lead(ctx),
@@ -885,8 +996,13 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
           report: notices.replyText,
         })
         .from(notices)
+        .innerJoin(orchestrators, eq(orchestrators.id, notices.orchestratorId))
         .where(
-          and(eq(notices.id, a.eventId), eq(notices.orchestratorId, host.id)),
+          and(
+            eq(notices.id, a.eventId),
+            eq(notices.orchestratorId, host.id),
+            availableToHost(db),
+          ),
         )
         .get();
       if (!r) throw new NotFoundException('Report not found.');

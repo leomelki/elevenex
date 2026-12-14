@@ -1,7 +1,8 @@
-import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { DrizzleDB } from '../database/database.provider.js';
 import {
   leadMessages,
+  leadParallelRequests,
   orchestrators,
   orchestratorLaunches,
   orchestratorTurns,
@@ -49,16 +50,53 @@ export function currentHost(
   return host?.preset.provider === provider && host.provider === provider;
 }
 
+/** A queued main note waits for earlier parallel work. A queued reply waits
+ * only for its root. Do not let a blocked note also prevent a worker's
+ * approval wake from reaching the primary Lead. */
+export function waitsForParallel(
+  db: Pick<DrizzleDB, 'select'>,
+  leadId: number,
+  post: { id: number; rootId: number | null },
+) {
+  return !!db
+    .select({ id: leadParallelRequests.messageId })
+    .from(leadParallelRequests)
+    .where(
+      and(
+        eq(leadParallelRequests.leadId, leadId),
+        lt(leadParallelRequests.messageId, post.id),
+        post.rootId ? eq(leadParallelRequests.rootId, post.rootId) : undefined,
+        inArray(leadParallelRequests.state, [
+          'waiting',
+          'starting',
+          'working',
+          'syncing',
+        ]),
+      ),
+    )
+    .limit(1)
+    .get();
+}
+
 export function hasHumanInput(
   db: Pick<DrizzleDB, 'select'>,
   leadId: number,
   includeQueued: boolean,
 ) {
-  return !!db
-    .select({ id: leadMessages.id })
+  const first = db
+    .select({
+      id: leadMessages.id,
+      rootId: leadMessages.rootId,
+      delivery: leadMessages.delivery,
+    })
     .from(leadMessages)
+    .leftJoin(
+      leadParallelRequests,
+      eq(leadParallelRequests.messageId, leadMessages.id),
+    )
     .where(
       and(
+        isNull(leadParallelRequests.messageId),
         eq(leadMessages.leadId, leadId),
         eq(leadMessages.side, false),
         inArray(
@@ -69,8 +107,16 @@ export function hasHumanInput(
         ),
       ),
     )
+    .orderBy(
+      sql`case when ${leadMessages.delivery}='queued' then 1 else 0 end`,
+      asc(leadMessages.id),
+    )
     .limit(1)
     .get();
+  return (
+    !!first &&
+    (first.delivery !== 'queued' || !waitsForParallel(db, leadId, first))
+  );
 }
 
 /** Checked in the same writer transaction as the claim. An idle runtime can

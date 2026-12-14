@@ -25,6 +25,7 @@ async function settle() {
 }
 function setup() {
   const scopeId = signal<string | null>('scope'), navigationEpoch = signal(1), leadsRevision = signal(1);
+  const open = vi.fn<LeadsStore['open']>();
   const bridge = {
     leadMessages: vi.fn(async (_scope: string, input: LeadMessagesInput) => input.rootId ?
       page([row(15, { rootId: input.rootId })], row(input.rootId)) : page([row(12)])),
@@ -35,12 +36,12 @@ function setup() {
   TestBed.configureTestingModule({ providers: [LeadFeedStore,
     { provide: ELEVENEX_BRIDGE, useValue: bridge },
     { provide: WorkspaceStore, useValue: { navigationEpoch, leadsRevision } },
-    { provide: LeadsStore, useValue: { scopeId, selectedLead: signal({ id: 7, state: 'active', working: 4 }) } },
+    { provide: LeadsStore, useValue: { scopeId, open, selectedLead: signal({ id: 7, state: 'active', working: 4 }) } },
   ] });
   const feed = TestBed.inject(LeadFeedStore);
   feed.open(main);
   feed.active.set(true);
-  return { bridge, feed, scopeId, navigationEpoch, leadsRevision };
+  return { bridge, feed, scopeId, navigationEpoch, leadsRevision, open };
 }
 
 describe('Lead human messages', () => {
@@ -194,6 +195,144 @@ describe('Lead human messages', () => {
     expect(feed.pending(main)).toHaveLength(0);
   });
 
+  it('checks one exact public reply in place, keeping the draft and history position while a second check is ignored', async () => {
+    const { feed, bridge } = setup();
+    const request = row(15, { author: 'user', rootId: 12, requestId: 'original', delivery: 'unconfirmed' });
+    const pending = row(17, { author: 'user', rootId: 12, requestId: 'next', delivery: 'queued' });
+    bridge.leadMessages.mockImplementation(async (_scope, input) =>
+      input.rootId ? page([request, pending], row(12)) : page([row(12)]));
+    feed.open(thread);
+    await settle();
+    const pane = feed.thread()!;
+    pane.position.anchor = { id: 15, offset: 4, count: 2, before: 18 };
+    pane.historical.set(true);
+    feed.edit(thread, 'Keep this draft');
+    const held = deferred<BackendResult<LeadMessagePage>>();
+    bridge.leadMessages.mockClear().mockReturnValueOnce(held.promise);
+    const checking = feed.checkDelivery(pane, request);
+    expect(pane.checking()).toBe(15);
+    expect(await feed.checkDelivery(pane, request)).toBeNull();
+    expect(bridge.leadMessages).toHaveBeenCalledExactlyOnceWith('scope', {
+      leadId: 7, rootId: 12, view: 'main', before: 16, limit: 1, checkMessageId: 15,
+    });
+    held.resolve(page([{ ...request, delivery: 'accepted', progress: { phase: 'syncing', sessionId: 901 } }], row(12)));
+    expect(await checking).toBe('changed');
+    expect(pane.page()?.messages).toEqual([{ ...request, delivery: 'accepted', progress: { phase: 'syncing', sessionId: 901 } }, pending]);
+    expect(pane.checking()).toBeNull();
+    expect(pane.position.anchor?.offset).toBe(4);
+    expect(pane.historical()).toBe(true);
+    expect(feed.draft(thread)).toBe('Keep this draft');
+    expect(bridge.leadSendMessage).not.toHaveBeenCalled();
+    expect(bridge.leadMarkRead).not.toHaveBeenCalled();
+  });
+
+  it('checks a thread root as a main post and rejects a neighbouring, foreign, side or unrelated receipt', async () => {
+    const { feed, bridge } = setup();
+    const root = row(12, { author: 'user', requestId: 'mine', delivery: 'accepted', progress: { phase: 'syncing' } });
+    bridge.leadMessages.mockImplementation(async (_scope, input) =>
+      input.rootId ? page([row(13, { rootId: 12 })], root) : page([root]));
+    feed.open(thread);
+    await settle();
+    const pane = feed.thread()!;
+    for (const change of [{ id: 11 }, { leadId: 8 }, { author: 'lead' } as const, { side: true }, { rootId: 10 }, { requestId: 'foreign' }]) {
+      bridge.leadMessages.mockResolvedValueOnce(page([{ ...root, ...change }]));
+      expect(await feed.checkDelivery(pane, root)).toBe('unavailable');
+      expect(pane.page()?.root).toBe(root);
+    }
+    expect(await feed.checkDelivery(pane, root)).toBe('unchanged');
+    expect(bridge.leadMessages).toHaveBeenLastCalledWith('scope', {
+      leadId: 7, view: 'main', before: 13, limit: 1, checkMessageId: 12,
+    });
+    expect(bridge.leadSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('reserves saved-reply checks for explicit public status requests, never refreshes or side questions', async () => {
+    const { feed, bridge, leadsRevision } = setup();
+    const post = row(12, { author: 'user', delivery: 'accepted', progress: { phase: 'syncing' } });
+    const question = row(13, { author: 'user', delivery: 'unconfirmed', side: true });
+    bridge.leadMessages.mockImplementation(async (_scope, input) => page([input.view === 'side' ? question : post]));
+    await settle();
+    leadsRevision.set(2); await settle();
+    expect(await feed.checkDelivery(feed.list()!, post)).toBe('unchanged');
+    feed.refresh(); await settle();
+    feed.open(side); await settle();
+    expect(await feed.checkDelivery(feed.list()!, question)).toBeNull();
+    feed.refresh(); await settle();
+    const reads = bridge.leadMessages.mock.calls.map(([, input]) => input);
+    expect(reads.filter(input => 'checkMessageId' in input)).toEqual([
+      { leadId: 7, view: 'main', before: 13, limit: 1, checkMessageId: 12 },
+    ]);
+    expect(reads.at(-1)?.view).toBe('side');
+    expect(bridge.leadSendMessage).not.toHaveBeenCalled();
+    expect(bridge.leadMarkRead).not.toHaveBeenCalled();
+  });
+
+  it('updates the receipt at an older reading position without jumping to the live tail', async () => {
+    const { feed, bridge, leadsRevision } = setup();
+    const pending = row(12, { author: 'user', delivery: 'accepted', progress: { phase: 'active', milestone: 'Checking' } });
+    bridge.leadMessages.mockResolvedValueOnce(page([pending, row(14)]));
+    await settle();
+    const pane = feed.list()!;
+    pane.position.anchor = { id: 12, before: 15, offset: -3, count: 2 };
+    pane.historical.set(true);
+    bridge.leadMessages.mockImplementation(async (_scope, input) => input.before === 15
+      ? page([{ ...pending, progress: { phase: 'syncing' } }, row(14)]) : page([row(50)]));
+    leadsRevision.set(3);
+    await settle();
+    expect(pane.page()?.messages.map(item => item.id)).toEqual([12, 14]);
+    expect(pane.page()?.messages[0]?.progress).toEqual({ phase: 'syncing' });
+    expect(pane.position.anchor?.offset).toBe(-3);
+    expect(pane.historical()).toBe(true);
+    expect(bridge.leadMarkRead).not.toHaveBeenCalled();
+    expect(bridge.leadSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps new replies flowing after inspecting Activity above the live edge and falls back when displaced', async () => {
+    const { feed, bridge, leadsRevision } = setup();
+    const pending = row(12, { author: 'user', delivery: 'accepted' });
+    const anchor = { id: 12, before: 15, offset: -8, count: 2, live: true };
+    bridge.leadMessages.mockResolvedValue(page([pending, row(14)]));
+    await settle();
+    feed.list()!.position.anchor = anchor;
+    feed.detach();
+    feed.enter(7);
+    feed.active.set(true);
+    await settle();
+    expect(feed.list()?.historical()).toBe(false);
+    bridge.leadMessages.mockResolvedValue(page([{ ...pending, delivery: 'completed' }, row(14), row(16)]));
+    leadsRevision.set(2); await settle();
+    expect(feed.list()?.page()?.messages.at(-1)?.id).toBe(16);
+    expect(feed.list()?.position.anchor).toEqual(anchor);
+    expect(bridge.leadMarkRead).not.toHaveBeenCalled();
+    feed.detach();
+    bridge.leadMessages.mockImplementation(async (_scope, input) => input.before === 15
+      ? page([{ ...pending, delivery: 'completed' }, row(14)]) : page([row(100)]));
+    feed.enter(7);
+    feed.active.set(true); await settle();
+    expect(feed.list()?.historical()).toBe(true);
+    expect(feed.list()?.page()?.messages.map(item => item.id)).toEqual([12, 14]);
+    expect(feed.list()?.position.anchor).toEqual(anchor);
+  });
+
+  it('rejects a stale receipt after a scope switch and retains the later live update', async () => {
+    const { feed, bridge, scopeId } = setup();
+    const request = row(12, { author: 'user', requestId: 'A', delivery: 'unconfirmed' });
+    bridge.leadMessages.mockResolvedValueOnce(page([request]));
+    await settle();
+    const pane = feed.list()!, held = deferred<BackendResult<LeadMessagePage>>();
+    bridge.leadMessages.mockReturnValueOnce(held.promise);
+    const check = feed.checkDelivery(pane, request);
+    scopeId.set('new lease');
+    const reply = { ...request, delivery: 'accepted' as const, progress: { phase: 'active' as const, milestone: 'Current result' } };
+    bridge.leadMessages.mockResolvedValueOnce(page([reply]));
+    await settle();
+    held.resolve(page([{ ...request, delivery: 'completed' }]));
+    expect(await check).toBeNull();
+    await settle();
+    expect(pane.page()?.messages).toEqual([reply]);
+    expect(bridge.leadSendMessage).not.toHaveBeenCalled();
+  });
+
   it('drops stale reads, rejects wrong lanes, and never marks the thread index as seen', async () => {
     const { feed, bridge } = setup();
     const held = deferred<BackendResult<LeadMessagePage>>();
@@ -276,6 +415,113 @@ describe('Lead human messages', () => {
     await settle();
     expect(feed.pending(main)).toEqual([]);
     expect(bridge.leadSendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('accepts multiple plain messages and pairs out-of-order replies without redirecting the conversation', async () => {
+    const { feed, bridge, leadsRevision, open } = setup();
+    const messages: LeadMessage[] = [];
+    bridge.leadMessages.mockImplementation(async () => page([...messages]));
+    bridge.leadSendMessage.mockImplementation(async (_scope, input) => {
+      const id = messages.length + 1;
+      const saved = row(id, { ...input, author: 'user', delivery: 'accepted', progress: { phase: 'active' } });
+      messages.push(saved);
+      return { ok: true, value: saved };
+    });
+    await settle();
+    const pane = feed.list()!;
+    for (const text of ['Check the charge', 'Read the receipt', 'Look at the order', 'Check the email']) {
+      expect(feed.send(pane, text)).toBe(true);
+    }
+    feed.edit(main, 'Keep writing');
+    await settle();
+    const inputs = bridge.leadSendMessage.mock.calls.map(([, input]) => input);
+    expect(inputs).toHaveLength(4);
+    expect(new Set(inputs.map(input => input.requestId)).size).toBe(4);
+    for (const input of inputs) expect(Object.keys(input).sort()).toEqual(['leadId', 'requestId', 'text']);
+    for (const source of [3, 2, 4]) {
+      const result = messages.length + 1;
+      messages[source - 1] = { ...messages[source - 1]!, delivery: 'completed', progress: undefined,
+        response: { sourceMessageId: source, resultMessageId: result } };
+      messages.push(row(result, { response: { sourceMessageId: source } }));
+      leadsRevision.update(value => value + 1); await settle();
+    }
+    expect(feed.thread()).toBeNull();
+    expect(feed.draft(main)).toBe('Keep writing');
+    expect(pane.page()?.messages.map(message => message.id)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(pane.page()?.messages[0]?.progress?.phase).toBe('active');
+    expect(open).not.toHaveBeenCalled();
+    feed.openResult(pane, messages[1]!);
+    expect(open).toHaveBeenCalledExactlyOnceWith('lead', { leadId: 7, destination: { messageId: 6, sourceMessageId: 2 } });
+    expect(bridge.leadSendMessage).toHaveBeenCalledTimes(4);
+  });
+
+  it('sends a thread follow-up only to its original root with no extra options', async () => {
+    const { feed, bridge } = setup();
+    feed.open(thread);
+    await settle();
+    const pane = feed.thread()!;
+    expect(feed.send(pane, 'Next step')).toBe(true);
+    await settle();
+    expect(bridge.leadSendMessage).toHaveBeenCalledExactlyOnceWith('scope', {
+      leadId: 7, rootId: 12, requestId: expect.any(String), text: 'Next step',
+    });
+  });
+
+  it('jumps to the exact main reply even when the answer is older than the newest page', async () => {
+    const { feed, bridge, open } = setup();
+    const source = row(12, { author: 'user', delivery: 'completed', lastReplyId: 99,
+      response: { sourceMessageId: 12, resultMessageId: 15 } });
+    const reply = row(15, { response: { sourceMessageId: 12 } });
+    bridge.leadMessages.mockResolvedValueOnce(page([source]));
+    await settle();
+    feed.edit(main, 'Keep this draft');
+    feed.openResult(feed.list()!, source);
+    const destination = { messageId: 15, sourceMessageId: 12 };
+    expect(open).toHaveBeenCalledExactlyOnceWith('lead', { leadId: 7, destination });
+    bridge.leadMessages.mockImplementation(async (_scope, input) => input.before === 16 ? page([reply]) : page([row(99)]));
+    feed.enter(7, destination); await settle();
+    expect(bridge.leadMessages).toHaveBeenCalledWith('scope', { leadId: 7, view: 'main', before: 16, limit: 32 });
+    expect(feed.list()?.page()?.messages).toEqual([reply]);
+    expect(feed.list()?.jump).toBe(15);
+    expect(feed.list()?.historical()).toBe(true);
+    expect(feed.draft(main)).toBe('Keep this draft');
+    expect(feed.thread()).toBeNull();
+    expect(bridge.leadMarkRead).not.toHaveBeenCalled();
+    expect(bridge.leadSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale in-thread result source even when the reply ID and root match', async () => {
+    const { feed, bridge, scopeId, open } = setup();
+    const source = row(14, { author: 'user', rootId: 12, delivery: 'completed',
+      response: { sourceMessageId: 14, resultMessageId: 18 } });
+    const unrelated = row(18, { rootId: 12, response: { sourceMessageId: 13 } });
+    bridge.leadMessages.mockImplementation(async (_scope, input) => input.rootId
+      ? page([source, unrelated], row(12)) : page([row(12)]));
+    feed.open(thread); await settle();
+    const original = feed.thread()!;
+    feed.openResult(original, source);
+    const destination = { rootId: 12, messageId: 18, sourceMessageId: 14 };
+    expect(open).toHaveBeenCalledExactlyOnceWith('lead', { leadId: 7, destination });
+    feed.enter(7, destination); await settle();
+    expect(feed.thread()?.error()).toContain('unavailable');
+    expect(feed.thread()?.page()).toBeNull();
+    feed.openResult(original, source);
+    feed.open(thread); await settle();
+    scopeId.set('another lease');
+    feed.openResult(feed.thread()!, source);
+    expect(open).toHaveBeenCalledOnce();
+    expect(bridge.leadMarkRead).not.toHaveBeenCalled();
+    expect(bridge.leadSendMessage).not.toHaveBeenCalled();
+  });
+
+  it('does not navigate to the wrong original post on an older page', async () => {
+    const { feed, bridge } = setup();
+    const stale = row(14, { author: 'user', delivery: 'completed', response: { sourceMessageId: 14, resultMessageId: 91 } });
+    bridge.leadMessages.mockImplementation(async (_scope, input) => input.before === 15 ? page([stale]) : page([row(100)]));
+    feed.enter(7, { messageId: 14, resultMessageId: 18 }); await settle();
+    expect(feed.list()?.error()).toContain('unavailable');
+    expect(feed.list()?.page()).toBeNull();
+    expect(bridge.leadSendMessage).not.toHaveBeenCalled();
   });
 
   it('keeps a side question in its own lane and never steals a newer draft on acceptance', async () => {

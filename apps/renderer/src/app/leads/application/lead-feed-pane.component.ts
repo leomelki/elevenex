@@ -5,11 +5,12 @@ import { excerpt, LeadPublicContent } from './lead-public-content';
 import { ComposerComponent, MarkdownComponent } from '../../conversation';
 import { ButtonComponent, IconComponent, IconButtonComponent, SkeletonComponent } from '../../ui';
 import { LeadMarkComponent } from '../lead-mark.component';
+import { LeadDeliveryComponent } from './lead-delivery.component';
 import { FeedWindow, LeadFeedStore } from './lead-feed.store';
 import { LeadsWorkspace } from './leads-workspace';
 
 const deliveryLabels: Record<LeadMessageDelivery, string> = {
-  queued: 'Queued', dispatching: 'Sending', accepted: 'Working', completed: 'Sent',
+  queued: 'Message saved', dispatching: 'Sending', accepted: 'Received', completed: 'Sent',
   failed: 'Failed', unconfirmed: 'Unconfirmed',
 };
 
@@ -27,7 +28,7 @@ export interface MessageCardContext { $implicit: ReturnType<typeof messageCards>
 @Component({
   selector: 'ex-lead-feed-pane',
   imports: [DatePipe, NgTemplateOutlet, ComposerComponent, MarkdownComponent, ButtonComponent, IconButtonComponent,
-    IconComponent, SkeletonComponent, LeadMarkComponent],
+    IconComponent, SkeletonComponent, LeadMarkComponent, LeadDeliveryComponent],
   templateUrl: './lead-feed-pane.component.html',
   styleUrl: './lead-feed-pane.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -43,6 +44,9 @@ export class LeadFeedPaneComponent {
   readonly cards = input.required<TemplateRef<MessageCardContext>>();
   readonly reply = output<LeadMessage>();
   readonly back = output<void>();
+  readonly showRootStatus = input(false);
+  readonly activityRequested = output<LeadMessage>();
+  readonly taskRequested = output<string>();
   protected readonly feed = inject(LeadFeedStore);
   protected readonly model = inject(LeadsWorkspace);
   private readonly viewport = viewChild.required<ElementRef<HTMLElement>>('viewport');
@@ -69,14 +73,26 @@ export class LeadFeedPaneComponent {
     : this.side() ? 'Ask a side question' : 'Message the lead');
   protected readonly local = computed(() => this.index() ? [] : this.feed.pending(this.target()));
   protected readonly draft = computed(() => this.feed.draft(this.target()));
+  protected readonly blocked = computed(() => !this.feed.canSend(this.lane()) || this.draft().length > 16000 || this.feed.full());
   protected readonly messages = computed(() => {
     const page = this.lane().page();
     if (!page) return [];
     const items = this.index() ? [...page.messages].reverse().sort((a, b) =>
       Number(!!b.unreadCount) - Number(!!a.unreadCount)) : page.messages;
-    return items.map(message => ({ message, title: this.index() ? excerpt(message.text) : '',
-      preview: excerpt(message.lastReplyPreview ?? ''), cards: { $implicit: { ...messageCards(message),
-      isNew: this.lane().liveIds().has(message.id) } } }));
+    const sources = new Map(items.map(item => [item.id, item]));
+    if (page.root) sources.set(page.root.id, page.root);
+    return items.map(message => {
+      const response = message.response;
+      const source = response && message.author === 'lead' ? sources.get(response.sourceMessageId) : undefined;
+      const task = response?.taskId ? this.model.leads.selectedDetail()?.entries.find(entry =>
+        entry.taskId === response.taskId && entry.agentSessionId && entry.stage !== 'released') : undefined;
+      return {
+        message, title: this.index() ? excerpt(message.text) : '',
+        source: source && !source.side && source.author === 'user' ? excerpt(source.text) : '',
+        task, preview: excerpt(message.lastReplyPreview ?? ''),
+        cards: { $implicit: { ...messageCards(message), isNew: this.lane().liveIds().has(message.id) } },
+      };
+    });
   });
   protected readonly delivery = deliveryLabels;
   protected readonly content = new LeadPublicContent(() => this.target().leadId, () => this.feed.active());
@@ -238,6 +254,7 @@ export class LeadFeedPaneComponent {
     if (first) lane.position.anchor = {
       id: Number(first.dataset['message']), offset: first.getBoundingClientRect().top - top,
       count: page.messages.length, before: cursor && cursor < Number.MAX_SAFE_INTEGER ? cursor + 1 : undefined,
+      live: !lane.historical() && !this.index(),
     };
   }
 
@@ -257,6 +274,27 @@ export class LeadFeedPaneComponent {
     viewport.focus({ preventScroll: true });
     if (this.lane().historical() || this.lane().error()) void this.feed.load(this.lane(), false, true);
     else { viewport.scrollTop = viewport.scrollHeight; this.scrolled(); }
+  }
+
+  /** A result links to one public request in this thread. Outside the loaded
+   * window use the same verified message jump as Overview. */
+  protected showSource(result: LeadMessage): void {
+    const lane = this.lane(), page = lane.page(), rootId = lane.target.rootId;
+    const id = result.response?.sourceMessageId;
+    if (!id || result.rootId !== (rootId ?? null) || result.side || result.author !== 'lead' ||
+        !this.feed.active() || !page?.messages.includes(result) || !this.model.leads.scopeId() ||
+        lane.pageScope() !== this.model.leads.scopeId() || result.leadId !== this.model.leads.selectedLeadId()) return;
+    const source = page.messages.find(item => item.id === id);
+    if (!source) {
+      this.model.leads.open('lead', { leadId: result.leadId, destination: { rootId, messageId: id, resultMessageId: result.id } });
+      return;
+    }
+    if (source.side || source.author !== 'user' || source.leadId !== result.leadId ||
+        (source.response?.resultMessageId !== undefined && source.response.resultMessageId !== result.id)) return;
+    const row = this.viewport().nativeElement.querySelector<HTMLElement>('[data-message="' + id + '"]');
+    if (!row) return;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
   }
 
   protected submit(text: string): void {

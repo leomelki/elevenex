@@ -6,7 +6,7 @@ import {
   OnApplicationBootstrap,
   OnModuleDestroy,
 } from '@nestjs/common';
-import { and, asc, count, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNull, ne } from 'drizzle-orm';
 import type { LeadInput } from '@elevenex/shared';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -14,7 +14,6 @@ import { getElevenexDataRoot } from '../config/app-data-paths.js';
 import { isLeadDirectory } from '../workspaces/lead-directory.js';
 import { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import {
-  appSettings,
   orchestratorLaunches as launches,
   orchestrators as leads,
   orchestratorPlanEntries as entries,
@@ -34,11 +33,11 @@ import { sessionAgentPrompt } from '../sessions/session-agent-message.js';
 import { assignmentText } from './instructions.js';
 import { defaultLeadTitle } from './lead-title.js';
 import { MessageStoreService } from './message-store.service.js';
+import { leadCapacity } from './lead-capacity.js';
 
 type Launch = typeof launches.$inferSelect;
 type Lead = typeof leads.$inferSelect;
 type Entry = typeof entries.$inferSelect;
-const activeStages = ['starting', 'working'] as const;
 @Injectable()
 export class OrchestratorLaunches
   implements OnApplicationBootstrap, OnModuleDestroy
@@ -177,34 +176,9 @@ export class OrchestratorLaunches
             ? dep.stage !== 'merged'
             : !['reported', 'ready', 'merged', 'closed'].includes(dep.stage),
         );
-        const active = tx
-          .select({ n: count() })
-          .from(entries)
-          .where(
-            and(
-              eq(entries.orchestratorId, lead.id),
-              inArray(entries.stage, [...activeStages]),
-            ),
-          )
-          .get()!.n;
-        const machine = tx
-          .select({ n: count() })
-          .from(entries)
-          .where(inArray(entries.stage, [...activeStages]))
-          .get()!.n;
-        const maximum =
-          tx
-            .select({ n: appSettings.leadsMaxRunningAgents })
-            .from(appSettings)
-            .limit(1)
-            .get()?.n ?? 12;
         const reason = waiting.length
           ? `waiting_for:${waiting.map((r) => r.entryKey).join(',')}`
-          : active >= lead.taskLimit
-            ? 'lead_limit'
-            : machine >= maximum
-              ? 'machine_limit'
-              : null;
+          : leadCapacity(tx, lead).reason;
         if (reason) {
           if (reason !== current.queueReason) {
             tx.update(entries)

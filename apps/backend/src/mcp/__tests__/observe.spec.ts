@@ -5,7 +5,10 @@ import { DeepLinkBuilder } from '../deep-link/deep-link.builder.js';
 import type { ToolContext } from '../tool-registry/tool.types.js';
 import { ToolError } from '../tool-registry/tool.types.js';
 import { sessionStatusTool } from '../tools/observe/session-status.tool.js';
-import { readSessionTool } from '../tools/observe/read-session.tool.js';
+import {
+  leadReadSessionTool,
+  readSessionTool,
+} from '../tools/observe/read-session.tool.js';
 import { textSearchTool } from '../tools/observe/text-search.tool.js';
 import { readFileTool } from '../tools/observe/read-file.tool.js';
 import { changeReviewTool } from '../tools/observe/change-review.tool.js';
@@ -318,6 +321,82 @@ describe('observe tool group', () => {
       };
       return { sessions: sessionsMock(), conversationExport };
     }
+
+    it('starts Lead inspection at the latest turn and preserves independent history and coding cursors', async () => {
+      const turns = [
+        makeTurn('earlier', 'old'),
+        makeTurn('latest', 'verified'),
+      ];
+      const ctx = makeCtx(exportMock(turns));
+      const args = {
+        transcript: true,
+        sessionId: 7,
+        precision: 'small' as const,
+        includeChanges: false,
+        includeIds: false,
+      };
+      const latest = await leadReadSessionTool.handler(args, ctx);
+      expect(latest.data).toMatchObject({
+        firstTurn: 2,
+        omittedEarlierTurns: 1,
+        newTurns: 1,
+      });
+      expect(JSON.stringify(latest.data)).toContain('verified');
+      expect(JSON.stringify(latest.data)).not.toContain('earlier');
+      expect((await leadReadSessionTool.handler(args, ctx)).data).toMatchObject(
+        { newTurns: 0 },
+      );
+      const history = await leadReadSessionTool.handler(
+        { ...args, history: true },
+        ctx,
+      );
+      expect(history.data).toMatchObject({ firstTurn: 1 });
+      expect(JSON.stringify(history.data)).toContain('earlier');
+      expect(history.truncated).toBe(true);
+      expect(
+        (await leadReadSessionTool.handler({ ...args, history: true }, ctx))
+          .data,
+      ).toMatchObject({ firstTurn: 2 });
+      expect((await readSessionTool.handler(args, ctx)).data).toMatchObject({
+        firstTurn: 1,
+        newTurns: 2,
+      });
+      turns.push(makeTurn('next', 'finished'));
+      expect((await leadReadSessionTool.handler(args, ctx)).data).toMatchObject(
+        { firstTurn: 3, newTurns: 1, delta: true },
+      );
+      expect(
+        (await leadReadSessionTool.handler({ ...args, refresh: true }, ctx))
+          .data,
+      ).toMatchObject({ firstTurn: 3, omittedEarlierTurns: 2 });
+    });
+
+    it('pages a long latest Lead turn by explicit cursor without replaying previous turns', async () => {
+      const services = exportMock([
+        makeTurn('previous', 'old'),
+        makeTurn('now', 'a'.repeat(3200) + 'DONE'),
+      ]);
+      const ctx = makeCtx(services, { mcpSessionId: undefined });
+      const args = {
+        transcript: true,
+        sessionId: 7,
+        precision: 'small' as const,
+        includeChanges: false,
+        includeIds: false,
+      };
+      const first = await leadReadSessionTool.handler(args, ctx);
+      const { cursor, markdown } = first.data as {
+        cursor: string;
+        markdown: string;
+      };
+      expect(first.truncated).toBe(true);
+      expect(markdown).toHaveLength(3000);
+      expect(markdown).not.toContain('previous');
+      const last = await leadReadSessionTool.handler({ ...args, cursor }, ctx);
+      expect(last.truncated).toBe(false);
+      expect(last.data).toMatchObject({ continued: true });
+      expect(JSON.stringify(last.data)).toContain('DONE');
+    });
 
     it('first call returns full session (delta=false) and sets the cursor', async () => {
       const turns = [makeTurn('hi', 'hello'), makeTurn('bye', 'goodbye')];

@@ -17,9 +17,11 @@
 </nav>
 <div class="panes">
   @if (feed.list(); as list) {
-    <ex-lead-feed-pane #mainPane class="main-pane" [class.covered]="compact() && !!feed.thread()" [lane]="list" [cards]="cards()" (reply)="open($event)" />
+    <ex-lead-feed-pane #mainPane class="main-pane" [class.covered]="compact() && !!feed.thread()" [lane]="list" [cards]="cards()"
+      (activityRequested)="activityRequested.emit($event)" (taskRequested)="taskRequested.emit($event)" (reply)="open($event)" />
   }
   @if (feed.thread(); as thread) {
-    <ex-lead-feed-pane #threadPane class="thread-pane" [class.split]="!compact()" [lane]="thread" [cards]="cards()" (back)="close()" />
+    <ex-lead-feed-pane #threadPane class="thread-pane" [class.split]="!compact()" [lane]="thread" [cards]="cards()"
+      [showRootStatus]="showRootStatus()" (activityRequested)="activityRequested.emit($event)" (taskRequested)="taskRequested.emit($event)" (back)="close()" />
   }
 </div>

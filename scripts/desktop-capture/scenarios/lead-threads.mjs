@@ -66,7 +66,7 @@ export default async function* (capture) {
   await show(thread + ' .local .problem button');
   await capture.fill(reply, 'Show what happens after 24 hours, too.');
   await go(thread + ' .local .problem button:first-of-type');
-  await capture.waitFor(css => document.querySelector(css)?.textContent.includes('Queued'), thread);
+  await capture.waitFor(css => document.querySelector(css)?.textContent.includes('Message saved'), thread);
   await value(reply, 'Show what happens after 24 hours, too.');
   const sent = await capture.component('ex-leads-workspace-demo', demo => demo.fixture.feed.sent);
   assert.equal(sent.length, 2);
@@ -90,7 +90,7 @@ export default async function* (capture) {
   await checkFit();
   yield { name: 'lead-side-question', selector: workspace, inspect: [thread, reply] };
   await capture.press('Enter');
-  await capture.waitFor(css => document.querySelector(css)?.textContent.includes('Queued'), thread);
+  await capture.waitFor(css => document.querySelector(css)?.textContent.includes('Message saved'), thread);
   const last = await capture.component('ex-leads-workspace-demo', demo => demo.fixture.feed.sent.at(-1));
   assert.equal(last.side, true);
   assert.equal(last.rootId, 11);
@@ -105,7 +105,7 @@ export default async function* (capture) {
   await capture.fill(reply, 'A draft for later');
   await go(receipt + ' button:first-of-type');
   await value(reply, 'A draft for later');
-  await capture.waitFor(css => document.querySelector(css)?.textContent.includes('Queued'), thread);
+  await capture.waitFor(css => document.querySelector(css)?.textContent.includes('Message saved'), thread);
   const resent = await capture.component('ex-leads-workspace-demo', demo => demo.fixture.feed.sent.at(-1));
   assert.notEqual(resent.requestId, last.requestId);
   assert.deepEqual({ ...resent, requestId: last.requestId }, last);

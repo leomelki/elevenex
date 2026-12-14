@@ -19,7 +19,10 @@ import { submitSessionPrompt } from '../mcp/tools/drive/session-prompt-delivery.
 import { untilSessionDeadline } from '../mcp/tools/session-deadline.js';
 import { latestConversationReply } from './conversation-export.service.js';
 import { sessionAssignmentReply } from './session-assignment-reply.js';
-import { LEAD_HANDOFF_GUIDANCE } from '../orchestrators/instructions.js';
+import {
+  LEAD_HANDOFF_GUIDANCE,
+  LEAD_WAIT_GUIDANCE,
+} from '../orchestrators/instructions.js';
 import { DEFERRED_LEAD_WAKE } from '../orchestrators/host-availability.js';
 import { AgentRuntimeRegistryService } from './agent-runtime-registry.service.js';
 import type {
@@ -433,25 +436,41 @@ export class SessionCompletionNoticesService
       const lines = ready
         .filter((row) => claimed.includes(row.id))
         .map((row) => {
-          if (row.orchestratorId) return `[${row.kind} #${row.id}] ${row.payload?.slice(0, Math.floor(1800 / claimed.length)) ?? ''}`;
+          if (row.orchestratorId) {
+            const source = [
+              `sessionId=${row.sessionId}`,
+              row.entryKey && `entryKey=${row.entryKey}`,
+              row.taskId && `taskId=${row.taskId}`,
+              row.ownershipVersion !== null &&
+                `ownershipVersion=${row.ownershipVersion}`,
+              row.pendingActionKey &&
+                row.pendingActionKey.length <= 240 &&
+                `pendingActionKey=${JSON.stringify(row.pendingActionKey)}`,
+            ].filter(Boolean);
+            const summary =
+              row.payload?.slice(0, Math.floor(1800 / claimed.length)) ?? '';
+            return `[${row.kind} #${row.id}] ${source.join(' ')} · read_report(eventId=${row.id})\n${summary}`;
+          }
           const reply = replies.get(row.id)?.content?.trim();
           return delegationOutcomeLine(row.sessionId, row.outcome, row.id, reply, replyLimit);
         });
       const leadUpdate = ready.some(row => row.orchestratorId && claimed.includes(row.id));
       const wakeId=leadUpdate?randomUUID():undefined;
       if(wakeId)this.outbox.bindWake(claimed,wakeId);
-      const text = leadUpdate ? [
-        `[Elevenex lead update ${wakeId}]`,
-        ...lines,
-        'Read lead_board for current ownership and unresolved decisions.',
-        'This is a background update. Handle routine coordination silently. Do not repeat worker progress or reports to the person.',
-        LEAD_HANDOFF_GUIDANCE,
-      ].join('\n\n') : [
-          DELEGATION_UPDATE_HEADER,
-        ...requested.map(delegationDecisionLine),
-        ...lines,
-          DELEGATION_UPDATE_GUIDANCE,
-      ].join('\n\n');
+      const text = leadUpdate
+        ? [
+            `[Elevenex lead update ${wakeId}]`,
+            ...lines,
+            'Handle routine coordination silently. Use the supplied facts. Open evidence only if needed. Permissions require ask_user.',
+            LEAD_HANDOFF_GUIDANCE,
+            LEAD_WAIT_GUIDANCE,
+          ].join('\n\n')
+        : [
+            DELEGATION_UPDATE_HEADER,
+            ...requested.map(delegationDecisionLine),
+            ...lines,
+            DELEGATION_UPDATE_GUIDANCE,
+          ].join('\n\n');
       const message = leadUpdate ? text : sessionAgentPrompt(
         text,
         {

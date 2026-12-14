@@ -54,6 +54,38 @@ em { font-size: var(--text-caption-size); font-weight: 600; color: var(--attenti
 .latest { flex: none; align-self: center; margin-top: var(--space-1); }
 .local p { white-space: pre-wrap; font-size: var(--text-body-size); line-height: var(--text-body-line); }
 .local { background: var(--surface-sunken); }
+.source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--ink-muted);
+  font-size: var(--text-caption-size);
+  line-height: var(--text-caption-line);
+}
+.source ex-icon, .source strong { flex: none; }
+.source {
+  background: none;
+  border: none;
+  border-radius: var(--radius-xs);
+  padding: var(--space-1) 0;
+  text-align: left;
+  max-width: 100%;
+  cursor: pointer;
+}
+.source strong, .source ex-icon { color: var(--accent); }
+.source span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source:hover strong { text-decoration: underline; }
+.source:disabled { opacity: .5; cursor: default; }
+.root:focus { box-shadow: var(--focus-ring); }
+.result {
+  display: inline-flex; align-items: center; gap: var(--space-1);
+  min-height: var(--space-6); padding: 0 var(--space-1); cursor: pointer;
+  font-size: var(--text-caption-size); font-weight: var(--text-title-weight);
+  background: transparent; border: 0; border-radius: var(--radius-sm); color: var(--accent);
+}
+.result:hover:not(:disabled) { background: var(--accent-soft); }
+.result:disabled { opacity: .45; cursor: default; }
+.root .result { margin-top: var(--space-1); }
 .problem, .byline .problem:not(.you) { flex-wrap: wrap; color: var(--danger); overflow-wrap: anywhere; }
 .byline .state.problem { background: var(--danger-soft); }
 @container pane (max-width: 540px) {

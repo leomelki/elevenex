@@ -7,6 +7,9 @@ import { invalidResponse, requestBackendJson } from './transport';
 
 function matchesMessagePage(input: LeadMessagesInput, page: LeadMessagePage): boolean {
   const { root, messages, nextBefore } = page;
+  if (input.checkMessageId !== undefined &&
+      (messages.length !== 1 || messages[0]?.id !== input.checkMessageId || messages[0].author !== 'user'))
+    return false;
   if (root?.id !== input.rootId || (root && (root.leadId !== input.leadId || root.rootId !== null)))
     return false;
   const side = input.view === undefined ? root?.side ?? false : input.view === 'side';
@@ -62,6 +65,7 @@ export function registerOrchestratorIpc(
       const body = {
         input,
         ...(name === 'leadsGet' && { leadHostVersion: 1 }),
+        ...(name === 'leadSendMessage' && { leadResponseVersion: 1 }),
         ...((name === 'leadsGet' || name === 'workStartAgentCatalog') && { antigravityLeads: true }),
       };
       return client.execute(

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, TemplateRef, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, TemplateRef, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import type { LeadMessage, LeadMessageView } from '@elevenex/shared';
 import { IconComponent } from '../../ui';
 import { LeadFeedPaneComponent, type MessageCardContext } from './lead-feed-pane.component';
@@ -17,6 +17,8 @@ export class LeadFeedComponent {
   readonly leadId = input.required<number>();
   readonly active = input.required<boolean>();
   readonly cards = input.required<TemplateRef<MessageCardContext>>();
+  readonly activityRequested = output<LeadMessage>();
+  readonly taskRequested = output<string>();
   protected readonly feed = inject(LeadFeedStore);
   protected readonly model = inject(LeadsWorkspace);
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
@@ -28,6 +30,11 @@ export class LeadFeedComponent {
   private frame = 0;
   protected readonly view = computed(() => this.feed.list()?.target.view ?? 'main');
   protected readonly compact = signal(false);
+  protected readonly showRootStatus = computed(() => {
+    const rootId = this.feed.thread()?.target.rootId;
+    return this.compact() || this.view() !== 'main' ||
+      !this.feed.list()?.page()?.messages.some(message => message.id === rootId);
+  });
   protected readonly otherIssue = computed(() => {
     const pane = this.feed.thread() ?? this.feed.list();
     return this.feed.issues().find(({ input }) => pane?.target.view === 'threads' ||

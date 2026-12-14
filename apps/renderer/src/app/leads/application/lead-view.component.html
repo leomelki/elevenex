@@ -103,7 +103,8 @@
   }
   @if (chat() && earlierSessionId() === null && detail(); as detail) {
     @if (detail.total || detail.goalCompletedAt || detail.walkthrough || detail.goal !== detail.title || detail.state === 'paused') {
-      <ex-lead-status [detail]="detail" [active]="active()" [messages]="threaded()" (reveal)="revealUpdate()" />
+      <ex-lead-status [detail]="detail" [active]="active()" [messages]="threaded()"
+        (openTask)="openTask($event)" (reveal)="revealUpdate()" />
     }
   }
   <!-- Always present (hidden by CSS while empty) so the last card's leave animation can play. -->
@@ -147,10 +148,11 @@
       <button exButton size="sm" (click)="leads.openLead(lead.id)">Open lead</button>
     </section>
   } @else if (chat() && showingFeed()) {
-    <ex-lead-feed [leadId]="lead.id" [active]="active()" [cards]="leadAfter" />
+    <ex-lead-feed [leadId]="lead.id" [active]="active()" [cards]="leadAfter"
+      (activityRequested)="inspectDelivery($event)" (taskRequested)="openTask($event)" />
   } @else if (chat(); as selection) {
     @if (threaded()) {
-      <div class="lead-notice"><span>Activity and agent settings</span><button exButton size="sm" (click)="toggleActivity()">Back to messages</button></div>
+      <div class="lead-notice"><span>Activity and agent settings</span><button exButton size="sm" data-back-to-messages (click)="toggleActivity()">Back to messages</button></div>
     }
     <ex-session-chat [selection]="selection" [active]="active()" [machineName]="machineName()" [outageSince]="workspace.asOf()" [reconnectAction]="reconnectAction()" (reconnectRequested)="reconnectRequested.emit()" [streamAvailable]="workspace.chatStreamScopeId() === selection.scopeId"
       [hostManagesMessages]="threaded()"

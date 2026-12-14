@@ -9,7 +9,7 @@ export class LeadFeedFixture {
   readonly sent: LeadSendMessageInput[] = [];
   failNextSend = false;
   readonly reads: LeadMarkReadInput[] = [];
-  private readonly rows: LeadMessage[] = [
+  protected readonly rows: LeadMessage[] = [
     message(1, 52, 'user', 'Make checkout retries safe and drop the legacy coupon flow. Keep the mobile checkout working.'),
     message(2, 48, 'lead', 'I split the work into four tasks. The retry fix and checkout tests can run together. I’ll hold the docs until the API changes settle.'),
     message(3, 42, 'user', 'What happens if a customer double taps Pay?', { rootId: 2 }),
@@ -55,7 +55,7 @@ export class LeadFeedFixture {
     if (saved) return { ok: true, value: saved };
     if (this.failNextSend) {
       this.failNextSend = false;
-      return { ok: false, error: { code: 'http', status: 409, message: 'The queue is full. Try again.' } };
+      return { ok: false, error: { code: 'http', status: 409, message: 'This message could not be sent. Try again.' } };
     }
     const value = message((this.rows.at(-1)?.id ?? 0) + 1, 0, 'user', input.text, { leadId: input.leadId, rootId: input.rootId ?? null,
       delivery: 'queued', side: !!input.side, requestId: input.requestId });

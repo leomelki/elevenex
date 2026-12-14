@@ -186,6 +186,9 @@ export interface AgentPromptOptions {
   /** Desktop persists its dispatch fence immediately before the runtime accepts or writes this prompt. */
   beforeDispatch?: (disposition?: AgentPromptDisposition) => void;
   onAccepted?: (disposition: AgentPromptDisposition) => void;
+  /** Optional fast path for a provider-confirmed final on this exact native
+   * prompt. Missing evidence is recovered from persisted history instead. */
+  onTurnFinal?: (promptId: string, text: string) => void;
 }
 
 /** Set by desktop chat handlers, never copied from prompt request bodies. */
@@ -195,6 +198,8 @@ export interface AgentRuntimeProviderBase extends EventEmitter {
   readonly info: AgentRuntimeProviderInfo;
 
   getHistory(sessionId: number, options?: { changeDetails?: 'summary' }): Promise<AgentTranscriptItem[]>;
+  /** Some providers report idle before releasing the previous prompt's slot. */
+  pendingTurnRelease?(sessionId: number): Promise<void> | undefined;
   /** initialize=false permits pre-start selection without creating a native conversation. */
   getRuntimeState(
     sessionId: number,

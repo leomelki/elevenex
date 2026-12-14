@@ -4,7 +4,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import type { LeadMessage, LeadMessagesInput } from '@elevenex/shared';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import {
   leadMessages,
   orchestratorTurns as turns,
@@ -161,17 +161,19 @@ export class LeadPublications {
             0,
             64000,
           ) ?? '';
+        let resultId = postId;
         if (postId) {
           if (hasCards) this.messages.addCards(leadId, postId, cards);
         } else if (publish && (text || hasCards)) {
-          this.messages.publish({
+          resultId = this.messages.publish({
             leadId,
             requestId: 'turn:' + current.id,
             rootId: source?.rootId ?? undefined,
             text,
             ...(hasCards ? { cards } : {}),
-          });
+          }).id;
         }
+        let resultMessageId: number | undefined;
         if (source) {
           const error =
             failure ||
@@ -185,6 +187,29 @@ export class LeadPublications {
             error ? 'failed' : 'completed',
             { error },
           );
+          // Explicit posts can deliberately target another discussion.
+          // Only a reply in the source lane gets a reciprocal jump.
+          if (!error && resultId && resultId > source.id) {
+            const linked = tx
+              .update(leadMessages)
+              .set({
+                hostSessionId: current.sessionId,
+                promptId: current.promptId,
+              })
+              .where(
+                and(
+                  eq(leadMessages.id, resultId),
+                  eq(leadMessages.leadId, leadId),
+                  eq(leadMessages.author, 'lead'),
+                  eq(leadMessages.side, false),
+                  source.rootId === null
+                    ? isNull(leadMessages.rootId)
+                    : eq(leadMessages.rootId, source.rootId),
+                ),
+              )
+              .run().changes;
+            if (linked) resultMessageId = resultId;
+          }
         }
         if (wakeId)
           tx.update(notices)
@@ -207,7 +232,15 @@ export class LeadPublications {
             )
             .run();
         tx.update(turns)
-          .set({ delivery: { ...delivery, completed: true } })
+          .set({
+            delivery: {
+              ...delivery,
+              resultMessageId,
+              publicProgress: undefined,
+              syncingAt: undefined,
+              completed: true,
+            },
+          })
           .where(eq(turns.id, current.id))
           .run();
         return true;

@@ -1,10 +1,12 @@
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
 import type { DrizzleDB } from '../database/database.provider.js';
 import {
   leadMessages,
+  leadParallelRequests,
   orchestratorLaunches as launches,
   orchestrators as leads,
+  orchestratorTurns as turns,
   sessionCompletionNotices as notices,
 } from '../database/schema/index.js';
 import { bindOrchestratorTurn, latestLeadTurn } from './chat-records.js';
@@ -26,10 +28,16 @@ export function pendingHostWork(
       delivery: leadMessages.delivery,
     })
     .from(leadMessages)
+    .leftJoin(
+      leadParallelRequests,
+      eq(leadParallelRequests.messageId, leadMessages.id),
+    )
     .where(
       and(
+        isNull(leadParallelRequests.messageId),
         eq(leadMessages.leadId, leadId),
         eq(leadMessages.side, false),
+        eq(leadMessages.author, 'user'),
         eq(leadMessages.hostSessionId, sessionId),
         inArray(leadMessages.delivery, [
           'accepted',
@@ -76,6 +84,42 @@ export function pendingHostWork(
 }
 
 export type HostWork = NonNullable<ReturnType<typeof pendingHostWork>>;
+
+/** A native prompt receipt and its exact public message constitute durable
+ * acceptance, even for rows older engines later labelled unconfirmed. */
+export function boundHumanTurn(work: HostWork) {
+  const { active, turn, unfinished } = work;
+  if (
+    !turn ||
+    !active ||
+    !unfinished ||
+    unfinished.wakeId ||
+    unfinished.leadId !== work.leadId ||
+    unfinished.messageId !== active.id ||
+    active.promptId !== turn.promptId ||
+    turn.promptId.startsWith('claim:')
+  )
+    return;
+  return turn;
+}
+
+export function markReplySyncing(db: DrizzleDB, work: HostWork): boolean {
+  const turn = boundHumanTurn(work);
+  if (!turn?.delivery || turn.delivery.syncingAt) return false;
+  return (
+    db
+      .update(turns)
+      .set({
+        delivery: {
+          ...turn.delivery,
+          syncingAt: new Date().toISOString(),
+          publicProgress: undefined,
+        },
+      })
+      .where(eq(turns.id, turn.id))
+      .run().changes > 0
+  );
+}
 
 /** Only an exact native receipt proves a launch or a missed message_start.
  * Never adopt another conversation's latest answer after a restart. */

@@ -114,6 +114,31 @@ The provider still supplies the complete source snapshot for history reads.
 
 The optional `leads` capability on the workspace revision enables named, scope-bound operations for lead creation, ownership, decisions and briefs. The per-window store tracks `leadsRevision` independently of ordinary workspace updates. Bounded `leadChanges` identify affected detail windows and decision or history collections. A client that missed a revision reconciles its visible pages. Lead checkouts stay out of task pages. The [Leads engine guide](../apps/backend/src/orchestrators/README.md) describes the durable records, role boundary and supported host.
 
+The existing `leadMessages` page can report per-message `progress` for a
+public human request. A delivery remains accepted while its final reply is
+being synchronized. Ordinary history reads never start recovery. The explicit
+status action sends `checkMessageId` with `view: 'main'`, the original thread
+root if applicable, `before: id + 1` and `limit: 1`. The engine verifies the
+exact public source and coalesces overlapping checks. It waits briefly for a
+fresh receipt and signals later changes through the existing Lead revision.
+Only a new human submission invokes `leadSendMessage`. The client never
+resends a claimed message to discover its status.
+
+A public message uses the same `leadSendMessage` input whether the host is
+idle or busy. Desktop main includes an internal version marker so older
+desktops keep their original delivery order. The engine can run independent
+messages concurrently within the Lead's resource and approval limits. A
+follow-up in the same thread waits for earlier replies. Side questions
+remain isolated.
+
+Public messages can include a `response` with a stable `sourceMessageId`,
+the exact `resultMessageId` on a completed source, and an optional worker
+`taskId`. Main answers stay on main and thread answers stay under the original
+root. Either end can be outside the current page. Open the exact public
+message using its ID and original root, then check both identities. A newer
+reply in the same discussion does not change this link. The existing
+`progress` field can give a public reason when the user needs to wait.
+
 ### Task changes review
 
 Engines advertising `taskReview` serve task-scoped file lists and diff pages

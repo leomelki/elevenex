@@ -21,10 +21,16 @@
   <section class="viewport" #viewport tabindex="0" [attr.aria-label]="title()" (scroll)="scrolled()">
     <div class="column">
       @if (page?.root; as root) {
-        <div class="root">
+        <div class="root" [attr.data-thread-root]="root.id" tabindex="-1">
           <div class="byline"><ex-icon name="chat" [size]="14" /> {{ root.author === 'lead' ? 'Lead' : 'You' }} <time [attr.datetime]="root.createdAt">{{ root.createdAt | date:'MMM d, HH:mm' }}</time></div>
           <ex-markdown [source]="root.text" [copiedCode]="content.copied()" (copyCode)="content.copy($event)" (openLink)="content.open($event)" (openFile)="content.open($event)" (openPage)="content.open($event)" />
           @if (!root.text) { <p>Shared a decision or work update</p> }
+          @if (showRootStatus() && root.response?.resultMessageId) {
+            <ng-container [ngTemplateOutlet]="resultLink" [ngTemplateOutletContext]="{ $implicit: root }" />
+          }
+          @if (showRootStatus() && !root.side && root.author === 'user' && root.delivery) {
+            <ex-lead-delivery [message]="root" [lane]="stream" (activityRequested)="activityRequested.emit($event)" />
+          }
         </div>
       }
       @if (!page && !stream.error()) { <ex-skeleton variant="message" [count]="2" /> }
@@ -54,27 +60,49 @@
             <span class="preview"><ex-icon name="side-chat" [size]="14" />{{ message.replyCount }} {{ message.replyCount === 1 ? 'reply' : 'replies' }} <span>{{ row.preview }}</span></span>
           </button>
         } @else {
-          <article [attr.data-message]="message.id" [class.chosen]="chosen" tabindex="-1">
+          <article [attr.data-message]="message.id" [class.chosen]="chosen" tabindex="-1"
+            [attr.data-source-message-id]="message.response?.sourceMessageId">
             <div class="byline">
               @if (message.author === 'lead') { <ex-lead-mark size="sm" [hue]="model.header()?.project?.hue ?? 'steel'" /> Lead }
               @else { <span class="you"><ex-icon name="pencil" [size]="13" /></span> You }
               <time [attr.datetime]="message.createdAt">{{ message.createdAt | date:'MMM d, HH:mm' }}</time>
-              @if (message.delivery && message.delivery !== 'completed') {
+              @if (message.response?.resultMessageId) {
+                <ng-container [ngTemplateOutlet]="resultLink" [ngTemplateOutletContext]="{ $implicit: message }" />
+              }
+              @if (message.delivery && message.delivery !== 'completed' && (side() || message.delivery === 'failed')) {
                 <span class="state" [class.problem]="message.delivery === 'failed' || message.delivery === 'unconfirmed'">{{ delivery[message.delivery] }}</span>
               }
               @if (message.text) { <ex-icon-button class="copy" icon="copy" size="sm" label="Copy message" (pressed)="content.copy(message.text)" /> }
             </div>
             <div class="content">
+              @if (message.response && message.author === 'lead') {
+                <button type="button" class="source" data-open-source [disabled]="!model.leads.scopeId()"
+                  (click)="showSource(message)">
+                  <ex-icon name="side-chat" [size]="13" /><strong>{{ row.source ? 'In reply to' : 'View message' }}</strong>
+                  @if (row.source) { <span>{{ row.source }}</span> }
+                </button>
+              }
               @if (message.text) {
                 <ex-markdown [source]="message.text" [copiedCode]="content.copied()" (copyCode)="content.copy($event)" (openLink)="content.open($event)" (openFile)="content.open($event)" (openPage)="content.open($event)" />
               }
               @if (message.cards && !side()) { <ng-container [ngTemplateOutlet]="cards()" [ngTemplateOutletContext]="row.cards" /> }
-              @if (message.delivery === 'failed' || message.delivery === 'unconfirmed') {
+              @if (!side() && message.author === 'user' && message.delivery && message.delivery !== 'completed' && message.delivery !== 'failed') {
+                <ex-lead-delivery [message]="message" [lane]="stream" (activityRequested)="activityRequested.emit($event)" />
+              }
+              @if (row.task; as task) {
+                <button class="source" type="button" [attr.data-message-task]="task.taskId" [disabled]="closed() || !model.leads.scopeId()"
+                  (click)="taskRequested.emit('' + task.taskId)">
+                  <ex-icon name="layers" [size]="13" /><strong>Open task</strong><span>{{ task.title }}</span>
+                </button>
+              }
+              @if (message.delivery === 'failed' || (side() && message.delivery === 'unconfirmed')) {
                 <div class="problem" role="status">{{ message.error }}
                   @if (message.delivery === 'unconfirmed') {
                     <button exButton size="sm" variant="ghost" [disabled]="stream.loading() || !model.leads.scopeId()" (click)="feed.refresh()">Check delivery</button>
                   } @else if (message.author === 'user' && !closed()) {
-                    <button exButton size="sm" [disabled]="!feed.canResend(stream, message)" (click)="focusComposer(); feed.resend(stream, message)">Send again</button>
+                    @if (!message.response) {
+                      <button exButton size="sm" [disabled]="!feed.canResend(stream, message)" (click)="focusComposer(); feed.resend(stream, message)">Send again</button>
+                    }
                     <button exButton size="sm" variant="ghost" (click)="feed.edit(target(), draft() ? draft() + '\n' + message.text : message.text); focusComposer()">Copy to draft</button>
                   }
                 </div>
@@ -130,20 +158,26 @@
   } @else {
     <div class="writing">
       <ex-composer [draft]="draft()" (draftChange)="feed.edit(target(), $event)" [clearOnSubmit]="false"
-        [editorLabel]="label()" [placeholder]="label() + '…'" [submitLabel]="label()" [submitLabelVisible]="false"
+        [editorLabel]="label()" [placeholder]="label() + '…'" [submitLabel]="target().rootId ? 'Reply' : side() ? label() : 'Send'" [submitLabelVisible]="false"
         [showSettings]="false" [showTools]="false" [showDictation]="false" [mentionsEnabled]="false"
         [disabled]="!!sideReason()"
-        [submissionDisabled]="!feed.canSend(stream) || draft().length > 16000 || feed.full()" (submitted)="submit($event.text)">
+        [submissionDisabled]="blocked()" (submitted)="submit($event.text)">
         <span composerSettings class="hint" [class.problem]="draft().length > 16000 || feed.full()">
           @if (draft().length > 16000) { {{ draft().length - 16000 }} characters over limit }
           @else if (feed.full()) { Resolve unsent messages to send more }
           @else if (!model.leads.scopeId()) { Offline · draft kept }
           @else if (target().rootId) { <ex-icon name="side-chat" [size]="13" /> {{ side() ? 'Side question' : 'Thread only' }} }
           @else if (side()) { <ex-icon name="shield" [size]="13" /> Read only }
-          @else if (feed.summary()?.pendingCount) { <ex-icon name="clock" [size]="13" /> {{ feed.summary()?.pendingCount }} pending }
           @else { Shift + Enter for a new line }
         </span>
       </ex-composer>
     </div>
   }
 }
+<ng-template #resultLink let-source>
+  <button type="button" class="result" [attr.data-open-result]="source.response.resultMessageId"
+    [disabled]="!model.leads.scopeId() || stream.pageScope() !== model.leads.scopeId()"
+    (click)="feed.openResult(stream, source)">
+    <ex-icon name="side-chat" [size]="13" />View reply<ex-icon name="forward" [size]="12" />
+  </button>
+</ng-template>

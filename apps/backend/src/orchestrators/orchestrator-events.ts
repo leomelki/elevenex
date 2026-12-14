@@ -76,9 +76,13 @@ export function enqueue(
   event: OrchestratorEvent,
 ) {
   if (!lead.sessionId) return;
-  // The host initiated these launches. Keep their receipts for inspection
-  // without prompting it to acknowledge its own work after every batch.
-  const informational = event.kind === 'task_started';
+  // Launch receipts, elapsed-time observations and already published replies
+  // stay inspectable without starting a model turn just to check progress.
+  const informational =
+    event.kind === 'task_started' ||
+    event.kind === 'parallel_result' ||
+    event.kind === 'quiet' ||
+    event.kind === 'long_command';
   const now = new Date().toISOString();
   db.insert(sessionCompletionNotices)
     .values({

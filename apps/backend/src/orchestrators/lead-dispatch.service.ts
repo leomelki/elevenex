@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
   ConflictException,
+  Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
   OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import type {
   LeadMarkReadInput,
@@ -12,7 +14,7 @@ import type {
   LeadMessagesInput,
   LeadSendMessageInput,
 } from '@elevenex/shared';
-import { and, asc, gt, ne } from 'drizzle-orm';
+import { and, asc, eq, gt, ne } from 'drizzle-orm';
 import { AgentRuntimeRegistryService } from '../agent-runtime/agent-runtime-registry.service.js';
 import type { AgentRuntimeProvider } from '../agent-runtime/agent-runtime.types.js';
 import { latestConversationReply } from '../agent-runtime/conversation-export.service.js';
@@ -27,19 +29,31 @@ import { NavigationEventsService } from '../navigation/navigation-events.service
 import { SessionsService } from '../sessions/sessions.service.js';
 import { OrchestratorBoard } from './board.service.js';
 import {
+  boundHumanTurn,
+  markReplySyncing,
   pendingHostWork,
   quarantineWake,
   recoverPrompt,
   type HostWork,
 } from './lead-turn-recovery.js';
+import { LeadReplyRecovery } from './lead-reply-recovery.js';
 import { currentHost, hostAvailable } from './host-availability.js';
 import { buildLeadPrompt } from './lead-context.js';
+import { priorLinkedResults } from './lead-thread-results.js';
+import {
+  withLeadProgress,
+  withPrimaryResponses,
+} from './lead-message-progress.js';
+import { LeadParallelService } from './lead-parallel.service.js';
 import { LeadPublications } from './lead-publications.service.js';
 import { MessageStoreService } from './message-store.service.js';
 import { SideDelivery } from './side-delivery.service.js';
 
 const unknownDelivery =
-  'Delivery is unconfirmed. Check the original conversation before starting a new one to continue queued messages.';
+  'Delivery is unconfirmed. Check status or open the original conversation.';
+// Transient provider flushes often settle quickly. Two later checks cover
+// delayed persistence without polling a large transcript for the life of a Lead.
+const replyRetryDelays = [500, 1000, 2000, 15_000, 60_000];
 type Lead = typeof leads.$inferSelect;
 
 /** Human posts enter SQLite immediately. Only the current host can claim a
@@ -54,6 +68,11 @@ export class LeadDispatchService
   private readonly dirty = new Set<number>();
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
   private readonly retries = new Map<number, number>();
+  private readonly checks = new Map<number, Promise<void>>();
+  private readonly releases = new Map<number, Promise<void>>();
+  private readonly replies = new LeadReplyRecovery((id) => this.schedule(id));
+  private readonly parallelSettled = ({ leadId }: { leadId: number }) =>
+    this.schedule(leadId);
   private get db() {
     return this.board.db;
   }
@@ -69,33 +88,127 @@ export class LeadDispatchService
     private readonly registry: AgentRuntimeRegistryService,
     private readonly sessions: SessionsService,
     private readonly navigation: NavigationEventsService,
+    @Optional()
+    @Inject(LeadParallelService)
+    private readonly parallel?: Pick<
+      LeadParallelService,
+      'send' | 'project' | 'schedule' | 'cancel' | 'recheck'
+    >,
   ) {}
 
   page(input: LeadMessagesInput) {
     const lead = this.board.row(input.leadId);
     this.messages.seed(lead.id, lead.goal);
-    return {
+    const page = {
       ...this.messages.page(input),
       sideAvailable: lead.state === 'active' && this.side.available(lead.id),
     };
+    if (input.view === 'side' || page.root?.side) return page;
+    const projected = this.parallel?.project(lead.id, input, page) ?? page;
+    return withLeadProgress(
+      this.db,
+      lead,
+      withPrimaryResponses(this.db, lead.id, projected),
+    );
   }
+  /** Explicit viewer action only. Page navigation and live refreshes never
+   * initiate recovery. An exact source is required even if its cursor was valid. */
+  async checkDelivery(input: LeadMessagesInput) {
+    const page = this.page(input);
+    const message = page.messages[0];
+    if (
+      !message ||
+      message.id !== input.checkMessageId ||
+      message.author !== 'user' ||
+      message.side ||
+      message.rootId !== (input.rootId ?? null)
+    )
+      throw new ConflictException('This message is no longer available.');
+    if (
+      this.stopped ||
+      message.progress?.phase === 'active' ||
+      (message.delivery !== 'accepted' && message.delivery !== 'unconfirmed')
+    )
+      return page;
+    let checking = this.checks.get(message.id);
+    if (!checking) {
+      checking = this.checkReceipt(message).finally(() =>
+        this.checks.delete(message.id),
+      );
+      this.checks.set(message.id, checking);
+    }
+    await checking;
+    return this.stopped ? page : this.page(input);
+  }
+
+  private async checkReceipt(message: LeadMessage) {
+    const { leadId, id } = message;
+    let revision = this.navigation.revision;
+    let leadsRevision = this.navigation.leadsRevision;
+    if (message.response) {
+      if (
+        message.delivery !== 'unconfirmed' ||
+        !this.parallel?.recheck(leadId, id)
+      )
+        return;
+    } else {
+      const sessionId = message.progress?.sessionId;
+      if (
+        !sessionId ||
+        pendingHostWork(this.db, leadId, sessionId)?.active?.id !== id
+      )
+        return;
+      this.replies.requestCheck(leadId);
+      this.schedule(leadId);
+    }
+    // Let a fast reconciliation update even an anchored historical page.
+    // A longer one continues under engine ownership and invalidates on finish.
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), 1500);
+    const signal = AbortSignal.any([deadline.signal, this.lifetime.signal]);
+    try {
+      while (!signal.aborted) {
+        await this.navigation.wait(revision, signal);
+        if (signal.aborted) return;
+        revision = this.navigation.revision;
+        if (leadsRevision === this.navigation.leadsRevision) continue;
+        leadsRevision = this.navigation.leadsRevision;
+        const current = this.messages.get(leadId, id);
+        if (!current || current.delivery !== message.delivery) return;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   markRead(input: LeadMarkReadInput) {
     this.messages.markRead(input);
     this.navigation.orchestratorPreparationChanged(input.leadId);
   }
-  send(input: LeadSendMessageInput) {
+  send(input: LeadSendMessageInput, autoParallel = true) {
     const lead = this.board.row(input.leadId);
     if (lead.state !== 'active' && lead.state !== 'paused')
       throw new ConflictException('This lead is closed.');
-    const side =
-      input.side ??
-      (input.rootId && this.messages.get(lead.id, input.rootId)?.side);
+    const root = input.rootId
+      ? this.messages.get(lead.id, input.rootId)
+      : undefined;
+    if (
+      input.rootId &&
+      (!root ||
+        root.rootId !== null ||
+        (input.side !== undefined && input.side !== root.side))
+    )
+      throw new ConflictException('Choose a thread in this Lead.');
+    const side = root?.side ?? input.side;
     if (side && (lead.state !== 'active' || !this.side.available(lead.id)))
       throw new ConflictException(
         'Side questions are unavailable for this lead.',
       );
     this.messages.seed(lead.id, lead.goal);
-    const message = this.messages.send(input);
+    const message =
+      !side && this.parallel
+        ? this.parallel.send(input, autoParallel)
+        : this.messages.send(input);
     this.navigation.orchestratorPreparationChanged(lead.id);
     if (message.delivery === 'queued') {
       if (message.side) this.side.start(lead.id);
@@ -105,16 +218,23 @@ export class LeadDispatchService
   }
 
   async onApplicationBootstrap() {
+    if (this.parallel)
+      this.sessions.on('lead-parallel-settled', this.parallelSettled);
     // Nest must not accept new dispatches while a later recovery page is
     // still classifying pre-restart claims as interrupted.
     await this.recover();
   }
   onModuleDestroy() {
     this.lifetime.abort();
+    if (this.parallel)
+      this.sessions.off('lead-parallel-settled', this.parallelSettled);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     this.dirty.clear();
     this.retries.clear();
+    this.replies.dispose();
+    this.checks.clear();
+    this.releases.clear();
   }
 
   private async recover() {
@@ -149,9 +269,13 @@ export class LeadDispatchService
 
   resume(leadId: number) {
     this.side.start(leadId);
+    this.parallel?.schedule(leadId);
     this.schedule(leadId);
   }
   close(leadId: number) {
+    this.releases.delete(leadId);
+    this.replies.forget(leadId);
+    this.parallel?.cancel(leadId, 'close');
     this.side.cancel(leadId);
     for (const side of [false, true]) {
       for (const message of this.messages.pending(leadId, side)) {
@@ -170,6 +294,9 @@ export class LeadDispatchService
   }
 
   interrupted(leadId: number, sessionId: number) {
+    this.releases.delete(leadId);
+    this.replies.forget(leadId);
+    this.parallel?.cancel(leadId, 'stop');
     const turn = this.publications.latest(sessionId);
     if (turn)
       this.publications.finish(turn, undefined, 'The lead was stopped.');
@@ -222,19 +349,56 @@ export class LeadDispatchService
   }
 
   private retry(leadId: number) {
+    if (this.stopped) return false;
     const attempt = this.retries.get(leadId) ?? 0;
-    if (attempt >= 3) return false;
+    const delay = replyRetryDelays[attempt];
+    if (delay === undefined) return false;
+    if (attempt >= 3) {
+      // Recheck even a lost acknowledgement after prolonged storage trouble.
+      // This is a read retry only. Never return the claim to queued.
+      const sessionId = this.db
+        .select({ sessionId: leads.sessionId })
+        .from(leads)
+        .where(and(eq(leads.id, leadId), ne(leads.state, 'closed')))
+        .get()?.sessionId;
+      if (!sessionId || !pendingHostWork(this.db, leadId, sessionId)?.active)
+        return false;
+    }
     this.retries.set(leadId, attempt + 1);
-    this.schedule(leadId, 500 * 2 ** attempt);
+    this.schedule(leadId, delay);
     return true;
   }
 
   private async pump(leadId: number) {
     const lead = this.board.row(leadId);
+    if (lead.state === 'active') this.parallel?.schedule(leadId);
     const sessionId = lead.sessionId;
-    if (!sessionId || lead.state === 'closed') return;
-    const work = pendingHostWork(this.db, leadId, sessionId);
-    if (!work && !this.messages.next(leadId)) return;
+    if (!sessionId || lead.state === 'closed') {
+      this.releases.delete(leadId);
+      this.replies.forget(leadId);
+      this.retries.delete(leadId);
+      return;
+    }
+    const pending = pendingHostWork(this.db, leadId, sessionId);
+    if (!pending?.active) this.replies.forget(leadId);
+    else if (this.replies.waitingForEvidence(leadId, sessionId, pending.active))
+      return;
+    if (!pending && !this.messages.next(leadId)) {
+      this.retries.delete(leadId);
+      return;
+    }
+    if (
+      pending?.active &&
+      pending.active.delivery !== 'accepted' &&
+      boundHumanTurn(pending) &&
+      this.messages.transition(
+        leadId,
+        pending.active.id,
+        ['dispatching', 'unconfirmed'],
+        'accepted',
+      )
+    )
+      this.navigation.orchestratorPreparationChanged(leadId);
     const provider = this.registry.getProvider(lead.leadAgent.provider);
     const state = await untilSessionDeadline(
       provider.getRuntimeState(sessionId, { initialize: false }),
@@ -255,9 +419,42 @@ export class LeadDispatchService
       hasQueuedWork(state)
     )
       return;
+    // Saving changes can outlive the visible turn. Claiming the next message
+    // now would send it to the provider's own queue and fail our dispatch fence.
+    const release = provider.pendingTurnRelease?.(sessionId);
+    if (release) {
+      if (this.releases.get(leadId) !== release) {
+        this.releases.set(leadId, release);
+        const resume = () => {
+          if (this.releases.get(leadId) !== release) return;
+          this.releases.delete(leadId);
+          this.schedule(leadId);
+        };
+        void release.then(resume, resume);
+      }
+      return;
+    }
+    this.releases.delete(leadId);
     const current = this.board.row(leadId);
-    if (current.sessionId !== sessionId || current.state === 'closed') return;
+    if (
+      current.sessionId !== sessionId ||
+      current.state === 'closed' ||
+      current.leadAgent.provider !== lead.leadAgent.provider
+    )
+      return;
+    const work = pendingHostWork(this.db, leadId, sessionId);
+    // An event may have replaced the observed turn during the runtime read.
+    if (
+      work?.turn?.id !== pending?.turn?.id ||
+      work?.active?.id !== pending?.active?.id
+    ) {
+      this.schedule(leadId);
+      return;
+    }
     if (work && !(await this.settle(work, provider, failed))) return;
+    // Completing a primary request can release a same-thread follow-up that
+    // was still fenced when the auxiliary scheduler first ran.
+    if (work?.active) this.parallel?.schedule(leadId);
     this.retries.delete(leadId);
     // Older engines could steer multiple wake batches into one native turn.
     // Reconcile each remaining claim separately before admitting new work.
@@ -285,12 +482,64 @@ export class LeadDispatchService
     await this.submit(host, sessionId, provider, next);
   }
 
+  private settleHuman(
+    work: HostWork,
+    provider: AgentRuntimeProvider,
+    failed: boolean,
+  ): boolean {
+    const { leadId, sessionId, active } = work;
+    if (!active) return false;
+    const bound = boundHumanTurn(work);
+    if (bound?.delivery?.postId && !failed) {
+      this.replies.forget(leadId);
+      return this.publications.finish(bound, undefined);
+    }
+    if (markReplySyncing(this.db, work))
+      this.navigation.orchestratorPreparationChanged(leadId);
+    const evidence = this.replies.take(leadId, sessionId, active, provider);
+    if (evidence === undefined) return false;
+    if (evidence) {
+      // Missing live message_start: only the private token of this very
+      // claim can restore its native identity. Never match on visible text.
+      if (!bound && active.promptId?.startsWith('claim:')) {
+        recoverPrompt(this.db, work, evidence.prompt);
+        this.navigation.orchestratorPreparationChanged(leadId);
+      }
+      const refreshed = pendingHostWork(this.db, leadId, sessionId);
+      const turn = refreshed && boundHumanTurn(refreshed);
+      if (
+        turn &&
+        turn.delivery?.messageId === active.id &&
+        turn.promptId === evidence.prompt.id
+      ) {
+        // A settled, matching turn can deliberately return just a plan,
+        // decision or handoff. A replaceable progress line is never a reply.
+        const hasPublication =
+          turn.delivery.milestone ||
+          Object.keys(turn.cards).some((key) => key !== 'leadUpdate');
+        if (evidence.answer || failed || hasPublication)
+          return this.publications.finish(
+            turn,
+            evidence.answer,
+            failed ? 'The lead turn failed.' : undefined,
+          );
+        if (markReplySyncing(this.db, refreshed))
+          this.navigation.orchestratorPreparationChanged(leadId);
+      }
+    }
+    // Missing, partial, unrelated or unreadable history is never evidence
+    // of failed submission, nor authorization to publish another final.
+    if (!this.retry(leadId)) this.replies.pause(leadId, sessionId, active);
+    return false;
+  }
+
   private async settle(
     work: HostWork,
     provider: AgentRuntimeProvider,
     failed: boolean,
   ): Promise<boolean> {
     const { leadId, sessionId, turn, unfinished, active, wake, launch } = work;
+    if (active) return this.settleHuman(work, provider, failed);
     if (
       turn &&
       unfinished &&
@@ -319,6 +568,8 @@ export class LeadDispatchService
       this.navigation.orchestratorChanged(leadId);
     const bound = this.publications.latest(sessionId);
     if (bound?.delivery && !bound.delivery.completed) {
+      // A late launch or wake read is never evidence for a new human claim.
+      if (bound.delivery.messageId) return false;
       if (unfinished && bound.id !== turn?.id) return false;
       const matches = prompt?.id === bound.promptId;
       const answer =
@@ -340,17 +591,7 @@ export class LeadDispatchService
           'The wake could not be reconciled.',
         );
     }
-    if (active && active.delivery !== 'unconfirmed') {
-      if (!failed && this.retry(leadId)) return false;
-      this.messages.transition(
-        leadId,
-        active.id,
-        ['dispatching', 'accepted'],
-        'unconfirmed',
-        { error: unknownDelivery },
-      );
-      this.navigation.orchestratorPreparationChanged(leadId);
-    } else if (wake?.state === 'accepted') {
+    if (wake?.state === 'accepted') {
       if (this.retry(leadId)) return false;
       quarantineWake(this.db, work);
       this.navigation.orchestratorPreparationChanged(leadId);
@@ -378,7 +619,14 @@ export class LeadDispatchService
     const body = buildLeadPrompt({
       message,
       root: thread?.root,
-      replies: thread?.messages,
+      rootAnswer:
+        thread?.root?.author === 'user'
+          ? this.messages.rootAnswer(leadId, thread.root.id)
+          : undefined,
+      replies: [
+        ...(thread?.messages ?? []),
+        ...priorLinkedResults(this.db, message),
+      ],
       threads: this.messages.page({ leadId, view: 'threads', limit: 6 })
         .messages,
     });
@@ -460,6 +708,26 @@ export class LeadDispatchService
                 dispatched = true;
               },
               onAccepted: accepted,
+              onTurnFinal: (promptId, text) => {
+                if (this.stopped || !text.trim()) return;
+                try {
+                  const work = pendingHostWork(this.db, leadId, sessionId);
+                  const turn = work && boundHumanTurn(work);
+                  if (
+                    turn?.promptId === promptId &&
+                    turn.delivery?.messageId === message.id &&
+                    this.publications.finish(turn, text)
+                  ) {
+                    this.replies.forget(leadId);
+                    this.retries.delete(leadId);
+                    this.parallel?.schedule(leadId);
+                  }
+                } catch (error) {
+                  // Publication failure must not change the provider's outcome.
+                  // The durable native receipt is still recoverable on settlement.
+                  this.log.warn(error);
+                }
+              },
             },
           )
           .then(() => true),

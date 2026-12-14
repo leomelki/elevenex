@@ -3,14 +3,13 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { leadOperations, type LeadInput } from '@elevenex/shared';
 import {
   appSettings,
   orchestrators as leads,
   orchestratorDecisions as decisions,
   orchestratorPlanEntries as entries,
-  orchestratorActivity as activity,
   orchestratorLaunches as launches,
   sessionCompletionNotices as notices,
   sessions,
@@ -19,6 +18,14 @@ import {
 import { TasksService } from '../tasks/tasks.service.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import { OrchestratorBoard } from './board.service.js';
+import {
+  boardEvents,
+  boardFollowUps,
+  boardSessionStates,
+  boardWorkers,
+  type BoardWindow,
+} from './board-updates.js';
+import { setLeadProgress, setRequestProgress } from './lead-progress.js';
 import { OrchestratorDecisions } from './decisions.service.js';
 import { OrchestratorOwnership } from './ownership.service.js';
 import { OrchestratorLaunches } from './launch.service.js';
@@ -56,9 +63,9 @@ export class OrchestratorsService {
   private get db() {
     return this.board.db;
   }
-  sendLeadMessage(input: LeadInput<'leadSendMessage'>) {
+  sendLeadMessage(input: LeadInput<'leadSendMessage'>, autoParallel = true) {
     if (this.closing.has(input.leadId)) throw new ConflictException('This lead is closing.');
-    return this.dispatch.send(input);
+    return this.dispatch.send(input, autoParallel);
   }
   readLeadMessages(sessionId: number, input: AgentRead) {
     return this.dispatch.publications.read(sessionId, input);
@@ -67,6 +74,31 @@ export class OrchestratorsService {
     const host = this.board.forSession(sessionId);
     if (this.closing.has(host.id)) throw new ConflictException('This lead is closing.');
     return this.dispatch.publications.post(sessionId, input);
+  }
+  setLeadProgress(sessionId: number, messageId: number, text: string): void {
+    const host = this.board.forSession(sessionId);
+    if (this.closing.has(host.id))
+      throw new ConflictException('This lead is closing.');
+    const leadId = setLeadProgress(this.board, sessionId, messageId, text);
+    if (leadId !== undefined)
+      this.navigation.orchestratorPreparationChanged(leadId);
+  }
+  setRequestProgress(
+    sessionId: number,
+    messageId: number,
+    text: string,
+    eventId?: number,
+  ): void {
+    const leadId = setRequestProgress(
+      this.board,
+      this.closing,
+      sessionId,
+      messageId,
+      text,
+      eventId,
+    );
+    if (leadId !== undefined)
+      this.navigation.orchestratorPreparationChanged(leadId);
   }
   isCheckout(id: number) {
     return (
@@ -468,7 +500,12 @@ export class OrchestratorsService {
     }
     return result;
   }
-  readBoard(sessionId: number, since?: number, entryKey?: string) {
+  readBoard(
+    sessionId: number,
+    since?: number,
+    entryKey?: string,
+    window: BoardWindow = {},
+  ) {
     const lead = this.board.forSession(sessionId);
     if (entryKey) {
       const entry = this.board
@@ -481,8 +518,24 @@ export class OrchestratorsService {
         ...(entry.taskId
           ? {
               checkout:
-                this.taskLifecycle.checkouts([entry.taskId]).get(entry.taskId) ?? 'closed',
-              conversations: this.taskLifecycle.conversations(entry.taskId),
+                this.taskLifecycle
+                  .checkouts([entry.taskId])
+                  .get(entry.taskId) ?? 'closed',
+              conversations: this.taskLifecycle
+                .conversations(entry.taskId)
+                .map((row) => ({
+                  ...row,
+                  working: this.activity.isWorking(row.sessionId),
+                  observed:
+                    row.status === 'stopped'
+                      ? 'stopped'
+                      : this.activity.workerState(
+                          row.sessionId,
+                          lead.id,
+                          entry.ownershipVersion,
+                        ),
+                })),
+              ...boardFollowUps(this.db, lead.id, [entry.taskId]),
             }
           : {}),
       };
@@ -492,21 +545,12 @@ export class OrchestratorsService {
       taskIds = items.flatMap((e) => (e.taskId ? [e.taskId] : [])),
       checkouts = this.taskLifecycle.checkouts(taskIds),
       conversations = this.taskLifecycle.sessionCounts(taskIds);
-    const pending = this.db
-      .select({
-        sessionId: activity.sessionId,
-        entryId: activity.entryId,
-        key: activity.pendingKey,
-      })
-      .from(activity)
-      .where(
-        and(
-          eq(activity.orchestratorId, lead.id),
-          isNotNull(activity.pendingKey),
-        ),
-      )
-      .limit(40)
-      .all();
+    const states = boardSessionStates(
+      this.db,
+      lead.id,
+      taskIds,
+      (id, version) => this.activity.workerState(id, lead.id, version),
+    );
     return {
       version: lead.version,
       goal: lead.goal,
@@ -519,7 +563,8 @@ export class OrchestratorsService {
         refreshedAt: lead.checkoutRefreshedAt,
       },
       // Each task is one branch and checkout; its conversations share it.
-      openCheckouts: [...checkouts.values()].filter((c) => c !== 'closed').length,
+      openCheckouts: [...checkouts.values()].filter((c) => c !== 'closed')
+        .length,
       entries: items.map((e) => ({
         entryKey: e.entryKey,
         title: e.title,
@@ -530,6 +575,7 @@ export class OrchestratorsService {
           ? {
               checkout: checkouts.get(e.taskId) ?? 'closed',
               conversations: conversations.get(e.taskId) ?? 0,
+              sessionIdsByState: states.get(e.taskId) ?? {},
             }
           : {}),
         ownershipVersion: e.ownershipVersion,
@@ -543,25 +589,20 @@ export class OrchestratorsService {
       openDecisions: this.decisions
         .list({ leadId: lead.id, limit: 10 })
         .items.map((d) => ({ id: d.id, kind: d.kind, question: d.question })),
-      pendingQuestions: pending,
+      ...boardFollowUps(this.db, lead.id, taskIds),
+      ...boardWorkers(
+        this.db,
+        lead.id,
+        (id) => this.activity.isWorking(id),
+        window.afterQuestionSessionId,
+      ),
       rules: this.board.rules(lead.id),
-      unprocessedEvents: this.db
-        .select({
-          id: notices.id,
-          kind: notices.kind,
-          summary: sql<string>`substr(${notices.payload},1,120)`,
-        })
-        .from(notices)
-        .where(
-          and(
-            eq(notices.orchestratorId, lead.id),
-            isNull(notices.processedAt),
-            ne(notices.state, 'consumed'),
-          ),
-        )
-        .orderBy(asc(notices.id))
-        .limit(10)
-        .all(),
+      ...boardEvents(
+        this.db,
+        lead.id,
+        window.beforeEventId,
+        window.afterEventId,
+      ),
       goalState: summary.goalState,
       spend: {
         reportedUsd:

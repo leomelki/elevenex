@@ -48,6 +48,56 @@ task terminals, coordinate other sessions, and reach the human. It is the integr
   Coding sessions retain their native tools and coding prompts. Missions keep their orchestration
   mandate and autonomy policy. Existing sessions receive the connection when their runtime next
   starts or resumes a turn.
+- **Lead updates**. A Lead can end its turn after delegating. The outbox
+  submits one bounded wake for ready worker replies, failures or blocking
+  requests when the Lead is available. The wake carries the event ID,
+  worker and task identity, ownership version and any current short action
+  key. A permission still requires human approval. Quiet and long-running
+  command observations stay on the board without starting model turns.
+  Leads have no `await_session_event` tool. The instructions discourage
+  polling, while explicit status and evidence reads remain available.
+  While working, a Lead
+  can inspect `lead_board` for current questions, working sessions and the ten
+  newest events. The page separates `unprocessedEvents` and `recentEvents`.
+  On the same connection the next default read omits already shown events
+  and compacts an unchanged goal. A newly released worker report can appear
+  even if a newer event has already been seen. Live asks stay visible.
+  Pass `nextBeforeEventId` as `beforeEventId` for older events, or a previous
+  `newestEventId` as `afterEventId` for new arrivals. Pending questions have
+  their own `nextAfterQuestionSessionId` cursor. Explicit page reads leave
+  the connection's live position alone. Use `compact:false` to repeat the
+  whole board and `read_report(eventId)` for one event's evidence. Neither
+  operation loads a transcript. Completed workers with a `report_to_lead`
+  summary supply their own checks and evidence alongside Git facts. Without
+  a report, the engine recovers the answer and command results from history.
+  For Leads, `read_session` returns current status even with `refresh:true`.
+  It reads no transcript. It includes the latest completion ID and shows its
+  first 240 characters once per connection, along with any pending action key.
+  A stateless status request can repeat this bounded summary.
+  For source text, `transcript:true` starts with one recent turn and up to
+  3,000 Markdown characters. `history:true` starts at the beginning with a
+  separate cursor. Keep the chosen option while paging. Explicit transcript
+  cursors continue their page and stateless clients must supply them.
+  Both modes support up to 50 turns and 24,000 characters per page. In these
+  explicit modes, `refresh:true` restarts the chosen window. A source
+  investigation still reads provider history internally. Coding sessions
+  keep their existing 20-turn, 12,000-character default.
+  The board groups session IDs by observed state. An open conversation
+  consumes a conversation slot even when idle. Finished means the last
+  turn settled, without implying success. Unknown means there is no
+  current observation. Outstanding follow-ups are separate from active
+  work. The board lists up to 40, with an entry filter for one task.
+  `message_agent` returns the target session, message ID and delivery
+  state. Retry with the same request ID and inputs to retrieve the
+  receipt. A new request can use `replacePendingId` to withdraw exactly
+  one pending Lead instruction and append its replacement atomically.
+  This preserves other work and cannot replace a desktop message, a
+  legacy message of unknown origin or a send that crossed dispatch.
+  An automatically routed request has only its own assignment board, one
+  `start_parallel_task` request, its bound outcome report and
+  `set_lead_progress` on its exact accepted public message. The progress
+  line is replaceable before delegation and during report review with
+  the exact event ID. The worker handoff itself owns the intervening status.
 - **Default scopes**: tools opting into `currentSessionScope` allow coding callers to omit
   scope: transcript/status tools use their session; file/diff/context/actions use its worktree;
   notes/todos use its project; task reads, labels, and drafts use its task; repository discovery and task creation use its repo. Explicit scopes take precedence.

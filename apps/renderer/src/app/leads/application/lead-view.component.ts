@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
-import type { LeadDetail, LeadResult } from '@elevenex/shared';
+import type { LeadDetail, LeadMessage, LeadResult } from '@elevenex/shared';
 import { SessionChatComponent, type HostContinuation, type HostContinuationIntent } from '../../session-chat/session-chat.component';
 import type { ChatSelection } from '../../session-chat/session-chat.store';
 import { ButtonComponent, DropdownComponent, IconButtonComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
@@ -109,6 +109,18 @@ export class LeadViewComponent {
     return view?.kind === 'lead' ? view.destination : undefined;
   });
   protected readonly showingFeed = computed(() => this.threaded() && !this.activity());
+  protected inspectDelivery(message: LeadMessage): void {
+    const lead = this.lead(), selection = this.chat();
+    if (!this.showingFeed() || !this.active() || !selection || selection.scopeId !== this.leads.scopeId() ||
+        lead?.id !== message.leadId || message.side || message.author !== 'user' ||
+        (message.progress?.sessionId !== undefined && message.progress.sessionId !== selection.sessionId)) return;
+    this.toggleActivity();
+    afterNextRender(() => {
+      if (this.active() && this.activity() && this.chat() === selection && document.activeElement === document.body)
+        this.root.querySelector<HTMLButtonElement>('[data-back-to-messages]')?.focus({ preventScroll: true });
+    }, { injector: this.injector });
+  }
+
   protected toggleActivity(): void {
     this.continuing.set(false);
     this.activity.update(value => !value);

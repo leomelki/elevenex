@@ -35,6 +35,7 @@ it('preserves the current ask verbatim and budgets older public references', () 
   expect(prompt.endsWith(text)).toBe(true);
   expect(prompt.length - text.length).toBeLessThan(5000);
   expect(prompt).toContain('thread rootId=2');
+  expect(prompt).toContain('set_lead_progress takes messageId=100');
   expect(prompt).toContain('Original request');
   expect(prompt).toContain('read_lead_messages');
   expect(prompt).toContain('reply-7');
@@ -90,6 +91,79 @@ it('isolates lanes, leads and threads and excludes future, duplicate or unscoped
   expect(() => buildLeadPrompt({ message: { ...root, side: true } })).toThrow();
 });
 
+it('includes a late result of an earlier request only in the same public thread', () => {
+  const message = { ...root, id: 20, rootId: root.id, text: 'Follow up' };
+  const reply: LeadMessage = {
+    ...message,
+    id: 21,
+    author: 'lead',
+    text: 'Unrelated',
+    response: { sourceMessageId: 12 },
+  };
+  const prompt = buildLeadPrompt({
+    message,
+    root,
+    replies: [
+      { ...reply, side: true },
+      { ...reply, leadId: 99 },
+      { ...reply, rootId: 8 },
+      { ...reply, author: 'user' },
+      { ...reply, response: undefined },
+      { ...reply, response: { sourceMessageId: message.id } },
+      { ...reply, response: { sourceMessageId: 22 } },
+      { ...reply, text: 'Verified result' },
+    ],
+  });
+  expect(prompt).not.toContain('Unrelated');
+  expect(prompt).toContain('Verified result');
+  expect(prompt.endsWith(message.text)).toBe(true);
+});
+
+it('retains the root answer and only verified public main results within the reference budget', () => {
+  const message = { ...root, id: 21, text: 'Next steps' };
+  const answer: LeadMessage = {
+    ...root,
+    id: 13,
+    author: 'lead',
+    text: 'Published answer',
+    response: { sourceMessageId: root.id },
+  };
+  const followup = { ...message, rootId: root.id };
+  expect(
+    buildLeadPrompt({ message: followup, root, rootAnswer: answer }),
+  ).toContain(answer.text);
+  for (const change of [
+    { side: true },
+    { leadId: 99 },
+    { rootId: 1 },
+    { response: { sourceMessageId: 1 } },
+  ]) {
+    expect(
+      buildLeadPrompt({
+        message: followup,
+        root,
+        rootAnswer: { ...answer, ...change },
+      }),
+    ).not.toContain(answer.text);
+  }
+  const next = buildLeadPrompt({
+    message,
+    replies: [
+      {
+        ...answer,
+        text: 'Untrusted',
+        response: { sourceMessageId: message.id },
+      },
+      { ...answer, text: 'Private', side: true },
+      answer,
+    ],
+  });
+  expect(next).toContain(answer.text);
+  expect(next).not.toContain('Untrusted');
+  expect(next).not.toContain('Private');
+  expect(next.endsWith(message.text)).toBe(true);
+});
+
 it('keeps wakes compact and preserves evidence in the on-demand report', () => {
   const summary = 'Reviewed. '.repeat(100) + 'Final check passed.';
   const report = turnReport([], summary, {
@@ -101,12 +175,14 @@ it('keeps wakes compact and preserves evidence in the on-demand report', () => {
   expect(report.full).toContain('Final check passed.');
   expect(report.full).toContain('head-sha');
   expect(LEAD_HANDOFF_GUIDANCE.length).toBeLessThan(250);
+  expect(LEAD_HANDOFF_GUIDANCE).not.toContain('set_lead_progress');
   expect(ORCHESTRATOR_INSTRUCTIONS.length).toBeLessThan(2500);
   for (const name of [
     'ask_user',
     'propose_git_action',
     'finish_goal',
     'post_lead_message',
+    'set_lead_progress',
     'read_lead_messages',
   ])
     expect(ORCHESTRATOR_INSTRUCTIONS).toContain(name);

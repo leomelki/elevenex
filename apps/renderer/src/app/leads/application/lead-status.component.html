@@ -5,7 +5,12 @@
       (click)="expanded.set(!expanded())">
       <ex-icon [name]="expanded() ? 'chevron-up' : 'chevron-down'" [size]="12" />
       <strong>{{ lead.walkthrough ? 'Walkthrough' : latest() ? 'Goal & updates' : 'Goal' }}</strong>
-      @if (!expanded()) { <span>{{ preview() }}</span> }
+      @if (!expanded()) {
+        <span>{{ preview() }}</span>
+        @if (latest(); as update) {
+          @if (!lead.walkthrough && update.short) { <time [attr.aria-label]="update.age">{{ update.short }}</time> }
+        }
+      }
     </button>
     @if (progress(); as status) {
       @if (lead.total && model.leads.scopeId()) {
@@ -13,6 +18,26 @@
       } @else { <span class="tasks">{{ status }}</span> }
     }
   </div>
+  @if (messages() && work().length && !expanded() && lead.state !== 'closed') {
+    <div class="live" role="group" aria-label="Active tasks across this lead">
+      <span class="live-label"><ex-status-glyph status="running" [size]="13" aria-hidden="true" />Lead tasks</span>
+      @for (entry of work().slice(0, 2); track entry.id) {
+        @if (entry.taskId && entry.agentSessionId) {
+          <button type="button" [attr.data-live-task]="entry.taskId" [disabled]="!active() || !model.leads.scopeId()"
+            [attr.aria-label]="'Open agent for ' + entry.title" [exTooltip]="entry.title" [tooltipDescribe]="false"
+            (click)="openTask.emit('' + entry.taskId)">
+            <span>{{ entry.title }}</span><ex-icon name="forward" [size]="12" />
+          </button>
+        } @else {
+          <span class="starting">{{ entry.title }}</span>
+        }
+      }
+      @if (work().length > 2) {
+        <button type="button" [disabled]="!active() || !model.leads.scopeId()" aria-label="View all lead tasks"
+          (click)="tools.openPlan(lead.id)">+{{ work().length - 2 }}</button>
+      }
+    </div>
+  }
   <ex-fold [open]="expanded()">
     <div class="details">
       @if (lead.walkthrough; as result) {

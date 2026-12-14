@@ -83,10 +83,20 @@ export class OrchestratorsController {
     };
   }
   @Post('leadMessages') leadMessages(@Body() body: unknown) {
-    return this.service.dispatch.page(parse(body, leadOperations.leadMessages.input));
+    const input = parse(body, leadOperations.leadMessages.input);
+    return input.checkMessageId === undefined
+      ? this.service.dispatch.page(input)
+      : this.service.dispatch.checkDelivery(input);
   }
-  @Post('leadSendMessage') leadSendMessage(@Body() body: unknown) {
-    return this.service.sendLeadMessage(parse(body, leadOperations.leadSendMessage.input));
+  @Post('leadSendMessage')
+  leadSendMessage(@Body() body: unknown) {
+    const input = parse(body, leadOperations.leadSendMessage.input);
+    // Older desktops cannot correlate out-of-order replies. Preserve their send order.
+    const linkedReplies =
+      !!body &&
+      typeof body === 'object' &&
+      Reflect.get(body, 'leadResponseVersion') === 1;
+    return this.service.sendLeadMessage(input, linkedReplies);
   }
   @Post('leadMarkRead') leadMarkRead(@Body() body: unknown) {
     this.service.dispatch.markRead(parse(body, leadOperations.leadMarkRead.input));

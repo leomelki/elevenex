@@ -8,6 +8,7 @@ import {
   sessions,
 } from '../../database/schema/index.js';
 import { orchestratorToolNames } from '../../orchestrators/host-tools.js';
+import { DeltaCursorStore } from '../tool-registry/delta-cursor.store.js';
 import {
   noteOrchestratorAction,
   orchestratorAuthority,
@@ -225,6 +226,8 @@ it('keeps independently changing board data live on repeat checks and expands on
   const readBoard = jest.fn().mockReturnValue(board);
   const ctx = {
     agentSessionId: 5,
+    cursors: new DeltaCursorStore(),
+    mcpSessionId: 'connection',
     services: { orchestrators: { readBoard } },
   } as unknown as ToolContext;
   const read = (options: object) =>
@@ -240,6 +243,10 @@ it('keeps independently changing board data live on repeat checks and expands on
     JSON.stringify(board).length / 10,
   );
   expect((await read({})).data).toEqual(board);
+  expect((await read({})).data).toEqual(compact.data);
+  expect((await read({ compact: false })).data).toEqual(board);
+  readBoard.mockReturnValue({ ...board, goal: 'New goal' });
+  expect((await read({})).data).toMatchObject({ goal: 'New goal' });
   readBoard.mockReturnValue({
     ...board,
     pendingQuestions: [],
@@ -257,7 +264,15 @@ it('keeps independently changing board data live on repeat checks and expands on
   expect((await read({ compact: true, entryKey: 'checkout' })).data).toEqual(
     detail,
   );
-  expect(readBoard).toHaveBeenLastCalledWith(5, 3, 'checkout');
+  expect(readBoard).toHaveBeenLastCalledWith(5, 3, 'checkout', {});
+  readBoard.mockReturnValue(board);
+  expect((await read({ beforeEventId: 12 })).data).toMatchObject({
+    compact: true,
+    pendingQuestions: live.pendingQuestions,
+  });
+  expect(readBoard).toHaveBeenLastCalledWith(5, 3, undefined, {
+    beforeEventId: 12,
+  });
 });
 
 it('restricts public messages to the current lead, even with cached tool handles', () => {
@@ -267,7 +282,11 @@ it('restricts public messages to the current lead, even with cached tool handles
     agentSessionId: 5,
     services: { orchestrators: { callerRole, board: { forSession } } },
   } as unknown as ToolContext;
-  for (const name of ['read_lead_messages', 'post_lead_message']) {
+  for (const name of [
+    'read_lead_messages',
+    'post_lead_message',
+    'set_lead_progress',
+  ]) {
     const handle = orchestratorCatalog('lead').find(
       (tool) => tool.name === name,
     )!;
@@ -283,6 +302,35 @@ it('restricts public messages to the current lead, even with cached tool handles
       expect(() => orchestratorAuthority(handle, {}, ctx)).toThrow();
     }
   }
+});
+
+it('addresses one public checkpoint without echoing text or signaling a handoff', async () => {
+  const progress = orchestratorCatalog('lead').find(
+    (tool) => tool.name === 'set_lead_progress',
+  )!;
+  const schema = z.object(progress.inputShape);
+  const setLeadProgress = jest.fn();
+  const emit = jest.fn();
+  const ctx = {
+    agentSessionId: 5,
+    services: { orchestrators: { setLeadProgress }, sessions: { emit } },
+  } as unknown as ToolContext;
+  const input = { messageId: 12, text: 'Checkout passed.' };
+  for (const invalid of [
+    { messageId: 0 },
+    { messageId: undefined },
+    { side: true },
+    { text: ' ' },
+    { text: 'first\nsecond' },
+    { text: 'x'.repeat(241) },
+  ])
+    expect(schema.safeParse({ ...input, ...invalid }).success).toBe(false);
+  const result = await progress.handler(schema.parse(input), ctx);
+  noteOrchestratorAction(progress, ctx);
+  expect(setLeadProgress).toHaveBeenCalledWith(5, 12, input.text);
+  expect(result).toEqual({ data: { messageId: 12 } });
+  expect(emit).not.toHaveBeenCalled();
+  expect(progress.invalidatesNavigation).toBe(false);
 });
 
 it('requires explicit publication targets and forwards the same idempotency key without echoing text', async () => {

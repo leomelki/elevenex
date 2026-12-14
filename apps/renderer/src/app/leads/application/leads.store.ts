@@ -16,6 +16,10 @@ interface OwnershipOverride { readonly leadId: number | null; readonly version: 
 export interface LeadDestination {
   readonly rootId?: number;
   readonly messageId?: number;
+  /** A direct result jump must match the request that advertised this reply. */
+  readonly sourceMessageId?: number;
+  /** When jumping from an answer, require the matching original user message. */
+  readonly resultMessageId?: number;
   readonly view?: 'main' | 'threads';
 }
 

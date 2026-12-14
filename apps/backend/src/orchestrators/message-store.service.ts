@@ -23,18 +23,24 @@ import {
   count,
   desc,
   eq,
+  getTableColumns,
   gt,
   inArray,
   isNotNull,
   isNull,
   lt,
+  ne,
+  or,
   sql,
 } from 'drizzle-orm';
 import { isDeepStrictEqual, toUSVString } from 'node:util';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
+import { waitsForParallel } from './host-availability.js';
 import {
   leadMessages as messages,
+  leadParallelRequests as parallel,
   orchestrators as leads,
+  orchestratorTurns as turns,
 } from '../database/schema/index.js';
 
 type Row = typeof messages.$inferSelect;
@@ -142,6 +148,83 @@ export class MessageStoreService {
       .where(and(eq(messages.leadId, leadId), eq(messages.id, id)))
       .get();
     return row ? publicMessage(row) : null;
+  }
+
+  /** A main request's answer is a sibling, not a reply in the thread.
+   * Bind both public endpoints explicitly, even if it arrived after the
+   * follow-up. Never look for the nearest Lead message by time. */
+  rootAnswer(leadId: number, rootId: number): LeadMessage | undefined {
+    const root = this.db
+      .select({
+        sessionId: messages.hostSessionId,
+        promptId: messages.promptId,
+        route: parallel.messageId,
+        result: parallel.resultId,
+        turn: turns.delivery,
+      })
+      .from(messages)
+      .leftJoin(
+        parallel,
+        and(
+          eq(parallel.messageId, messages.id),
+          eq(parallel.leadId, leadId),
+          eq(parallel.rootId, rootId),
+          eq(parallel.state, 'completed'),
+        ),
+      )
+      .leftJoin(
+        turns,
+        and(
+          eq(turns.sessionId, messages.hostSessionId),
+          eq(turns.promptId, messages.promptId),
+        ),
+      )
+      .where(
+        and(
+          eq(messages.id, rootId),
+          eq(messages.leadId, leadId),
+          isNull(messages.rootId),
+          eq(messages.author, 'user'),
+          eq(messages.side, false),
+          eq(messages.delivery, 'completed'),
+        ),
+      )
+      .get();
+    if (!root) return;
+    const { turn, sessionId, promptId } = root;
+    if (
+      !root.route &&
+      (!turn?.completed ||
+        turn.wakeId ||
+        turn.messageId !== rootId ||
+        turn.leadId !== leadId ||
+        !sessionId ||
+        !promptId)
+    )
+      return;
+    const id = root.route ? root.result : turn?.resultMessageId;
+    if (!id || id <= rootId) return;
+    const row = this.db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, id),
+          eq(messages.leadId, leadId),
+          eq(messages.author, 'lead'),
+          eq(messages.side, false),
+          isNull(messages.rootId),
+          root.route
+            ? undefined
+            : and(
+                eq(messages.hostSessionId, sessionId!),
+                eq(messages.promptId, promptId!),
+              ),
+        ),
+      )
+      .get();
+    if (row)
+      return { ...publicMessage(row), response: { sourceMessageId: rootId } };
   }
 
   private root(leadId: number, rootId: number, side?: boolean) {
@@ -389,10 +472,12 @@ export class MessageStoreService {
 
   next(leadId: number, side = false): LeadMessage | null {
     const row = this.db
-      .select()
+      .select(getTableColumns(messages))
       .from(messages)
+      .leftJoin(parallel, eq(parallel.messageId, messages.id))
       .where(
         and(
+          isNull(parallel.messageId),
           eq(messages.leadId, leadId),
           eq(messages.side, side),
           eq(messages.delivery, 'queued'),
@@ -401,16 +486,19 @@ export class MessageStoreService {
       .orderBy(messages.id)
       .limit(1)
       .get();
+    if (row && !side && waitsForParallel(this.db, leadId, row)) return null;
     return row ? publicMessage(row) : null;
   }
 
   pending(leadId: number, side = false): PendingMessage[] {
     return (
       this.db
-        .select()
+        .select(getTableColumns(messages))
         .from(messages)
+        .leftJoin(parallel, eq(parallel.messageId, messages.id))
         .where(
           and(
+            isNull(parallel.messageId),
             eq(messages.leadId, leadId),
             eq(messages.side, side),
             inArray(messages.delivery, pendingStates),
@@ -435,8 +523,12 @@ export class MessageStoreService {
     return this.db
       .select({ n: count() })
       .from(messages)
+      .leftJoin(parallel, eq(parallel.messageId, messages.id))
       .where(
         and(
+          // A retired session's unresolved receipt can still be checked
+          // explicitly, but it does not occupy admission capacity.
+          or(isNull(parallel.messageId), ne(parallel.state, 'unconfirmed')),
           eq(messages.leadId, leadId),
           eq(messages.side, side),
           inArray(messages.delivery, pendingStates),

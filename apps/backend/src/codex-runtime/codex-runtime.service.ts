@@ -37,6 +37,7 @@ import { claudeToolInteractions, type SessionAgentSelection } from '../database/
 import { orchestratorThreadConfig } from './codex-orchestrator-policy.js';
 import { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
 import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
+import { PARALLEL_INSTRUCTIONS } from '../orchestrators/parallel-tools.js';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -1785,6 +1786,10 @@ export class CodexRuntimeService
     await Promise.race([receipt, completion]);
   }
 
+  pendingTurnRelease(sessionId: number): Promise<void> | undefined {
+    return this.activeRuns.get(sessionId)?.completionPromise;
+  }
+
   private queuePromptIfBusy(
     sessionId: number, prompt: string, images: AgentImageInput[], options: AgentPromptOptions,
   ): boolean {
@@ -1984,6 +1989,7 @@ export class CodexRuntimeService
     let changeCapture: TurnChangeCapture | undefined;
     let completed = false;
     let interrupted = false;
+    let confirmedFinal: { promptId: string; text: string } | undefined;
     try {
       changeCapture = await this.turnChanges?.begin(sessionId, 'codex', resolvedWorktreePath);
       if (!ownsSession() || abortController.signal.aborted || activeRun.interruptRequested) return;
@@ -2001,6 +2007,11 @@ export class CodexRuntimeService
         changeCapture,
         beforeDispatch,
         beforeDispatch ? () => onAccepted?.('running') : undefined,
+        options.onTurnFinal
+          ? (promptId, text) => {
+              confirmedFinal = { promptId, text };
+            }
+          : undefined,
       )) {
         if (!ownsSession() || this.activeRuns.get(sessionId) !== activeRun) {
           break;
@@ -2019,8 +2030,18 @@ export class CodexRuntimeService
       if (!ownsSession()) return;
       if (interrupted || abortController.signal.aborted || activeRun.interruptRequested)
         this.finalizeInterruptedRun(sessionId);
-      else
+      else {
+        if (
+          completed &&
+          confirmedFinal &&
+          !state.lastError &&
+          this.activeRuns.get(sessionId) === activeRun &&
+          !this.unconfirmedStops.has(sessionId)
+        ) {
+          options.onTurnFinal?.(confirmedFinal.promptId, confirmedFinal.text);
+        }
         this.finishRun(sessionId);
+      }
     } catch (error) {
       if (!ownsSession()) return;
       const run = this.activeRuns.get(sessionId);
@@ -4040,6 +4061,7 @@ export class CodexRuntimeService
     changeCapture?: TurnChangeCapture,
     beforeDispatch?: () => void,
     accepted?: () => void,
+    confirmFinal?: AgentPromptOptions['onTurnFinal'],
   ): AsyncGenerator<CodexTurnEvent> {
     this.appServer.addRef();
     const queue: CodexTurnEvent[] = [];
@@ -4077,6 +4099,10 @@ export class CodexRuntimeService
         : null;
     let endStream = false;
     let turnIdFilter: string | null = null;
+    // Older servers omit native identities. Keep those on the history path.
+    let receiptPrompt: string | undefined;
+    let receiptFinal: string | undefined;
+    let confirmedCompletion = false;
     let turnStartSent = false;
     let turnStartAcknowledged = false;
     const pendingNotifications: CodexAppServerNotification[] = [];
@@ -4128,6 +4154,21 @@ export class CodexRuntimeService
           return;
         }
         if (!matchesTurn(params)) return;
+        if (
+          confirmFinal &&
+          (notification.method === 'item/started' ||
+            notification.method === 'item/completed')
+        ) {
+          const receipt = record(notification.params);
+          const prompt = codexUserMessage(receipt.item);
+          if (prompt && prompt.id !== receiptPrompt) {
+            receiptPrompt =
+              turnIdFilter && receipt.turnId === turnIdFilter
+                ? prompt.id
+                : undefined;
+            receiptFinal = undefined;
+          }
+        }
       }
       switch (notification.method) {
         case 'serverRequest/resolved': {
@@ -4214,6 +4255,10 @@ export class CodexRuntimeService
           } else if (turnStatus === 'interrupted') {
             push({ type: 'turn.interrupted' });
           } else {
+            confirmedCompletion =
+              turnStatus === 'completed' &&
+              !!turnIdFilter &&
+              record(record(notification.params).turn).id === turnIdFilter;
             push({ type: 'turn.completed', usage: lastUsage });
           }
           endStream = true;
@@ -4287,6 +4332,16 @@ export class CodexRuntimeService
             planText,
             { isFinal: true },
           );
+          if (
+            confirmFinal &&
+            receiptPrompt &&
+            item?.type === 'agent_message' &&
+            item.assistantPhase === 'final'
+          )
+            receiptFinal =
+              record(notification.params).turnId === turnIdFilter
+                ? item.text
+                : undefined;
           if (item) push({ type: 'item.completed', item });
           if (item?.type === 'agent_message') messagePhases.delete(item.id);
           return;
@@ -4487,18 +4542,21 @@ export class CodexRuntimeService
         state.planMode = policy.planMode;
       }
       const isLead = session.workspaceRole === 'lead_checkout';
+      let parallel = false;
       if (isLead) {
         if (!this.leadCheckout) throw new Error('Lead checkout not available.');
-        await this.leadCheckout.refresh(sessionId, signal);
+        parallel =
+          (await this.leadCheckout.refresh(sessionId, signal)) === 'parallel';
         state.planMode = false;
-        state.selectedPermissionMode = 'bypassPermissions';
+        if (!parallel) state.selectedPermissionMode = 'bypassPermissions';
       }
-      const permissionOptions = state.planMode
-        ? {
-            sandboxMode: 'read-only' as const,
-            approvalPolicy: 'never' as const,
-          }
-        : this.mapPermissionMode(state.selectedPermissionMode);
+      const permissionOptions =
+        state.planMode || parallel
+          ? {
+              sandboxMode: 'read-only' as const,
+              approvalPolicy: 'never' as const,
+            }
+          : this.mapPermissionMode(state.selectedPermissionMode);
       const artefactDirectory = !isLead && !isMission && session.workspaceId && permissionOptions.sandboxMode !== 'read-only'
         ? await resolveNativeArtefactDirectory(this.db, sessionId, session.workspaceId, worktreePath)
           .catch(error => {
@@ -4507,13 +4565,27 @@ export class CodexRuntimeService
           })
         : undefined;
       if (signal.aborted) return;
-      const instructions = isLead ? ORCHESTRATOR_INSTRUCTIONS : isMission
-        ? buildMetaAgentPrompt(session.agentAutonomyMode)
-        : artefactDirectory
-          ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
-          : SESSION_TOOL_INSTRUCTIONS;
+      const instructions = parallel
+        ? PARALLEL_INSTRUCTIONS
+        : isLead
+          ? ORCHESTRATOR_INSTRUCTIONS
+          : isMission
+            ? buildMetaAgentPrompt(session.agentAutonomyMode)
+            : artefactDirectory
+              ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
+              : SESSION_TOOL_INSTRUCTIONS;
       const sandboxPolicies = {
-        'read-only': { type: 'readOnly' },
+        'read-only': {
+          type: 'readOnly',
+          ...(parallel && {
+            access: {
+              type: 'restricted',
+              includePlatformDefaults: false,
+              readableRoots: [],
+            },
+            networkAccess: false,
+          }),
+        },
         'workspace-write': {
           type: 'workspaceWrite',
           writableRoots: artefactDirectory ? [worktreePath, artefactDirectory] : [worktreePath],
@@ -4529,6 +4601,17 @@ export class CodexRuntimeService
       const approvalsReviewer = permissionOptions.approvalsReviewer ?? 'user';
       const serviceTier = state.fastMode ? 'fast' : null;
       const mcpAgentToken = await this.mcpAgentTokens.ensureToken(sessionId);
+      const coordinator = parallel
+        ? {
+            inheritedServers: Object.keys(
+              (
+                await this.appServer.request<{
+                  config: { mcp_servers?: Record<string, unknown> };
+                }>('config/read', { cwd: worktreePath, includeLayers: false })
+              ).config.mcp_servers ?? {},
+            ),
+          }
+        : undefined;
       if (signal.aborted) return;
 
       // Load or create the thread before dispatching the turn. Calling
@@ -4545,7 +4628,12 @@ export class CodexRuntimeService
         sandbox: permissionOptions.sandboxMode,
         approvalPolicy: approvalMap[permissionOptions.approvalPolicy],
         approvalsReviewer,
-        config: isLead ? orchestratorThreadConfig(this.elevenexMcpConfig(mcpAgentToken)) : this.elevenexMcpConfig(mcpAgentToken),
+        config: isLead
+          ? orchestratorThreadConfig(
+              this.elevenexMcpConfig(mcpAgentToken),
+              coordinator,
+            )
+          : this.elevenexMcpConfig(mcpAgentToken),
       };
 
       const startFreshThread = async (): Promise<string> => {
@@ -4655,6 +4743,13 @@ export class CodexRuntimeService
         }
         const event = queue.shift()!;
         yield event;
+        if (
+          event.type === 'turn.completed' &&
+          confirmedCompletion &&
+          receiptPrompt &&
+          receiptFinal?.trim()
+        )
+          confirmFinal?.(receiptPrompt, receiptFinal);
         if (
           event.type === 'turn.completed' ||
           event.type === 'turn.failed' ||

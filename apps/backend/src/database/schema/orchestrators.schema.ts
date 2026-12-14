@@ -372,7 +372,12 @@ export const orchestratorTurns = sqliteTable(
       messageId?: number;
       wakeId?: string;
       postId?: number;
+      /** Public reply to messageId in the same lane, recorded at settlement. */
+      resultMessageId?: number;
       milestone?: string;
+      /** Replaceable, explicitly addressed checkpoint. Never a fallback final. */
+      publicProgress?: { text: string; updatedAt: string };
+      syncingAt?: string;
       completed?: boolean;
     }>(),
     cards: text('cards', { mode: 'json' })

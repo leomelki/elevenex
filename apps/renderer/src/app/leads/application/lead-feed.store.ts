@@ -27,9 +27,24 @@ function matches(target: FeedTarget, message: LeadMessage): boolean {
     message.rootId === (target.rootId ?? null);
 }
 
+/** Ordinary history jumps carry just the message ID. A reply link additionally
+ * has to point back to the exact post the person selected, in the same lane. */
+function linkedMessage(message: LeadMessage, destination?: LeadDestination): boolean {
+  if (destination?.sourceMessageId !== undefined)
+    return message.author === 'lead' && !message.side && message.response?.sourceMessageId === destination.sourceMessageId;
+  if (destination?.resultMessageId !== undefined)
+    return message.author === 'user' && !message.side && message.response?.resultMessageId === destination.resultMessageId;
+  return true;
+}
+
+function pendingDelivery(message: LeadMessage): boolean {
+  return message.author === 'user' && !message.side && !!message.delivery &&
+    message.delivery !== 'completed' && message.delivery !== 'failed';
+}
+
 /** CSS pixels relative to the pane, never the outer window or document. */
 export interface FeedPosition {
-  anchor?: { readonly id: number; readonly offset: number; readonly before?: number; readonly count: number };
+  anchor?: { readonly id: number; readonly offset: number; readonly before?: number; readonly count: number; readonly live?: boolean };
   selection?: { readonly start: number; readonly end: number; readonly scroll: number };
   focus?: 'editor' | 'viewport' | 'reply' | 'message';
   focusId?: number;
@@ -45,8 +60,10 @@ interface FeedVisit {
 /** A window belongs to a single mounted list. Changing lanes invalidates outstanding reads. */
 export class FeedWindow {
   readonly page = signal<LeadMessagePage | null>(null);
+  readonly pageScope = signal<string | null>(null);
   readonly error = signal('');
   readonly loading = signal(false);
+  readonly checking = signal<number | null>(null);
   readonly older = signal(false);
   readonly historical = signal(false);
   readonly liveIds = signal<ReadonlySet<number>>(new Set());
@@ -54,7 +71,8 @@ export class FeedWindow {
   latestPending = false;
   seen = 0;
   marking = false;
-  constructor(readonly target: FeedTarget, readonly position: FeedPosition = {}, public jump?: number) {}
+  constructor(readonly target: FeedTarget, readonly position: FeedPosition = {}, public jump?: number,
+    readonly destination?: LeadDestination) {}
 }
 
 const pageSize = 32;
@@ -116,8 +134,8 @@ export class LeadFeedStore {
     const thread = visit?.thread ?? (!visit && rootId ? { leadId, view: 'main' as const, rootId } : undefined);
     const jump = visit ? undefined : destination?.messageId;
     if (leadId !== this.list()?.target.leadId) this.summary.set(null);
-    this.list.set(new FeedWindow(list, { ...visit?.listPosition }, !thread ? jump : undefined));
-    this.thread.set(thread ? new FeedWindow(thread, { ...visit?.threadPosition }, jump) : null);
+    this.list.set(new FeedWindow(list, { ...visit?.listPosition }, !thread ? jump : undefined, destination));
+    this.thread.set(thread ? new FeedWindow(thread, { ...visit?.threadPosition }, jump, destination) : null);
   }
 
   private remember(): void {
@@ -181,6 +199,11 @@ export class LeadFeedStore {
       window.position.anchor = undefined;
     }
     const anchor = !previous && !latest ? window.position.anchor : undefined;
+    // Keep a pending receipt live in a restored history window. Refresh up to
+    // the same tail instead of losing the post or jumping to today's messages.
+    const pinned = !older && !latest && window.historical() && target.view === 'main' && previous &&
+      (previous.messages.some(pendingDelivery) || (previous.root && pendingDelivery(previous.root)));
+    const tail = pinned ? previous.messages.at(-1)?.id : undefined;
     const jump = !previous && !latest ? window.jump : undefined;
     if (jump !== undefined && (!Number.isSafeInteger(jump) || jump < 1 || jump >= Number.MAX_SAFE_INTEGER)) {
       window.error.set('This message is unavailable.');
@@ -188,7 +211,8 @@ export class LeadFeedStore {
     }
     // Posts and replies use an exclusive ID cursor. A saved tail also brings
     // back the messages *below* an old reading position so it can line up.
-    let before = older ? previous?.nextBefore : anchor?.before;
+    let before = older ? previous?.nextBefore : anchor?.live ? undefined : anchor?.before;
+    if (tail && tail < Number.MAX_SAFE_INTEGER) before = tail + 1;
     window.loading.set(true);
     window.older.set(older);
     window.error.set('');
@@ -197,12 +221,15 @@ export class LeadFeedStore {
       leadId: target.leadId, view: target.view, ...(target.rootId ? { rootId: target.rootId } : {}),
       ...(cursor ? { before: cursor } : {}), limit: older ? pageSize : Math.max(pageSize, previous?.messages.length ?? anchor?.count ?? 0),
     });
-    // A link to the current reply is still live. Only a result outside that
-    // page needs a second bounded read and a historical reading position.
+    // Returning from Activity must not freeze a live request just because its
+    // status controls were above the bottom edge. Keep its saved offset and
+    // fall back to history only when newer posts displaced the anchor.
     let result = await read(before);
-    if (jump !== undefined && result.ok && !result.value.messages.some(message => message.id === jump) &&
+    const seek = jump ?? (anchor?.live ? anchor.id : undefined);
+    const fallback = jump === undefined ? anchor?.before : jump + 1;
+    if (seek !== undefined && fallback && result.ok && !result.value.messages.some(message => message.id === seek) &&
         this.current(window) && this.active() && this.leads.scopeId() === scope) {
-      before = jump + 1;
+      before = fallback;
       result = await read(before);
     }
     window.loading.set(false);
@@ -216,7 +243,7 @@ export class LeadFeedStore {
           page.root?.id === target.rootId && matches({ leadId: target.leadId, view: target.view }, page.root);
         if (!validRoot || !page.messages.every(message => matches(target, message))) {
           window.error.set('These messages belong to another conversation.');
-        } else if (jump !== undefined && !page.messages.some(message => message.id === jump)) {
+        } else if (jump !== undefined && !page.messages.some(message => message.id === jump && linkedMessage(message, window.destination))) {
           window.error.set('This message is unavailable.');
         } else {
           const known = new Set(previous?.messages.map(item => item.id));
@@ -227,9 +254,10 @@ export class LeadFeedStore {
           // A refresh may have pushed the reader's row outside the live page.
           if (!older && !latest && previous && position && !messages.some(item => item.id === position.id)) {
             window.historical.set(true);
-          } else if (older || !historical) {
+          } else if (older || !historical || pinned) {
             const last = previous?.messages.at(-1)?.id;
             window.liveIds.set(new Set(last && !older && !latest ? messages.filter(item => item.id > last).map(item => item.id) : []));
+            window.pageScope.set(scope);
             window.page.set({ ...page, messages: messages.slice(0, windowLimit) });
             window.historical.set(historical || messages.length > windowLimit || (!!before && !older));
           }
@@ -238,12 +266,79 @@ export class LeadFeedStore {
         }
       }
     }
+    this.resumeRefresh(window);
+  }
+
+  /**
+   * Check one durable public receipt, including in an anchored history page.
+   * A normal refresh may only see the newest posts. Never substitute a nearby
+   * row, replace the reading window, mark messages read or dispatch a prompt.
+   */
+  async checkDelivery(window: FeedWindow, message: LeadMessage): Promise<'unchanged' | 'changed' | 'unavailable' | null> {
+    const scope = this.leads.scopeId(), { leadId, rootId, id } = message;
+    const page = window.page();
+    const current = () => this.active() && this.current(window) && this.leads.scopeId() === scope &&
+      this.leads.selectedLead()?.id === leadId && window.target.leadId === leadId;
+    if (!scope || !page || window.pageScope() !== scope || !current() || window.loading() || message.side || message.author !== 'user' ||
+        window.target.view === 'side' || !Number.isSafeInteger(id + 1) ||
+        !pendingDelivery(message)) return null;
+    const isRoot = page.root === message && window.target.rootId === id && rootId === null;
+    if (!isRoot && (!page.messages.includes(message) || !matches(window.target, message))) return null;
+    window.loading.set(true);
+    window.checking.set(id);
+    try {
+      const result = await callLead(this.bridge, 'leadMessages', scope, {
+        leadId, view: 'main', ...(rootId !== null ? { rootId } : {}), before: id + 1, limit: 1, checkMessageId: id,
+      });
+      if (!current()) return null;
+      if (!result.ok) return 'unavailable';
+      const { messages, root } = result.value;
+      const receipt = messages[0];
+      if (messages.length !== 1 || !receipt || !receipt.delivery || receipt.id !== id || receipt.leadId !== leadId ||
+          receipt.side || receipt.author !== 'user' || receipt.rootId !== rootId ||
+          (message.requestId && message.requestId !== receipt.requestId) ||
+          (rootId === null ? !!root : !root || root.id !== rootId || root.side || root.leadId !== leadId || root.rootId !== null))
+        return 'unavailable';
+      const currentPage = window.page();
+      if (!currentPage || !(isRoot ? currentPage.root === message : currentPage.messages.includes(message))) return null;
+      const checked = { ...message, delivery: receipt.delivery, error: receipt.error, progress: receipt.progress, response: receipt.response };
+      window.page.set(isRoot ? { ...currentPage, root: checked } : {
+        ...currentPage, messages: currentPage.messages.map(item => item === message ? checked : item),
+      });
+      if (receipt.delivery === 'completed' && !window.historical()) window.refreshPending = true;
+      return message.delivery === checked.delivery && message.progress?.reason === checked.progress?.reason &&
+        message.progress?.phase === checked.progress?.phase &&
+        message.progress?.milestone === checked.progress?.milestone && message.progress?.updatedAt === checked.progress?.updatedAt
+        ? 'unchanged' : 'changed';
+    } finally {
+      window.checking.set(null);
+      window.loading.set(false);
+      this.resumeRefresh(window);
+    }
+  }
+
+  private resumeRefresh(window: FeedWindow): void {
     if (window.refreshPending) {
       const returnToLatest = window.latestPending;
       window.refreshPending = false;
       window.latestPending = false;
       void this.load(window, false, returnToLatest);
     }
+  }
+
+  /** A later follow-up can change the thread preview. Only use the published
+   * result ID, then verify its source on the destination page before display. */
+  openResult(window: FeedWindow, source: LeadMessage): void {
+    const scope = this.leads.scopeId(), page = window.page(), link = source.response;
+    if (!scope || scope !== window.pageScope() || !this.active() || !this.current(window) || !page ||
+        window.target.view === 'side' || source.side || source.author !== 'user' ||
+        source.leadId !== this.leads.selectedLead()?.id || source.leadId !== window.target.leadId ||
+        source.delivery !== 'completed' || link?.sourceMessageId !== source.id || !link.resultMessageId) return;
+    const root = page.root === source && source.rootId === null && window.target.rootId === source.id;
+    if (!root && (!page.messages.includes(source) || !matches(window.target, source))) return;
+    this.leads.open('lead', { leadId: source.leadId, destination: {
+      rootId: source.rootId ?? undefined, messageId: link.resultMessageId, sourceMessageId: source.id,
+    } });
   }
 
   draft(target: FeedTarget): string { return this.drafts().get(address(target)) ?? ''; }
@@ -290,7 +385,7 @@ export class LeadFeedStore {
 
   /** An engine failure is terminal. A deliberate resend is a new post in the same lane. */
   canResend(window: FeedWindow, message: LeadMessage): boolean {
-    return message.author === 'user' && message.delivery === 'failed' && message.text.length <= 16000 &&
+    return message.author === 'user' && !message.response && message.delivery === 'failed' && message.text.length <= 16000 &&
       this.canSend(window) && !this.full() && matches(window.target, message) &&
       !!window.page()?.messages.includes(message) && !this.pending(window.target).some(item => item.resendOf === message.id);
   }

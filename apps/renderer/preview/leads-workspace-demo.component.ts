@@ -6,6 +6,7 @@ import { SessionChatLoadingPolicy } from '../src/app/session-chat/session-chat-l
 import { MachineWorkspaceComponent } from '../src/app/machines/application/machine-workspace.component';
 import { IslandNameComponent, TitleBarComponent, TitleIslandComponent, type Machine } from '../src/app/machines';
 import { LeadsWorkspaceFixture } from './leads-workspace-fixture';
+import { LeadDeliveryFixture } from './lead-delivery-fixture';
 import { ProjectJourneyFixture } from './project-journey-fixture';
 
 /** The device opt-in key read by `LeadsPreferenceService`. */
@@ -22,7 +23,9 @@ const LEADS_PREFERENCE = 'elevenex.leads.enabled';
   imports: [MachineWorkspaceComponent, TitleBarComponent, TitleIslandComponent, IslandNameComponent],
   providers: [
     { provide: LeadsWorkspaceFixture, useFactory: () => {
-      const scene = inject(ActivatedRoute).snapshot.queryParamMap.get('journey');
+      const query = inject(ActivatedRoute).snapshot.queryParamMap;
+      if (query.get('delivery') === '1') return new LeadDeliveryFixture();
+      const scene = query.get('journey');
       return scene ? new ProjectJourneyFixture(scene) : new LeadsWorkspaceFixture();
     } },
     BackendClientService,

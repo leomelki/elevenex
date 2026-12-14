@@ -4,6 +4,15 @@ import {
   orchestratorReportTool,
 } from '../tools/orchestrators/index.js';
 import { ALL_TOOLS } from '../tools/index.js';
+import { leadReadSessionTool } from '../tools/observe/read-session.tool.js';
+import {
+  leadSessionStatus,
+  wantsTranscript,
+} from '../tools/observe/lead-session-status.js';
+import {
+  parallelTools,
+  requireCoordinator,
+} from '../tools/orchestrators/parallel.js';
 import { annotateTurn } from '../../orchestrators/chat-records.js';
 import type {
   ToolContext,
@@ -11,29 +20,58 @@ import type {
   ToolResultEnvelope,
 } from './tool.types.js';
 
-type Role = 'lead' | 'agent' | 'session';
+export type CatalogRole = 'lead' | 'parallel' | 'agent' | 'session';
 const observation = new Set([
   'read_session',
   'read_session_range',
   'find_branches',
-  'await_session_event',
   'notify_user',
 ]);
-export function orchestratorCatalog(role: Role): readonly ToolDefinition[] {
+function leadObservation(tool: ToolDefinition): ToolDefinition {
+  switch (tool.name) {
+    case 'read_session':
+      return leadReadSessionTool;
+    case 'read_session_range':
+      return {
+        ...tool,
+        description:
+          'Inspect a known line range in one owned session for specific evidence. Use read_report for worker outcomes.',
+      };
+    case 'notify_user':
+      return {
+        ...tool,
+        description:
+          'Mark a verified milestone or unresolved blocker for a visible final reply. Keep routine coordination private. Use ask_user for decisions.',
+      };
+    default:
+      return tool;
+  }
+}
+export function orchestratorCatalog(
+  role: CatalogRole,
+): readonly ToolDefinition[] {
+  if (role === 'parallel') return parallelTools;
   if (role === 'lead')
     return [
       ...ORCHESTRATOR_TOOLS,
-      ...ALL_TOOLS.filter((tool) => observation.has(tool.name)).map((tool) =>
-        tool.name === 'notify_user'
+      ...ALL_TOOLS.filter((tool) => observation.has(tool.name)).map(
+        leadObservation,
+      ),
+    ];
+  if (role === 'agent')
+    return [
+      ...ALL_TOOLS.map((tool) =>
+        tool.name === 'send_session_message'
           ? {
               ...tool,
               description:
-                'Mark a verified milestone or unresolved blocker for a visible final reply. Keep routine coordination private. Use ask_user for decisions.',
+                'This can wake the recipient. Send a blocker, needed answer or change of direction promptly. Skip acknowledgements and routine status. Your outcome goes to the Lead automatically. Messages never grant approval.',
             }
           : tool,
       ),
+      orchestratorReportTool,
     ];
-  return role === 'agent' ? [...ALL_TOOLS, orchestratorReportTool] : ALL_TOOLS;
+  return ALL_TOOLS;
 }
 /** Re-read ownership on invocation. A catalog, cached prompt or previous
  * approval is never an execution credential. */
@@ -44,6 +82,14 @@ export function orchestratorAuthority(
 ): ToolResultEnvelope | undefined {
   const service = ctx.services.orchestrators;
   const role = service?.callerRole(ctx.agentSessionId) ?? 'session';
+  if (parallelTools.includes(tool)) {
+    if (role !== 'lead')
+      throw new ForbiddenException(
+        'This tool requires a parallel Lead request.',
+      );
+    requireCoordinator(ctx);
+    return;
+  }
   if (role !== 'lead') {
     if (
       ORCHESTRATOR_TOOLS.includes(tool) ||
@@ -76,6 +122,7 @@ export function orchestratorAuthority(
     return;
   }
   const host = service.board.forSession(ctx.agentSessionId);
+  // An older cached catalog can still address this retired Lead-only wait.
   if (tool.name === 'await_session_event')
     return {
       data: { waiting: false },
@@ -116,6 +163,12 @@ export function orchestratorAuthority(
   if (tool.name === 'read_session' || tool.name === 'read_session_range') {
     const id = args.sessionId ?? ctx.agentSessionId;
     if (
+      tool.name === 'read_session' &&
+      typeof id === 'number' &&
+      !wantsTranscript(args)
+    )
+      return leadSessionStatus(ctx, id, host);
+    if (
       typeof id !== 'number' ||
       (id !== host.sessionId && service.board.binding(id)?.lead.id !== host.id)
     )
@@ -137,6 +190,8 @@ const actions: Readonly<
 export function noteOrchestratorAction(tool: ToolDefinition, ctx: ToolContext) {
   if (
     !tool.mutates ||
+    // A public progress line refreshes the feed without waking the delivery outbox.
+    tool.name === 'set_lead_progress' ||
     !ctx.agentSessionId ||
     !ORCHESTRATOR_TOOLS.includes(tool)
   )

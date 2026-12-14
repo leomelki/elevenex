@@ -10,6 +10,7 @@ import {
 import { TaskGitModule } from '../tasks/task-git.module.js';
 import { TaskGitService } from '../tasks/task-git.service.js';
 import { isLeadDirectory } from '../workspaces/lead-directory.js';
+import { coordinatorFor } from './parallel-identity.js';
 
 @Injectable()
 export class OrchestratorCheckout {
@@ -20,6 +21,7 @@ export class OrchestratorCheckout {
   ) {}
   /** Only called as the host starts a new turn, before the harness receives its cwd. */
   async refresh(sessionId: number, signal: AbortSignal) {
+    if (coordinatorFor(this.db, sessionId)) return 'parallel' as const;
     const row = this.db
       .select({ lead: leads, workspace: workspaces, repo: repos })
       .from(leads)

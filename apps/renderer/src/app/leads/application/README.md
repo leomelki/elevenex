@@ -127,9 +127,9 @@ agent conversation directly.
 receipts are independent per lead, lane and root. They survive navigation and
 lease renewal in the same workspace and clear when its identity resets.
 Each submission has a request ID. Retry after an IPC failure keeps that ID.
-An unconfirmed provider receipt offers **Check delivery** only. **Send again**
-creates a new request for a confirmed failure in the original thread and lane,
-leaving the failed record and any draft intact. **Copy to draft** allows edits.
+For a confirmed failure without a response link, **Send again** creates
+a new post in the same lane. The original and any draft stay intact.
+**Copy to draft** allows edits.
 See [side question setup](../../../../../../docs/lead-side-questions.md) for
 provider requirements and separate Codex API billing. Reconnecting
 refreshes visible pages without replaying writes. The store uses the returned
@@ -137,6 +137,44 @@ refreshes visible pages without replaying writes. The store uses the returned
 retains at most 100 messages. Older history beyond this window pauses following
 until **Latest**. Only visible foreground panes at the live edge mark messages
 read. Opening the thread index never acknowledges individual replies.
+
+`LeadDelivery` shows the receipt for one public user message. A saved post can
+still be waiting on an earlier reply. An accepted post has reached the Lead.
+Only the message's own
+active phase can show work in progress. One explicitly published milestone
+can change in place. It is plain text and disappears when the active phase
+ends. Syncing still means the Lead received the message. An older host that
+only reports acceptance cannot establish which turn is currently working.
+The separate Lead task links and latest public update describe the whole
+Lead. Agent reports, host commentary and side questions never supply a
+message's milestone.
+
+An anchored public window with pending work refreshes up to its saved tail.
+**Check status** reads one matching message in its original lane with an
+exclusive cursor. The store verifies the lease, Lead, root, author, message
+and request identity before updating the receipt. An uncertain public post
+can open **View activity** for its verified current host. Older hosts without
+that link offer **Current activity**. Side questions keep their separate
+**Check delivery** action. Checking never resends, changes the draft or
+opens a new conversation.
+
+### Sending and finding replies
+
+Each composer has one action, **Send** in Messages or **Reply** in a thread.
+Enter submits the draft even while the Lead is working. There is no scheduling
+choice. The engine receives a request ID, the text and the selected lane.
+Each reply stays in the conversation where the person wrote the original.
+The Lead can answer messages in a different order from when they were sent.
+
+A public answer with a response link shows **In reply to** and a short excerpt
+when its source is loaded, or **View message** otherwise. **View reply** on a
+completed post goes to its exact answer, independent of later replies. Both
+directions verify the Lead, lane and linked message IDs. Older engines can
+omit links. The renderer never guesses a pairing from the order or timestamps.
+A linked task can open its agent only when the current plan still contains it.
+
+The connected `/leads-workspace?leads=on&delivery=1` preview uses isolated
+transport for the message, delivery and same-thread reply scenarios.
 
 `LeadFeedStore` remembers up to 64 Lead visits in this workspace. Switching
 back restores the lane, open thread, first visible message and its pixel offset,
