@@ -163,6 +163,20 @@ describe('Lead observation boundaries', () => {
       for (let i = 0; i < 20; i++) notice('older-' + i);
       activity.onApplicationBootstrap();
       const initial = await invoke('lead_board');
+      const detail = await invoke('lead_board', { entryKey: f.entry.entryKey });
+      expect(detail.data).toHaveProperty(
+        'conversations.0.assignmentId',
+        expect.stringMatching(/^[a-f0-9]{24}$/),
+      );
+      expect(detail.data).toMatchObject({
+        entry: { doneWhen: f.entry.doneWhen },
+        conversations: [
+          {
+            sessionId: workerId,
+            assignment: { title: f.entry.title, brief: f.entry.brief },
+          },
+        ],
+      });
       expect(initial.data).toMatchObject({
         newestEventId: 20,
         nextBeforeEventId: 11,

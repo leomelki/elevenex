@@ -87,6 +87,13 @@ task terminals, coordinate other sessions, and reach the human. It is the integr
   turn settled, without implying success. Unknown means there is no
   current observation. Outstanding follow-ups are separate from active
   work. The board lists up to 40, with an entry filter for one task.
+  For a different objective create a task. For independent work on the
+  same objective use `start_session`. To continue a specific assignment,
+  `lead_board(entryKey)` shows the objective and each session's assignment
+  excerpt or explicitly flags missing context. Pass its current-turn
+  `assignmentId` and a specific reason in `message_agent.continuity`.
+  A wake from that exact worker already establishes the link. Pending
+  instructions are rechecked against the assignment before dispatch.
   `message_agent` returns the target session, message ID and delivery
   state. Retry with the same request ID and inputs to retrieve the
   receipt. A new request can use `replacePendingId` to withdraw exactly

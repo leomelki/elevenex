@@ -22,6 +22,12 @@ import { SessionsService } from '../sessions/sessions.service.js';
 import { OrchestratorBoard } from './board.service.js';
 import { OrchestratorOwnership } from './ownership.service.js';
 import { fingerprint } from './orchestrator-events.js';
+import { latestLeadTurn } from './chat-records.js';
+import {
+  linkedWorkerWake,
+  turnAssignmentId,
+  workerAssignment,
+} from './worker-assignment.js';
 
 @Injectable()
 export class OrchestratorAgentActions {
@@ -64,6 +70,7 @@ export class OrchestratorAgentActions {
     leadId?: number,
     sessionId?: number,
     replacePendingId?: number,
+    continuity?: { assignmentId: string; reason: string },
   ) {
     const task = this.ownership.task(
       input.taskId,
@@ -77,9 +84,11 @@ export class OrchestratorAgentActions {
     const targetId = this.target(task.id, entry, sessionId);
     const key = `message:${lead.id}:${input.requestId}`;
     const target = sessionId === undefined ? input : { ...input, sessionId };
-    const hash = fingerprint(
-      replacePendingId ? { ...target, replacePendingId } : target,
-    );
+    const hash = fingerprint({
+      ...target,
+      ...(replacePendingId && { replacePendingId }),
+      ...(continuity && { continuity }),
+    });
     // Older receipts and desktop-originated messages lack proof of a Lead
     // author. Keep their retries valid, but never let MCP replace them.
     const signature = leadId === undefined ? hash : 'lead:' + hash;
@@ -93,7 +102,9 @@ export class OrchestratorAgentActions {
           .get();
         if (prior) {
           if (
-            (prior.fingerprint !== signature && prior.fingerprint !== hash) ||
+            (prior.fingerprint !== signature &&
+              prior.fingerprint !== hash &&
+              !prior.fingerprint.startsWith(signature + ':')) ||
             prior.sessionId !== targetId
           )
             throw new ConflictException('Request ID already used.');
@@ -105,7 +116,36 @@ export class OrchestratorAgentActions {
           eq(messages.sessionId, targetId),
           eq(messages.ownershipVersion, task.ownershipVersion),
         );
+        let scope = '';
         if (leadId !== undefined) {
+          const current = workerAssignment(
+            db,
+            lead.id,
+            entry,
+            task.ownershipVersion,
+            targetId,
+          );
+          const linked =
+            lead.sessionId &&
+            (continuity
+              ? continuity.assignmentId ===
+                  turnAssignmentId(
+                    current.assignmentId,
+                    latestLeadTurn(db, lead.sessionId)?.id,
+                  ) && continuity.reason.trim().length >= 20
+              : linkedWorkerWake(
+                  db,
+                  lead.sessionId,
+                  lead.id,
+                  entry.id,
+                  task.ownershipVersion,
+                  targetId,
+                ));
+          if (!linked)
+            throw new ConflictException(
+              'Inspect lead_board(entryKey) for this session. For the same assignment provide continuity with its assignmentId and a specific reason. Use start_session for independent work within scope or set_plan for a different objective.',
+            );
+          scope = ':' + current.assignmentId;
           const duplicate = tx
             .select({ id: messages.id, state: messages.state })
             .from(messages)
@@ -163,7 +203,7 @@ export class OrchestratorAgentActions {
           .insert(messages)
           .values({
             key,
-            fingerprint: signature,
+            fingerprint: signature + scope,
             orchestratorId: lead.id,
             taskId: task.id,
             sessionId: targetId,
@@ -229,6 +269,19 @@ export class OrchestratorAgentActions {
     const lead = this.board.row(row.orchestratorId);
     if (lead.state !== 'active' || !lead.sessionId) return;
     if (session.status === 'archived') return;
+    const checkScope = () => {
+      const expected = row.fingerprint.split(':')[2];
+      if (!expected) return;
+      const entry = this.entry(row.taskId, lead.id);
+      if (
+        workerAssignment(db, lead.id, entry, row.ownershipVersion, sessionId)
+          .assignmentId !== expected
+      )
+        throw new ConflictException(
+          'Worker assignment changed. Replace the pending instruction after reviewing its scope.',
+        );
+    };
+    checkScope();
     // A reopened task restores its conversations stopped; start one before sending.
     if (session.status !== 'active' && session.status !== 'running')
       await this.sessions.start(sessionId);
@@ -261,6 +314,7 @@ export class OrchestratorAgentActions {
               row.ownershipVersion,
               row.orchestratorId,
             );
+            checkScope();
             if (
               !db
                 .update(messages)

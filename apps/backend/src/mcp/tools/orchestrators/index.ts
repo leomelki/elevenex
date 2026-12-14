@@ -17,6 +17,7 @@ import {
   sessionCompletionNotices as notices,
 } from '../../../database/schema/index.js';
 import { availableToHost } from '../../../orchestrators/parallel-identity.js';
+import { recordWorkerAssignment } from '../../../orchestrators/worker-assignment.js';
 import { once } from '../../../orchestrators/orchestrator-events.js';
 import {
   annotateTurn,
@@ -527,10 +528,19 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'message_agent',
     description:
-      'Send concrete new work or a correction to one owned conversation. Reuse requestId on retry. Pending means saved for later delivery. Never resend to check status.',
+      'Continue the same assignment only. Compare the task objective and session assignment via lead_board(entryKey). Pending means saved. Reuse requestId on retry.',
     inputShape: {
       ...authority,
       sessionId: targetSession,
+      continuity: z
+        .object({
+          assignmentId: z.string().regex(/^[a-f0-9]{24}$/),
+          reason: z.string().trim().min(20).max(400),
+        })
+        .optional()
+        .describe(
+          'Required unless responding to this worker’s own wake. Give its assignmentId and the specific prior work this follow-up depends on.',
+        ),
       replacePendingId: id
         .optional()
         .describe(
@@ -551,6 +561,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
         host.id,
         a.sessionId,
         a.replacePendingId,
+        a.continuity,
       );
       return {
         data,
@@ -622,7 +633,7 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
     ...mutation,
     name: 'start_session',
     description:
-      'Open a fresh session for independent work or review in an owned checkout. Separate edits or use readOnly. Reports arrive automatically. Only the assignment session changes entry stage.',
+      'Open a fresh session for independent work within this task objective. Use a new task for a different objective. Separate edits or use readOnly. Reports arrive automatically.',
     inputShape: {
       ...authority,
       title: z.string().trim().min(1).max(160),
@@ -691,6 +702,19 @@ export const ORCHESTRATOR_TOOLS: ToolDefinition[] = [
         }),
         ctx,
       );
+      if (
+        promptStatus === 'accepted' ||
+        promptStatus === 'running' ||
+        promptStatus === 'queued'
+      )
+        recordWorkerAssignment(
+          orchestrators.board.db,
+          host.id,
+          entry.id,
+          a.ownershipVersion,
+          session.id,
+          a,
+        );
       return {
         data: { taskId, sessionId: session.id, promptStatus },
         nextStep: LEAD_WAIT_GUIDANCE,

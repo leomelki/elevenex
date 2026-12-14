@@ -12,6 +12,7 @@ import { OrchestratorBoard } from '../../orchestrators/board.service.js';
 import { OrchestratorDecisions } from '../../orchestrators/decisions.service.js';
 import { OrchestratorHealth } from '../../orchestrators/health.service.js';
 import { OrchestratorOwnership } from '../../orchestrators/ownership.service.js';
+import { workerAssignment } from '../../orchestrators/worker-assignment.js';
 import { SessionCompletionOutbox } from '../../sessions/session-completion-outbox.js';
 import type { SessionsService } from '../../sessions/sessions.service.js';
 import type { TaskGitService } from '../../tasks/task-git.service.js';
@@ -173,6 +174,16 @@ it.each([
         sessionId: workerId,
         text: 'Verify checkout',
         requestId: 'assignment',
+        continuity: {
+          assignmentId: workerAssignment(
+            db,
+            lead.id,
+            board.entries(lead.id)[0],
+            3,
+            workerId,
+          ).assignmentId,
+          reason: 'Finish the existing checkout verification.',
+        },
       });
       expect(sent.isError).toBeFalsy();
       expect(sent.structuredContent?.nextStep).toContain('end this turn');

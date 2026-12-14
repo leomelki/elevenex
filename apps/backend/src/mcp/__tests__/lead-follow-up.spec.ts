@@ -8,13 +8,33 @@ import { OrchestratorAgentActions } from '../../orchestrators/agent-actions.serv
 import { boardFollowUps } from '../../orchestrators/board-updates.js';
 import { OrchestratorBoard } from '../../orchestrators/board.service.js';
 import { OrchestratorOwnership } from '../../orchestrators/ownership.service.js';
+import {
+  workerAssignment,
+  recordWorkerAssignment,
+} from '../../orchestrators/worker-assignment.js';
+import { latestLeadTurn } from '../../orchestrators/chat-records.js';
+import {
+  orchestratorTurns,
+  orchestratorPlanEntries,
+  sessionCompletionNotices,
+} from '../../database/schema/index.js';
 import type { SessionsService } from '../../sessions/sessions.service.js';
 import { setupLeadBoard } from '../../test-setup/lead-board-fixture.js';
 import { orchestratorCatalog } from '../tool-registry/orchestrator-authority.js';
 import type { ToolContext } from '../tool-registry/tool.types.js';
 
 function setup() {
-  const { db, sqlite, lead, task, entry, workerId, session } = setupLeadBoard();
+  const {
+    db,
+    sqlite,
+    lead,
+    task,
+    entry,
+    workerId,
+    session,
+    notice,
+    messageId,
+  } = setupLeadBoard();
   const nav = new NavigationEventsService();
   const board = new OrchestratorBoard(db);
   const ownership = new OrchestratorOwnership(board, nav);
@@ -57,11 +77,21 @@ function setup() {
   const tool = orchestratorCatalog('lead').find(
     (t) => t.name === 'message_agent',
   )!;
+  const assignment = (id: number) =>
+    workerAssignment(
+      db,
+      lead.id,
+      board.entries(lead.id)[0],
+      3,
+      id,
+      latestLeadTurn(db, lead.sessionId!)?.id,
+    );
   const send = async (
     requestId: string,
     text: string,
     replacePendingId?: number,
     sessionId = workerId,
+    proof: string | null = assignment(sessionId).assignmentId,
   ) => {
     const args = z.object(tool.inputShape).parse({
       entryKey: entry.entryKey,
@@ -70,6 +100,12 @@ function setup() {
       text,
       replacePendingId,
       sessionId,
+      ...(proof && {
+        continuity: {
+          assignmentId: proof,
+          reason: 'Recheck the checkout path you verified previously.',
+        },
+      }),
     });
     return (await tool.handler(args, ctx)).data;
   };
@@ -78,6 +114,12 @@ function setup() {
     send,
     delivered,
     runtime,
+    db,
+    lead,
+    entry,
+    assignment,
+    notice,
+    messageId,
     sibling: () => session(task.id),
     idle: () => {
       busy = false;
@@ -114,6 +156,103 @@ describe('Lead follow-up receipts', () => {
     f = setup();
   });
   afterEach(() => f.close());
+  it('requires deliberate continuity for a fresh human request on either idle worker', async () => {
+    const { db, lead, entry, workerId, messageId } = f;
+    db.insert(orchestratorTurns)
+      .values({
+        sessionId: lead.sessionId!,
+        promptId: 'human',
+        cards: {},
+        delivery: { leadId: lead.id, messageId },
+      })
+      .run();
+    const sibling = f.sibling();
+    recordWorkerAssignment(db, lead.id, entry.id, 3, sibling, {
+      title: 'Check filters',
+      brief: 'Verify date range filters',
+      readOnly: true,
+    });
+    db.update(sessions)
+      .set({ lastCompletionAt: new Date().toISOString() })
+      .where(eq(sessions.workspaceId, entry.taskId!))
+      .run();
+    f.idle();
+    for (const id of [workerId, sibling])
+      await expect(
+        f.send(
+          'new-' + id,
+          'Investigate duplicate invoices',
+          undefined,
+          id,
+          null,
+        ),
+      ).rejects.toThrow('continuity');
+    const previous = f.assignment(sibling);
+    expect(previous.assignment).toMatchObject({
+      brief: 'Verify date range filters',
+      readOnly: true,
+    });
+    await expect(
+      f.send(
+        'wrong',
+        'Wrong target',
+        undefined,
+        workerId,
+        previous.assignmentId,
+      ),
+    ).rejects.toThrow('continuity');
+    expect(f.runtime.getRuntimeState).not.toHaveBeenCalled();
+    expect(f.states()).toEqual([]);
+    await f.send(
+      'legit',
+      'Recheck the date range filters',
+      undefined,
+      sibling,
+      previous.assignmentId,
+    );
+    expect(f.delivered).toHaveLength(1);
+    db.insert(orchestratorTurns)
+      .values({
+        sessionId: lead.sessionId!,
+        promptId: 'next',
+        cards: {},
+        delivery: { leadId: lead.id, messageId: messageId + 1 },
+      })
+      .run();
+    await expect(
+      f.send('stale', 'Recheck', undefined, sibling, previous.assignmentId),
+    ).rejects.toThrow('continuity');
+  });
+  it('checks a queued assignment again before starting an idle worker', async () => {
+    await f.send('queued', 'Verify checkout');
+    f.db.update(orchestratorPlanEntries).set({ brief: 'Other work' }).run();
+    f.idle();
+    await expect(f.deliver()).rejects.toThrow('assignment changed');
+    expect(f.delivered).toHaveLength(0);
+    expect(f.states()).toEqual(['pending']);
+  });
+  it('lets a bound worker wake continue directly, without authorizing its sibling', async () => {
+    f.notice('complete');
+    f.db
+      .update(sessionCompletionNotices)
+      .set({ wakeId: 'wake', state: 'accepted' })
+      .run();
+    f.db
+      .insert(orchestratorTurns)
+      .values({
+        sessionId: f.lead.sessionId!,
+        promptId: 'wake',
+        cards: {},
+        delivery: { leadId: f.lead.id, wakeId: 'wake' },
+      })
+      .run();
+    await expect(
+      f.send('reply', 'Correct the failed check', undefined, f.workerId, null),
+    ).resolves.toMatchObject({ delivery: 'pending' });
+    await expect(
+      f.send('other', 'Correct the failed check', undefined, f.sibling(), null),
+    ).rejects.toThrow('continuity');
+  });
   it('replaces only the specified pending instruction and preserves other work and retry receipts', async () => {
     const old = 'Add a Requests menu';
     const next = 'Use one Send, no menu';

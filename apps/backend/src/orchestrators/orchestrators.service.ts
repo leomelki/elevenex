@@ -18,6 +18,7 @@ import {
 import { TasksService } from '../tasks/tasks.service.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import { OrchestratorBoard } from './board.service.js';
+import { workerAssignment } from './worker-assignment.js';
 import {
   boardEvents,
   boardFollowUps,
@@ -38,7 +39,7 @@ import { OrchestratorTaskLifecycle } from './task-lifecycle.service.js';
 import { OrchestratorConversations } from './conversation.service.js';
 import { LeadDispatchService } from './lead-dispatch.service.js';
 import type { AgentPost, AgentRead } from './lead-publications.service.js';
-import { annotateTurn } from './chat-records.js';
+import { annotateTurn, latestLeadTurn } from './chat-records.js';
 import { enqueue, expectVersion, once, touch } from './orchestrator-events.js';
 
 @Injectable()
@@ -508,6 +509,7 @@ export class OrchestratorsService {
   ) {
     const lead = this.board.forSession(sessionId);
     if (entryKey) {
+      const turnId = latestLeadTurn(this.db, sessionId)?.id;
       const entry = this.board
         .entries(lead.id)
         .find((e) => e.entryKey === entryKey);
@@ -525,6 +527,14 @@ export class OrchestratorsService {
                 .conversations(entry.taskId)
                 .map((row) => ({
                   ...row,
+                  ...workerAssignment(
+                    this.db,
+                    lead.id,
+                    entry,
+                    entry.ownershipVersion,
+                    row.sessionId,
+                    turnId,
+                  ),
                   working: this.activity.isWorking(row.sessionId),
                   observed:
                     row.status === 'stopped'
