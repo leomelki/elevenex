@@ -30,6 +30,7 @@ describe('LeadNotifier', () => {
   const viewing = signal<LeadsMainView | null>(null);
   const needsYou = signal<readonly NeedsYouItem[]>([]);
   const hidden = signal(false);
+  const overviewOpen = signal(false);
   const reported: { scope: string; notices: readonly LeadAttentionNotice[] }[] = [];
   let activate: ((activation: LeadNotificationActivation) => void) | undefined;
   const leadsStore = {
@@ -40,7 +41,7 @@ describe('LeadNotifier', () => {
 
   beforeEach(() => {
     scopeId.set('scope'); open.set([]); decisionsLoading.set(true); summaries.set([]); leadsLoading.set(true);
-    viewing.set(null); needsYou.set([]); hidden.set(false); reported.length = 0; hasFocus = true;
+    viewing.set(null); needsYou.set([]); hidden.set(false); overviewOpen.set(false); reported.length = 0; hasFocus = true;
     leadsStore.openDecision.mockReset(); leadsStore.openLead.mockReset();
     vi.spyOn(document, 'hasFocus').mockImplementation(() => hasFocus);
     TestBed.configureTestingModule({
@@ -53,7 +54,7 @@ describe('LeadNotifier', () => {
         { provide: WindowVisibilityService, useValue: { hidden } },
         { provide: LeadsStore, useValue: leadsStore },
         { provide: DecisionsStore, useValue: { open, loading: decisionsLoading, error: signal<string | null>(null) } },
-        { provide: LeadsWorkspace, useValue: { needsYou } },
+        { provide: LeadsWorkspace, useValue: { needsYou, overviewOpen } },
       ],
     });
     TestBed.inject(LeadNotifier);
@@ -101,6 +102,15 @@ describe('LeadNotifier', () => {
     open.set([...open(), decision(6, '2026-12-07T10:08:00Z')]);
     TestBed.tick();
     expect(reported.map(report => report.notices.map(notice => notice.kind === 'decision' && notice.decisionId))).toEqual([[6]]);
+  });
+
+  it('does not suppress an ask because its lead is hidden behind Overview', () => {
+    settle();
+    viewing.set({ kind: 'lead', scopeId: 'scope', leadId: 3 });
+    overviewOpen.set(true);
+    open.set([decision(4, '2026-12-07T10:06:00Z')]);
+    TestBed.tick();
+    expect(reported).toHaveLength(1);
   });
 
   it('starts over for a new scope and routes clicks only for its own scope', () => {

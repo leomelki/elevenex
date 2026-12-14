@@ -23,7 +23,7 @@
       @if (page?.root; as root) {
         <div class="root">
           <div class="byline"><ex-icon name="chat" [size]="14" /> {{ root.author === 'lead' ? 'Lead' : 'You' }} <time [attr.datetime]="root.createdAt">{{ root.createdAt | date:'MMM d, HH:mm' }}</time></div>
-          <ex-markdown [source]="root.text" [copiedCode]="copied()" (copyCode)="copy($event)" (openLink)="openLink($event)" (openFile)="openLink($event)" (openPage)="openLink($event)" />
+          <ex-markdown [source]="root.text" [copiedCode]="content.copied()" (copyCode)="content.copy($event)" (openLink)="content.open($event)" (openFile)="content.open($event)" (openPage)="content.open($event)" />
           @if (!root.text) { <p>Shared a decision or work update</p> }
         </div>
       }
@@ -54,7 +54,7 @@
             <span class="preview"><ex-icon name="side-chat" [size]="14" />{{ message.replyCount }} {{ message.replyCount === 1 ? 'reply' : 'replies' }} <span>{{ row.preview }}</span></span>
           </button>
         } @else {
-          <article [attr.data-message]="message.id" [class.chosen]="chosen">
+          <article [attr.data-message]="message.id" [class.chosen]="chosen" tabindex="-1">
             <div class="byline">
               @if (message.author === 'lead') { <ex-lead-mark size="sm" [hue]="model.header()?.project?.hue ?? 'steel'" /> Lead }
               @else { <span class="you"><ex-icon name="pencil" [size]="13" /></span> You }
@@ -62,11 +62,11 @@
               @if (message.delivery && message.delivery !== 'completed') {
                 <span class="state" [class.problem]="message.delivery === 'failed' || message.delivery === 'unconfirmed'">{{ delivery[message.delivery] }}</span>
               }
-              @if (message.text) { <ex-icon-button class="copy" icon="copy" size="sm" label="Copy message" (pressed)="copy(message.text)" /> }
+              @if (message.text) { <ex-icon-button class="copy" icon="copy" size="sm" label="Copy message" (pressed)="content.copy(message.text)" /> }
             </div>
             <div class="content">
               @if (message.text) {
-                <ex-markdown [source]="message.text" [copiedCode]="copied()" (copyCode)="copy($event)" (openLink)="openLink($event)" (openFile)="openLink($event)" (openPage)="openLink($event)" />
+                <ex-markdown [source]="message.text" [copiedCode]="content.copied()" (copyCode)="content.copy($event)" (openLink)="content.open($event)" (openFile)="content.open($event)" (openPage)="content.open($event)" />
               }
               @if (message.cards && !side()) { <ng-container [ngTemplateOutlet]="cards()" [ngTemplateOutletContext]="row.cards" /> }
               @if (message.delivery === 'failed' || message.delivery === 'unconfirmed') {
@@ -116,9 +116,14 @@
   }
 </div>
 @if (stream.error()) {
-  <div class="feedback problem" role="alert">{{ stream.error() }} <button exButton size="sm" (click)="feed.load(stream)">Try again</button></div>
+  <div class="feedback problem" role="alert">{{ stream.error() }}
+    <button exButton size="sm" [disabled]="stream.loading() || !model.leads.scopeId()" (click)="feed.load(stream)">Try again</button>
+    @if (stream.jump !== undefined || stream.position.anchor) {
+      <button exButton size="sm" [disabled]="stream.loading() || !model.leads.scopeId()" (click)="latest()">Latest</button>
+    }
+  </div>
 }
-@if (notice()) { <div class="feedback" role="status">{{ notice() }}</div> }
+@if (content.notice()) { <div class="feedback" role="status">{{ content.notice() }}</div> }
 @if (!index()) {
   @if (closed()) {
     <div class="feedback">This lead is closed · read only</div>

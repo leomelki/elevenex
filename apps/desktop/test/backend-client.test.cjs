@@ -651,6 +651,57 @@ test('workspace branch IPC preserves exact refs and accepts legacy branch replie
   assert.equal((await search(event, scope, input)).error.code, 'stale-scope');
 });
 
+test('Work read validates sender, scope, machine filter, identities, paging and public fields', async context => {
+  const { URLSearchParams } = require('node:url');
+  const { readFile } = require('node:fs/promises');
+  const vm = require('node:vm');
+  const calls = [];
+  const input = { includeLeads: true, projectId: 7, section: 'results', limit: 2, query: 'Title' };
+  const destination = { kind: 'lead', projectId: 7, leadId: 9, rootId: 4, messageId: 5 };
+  const row = { key: 'lead:9', title: 'Title', projectName: 'Example', repoId: 6, repoName: 'App',
+    text: 'Ready', at: null, working: true, unread: true, signal: 'unread', destination };
+  const group = { section: 'results', count: 1, countExact: true, items: [row], nextCursor: null };
+  const page = { revision: 3, asOf: new Date().toISOString(), sections: [group] };
+  let reply = { ...page, sections: [{ ...group, items: [{ ...row, privateField: 'discard' }] }] };
+  const url = await server(context, async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    calls.push([request.method, request.url, Buffer.concat(chunks).toString()]);
+    response.writeHead(200, json); response.end(JSON.stringify(reply));
+  });
+  const client = new BackendClient(() => local(url), () => {});
+  context.after(() => client.dispose()); client.attach(42);
+  const handlers = new Map(), ipc = {}, workspace = {};
+  vm.runInNewContext(await readFile(require.resolve('../dist/ipc'), 'utf8'), { exports: ipc, require: () => ({ ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), removeHandler: channel => handlers.delete(channel) } }) });
+  vm.runInNewContext(await readFile(require.resolve('../dist/backend-client/workspace'), 'utf8'), { exports: workspace, URLSearchParams, require: name => name === '../ipc' ? ipc : requireWorkspace(name) });
+  const frame = {}, sender = { id: 42 }, event = { senderFrame: frame, sender };
+  context.after(workspace.registerWorkspaceIpc(client, (candidate, contents) => candidate === frame && contents === sender));
+  const work = handlers.get('workspace:work-overview');
+  const scope = client.state(42).scope.id;
+  assert.throws(() => work({ ...event, senderFrame: {} }, scope, input));
+  for (const patch of [{ limit: 41 }, { includeLeads: 1 }, { query: 'x'.repeat(101) }, { cursor: '/' }, { projectId: 0 }])
+    assert.throws(() => work(event, scope, { ...input, ...patch }));
+  assert.equal(calls.length, 0);
+  const [a, b] = await Promise.all([work(event, scope, input), work(event, scope, input)]);
+  assert.deepEqual(a.value, page); assert.deepEqual(b.value, page);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(0, 2), ['POST', '/api/desktop-workspace/work-overview']);
+  assert.deepEqual(JSON.parse(calls[0][2]), input);
+  for (const invalid of [{ section: 'attention' }, { items: [row, row] }, { count: 0 }, { items: [
+    { ...row, destination: { ...destination, projectId: 8 } },
+  ] }, { items: [{ ...row, key: 'lead:8' }] }, { items: [{ ...row, text: 'x'.repeat(301) }] },
+  { items: [{ ...row, destination: { ...destination, rootId: 6 } }] }]) {
+    reply = { ...page, sections: [{ ...group, ...invalid }] };
+    assert.equal((await work(event, scope, input)).error.code, 'invalid-response');
+  }
+  reply = page;
+  assert.equal((await work(event, scope, { ...input, includeLeads: false })).error.code, 'invalid-response');
+  reply = { version: 1, revision: 3, work: true };
+  assert.equal((await handlers.get('workspace:revision')(event, scope)).value.work, true);
+  client.reset(42);
+  assert.equal((await work(event, scope, input)).error.code, 'stale-scope');
+});
+
 test('project reads validate names, activity summaries, scope and sender', async context => {
   const { URLSearchParams } = require('node:url');
   const { readFile } = require('node:fs/promises');

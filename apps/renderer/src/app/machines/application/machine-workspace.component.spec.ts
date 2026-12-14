@@ -3,9 +3,11 @@ import { taskArtefactLink } from '@elevenex/shared';
 import type { BackendResult, ElevenexBridge, SessionChatItem, TaskAppRun } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
+import { InteractivityChecker } from '@angular/cdk/a11y';
 import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspace-fixture';
 import { previewChatState } from '../../../../preview/session-chat-fixture';
 import { LeadsWorkspaceFixture } from '../../../../preview/leads-workspace-fixture';
+import { ProjectJourneyFixture } from '../../../../preview/project-journey-fixture';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { LeadsPreferenceService } from '../../leads/application/leads-preference.service';
 import { LeadsStore } from '../../leads/application/leads.store';
@@ -13,6 +15,7 @@ import { DecisionsStore } from '../../leads/application/decisions.store';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { WorkspacePanelNavigation } from '../../workspace/workspace-panel-navigation';
 import { WorkspacePanelHistory } from '../../workspace/workspace-panel-history';
+import { WorkspaceOverviewNavigation } from '../../workspace/workspace-overview-navigation';
 import { SessionChatComponent } from '../../session-chat/session-chat.component';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
 
@@ -46,6 +49,24 @@ function mountLeadWorkspace() {
   return { ...mounted, platform, leads: services.get(LeadsStore), nav: services.get(WorkspacePanelNavigation),
     intents: services.get(PanelToolIntents), decisions: services.get(DecisionsStore), history: services.get(WorkspacePanelHistory) };
 }
+function mountOverview(scene = 'ready') {
+  TestBed.configureTestingModule({ providers: [BackendClientService,
+    { provide: ProjectJourneyFixture, useFactory: () => new ProjectJourneyFixture(scene) },
+    { provide: ELEVENEX_BRIDGE, useExisting: ProjectJourneyFixture },
+  ] });
+  TestBed.inject(LeadsPreferenceService).set('on');
+  const platform = TestBed.inject(ProjectJourneyFixture);
+  const { fixture, root, component } = mountWorkspace();
+  const services = fixture.debugElement.injector;
+  const click = async (selector: string) => {
+    const button = root.querySelector<HTMLButtonElement>(selector);
+    expect(button, selector).not.toBeNull();
+    button!.click();
+    await settle(fixture);
+  };
+  return { fixture, root, component, platform, click, store: component.store, history: services.get(WorkspacePanelHistory),
+    nav: services.get(WorkspacePanelNavigation), work: services.get(WorkspaceOverviewNavigation), leads: services.get(LeadsStore) };
+}
 
 // Each test mounts the full connected workspace (the first also pays its one-time
 // setup), which takes 1–2 s locally and several times longer on a busy CI runner.
@@ -56,6 +77,162 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
   });
   afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('keeps hidden writing and pinned tools intact, and returns across projects to the focused Overview row', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, root, component, platform, click, store, nav, history } = mountOverview();
+    await settle(fixture);
+    await store.selectProject('1');
+    store.selectSession({ taskId: '11', sessionId: '101' });
+    store.filter.set('running');
+    nav.visit({ taskId: 11, tool: 'code' });
+    nav.pin(true);
+    await settle(fixture);
+    expect(platform.overviewQueries).toHaveLength(0);
+    const draft = root.querySelector<HTMLTextAreaElement>('ex-session-chat ex-composer textarea')!;
+    draft.value = 'Keep this unfinished thought';
+    draft.dispatchEvent(new Event('input', { bubbles: true }));
+    draft.focus();
+    component.shortcut(new KeyboardEvent('keydown', { key: 'O', ctrlKey: true, shiftKey: true }));
+    await settle(fixture);
+    expect(root.querySelector('[aria-label="Overview"]')?.getAttribute('aria-current')).toBe('page');
+    expect(draft.closest('[inert]')).not.toBeNull();
+    expect(platform.overviewQueries).toHaveLength(1);
+    expect(platform.sentChatActions).toEqual([]);
+    expect(platform.feed.reads).toEqual([]);
+    expect(nav.open()).toBe(false);
+    await click('[data-overview-key="session:4102"]');
+    expect(store.activeProject()).toBe('2');
+    expect(root.querySelector('ex-leads-sidebar ex-needs-you-list')?.textContent ?? '').not.toContain('Keep /v1/coupons');
+    expect(store.selected()).toMatchObject({ taskId: 41, sessionId: 4102 });
+    expect(document.activeElement).toBe(root.querySelector('ex-session-chat .question'));
+    expect(platform.sentChatActions).toEqual([]);
+    await history.go(-1);
+    await settle(fixture);
+    expect(store.activeProject()).toBe('1');
+    expect(store.filter()).toBe('running');
+    expect(store.overviewOpen()).toBe(true);
+    expect(document.activeElement).toBe(root.querySelector('[data-overview-key="session:4102"]'));
+    await click('[data-overview-resume]');
+    expect(store.selected()?.sessionId).toBe(101);
+    expect(root.querySelector<HTMLTextAreaElement>('ex-session-chat ex-composer textarea')?.value).toBe('Keep this unfinished thought');
+    expect([nav.pinned(), nav.open(), nav.tool(), nav.taskId()]).toEqual([true, true, 'code', 11]);
+    expect(platform.sentAnswers).toEqual([]);
+  });
+
+  it('focuses an actual permission without granting it, rejects a stale scope and preserves Back and Forward', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, platform, root, click, store, work, history } = mountOverview();
+    platform.chat.scenario('permission', 4102);
+    await settle(fixture);
+    await click('[aria-label="Overview"]');
+    const destination = { kind: 'task', projectId: 2, taskId: 41, sessionId: 4102, actionable: true } as const;
+    await work.open({ scopeId: 'another-machine', destination });
+    expect(store.selected()).toBeNull();
+    expect(store.overviewOpen()).toBe(true);
+    await click('[data-overview-key="session:4102"]');
+    expect(document.activeElement).toBe(root.querySelector('ex-session-chat ex-approval-card'));
+    expect(platform.sentChatActions).toEqual([]);
+    await history.go(-1);
+    await settle(fixture);
+    expect(store.overviewOpen()).toBe(true);
+    await history.go(1);
+    await settle(fixture);
+    expect(store.selected()).toMatchObject({ taskId: 41, sessionId: 4102 });
+    expect(store.overviewOpen()).toBe(false);
+    expect(platform.sentChatActions).toEqual([]);
+  });
+
+  it('opens the exact off-page decision and its lead without answering another item', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, platform, root, click, store, leads, nav } = mountOverview('decisions');
+    await settle(fixture);
+    await store.selectProject('3');
+    await click('[aria-label="Overview"]');
+    await click('[data-overview-key="decision:31"]');
+    expect(store.activeProject()).toBe('1');
+    expect(leads.viewing()).toMatchObject({ kind: 'queue', key: 'decision:31' });
+    expect(nav.mainLead()).toBe(7);
+    expect(root.querySelector('ex-decision-queue ex-decision-card')?.textContent).toContain('Keep /v1/coupons');
+    expect(root.querySelector('ex-decision-queue')?.contains(document.activeElement)).toBe(true);
+    expect(platform.sentAnswers).toEqual([]);
+    expect(platform.sentSessionCreates).toEqual([]);
+  });
+
+  it('opens a checked branch review from the same lead that has a pending question', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, click, nav, leads, platform } = mountOverview();
+    await settle(fixture);
+    await click('[aria-label="Overview"]');
+    await click('[data-overview-key="lead:7"]');
+    expect(leads.selectedLeadId()).toBe(7);
+    expect([nav.open(), nav.taskId(), nav.tool()]).toEqual([true, 21, 'changes']);
+    expect(platform.sentAnswers).toEqual([]);
+    expect(platform.sentGitActions).toEqual([]);
+  });
+
+  it('opens Overview from the command palette with focus in search after the modal closes', async () => {
+    vi.spyOn(InteractivityChecker.prototype, 'isVisible').mockReturnValue(true);
+    const { fixture, component, root } = setup();
+    await settle(fixture);
+    const opener = root.querySelector<HTMLButtonElement>('button[aria-label="Search tasks and tools"]')!;
+    opener.focus();
+    component.shortcut(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }));
+    await settle(fixture);
+    const field = document.querySelector<HTMLInputElement>('[role="dialog"] input[role="combobox"]')!;
+    field.value = 'Overview';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle(fixture);
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settle(fixture);
+    expect(component.store.overviewOpen()).toBe(true);
+    expect(document.activeElement).toBe(root.querySelector('[data-overview-search]'));
+    expect(root.querySelector('ex-workspace-overview')?.textContent).toContain('loaded work');
+  });
+
+  it('resumes each project’s previous lead from the keyboard, and lets an explicit newer session win', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, component, leads, store, click } = mountOverview();
+    const switchProject = async (id: string) => {
+      component.shortcut(new KeyboardEvent('keydown', { key: id, ctrlKey: true }));
+      await settle(fixture);
+    };
+    await settle(fixture);
+    await switchProject('1');
+    await click('[data-focus-key="lead:7"]');
+    await switchProject('2');
+    expect(leads.selectedLeadId()).toBeNull();
+    await click('[data-focus-key="lead:87"]');
+    await switchProject('1');
+    expect([store.activeProject(), leads.selectedLeadId()]).toEqual(['1', 7]);
+    await click('ex-task-list [data-session-id="101"] .select');
+    await switchProject('2');
+    expect(leads.selectedLeadId()).toBe(87);
+    await switchProject('1');
+    expect([leads.viewing(), store.selected()?.sessionId]).toEqual([null, 101]);
+  });
+
+  it('ignores a pending lead read when another project opens and rejects an obsolete decision version', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, platform, work, store, history, click, leads } = mountOverview();
+    await settle(fixture);
+    await click('[aria-label="Overview"]');
+    const scopeId = store.scopeId()!;
+    const detail = await platform.leadsGet(scopeId, 87);
+    let finish!: () => void;
+    vi.spyOn(platform, 'leadsGet').mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(detail); }));
+    const loading = work.open({ scopeId, destination: { kind: 'lead', leadId: 87, projectId: 2 } });
+    history.selectProject('3');
+    await settle(fixture);
+    await click('[aria-label="Overview"]');
+    finish();
+    await loading;
+    expect([store.overviewOpen(), store.activeProject(), leads.viewing()]).toEqual([true, '3', null]);
+    await work.open({ scopeId, destination: { kind: 'decision', projectId: 1, leadId: 7, decisionId: 31, version: 999 } });
+    expect(work.error()).toContain('changed');
+    expect(store.overviewOpen()).toBe(true);
+    expect(platform.sentAnswers).toEqual([]);
+  });
 
   it('selects either the lead or the current session in the sidebar', async ({ onTestFinished }) => {
     TestBed.configureTestingModule({ providers: [
@@ -129,6 +306,8 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     activity.submit({ text: 'Do not route through host chat', intent: 'send', context: [] });
     expect(send).not.toHaveBeenCalled();
     await click('ex-lead-shortcuts [aria-label="Activity and history"]');
+    expect(editor('Ask a side question').value).toBe('');
+    await click('ex-lead-feed nav button:nth-child(1)');
     expect(editor('Message the lead').value).toBe('Main draft');
     expect(platform.feed.sent).toEqual([]);
   });
@@ -552,6 +731,118 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     component.closePanel();
     await settle(fixture);
     expect(root.querySelector('.panel')?.hasAttribute('inert')).toBe(true);
+  });
+
+  it('reopens Overview on the same machine and resumes the saved coding conversation without storing the search', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, platform, store, click, root } = mountOverview();
+    await settle(fixture);
+    await store.selectProject('1');
+    store.selectSession({ taskId: '11', sessionId: '101' });
+    await settle(fixture);
+    await click('[aria-label="Overview"]');
+    const search = root.querySelector<HTMLInputElement>('[data-overview-search]')!;
+    search.value = 'do not persist this';
+    search.dispatchEvent(new Event('input'));
+    await settle(fixture);
+    fixture.destroy();
+    const saved = (await platform.environmentStatus()).context;
+    expect(saved.workspace?.destination).toEqual({ kind: 'overview' });
+    expect(JSON.stringify(saved)).not.toContain(search.value);
+    const reopened = mountWorkspace();
+    await settle(reopened.fixture);
+    expect(reopened.component.store.overviewOpen()).toBe(true);
+    expect(reopened.root.querySelector<HTMLInputElement>('[data-overview-search]')?.value).toBe('');
+    reopened.root.querySelector<HTMLButtonElement>('[data-overview-resume]')!.click();
+    await settle(reopened.fixture);
+    expect(reopened.component.store.selected()?.sessionId).toBe(101);
+    expect(platform.sentChatActions).toEqual([]);
+  });
+
+  it('restores a verified public thread across relaunch and never records a side question or the editor', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, platform, component, root } = mountLeadWorkspace();
+    platform.seedThreads();
+    await settle(fixture);
+    await component.store.selectProject('1');
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    await settle(fixture);
+    root.querySelector<HTMLButtonElement>('[data-focus-key="lead:7"]')!.click();
+    await settle(fixture);
+    root.querySelector<HTMLButtonElement>('[data-reply="5"]')!.click();
+    await settle(fixture);
+    const editor = root.querySelector<HTMLTextAreaElement>('.thread-pane textarea')!;
+    editor.value = 'An unfinished reply';
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle(fixture);
+    fixture.destroy();
+    const saved = (await platform.environmentStatus()).context;
+    expect(saved.workspace?.destination).toEqual({ kind: 'lead', projectId: 1, leadId: 7, rootId: 5 });
+    expect(JSON.stringify(saved)).not.toContain('An unfinished reply');
+    const messages = vi.spyOn(platform, 'leadMessages');
+    const reopened = mountWorkspace();
+    await settle(reopened.fixture);
+    expect(messages).toHaveBeenCalledWith(expect.any(String), { leadId: 7, rootId: 5, view: 'main', limit: 1 });
+    expect(reopened.fixture.debugElement.injector.get(LeadsStore).viewing()).toMatchObject({ leadId: 7, destination: { rootId: 5 } });
+    await settle(reopened.fixture);
+    expect(reopened.root.querySelector<HTMLTextAreaElement>('.thread-pane textarea')?.value).toBe('');
+    reopened.root.querySelector<HTMLButtonElement>('ex-lead-feed nav button:nth-child(3)')!.click();
+    await settle(reopened.fixture);
+    reopened.fixture.destroy();
+    expect((await platform.environmentStatus()).context.workspace?.destination).toBeUndefined();
+    expect(platform.feed.sent).toEqual([]);
+    expect(platform.sentAnswers).toEqual([]);
+  });
+
+  it('falls back to the coding session for a missing or private root or a disabled Leads preference', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, platform, component } = mountLeadWorkspace();
+    platform.seedThreads();
+    await settle(fixture);
+    await component.store.selectProject('1');
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    await settle(fixture);
+    fixture.destroy();
+    const context = (await platform.environmentStatus()).context;
+    const messages = vi.spyOn(platform, 'leadMessages');
+    for (const [enabled, rootId] of [['on', 9999], ['on', 11], ['off', 5]] as const) {
+      const stale = { ...context, workspace: { ...context.workspace!, destination: { kind: 'lead', projectId: 1, leadId: 7, rootId } as const } };
+      TestBed.inject(LeadsPreferenceService).set(enabled);
+      await platform.saveEnvironmentContext(stale, { kind: 'local' });
+      messages.mockClear();
+      const reopened = mountWorkspace();
+      await settle(reopened.fixture);
+      expect(reopened.component.store.selected()?.sessionId).toBe(101);
+      expect(reopened.root.querySelector('ex-lead-view')).toBeNull();
+      expect(messages).toHaveBeenCalledTimes(enabled === 'on' ? 1 : 0);
+      if (enabled === 'on') expect(messages).toHaveBeenCalledWith(expect.any(String), { leadId: 7, view: 'main', rootId, limit: 1 });
+      reopened.fixture.destroy();
+    }
+  });
+
+  it('lets explicit navigation supersede a delayed public lead relaunch check', async ({ onTestFinished }) => {
+    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
+    const { fixture, platform, store, click } = mountOverview();
+    await settle(fixture);
+    await store.selectProject('1');
+    await settle(fixture);
+    await click('[data-focus-key="lead:7"]');
+    const saved = (await platform.environmentStatus()).context;
+    expect(saved.workspace?.destination).toEqual({ kind: 'lead', projectId: 1, leadId: 7 });
+    fixture.destroy();
+    await platform.saveEnvironmentContext(saved, { kind: 'local' });
+    const detail = await platform.leadsGet('scope', 7);
+    let finish!: () => void;
+    const read = vi.spyOn(platform, 'leadsGet').mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(detail); }));
+    const reopened = mountWorkspace();
+    await settle(reopened.fixture);
+    expect(read).toHaveBeenCalled();
+    await reopened.component.store.selectProject('3');
+    finish();
+    await settle(reopened.fixture);
+    expect(reopened.component.store.activeProject()).toBe('3');
+    expect(reopened.root.querySelector('ex-lead-view')).toBeNull();
+    expect(reopened.component.store.loading()).toBe(false);
   });
 
   it('resumes the project, conversation and panel after recreating the workspace, and keeps each backend separate', async () => {

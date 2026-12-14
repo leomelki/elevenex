@@ -26,8 +26,12 @@ export interface RestoredTaskWindow {
   readonly pendingTask?: WorkspaceTask;
 }
 
+type SavedLocation = Pick<EnvironmentContext, 'projectId' | 'taskId' | 'sessionId'> & {
+  readonly workspace?: Pick<NonNullable<EnvironmentContext['workspace']>, 'closed' | 'projectCursor' | 'taskCursor'>;
+};
+
 interface TaskRestorationRequest {
-  readonly saved: Pick<EnvironmentContext, 'projectId' | 'taskId' | 'sessionId' | 'workspace'>;
+  readonly saved: SavedLocation;
   readonly projectId: number | null;
   readonly archiveHistory: boolean;
   readonly view: 'active' | 'closed' | 'linked';
@@ -50,12 +54,12 @@ function historyWindowCursor(resourceId: number): string | undefined {
 export class WorkspaceRestoration {
   constructor(private readonly bridge: RestorationReads) {}
 
-  async projects(scope: string, saved: EnvironmentContext, current: () => boolean): Promise<BackendResult<RestoredProjectWindow>> {
+  async projects(scope: string, saved: SavedLocation, current: () => boolean): Promise<BackendResult<RestoredProjectWindow>> {
     let cursor = saved.workspace?.projectCursor ?? undefined;
     let result = await this.read(current, () => this.bridge.workspaceProjects(scope, { limit: 50, ...(cursor ? { cursor } : {}) }));
     if (!result.ok) return result;
     const containsProject = (page: WorkspaceProjectPage) => saved.projectId === null || page.items.some(project => project.id === saved.projectId);
-    if (!containsProject(result.value) && saved.projectId !== null) {
+    if (!containsProject(result.value) && saved.projectId !== null && cursor !== projectWindowCursor(saved.projectId)) {
       cursor = projectWindowCursor(saved.projectId);
       result = await this.read(current, () => this.bridge.workspaceProjects(scope, { limit: 50, ...(cursor ? { cursor } : {}) }));
       if (!result.ok) return result;
@@ -70,7 +74,7 @@ export class WorkspaceRestoration {
 
   async tasks(scope: string, request: TaskRestorationRequest, current: () => boolean): Promise<BackendResult<RestoredTaskWindow>> {
     const { saved, projectId, archiveHistory, view } = request;
-    let closed = view === 'closed';
+    let closed = view === 'closed' || view === 'linked' && saved.workspace?.closed === true;
     // A saved task cursor belongs to its original project and list.
     let cursor = saved.projectId === projectId && (saved.workspace?.closed ?? false) === closed
       ? saved.workspace?.taskCursor ?? undefined : undefined;
@@ -117,7 +121,7 @@ export class WorkspaceRestoration {
     const latest = await this.read(current, () => this.bridge.workspaceSessions(scope, { taskId, order: 'latest', limit: 20 }));
     if (!latest.ok) return latest;
     const selection = { taskId, sessionId };
-    const containsSession = (page: WorkspacePage<WorkspaceSession>) => page.items.some(session => session.id === sessionId);
+    const containsSession = (page: WorkspacePage<WorkspaceSession>) => page.items.some(session => session.id === sessionId && session.taskId === taskId);
     if (containsSession(latest.value)) return { ok: true, value: { ...window, sessions: { taskId, page: latest.value }, selection } };
     const cursor = historyWindowCursor(sessionId);
     const earlier = await this.read(current, () => this.bridge.workspaceSessions(scope, { taskId, order: 'latest', limit: 20, ...(cursor ? { cursor } : {}) }));

@@ -1,6 +1,6 @@
 import { hasAppViewerAccess, hasDesktopAccess } from '../config/desktop-access.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { listWorkspaceFolders } from './desktop-workspace-folders.js';
 import {
   DesktopWorkspaceGitService,
@@ -10,11 +10,13 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Patch,
   Post,
   Query,
+  Req,
   Res,
 } from '@nestjs/common';
 import {
@@ -68,7 +70,7 @@ export class DesktopWorkspaceController {
       ...(terminalOpens.length ? { terminalOpens } : {}),
       ...(appOpens.length ? { appOpens } : {}),
       ...(artefactChanges.length ? { artefactChanges } : {}),
-      ...(response.req && hasAppViewerAccess(response.req) ? { leads: true, leadsRevision: this.navigation.leadsRevision, ...(after!==undefined?{leadChanges:this.navigation.orchestratorChangesSince(Number(after))}:{}) } : {}),
+      ...(response.req && hasAppViewerAccess(response.req) ? { work: true, leads: true, leadsRevision: this.navigation.leadsRevision, ...(after!==undefined?{leadChanges:this.navigation.orchestratorChangesSince(Number(after))}:{}) } : {}),
       revision: this.navigation.revision,
       version: 1,
       revisionWait: true,
@@ -119,6 +121,10 @@ export class DesktopWorkspaceController {
   @Post('projects/:id/delete') async deleteProject(@Param('id') id: string) {
     await this.changed(this.projectDeletion.delete(resourceId(id)));
     return { accepted: true };
+  }
+  @Post('work-overview') workOverview(@Req() request: Request, @Body() input: unknown) {
+    if (!hasAppViewerAccess(request)) throw new ForbiddenException('Open Work in the connected desktop.');
+    return this.workspace.workOverview(input, this.navigation.revision);
   }
   @Get('projects') listProjects(@Query() query: ProjectPageQuery) {
     return this.workspace.listProjects(query);

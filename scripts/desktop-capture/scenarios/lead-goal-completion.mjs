@@ -33,6 +33,18 @@ export default async function* (capture) {
   yield { name: 'light-follow-up', inspect: [row, badge, composer] };
 
   await capture.viewport(780, 760);
+  await capture.settle();
+  assert.ok(await capture.evaluate(selector => {
+    const element = document.querySelector(selector);
+    const header = element.closest('header');
+    const label = element.getBoundingClientRect(), title = header.querySelector('h1').getBoundingClientRect();
+    return label.left >= title.right && label.right <= header.getBoundingClientRect().right && element.scrollWidth <= element.clientWidth;
+  }, badge), 'The badge fits next to the title in the compact shell');
+  yield { name: 'light-compact-follow-up', inspect: ['ex-lead-header', badge, composer] };
+
+  // The sidebar contracts with the viewport. Exercise the stacked layout
+  // below 300px of available header space as well as the compact desktop.
+  await capture.viewport(560, 760);
   await capture.waitFor(selector => {
     const element = document.querySelector(selector);
     const badgeRect = element.getBoundingClientRect();

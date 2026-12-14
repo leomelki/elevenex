@@ -27,6 +27,7 @@ import {
 } from '../database/schema/index.js';
 
 import { reportRoute } from './report-route.js';
+import { publicLeadDetails } from './public-updates.js';
 import type { TaskSetup } from '../tasks/task.types.js';
 
 export function pageWindow(query: { cursor?: string; limit?: number }) {
@@ -45,7 +46,7 @@ export function pageOf<T extends { id: number }>(rows: T[], limit: number) {
     nextCursor: rows.length > limit ? String(rows[limit - 1].id) : null,
   };
 }
-const fields = {
+export const leadSummaryFields = {
   id: leads.id,
   projectId: leads.projectId,
   repoId: leads.repoId,
@@ -219,7 +220,7 @@ export class OrchestratorBoard {
         'The closed lead cursor is no longer available.',
       );
     const rows = this.db
-      .select(fields)
+      .select(leadSummaryFields)
       .from(leads)
       .innerJoin(projects, eq(projects.id, leads.projectId))
       .where(
@@ -251,7 +252,7 @@ export class OrchestratorBoard {
     // single-table projections, so a correlated lead.id can become the
     // inner message/decision/entry id instead.
     const row = this.db
-      .select(fields)
+      .select(leadSummaryFields)
       .from(leads)
       .innerJoin(projects, eq(projects.id, leads.projectId))
       .where(eq(leads.id, id))
@@ -321,6 +322,7 @@ export class OrchestratorBoard {
       .where(eq(launches.key, `lead:${id}`)).get()?.setup.continuedFrom !== undefined;
     return {
       ...summary,
+      ...publicLeadDetails(this.db, id, !!summary.goalCompletedAt),
       goal: row.goal,
       entries: this.entries(id),
       taskLimit: row.taskLimit,

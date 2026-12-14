@@ -1,7 +1,7 @@
 <div class="workspace-frame" [class.ex-offline]="store.offline() || !active()" [class.onboarding]="onboarding() && launch() !== 'flying'" [attr.inert]="onboarding() && launch() !== 'flying' ? '' : null" [attr.aria-hidden]="onboarding() && launch() !== 'flying' ? 'true' : null">
-  <ex-app-shell #shell [titleBar]="false" [toolRail]="true" [panelOpen]="nav.open()" [wideReview]="nav.wide()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (panelExpandRequested)="nav.setWide(true)" (reviewExited)="nav.setWide(false)">
+  <ex-app-shell #shell [titleBar]="false" [toolRail]="!store.overviewOpen()" [panelOpen]="nav.open()" [wideReview]="nav.wide()" [panelLabel]="panel() + ' panel'" (panelCloseRequested)="closePanel()" (panelExpandRequested)="nav.setWide(true)" (reviewExited)="nav.setWide(false)">
     <ex-workspace-project-rail shellRail />
-    <ex-workspace-navigation shellSidebar [toolSearch]="true" (searchRequested)="palette.set('all')" />
+    <ex-workspace-navigation shellSidebar [toolSearch]="true" (overviewRequested)="toggleOverview()" (searchRequested)="palette.set('all')" />
     <div shellMain class="main-content">
       @if (writingJournal.error()) { <div class="waiting-task" role="alert">{{ writingJournal.error() }}<button exButton size="sm" (click)="writingJournal.retry()">Try again</button></div> }
       <ex-fold class="waiting-region" [open]="store.waitingSessions().length + store.waitingTasks().length > 0"><div class="waiting-creations"><div exAutoHeight><div>
@@ -13,9 +13,14 @@
       }
       </div></div></div></ex-fold>
       <ex-fold class="snapshot-region" [open]="store.offline()"><p class="as-of" role="status">As of {{ store.asOfLabel() }} · updates resume when {{ machine().name }} is back</p></ex-fold>
+      @if (store.overviewOpen()) {
+        <ex-workspace-overview [resumeLabel]="workNavigation.resumeLabel()" [busy]="workNavigation.busy() || history.navigating()"
+          [error]="workNavigation.error()" (resumeRequested)="resumeWork()" (openRequested)="openWork($event)" />
+      }
+      <div class="conversation" #conversation [hidden]="store.overviewOpen()" [attr.inert]="store.overviewOpen() ? '' : null" tabindex="-1">
       @if (leadsMain(); as view) {
         @switch (view.kind) {
-          @case ('lead') { <ex-lead-view [active]="active()" [panelOpen]="nav.open()" [machineName]="machine().name" [reconnectAction]="reconnectAction()" (reconnectRequested)="reconnectRequested.emit()" (panelToggle)="togglePanel()" (sourceRequested)="openLeadSource($event)" (findRequested)="palette.set('all')" /> }
+          @case ('lead') { <ex-lead-view [active]="conversationActive()" [panelOpen]="nav.open()" [machineName]="machine().name" [reconnectAction]="reconnectAction()" (reconnectRequested)="reconnectRequested.emit()" (panelToggle)="togglePanel()" (sourceRequested)="openLeadSource($event)" (findRequested)="palette.set('all')" /> }
           @case ('queue') { <ex-decision-queue-view /> }
           @case ('start') { <ex-work-start-view [mode]="view.kind === 'start' ? view.mode : 'task'" (modeChange)="setStartMode($event)" /> }
         }
@@ -31,7 +36,7 @@
             }
           </div>
         }
-        <ex-session-chat [workspaceUnavailable]="store.selectedTask()?.state === 'failed' || store.selectedTask()?.state === 'preparing' || store.selectedTask()?.state === 'released' || store.selectedTask()?.state === 'releasing' || store.selectedTask()?.state === 'finishing'" [reconnectAction]="reconnectAction()" [active]="active()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [streamAvailable]="store.chatStreamAvailable()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
+        <ex-session-chat [workspaceUnavailable]="store.selectedTask()?.state === 'failed' || store.selectedTask()?.state === 'preparing' || store.selectedTask()?.state === 'released' || store.selectedTask()?.state === 'releasing' || store.selectedTask()?.state === 'finishing'" [reconnectAction]="reconnectAction()" [active]="conversationActive()" [machineName]="machine().name" [outageSince]="store.asOf()" (reconnectRequested)="reconnectRequested.emit()" [mentionItems]="store.sessionMentionItems()" [selection]="store.selected()" [streamAvailable]="store.chatStreamAvailable()" [creation]="store.selectedCreation()" [creationKey]="store.selectedCreationKey()" (creationRetry)="store.retrySessionCreation()" (creationCheck)="store.refresh()" (creationDiscard)="discardSessionDraft()" [archived]="store.selectedSession()?.status === 'archived' || store.selectedTask()?.state === 'finished'" (terminalRequested)="store.openTerminal($event)" (appRequested)="store.openApp($event)" (fileLinkRequested)="openChatFile($event)" (reviewRequested)="review($event)" (browserPickRequested)="pickBrowserElement($event)"
           [sessionTitle]="store.selectedSession()?.name ?? ''" [agentFocus]="agentFocus()"
           [artefactsAvailable]="store.taskArtefactsAvailable()" (artefactRequested)="openChatArtefact($event)"
           [nativeSidebar]="true" [nativeAgent]="store.selectedNativeAgent()"
@@ -40,7 +45,14 @@
           [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)"
           [composerNote]="leadsModel.composerNote()" [requestNote]="leadsModel.requestNote()" (requestNoteAction)="openSessionDecision()" />
       } @else if (store.pendingTask(); as task) {
-        @if (task.setupIssue?.closeFailed) {
+        @if (task.state === 'ready' && !task.setupIssue?.closeFailed) {
+          <section class="empty-state">
+            <ex-icon name="chat" [size]="28" />
+            <h1>{{ task.name }}</h1>
+            <p>{{ task.branchName }}</p>
+            <button exButton variant="primary" [disabled]="store.busy() || store.offline()" (click)="store.createSession('' + task.id)">New session</button>
+          </section>
+        } @else if (task.setupIssue?.closeFailed) {
           <ex-workspace-task-header #closeRecovery [closeRecovery]="task" />
           <ex-workspace-task-setup [task]="task" [busy]="store.busy() || store.offline()" [uncertain]="store.mutationUncertain()" [error]="store.error()" (closeRequested)="closeRecovery.close()" (refreshRequested)="store.refresh()" />
         } @else {
@@ -71,8 +83,9 @@
           }
         </section>
       }
+      </div>
     </div>
-    @if (store.scopeId() && store.projects().length) {
+    @if (store.scopeId() && store.projects().length && !store.overviewOpen()) {
       <ex-panel-tool-rail shellTools [tools]="tools()" [tool]="panel()" [open]="nav.open()" [mac]="mac"
         (toolRequested)="railTool($event)" (paletteRequested)="palette.set('all')" (toggleRequested)="togglePanel()" />
     }
@@ -162,6 +175,6 @@
   <div class="onboarding-layer" [class.flying]="launch() === 'flying'"><ex-workspace-onboarding [launching]="launch() === 'flying'" (projectSubmitted)="projectSubmitted($event)" /></div>
 }
 <ex-panel-command-palette [open]="palette() !== null" [recentOnly]="palette() === 'recent'" [tool]="panel()" [tools]="tools()" [targets]="nav.targets()" [searchTasks]="nav.searchTasks()"
-  [taskId]="nav.taskId()" [recent]="nav.recent()" [actions]="paletteActions()" (placeRequested)="openPlace($event)" (actionRequested)="paletteAction($event)" (closeRequested)="palette.set(null)" />
+  [taskId]="nav.taskId()" [recent]="nav.recent()" [actions]="paletteActions()" (placeRequested)="openPlace($event)" (actionRequested)="paletteAction($event)" (closed)="paletteClosed()" (closeRequested)="palette.set(null)" />
 <ex-workspace-dialogs />
 <ex-lead-move-receipt />

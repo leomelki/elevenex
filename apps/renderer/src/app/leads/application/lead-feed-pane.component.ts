@@ -1,11 +1,9 @@
 import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, TemplateRef, afterRenderEffect, computed, inject, input, output, signal, viewChild } from '@angular/core';
-import { parseTaskArtefactLink, type LeadMessage, type LeadMessageDelivery } from '@elevenex/shared';
-import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
+import type { LeadMessage, LeadMessageDelivery } from '@elevenex/shared';
+import { excerpt, LeadPublicContent } from './lead-public-content';
 import { ComposerComponent, MarkdownComponent } from '../../conversation';
 import { ButtonComponent, IconComponent, IconButtonComponent, SkeletonComponent } from '../../ui';
-import { PanelToolIntents } from '../../workspace/panel-tool-intents';
-import { WorkspaceStore } from '../../workspace/workspace.store';
 import { LeadMarkComponent } from '../lead-mark.component';
 import { FeedWindow, LeadFeedStore } from './lead-feed.store';
 import { LeadsWorkspace } from './leads-workspace';
@@ -14,12 +12,6 @@ const deliveryLabels: Record<LeadMessageDelivery, string> = {
   queued: 'Queued', dispatching: 'Sending', accepted: 'Working', completed: 'Sent',
   failed: 'Failed', unconfirmed: 'Unconfirmed',
 };
-
-// Summaries are native buttons. Keep link labels without nesting interactive Markdown inside them.
-function excerpt(text: string): string {
-  return text.slice(0, 500).replace(/!?\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^[\s#>]+/, '').replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
-}
 
 export function messageCards(message: LeadMessage) {
   const cards = message.cards;
@@ -39,7 +31,12 @@ export interface MessageCardContext { $implicit: ReturnType<typeof messageCards>
   templateUrl: './lead-feed-pane.component.html',
   styleUrl: './lead-feed-pane.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '(window:focus)': 'checkVisibility()', '(document:visibilitychange)': 'checkVisibility()' },
+  host: {
+    '(window:focus)': 'checkVisibility()', '(document:visibilitychange)': 'checkVisibility()',
+    '(focusin)': 'rememberFocus($event)', '(focusout)': 'rememberSelection($event)',
+    '(input)': 'rememberSelection($event)', '(select)': 'rememberSelection($event)',
+    '(keyup)': 'rememberSelection($event)', '(pointerup)': 'rememberSelection($event)',
+  },
 })
 export class LeadFeedPaneComponent {
   readonly lane = input.required<FeedWindow>();
@@ -48,9 +45,6 @@ export class LeadFeedPaneComponent {
   readonly back = output<void>();
   protected readonly feed = inject(LeadFeedStore);
   protected readonly model = inject(LeadsWorkspace);
-  private readonly workspace = inject(WorkspaceStore);
-  private readonly bridge = inject(ELEVENEX_BRIDGE);
-  private readonly tools = inject(PanelToolIntents);
   private readonly viewport = viewChild.required<ElementRef<HTMLElement>>('viewport');
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly composer = viewChild(ComposerComponent);
@@ -85,62 +79,132 @@ export class LeadFeedPaneComponent {
       isNew: this.lane().liveIds().has(message.id) } } }));
   });
   protected readonly delivery = deliveryLabels;
-  protected readonly copied = signal<string | null>(null);
-  protected readonly notice = signal('');
+  protected readonly content = new LeadPublicContent(() => this.target().leadId, () => this.feed.active());
   protected readonly away = signal(false);
   protected readonly fresh = signal(false);
-  private copyTimer?: ReturnType<typeof setTimeout>;
   private follow = true;
   private firstVisible?: { node: Element; top: number };
   private readonly visibility = signal(0);
+  private readonly visible = signal(false);
+  private restored?: FeedWindow;
+  private alignedTop?: number;
+  private focusOrigin: Element | null = null;
 
   constructor() {
     // The shell can make a fully mounted pane inert during wide tool takeover.
     afterRenderEffect(onCleanup => {
       const viewport = this.viewport().nativeElement;
-      const observer = new IntersectionObserver(() => this.checkVisibility());
+      const observer = new IntersectionObserver(entries => this.visible.set(!!entries.at(-1)?.isIntersecting));
       observer.observe(viewport);
       const shell = viewport.closest('main');
       const mutation = new MutationObserver(() => this.checkVisibility());
       if (shell) mutation.observe(shell, { attributes: true, attributeFilter: ['inert', 'hidden'] });
       const resize = new ResizeObserver(() => {
-        if (this.follow && !this.index() && viewport.clientHeight) viewport.scrollTop = viewport.scrollHeight;
+        const lane = this.lane();
+        if (this.restored === lane && viewport.clientHeight && this.feed.active()) {
+          if (this.follow && !this.index() && !lane.historical()) viewport.scrollTop = viewport.scrollHeight;
+          else this.alignAnchor(lane, viewport);
+        }
         this.checkVisibility();
       });
       resize.observe(viewport);
+      if (viewport.firstElementChild) resize.observe(viewport.firstElementChild);
       onCleanup(() => { observer.disconnect(); mutation.disconnect(); resize.disconnect(); });
     });
-    let last: number | undefined, previous: FeedWindow | undefined;
+    let last: number | undefined, previous: FeedWindow | undefined, active = false;
     afterRenderEffect(() => {
       const lane = this.lane(), tail = lane.page()?.messages.at(-1)?.id;
       const viewport = this.viewport().nativeElement;
       this.local();
+      const entered = this.feed.active() && (!active || previous !== lane);
+      active = this.feed.active();
+      if (entered) this.focusOrigin = document.activeElement;
       if (previous !== lane) {
-        this.follow = true;
+        this.follow = !lane.position.anchor && lane.jump === undefined;
+        this.alignedTop = undefined;
+        this.firstVisible = undefined;
         last = undefined;
         previous = lane;
         this.fresh.set(false);
-        this.notice.set('');
+        this.content.reset();
         viewport.scrollTop = 0;
       }
-      if (this.firstVisible?.node.isConnected) {
+      this.visibility();
+      if (!active || !viewport.clientHeight || viewport.closest('[inert], [hidden]')) return;
+      if (this.restored !== lane || entered) {
+        if (!lane.page()) return;
+        this.restored = lane;
+        this.restore(lane, viewport);
+      } else if (this.firstVisible?.node.isConnected) {
         viewport.scrollTop += this.firstVisible.node.getBoundingClientRect().top - this.firstVisible.top;
+        this.alignedTop = undefined;
         this.firstVisible = undefined;
       } else if (this.follow && !this.index() && !lane.historical()) {
         viewport.scrollTop = viewport.scrollHeight;
-      } else if (last && tail && tail > last && !this.index()) this.fresh.set(true);
+      } else {
+        this.alignAnchor(lane, viewport);
+        if (last && tail && tail > last && !this.index()) this.fresh.set(true);
+      }
       last = tail;
       this.scrolled();
     });
     afterRenderEffect(() => {
       this.visibility();
       const lane = this.lane(), viewport = this.viewport().nativeElement;
-      if (lane.page() && this.feed.active() && !this.away() && viewport.clientHeight > 0 &&
+      if (lane.page() && this.restored === lane && this.visible() && this.feed.active() && !this.away() && viewport.clientHeight > 0 &&
           !document.hidden && document.hasFocus() && !viewport.closest('[inert], [hidden]')) {
         void this.feed.markRead(lane);
       }
     });
-    this.destroy.onDestroy(() => clearTimeout(this.copyTimer));
+  }
+
+  protected rememberSelection(event: Event): void {
+    const field = event.target;
+    if (!(field instanceof HTMLTextAreaElement) || field !== this.composer()?.textarea()?.nativeElement) return;
+    this.lane().position.selection = { start: field.selectionStart, end: field.selectionEnd, scroll: field.scrollTop };
+  }
+
+  protected rememberFocus(event: FocusEvent): void {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const id = Number(target.closest<HTMLElement>('[data-message]')?.dataset['message']);
+    this.feed.focus(this.lane(), target instanceof HTMLTextAreaElement ? 'editor' :
+      target.hasAttribute('data-reply') ? 'reply' : id ? 'message' : 'viewport', id || undefined);
+  }
+
+  // The tool panel can still be resizing when messages arrive. Keep the same
+  // row at the same offset as its predecessors rewrap, even across a split.
+  private alignAnchor(lane: FeedWindow, viewport: HTMLElement): HTMLElement | null {
+    const anchor = lane.position.anchor, id = lane.jump ?? anchor?.id;
+    const row = id ? viewport.querySelector<HTMLElement>(`[data-message="${id}"]`) : null;
+    if (row) {
+      viewport.scrollTop += row.getBoundingClientRect().top - viewport.getBoundingClientRect().top - (anchor?.offset ?? 0);
+      if (anchor) this.alignedTop = viewport.scrollTop;
+    }
+    return row;
+  }
+
+  private restore(lane: FeedWindow, viewport: HTMLElement): void {
+    const { anchor, focus, focusId, selection } = lane.position;
+    const jump = lane.jump, row = this.alignAnchor(lane, viewport);
+    if (!row && anchor) this.content.notice.set('Your earlier reading position is unavailable.');
+    else if (!row && !this.index()) viewport.scrollTop = viewport.scrollHeight;
+    lane.jump = undefined;
+    const field = this.composer()?.textarea()?.nativeElement;
+    if (field && selection && field.value === this.draft()) {
+      field.setSelectionRange(selection.start, selection.end);
+      field.scrollTop = selection.scroll;
+    }
+    // A delayed page must not take focus back from a new interaction.
+    if (document.activeElement !== this.focusOrigin && document.activeElement !== document.body) return;
+    if (jump !== undefined) row?.focus({ preventScroll: true });
+    else if (focus === 'editor') this.focusComposer();
+    else if (focus) {
+      const selector = focus === 'reply' ? '[data-reply]' : '[data-message]';
+      const target = focusId ? viewport.querySelector<HTMLElement>(`[data-message="${focusId}"]`) : null;
+      const control = target?.matches(selector) ? target : target?.querySelector<HTMLElement>(selector);
+      (control ?? viewport).focus({ preventScroll: true });
+    }
   }
 
   focusComposer(): void {
@@ -152,10 +216,29 @@ export class LeadFeedPaneComponent {
 
   protected scrolled(): void {
     const viewport = this.viewport().nativeElement;
-    if (!viewport.clientHeight) return;
+    const lane = this.lane(), page = lane.page();
+    if (!viewport.clientHeight || this.restored !== lane || !page || !this.feed.active()) return;
+    // A scroll event for our own adjustment can arrive a frame later, after
+    // another reflow. Sampling that event would replace the user's anchor.
+    if (lane.position.anchor && viewport.scrollTop === this.alignedTop) {
+      this.away.set(true);
+      return;
+    }
+    this.alignedTop = undefined;
     this.follow = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 12;
     this.away.set(!this.follow);
     if (this.follow) this.fresh.set(false);
+    if (this.follow && !lane.historical() && !this.index()) {
+      lane.position.anchor = undefined;
+      return;
+    }
+    const top = viewport.getBoundingClientRect().top;
+    const first = [...viewport.querySelectorAll<HTMLElement>('[data-message]')].find(row => row.getBoundingClientRect().bottom > top);
+    const tail = page.messages.at(-1), cursor = this.index() ? tail?.lastReplyId : tail?.id;
+    if (first) lane.position.anchor = {
+      id: Number(first.dataset['message']), offset: first.getBoundingClientRect().top - top,
+      count: page.messages.length, before: cursor && cursor < Number.MAX_SAFE_INTEGER ? cursor + 1 : undefined,
+    };
   }
 
   protected earlier(): void {
@@ -169,9 +252,10 @@ export class LeadFeedPaneComponent {
 
   protected latest(): void {
     const viewport = this.viewport().nativeElement;
+    this.alignedTop = undefined;
     this.follow = true;
     viewport.focus({ preventScroll: true });
-    if (this.lane().historical()) void this.feed.load(this.lane(), false, true);
+    if (this.lane().historical() || this.lane().error()) void this.feed.load(this.lane(), false, true);
     else { viewport.scrollTop = viewport.scrollHeight; this.scrolled(); }
   }
 
@@ -183,36 +267,5 @@ export class LeadFeedPaneComponent {
     this.composer()?.writeDraft('');
     this.follow = true;
     if (this.lane().historical()) void this.feed.load(this.lane(), false, true);
-  }
-
-  protected async copy(text: string): Promise<void> {
-    const lane = this.lane();
-    try {
-      await this.bridge.writeClipboardText(text);
-      if (lane !== this.lane() || this.destroy.destroyed) return;
-      this.copied.set(text);
-      this.notice.set('Copied');
-      clearTimeout(this.copyTimer);
-      this.copyTimer = setTimeout(() => { this.copied.set(null); this.notice.set(''); }, 1800);
-    } catch { if (lane === this.lane()) this.notice.set('Could not copy this text.'); }
-  }
-
-  protected openLink(value: string): void {
-    const address = parseTaskArtefactLink(value), detail = this.model.leads.selectedDetail(), scope = this.model.leads.scopeId();
-    if (address) {
-      if (scope && this.feed.active() && this.workspace.taskArtefactsAvailable() && detail?.id === this.target().leadId &&
-        (address.taskId === detail.checkoutWorkspaceId || detail.entries.some(entry => entry.taskId === address.taskId))) {
-        this.tools.openArtefact(scope, address);
-      } else this.notice.set('Open the task that published this artefact on its machine.');
-      return;
-    }
-    try {
-      const url = new URL(value);
-      if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
-        window.open(url.href, '_blank', 'noopener,noreferrer');
-        return;
-      }
-    } catch { /* Relative file and page references need a task context. */ }
-    this.notice.set('Open the original task to view this link.');
   }
 }

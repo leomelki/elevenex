@@ -139,6 +139,80 @@ it('publishes the lead revision and its targeted changes from a live navigation 
   expect(store.leadChanges()).toEqual(changes);
 });
 
+it('invalidates Overview on ordinary workspace revisions and revokes work reads on disconnect', async () => {
+  vi.useFakeTimers();
+  const { store, bridge, start, emit } = setup();
+  Object.assign(bridge, { workspaceWorkOverview: vi.fn() });
+  const capability = { revision: 6, version: 1, revisionWait: true, work: true, leads: true, leadsRevision: 3 } as const;
+  bridge.workspaceRevision.mockResolvedValue(ok(capability));
+  bridge.workspaceWait.mockResolvedValueOnce(ok({ ...capability, revision: 7 }));
+  await start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(store.workAvailable()).toBe(true);
+  expect(store.workspaceRevision()).toBe(7);
+  expect(store.leadsRevision()).toBe(3);
+  store.setOverview(true);
+  emit({ revision: 2, scope: null });
+  TestBed.tick();
+  expect(store.workspaceRevision()).toBeNull();
+  expect(store.workAvailable()).toBe(false);
+  expect(store.overviewOpen()).toBe(true);
+});
+
+it('resolves an off-page project and conversation using bounded keysets, with no writes', async () => {
+  const { store, bridge, start } = setup();
+  await start();
+  const farTask = { ...task, id: 33, projectId: 71 };
+  bridge.workspaceProjects.mockImplementation(async (_scope, query) => ok(page(query.cursor === '70' ? [{ ...project, id: 71 }] : [project])));
+  bridge.workspaceTasks.mockImplementation(async (_scope, query) => ok(page(query.cursor === '34' ? [farTask] : [])));
+  bridge.workspaceTask.mockResolvedValue(ok(farTask));
+  bridge.workspaceSessions.mockImplementation(async (_scope, query) =>
+    ok(page(query.cursor === '47' ? [{ ...session, taskId: 33, id: 46 }] : [])));
+  expect(await store.openLocation('scope', { projectId: 71, taskId: 33, sessionId: 46 })).toBe(true);
+  await settle();
+  expect(store.selectedProject()?.id).toBe(71);
+  expect(store.selected()).toEqual({ scopeId: 'scope', taskId: 33, sessionId: 46 });
+  expect(store.location()).toMatchObject({ projectCursor: '70', taskCursor: '34' });
+  expect(bridge.workspaceProjects).toHaveBeenLastCalledWith('scope', { limit: 50, cursor: '70' });
+  expect(bridge.workspaceCreateSession).not.toHaveBeenCalled();
+  expect(bridge.workspaceCreateTask).not.toHaveBeenCalled();
+});
+
+it('discards superseded jumps and missing, mismatched and stale-scope destinations without clearing the current chat', async () => {
+  const { store, bridge, start } = setup();
+  await start();
+  store.selectSession({ taskId: '3', sessionId: '5' });
+  const selected = store.selected();
+  let release!: () => void;
+  bridge.workspaceProjects.mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve(ok(page([{ ...project, id: 71 }])));
+  }));
+  const early = store.openLocation('scope', { projectId: 71 });
+  await store.selectProject('1');
+  release();
+  expect(await early).toBe(false);
+  expect(store.activeProject()).toBe('1');
+  expect(await store.openLocation('old-scope', { projectId: 71 })).toBe(false);
+  expect(await store.openLocation('scope', { projectId: 71 })).toBe(false);
+  expect(await store.openLocation('scope', { projectId: 1, taskId: 3, sessionId: 99 })).toBe(false);
+  bridge.workspaceSessions.mockResolvedValue(ok(page([{ ...session, taskId: 4, id: 99 }])));
+  expect(await store.openLocation('scope', { projectId: 1, taskId: 3, sessionId: 99 })).toBe(false);
+  expect(store.selected()).toBe(selected);
+  expect(store.activeProject()).toBe('1');
+});
+
+it('reveals an empty task without starting a session or running setup', async () => {
+  const { store, bridge, start } = setup();
+  await start();
+  bridge.workspaceSessions.mockResolvedValue(ok(page([])));
+  expect(await store.openLocation('scope', { projectId: 1, taskId: 3 })).toBe(true);
+  await settle();
+  expect(store.pendingTask()?.id).toBe(3);
+  expect(store.selected()).toBeNull();
+  expect(bridge.workspaceCreateSession).not.toHaveBeenCalled();
+  expect(bridge.workspaceRetryTask).not.toHaveBeenCalled();
+});
+
 it('retains the Leads capability and task ownership while a reconnect probe fails', async () => {
   const { store, bridge, start, emit } = setup();
   const capability = ok({ revision: 1, version: 1, leads: true, leadsRevision: 4 } as const);

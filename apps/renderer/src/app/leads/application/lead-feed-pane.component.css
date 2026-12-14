@@ -7,9 +7,10 @@
   color: var(--ink);
   font-size: var(--text-ui-size);
 }
-.body { position: relative; flex: 1; min-height: 0; }
-.viewport { height: 100%; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
+.body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.viewport { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; overscroll-behavior: contain; scrollbar-gutter: stable both-edges; }
 .viewport:focus-visible { outline-offset: -3px; }
+.viewport article:focus { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-md); }
 .column, .writing { width: min(100%, calc(var(--chat-max) + var(--space-6) * 2)); margin-inline: auto; padding: var(--space-3) var(--space-6); }
 .column { display: flex; flex-direction: column; gap: var(--space-1); }
 .writing { flex: none; padding-top: var(--space-2); }
@@ -49,7 +50,8 @@ em { font-size: var(--text-caption-size); font-weight: 600; color: var(--attenti
 .chosen { box-shadow: inset 2px 0 var(--accent); }
 .reply:hover, .reply[aria-pressed=true] { color: var(--accent); }
 .earlier { align-self: center; }
-.latest { position: absolute; bottom: var(--space-2); left: 50%; transform: translateX(-50%); background: var(--surface-raised); box-shadow: var(--shadow-pop); }
+/* Keep the way back to live messages clear of inline answer controls. */
+.latest { flex: none; align-self: center; margin-top: var(--space-1); }
 .local p { white-space: pre-wrap; font-size: var(--text-body-size); line-height: var(--text-body-line); }
 .local { background: var(--surface-sunken); }
 .problem, .byline .problem:not(.you) { flex-wrap: wrap; color: var(--danger); overflow-wrap: anywhere; }

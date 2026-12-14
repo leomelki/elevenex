@@ -141,6 +141,30 @@ toward attention. Detached commands alone do not count as running agents.
 An empty candidate set skips the activity query. Existing navigation revisions
 refresh the counts. Omitting the option preserves the original response.
 
+### Machine Work overview
+
+The optional `WorkspaceRevision.work` capability enables
+`workspaceWorkOverview(scopeId, input)` on the authenticated desktop viewer
+transport. This read uses `POST /api/desktop-workspace/work-overview` to keep
+search text out of URLs. Each request covers one machine and optionally a
+project. `includeLeads` reflects the window's Leads preference. The optional
+`query` searches names across pages, with a 100-character limit. The engine
+reads metadata only and never opens a checkout, provider history or chat.
+
+Omit `section` for the first page of attention, results, progress and recent.
+Subsequent reads specify the section and its opaque `nextCursor`, preserving
+the filters. Each section defaults to 12 items and accepts up to 40. Display
+`count` as a lower bound when `countExact` is false. Use the existing workspace
+revision wait for invalidation. The response carries the engine's `revision`
+and `asOf` time. Discard superseded reads on navigation or scope changes.
+
+The oldest human requests precede failures. A nonblocking question can coexist
+with active work. A Lead's decision and a ready review have distinct keys.
+Only public posts and replies can supply Lead excerpts. An ordinary completion
+records a turn result at its saved time and conveys no task completion claim.
+Destinations identify the existing task, session, decision version, review,
+post or thread. Reading a page never starts a session or acknowledges an item.
+
 ### Sidebar priority sessions
 
 Engines advertising `sessionPriority` accept `state=priority` on the existing

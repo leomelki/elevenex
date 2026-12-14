@@ -101,34 +101,51 @@
   @if (earlierSessionId() !== null) {
     <div class="lead-notice earlier" role="status"><span>An earlier conversation of this lead · read only</span><button exButton size="sm" (click)="earlierSessionId.set(null)">Back to current conversation</button></div>
   }
-  @if ((!showingFeed() || !leadDecisions().length) && pinned(); as pin) {
-    <p class="decision-pin" role="status"><ex-status-glyph status="attention" [size]="12" aria-hidden="true" /><span>{{ pin.count }} {{ pin.count === 1 ? 'decision' : 'decisions' }} waiting</span><button exButton size="sm" variant="ghost" (click)="revealDecision(pin.decisionId)">Answer</button></p>
+  @if (chat() && earlierSessionId() === null && detail(); as detail) {
+    @if (detail.total || detail.goalCompletedAt || detail.walkthrough || detail.goal !== detail.title || detail.state === 'paused') {
+      <ex-lead-status [detail]="detail" [active]="active()" [messages]="threaded()" (reveal)="revealUpdate()" />
+    }
   }
   <!-- Always present (hidden by CSS while empty) so the last card's leave animation can play. -->
   <section class="lead-decisions" aria-label="Decisions for you">
-    @if (leadDecisions()[0]; as first) {
-      <button type="button" class="decision-toggle" [attr.aria-expanded]="showingDecisions()" (click)="showingDecisions.set(!showingDecisions())">
-        <ex-status-glyph status="attention" [size]="13" />
-        @let total = leadDecisions().length + (showingFeed() ? (pinned()?.count ?? 0) : 0);
-        <strong>{{ total }} {{ total === 1 ? 'decision' : 'decisions' }}</strong>
-        <span>{{ first.view.question }}</span>
-        <b>{{ showingDecisions() ? 'Hide' : 'Review' }}</b>
-      </button>
-    }
-    @if (showingDecisions()) {
-    @if (showingFeed() && pinned(); as pin) {
-      <button exButton size="sm" variant="ghost" (click)="showingDecisions.set(false); revealDecision(pin.decisionId)">Jump to {{ pin.count }} in messages</button>
-    }
-    @for (item of leadDecisions(); track item.id) {
+    @if (currentDecision(); as item) {
+      @let expanded = expandedDecision() === item.id && !item.inline;
+      <div class="decision-nav">
+        <button type="button" class="decision-toggle" [attr.aria-expanded]="item.inline ? null : expanded" (click)="toggleDecision(item.id)">
+          <ex-status-glyph status="attention" [size]="13" />
+          <strong>{{ item.view.state === 'open' ? 'Needs you' : 'Decision' }}</strong>
+          <span>{{ item.view.approval?.action || item.view.question }}</span>
+          <b>{{ expanded ? 'Hide' : item.view.kind === 'approval' || item.view.kind === 'plan' ? 'Review' : 'Answer' }}</b>
+        </button>
+        @if (item.next && item.next !== item.id) {
+          <span>{{ item.index + 1 }} of {{ leadDecisions().length }}</span>
+          <ex-icon-button icon="forward" label="Next decision" size="sm" (pressed)="selectDecision(item.next)" />
+        }
+      </div>
+      @if (expanded) {
       <ex-decision-card [readOnly]="readOnly()" (keydown.escape)="hideDecisions($event)" animate.leave="decision-leave" [decision]="item.view" [reviewAvailable]="workspace.taskReviewAvailable() && !workspace.offline()" [reviewProgress]="tools.progressFor(item.id, item.view.version)" [approvalNote]="tools.approvalNote(item.id, item.view.version)"
+        [initialDraft]="decisions.draft(item.id)" (draftChange)="decisions.editDraft($event)"
         (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" (openEvidence)="tools.openEvidence($event)" [lifecycle]="item.lifecycle" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + item.id"
         (answer)="answer($event)" (openSource)="sourceRequested.emit($event)" (addNote)="addNote($event)" (changePlan)="changePlanDecision($event)" />
-    }
+      }
+    } @else if (decisionCount() && decisions.leadError()) {
+      <button type="button" class="decision-toggle" (click)="decisions.retryLead()">
+        <span>Couldn’t load the pending decisions</span><b>Try again</b>
+      </button>
     }
   </section>
 
   @if (chat() && awaitingDetail()) {
-    <section class="lead-preparing" role="status"><ex-skeleton variant="message" [count]="2" /><p>Loading messages…</p></section>
+    @if (!detailError() && leads.scopeId()) {
+      <section class="lead-preparing" role="status"><ex-skeleton variant="message" [count]="2" /><p>Loading messages…</p></section>
+    } @else if (!leads.scopeId()) {
+      <section class="lead-preparing" role="status">Reconnect to load these messages.</section>
+    }
+  } @else if (chat() && destination() && !threaded() && earlierSessionId() === null) {
+    <section class="lead-preparing" role="status">
+      This machine can’t open that published message.
+      <button exButton size="sm" (click)="leads.openLead(lead.id)">Open lead</button>
+    </section>
   } @else if (chat() && showingFeed()) {
     <ex-lead-feed [leadId]="lead.id" [active]="active()" [cards]="leadAfter" />
   } @else if (chat(); as selection) {
@@ -181,7 +198,7 @@
       }
     </section>
   }
-  <p class="now-line" role="status" aria-live="polite">{{ nowLine() }}</p>
+
 
   <ng-template #leadBefore let-exchange>
     @if (exchange.lead?.continuation; as continued) {
@@ -201,6 +218,7 @@
         @if (decisions.view(decisionId); as view) {
           <div class="inline-decision" [attr.data-lead-decision]="decisionId">
             <ex-decision-card [readOnly]="readOnly()" [decision]="view" [reviewAvailable]="workspace.taskReviewAvailable() && !workspace.offline()" [reviewProgress]="tools.progressFor(decisionId, view.version)" [approvalNote]="tools.approvalNote(decisionId, view.version)"
+              [initialDraft]="decisions.draft(decisionId)" (draftChange)="decisions.editDraft($event)"
               (approvalNoteChange)="tools.editNote($event.decision, $event.text)" (reviewRequested)="tools.reviewDecision($event)" (openEvidence)="tools.openEvidence($event)" [lifecycle]="decisions.lifecycles().get(decisionId) ?? null" variant="inline" [now]="model.now()" [idPrefix]="'lead-decision-' + decisionId"
               (answer)="answer($event)" (openSource)="sourceRequested.emit($event)" (addNote)="addNote($event)" (changePlan)="changePlanDecision($event)" />
           </div>
@@ -229,6 +247,13 @@
       </div>
     }
   </ng-template>
+} @else if (detailError() || !leads.scopeId()) {
+  <section class="lead-preparing" role="alert">
+    <p>{{ detailError() || 'Reconnect to open this lead.' }}</p>
+    @if (leads.scopeId() && leads.selectedLeadId(); as id) {
+      <button exButton size="sm" (click)="leads.loadDetail(id, true)">Try again</button>
+    }
+  </section>
 } @else {
   <section class="lead-preparing" role="status"><ex-skeleton variant="message" [count]="2" /><p>Loading the lead…</p></section>
 }

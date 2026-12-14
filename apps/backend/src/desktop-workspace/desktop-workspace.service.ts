@@ -7,6 +7,7 @@ import { sidebarPriorityPage, type SidebarSessionRow } from './sidebar-priority-
 import { desktopTaskSetupIssue, desktopTaskSetupStep } from './desktop-task-setup.js';
 import { DesktopWorkspaceActivityService } from './desktop-workspace-activity.service.js';
 import { readProjectActivity } from './desktop-project-activity.js';
+import { readWorkOverview } from './work-overview.js';
 import { DesktopSessionDelegates } from './desktop-session-delegates.js';
 import { sessionAgentReference } from '../sessions/session-agent-message.js';
 import { inactiveSessionStatus } from './desktop-session-status.js';
@@ -286,6 +287,9 @@ export class DesktopWorkspaceService {
       updatedAt: row.updatedAt,
       parentSessionId: row.parentSessionId,
     };
+  }
+  workOverview(input: unknown, revision: number) {
+    return readWorkOverview(this.db, input, revision, this.activity);
   }
   async listProjects(query: ProjectPageQuery): Promise<WorkspaceProjectPage> {
     const { limit, cursor } = bounds(query);

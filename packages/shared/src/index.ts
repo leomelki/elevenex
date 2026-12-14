@@ -8,6 +8,8 @@ export { CODE_EDITOR_MAX_FILE_BYTES } from './code-workspace';
 import type { TaskBrowserPlacement, TaskBrowserWindowInfo, TaskBrowserWindowContext, TaskBrowserState, TaskBrowserCommand, TaskBrowserLayout, TaskBrowserSurface, TaskBrowserFrame, TaskBrowserStreamInput } from './task-browser';
 import type { TaskBrowserPreview } from './task-browser';
 import type { WorkspaceTaskMatch, WorkspaceTaskSearch } from './workspace';
+import type { WorkOverviewQuery, WorkOverviewPage } from './work-overview';
+export * from './work-overview';
 export type * from './task-browser';
 export type * from './browser-webauthn';
 export { browserCursors } from './task-browser';
@@ -197,6 +199,7 @@ export interface InvokeContracts extends LeadInvokeContracts, LeadNotificationIn
   'workspace:wait': { args: [scopeId: string, input: WorkspaceRevisionWait]; result: BackendResult<WorkspaceRevision> };
   'workspace:cancel-wait': { args: [scopeId: string, requestId: string]; result: void };
   'workspace:revision': { args: [scopeId: string]; result: BackendResult<WorkspaceRevision> };
+  'workspace:work-overview': { args: [scopeId: string, input: WorkOverviewQuery]; result: BackendResult<WorkOverviewPage> };
   'workspace:projects': { args: [scopeId: string, input: WorkspaceProjectQuery]; result: BackendResult<WorkspaceProjectPage> };
   'workspace:project-name-availability': { args: [scopeId: string, name: string]; result: BackendResult<{ readonly available: boolean }> };
   'workspace:project': { args: [scopeId: string, input: number]; result: BackendResult<WorkspaceProjectDetail> };
@@ -413,6 +416,7 @@ export interface ElevenexBridge extends LeadBridge, LeadNotificationBridge {
   taskArtefactOpen(scopeId: string, address: TaskArtefactAddress, requestId: string): Promise<BackendResult<TaskArtefactView>>;
   taskArtefactRelease(scopeId: string, requestId: string): Promise<void>;
   workspaceRevision(scopeId: string): Promise<BackendResult<WorkspaceRevision>>;
+  workspaceWorkOverview?(scopeId: string, input: WorkOverviewQuery): Promise<BackendResult<WorkOverviewPage>>;
   workspaceProjects(scopeId: string, input: WorkspaceProjectQuery): Promise<BackendResult<WorkspaceProjectPage>>;
   workspaceProjectNameAvailability(scopeId: string, name: string): Promise<BackendResult<{ readonly available: boolean }>>;
   workspaceProject(scopeId: string, input: number): Promise<BackendResult<WorkspaceProjectDetail>>;

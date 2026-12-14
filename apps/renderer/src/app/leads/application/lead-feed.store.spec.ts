@@ -46,6 +46,106 @@ function setup() {
 describe('Lead human messages', () => {
   afterEach(() => TestBed.resetTestingModule());
 
+  it('resumes both panes independently with bounded historical reads and no acknowledgements', async () => {
+    const { feed, bridge, navigationEpoch } = setup();
+    await settle();
+    feed.open(thread);
+    await settle();
+    feed.list()!.position.anchor = { id: 12, before: 34, count: 40, offset: -3 };
+    const position = feed.thread()!.position;
+    position.anchor = { id: 15, before: 81, count: 64, offset: -12 };
+    position.selection = { start: 5, end: 5, scroll: 0 };
+    feed.focus(feed.thread()!, 'editor');
+    feed.edit(thread, 'Keep this draft');
+    feed.detach();
+    feed.enter(22);
+    feed.enter(7);
+    feed.active.set(true);
+    await settle();
+    expect(bridge.leadMessages).toHaveBeenCalledWith('scope', { leadId: 7, view: 'main', before: 34, limit: 40 });
+    expect(bridge.leadMessages).toHaveBeenCalledWith('scope', { leadId: 7, view: 'main', rootId: 12, before: 81, limit: 64 });
+    expect(feed.thread()?.position).toEqual(position);
+    expect(feed.draft(thread)).toBe('Keep this draft');
+    await feed.markRead(feed.thread()!);
+    expect(bridge.leadMarkRead).not.toHaveBeenCalled();
+    navigationEpoch.set(2);
+    await settle();
+    feed.enter(7);
+    expect(feed.list()?.position).toEqual({});
+    expect(feed.thread()).toBeNull();
+  });
+
+  it('honors one explicit reply jump, rejects a nearby row, and never opens a side thread implicitly', async () => {
+    const { feed, bridge } = setup();
+    await settle();
+    const destination = { rootId: 12, messageId: 16 };
+    feed.enter(7, destination);
+    await settle();
+    expect(bridge.leadMessages).toHaveBeenCalledWith('scope', { leadId: 7, rootId: 12, view: 'main', before: 17, limit: 32 });
+    expect(feed.thread()?.error()).toContain('unavailable');
+    expect(feed.thread()?.page()).toBeNull();
+    await feed.load(feed.thread()!, false, true);
+    expect(feed.thread()?.page()?.messages[0]?.id).toBe(15);
+    feed.detach();
+    feed.enter(7, destination);
+    expect(feed.thread()?.jump).toBeUndefined();
+    feed.enter(7, { ...destination });
+    expect(feed.thread()?.jump).toBe(16);
+    feed.enter(7, { messageId: Number.MAX_SAFE_INTEGER });
+    feed.active.set(true);
+    await settle();
+    expect(feed.list()?.error()).toContain('unavailable');
+  });
+
+  it('keeps the original visit when a result points back into the same Lead', async () => {
+    const { feed } = setup();
+    await settle();
+    feed.open(thread);
+    feed.focus(feed.thread()!, 'editor');
+    feed.edit(thread, 'Continue here');
+    feed.enter(7, { messageId: 12 });
+    await settle();
+    expect(feed.thread()).toBeNull();
+    feed.enter(7);
+    expect(feed.thread()?.target).toEqual(thread);
+    expect(feed.thread()?.position.focus).toBe('editor');
+    expect(feed.draft(thread)).toBe('Continue here');
+  });
+
+  it('keeps a current public reply live and only falls back to history for a distant result', async () => {
+    const { feed, bridge, leadsRevision } = setup();
+    await settle();
+    feed.enter(7, { rootId: 12, messageId: 15 });
+    await settle();
+    const current = feed.thread()!;
+    expect(current.historical()).toBe(false);
+    expect(bridge.leadMessages.mock.calls.filter(([, input]) => input.rootId)).toHaveLength(1);
+    await feed.markRead(current);
+    expect(bridge.leadMarkRead).not.toHaveBeenCalled();
+    // The pane consumes the jump only after positioning the rendered message.
+    current.jump = undefined;
+    feed.active.set(false);
+    await feed.markRead(current);
+    expect(bridge.leadMarkRead).not.toHaveBeenCalled();
+    feed.active.set(true);
+    await settle();
+    await feed.markRead(current);
+    expect(bridge.leadMarkRead).toHaveBeenCalledWith('scope', { leadId: 7, rootId: 12, throughId: 15 });
+    bridge.leadMessages.mockImplementation(async (_scope, input) => input.rootId
+      ? page([row(input.before ? 13 : 17, { rootId: 12 })], row(12)) : page([row(12)]));
+    leadsRevision.set(2);
+    await settle();
+    expect(current.page()?.messages.at(-1)?.id).toBe(17);
+    feed.enter(7, { rootId: 12, messageId: 13 });
+    await settle();
+    const old = feed.thread()!;
+    expect(old.historical()).toBe(true);
+    expect(old.page()?.messages.at(-1)?.id).toBe(13);
+    old.jump = undefined;
+    await feed.markRead(old);
+    expect(bridge.leadMarkRead).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps new writing independent from late receipts and from other threads and machines', async () => {
     const { feed, bridge, navigationEpoch } = setup();
     const held = deferred<BackendResult<LeadMessage>>();

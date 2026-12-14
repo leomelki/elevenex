@@ -5,6 +5,7 @@ const calls = [
   ['workspaceWait', 'workspace:wait', [scope, { after: 1, requestId: scope }]],
   ['workspaceCancelWait', 'workspace:cancel-wait', [scope, scope]],
   ['workspaceRevision', 'workspace:revision', [scope]],
+  ['workspaceWorkOverview', 'workspace:work-overview', [scope, { includeLeads: true }]],
   ['workspaceRetryTask', 'workspace:retry-task', [scope, 1]],
   ['workspaceGit', 'workspace:git', [scope, 1]],
   ['workspaceGitAction', 'workspace:git-action', [scope, { taskId: 1, type: 'push' }]],

@@ -3,7 +3,7 @@ import type { LeadMessage, LeadMessagePage, LeadMessageView, LeadSendMessageInpu
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { callLead, outcomeUnknown } from './leads-client';
-import { LeadsStore } from './leads.store';
+import { LeadsStore, type LeadDestination } from './leads.store';
 
 export interface FeedTarget {
   readonly leadId: number;
@@ -27,6 +27,21 @@ function matches(target: FeedTarget, message: LeadMessage): boolean {
     message.rootId === (target.rootId ?? null);
 }
 
+/** CSS pixels relative to the pane, never the outer window or document. */
+export interface FeedPosition {
+  anchor?: { readonly id: number; readonly offset: number; readonly before?: number; readonly count: number };
+  selection?: { readonly start: number; readonly end: number; readonly scroll: number };
+  focus?: 'editor' | 'viewport' | 'reply' | 'message';
+  focusId?: number;
+}
+
+interface FeedVisit {
+  readonly list: FeedTarget;
+  readonly listPosition: FeedPosition;
+  readonly thread?: FeedTarget;
+  readonly threadPosition?: FeedPosition;
+}
+
 /** A window belongs to a single mounted list. Changing lanes invalidates outstanding reads. */
 export class FeedWindow {
   readonly page = signal<LeadMessagePage | null>(null);
@@ -39,7 +54,7 @@ export class FeedWindow {
   latestPending = false;
   seen = 0;
   marking = false;
-  constructor(readonly target: FeedTarget) {}
+  constructor(readonly target: FeedTarget, readonly position: FeedPosition = {}, public jump?: number) {}
 }
 
 const pageSize = 32;
@@ -66,6 +81,9 @@ export class LeadFeedStore {
   private epoch = this.workspace.navigationEpoch();
   private issued = 0;
   private applied = 0;
+  private readonly visits = new Map<number, FeedVisit>();
+  private destinations = new WeakMap<LeadDestination, FeedVisit>();
+  private destination?: LeadDestination;
 
   constructor() {
     effect(() => {
@@ -75,6 +93,8 @@ export class LeadFeedStore {
       this.drafts.set(new Map());
       this.outbox.set([]);
       this.detach();
+      this.visits.clear();
+      this.destinations = new WeakMap();
     });
     for (const pane of [this.list, this.thread]) effect(() => {
       if (!this.active() || !this.leads.scopeId()) return;
@@ -82,6 +102,47 @@ export class LeadFeedStore {
       const current = pane();
       if (current) untracked(() => void this.load(current));
     });
+  }
+
+  /** A navigation request is consumed once. Going Back restores where the person
+   * moved after the jump, rather than replaying the original navigation. */
+  enter(leadId: number, destination?: LeadDestination): void {
+    if (this.list()?.target.leadId === leadId && this.destination === destination) return;
+    this.remember();
+    this.destination = destination;
+    const visit = destination ? this.destinations.get(destination) : this.visits.get(leadId);
+    const rootId = destination?.rootId;
+    const list: FeedTarget = visit?.list ?? { leadId, view: !rootId && destination?.messageId ? 'main' : destination?.view ?? 'main' };
+    const thread = visit?.thread ?? (!visit && rootId ? { leadId, view: 'main' as const, rootId } : undefined);
+    const jump = visit ? undefined : destination?.messageId;
+    if (leadId !== this.list()?.target.leadId) this.summary.set(null);
+    this.list.set(new FeedWindow(list, { ...visit?.listPosition }, !thread ? jump : undefined));
+    this.thread.set(thread ? new FeedWindow(thread, { ...visit?.threadPosition }, jump) : null);
+  }
+
+  private remember(): void {
+    const list = this.list(), thread = this.thread();
+    if (!list) return;
+    const visit: FeedVisit = {
+      list: list.target, listPosition: { ...list.position },
+      thread: thread?.target, threadPosition: { ...thread?.position },
+    };
+    if (this.destination) {
+      this.destinations.set(this.destination, visit);
+      // A linked result can belong to the same Lead as the draft left behind.
+      if (this.visits.has(list.target.leadId)) return;
+    }
+    this.visits.delete(list.target.leadId);
+    this.visits.set(list.target.leadId, visit);
+    if (this.visits.size > 64) this.visits.delete(this.visits.keys().next().value!);
+  }
+
+  focus(window: FeedWindow, focus: FeedPosition['focus'], id?: number): void {
+    if (!this.current(window)) return;
+    const other = window === this.list() ? this.thread() : this.list();
+    if (other) other.position.focus = undefined;
+    window.position.focus = focus;
+    window.position.focusId = id;
   }
 
   open(target: FeedTarget): void {
@@ -95,6 +156,8 @@ export class LeadFeedStore {
   }
 
   detach(): void {
+    this.remember();
+    this.destination = undefined;
     this.active.set(false);
     this.list.set(null);
     this.thread.set(null);
@@ -113,15 +176,35 @@ export class LeadFeedStore {
       if (latest) window.latestPending = true;
       return;
     }
-    const before = older ? previous?.nextBefore : undefined;
+    if (latest) {
+      window.jump = undefined;
+      window.position.anchor = undefined;
+    }
+    const anchor = !previous && !latest ? window.position.anchor : undefined;
+    const jump = !previous && !latest ? window.jump : undefined;
+    if (jump !== undefined && (!Number.isSafeInteger(jump) || jump < 1 || jump >= Number.MAX_SAFE_INTEGER)) {
+      window.error.set('This message is unavailable.');
+      return;
+    }
+    // Posts and replies use an exclusive ID cursor. A saved tail also brings
+    // back the messages *below* an old reading position so it can line up.
+    let before = older ? previous?.nextBefore : anchor?.before;
     window.loading.set(true);
     window.older.set(older);
     window.error.set('');
     const order = ++this.issued;
-    const result = await callLead(this.bridge, 'leadMessages', scope, {
-      leadId: target.leadId, ...(target.rootId ? { rootId: target.rootId } : { view: target.view }),
-      ...(before ? { before } : {}), limit: older ? pageSize : Math.max(pageSize, previous?.messages.length ?? 0),
+    const read = (cursor?: number) => callLead(this.bridge, 'leadMessages', scope, {
+      leadId: target.leadId, view: target.view, ...(target.rootId ? { rootId: target.rootId } : {}),
+      ...(cursor ? { before: cursor } : {}), limit: older ? pageSize : Math.max(pageSize, previous?.messages.length ?? anchor?.count ?? 0),
     });
+    // A link to the current reply is still live. Only a result outside that
+    // page needs a second bounded read and a historical reading position.
+    let result = await read(before);
+    if (jump !== undefined && result.ok && !result.value.messages.some(message => message.id === jump) &&
+        this.current(window) && this.active() && this.leads.scopeId() === scope) {
+      before = jump + 1;
+      result = await read(before);
+    }
     window.loading.set(false);
     window.older.set(false);
     if (!this.current(window)) return;
@@ -133,16 +216,22 @@ export class LeadFeedStore {
           page.root?.id === target.rootId && matches({ leadId: target.leadId, view: target.view }, page.root);
         if (!validRoot || !page.messages.every(message => matches(target, message))) {
           window.error.set('These messages belong to another conversation.');
+        } else if (jump !== undefined && !page.messages.some(message => message.id === jump)) {
+          window.error.set('This message is unavailable.');
         } else {
           const known = new Set(previous?.messages.map(item => item.id));
           const messages = older && previous ? [...page.messages.filter(item => !known.has(item.id)), ...previous.messages] : page.messages;
           // Paging beyond the bounded window pauses follow until the reader returns to Latest.
           const historical = window.historical() && !latest;
-          if (older || !historical) {
+          const position = window.position.anchor;
+          // A refresh may have pushed the reader's row outside the live page.
+          if (!older && !latest && previous && position && !messages.some(item => item.id === position.id)) {
+            window.historical.set(true);
+          } else if (older || !historical) {
             const last = previous?.messages.at(-1)?.id;
             window.liveIds.set(new Set(last && !older && !latest ? messages.filter(item => item.id > last).map(item => item.id) : []));
             window.page.set({ ...page, messages: messages.slice(0, windowLimit) });
-            window.historical.set(historical || messages.length > windowLimit);
+            window.historical.set(historical || messages.length > windowLimit || (!!before && !older));
           }
           if (order > this.applied) { this.applied = order; this.summary.set(page); }
           this.reconcile(page.messages);
@@ -180,6 +269,7 @@ export class LeadFeedStore {
 
   canSend(window: FeedWindow): boolean {
     return this.current(window) && this.active() && !!this.leads.scopeId() &&
+      (!!window.page() || (window.jump === undefined && !window.error())) &&
       this.leads.selectedLead()?.id === window.target.leadId && this.leads.selectedLead()?.state !== 'closed' &&
       (window.target.rootId !== undefined || window.target.view !== 'threads') &&
       (window.target.view !== 'side' || this.summary()?.sideAvailable === true);
@@ -261,7 +351,8 @@ export class LeadFeedStore {
     const scope = this.leads.scopeId(), { leadId, rootId, view } = window.target;
     const throughId = window.page()?.messages.at(-1)?.id;
     if (!scope || !throughId || !this.active() || !this.current(window) || window.marking || window.historical() ||
-        (!rootId && view !== 'main') || throughId <= window.seen || this.leads.selectedLead()?.state === 'closed') return;
+        window.jump !== undefined || window.position.anchor || (!rootId && view !== 'main') ||
+        throughId <= window.seen || this.leads.selectedLead()?.id !== leadId || this.leads.selectedLead()?.state === 'closed') return;
     window.marking = true;
     const result = await callLead(this.bridge, 'leadMarkRead', scope, { leadId, ...(rootId ? { rootId } : {}), throughId });
     window.marking = false;

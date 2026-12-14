@@ -31,13 +31,16 @@ ex-session-chat { --chat-exchange-gap: var(--space-4); flex: 1; min-height: 0; }
 .rule .scope { color: var(--ink-muted); }
 
 .lead-decisions:not(:has(.decision-toggle, ex-decision-card)) { display: none; }
-.decision-toggle { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--space-2); cursor: pointer;
+.decision-nav { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--space-1);
+  border-radius: var(--radius-sm); background: var(--attention-soft); font-size: var(--text-caption-size); }
+.decision-nav > span { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.decision-toggle { display: flex; flex: 1; min-width: 0; align-items: center; gap: var(--space-2); cursor: pointer;
   padding: 7px var(--space-3); border: 0; border-radius: var(--radius-sm); background: var(--attention-soft); color: var(--ink);
   text-align: left; font: inherit; font-size: var(--text-caption-size); }
 .decision-toggle span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .decision-toggle:hover b { text-decoration: underline; }
 .decision-toggle:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
-.now-line:empty { display: none; }
+
 .decision-leave { animation: decision-leave var(--dur-slow) var(--ease-in) forwards; }
 @keyframes decision-leave { to { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: reduce) { .decision-leave { animation-duration: 1ms; } }
@@ -69,13 +72,9 @@ ex-session-chat { --chat-exchange-gap: var(--space-4); flex: 1; min-height: 0; }
 .lead-preparing .startup-note { font-size: var(--text-caption-size); }
 @media (prefers-reduced-motion: reduce) { .startup { animation: none; } }
 
-.now-line { flex: none; margin: 0; padding: var(--space-1) var(--space-4) var(--space-2); color: var(--ink-muted); font-size: var(--text-caption-size); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
 .goal-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); font-size: var(--text-caption-size); }
 .goal-row span { flex: 1; min-width: 16ch; }
 .goal-hint { flex-basis: 100%; margin: 0; color: var(--ink-muted); }
 
 .inline-decision { margin: var(--space-2) 0; }
 .inline-decision.missing { color: var(--ink-muted); font-size: var(--text-caption-size); }
-.decision-pin { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-1) var(--space-4); background: var(--surface-sunken); font-size: var(--text-caption-size); }
-.decision-pin span { flex: 1; }

@@ -57,6 +57,38 @@ describe('DecisionQueue', () => {
     expect(changes.at(-1)).toBe('decision:d1');
   });
 
+  it('waits for the exact off-page question and keeps a withdrawn target in place', () => {
+    vi.useFakeTimers();
+    set('decision', null);
+    set('decisionLoading', true);
+    set('currentKey', 'decision:later');
+    fixture.componentInstance.focusCurrent();
+    expect(host().textContent).toContain('Loading decision');
+    const later = full(summary('later', 50));
+    set('decision', later);
+    set('decisionLoading', false);
+    TestBed.tick();
+    expect(document.activeElement?.textContent).toContain(later.question);
+    expect(host().querySelector('input[data-option="a"]:disabled')).toBeNull();
+    set('decision', { ...later, state: 'withdrawn', version: 2 });
+    set('lifecycle', { phase: 'withdrawn', withdrawnReason: 'Task moved' });
+    vi.advanceTimersByTime(QUEUE_SETTLE_MS * 2);
+    expect(changes).toEqual([]);
+    expect(host().textContent).toContain('Task moved');
+    press('k');
+    expect(changes).toEqual([items.at(-1)!.key]);
+  });
+
+  it('recovers a missing explicit target without claiming the queue is empty', () => {
+    const retry = vi.fn();
+    fixture.componentInstance.retryDecision.subscribe(retry);
+    set('currentKey', 'decision:missing');
+    set('decisionError', 'Unavailable');
+    expect(host().querySelector('.empty, ex-decision-card')).toBeNull();
+    button('Retry').click();
+    expect(retry).toHaveBeenCalledWith('missing');
+  });
+
   it('ignores J while typing in a field', () => {
     const field = host().querySelector<HTMLInputElement>('.custom-text')!;
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }));
@@ -106,6 +138,20 @@ describe('DecisionQueue', () => {
     fixture.detectChanges();
     expect(changes).toEqual(['attention:task-9:s9']);
     expect(host().querySelector('[role="status"][aria-live]')?.textContent).toContain('1 of 3: Pick a palette?');
+  });
+
+  it('does not navigate or move focus when a background decision settles', () => {
+    vi.useFakeTimers();
+    set('active', false);
+    fixture.componentInstance.focusCurrent();
+    set('lifecycle', { phase: 'withdrawn', withdrawnReason: 'Task moved' });
+    set('items', items.slice(1));
+    vi.advanceTimersByTime(QUEUE_SETTLE_MS * 2);
+    expect(changes).toEqual([]);
+    expect(host().contains(document.activeElement)).toBe(false);
+    set('active', true);
+    vi.advanceTimersByTime(QUEUE_SETTLE_MS);
+    expect(changes).toEqual(['attention:task-9:s9']);
   });
 
   it('advances from the last item when the answered decision leaves the list as the store settles it', () => {

@@ -13,10 +13,6 @@
   </button>
   @if (otherIssue(); as issue) {
     <button class="issue" type="button" (click)="showIssue(issue)">{{ issue.status }} · View message</button>
-  } @else if (working().length && !compact()) {
-    <button class="working" type="button" (click)="tools.openPlan(leadId())">
-      <i></i>{{ working().length }} working <span>{{ working()[0]?.title }}</span>
-    </button>
   }
 </nav>
 <div class="panes">

@@ -90,9 +90,14 @@ connected workspace (window) has its own instances and cleans them up with it.
   a selected approval. The card and diff share the current version's note.
 - The project control opens a bounded list of leads across projects and the current lead’s agents. An explicit lead choice skips automatic restoration of the destination project’s last coding session. The agent owner line links back to its lead.
 - Replies focuses a full rendered answer in the loaded conversation window. The standard history controls load older turns. Review, Code, Previews and Artefacts use the existing task-panel routes without moving the selected conversation.
-- Each state is said once. A closed lead says so in its read-only composer; a
-  stopped lead in its notice with Retry; startup in its startup panel. The line
-  under the composer only says what a working lead does now.
+- `LeadStatus` expands in place to show the original goal, work in progress,
+  the latest public message and the saved walkthrough when available. It uses
+  optional facts on the selected detail. A completion remains readable while
+  follow-up work runs. A simple chat with the full goal as its title can omit
+  this row. The Tasks panel can render a selected detail outside the sidebar page.
+- Public messages and walkthroughs use `LeadPublicContent` for copying and for
+  opening scoped artefacts and validated web links. The summary never reads
+  provider history, worker transcripts or side questions.
 - Closing a lead offers a choice only when tasks are still open (Make mine and
   close, Stop and close); otherwise it is one Close lead.
 - After a task is taken over, its owner line offers Give back and the task
@@ -132,6 +137,15 @@ refreshes visible pages without replaying writes. The store uses the returned
 retains at most 100 messages. Older history beyond this window pauses following
 until **Latest**. Only visible foreground panes at the live edge mark messages
 read. Opening the thread index never acknowledges individual replies.
+
+`LeadFeedStore` remembers up to 64 Lead visits in this workspace. Switching
+back restores the lane, open thread, first visible message and its pixel offset,
+focused control and draft selection. This state is in memory and clears on a
+workspace identity change. A fresh public message destination takes priority
+once. Its scope, Lead, root, side flag and exact message ID must match. A stale
+target offers recovery without moving to a neighbouring answer. Reading an
+anchored page pauses following until **Latest**. The store saves the tail
+cursor and window size to recover older content in a bounded read.
 
 `LeadFeedPane` owns its scroll and writing controls. At 820 px of available
 conversation width the reply pane fits beside the list. In smaller spaces Back
@@ -201,9 +215,15 @@ ordinary lead chat; the header menus are not involved.
 
 Each decision has one interactive placement. A turn's prompt lists the
 decisions it raised (`SessionChatRecord.leadDecisionIds`); the card renders
-after the first visible turn that lists it. Decisions whose raising turn is outside the window share a compact disclosure above the chat. Escape closes it and restores focus. While an inline card is scrolled out of view, a pinned
-“N decisions waiting · Answer” line scrolls to it and focuses its question. A
-decision that can't be loaded shows Try again. Approval copy uses the engine's
+after the first visible turn that lists it. **Needs you** names the oldest
+question. **Next decision** cycles through the loaded questions for this Lead.
+Opening one focuses its existing card or expands the card above the chat if
+the source is outside the window. Escape closes this disclosure and restores
+focus. The store reads a separate bounded Lead page when the global queue has
+only some of the questions. A queue link resolves its exact ID even when the
+item falls outside the global page. Missing records offer Retry. The queue
+pauses focus, automatic review and advancement while Overview covers it.
+Approval copy uses the engine's
 checked `approvalAction` (merge, force-push and delete are deliberate-only);
 without it every approval is treated as deliberate.
 

@@ -1,0 +1,142 @@
+<div class="overview">
+  <header>
+    <div class="top">
+      <h1 class="ex-text-display">Overview</h1>
+      @if (resumeLabel()) {
+        <button exButton data-overview-resume class="resume" [attr.aria-label]="'Resume ' + resumeLabel()" [disabled]="busy()" (click)="resumeRequested.emit()"
+          [exTooltip]="resumeLabel()" [tooltipDescribe]="false" tooltipSide="bottom">
+          <ex-icon name="back" [size]="14" />Resume <span>{{ resumeLabel() }}</span>
+        </button>
+      }
+    </div>
+    <div class="tools">
+      <label class="search">
+        <ex-icon name="search" [size]="15" />
+        <input #search data-overview-search type="search" maxlength="100" autocomplete="off" spellcheck="false"
+          [placeholder]="store.available() ? 'Search projects and work' : 'Search loaded work'" aria-label="Search projects and work"
+          [value]="store.search()" (keydown)="move($event)" (input)="filter(search.value)" [disabled]="store.offline()" />
+      </label>
+      <ex-dropdown data-overview-project label="Overview project" [value]="'' + (store.range().project?.id ?? 'all')"
+        [options]="projectChoices()" appearance="subtle" [disabled]="store.offline()" (changed)="selectProject($event)" />
+      @if (store.pending()) {
+        <button exButton size="sm" (click)="store.showUpdates()">Show updates</button>
+      }
+      @if (store.available()) {
+        <ex-icon-button icon="refresh" label="Refresh overview" size="sm"
+          [disabled]="store.loading() || store.offline()" (pressed)="store.refresh()" />
+      }
+    </div>
+    @if (error() || notice()) { <p class="notice" role="alert">{{ error() || notice() }}</p> }
+    @if (!store.available() && !store.offline()) {
+      <p class="hint">Only loaded work is shown on this machine.</p>
+    }
+    @if (store.page() && store.error(); as failure) {
+      <div class="notice" role="alert">
+        <span>Showing earlier work. {{ failure }}</span>
+        <button exButton size="sm" [disabled]="store.loading() || store.offline()" (click)="retry()">Try again</button>
+      </div>
+    }
+    @if (store.range().section; as section) {
+      <div class="pages">
+        <button exButton data-overview-all variant="ghost" size="sm" (click)="show()"><ex-icon name="back" [size]="13" />All sections</button>
+        @if (store.range().cursors.length || sections()[0]?.next) {
+          <button exButton data-overview-previous size="sm" [disabled]="!store.range().cursors.length || store.offline()" (click)="page(-1)">Previous</button>
+          <button exButton data-overview-next size="sm" [disabled]="!sections()[0]?.next || store.offline()" (click)="page(1)">Next</button>
+        }
+      </div>
+    }
+  </header>
+
+  <div class="scroll" #viewport (scroll)="rememberScroll()" [attr.aria-busy]="store.loading()">
+    @if (store.page()) {
+      @if (filtering()) { <p class="visually-hidden" role="status">{{ matchCount() }} matching rows shown</p> }
+      <div class="groups" (pointerenter)="store.pointAtRows(true)" (pointerleave)="store.pointAtRows(false)">
+        @for (group of sections(); track group.id) {
+          <section [attr.data-overview-section]="group.id" [attr.aria-label]="sectionTitles[group.id]">
+            <div class="heading">
+              <h2 class="ex-text-title">{{ sectionTitles[group.id] }}</h2>
+              <span class="count"><ex-ticker [value]="group.count" />{{ group.exact ? '' : '+' }}</span>
+              <i></i>
+              @if (group.more) {
+                <button exButton data-overview-more size="sm" variant="ghost" [disabled]="store.offline()"
+                  [attr.aria-label]="'Show all ' + sectionTitles[group.id]" (click)="show(group.id)">
+                  Show all<ex-icon name="chevron-right" [size]="12" />
+                </button>
+              }
+            </div>
+            <ul>
+              @for (row of group.rows; track row.key) {
+                @let target = row.target.destination;
+                <li>
+                  <button #rowButton class="row" type="button" [class.attention]="row.signal === 'attention'"
+                    [attr.data-overview-key]="row.key" [attr.data-project-id]="target.projectId"
+                    [attr.data-lead-id]="target.kind !== 'task' ? target.leadId : null"
+                    [attr.data-decision-id]="target.kind === 'decision' ? target.decisionId : null"
+                    [attr.data-task-id]="target.kind !== 'decision' ? target.taskId : null"
+                    [attr.data-session-id]="target.kind === 'task' ? target.sessionId : null"
+                    [attr.data-root-id]="target.kind === 'lead' ? target.rootId : null"
+                    [attr.aria-disabled]="blocked() || null" (keydown)="move($event)" (focus)="focused(rowButton)" (click)="open(row, rowButton)">
+                    <ex-project-mark [size]="24" [decorative]="true" [name]="row.project.name" [logo]="row.project.logo"
+                      [initials]="row.project.initials" [icon]="row.project.icon" [emoji]="row.project.emoji" [hue]="row.project.hue ?? 'steel'" />
+                    <span class="title" #title (pointerenter)="measure(title)" [exTooltip]="clipped() === title ? row.title : ''" [tooltipDescribe]="false">{{ row.title }}</span>
+                    <span class="context">
+                      <span class="project">{{ row.project.name }}</span>
+                      @if (target.kind !== 'task') { <ex-icon name="lead" [size]="12" /><span class="visually-hidden">Lead</span> }
+                      @if (row.context) {
+                        <span class="subject" #subject (pointerenter)="measure(subject)"
+                          [exTooltip]="clipped() === subject ? row.context : ''" [tooltipDescribe]="false">{{ row.context }}</span>
+                      }
+                    </span>
+                    <span class="activity">
+                      @if (row.signal) { <ex-status-glyph [status]="row.signal" [size]="13" aria-hidden="true" /> }
+                      @else { <ex-icon [name]="target.kind === 'lead' && target.taskId ? 'changes' : 'clock'" [size]="13" /> }
+                      <span>{{ row.state }}</span>
+                      @if (row.progress; as plan) {
+                        <span class="progress">
+                          <ex-progress-line [value]="plan.done / plan.total" aria-hidden="true" />
+                          {{ plan.done }} of {{ plan.total }} done
+                        </span>
+                      }
+                    </span>
+                    @if (row.at !== null) {
+                      <span class="age"><span aria-hidden="true">{{ formatAge(row.at, store.now()) }}</span>
+                        <span class="visually-hidden">{{ describeAge(row.at, store.now()) }}</span></span>
+                    }
+                    <span class="action">{{ row.action }}<ex-icon name="chevron-right" [size]="13" /></span>
+                  </button>
+                </li>
+              }
+            </ul>
+          </section>
+        }
+      </div>
+      @if (!matchCount()) {
+        <div class="empty">
+          <ex-icon [name]="filtering() ? 'search' : 'layers'" [size]="24" />
+          @if (filtering()) {
+            <h2 class="ex-text-title">No matching work</h2>
+            <button exButton size="sm" (click)="filter('')">Clear search</button>
+          } @else if (store.range().section) {
+            <h2 class="ex-text-title">No more work on this page</h2>
+            <button exButton size="sm" (click)="show()">Return to overview</button>
+          } @else {
+            <h2 class="ex-text-title">Nothing waiting on you</h2>
+            <p>{{ store.range().project ? 'Choose another project to see its work.' : 'Questions, results and ongoing work will appear here.' }}</p>
+          }
+        </div>
+      }
+    } @else if (store.offline()) {
+      <p role="status" class="hint">Overview will update when the machine reconnects.</p>
+    } @else if (store.error(); as failure) {
+      <div class="empty" role="alert">
+        <ex-status-glyph status="failed" [size]="22" aria-hidden="true" />
+        <h2 class="ex-text-title">Overview unavailable</h2>
+        <p>{{ failure }}</p>
+        <button exButton [disabled]="store.loading()" (click)="retry()">Try again</button>
+      </div>
+    } @else {
+      <p role="status" class="hint">Loading work…</p>
+      <ex-skeleton [count]="5" />
+    }
+  </div>
+</div>

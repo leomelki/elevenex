@@ -1,7 +1,7 @@
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DecisionCardComponent } from './decision-card.component';
-import type { Decision, DecisionAnswerIntent, DecisionLifecycle } from './decision.models';
+import type { Decision, DecisionAnswerIntent, DecisionEditorDraft, DecisionLifecycle } from './decision.models';
 
 const question: Decision = {
   id: 'dc-8',
@@ -60,6 +60,21 @@ describe('DecisionCard', () => {
     expect([...host().querySelectorAll<HTMLInputElement>('input[type="radio"]')].some(input => input.checked)).toBe(false);
     expect(host().querySelector('label small')?.textContent).toBe('suggested');
     expect(host().textContent).toContain('4m · 1 agent waits');
+  });
+
+  it('resumes an unfinished answer only on the exact question version without submitting it', () => {
+    let writing: DecisionEditorDraft | null = null;
+    fixture.componentInstance.draftChange.subscribe(draft => writing = draft);
+    press('2');
+    expect(writing).toMatchObject({ decisionId: question.id, version: 3, picked: 'remove' });
+    set('decision', { ...question, id: 'dc-9' });
+    set('initialDraft', writing);
+    expect(host().querySelector('input:checked')).toBeNull();
+    set('decision', question);
+    expect(host().querySelector('input:checked')?.getAttribute('data-option')).toBe('remove');
+    set('decision', { ...question, version: 4 });
+    expect(host().querySelector('input:checked')).toBeNull();
+    expect(answers).toEqual([]);
   });
 
   it('opens the diff for a task approval without answering, and displays only its version’s progress', () => {

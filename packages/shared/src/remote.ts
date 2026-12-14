@@ -18,8 +18,16 @@ export interface WorkspaceProjectSession {
   readonly taskId: number;
   readonly sessionId: number;
 }
+/** A public, read-only return address. The coding selection remains the fallback. */
+export interface WorkspaceLeadDestination {
+  readonly kind: 'lead';
+  readonly projectId: number;
+  readonly leadId: number;
+  readonly rootId?: number;
+}
 /** Device-local workspace layout, saved independently for each window/backend. */
 export interface WorkspaceViewState {
+  readonly destination?: { readonly kind: 'overview' } | WorkspaceLeadDestination;
   readonly panel: 'terminal' | 'changes' | 'artefacts' | 'code' | 'browser' | 'apps';
   readonly panelOpen: boolean;
   readonly wideReview: boolean;

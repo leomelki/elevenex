@@ -1,8 +1,8 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, afterRenderEffect, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import type { LeadDetail, LeadResult } from '@elevenex/shared';
 import { SessionChatComponent, type HostContinuation, type HostContinuationIntent } from '../../session-chat/session-chat.component';
 import type { ChatSelection } from '../../session-chat/session-chat.store';
-import { ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
+import { ButtonComponent, DropdownComponent, IconButtonComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { MARKDOWN_TASK_MENTIONS, taskNameMatcher, type MarkdownTaskMentions } from '../../conversation/markdown/markdown-task-mentions';
@@ -18,6 +18,7 @@ import type { SessionChatLeadGoal, SessionChatLeadPlan } from '@elevenex/shared'
 import { LeadChatProjection, placedDecisions } from './lead-chat-projection';
 import type { DecisionAnswerIntent, DecisionPhase, SourceTarget } from '../decisions/decision.models';
 import { LeadShortcutsComponent } from './lead-shortcuts.component';
+import { LeadStatusComponent } from './lead-status.component';
 import { LeadFeedComponent } from './lead-feed.component';
 import { messageCards } from './lead-feed-pane.component';
 import { LeadFeedStore } from './lead-feed.store';
@@ -66,7 +67,7 @@ const settledHoldMs = 4000;
         if (detail?.entries.some(entry => String(entry.taskId) === request.taskId && entry.stage !== 'released')) tools.openTask(request, detail.id);
       } };
   } }],
-  imports: [SessionChatComponent, LeadFeedComponent, LeadHeaderComponent, LeadShortcutsComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadContinuationComponent, LeadPlanComponent, LeadToolHandoffComponent, ButtonComponent, DropdownComponent, SkeletonComponent, StatusGlyphComponent],
+  imports: [SessionChatComponent, LeadStatusComponent, LeadFeedComponent, LeadHeaderComponent, LeadShortcutsComponent, DecisionCardComponent, LeadActivityComponent, LeadWakeComponent, LeadContinuationComponent, LeadPlanComponent, LeadToolHandoffComponent, ButtonComponent, DropdownComponent, IconButtonComponent, SkeletonComponent, StatusGlyphComponent],
   templateUrl: './lead-view.component.html',
   styleUrl: './lead-view.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -102,7 +103,11 @@ export class LeadViewComponent {
   private readonly injector = inject(Injector);
   protected readonly activity = signal(false);
   protected readonly threaded = computed(() => this.feed.available && this.detail()?.threadedMessages === true && this.earlierSessionId() === null);
-  protected readonly awaitingDetail = computed(() => this.feed.available && !this.detail() && !this.detailError() && !!this.leads.scopeId());
+  protected readonly awaitingDetail = computed(() => this.feed.available && !this.detail());
+  protected readonly destination = computed(() => {
+    const view = this.leads.viewing();
+    return view?.kind === 'lead' ? view.destination : undefined;
+  });
   protected readonly showingFeed = computed(() => this.threaded() && !this.activity());
   protected toggleActivity(): void {
     this.continuing.set(false);
@@ -151,7 +156,6 @@ export class LeadViewComponent {
   protected readonly allowsArtefactsFromTask = (taskId: number): boolean =>
     this.detail()?.entries.some(entry => entry.taskId === taskId) ?? false;
 
-  /** Open decisions this lead brought you, oldest first; also answered ones while they settle. */
   /** Decisions rendered inline, keyed to the first visible turn that raised them. */
   protected readonly placed = computed(() => {
     if (!this.showingFeed()) return placedDecisions(this.chatView()?.exchanges() ?? []);
@@ -169,54 +173,48 @@ export class LeadViewComponent {
     { equal: (a, b) => a.size === b.size && [...a].every(([id, turn]) => b.get(id) === turn) });
   /** Decisions answered while this view watched; their one-line record shows briefly, then folds away. */
   private readonly settling = signal<ReadonlySet<number>>(new Set());
-  /**
-   * Fallback placement above the chat for this lead's decisions whose raising
-   * turn isn't in the loaded window (or has no marker): still exactly one card.
-   * An answered decision isn't pinned above the chat for good: it stays while
-   * saving or failed, and for a moment after it settles.
-   */
-  protected readonly showingDecisions = signal(false);
+  private readonly chosenDecision = signal<number | null>(null);
+  protected readonly expandedDecision = signal<number | null>(null);
   protected readonly readOnly = computed(() => this.closed() || this.earlierSessionId() !== null || !this.leads.scopeId());
   protected readonly leadDecisions = computed(() => {
     const id = this.leads.selectedLeadId(), placed = this.placed(), settling = this.settling();
     if (id === null || this.closed() || this.earlierSessionId() !== null) return [];
     const lifecycles = this.decisions.lifecycles();
     const ids = new Set([
-      ...this.decisions.open().filter(decision => decision.leadId === id).map(decision => decision.id),
+      ...this.decisions.forLead(id).map(decision => decision.id),
+      ...[...placed.keys()].filter(key => {
+        const record = this.decisions.record(key);
+        return record?.leadId === id && record.state === 'open';
+      }),
       ...[...lifecycles].filter(([decisionId, lifecycle]) => this.decisions.record(decisionId)?.leadId === id
         && (!settledPhases.has(lifecycle.phase) || settling.has(decisionId))).map(([decisionId]) => decisionId),
-    ].filter(decisionId => !placed.has(decisionId)));
-    return [...ids].slice(0, 10).flatMap(decisionId => {
+    ]);
+    return [...ids].sort((a, b) => a - b).flatMap(decisionId => {
       const view = this.decisions.view(decisionId);
-      return view ? [{ id: decisionId, view, lifecycle: lifecycles.get(decisionId) ?? null }] : [];
+      return view ? [{ id: decisionId, inline: placed.has(decisionId), view, lifecycle: lifecycles.get(decisionId) ?? null }] : [];
     });
   });
 
-  /** One line under the composer for what the lead does now; states shown elsewhere (closed, stopped, starting) say it once there. */
-  protected readonly nowLine = computed(() => {
+  // The navigation row stays put while the conversation scrolls. A visible
+  // option or button doesn't mean the person can see the question it answers.
+  protected readonly currentDecision = computed(() => {
+    const items = this.leadDecisions(), chosen = this.chosenDecision();
+    const index = Math.max(0, items.findIndex(item => item.id === chosen));
+    const item = items[index];
+    return item ? { ...item, index, next: items[(index + 1) % items.length]?.id } : null;
+  });
+
+  protected readonly decisionCount = computed(() => {
     const lead = this.lead();
-    if (!lead || !this.chat() || lead.state === 'closed' || lead.health === 'failed') return '';
-    if (this.earlierSessionId() !== null) return '';
-    if (lead.state === 'paused') return 'Paused';
-    if (this.decisions.visibleCount(lead.id, lead.openDecisions) > 0) return this.leadDecisions().length || this.pinned() ? '' : 'Waiting for your decision';
-    if (lead.working > 0) return `Watching ${lead.working} ${lead.working === 1 ? 'task' : 'tasks'} · wakes when one reports or asks`;
-    if (lead.goalCompletedAt && lead.done === lead.total) return 'Waiting for a follow-up';
-    if (lead.goalState === 'planning') return 'Planning the work';
-    return lead.goalState === 'done' ? 'Goal complete' : 'Waiting for updates';
+    return !lead || this.readOnly() ? 0 : this.decisions.visibleCount(lead.id, lead.openDecisions);
   });
+  protected revealUpdate(): void {
+    const lead = this.detail(), update = lead?.latestPublicUpdate;
+    if (!lead || !update || !this.threaded() || !this.active()) return;
+    void this.leads.openLead(lead.id, undefined, { messageId: update.messageId, rootId: update.rootId });
+  }
 
-  /** Inline decisions whose card is on screen; the pin points to the others. */
-  private readonly visibleDecisions = signal<ReadonlySet<number>>(new Set());
   protected readonly decisionErrors = signal<ReadonlySet<number>>(new Set());
-  protected readonly pinned = computed(() => {
-    const visible = this.visibleDecisions(), id = this.leads.selectedLeadId();
-    if (this.readOnly()) return null;
-    const waiting = [...this.placed().keys()].filter(decisionId => {
-      const record = this.decisions.record(decisionId);
-      return record?.state === 'open' && record.leadId === id && !visible.has(decisionId);
-    });
-    return waiting.length ? { count: waiting.length, decisionId: waiting[0]! } : null;
-  }, { equal: (a, b) => a?.count === b?.count && a?.decisionId === b?.decisionId });
 
   constructor() {
     effect(onCleanup => {
@@ -231,34 +229,25 @@ export class LeadViewComponent {
       });
       onCleanup(() => cancelAnimationFrame(frame));
     });
-    // A different lead resets local editing; a brief is fetched for each visible decision.
-    effect(() => { this.leads.selectedLeadId(); untracked(() => { this.activity.set(false); this.showingDecisions.set(false); this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); this.earlierSessionId.set(null); this.continuing.set(false); }); });
     effect(() => {
-      const ids = [...this.leadDecisions().map(item => item.id), ...this.placed().keys()];
+      if (!this.destination()) return;
+      this.earlierSessionId.set(null);
+      this.activity.set(false);
+      this.expandedDecision.set(null);
+    });
+    // A different lead resets local editing; a brief is fetched for each visible decision.
+    effect(() => { this.leads.selectedLeadId(); untracked(() => { this.activity.set(false); this.chosenDecision.set(null); this.expandedDecision.set(null); this.editor.set(null); this.closePreview.set(null); this.decisionErrors.set(new Set()); this.earlierSessionId.set(null); this.continuing.set(false); }); });
+    const selectedQuestion = computed(() => this.currentDecision()?.id);
+    effect(() => {
+      const ids = new Set([selectedQuestion(), ...this.placed().keys()]);
       untracked(() => {
         for (const id of ids) {
+          if (id === undefined) continue;
           if (!this.decisions.record(id) && !this.decisionErrors().has(id)) void this.loadDecision(id);
           const briefId = this.decisions.record(id)?.briefId;
           if (briefId != null) void this.decisions.loadBrief(briefId);
         }
       });
-    });
-    // Track which inline cards are on screen. The observer belongs to this view.
-    const observer = new IntersectionObserver(entries => {
-      const next = new Set(this.visibleDecisions());
-      for (const entry of entries) {
-        const id = Number((entry.target as HTMLElement).dataset['leadDecision']);
-        if (entry.isIntersecting) next.add(id); else next.delete(id);
-      }
-      this.visibleDecisions.set(next);
-    });
-    let observed = new Set<Element>();
-    afterRenderEffect(() => {
-      this.placed();
-      const cards = new Set(this.root.querySelectorAll('[data-lead-decision]'));
-      for (const card of observed) if (!cards.has(card)) observer.unobserve(card);
-      for (const card of cards) if (!observed.has(card)) observer.observe(card);
-      observed = cards;
     });
     // An answer settling here keeps its one-line record for a moment; a decision already settled elsewhere never pins.
     const holds = new Map<number, ReturnType<typeof setTimeout>>();
@@ -278,17 +267,34 @@ export class LeadViewComponent {
         phases = new Map([...lifecycles].map(([decisionId, lifecycle]) => [decisionId, lifecycle.phase]));
       });
     });
-    inject(DestroyRef).onDestroy(() => { observer.disconnect(); for (const hold of holds.values()) clearTimeout(hold); });
+    inject(DestroyRef).onDestroy(() => { for (const hold of holds.values()) clearTimeout(hold); });
   }
 
   /** Reads a decision a turn raised but the queue page doesn't hold (answered, or later pages). */
   protected async loadDecision(decisionId: number): Promise<void> {
     this.decisionErrors.update(errors => { const next = new Set(errors); next.delete(decisionId); return next; });
-    if (!await this.decisions.load(decisionId) && !this.decisions.record(decisionId))
+    const lead = this.leads.selectedLeadId();
+    if (!await this.decisions.load(decisionId) && this.leads.selectedLeadId() === lead && !this.decisions.record(decisionId))
       this.decisionErrors.update(errors => new Set([...errors, decisionId].slice(-20)));
   }
 
-  /** The pin scrolls to the raising turn's card and focuses its question. */
+  protected selectDecision(id: number): void {
+    this.chosenDecision.set(id);
+    this.expandedDecision.set(null);
+  }
+
+  protected toggleDecision(id: number): void {
+    if (this.expandedDecision() === id) { this.expandedDecision.set(null); return; }
+    this.selectDecision(id);
+    if (this.placed().has(id)) { this.revealDecision(id); return; }
+    this.expandedDecision.set(id);
+    afterNextRender(() => {
+      if (this.active() && this.expandedDecision() === id)
+        this.root.querySelector<HTMLElement>('.lead-decisions ex-decision-card h3')?.focus({ preventScroll: true });
+    }, { injector: this.injector });
+  }
+
+  /** Reveal the original card without creating a second answer control. */
   protected revealDecision(decisionId: number): void {
     const card = this.root.querySelector<HTMLElement>(`[data-lead-decision="${decisionId}"]`);
     if (!card) { this.leads.open('queue', { key: 'decision:' + decisionId }); return; }
@@ -296,7 +302,7 @@ export class LeadViewComponent {
       requestAnimationFrame(() => { if (card.isConnected) this.revealDecision(decisionId); });
       return;
     }
-    card.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    card.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     card.querySelector<HTMLElement>('[tabindex="-1"], h2, h3, [role="radiogroup"] input')?.focus({ preventScroll: true });
   }
   protected changePlanDecision(decisionId: string): void { this.addNote(decisionId); }
@@ -431,10 +437,10 @@ export class LeadViewComponent {
   }
 
   protected hideDecisions(event: Event): void {
-    if (!this.showingDecisions() || event.defaultPrevented) return;
+    if (this.expandedDecision() === null || event.defaultPrevented) return;
     event.preventDefault();
     event.stopPropagation();
-    this.showingDecisions.set(false);
+    this.expandedDecision.set(null);
     this.root.querySelector<HTMLButtonElement>('.decision-toggle')?.focus();
   }
 

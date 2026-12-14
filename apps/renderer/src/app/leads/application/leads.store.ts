@@ -12,9 +12,16 @@ const detailLimit = 8;
 
 interface OwnershipOverride { readonly leadId: number | null; readonly version: number }
 
+/** A public message link. Side questions stay local to the lead's own feed. */
+export interface LeadDestination {
+  readonly rootId?: number;
+  readonly messageId?: number;
+  readonly view?: 'main' | 'threads';
+}
+
 /** The main area shows a lead, the Needs you queue or WorkStart instead of a session. */
 export type LeadsMainView =
-  | { readonly kind: 'lead'; readonly scopeId: string; readonly leadId: number }
+  | { readonly kind: 'lead'; readonly scopeId: string; readonly leadId: number; readonly destination?: LeadDestination }
   | { readonly kind: 'queue'; readonly scopeId: string; readonly key: string | null }
   | { readonly kind: 'start'; readonly scopeId: string; readonly mode: 'task' | 'lead' };
 
@@ -49,7 +56,15 @@ export class LeadsStore {
   private readonly projectFilter = computed(() => { const project = this.workspace.activeProject(); return project === 'all' ? null : Number(project); });
 
   private readonly summaryRecords = signal<readonly LeadSummary[]>([]);
-  readonly summaries = computed(() => this.forProject(this.summaryRecords()));
+  /** One explicitly opened lead can sit outside the current page. Its row is
+   * transient and never changes the cursor or the number of records refreshed. */
+  readonly summaries = computed<readonly LeadSummary[]>(() => {
+    const records = this.forProject(this.summaryRecords());
+    const detail = this.selectedDetail(), project = this.projectFilter();
+    if (!detail || detail.state === 'closed' || project !== null && detail.projectId !== project ||
+        records.some(row => row.id === detail.id)) return records;
+    return [summaryOf(detail), ...records];
+  });
   readonly hasMore = signal(false);
   readonly loading = signal(false);
   /** A next page (not a refresh) is being read. */
@@ -248,24 +263,34 @@ export class LeadsStore {
     return () => this.watchedDetails.update(ids => { const at = ids.indexOf(leadId); return at < 0 ? ids : [...ids.slice(0, at), ...ids.slice(at + 1)]; });
   }
 
-  open(view: LeadsMainView['kind'], options: { readonly leadId?: number; readonly key?: string | null; readonly mode?: 'task' | 'lead' } = {}): void {
+  open(view: LeadsMainView['kind'], options: { readonly leadId?: number; readonly destination?: LeadDestination; readonly key?: string | null; readonly mode?: 'task' | 'lead' } = {}): void {
     const scopeId = this.scopeId() ?? (view === 'lead' && this.enabled() ? this.snapshotScope : null);
     if (!scopeId) return;
+    this.workspace.setOverview(false);
     this.sessionAtOpen = this.workspace.selected();
-    if (view === 'lead' && options.leadId !== undefined) this.main.set({ kind: 'lead', scopeId, leadId: options.leadId });
+    if (view === 'lead' && options.leadId !== undefined) this.main.set({ kind: 'lead', scopeId, leadId: options.leadId, ...(options.destination && { destination: options.destination }) });
     else if (view === 'queue') this.main.set({ kind: 'queue', scopeId, key: options.key ?? null });
     else if (view === 'start') this.main.set({ kind: 'start', scopeId, mode: options.mode ?? 'task' });
   }
   closeMain(): void { this.main.set(null); }
+  /** Seed the exact detail checked by Overview, even when it isn't on this sidebar page. */
+  openDetail(detail: LeadDetail, destination?: LeadDestination): void {
+    this.open('lead', { leadId: detail.id, destination });
+    const previous = this.detailRecords().get(detail.id);
+    if (!previous || previous.version <= detail.version)
+      this.detailRecords.update(records => new Map(records).set(detail.id, detail));
+  }
   /**
    * Entry points for other surfaces (notifications, links). A lead in another
    * project switches the sidebar to that project so its row is visible; the
    * queue spans projects, so a decision never switches.
    */
-  openLead(leadId: number, projectId?: number): void {
-    if (projectId !== undefined && this.workspace.activeProject() !== 'all' && this.workspace.activeProject() !== String(projectId))
-      void this.workspace.selectProject(String(projectId), { restoreSession: false });
-    this.open('lead', { leadId });
+  async openLead(leadId: number, projectId?: number, destination?: LeadDestination): Promise<void> {
+    if (projectId !== undefined && this.workspace.activeProject() !== 'all' && this.workspace.activeProject() !== String(projectId)) {
+      const scope = this.scopeId();
+      if (!scope || !await this.workspace.openLocation(scope, { projectId }, () => this.scopeId() === scope)) return;
+    }
+    this.open('lead', { leadId, destination: destination && { ...destination } });
   }
   openDecision(decisionId: number): void { this.open('queue', { key: `decision:${decisionId}` }); }
   /** What the main area shows for this scope, for “is the person looking at it” checks. */
@@ -373,7 +398,7 @@ export class LeadsStore {
       await this.listRead;
       if (!this.current(scope, generation) || reload !== this.listReload) return;
     }
-    await this.readList(null, Math.max(leadPage, Math.min(100, this.summaries().length)));
+    await this.readList(null, Math.max(leadPage, Math.min(100, this.forProject(this.summaryRecords()).length)));
   }
 
   /** One in-flight list read per generation; a newer scope/project discards it. */

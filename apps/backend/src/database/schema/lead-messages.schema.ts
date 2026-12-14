@@ -42,6 +42,7 @@ export const leadMessages = sqliteTable(
   },
   (t) => [
     uniqueIndex('lead_message_lane_idx').on(t.leadId, t.side, t.id),
+    index('lead_message_author_idx').on(t.leadId, t.side, t.author, t.id),
     foreignKey({
       columns: [t.leadId, t.side, t.rootId],
       foreignColumns: [t.leadId, t.side, t.id],

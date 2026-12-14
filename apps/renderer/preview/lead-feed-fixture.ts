@@ -27,6 +27,11 @@ export class LeadFeedFixture {
   private readonly seen = new Map<number, number>([[2, 4]]);
   constructor(readonly sideAvailable: boolean, private readonly changed: () => void) {}
 
+  seed(rows: readonly LeadMessage[]): void {
+    this.rows.splice(0, this.rows.length, ...rows);
+    this.seen.clear();
+  }
+
   async page(input: LeadMessagesInput): Promise<BackendResult<LeadMessagePage>> {
     const roots = this.rows.filter(row => row.rootId === null && row.leadId === input.leadId).map(row => {
       const replies = this.rows.filter(reply => reply.rootId === row.id);
@@ -36,9 +41,10 @@ export class LeadFeedFixture {
     const root = roots.find(row => row.id === input.rootId);
     const matching = root ? this.rows.filter(row => row.rootId === root.id)
       : roots.filter(row => row.side === (input.view === 'side') && (input.view !== 'threads' || row.replyCount));
-    const page = matching.filter(row => !input.before || row.id < input.before);
+    const cursor = (row: LeadMessage) => input.view === 'threads' && !root ? row.lastReplyId ?? row.id : row.id;
+    const page = matching.filter(row => !input.before || cursor(row) < input.before).sort((a, b) => cursor(a) - cursor(b));
     const messages = page.slice(-(input.limit ?? 32));
-    return { ok: true, value: { messages, root, ...(page.length > messages.length ? { nextBefore: messages[0]?.id } : {}),
+    return { ok: true, value: { messages, root, ...(page.length > messages.length ? { nextBefore: cursor(messages[0]!) } : {}),
       unreadThreads: roots.filter(item => !item.side && item.unreadCount).length, unreadSide: roots.filter(item => item.side && item.unreadCount).length,
       sideAvailable: this.sideAvailable, pendingCount: this.sent.length } };
   }
@@ -51,7 +57,7 @@ export class LeadFeedFixture {
       this.failNextSend = false;
       return { ok: false, error: { code: 'http', status: 409, message: 'The queue is full. Try again.' } };
     }
-    const value = message(this.rows.length + 1, 0, 'user', input.text, { leadId: input.leadId, rootId: input.rootId ?? null,
+    const value = message((this.rows.at(-1)?.id ?? 0) + 1, 0, 'user', input.text, { leadId: input.leadId, rootId: input.rootId ?? null,
       delivery: 'queued', side: !!input.side, requestId: input.requestId });
     this.rows.push(value);
     this.changed();

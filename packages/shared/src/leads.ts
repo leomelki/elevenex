@@ -126,6 +126,12 @@ const entry = record({
 });
 const detail = record({
   ...summaryFields,
+  latestPublicUpdate: optional(record({
+    messageId: id, rootId: optional(id), text: nullable(string(300)), createdAt: string(64, 1),
+  })),
+  walkthrough: optional(record({
+    briefId: id, summary: string(1200), createdAt: string(64, 1),
+  })),
   goal: string(16000, 1),
   entries: list(entry, 40),
   taskLimit: integer(1, 40),

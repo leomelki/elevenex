@@ -4,7 +4,6 @@ import { IconComponent } from '../../ui';
 import { LeadFeedPaneComponent, type MessageCardContext } from './lead-feed-pane.component';
 import { LeadFeedStore, type LocalMessage } from './lead-feed.store';
 import { LeadsWorkspace } from './leads-workspace';
-import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 
 @Component({
   selector: 'ex-lead-feed',
@@ -20,14 +19,14 @@ export class LeadFeedComponent {
   readonly cards = input.required<TemplateRef<MessageCardContext>>();
   protected readonly feed = inject(LeadFeedStore);
   protected readonly model = inject(LeadsWorkspace);
-  protected readonly tools = inject(PanelToolIntents);
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly mainPane = viewChild<LeadFeedPaneComponent>('mainPane');
   private readonly threadPane = viewChild<LeadFeedPaneComponent>('threadPane');
-  private trigger?: HTMLElement;
+  // An outbox shortcut has no reply button to return to. A restored thread
+  // can locate its original button by message ID after it remounts.
+  private trigger?: HTMLElement | null;
   private frame = 0;
   protected readonly view = computed(() => this.feed.list()?.target.view ?? 'main');
-  protected readonly working = computed(() => this.model.leads.selectedDetail()?.entries.filter(entry => entry.stage === 'working') ?? []);
   protected readonly compact = signal(false);
   protected readonly otherIssue = computed(() => {
     const pane = this.feed.thread() ?? this.feed.list();
@@ -37,8 +36,13 @@ export class LeadFeedComponent {
 
   constructor() {
     effect(() => {
-      const leadId = this.leadId();
-      untracked(() => this.feed.open({ leadId, view: 'main' }));
+      const leadId = this.leadId(), view = this.model.leads.viewing();
+      if (view?.kind !== 'lead' || view.leadId !== leadId) return;
+      untracked(() => {
+        this.trigger = undefined;
+        cancelAnimationFrame(this.frame);
+        this.feed.enter(leadId, view.destination);
+      });
     });
     effect(() => this.feed.active.set(this.active()));
     const resize = new ResizeObserver(entries => {
@@ -58,7 +62,10 @@ export class LeadFeedComponent {
 
   private focusSoon(action: () => void): void {
     cancelAnimationFrame(this.frame);
-    this.frame = requestAnimationFrame(() => { if (this.active() && !this.root.closest('[inert]')) action(); });
+    const pane = this.feed.thread() ?? this.feed.list();
+    this.frame = requestAnimationFrame(() => {
+      if (this.active() && pane === (this.feed.thread() ?? this.feed.list()) && !this.root.closest('[inert]')) action();
+    });
   }
 
   protected select(view: LeadMessageView): void {
@@ -80,7 +87,7 @@ export class LeadFeedComponent {
     const view = side ? 'side' : 'main';
     this.feed.open({ leadId, view });
     if (rootId) this.feed.open({ leadId, view, rootId });
-    this.trigger = undefined;
+    this.trigger = null;
     this.focusSoon(() => this.focusComposer());
   }
 
@@ -92,9 +99,12 @@ export class LeadFeedComponent {
   }
 
   protected close(): void {
+    const id = this.feed.thread()?.target.rootId;
     this.feed.thread.set(null);
     this.focusSoon(() => {
-      if (this.trigger?.isConnected) this.trigger.focus({ preventScroll: true });
+      const origin = this.trigger === null || this.trigger?.isConnected ? this.trigger :
+        this.root.querySelector<HTMLElement>(`.main-pane [data-reply="${id}"], .main-pane button[data-message="${id}"]`);
+      if (origin) origin.focus({ preventScroll: true });
       else this.mainPane()?.focusComposer();
     });
   }

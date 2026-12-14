@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, effect, inject, input, output, signal } from '@angular/core';
-import { IconButtonComponent } from '../../ui';
+import { ButtonComponent, IconButtonComponent } from '../../ui';
 import { WorkspaceStore } from '../../workspace/workspace.store';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { LeadTasksComponent } from '../lead-tasks.component';
 import type { LeadEntryView } from '../lead.models';
 import { LeadsWorkspace } from './leads-workspace';
+import { leadRowView } from './lead-views';
 
 /**
  * The Tasks side view for the selected lead (plan §4.5). It maps card intents
@@ -12,7 +13,7 @@ import { LeadsWorkspace } from './leads-workspace';
  */
 @Component({
   selector: 'ex-lead-panel',
-  imports: [LeadTasksComponent, IconButtonComponent],
+  imports: [LeadTasksComponent, ButtonComponent, IconButtonComponent],
   template: `
     @if (chrome()) { <header><h2>Tasks</h2><ex-icon-button icon="x" label="Close side panel" size="sm" (pressed)="closed.emit()" /></header> }
     @if (lead(); as lead) {
@@ -20,6 +21,13 @@ import { LeadsWorkspace } from './leads-workspace';
         [peek]="active() ? tools.peek() : null" [pageVersions]="tools.pageVersions()" (toolRequested)="tools.openTask($event, id())"
         [inspect]="inspect()" (openTask)="openCard($event)" (openDecision)="openDecision($event)" (messageRequested)="message($event)"
         (takeOver)="takeOver($event)" (stopRequested)="stop($event)" />
+    } @else if (id(); as leadId) {
+      @if (leads.detailErrors().get(leadId); as error) {
+        <p role="alert">{{ error }}</p>
+        <button exButton size="sm" [disabled]="!leads.scopeId()" (click)="leads.loadDetail(leadId, true)">Try again</button>
+      } @else if (loading()) {
+        <p role="status">Loading tasks…</p>
+      }
     }`,
   styles: `
     :host { display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: auto; overscroll-behavior: contain; }
@@ -44,7 +52,17 @@ export class LeadPanelComponent {
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
 
   protected readonly id = computed(() => this.leadId() ?? this.leads.selectedLeadId());
-  protected readonly lead = computed(() => { const id = this.id(); return id === null ? null : this.model.rows().find(row => row.id === String(id)) ?? null; });
+  protected readonly lead = computed(() => {
+    const id = this.id();
+    if (id === null) return null;
+    const row = this.model.rows().find(item => item.id === String(id));
+    if (row) return row;
+    // Direct links can open a plan well beyond the current sidebar page.
+    const detail = this.leads.details().get(id);
+    return detail && detail.state !== 'closed' ? leadRowView(detail, detail, this.workspace.projects(), {
+      tasks: this.model.ledTasks(), facts: this.workspace.sessionFacts(), now: this.model.now(),
+    }, this.model.decisions.visibleCount(id, detail.openDecisions)) : null;
+  });
   protected readonly entries = computed<readonly LeadEntryView[]>(() => this.lead()?.entries ?? []);
   /** Entries come with the lead's detail; until it arrives the plan is unknown, not empty. */
   protected readonly loading = computed(() => {
@@ -89,7 +107,7 @@ export class LeadPanelComponent {
   protected openDecision(entryKey: string): void {
     const detail = this.leads.details().get(this.id() ?? -1), entry = detail?.entries.find(item => item.entryKey === entryKey);
     if (!detail || !entry) return;
-    const decision = this.model.decisions.open().find(item => item.leadId === detail.id &&
+    const decision = this.model.decisions.forLead(detail.id).find(item => item.leadId === detail.id &&
       (item.entryId === entry.id || (entry.taskId !== null && item.taskId === entry.taskId)));
     if (decision) this.leads.open('queue', { key: `decision:${decision.id}` });
     else if (entry.taskId !== null) void this.openTask(String(entry.taskId));

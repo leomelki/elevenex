@@ -171,6 +171,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   taskArtefactOpen: (scopeId, address, requestId) => invoke('task-artefact:open', scopeId, address, requestId),
   taskArtefactRelease: (scopeId, requestId) => invoke('task-artefact:release', scopeId, requestId),
   workspaceRevision: scopeId => invoke('workspace:revision', scopeId),
+  workspaceWorkOverview: (scopeId, input) => invoke('workspace:work-overview', scopeId, input),
   workspaceProjects: (scopeId, input) => invoke('workspace:projects', scopeId, input),
   workspaceProjectNameAvailability: (scopeId, name) => invoke('workspace:project-name-availability', scopeId, name),
   workspaceProject: (scopeId, input) => invoke('workspace:project', scopeId, input),

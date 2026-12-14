@@ -168,12 +168,13 @@ test('workspace selection, folds and panels survive relaunch per window and back
   const context = { projectId: 1, taskId: 2, sessionId: 3, draft: '', cursor: null };
   const workspace = {
     panel: 'browser', panelOpen: true, wideReview: false, closed: false, focused: true, filter: null, projectCursor: '50', taskCursor: '90',
+    destination: { kind: 'lead', projectId: 1, leadId: 9, rootId: 17 },
     collapsedTaskIds: [2, 8], projectSessions: [{ projectId: 1, taskId: 2, sessionId: 3 }, { projectId: null, taskId: 8, sessionId: 9 }],
   };
   await manager.saveContext(1, { ...context, workspace }, local);
   await manager.saveContext(2, context, local);
   await manager.select(1, remote);
-  await manager.saveContext(1, { ...context, sessionId: 9, workspace: { ...workspace, panel: 'changes', wideReview: true, collapsedTaskIds: [], projectSessions: [] } }, remote);
+  await manager.saveContext(1, { ...context, sessionId: 9, workspace: { ...workspace, destination: { kind: 'overview' }, panel: 'changes', wideReview: true, collapsedTaskIds: [], projectSessions: [] } }, remote);
   await manager.select(1, local);
   assert.equal(manager.snapshot(1).context.workspace.panel, 'browser');
   assert.equal(manager.snapshot(2).context.workspace, undefined);
@@ -184,6 +185,18 @@ test('workspace selection, folds and panels survive relaunch per window and back
   await reopened.select(100, remote);
   assert.equal(reopened.snapshot(100).context.sessionId, 9);
   assert.equal(reopened.snapshot(100).context.workspace.wideReview, true);
+  assert.deepEqual(reopened.snapshot(100).context.workspace.destination, { kind: 'overview' });
+  for (const destination of [
+    { kind: 'overview', query: 'private' }, { kind: 'overview', leadId: 3 }, { kind: 'decision', id: 2 },
+    { ...workspace.destination, rootId: 0 }, { ...workspace.destination, projectId: null },
+    { ...workspace.destination, leadId: Number.MAX_SAFE_INTEGER + 1 },
+    { ...workspace.destination, side: true }, { ...workspace.destination, draft: 'private' },
+    { ...workspace.destination, action: 'approve' },
+  ]) {
+    const invalid = { ...context, workspace: { ...workspace, destination } };
+    assert.throws(() => validate.context(invalid));
+    assert.deepEqual(validate.savedContext(invalid), context);
+  }
   assert.deepEqual(reopened.snapshot(100).context.workspace.projectSessions, []);
   for (const invalid of [
     { ...workspace, panel: 'unknown' }, { ...workspace, panelOpen: 1 }, { ...workspace, taskCursor: 'x'.repeat(1025) },

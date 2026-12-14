@@ -547,6 +547,13 @@
       "when": 1797205939214,
       "tag": "0077_lead_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "6",
+      "when": 1797236049099,
+      "tag": "0078_work_overview",
+      "breakpoints": true
     }
   ]
 }

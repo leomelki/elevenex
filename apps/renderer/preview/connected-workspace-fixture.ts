@@ -60,7 +60,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
   sessionChatContent = (_scope: string, input: import('@elevenex/shared').SessionChatContentRead) => this.chat.content(input);
   sessionChatPromptEdit = (_scope: string, input: import('@elevenex/shared').SessionChatPromptEditRead) => this.chat.promptEdit(input);
   sessionChatCancel = async (_scope: string, requestId: string) => this.chat.cancel(requestId);
-  private projectRows: WorkspaceProject[] = [
+  protected projectRows: WorkspaceProject[] = [
     { id: 1, name: 'Payments', agentInstructions: '', appearance: { hue: 'pine', look: 'icon', icon: 'repo' } },
     { id: 2, name: 'Storefront', agentInstructions: '', appearance: { hue: 'ocean', look: 'letters' } },
   ];
@@ -166,7 +166,7 @@ export class ConnectedWorkspaceFixture extends MachineStartupFixture {
     ]);
   }
   private navigationTask(task: WorkspaceTask): WorkspaceTask {
-    return { ...task, repoName: task.repoId === 3 ? 'payments-settlement-service' : task.projectId === 1 ? 'payments-api' : 'storefront', projectRepositoryCount: task.projectId === 1 ? this.sidebarRepositoryCount : 1 };
+    return { ...task, repoName: task.repoName ?? (task.repoId === 3 ? 'payments-settlement-service' : task.projectId === 1 ? 'payments-api' : 'storefront'), projectRepositoryCount: task.projectId === 1 ? this.sidebarRepositoryCount : 1 };
   }
   readonly taskRecoveries: { readonly taskId: number; readonly recovery?: WorkspaceTaskRecovery }[] = [];
   setTaskSetupFailure(enabled: boolean | 'worktree-limit'): void { this.taskSetupFailure = enabled; }

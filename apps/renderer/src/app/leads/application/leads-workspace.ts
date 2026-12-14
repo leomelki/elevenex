@@ -31,9 +31,10 @@ export class LeadsWorkspace {
   }
 
   readonly enabled = this.leads.enabled;
+  readonly overviewOpen = this.workspace.overviewOpen;
 
   /** The session stays available to resume while another view owns the main area. */
-  readonly sidebarSessionId = computed(() => this.leads.viewing() ? null : this.workspace.selectedSessionId());
+  readonly sidebarSessionId = computed(() => this.workspace.overviewOpen() || this.leads.viewing() ? null : this.workspace.selectedSessionId());
 
   private readonly taskById = computed(() => new Map(this.workspace.tasks().map(task => [task.id, task] as const)));
 
@@ -85,7 +86,7 @@ export class LeadsWorkspace {
     },
   });
 
-  /** Everything waiting on you, oldest first, with stable keys (plan §4.2). */
+  /** The queue can receive cross-project decisions even outside the selected project. */
   readonly needsYou = computed<readonly NeedsYouItem[]>(() => {
     const projects = this.workspace.projects(), tasks = this.workspace.tasks();
     if (!this.enabled()) return [];
@@ -97,6 +98,15 @@ export class LeadsWorkspace {
       stuck: [],
     }, this.now());
   }, { equal: (a, b) => a.length === b.length && a.every((item, index) => item.key === b[index]?.key && item.since === b[index]?.since && sameItem(item, b[index]!)) });
+
+  /** The sidebar always describes the current project. Overview covers the whole machine. */
+  readonly sidebarNeedsYou = computed(() => {
+    const project = this.workspace.activeProject();
+    const items = this.needsYou();
+    if (project === 'all') return items;
+    const local = new Set(this.decisions.open().filter(row => String(row.projectId) === project).map(row => String(row.id)));
+    return items.filter(row => row.kind !== 'decision' || local.has(row.decision.id));
+  });
 
   /**
    * The selected session's relationship to a lead (plan §4.7): who sees what
@@ -127,7 +137,7 @@ export class LeadsWorkspace {
   readonly queueLeadId = computed(() => {
     const view = this.leads.viewing();
     if (view?.kind !== 'queue') return null;
-    const item = this.needsYou().find(entry => entry.key === view.key) ?? this.needsYou()[0];
+    const item = view.key === null ? this.needsYou()[0] : this.needsYou().find(entry => entry.key === view.key);
     if (item?.kind === 'decision') return Number(item.decision.lead.id);
     if (item?.kind === 'stuck') return Number(item.stuck.lead.id);
     if (view.key?.startsWith('decision:')) return this.decisions.record(Number(view.key.slice(9)))?.leadId ?? null;

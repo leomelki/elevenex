@@ -18,6 +18,18 @@ Leads run with the native access of a full-access session. Their native tools ca
 
 ## Messages, threads and activity
 
+`leadsGet` includes an optional `latestPublicUpdate` with the latest public
+Lead-authored post or reply, its creation time, message ID and optional thread
+root. The excerpt is limited to 300 characters and can be null for a card.
+Open an exact message with `leadMessages` using `view: 'main'`, the optional
+root and the exclusive `before` cursor immediately after the message ID.
+Check the returned identity before focusing. Supplying the public view also
+prevents a stale or incorrect root from selecting a side conversation.
+
+The optional `walkthrough` is the latest brief verified by a `finish_goal`
+receipt for this Lead. It carries the brief ID, summary and creation time.
+`goalCompletedAt` keeps the first completion time across later follow-ups.
+
 The desktop checks `leadsGet.threadedMessages` before using the guarded `leadMessages`, `leadSendMessage` and `leadMarkRead` operations. The Lead owns public history across host replacements. Main lists top-level posts. Threads lists public roots by recent reply. Opening a root retrieves its replies oldest first within the requested page. Side questions have an independent history and read position. Each page has a bounded item count and byte budget. Older engines keep the original session chat.
 
 The initial goal is a single public post. A new message is saved with a request ID even while the host is busy or paused. `LeadDispatchService` submits one human message at a time when the active host is free. A private random receipt connects the claimed message to its native prompt. Ordinary answers go to main or the original thread. `LeadPublications` saves the final, cards, delivery state and exact wake acknowledgement together. Queued posts survive a conversation change. An already claimed prompt stays with its original host. Uncertain delivery never causes an automatic resend. Check the original conversation before deciding to start a new one.

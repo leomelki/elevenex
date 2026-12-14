@@ -50,8 +50,8 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
   readonly sentConversations: LeadInput<'leadsNewConversation'>[] = [];
   private nextConversation = 5000;
   private leadsRevision = 1;
-  private leads: Summary[] = [];
-  private decisions: Decision[] = [];
+  protected leads: Summary[] = [];
+  protected decisions: Decision[] = [];
   private readonly briefs = new Map<number, Brief>();
   /** Fail the next lead start once, to exercise WorkStart's error and Retry. */
   private failNextLeadStart = false;
@@ -243,13 +243,13 @@ export class LeadsWorkspaceFixture extends ConnectedWorkspaceFixture {
   };
 
   /** Publish a lead change through the revision wait, as the engine does. */
-  private bump(): void {
+  protected bump(): void {
     this.leadsRevision++;
     this.revisionWaitEnabled = true;
     this.navigationRevision++;
   }
 
-  private summary(lead: Summary): Summary {
+  protected summary(lead: Summary): Summary {
     const entries = lead.entries;
     const open = this.decisions.filter(item => item.leadId === lead.id && item.state === 'open').length;
     const working = entries.filter(entry => entry.stage === 'working' || entry.stage === 'starting').length;
