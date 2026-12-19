@@ -122,7 +122,7 @@ export interface InvokeContracts {
   'task-terminal:close': { args: [scopeId: string, input: TaskTerminalTarget]; result: BackendResult<{ readonly accepted: true }> };
 
   'task-browser:detach': { args: [scopeId: string, taskId: number, tabId: string, context: TaskBrowserWindowContext]; result: void };
-  'task-browser:return': { args: [scopeId: string, taskId: number, tabId: string]; result: void };
+  'task-browser:return': { args: [scopeId: string, taskId: number, tabId: string, returnId?: string]; result: void };
   'task-browser:window': { args: []; result: TaskBrowserWindowInfo | null };
   'task-browser:window-action': { args: [action: 'return' | 'reveal']; result: void };
   'task-browser:attach': { args: [scopeId: string, taskId: number, tabId: string, contentsId: number]; result: void };
@@ -209,7 +209,7 @@ export interface InvokeContracts {
   'workspace:rename-task': { args: [scopeId: string, input: WorkspaceRenameTask]; result: BackendResult<WorkspaceTask> };
   'workspace:keep-task-open': { args: [scopeId: string, taskId: number]; result: BackendResult<WorkspaceTask> };
   'workspace:finish-task': { args: [scopeId: string, input: WorkspaceFinishTask]; result: BackendResult<WorkspaceTask> };
-  'workspace:retry-task': { args: [scopeId: string, taskId: number, recovery?: WorkspaceTaskRecovery]; result: BackendResult<WorkspaceTask> };
+  'workspace:retry-task': { args: [scopeId: string, taskId: number, recovery?: WorkspaceTaskRecovery, savedCommit?: string]; result: BackendResult<WorkspaceTask> };
   'workspace:reopen-task': { args: [scopeId: string, input: number]; result: BackendResult<WorkspaceTask> };
   'workspace:update-project': { args: [scopeId: string, input: WorkspaceUpdateProject]; result: BackendResult<WorkspaceProjectDetail> };
   'workspace:archive-project': { args: [scopeId: string, input: number]; result: BackendResult<{ readonly accepted: true }> };
@@ -249,7 +249,7 @@ export interface EventContracts {
   'code:exit-requested': CodeTarget;
   'code:changed': { readonly target: CodeTarget; readonly state: CodeSurfaceState };
   'task-browser:window-changed': TaskBrowserWindowInfo;
-  'task-browser:reveal-task': { readonly scopeId: string; readonly taskId: number };
+  'task-browser:reveal-task': { readonly scopeId: string; readonly taskId: number; readonly handoff?: { readonly tabId: string; readonly returnId: string } };
   'task-browser:changed': TaskBrowserState;
   'task-browser:surfaces-changed': readonly TaskBrowserSurface[];
   'task-browser:frame': TaskBrowserFrame;
@@ -323,11 +323,11 @@ export interface ElevenexBridge {
   taskTerminalClose(scopeId: string, input: TaskTerminalTarget): Promise<BackendResult<{ readonly accepted: true }>>;
 
   taskBrowserDetach?(scopeId: string, taskId: number, tabId: string, context: TaskBrowserWindowContext): Promise<void>;
-  taskBrowserReturn?(scopeId: string, taskId: number, tabId: string): Promise<void>;
+  taskBrowserReturn?(scopeId: string, taskId: number, tabId: string, returnId?: string): Promise<void>;
   taskBrowserWindow?(): Promise<TaskBrowserWindowInfo | null>;
   taskBrowserWindowAction?(action: 'return' | 'reveal'): Promise<void>;
   onTaskBrowserWindowChanged?(listener: (info: TaskBrowserWindowInfo) => void): () => void;
-  onTaskBrowserRevealTask?(listener: (target: { readonly scopeId: string; readonly taskId: number }) => void): () => void;
+  onTaskBrowserRevealTask?(listener: (target: EventContracts['task-browser:reveal-task']) => void): () => void;
   taskBrowserAttach?(scopeId: string, taskId: number, tabId: string, contentsId: number): Promise<void>;
   taskBrowserSurfaces?(): Promise<readonly TaskBrowserSurface[]>;
   taskBrowserPresentation?(scopeId: string, taskId: number, tabId: string, presentation: 'embedded' | 'stream'): Promise<void>;
@@ -425,7 +425,7 @@ export interface ElevenexBridge {
   workspaceRenameTask(scopeId: string, input: WorkspaceRenameTask): Promise<BackendResult<WorkspaceTask>>;
   workspaceKeepTaskOpen(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceTask>>;
   workspaceFinishTask(scopeId: string, input: WorkspaceFinishTask): Promise<BackendResult<WorkspaceTask>>;
-  workspaceRetryTask(scopeId: string, taskId: number, recovery?: WorkspaceTaskRecovery): Promise<BackendResult<WorkspaceTask>>;
+  workspaceRetryTask(scopeId: string, taskId: number, recovery?: WorkspaceTaskRecovery, savedCommit?: string): Promise<BackendResult<WorkspaceTask>>;
   workspaceReopenTask(scopeId: string, input: number): Promise<BackendResult<WorkspaceTask>>;
   workspaceUpdateProject(scopeId: string, input: WorkspaceUpdateProject): Promise<BackendResult<WorkspaceProjectDetail>>;
   workspaceArchiveProject(scopeId: string, input: number): Promise<BackendResult<{ readonly accepted: true }>>;

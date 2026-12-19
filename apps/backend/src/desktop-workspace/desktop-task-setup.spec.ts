@@ -53,6 +53,7 @@ describe('Desktop task setup display boundary', () => {
         'Could not refresh origin/main. Git could not authenticate with the remote. Retry, or start from the saved revision (bbbbbbb, committed 3 days ago); it may be behind the remote.',
       canUseSnapshot: false,
       canUseSavedRef: true,
+      savedCommit: 'b'.repeat(40),
     });
     expect(JSON.stringify(issue)).not.toMatch(/private|token/);
   });

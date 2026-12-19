@@ -743,6 +743,12 @@ test('task recovery IPC preserves default retries and sends only named consent t
     { method: 'POST', path: '/api/desktop-workspace/tasks/1/retry', body: { recovery: 'exceed-worktree-limit' } },
     { method: 'POST', path: '/api/desktop-workspace/tasks/1/retry', body: { recovery: 'use-saved-ref' } },
   ]);
+  const retry = handlers.get('workspace:retry-task');
+  const savedCommit = 'a'.repeat(40);
+  assert.throws(() => retry(event, scope, 1, 'snapshot', savedCommit));
+  assert.throws(() => retry(event, scope, 1, 'use-saved-ref', 'not-an-id'));
+  assert.equal((await retry(event, scope, 1, 'use-saved-ref', savedCommit)).ok, true);
+  assert.deepEqual(requests.at(-1).body, { recovery: 'use-saved-ref', savedCommit });
   for (const recovery of ['arbitrary', { confirmOverLimit: true }, true]) {
     assert.throws(() => handlers.get('workspace:retry-task')(event, scope, 1, recovery));
   }
@@ -750,7 +756,7 @@ test('task recovery IPC preserves default retries and sends only named consent t
   assert.equal((await handlers.get('workspace:retry-task')(event, scope, 1, 'snapshot')).error.code, 'outcome-unknown');
   client.reset(42);
   assert.equal((await handlers.get('workspace:retry-task')(event, scope, 1, 'use-existing')).error.code, 'stale-scope');
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 7);
 });
 
 test('commit preview is scoped, bounded and validated; optional-message commits retain explicit selection', async context => {

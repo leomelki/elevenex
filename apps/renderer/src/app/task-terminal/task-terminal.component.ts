@@ -49,6 +49,7 @@ interface SurfaceEntry {
 }
 export interface TerminalQuestion {
   readonly scopeId: string;
+  readonly sessionId: number;
   readonly taskId: number;
   readonly command: string;
   readonly code: number;
@@ -734,7 +735,8 @@ export class TaskTerminalComponent {
   async ask(): Promise<void> {
     const row = this.current(),
       entry = this.attached;
-    if (!row || !entry || !this.askAvailable() || row.exitCode === null) return;
+    const sessionId = this.sessionId();
+    if (!sessionId || !row || !entry || !this.askAvailable() || row.exitCode === null) return;
     const scope = entry.target.scopeId;
     let output: string;
     if (entry.stream && row.generation) {
@@ -747,8 +749,11 @@ export class TaskTerminalComponent {
       if (entry !== this.attached) return;
       output = entry.surface.context();
     }
+    if (this.sessionId() !== sessionId || !this.askAvailable() || this.current()?.id !== row.id ||
+        this.current()?.generation !== row.generation || entry.target.scopeId !== scope) return;
     this.question.emit({
-      scopeId: entry.target.scopeId,
+      sessionId,
+      scopeId: scope,
       taskId: row.taskId,
       command: row.command || row.title,
       code: row.exitCode,

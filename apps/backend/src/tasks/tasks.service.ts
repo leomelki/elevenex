@@ -707,6 +707,8 @@ export class TasksService
         setup.resolvedCommit = undefined;
         setup.branchPrepared = undefined;
         setup.localBranch = undefined;
+        setup.savedBase = undefined;
+        setup.useSavedRef = patch.useSavedRef ?? false;
       }
       await this.update(id, {
         name: patch.name?.trim() || task.name,
@@ -767,20 +769,35 @@ export class TasksService
       }
     }
     const setup = { ...saved, ...patch };
-    if (
+    const targetChanged = (
       (patch.branchName && patch.branchName !== saved.branchName) ||
       (patch.checkoutMode && patch.checkoutMode !== saved.checkoutMode) ||
       (patch.mode && patch.mode !== saved.mode) ||
       (patch.baseRef && patch.baseRef !== saved.baseRef)
-    ) {
+    );
+    if (targetChanged) {
       setup.resolvedCommit = undefined;
       setup.branchPrepared = undefined;
       setup.localBranch = undefined;
-      await this.db
-        .delete(schema.taskReservations)
-        .where(eq(schema.taskReservations.taskId, id));
+      setup.savedBase = undefined;
+      setup.useSavedRef = patch.useSavedRef ?? false;
     }
-    if (patch.environment === 'new' || patch.worktreeId || missingCheckout)
+    if (patch.useSavedRef === false) setup.savedBase = undefined;
+    if (patch.useSavedRef && failure?.code === 'fetch_failed') {
+      const ref = setup.mode === 'new' ? setup.baseRef : setup.branchName;
+      if (!ref || ref !== failure.ref || !failure.savedCommit ||
+          !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(failure.savedCommit))
+        throw new ConflictException('The saved revision changed. Refresh the task before retrying.');
+      // Persist the exact offer before returning from retry. A background fetch
+      // can move the tracking ref at any time, including before allocation.
+      setup.savedBase = {
+        ref,
+        commit: failure.savedCommit,
+        committedAt: typeof failure.savedCommittedAt === 'string' ? failure.savedCommittedAt : null,
+        fetchedAt: typeof failure.savedFetchedAt === 'string' ? failure.savedFetchedAt : null,
+      };
+    }
+    if (targetChanged || patch.environment === 'new' || patch.worktreeId || missingCheckout)
       await this.db
         .delete(schema.taskReservations)
         .where(eq(schema.taskReservations.taskId, id));
@@ -822,6 +839,7 @@ export class TasksService
           and(
             eq(schema.workspaces.repoId, repoId),
             eq(schema.workspaces.isDefault, false),
+            inArray(schema.workspaces.checkoutMode, TASK_CHECKOUT_MODES),
             isNull(schema.workspaces.archivedAt),
           ),
         )
@@ -988,12 +1006,14 @@ export class TasksService
       const cancel = new AbortController();
       this.preparationAborts.set(id, cancel);
       try {
-        const saved = await this.git.refresh(
-          repo.path,
-          base,
-          initialSetup.useSavedRef,
-          AbortSignal.any([cancel.signal, this.recoveryLifetime.signal]),
-        );
+        const saved = initialSetup.useSavedRef && initialSetup.savedBase?.ref === base
+          ? initialSetup.savedBase
+          : await this.git.refresh(
+              repo.path,
+              base,
+              initialSetup.useSavedRef,
+              AbortSignal.any([cancel.signal, this.recoveryLifetime.signal]),
+            );
         initialSetup.savedBase = saved ? { ref: base, ...saved } : undefined;
       } finally {
         if (this.preparationAborts.get(id) === cancel)
@@ -1031,7 +1051,9 @@ export class TasksService
               'This task’s branch was deleted. Restore it from the saved commit or choose another branch.',
             savedCommit: current.finalCommit || current.startingCommit,
           });
-        setup.resolvedCommit = await this.git.resolve(repo.path, base);
+        const revision = setup.useSavedRef && setup.savedBase?.ref === base
+          ? setup.savedBase.commit : base;
+        setup.resolvedCommit = await this.git.resolve(repo.path, revision);
         const remote =
           setup.mode === 'existing'
             ? await this.git.remoteRef(repo.path, setup.branchName)
@@ -2167,6 +2189,7 @@ export class TasksService
     if (task.linkStatus !== 'linked') setup.confirmExternal = false;
     setup.confirmOverLimit = false;
     setup.useSavedRef = false;
+    setup.savedBase = undefined;
     setup.checkoutMode =
       task.checkoutMode === 'snapshot' ? 'snapshot' : 'branch';
     setup.branchName = task.taskBranch

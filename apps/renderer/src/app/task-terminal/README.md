@@ -5,6 +5,9 @@ The panel reconciles its task list and selects that exact shell. Existing agent
 run links continue to use `runId`. Both links report a closed terminal through
 the panel's inline state and complete through `linkHandled`.
 
+Failure questions retain the initiating session ID while the output is read.
+The terminal and workspace both check that identity before staging the text.
+
 `TaskTerminalComponent` adapts the existing `TerminalView` / `ViewTabs`. The
 tab strip provides direct creation (+ or Command/Ctrl-T), close, script and find
 actions, without a terminal options menu or settings sheet. Directory and branch

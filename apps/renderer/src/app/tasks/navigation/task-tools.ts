@@ -3,6 +3,7 @@ export interface TaskToolRequest {
   readonly taskId: string;
   readonly tool: 'changes' | 'code' | 'browser' | 'terminal';
   readonly path?: string;
+  readonly tabId?: string;
 }
 
 export interface TaskPeekSubject {
@@ -29,6 +30,7 @@ export interface TaskPeek {
 export type TaskPeekProvider = (taskId: string, signal: AbortSignal) => Promise<TaskPeek>;
 
 export interface TaskPagePreview {
+  readonly tabId: string;
   readonly title: string;
   readonly address: string;
   readonly thumbnail?: string;

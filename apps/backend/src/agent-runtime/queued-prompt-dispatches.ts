@@ -1,3 +1,4 @@
+import { matchesAgentReceipt } from '../sessions/session-agent-message.js';
 import type { AgentTranscriptItem } from './agent-runtime.types.js';
 
 interface RuntimeTranscript {
@@ -11,6 +12,7 @@ export interface QueuedPromptDispatch {
 }
 
 interface Dispatch extends QueuedPromptDispatch {
+  readonly agentMessage?: true;
   readonly existingUsers: Set<string>;
 }
 
@@ -18,10 +20,11 @@ interface Dispatch extends QueuedPromptDispatch {
 export class QueuedPromptDispatches {
   private readonly pending = new WeakMap<RuntimeTranscript, Dispatch[]>();
 
-  begin(state: RuntimeTranscript, prompt: { id: string; prompt: string }): () => boolean {
+  begin(state: RuntimeTranscript, prompt: { id: string; prompt: string; agentMessage?: true }): () => boolean {
     const dispatch = {
       id: prompt.id,
       prompt: prompt.prompt,
+      agentMessage: prompt.agentMessage,
       timestamp: new Date().toISOString(),
       existingUsers: new Set(state.liveItems.filter(item => item.kind === 'user').map(item => item.id)),
     };
@@ -41,9 +44,12 @@ export class QueuedPromptDispatches {
     // Matching is ordered and one-to-one, including repeated prompt text.
     const claimed = new Set<string>();
     const remaining = pending.filter(dispatch => {
-      const receipt = state.liveItems.find(item => item.kind === 'user' &&
-        !dispatch.existingUsers.has(item.id) && !claimed.has(item.id) &&
-        item.content?.trim() === dispatch.prompt.trim());
+      const original = dispatch.prompt.trim();
+      const receipt = state.liveItems.find(item => {
+        if (item.kind !== 'user' || dispatch.existingUsers.has(item.id) || claimed.has(item.id)) return false;
+        const content = item.content?.trim();
+        return content === original || (dispatch.agentMessage && content && matchesAgentReceipt(original, content));
+      });
       if (!receipt) return true;
       claimed.add(receipt.id);
       return false;

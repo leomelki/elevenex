@@ -1,5 +1,6 @@
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, gt, isNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, gt, isNull } from 'drizzle-orm';
+import { TASK_CHECKOUT_MODES } from '../tasks/task.types.js';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import * as schema from '../database/schema/index.js';
 import { ProjectsService } from '../projects/projects.service.js';
@@ -46,6 +47,7 @@ export class DesktopProjectDeletionService {
             and(
               eq(schema.repos.projectId, projectId),
               eq(schema.workspaces.isDefault, false),
+              inArray(schema.workspaces.checkoutMode, TASK_CHECKOUT_MODES),
               isNull(schema.workspaces.archivedAt),
               gt(schema.workspaces.id, cursor),
             ),

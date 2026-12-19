@@ -223,7 +223,7 @@ export class MachineWorkspaceComponent {
   private terminalBrowserOpening?: TerminalBrowserIntent;
   askTerminal(question: TerminalQuestion): void {
     const selected = this.panelSession();
-    if (!selected || selected.scopeId !== question.scopeId || selected.taskId !== question.taskId || this.store.offline()) return;
+    if (!selected || selected.scopeId !== question.scopeId || selected.taskId !== question.taskId || selected.sessionId !== question.sessionId || this.store.offline()) return;
     const entry = this.chatDrafts.entry(selected);
     const context = `Help me understand this terminal failure.\n\nCommand: ${question.command.slice(0, 4096)}\nExit code: ${question.code}\n\nTerminal output (last 80 lines, bounded):\n${question.output.slice(-8000)}`;
     const text = entry.text();
@@ -293,13 +293,19 @@ export class MachineWorkspaceComponent {
     this.panelIntents.requests.pipe(takeUntilDestroyed()).subscribe(intent => {
       if (this.active()) this.access.openIntent(intent);
     });
-    const stopReveal = this.terminalBridge.onTaskBrowserRevealTask?.(target => {
-      if (!this.active() || target.scopeId !== this.store.scopeId() || this.store.offline()) return;
-      if (this.store.activeProject() === 'all' || this.nav.pinned() || this.nav.targets().some(row => row.id === target.taskId))
-        this.access.visit({ taskId: target.taskId, tool: 'browser' });
-      else void this.store.revealBrowserTask(target.taskId);
+    let revealSequence = 0;
+    const stopReveal = this.terminalBridge.onTaskBrowserRevealTask?.(async target => {
+      const sequence = ++revealSequence;
+      const current = () => sequence === revealSequence && this.active() &&
+        target.scopeId === this.store.scopeId() && !this.store.offline();
+      if (!current()) return;
+      if (this.store.activeProject() !== 'all' && !this.nav.targets().some(row => row.id === target.taskId)) {
+        await this.store.revealBrowserTask(target.taskId);
+        if (!current() || this.store.selectedTask()?.id !== target.taskId) return;
+      }
+      this.access.visit({ taskId: target.taskId, tool: 'browser' }, target.handoff);
     });
-    inject(DestroyRef).onDestroy(() => stopReveal?.());
+    inject(DestroyRef).onDestroy(() => { revealSequence++; stopReveal?.(); });
     effect(() => {
       this.store.scopeId(); this.store.activeProject(); this.active();
       untracked(() => this.palette.set(null));
@@ -334,6 +340,22 @@ export class MachineWorkspaceComponent {
       this.artefactNotice.set('');
       this.copiedArtefactCode.set(null);
       clearTimeout(this.artefactCopyTimer);
+    });
+    // A render can finish before Browser reads the newly selected task.
+    afterRenderEffect(() => {
+      const pick = this.pendingPick();
+      if (!pick) return;
+      const browser = this.taskBrowser();
+      if (!this.active() || this.store.offline() || !this.nav.open() || this.panel() !== 'browser' ||
+          this.panelSession() !== pick.selection || !browser || browser.store.error()) {
+        this.pendingPick.set(null);
+        return;
+      }
+      const state = browser.store.state();
+      if (state?.scopeId !== pick.selection.scopeId || state.taskId !== pick.selection.taskId ||
+          browser.store.pending() || browser.sessionId() !== pick.selection.sessionId) return;
+      this.pendingPick.set(null);
+      untracked(() => void browser.beginElementPick(pick.tabId));
     });
     let creationOrigin: string | null = null;
     afterRenderEffect(() => {
@@ -422,13 +444,12 @@ export class MachineWorkspaceComponent {
   }
 
   private readonly taskBrowser = viewChild(TaskBrowserComponent);
-  pickBrowserElement(request: { scopeId: string; taskId: number; sessionId: number; tabId?: string }): void {
+  private readonly pendingPick = signal<{ selection: ChatSelection; tabId?: string } | null>(null);
+  pickBrowserElement(request: ChatSelection & { tabId?: string }): void {
     const selected = this.store.selected();
     if (!selected || selected.scopeId !== request.scopeId || selected.taskId !== request.taskId || selected.sessionId !== request.sessionId) return;
     this.access.visit({ taskId: request.taskId, tool: 'browser' });
-    afterNextRender(() => {
-      if (this.panelSession() === selected && this.panel() === 'browser' && this.nav.open()) void this.taskBrowser()?.beginElementPick(request.tabId);
-    }, { injector: this.injector });
+    this.pendingPick.set({ selection: selected, tabId: request.tabId });
   }
   private readonly chat = viewChild(SessionChatComponent);
   protected readonly canMentionArtefact = computed(() => this.nav.chatMatches() && this.chat()?.canStageArtefact() === true);

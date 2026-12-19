@@ -1341,6 +1341,16 @@ describe('Task lifecycle with real Git and migrations', () => {
     },
   );
 
+  it('keeps hidden workspaces out of both the returned order and sort writes', async () => {
+    const [hidden] = await db.insert(schema.workspaces).values({
+      repoId: repo.id, name: 'Hidden', checkoutMode: 'directory', path: '/old', sortOrder: 37,
+    }).returning();
+    const first = await create('first');
+    const second = await create('second');
+    expect((await service.move(repo.id, second.id, first.id)).taskIds).toEqual([second.id, first.id]);
+    expect(db.select().from(schema.workspaces).where(eq(schema.workspaces.id, hidden.id)).get()?.sortOrder).toBe(37);
+  });
+
   it('persists manual task order, retains concurrent tasks, and appends new tasks after reordering', async () => {
     const [first, second, concurrent] = await db
       .insert(schema.workspaces)
@@ -2262,6 +2272,10 @@ describe('Task lifecycle with real Git and migrations', () => {
     expect(await gitService.hasLocalBranch(repoPath, 'offline-review')).toBe(
       false,
     );
+    // Another task refreshed the tracking ref after the failure was shown.
+    await git.raw(['commit', '--allow-empty', '-m', 'Concurrent update']);
+    await git.raw(['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    expect(await gitService.resolve(repoPath, 'origin/main')).not.toBe(initial);
     await service.retry(task.id, { useSavedRef: true });
     const ready = await settled(task.id);
     expect(ready).toMatchObject({
@@ -2319,12 +2333,7 @@ describe('Task lifecycle with real Git and migrations', () => {
     await new TasksController(service).retry(String(task.id), patch);
     const failed = await settled(task.id);
     expect(failed.error).toMatchObject({ code: 'worktree_limit_reached' });
-    expect(refresh).toHaveBeenLastCalledWith(
-      repoPath,
-      'refs/remotes/origin/main',
-      true,
-      expect.any(AbortSignal),
-    );
+    expect(refresh).not.toHaveBeenCalled();
     expect(JSON.parse(failed.taskConfig!)).toMatchObject({ useSavedRef: true });
     // A plain retry keeps the saved choice and its resolved revision.
     await service.retry(task.id, { confirmOverLimit: true });
@@ -2332,7 +2341,7 @@ describe('Task lifecycle with real Git and migrations', () => {
       taskState: 'ready',
       startingCommit: initial,
     });
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
   });
 
   it('offers an independent pinned snapshot when another task owns the branch', async () => {

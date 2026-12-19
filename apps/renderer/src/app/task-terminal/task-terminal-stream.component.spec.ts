@@ -72,6 +72,37 @@ describe('Task terminal streaming attachment lifetime', () => {
   });
   afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+  it('drops failure context if the conversation changes during a terminal read', async () => {
+    const { fixture, component, bridge, metadata, handshake } = setup();
+    fixture.componentRef.setInput('sessionId', 101);
+    fixture.componentRef.setInput('askAvailable', true);
+    await settle(fixture);
+    await vi.waitFor(() => expect(bridge.taskTerminalAttach).toHaveBeenCalledOnce());
+    await handshake();
+    metadata({ command: 'pnpm test', exitCode: 1, status: 'failed' });
+    await settle(fixture);
+    const question = vi.fn();
+    component.question.subscribe(question);
+    let finish!: () => void;
+    const context = vi.fn(() => new Promise<{ ok: true; value: string }>(resolve => {
+      finish = () => resolve({ ok: true, value: 'original output' });
+    }));
+    Object.assign(bridge, { taskTerminalContext: context });
+    const first = component.ask();
+    expect(context).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('sessionId', 102);
+    await settle(fixture);
+    finish();
+    await first;
+    expect(question).not.toHaveBeenCalled();
+    const second = component.ask();
+    finish();
+    await second;
+    expect(question).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      taskId: 1, sessionId: 102, output: 'original output',
+    }));
+  });
+
   it('auto-creates once and retains its focused, writable DOM through metadata and output updates', async () => {
     const state = setup();
     const { fixture, bridge, surfaces, attach, detach, emit, metadata, component } = state;

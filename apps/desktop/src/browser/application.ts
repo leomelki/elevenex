@@ -243,8 +243,9 @@ export function registerTaskBrowser(client: BackendClient, remote: RemoteManager
       detached.open(id, browser, browserId(args[2]), windowContext(args[3]));
     }),
     handleForWindow('task-browser:return', trusted, (id, ...args) => {
-      if (args.length !== 3 || detached.get(id)) throw new Error('Invalid return request');
-      detached.returnFrom(id, selectedBrowser(id, browserId(args[0]), taskId(args[1])), browserId(args[2]));
+      if ((args.length !== 3 && args.length !== 4) || detached.get(id)) throw new Error('Invalid return request');
+      const returnId = args.length === 4 ? browserId(args[3]) : undefined;
+      detached.returnFrom(id, selectedBrowser(id, browserId(args[0]), taskId(args[1])), browserId(args[2]), returnId);
     }),
     handleForWindow('task-browser:window', trusted, (id, ...args) => {
       if (args.length) throw new Error('Invalid window request');
@@ -253,7 +254,8 @@ export function registerTaskBrowser(client: BackendClient, remote: RemoteManager
     handleForWindow('task-browser:window-action', trusted, (id, ...args) => {
       if (args.length !== 1 || (args[0] !== 'return' && args[0] !== 'reveal')) throw new Error('Invalid window action');
       const entry = detached.require(id);
-      if (args[0] === 'return') detached.return(entry); else detached.reveal(entry);
+      if (args[0] === 'return') return detached.requestReturn(entry);
+      return detached.reveal(entry);
     }),
     handleForWindow('task-browser:attach', trusted, (id, ...args) => {
       if (args.length !== 4 || !Number.isSafeInteger(args[3]) || args[3] < 1) throw new Error('Invalid browser attachment');

@@ -73,6 +73,16 @@ describe('confirmed desktop project deletion', () => {
         .where(eq(schema.projects.id, projectId))
     ).length === 1;
 
+  it('ignores inactive workspace kinds during cleanup and the final task guard', async () => {
+    await database.db.insert(schema.workspaces).values({
+      repoId, name: 'Old host', path: '/old', checkoutMode: 'directory',
+    });
+    const ordinary = await addTask();
+    await service.delete(projectId);
+    expect(finish.mock.calls.map(call => call[0])).toEqual([ordinary.id]);
+    expect(await projectExists()).toBe(false);
+  });
+
   it('finishes bounded pages across repositories, including preparing, failed and released tasks, before the cascade', async () => {
     const [secondRepo] = await database.db
       .insert(schema.repos)

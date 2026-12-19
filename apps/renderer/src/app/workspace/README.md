@@ -28,7 +28,7 @@ navigation, refresh and mutations retain their loading and error feedback.
 New task prewarms the repository base. If refreshing it fails, **Retry setup**
 tries the remote again. **Use saved revision** appears only when the engine has
 an earlier commit available. Its age helps the user decide whether to proceed.
-The choice stays with that setup through retries. Older tasks saved at a workspace
+The choice pins the offered commit through retries. A stale offer is rejected. Older tasks saved at a workspace
 limit can be retried normally. New workspaces have no per-repository count cap.
 
 Missing workspace folders retain their task and conversation identities. Visible
@@ -67,7 +67,10 @@ Unsent input and domain-event cursors in the existing context are preserved.
 
 The connected shell projects its persistent tool rail into `shellTools`. Its target is independent of the conversation. Use the picker to select another task without leaving the conversation. Pin keeps the selected tool and task while moving among conversations in the project. Narrow windows use the shell's drawer and restore focus on close.
 
-The workspace remembers the tool and panel target for each task during navigation. The existing window/backend resume record restores the selected conversation's layout on restart. The searchable palette includes task/tool pairs, recent places and navigation actions. Engines advertising `taskSearch` search stored task names and branches outside the visible sidebar, with at most 24 results per query. Older engines search the loaded window. The desktop saves the tool rail's order and visibility on the device.
+The workspace remembers the tool and panel target for each task during navigation.
+A chat link opens its panel and releases a pin on a different task. Explicit
+refreshes and changed navigation revisions recheck an open task outside the
+sidebar page, with at most one read in flight for that target. The existing window/backend resume record restores the selected conversation's layout on restart. The searchable palette includes task/tool pairs, recent places and navigation actions. Engines advertising `taskSearch` search stored task names and branches outside the visible sidebar, with at most 24 results per query. Older engines search the loaded window. The desktop saves the tool rail's order and visibility on the device.
 
 Viewed-file marks travel with the task, comparison and revision when switching tools. The local branch comparison includes working edits.
 

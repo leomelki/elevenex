@@ -1224,6 +1224,25 @@ describe('PiRuntimeService lifecycle', () => {
     }
   });
 
+  it('retires an agent steering dispatch when the native turn finishes without a user echo', async () => {
+    jest.useRealTimers();
+    const child = createPiProcess('/tmp/pi-steering.jsonl', { holdPrompts: true });
+    mockSpawn.mockReturnValue(child as never);
+    const { service } = createService({ idleMs: '60000' });
+    try {
+      await service.submitPrompt(1, 'Initial', undefined, undefined, { waitForCompletion: false });
+      await service.submitPrompt(1, sessionAgentPrompt('Follow up', { sessionId: 7 }, 'message'),
+        undefined, undefined, { queue: true, agentMessage: true });
+      const [queued] = (await service.getRuntimeState(1)).pendingPrompts;
+      await service.steerPendingPrompt(1, queued.id);
+      child.stdout.emit('data', Buffer.from('{"type":"agent_end"}\n'));
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(await service.getRuntimeState(1)).toMatchObject({
+        runPhase: 'idle', pendingPrompts: [], dispatchingPrompts: [],
+      });
+    } finally { await service.onModuleDestroy(); }
+  });
+
   it('holds Pi completion across a native end and start racing steering admission', async () => {
     const nativeEvent = (type: string) => child.stdout.emit('data', Buffer.from(JSON.stringify({ type }) + '\n'));
     const child = createPiProcess('/tmp/pi-session-1.jsonl', {

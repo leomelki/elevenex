@@ -1,5 +1,5 @@
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
-import type { BackendResult, ElevenexBridge, TaskAppRun } from '@elevenex/shared';
+import type { BackendResult, ElevenexBridge, TaskAppRun, TaskBrowserState, WorkspaceTask } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspace-fixture';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
@@ -70,7 +70,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     expect(component.store.selected()?.sessionId).toBe(101);
     expect(nav.chatMatches()).toBe(false);
     const before = fixture.debugElement.injector.get(SessionChatDrafts).entry(component.store.selected()!);
-    component.askTerminal({ scopeId: component.store.scopeId()!, taskId: 12, command: 'test', code: 1, output: 'Example' });
+    component.askTerminal({ scopeId: component.store.scopeId()!, taskId: 12, sessionId: 101, command: 'test', code: 1, output: 'Example' });
     expect(before.text()).toBe('');
     root.querySelector<HTMLButtonElement>('[aria-label^="Pin panel to"]')!.click();
     await settle(fixture);
@@ -83,6 +83,116 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     await settle(fixture);
     expect(nav.taskId()).toBe(11);
     expect(nav.tool()).toBe('code');
+  });
+
+  it('reopens a closed pinned panel for a chat link without silently repinning it', async () => {
+    const { fixture, component } = setup();
+    const nav = fixture.debugElement.injector.get(WorkspacePanelNavigation);
+    await settle(fixture);
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    await settle(fixture);
+    nav.visit({ taskId: 12, tool: 'changes' });
+    nav.pin(true);
+    component.closePanel();
+    expect(nav.open()).toBe(false);
+    component.store.openTerminal({ ...component.store.selected()!, runId: 'terminal' });
+    expect(nav.open()).toBe(true);
+    expect(nav.pinned()).toBe(false);
+    expect([nav.taskId(), nav.tool()]).toEqual([11, 'terminal']);
+  });
+
+  it('reveals a detached tab from a different project even when the current panel is pinned', async () => {
+    let reveal!: Parameters<NonNullable<ElevenexBridge['onTaskBrowserRevealTask']>>[0];
+    const stop = vi.fn();
+    TestBed.configureTestingModule({ providers: [ConnectedWorkspaceFixture, BackendClientService, {
+      provide: ELEVENEX_BRIDGE,
+      useFactory: (platform: ConnectedWorkspaceFixture) => Object.assign(platform, {
+        onTaskBrowserRevealTask: (fn: typeof reveal) => { reveal = fn; return stop; },
+      }),
+      deps: [ConnectedWorkspaceFixture],
+    }] });
+    const { fixture, component } = mountWorkspace();
+    const nav = fixture.debugElement.injector.get(WorkspacePanelNavigation);
+    await settle(fixture);
+    await component.store.selectProject('1');
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    await settle(fixture);
+    nav.visit({ taskId: 12, tool: 'changes' });
+    nav.pin(true);
+    await reveal({ scopeId: component.store.scopeId()!, taskId: 13 });
+    await settle(fixture);
+    expect(component.store.activeProject()).toBe('all');
+    expect([nav.task()?.id, nav.tool(), nav.open()]).toEqual([13, 'browser', true]);
+    expect(nav.taskError()).toBeUndefined();
+    fixture.destroy();
+    expect(stop).toHaveBeenCalledOnce();
+  });
+
+  it('refreshes only the current off-page panel and ignores a late read after switching', async () => {
+    const { fixture, component, platform } = setup();
+    const nav = fixture.debugElement.injector.get(WorkspacePanelNavigation);
+    await settle(fixture);
+    const task = { ...component.store.taskRecord(11)!, id: 567 };
+    let state: WorkspaceTask['state'] = 'preparing';
+    let finish: (() => void) | undefined;
+    const original = platform.workspaceTask.bind(platform);
+    const read = vi.spyOn(platform, 'workspaceTask').mockImplementation(async (scope, id) => {
+      if (id !== task.id) return original(scope, id);
+      if (state === 'finished') await new Promise<void>(resolve => { finish = resolve; });
+      return { ok: true, value: { ...task, state } };
+    });
+    nav.visit({ taskId: task.id, tool: 'changes' });
+    await settle(fixture);
+    expect(nav.task()?.state).toBe('preparing');
+    state = 'ready';
+    await component.store.refresh();
+    await settle(fixture);
+    expect(nav.task()?.state).toBe('ready');
+    state = 'finished';
+    await component.store.refresh();
+    await component.store.refresh();
+    expect(read.mock.calls.filter(call => call[1] === task.id)).toHaveLength(3);
+    nav.visit({ taskId: 11, tool: 'changes' });
+    await settle(fixture);
+    finish?.();
+    await settle(fixture);
+    expect(nav.task()?.id).toBe(11);
+  });
+
+  it.each([false, true])('waits for the browser read before picking and cancels on chat change (%s)', async switchChat => {
+    const { fixture, component, platform } = setup();
+    const nav = fixture.debugElement.injector.get(WorkspacePanelNavigation);
+    await settle(fixture);
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    await settle(fixture);
+    const selected = component.store.selected()!;
+    const sample = (taskId: number): TaskBrowserState => ({
+      scopeId: selected.scopeId, taskId, revision: 1, surfaceEpoch: 0, controlsFocus: 0,
+      active: 'sample', picked: null, picking: false, pickerMessage: null, feedback: false, ports: [], privacy: 'content-withheld',
+      tabs: [{ id: 'sample', title: 'Sample', url: 'https://example.test/', by: 'you', driver: 'you',
+        agentSessionId: null, generation: 1, loading: false, ready: true, canGoBack: false, error: null,
+        errors: 0, width: 'full', theme: 'system', slowNetwork: false, waiting: false }],
+    });
+    let finish!: () => void;
+    const read = new Promise<void>(resolve => { finish = resolve; });
+    const commands = vi.fn<ElevenexBridge['taskBrowserCommand']>(async (_, id) => ({ ok: true, value: sample(id) }));
+    Object.assign(platform, {
+      taskBrowserRead: async (_: string, id: number) => {
+        if (id === 11) await read;
+        return { ok: true, value: sample(id) };
+      },
+      taskBrowserCommand: commands,
+    });
+    nav.visit({ taskId: 12, tool: 'browser' });
+    await settle(fixture);
+    component.pickBrowserElement({ ...selected, tabId: 'sample' });
+    await settle(fixture);
+    expect(commands).not.toHaveBeenCalled();
+    if (switchChat) component.store.selectSession({ taskId: '11', sessionId: '102' });
+    finish();
+    await settle(fixture);
+    if (switchChat) expect(commands).not.toHaveBeenCalled();
+    else expect(commands).toHaveBeenCalledExactlyOnceWith(selected.scopeId, 11, { kind: 'pick', enabled: true });
   });
 
   it('walks back and forward between normal task tools without replaying resource actions', async () => {
@@ -222,6 +332,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     component.store.openApp({ ...selected, runId: proposal.runId });
     await settle(fixture);
     expect(appsTab()?.getAttribute('aria-pressed')).toBe('true');
+    expect(component.store.appLink()).toBeNull();
     expect(root.querySelector('ex-task-apps [role="status"]')?.textContent).toContain('Loading apps');
     finishLaunchRead({ ok: true, value: runs });
     await settle(fixture);
@@ -394,7 +505,8 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     const selected = component.store.selected()!;
     const entry = fixture.debugElement.injector.get(SessionChatDrafts).entry(selected);
     entry.setText('Keep this writing.');
-    const question = { scopeId: selected.scopeId, taskId: selected.taskId, command: 'npm test', code: 7, output: 'failure context' };
+    const question = { scopeId: selected.scopeId, taskId: selected.taskId, sessionId: selected.sessionId, command: 'npm test', code: 7, output: 'failure context' };
+    component.askTerminal({ ...question, sessionId: 102 });
     component.askTerminal({ ...question, scopeId: 'stale-scope' });
     expect(entry.text()).toBe('Keep this writing.');
     component.askTerminal(question); await settle(fixture);

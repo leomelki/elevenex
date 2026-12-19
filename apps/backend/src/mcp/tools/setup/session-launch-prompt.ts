@@ -73,6 +73,7 @@ export async function launchSessionPrompt(
       {
         signal: ctx.signal,
         titlePrompt: prompt,
+        ...(ctx.agentSessionId !== null && !delegated ? { agentMessage: true } : {}),
         queue: true,
         recordDelivery: (delivery) =>
           sessions.recordSessionLaunchDelivery(session.id, delivery),

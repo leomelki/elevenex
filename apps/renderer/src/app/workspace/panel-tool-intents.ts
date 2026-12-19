@@ -11,6 +11,7 @@ export interface PanelToolIntent {
   readonly taskId: number;
   readonly tool: TaskToolRequest['tool'];
   readonly path?: string;
+  readonly tabId?: string;
 }
 
 /** Workspace-owned, synchronous navigation. Nothing is replayed after a machine changes. */

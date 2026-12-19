@@ -476,12 +476,16 @@ export interface RemoteRefRefresherConfig {
   readonly afterFetch?: (repoPath: string, ref: string) => void;
 }
 
+// Limit retained cooldowns even on a long-lived engine with many ephemeral refs.
+const MAX_REFRESH_HISTORY = 4096;
+
 /**
  * Coalesces fetches of one tracking ref per physical repository across tasks,
  * worktrees, prewarming and change review, so a slow fetch is never started
  * twice and never raced for the same ref lock.
  */
 export class RemoteRefRefresher {
+  private epoch = 0;
   private readonly inflight = new Map<string, InflightFetch>();
   /** Stopped fetches still exiting; a fresh fetch waits for them first. */
   private readonly retiring = new Map<string, Promise<void>>();
@@ -492,6 +496,16 @@ export class RemoteRefRefresher {
   >();
 
   constructor(private readonly config: RemoteRefRefresherConfig = {}) {}
+
+  private recordAttempt(key: string, success: boolean): void {
+    const failures = success ? 0 : (this.attempts.get(key)?.failures ?? 0) + 1;
+    this.attempts.delete(key);
+    this.attempts.set(key, { at: Date.now(), failures });
+    if (this.attempts.size > MAX_REFRESH_HISTORY) {
+      const oldest = this.attempts.keys().next();
+      if (!oldest.done) this.attempts.delete(oldest.value);
+    }
+  }
 
   /** Keys are stable across worktrees of the same repository. */
   async key(
@@ -535,7 +549,11 @@ export class RemoteRefRefresher {
     target: RemoteRefTarget,
     options: RemoteRefRefreshOptions = {},
   ): Promise<void> {
+    if (options.signal?.aborted) throw this.cancelled();
+    const epoch = this.epoch;
     const key = await this.key(repoPath, target, options.repositoryKey);
+    // Key discovery can outlive the last caller or a backend shutdown.
+    if (epoch !== this.epoch || options.signal?.aborted) throw this.cancelled();
     let entry = this.inflight.get(key);
     if (!entry) {
       const controller = new AbortController();
@@ -575,7 +593,7 @@ export class RemoteRefRefresher {
         )
         .then(
           () => {
-            this.attempts.set(key, { at: Date.now(), failures: 0 });
+            this.recordAttempt(key, true);
             (
               this.config.afterFetch ??
               ((repo, ref) => refreshCommitGraphAfterFetch(repo, [ref]))
@@ -586,10 +604,7 @@ export class RemoteRefRefresher {
               !(error instanceof RemoteRefRefreshError) ||
               error.reason !== 'cancelled'
             )
-              this.attempts.set(key, {
-                at: Date.now(),
-                failures: (this.attempts.get(key)?.failures ?? 0) + 1,
-              });
+              this.recordAttempt(key, false);
             throw error;
           },
         );
@@ -613,7 +628,6 @@ export class RemoteRefRefresher {
       current.detached = true;
       return current.promise;
     }
-    if (signal.aborted) throw this.cancelled();
     current.holders++;
     let onAbort: (() => void) | undefined;
     try {
@@ -641,6 +655,7 @@ export class RemoteRefRefresher {
 
   /** Stops every running fetch, e.g. on backend shutdown. */
   abortAll(): void {
+    this.epoch++;
     for (const [key, entry] of [...this.inflight]) this.stop(key, entry);
   }
 

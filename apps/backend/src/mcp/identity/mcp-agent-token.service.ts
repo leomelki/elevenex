@@ -1,3 +1,4 @@
+import { supportedSessionWorkspace } from '../../sessions/session-eligibility.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -24,13 +25,13 @@ export class McpAgentTokenService {
   /**
    * Mint (or reuse) the token for a session. Idempotent: re-minting for
    * a session that already has a token returns the existing one so resumed
-   * resumed runtimes keep a stable `ELEVENEX_AGENT_TOKEN`.
+   * runtimes keep a stable `ELEVENEX_AGENT_TOKEN`.
    */
   async ensureToken(sessionId: number): Promise<string> {
     const existing = await this.db
       .select({ token: schema.sessions.mcpAgentToken })
       .from(schema.sessions)
-      .where(eq(schema.sessions.id, sessionId))
+      .where(and(eq(schema.sessions.id, sessionId), supportedSessionWorkspace()))
       .limit(1);
     if (!existing.length) throw new Error(`Session ${sessionId} not found.`);
     const current = existing[0].token;
@@ -46,6 +47,7 @@ export class McpAgentTokenService {
         and(
           eq(schema.sessions.id, sessionId),
           isNull(schema.sessions.mcpAgentToken),
+          supportedSessionWorkspace(),
         ),
       )
       .returning({ token: schema.sessions.mcpAgentToken });
@@ -62,7 +64,7 @@ export class McpAgentTokenService {
     const rows = await this.db
       .select({ token: schema.sessions.mcpAgentToken })
       .from(schema.sessions)
-      .where(eq(schema.sessions.id, sessionId))
+      .where(and(eq(schema.sessions.id, sessionId), supportedSessionWorkspace()))
       .limit(1);
     return rows[0]?.token ?? null;
   }
@@ -82,7 +84,7 @@ export class McpAgentTokenService {
     const rows = await this.db
       .select({ id: schema.sessions.id })
       .from(schema.sessions)
-      .where(eq(schema.sessions.mcpAgentToken, token))
+      .where(and(eq(schema.sessions.mcpAgentToken, token), supportedSessionWorkspace()))
       .limit(1);
     const sessionId = rows[0]?.id ?? null;
     if (sessionId !== null) this.cache.set(token, sessionId);

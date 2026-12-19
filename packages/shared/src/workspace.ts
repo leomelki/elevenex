@@ -82,6 +82,8 @@ export interface WorkspaceTaskSetupIssue {
   readonly canExceedWorktreeLimit?: boolean;
   /** The base refresh failed; the message names the saved revision and its age. */
   readonly canUseSavedRef?: boolean;
+  /** Full identity of the offered base. Older engines omit it. */
+  readonly savedCommit?: string;
   /** Cleanup failed during close. Use the close flow to retry. */
   readonly closeFailed?: true;
   /** Optional capability; older clients retain ordinary retry. */

@@ -1173,6 +1173,21 @@ describe('OpenCode runtime lifecycle', () => {
     },
   );
 
+  it('keeps native commands queued rather than steering their raw text', async () => {
+    const f = fixture();
+    const steerPrompt = jest.fn();
+    Object.assign(f.client, { steerPrompt });
+    try {
+      await f.provider.submitPrompt(1, 'Initial assignment');
+      await tick();
+      await f.provider.submitPrompt(1, '/review the files', undefined, undefined, { preferSteering: true });
+      const [command] = (await f.provider.getRuntimeState(1)).pendingPrompts;
+      await expect(f.provider.steerPendingPrompt(1, command.id)).rejects.toThrow('next turn');
+      expect(steerPrompt).not.toHaveBeenCalled();
+      expect((await f.provider.getRuntimeState(1)).pendingPrompts).toEqual([command]);
+    } finally { f.provider.onModuleDestroy(); }
+  });
+
   it('keeps the OpenCode v1 turn active until the async steer reaches native history', async () => {
     const f = fixture();
     let recorded = false;

@@ -28,6 +28,7 @@ import {
 import { EventEmitter } from 'events';
 import { assertWorkspaceCanExecute } from '../workspaces/workspace-ownership.js';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
+import { supportedSessionWorkspace } from './session-eligibility.js';
 import * as schema from '../database/schema/index.js';
 import { PtyManager } from '../terminal/pty-manager.service.js';
 import { TmuxManager } from '../terminal/tmux-manager.service.js';
@@ -318,12 +319,8 @@ export class SessionsService extends EventEmitter {
   }
 
   async findAll(options: SessionListOptions = {}) {
-    const rows = options.includeHidden
-      ? await this.db.select().from(schema.sessions)
-      : await this.db
-          .select()
-          .from(schema.sessions)
-          .where(eq(schema.sessions.surface, 'session'));
+    const rows = await this.db.select().from(schema.sessions)
+      .where(this.visibleWhere(undefined, options));
     return rows.map((session) => this.withInferredActiveAgentProvider(session));
   }
 
@@ -504,7 +501,7 @@ export class SessionsService extends EventEmitter {
         schema.workspaces,
         eq(schema.sessions.workspaceId, schema.workspaces.id),
       )
-      .where(eq(schema.sessions.id, id));
+      .where(and(eq(schema.sessions.id, id), supportedSessionWorkspace()));
 
     if (rows.length === 0) {
       throw new NotFoundException(`Session with id ${id} not found`);
@@ -1339,6 +1336,7 @@ export class SessionsService extends EventEmitter {
       .where(
         and(
           eq(schema.repos.projectId, projectId),
+          supportedSessionWorkspace(),
           requireCleanup ? undefined : ne(schema.sessions.status, 'archived'),
         ),
       );
@@ -1532,11 +1530,11 @@ export class SessionsService extends EventEmitter {
     predicate: SQL | undefined,
     options: SessionListOptions,
   ): SQL | undefined {
-    if (options.includeHidden) {
-      return predicate;
-    }
-    const visible = eq(schema.sessions.surface, 'session');
-    return predicate ? and(predicate, visible) : visible;
+    return and(
+      predicate,
+      supportedSessionWorkspace(),
+      options.includeHidden ? undefined : eq(schema.sessions.surface, 'session'),
+    );
   }
 
   private async findWorkspaceByRepoAndPath(

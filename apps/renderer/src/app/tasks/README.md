@@ -81,7 +81,9 @@ focusable trigger. The provider receives an abort signal. `TaskToolPreviews`
 reads the first page of branch metadata on demand and shares it with visible
 task cards. Two tasks can load at once. The cache holds up to twelve previews
 for fifteen seconds. Scrolling away or closing the panel releases each pending
-read as soon as its last consumer leaves. Choosing a file opens
+read as soon as its last consumer leaves. Browser previews carry the selected
+tab ID through the tool request so a later active-tab change cannot retarget it.
+Choosing a file opens
 its diff, including for deleted paths.
 
 - NewTask accepts an owner-supplied `projectMenu` template composed with the shared dropdown menu/radio controls. It opens directly from the header button without changing card layout; without a template the button still emits `projectRequested`. Bind `active=false` when a retained dialog closes or becomes busy to dispose its portaled menu. The connected-workspace preview demonstrates this composition.

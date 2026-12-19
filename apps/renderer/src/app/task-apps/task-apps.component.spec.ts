@@ -11,6 +11,31 @@ const run = (taskId: number, runId: string): TaskAppRun => ({
 
 describe('Task apps panel ownership', () => {
   afterEach(() => TestBed.resetTestingModule());
+  it('consumes a launch once so returning to the task preserves the manually chosen run', async () => {
+    const taskAppsRead = vi.fn(async (_scope: string, taskId: number) => ({
+      ok: true as const, value: [run(taskId, 'one'), run(taskId, 'two')],
+    }));
+    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead } }] });
+    const fixture = TestBed.createComponent(TaskAppsComponent);
+    const link = { scopeId: 'machine', taskId: 4, runId: 'one' };
+    const handled = vi.fn();
+    fixture.componentInstance.linkHandled.subscribe(handled);
+    fixture.componentRef.setInput('scopeId', 'machine');
+    fixture.componentRef.setInput('taskId', 4);
+    fixture.componentRef.setInput('link', link);
+    fixture.detectChanges(); await fixture.whenStable();
+    expect(handled).toHaveBeenCalledExactlyOnceWith(link);
+    fixture.componentRef.setInput('link', null);
+    fixture.detectChanges();
+    fixture.componentInstance.choose('two');
+    for (const id of [5, 4]) {
+      fixture.componentRef.setInput('taskId', id);
+      fixture.detectChanges(); await fixture.whenStable();
+    }
+    expect(fixture.componentInstance.selected()).toBe('two');
+    expect(handled).toHaveBeenCalledOnce();
+  });
+
   it('pauses metadata polling on minimize and keeps the tab models when the restored read is unchanged', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {

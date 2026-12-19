@@ -201,7 +201,10 @@ waits without holding the checkout lock. Cancelling one caller preserves the
 fetch for other waiters.
 
 When a fetch fails, the engine can offer the saved commit with its age. Only
-an explicit choice uses that revision. Bounded diagnostics with URL credentials
+an explicit choice uses that revision. The chosen commit is saved with the task
+before preparation resumes. A later fetch cannot move that checkout to a new
+tip. Changing the setup target clears the earlier choice. The cooldown history
+retains at most 4,096 repository and ref pairs. Bounded diagnostics with URL credentials
 redacted rotate under the engine data root in `logs/git-refresh.log`.
 
 ### Repository tuning

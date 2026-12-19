@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { BrowserWindow } from 'electron';
 import type { TaskBrowserCommand, TaskBrowserFrame, TaskBrowserState, TaskBrowserSurface, TaskBrowserWindowContext, TaskBrowserWindowInfo } from '@elevenex/shared';
 import { sendToWindow } from '../ipc';
@@ -7,6 +8,7 @@ interface DetachedTab {
   readonly browser: BrowserTask;
   readonly window: BrowserWindow;
   info: TaskBrowserWindowInfo;
+  pending?: { readonly id: string; readonly finish: (error?: Error) => void; readonly result: Promise<void> };
   cleanup(): void;
 }
 
@@ -39,6 +41,7 @@ export class DetachedBrowserWindows {
       this.tabs.delete(id); browser.returnTab(tabId); cleanup();
     };
     const cleanup = () => {
+      entry.pending?.finish(new Error('Browser window closed.'));
       window.removeListener('closed', closed); window.removeListener('minimize', hide); window.removeListener('hide', hide);
       contents.removeListener('before-mouse-event', mouse); contents.removeListener('before-input-event', key);
       contents.removeListener('did-start-navigation', navigation); contents.removeListener('render-process-gone', hide);
@@ -53,24 +56,49 @@ export class DetachedBrowserWindows {
     this.publish(browser, browser.snapshot());
   }
   private focus(window: BrowserWindow): void { if (window.isMinimized()) window.restore(); window.show(); window.focus(); }
-  reveal(entry: DetachedTab): void {
+  reveal(entry: DetachedTab, returnId?: string): void {
     if (!entry.info.available || !this.valid(entry.sourceId, entry.info.scopeId)) throw new Error('The task window is unavailable');
-    sendToWindow(entry.sourceId, 'task-browser:reveal-task', { scopeId: entry.info.scopeId, taskId: entry.info.taskId });
+    sendToWindow(entry.sourceId, 'task-browser:reveal-task', {
+      scopeId: entry.info.scopeId, taskId: entry.info.taskId,
+      ...(returnId ? { handoff: { returnId, tabId: entry.info.tabId } } : {}),
+    });
     // Resolve by live webContents identity, never a persisted checkout or UI focus.
     const window = BrowserWindow.getAllWindows().find(window => window.webContents.id === entry.sourceId);
     if (window) this.focus(window);
   }
-  return(entry: DetachedTab, reveal = true): void {
-    if (reveal) this.reveal(entry);
-    entry.browser.returnTab(entry.info.tabId);
-    if (reveal) void entry.browser.command({ kind: 'select', tabId: entry.info.tabId }).catch(() => undefined);
+  /** Keep the detached tab intact until the source has mounted its matching browser. */
+  requestReturn(entry: DetachedTab): Promise<void> {
+    if (entry.pending) return entry.pending.result;
+    const id = randomUUID();
+    let finish!: (error?: Error) => void;
+    const result = new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => finish(new Error('The task window did not confirm the return.')), 12_000);
+      finish = error => {
+        if (entry.pending?.id !== id) return;
+        clearTimeout(timer);
+        entry.pending = undefined;
+        if (error) reject(error); else resolve();
+      };
+    });
+    entry.pending = { id, finish, result };
+    try { this.reveal(entry, id); }
+    catch { finish(new Error('The task window is unavailable.')); }
+    return result;
+  }
+
+  returnFrom(sourceId: number, browser: BrowserTask, tabId: string, returnId?: string): void {
+    const entry = [...this.tabs.values()].find(entry => entry.sourceId === sourceId && entry.browser === browser && entry.info.tabId === tabId);
+    if (returnId !== undefined && entry?.pending?.id !== returnId) throw new Error('Browser return expired.');
+    if (!entry) return;
+    this.require(entry.window.webContents.id);
+    browser.returnTab(tabId);
+    if (entry.pending) {
+      entry.pending.finish();
+      void browser.command({ kind: 'select', tabId }).catch(() => undefined);
+    }
     // Reply to the typed invoke before disposing its calling renderer frame.
     const close = setTimeout(() => { if (!entry.window.isDestroyed()) entry.window.close(); }, 0);
     entry.window.once('closed', () => clearTimeout(close));
-  }
-  returnFrom(sourceId: number, browser: BrowserTask, tabId: string): void {
-    const entry = [...this.tabs.values()].find(entry => entry.sourceId === sourceId && entry.browser === browser && entry.info.tabId === tabId);
-    if (entry) this.return(entry, false);
   }
   snapshot(entry: DetachedTab, state = entry.browser.snapshot()): TaskBrowserState {
     const view = entry.browser.detachedSnapshot(entry.info.tabId, state);
@@ -103,6 +131,7 @@ export class DetachedBrowserWindows {
   }
   maintain(): void {
     for (const [id, entry] of this.tabs) if (entry.info.available && (entry.browser.closed || !this.valid(entry.sourceId, entry.info.scopeId))) {
+      entry.pending?.finish(new Error('The task window is unavailable.'));
       entry.browser.returnTab(entry.info.tabId); entry.info = { ...entry.info, available: false };
       sendToWindow(id, 'task-browser:window-changed', entry.info); sendToWindow(id, 'task-browser:surfaces-changed', []);
     }

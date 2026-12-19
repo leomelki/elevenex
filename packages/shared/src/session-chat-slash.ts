@@ -5,6 +5,11 @@ export function isSessionChatSlashToken(value: unknown): value is string {
   return typeof value === 'string' && /^[/$][\w][\w.:-]{0,159}$/.test(value);
 }
 
+/** A text-only steer cannot carry a native command or skill invocation. */
+export function requiresQueuedCommand(provider: string | undefined, text: string): boolean {
+  return provider === 'opencode' && /^\s*\/[\w][\w.:-]{0,159}(?=\s|$)/.test(text);
+}
+
 export interface SessionChatSlashRead {
   readonly taskId: number;
   readonly sessionId: number;

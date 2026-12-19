@@ -275,6 +275,20 @@ describe('cross-harness delegation through MCP', () => {
     }
   });
 
+  it('marks a standalone first prompt from another agent for provider turn detection', async () => {
+    const f = await fixture();
+    try {
+      const call = await f.connect(f.root.id);
+      await call('create_session', {
+        provider: 'codex', mode: 'standalone', prompt: 'Check the result', requestId: 'independent',
+      });
+      expect(f.runtime.submitPrompt).toHaveBeenCalledWith(
+        expect.any(Number), expect.stringContaining('Check the result'), 'Check the result', undefined,
+        expect.objectContaining({ agentMessage: true }),
+      );
+    } finally { await f.close(); }
+  });
+
   it('claims one named cross-harness turn across concurrent retries and exposes the child in the desktop group', async () => {
     const f = await fixture();
     try {

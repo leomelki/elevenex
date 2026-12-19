@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { TASK_CHECKOUT_MODES } from '../tasks/task.types.js';
 import type { DrizzleDB } from '../database/database.provider.js';
 import * as schema from '../database/schema/index.js';
 
@@ -15,6 +16,7 @@ export function assertTaskHistoryCanBeDeleted(
     .where(
       and(
         eq(schema.workspaces.isDefault, false),
+        inArray(schema.workspaces.checkoutMode, TASK_CHECKOUT_MODES),
         isNull(schema.workspaces.archivedAt),
         'repoId' in scope
           ? eq(schema.workspaces.repoId, scope.repoId)

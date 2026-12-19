@@ -161,10 +161,10 @@ export class TaskGitService implements OnModuleDestroy {
     if (!target) return null;
     if (useSavedRef) {
       const saved = await savedRefInfo(repoPath, target.ref);
-      if (saved)
-        this.logger.log(
-          `Using saved ${target.ref} (${describeSavedRef(saved)}) in ${repoPath} without refreshing it.`,
-        );
+      if (!saved) throw new ConflictException('No saved revision is available. Refresh the base and retry.');
+      this.logger.log(
+        `Using saved ${target.ref} (${describeSavedRef(saved)}) in ${repoPath} without refreshing it.`,
+      );
       return saved;
     }
     try {

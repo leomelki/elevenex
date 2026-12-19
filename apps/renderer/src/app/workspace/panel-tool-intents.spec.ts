@@ -39,7 +39,13 @@ describe('workspace panel intents', () => {
     const { signal: active } = new AbortController();
     const [card, peek] = await Promise.all([tools.peek()!('23', active), tools.peek()!('23', active)]);
     expect(card).toBe(peek);
-    expect(peek.browser).toEqual({ address: 'http://localhost:3000/cart', title: 'Checkout demo', thumbnail: undefined });
+    const visit = vi.fn();
+    tools.requests.subscribe(visit);
+    tools.openTask({ taskId: '23', tool: 'browser', tabId: peek.browser?.tabId });
+    expect(visit).toHaveBeenCalledExactlyOnceWith({
+      scopeId: 'scope-a', projectId: 'all', taskId: 23, tool: 'browser', tabId: 'live',
+    });
+    expect(peek.browser).toEqual({ tabId: 'live', address: 'http://localhost:3000/cart', title: 'Checkout demo', thumbnail: undefined });
     expect(peek.changes).toMatchObject({ add: 8, del: 4, paths: ['one', 'two', 'three'], total: 4 });
     await tools.peek()!('23', active);
     expect(bridge.taskBrowserPreview).toHaveBeenCalledTimes(1);

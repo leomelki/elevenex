@@ -126,6 +126,6 @@ export class TaskToolPreviews {
     const result = await this.bridge.taskBrowserPreview?.(scope, taskId).catch(() => undefined);
     if (!result?.ok || result.value.taskId !== taskId || result.value.scopeId !== scope) return undefined;
     const state = result.value, tab = state.tabs.find(item => item.id === state.active);
-    return tab && /^https?:\/\//i.test(tab.url) ? { title: tab.title, address: tab.url, thumbnail: state.thumbnail } : undefined;
+    return tab && /^https?:\/\//i.test(tab.url) ? { tabId: tab.id, title: tab.title, address: tab.url, thumbnail: state.thumbnail } : undefined;
   }
 }

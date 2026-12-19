@@ -408,7 +408,7 @@
       [draft]="store.draft()"
       (draftChange)="store.setDraft($event)"
       [running]="store.running()"
-      [steeringEnabled]="store.state()?.canSteer !== false"
+      [steeringEnabled]="store.steeringEnabled()"
       [disabled]="archived() || workspaceUnavailable()"
       [sending]="!!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
       [submissionDisabled]="store.submissionBlocked()"
@@ -479,7 +479,7 @@
         workspaceUnavailable() ? 'Prepare the workspace to continue' : archived()
           ? 'Restore this session to send messages'
           : !store.offline() && store.running()
-            ? (store.state()?.canSteer === false ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
+            ? (!store.steeringEnabled() ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
             : store.state()?.sessionMentions
               ? 'Message the agent, or @ to mention a session…'
               : 'Message the agent…'

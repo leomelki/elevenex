@@ -54,6 +54,17 @@ describe('Browser responsiveness controls', () => {
     await render(fixture);
     expect(bridge.taskBrowserCommand).toHaveBeenCalledTimes(1);
   });
+  it('acknowledges a detached return only once its source task is active', async () => {
+    const { fixture, bridge } = setup([{ ...tab('external'), detached: true }]);
+    fixture.componentRef.setInput('tabLink', { scopeId: 'scope', taskId: 1, tabId: 'external', returnId: 'handoff' });
+    await render(fixture);
+    expect(bridge.taskBrowserReturn).not.toHaveBeenCalled();
+    fixture.componentRef.setInput('active', true);
+    await render(fixture);
+    expect(bridge.taskBrowserReturn).toHaveBeenCalledExactlyOnceWith('scope', 1, 'external', 'handoff');
+    expect(bridge.taskBrowserDetach).not.toHaveBeenCalled();
+  });
+
   it('keeps an expired preview link from creating a replacement tab', async () => {
     const { fixture, bridge } = setup([]);
     fixture.componentRef.setInput('tabLink', { scopeId: 'scope', taskId: 1, tabId: 'closed' });
@@ -140,7 +151,7 @@ describe('Point at an element for the chat', () => {
     await empty.fixture.componentInstance.beginElementPick();
     expect(empty.fixture.componentInstance.notice()).toContain('Open a page');
     TestBed.resetTestingModule();
-    const { fixture } = setup([tab()]); await render(fixture);
+    const { fixture } = setup([tab()]); fixture.componentRef.setInput('active', true); await render(fixture);
     const command = vi.spyOn(fixture.componentInstance.store, 'command').mockResolvedValue(true);
     await fixture.componentInstance.beginElementPick();
     expect(command).toHaveBeenCalledExactlyOnceWith({ kind: 'pick', enabled: true });

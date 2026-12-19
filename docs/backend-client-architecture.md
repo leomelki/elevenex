@@ -454,9 +454,13 @@ bounded history, streamed work, decisions and draft recovery. See the
 for the supported actions, limits and ownership.
 
 Failed-task DTOs may include optional bounded `setupIssue` display data.
-`workspaceRetryTask(scope, taskId, recovery?)` retains existing two-argument
+`workspaceRetryTask(scope, taskId, recovery?, savedCommit?)` retains existing two-argument
 calls and supports named `use-existing`, `snapshot`, `restore-branch`, `new-workspace`
-and `use-saved-ref` choices. Older clients may still send `exceed-worktree-limit`. Main
+and `use-saved-ref` choices. For the last choice, if the engine supplies a
+`savedCommit` with the offer, the renderer returns that exact ID. Main checks
+the full Git object ID and the engine compares it with the current failed
+setup before accepting the retry. Older engines omit the field. Older clients
+may still send `exceed-worktree-limit`. Main
 validates arity, scope and reply/task identity. Backend recovery reads the saved
 failed task and delegates to the existing consent/checkout rules; raw errors,
 configuration, caller-chosen paths and arbitrary setup patches stay outside this

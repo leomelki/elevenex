@@ -81,6 +81,8 @@ export class WorkspaceStore {
   private readonly taskPanels = signal<ReadonlyMap<number, WorkspaceViewState['panel']>>(new Map());
   private readonly requestedPanel = new Subject<WorkspaceViewState['panel']>();
   readonly panelRequests = this.requestedPanel.asObservable();
+  private readonly refreshPanel = new Subject<void>();
+  readonly panelRefreshes = this.refreshPanel.asObservable();
   readonly panel = computed<WorkspaceViewState['panel']>(() => {
     const taskId = this.taskSelection()?.taskId;
     return taskId ? this.taskPanels().get(taskId) ?? 'changes' : this.workspacePanel();
@@ -362,7 +364,7 @@ export class WorkspaceStore {
       if (!scope || !environment || this.restoring() || this.loading() || this.busy()) return;
       this.saveView(scope, environment);
     });
-    inject(DestroyRef).onDestroy(() => { this.appReveal.dispose(); this.saveBeforeExit(); this.taskOutbox.dispose(); this.sessionOutbox.dispose(); this.sessionCreation.dispose(); this.disposed = true; this.requestedPanel.complete(); this.archives.reset(); this.revision++; this.listRevision++; this.stopPreparation(); this.stopBranchSearch(); this.observer?.dispose(); });
+    inject(DestroyRef).onDestroy(() => { this.appReveal.dispose(); this.saveBeforeExit(); this.taskOutbox.dispose(); this.sessionOutbox.dispose(); this.sessionCreation.dispose(); this.disposed = true; this.requestedPanel.complete(); this.refreshPanel.complete(); this.archives.reset(); this.revision++; this.listRevision++; this.stopPreparation(); this.stopBranchSearch(); this.observer?.dispose(); });
   }
 
   private suspend(): void {
@@ -453,6 +455,7 @@ export class WorkspaceStore {
   async refresh(): Promise<void> {
     const scope = this.scopeId();
     if (!scope) return;
+    this.refreshPanel.next();
     const revision = ++this.revision;
     this.loading.set(true); this.error.set(null);
     if (!this.resumeLoaded) {
@@ -563,6 +566,8 @@ export class WorkspaceStore {
   }
 
   private refreshVisible(): Promise<void | false> {
+    // The observer calls this on a changed revision, never for a no-change poll.
+    if (!this.restoring()) this.refreshPanel.next();
     const reading = this.readVisibleNavigation();
     this.navigationRefresh = reading;
     return reading.finally(() => {
@@ -1510,7 +1515,12 @@ export class WorkspaceStore {
     if ((recovery === 'restore-branch' || recovery === 'new-workspace') && task.setupIssue?.workspaceRecovery !== recovery) return;
     const revision = this.preparationRevision;
     this.busy.set(true);
-    const result = await this.mutate(scope, () => recovery === undefined ? this.bridge.workspaceRetryTask(scope, task.id) : this.bridge.workspaceRetryTask(scope, task.id, recovery));
+    const savedCommit = recovery === 'use-saved-ref' ? task.setupIssue?.savedCommit : undefined;
+    const result = await this.mutate(scope, () => {
+      if (savedCommit) return this.bridge.workspaceRetryTask(scope, task.id, recovery, savedCommit);
+      return recovery === undefined ? this.bridge.workspaceRetryTask(scope, task.id)
+        : this.bridge.workspaceRetryTask(scope, task.id, recovery);
+    });
     if (!result && this.valid(scope) && this.mutationUncertain()) this.uncertainSetup = { scope, taskId: task.id };
     if (result && revision === this.preparationRevision && this.pendingTask()?.id === task.id) { this.stopPreparation(); this.pendingTask.set(result); void this.prepareTask(scope, result.id, this.preparationRevision, Date.now(), 0); }
     if (this.scopeId() === scope) this.busy.set(false);

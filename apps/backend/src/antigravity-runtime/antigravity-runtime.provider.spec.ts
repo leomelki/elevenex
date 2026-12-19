@@ -1,9 +1,10 @@
 import childProcess from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
+import { createTestDb } from '../database/testing/create-test-db.js';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { eq } from 'drizzle-orm';
 import * as paths from '../config/system-paths.js';
@@ -113,15 +114,15 @@ describe('interactive Antigravity through ACP stdio', () => {
     complete = jest.fn().mockResolvedValue(undefined);
     renameTitle = jest.fn().mockResolvedValue(undefined);
     profileHome = await mkdtemp(join(tmpdir(), 'elevenex-agy-test-home-'));
-    db = new Database(':memory:');
-    db.exec(`CREATE TABLE sessions (id INTEGER PRIMARY KEY, status TEXT, surface TEXT, active_agent_provider TEXT, mcp_agent_token TEXT, name TEXT NOT NULL);
-      INSERT INTO sessions VALUES (7, 'active', 'session', 'antigravity', NULL, 'Named by user');`);
-    db.exec(
-      readFileSync(
-        join(__dirname, '../../drizzle/0062_antigravity.sql'),
-        'utf8',
-      ),
-    );
+    const database = createTestDb();
+    db = database.sqlite;
+    const project = database.db.insert(schema.projects).values({ name: 'Test' }).returning().get();
+    const repo = database.db.insert(schema.repos)
+      .values({ name: 'Repo', path: __dirname, projectId: project.id }).returning().get();
+    database.db.insert(schema.sessions).values({
+      id: sessionId, repoId: repo.id, branchName: 'main', worktreePath: __dirname,
+      status: 'active', surface: 'session', activeAgentProvider: 'antigravity', name: 'Named by user',
+    }).run();
     jest.mocked(paths.findBinaryAsync).mockResolvedValue('official-agy');
     jest.mocked(paths.buildAugmentedEnvAsync).mockResolvedValue({
       ...process.env,

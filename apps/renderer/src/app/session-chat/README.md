@@ -24,7 +24,9 @@ The engine resolves discovery against the session checkout. Codex uses
 Code uses SDK command discovery with a local fallback. Pi uses
 `get_commands`, with a temporary no-session probe for a cold runtime.
 OpenCode uses its native command list and attaches V2 skills to prompts with
-arguments or files. Antigravity uses the ACP command announcements, which
+arguments or files. During an active turn OpenCode slash invocations stay queued
+so the native command or skill can run on the next turn. Ordinary text remains
+steerable. Antigravity uses the ACP command announcements, which
 present skills and commands in the same list. No skill paths cross the
 desktop bridge. Engines that predate discovery can still send typed invocations.
 

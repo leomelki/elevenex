@@ -4,6 +4,7 @@ import { Provider, Logger } from '@nestjs/common';
 import Database from 'better-sqlite3';
 import { drizzle, BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { retireWorkspaces } from './retire-workspaces.js';
 import { reconcileBranchedMigrations } from './branched-migration-compatibility.js';
 import * as schema from './schema/index.js';
 import { getBackendRuntimeRoot } from '../config/runtime-paths.js';
@@ -29,6 +30,7 @@ export const DrizzleProvider: Provider = {
     const migrationsFolder = resolveMigrationsFolder();
     reconcileBranchedMigrations(sqlite, migrationsFolder);
     migrate(db, { migrationsFolder });
+    retireWorkspaces(sqlite);
     logger.log(
       `Database migrations applied successfully from ${migrationsFolder}`,
     );

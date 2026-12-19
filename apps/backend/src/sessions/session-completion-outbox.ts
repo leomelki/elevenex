@@ -20,6 +20,7 @@ import {
   sessions,
   workspaces,
 } from '../database/schema/index.js';
+import { TASK_CHECKOUT_MODES } from '../tasks/task.types.js';
 import { sessionAgentProvider } from './session-provider.js';
 
 type Notice = typeof notices.$inferSelect;
@@ -269,6 +270,7 @@ export class SessionCompletionOutbox {
       recipient.status === 'active' &&
       !recipient.planMode &&
       recipient.surface === 'session' &&
+      TASK_CHECKOUT_MODES.some(mode => mode === recipient.workspace.checkoutMode) &&
       !recipient.workspace.archivedAt &&
       !recipient.workspace.taskFinishRequest &&
       recipient.workspace.linkStatus === 'linked' &&

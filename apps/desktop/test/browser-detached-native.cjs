@@ -95,7 +95,21 @@ module.exports = async function detachedBrowserSmoke(source, original, scope, ta
   await call(source, 'taskBrowserDetach', scope, 1, tabId, context);
   const reopened = await until(() => BrowserWindow.getAllWindows().find(window => window !== source && window.webContents.getURL() === 'app://elevenex/browser-window'), 'Companion did not reopen');
   await until(() => reopened.webContents.executeJavaScript('!!document.querySelector("ex-browser-window")'), 'Reopened route did not mount');
-  await call(reopened, 'taskBrowserWindowAction', 'return').catch(error => { if (!reopened.isDestroyed() && !String(error).includes('Render frame was disposed')) throw error; });
+  // This smoke mounts a bare browser source, so stand in for the workspace's
+  // acknowledgement only after matching the visible scope, task and tab.
+  await source.webContents.executeJavaScript(`window.stopReturn = window.elevenex.onTaskBrowserRevealTask(target => {
+    window.returnTarget = target;
+  }); void 0;`);
+  const returning = call(reopened, 'taskBrowserWindowAction', 'return');
+  const target = await until(() => source.webContents.executeJavaScript('window.returnTarget'), 'No handoff request');
+  assert.equal(target.scopeId, scope);
+  assert.equal(target.taskId, 1);
+  assert.equal(target.handoff.tabId, tabId);
+  await assert.rejects(() => call(source, 'taskBrowserReturn', scope, 1, tabId, 'stale'));
+  assert.equal(reopened.isDestroyed(), false);
+  await call(source, 'taskBrowserReturn', scope, 1, tabId, target.handoff.returnId);
+  await source.webContents.executeJavaScript('window.stopReturn()');
+  await returning.catch(error => { if (!reopened.isDestroyed() && !String(error).includes('Render frame was disposed')) throw error; });
   await until(() => reopened.isDestroyed(), 'Return action did not close companion');
   const returned = await until(async () => { const contents = page(); return contents && await sourceReady() ? contents : null; }, 'Explicit return did not restore a working native page');
   assert.equal(returned.session, profile);

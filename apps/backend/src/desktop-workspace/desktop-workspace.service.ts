@@ -565,7 +565,9 @@ export class DesktopWorkspaceService {
   }
   async retryTask(id: number, input: unknown = {}) {
     const body = workspaceBody(input);
-    if (Object.keys(body).some((key) => key !== 'recovery'))
+    if (Object.keys(body).some((key) => key !== 'recovery' && key !== 'savedCommit') ||
+        (body.savedCommit !== undefined && (body.recovery !== 'use-saved-ref' ||
+          typeof body.savedCommit !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(body.savedCommit))))
       throw new BadRequestException('Invalid task recovery.');
     const recovery = body.recovery;
     if (recovery === undefined) await this.tasks.retry(id);
@@ -601,8 +603,11 @@ export class DesktopWorkspaceService {
         issue?.canExceedWorktreeLimit
       )
         await this.tasks.retry(id, { confirmOverLimit: true }, task.taskError);
-      else if (recovery === 'use-saved-ref' && issue?.canUseSavedRef)
+      else if (recovery === 'use-saved-ref' && issue?.canUseSavedRef) {
+        if (body.savedCommit !== undefined && body.savedCommit !== issue.savedCommit)
+          throw new BadRequestException('The saved revision changed. Refresh the task before retrying.');
         await this.tasks.retry(id, { useSavedRef: true }, task.taskError);
+      }
       else if (
         recovery === 'new-workspace' &&
         issue?.workspaceRecovery === 'new-workspace'

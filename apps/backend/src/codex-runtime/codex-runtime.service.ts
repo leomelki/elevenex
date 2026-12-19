@@ -212,6 +212,8 @@ export class CodexRuntimeService
   private readonly rewindingSessions = new Set<number>();
   private readonly runtimeStates = new Map<number, CodexRuntimeState>();
   private readonly queuedDispatches = new QueuedPromptDispatches();
+  // Clearing a queue also invalidates a promotion awaiting discovery or a receipt.
+  private readonly promotions = new WeakMap<CodexRuntimeState, symbol>();
   private readonly subagentTrackers = new Map<number, CodexSubagentTracker>();
   private readonly subagentMetadata = new CodexSubagentMetadataLoader();
   private readonly subagentRestores = new Map<number, Promise<void>>();
@@ -2111,6 +2113,7 @@ export class CodexRuntimeService
 
   async interrupt(sessionId: number): Promise<void> {
     const state = this.ensureRuntimeState(sessionId);
+    this.promotions.delete(state);
     if (state.pendingPrompts.length > 0) {
       state.queuePaused = true;
       this.emitRunState(sessionId);
@@ -2295,57 +2298,53 @@ export class CodexRuntimeService
     // cleanup: the new user message is persisted, but no inference starts for
     // it until another follow-up arrives.
     if (run) {
-      await Promise.race([run.turnReadyPromise, run.completionPromise]);
-      if (this.runtimeStates.get(sessionId) !== state || !state.pendingPrompts.includes(selected)) return;
-      if (
-        this.activeRuns.get(sessionId) === run &&
-        run.threadId &&
-        run.turnId &&
-        !run.interruptRequested
-      ) {
-        let stagedImageDir: string | null = null;
-        state.pendingPrompts = state.pendingPrompts.filter(
-          (prompt) => prompt.id !== id,
-        );
-        state.queuePaused = true;
-        const finishDispatch = this.queuedDispatches.begin(state, selected);
-        this.emitRunState(sessionId);
-        try {
-          const built = await this.buildCodexInput(
-            state.cachedWorktreePath,
-            selected.prompt,
-            selected.images ?? [],
-          );
+      if (this.promotions.has(state)) throw new ConflictException('Another steer is in progress.');
+      const promotion = Symbol();
+      this.promotions.set(state, promotion);
+      const current = () => this.promotions.get(state) === promotion &&
+        this.runtimeStates.get(sessionId) === state && !this.invalidatedSessions.has(sessionId) &&
+        !this.unconfirmedStops.has(sessionId) && !run.interruptRequested && !run.abortController.signal.aborted;
+      let stagedImageDir: string | null = null;
+      try {
+        await Promise.race([run.turnReadyPromise, run.completionPromise]);
+        if (!current() || !state.pendingPrompts.includes(selected)) return;
+        const { threadId, turnId } = run;
+        if (this.activeRuns.get(sessionId) === run && threadId && turnId) {
+          // Keep the row cancellable while resolving skills and staging images.
+          const built = await this.buildCodexInput(state.cachedWorktreePath, selected.prompt, selected.images ?? []);
           stagedImageDir = built.tempDir;
-          await this.appServer.request('turn/steer', {
-            threadId: run.threadId,
-            expectedTurnId: run.turnId,
-            input: built.input,
-          });
+          if (!current() || !state.pendingPrompts.includes(selected) ||
+              this.activeRuns.get(sessionId) !== run || run.turnId !== turnId || run.threadId !== threadId) return;
+
+          state.pendingPrompts = state.pendingPrompts.filter(prompt => prompt !== selected);
+          state.queuePaused = true;
+          const finishDispatch = this.queuedDispatches.begin(state, selected);
+          this.emitRunState(sessionId);
+          try {
+            await this.appServer.request('turn/steer', { threadId, expectedTurnId: turnId, input: built.input });
+          } catch (error) {
+            if (!current() || !finishDispatch()) return;
+            // Only a definitive protocol rejection proves the input never ran.
+            // A lost transport receipt must not replay the prompt.
+            if (error instanceof CodexAppServerResponseError &&
+                (error.code === -32600 || error.code === -32601 || error.code === -32602)) {
+              state.pendingPrompts = [selected, ...state.pendingPrompts];
+            } else {
+              state.lastError = 'Could not confirm steering. Check the conversation before sending again.';
+            }
+            state.queuePaused = state.pendingPrompts.length > 0;
+            this.emitRunState(sessionId);
+            throw error;
+          }
+          if (!current()) return;
           state.queuePaused = false;
           this.emitRunState(sessionId);
-          if (!this.activeRuns.has(sessionId)) {
-            await this.resumePendingPrompts(sessionId);
-          }
+          if (!this.activeRuns.has(sessionId)) await this.resumePendingPrompts(sessionId);
           return;
-        } catch (error) {
-          finishDispatch();
-          state.pendingPrompts = [
-            selected,
-            ...state.pendingPrompts.filter((prompt) => prompt.id !== id),
-          ];
-          state.queuePaused = false;
-          this.emitRunState(sessionId);
-          if (!this.activeRuns.has(sessionId)) {
-            await this.resumePendingPrompts(sessionId);
-            return;
-          }
-          throw error;
-        } finally {
-          if (stagedImageDir) {
-            void rm(stagedImageDir, { recursive: true, force: true });
-          }
         }
+      } finally {
+        if (this.promotions.get(state) === promotion) this.promotions.delete(state);
+        if (stagedImageDir) void rm(stagedImageDir, { recursive: true, force: true });
       }
     }
 
@@ -2431,8 +2430,10 @@ export class CodexRuntimeService
 
   clearPendingPrompts(sessionId: number): Promise<void> {
     const state = this.ensureRuntimeState(sessionId);
-    if (!state.pendingPrompts.length && !state.queuePaused)
+    this.promotions.delete(state);
+    if (!state.pendingPrompts.length && !state.queuePaused && !this.queuedDispatches.current(state).length)
       return Promise.resolve();
+    this.queuedDispatches.clear(state);
     state.pendingPrompts = [];
     state.queuePaused = false;
     this.emitRunState(sessionId);

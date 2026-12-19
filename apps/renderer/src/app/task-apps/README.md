@@ -2,7 +2,9 @@
 
 The workspace shows the Apps tab when the selected task has a launch request
 or a starting, running, or stopping app. Apps selection follows the task across
-conversation switches. The workspace remembers recent tasks' Apps selections and
+conversation switches. The panel emits `linkHandled` with the matching launch
+link once applied. The workspace clears only that request so a later manual
+choice survives task switches. The workspace remembers recent tasks' Apps selections and
 reuses recent run metadata from the same backend scope while a new read is pending.
 A selected Apps tab stays visible during that read. When the current read confirms
 there are no active runs, Apps returns to Changes. The backend owns each launch

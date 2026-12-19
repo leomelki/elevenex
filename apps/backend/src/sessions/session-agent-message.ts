@@ -75,6 +75,17 @@ export function piAgentTurnCandidate(prompt: string): string | undefined {
     // Older or malformed sender envelopes have no candidate.
   }
 }
+/**
+ * An authenticated queued message keeps its sender and body on delivery.
+ * Only provider-owned turn markers may differ from the original envelope.
+ */
+export function matchesAgentReceipt(original: string, receipt: string): boolean {
+  if (!receipt.startsWith('[Elevenex session message ')) return false;
+  const candidate = piAgentTurnCandidate(receipt);
+  const sent = candidate ? candidatePiAgentTurn(original, candidate) : original;
+  return receipt === sent || receipt === markSessionAgentTurn(sent, true);
+}
+
 function positive(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }

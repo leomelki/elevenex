@@ -16,7 +16,14 @@ previews preserves the active browser, tab control and viewer leases.
 
 Selecting a tab from a preview supplies a one-shot `tabLink` with its exact
 scope, task and tab ID. A closed tab produces an inline message. The component
-emits `tabLinkHandled` once the target has been reconciled.
+emits `tabLinkHandled` once the target has been reconciled. A chat request to
+pick an element waits for the matching task's read and expires if the user
+changes conversations or leaves the browser.
+
+Returning a detached tab first reveals its task in the source window, including
+across projects. The receiving browser confirms the scoped tab and return ID
+through `taskBrowserReturn` once mounted. A stale or missing confirmation
+leaves the companion open so the user can retry.
 
 Opening an empty browser creates one user-owned start tab. The + button and
 Command/Ctrl-T create the same tab immediately and focus its address bar; Enter

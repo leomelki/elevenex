@@ -358,6 +358,33 @@ describe('RemoteRefRefresher', () => {
 
   const tick = () => new Promise((resolve) => setImmediate(resolve));
 
+  it('never starts a fetch if the caller leaves during key discovery', async () => {
+    const controller = new AbortController();
+    const first = refresher.refresh('/repo', target, { signal: controller.signal });
+    controller.abort();
+    const detached = refresher.refresh('/repo', target);
+    refresher.abortAll();
+    await expect(detached).rejects.toMatchObject({ reason: 'cancelled' });
+    await expect(first).rejects.toMatchObject({ reason: 'cancelled' });
+    await expect(refresher.refresh('/repo', target, { signal: controller.signal }))
+      .rejects.toMatchObject({ reason: 'cancelled' });
+    await tick();
+    expect(runs).toHaveLength(0);
+    expect(afterFetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps cooldowns for recent refs without retaining unlimited history', async () => {
+    const many = new RemoteRefRefresher({
+      repositoryKey: async () => 'repo',
+      run: async () => ({ durationMs: 1 }),
+      afterFetch: () => undefined,
+    });
+    const ref = (id: number) => ({ ...target, ref: 'refs/remotes/origin/feature-' + id });
+    for (let id = 0; id < 5000; id++) await many.refresh('/repo', ref(id));
+    expect(await many.prewarmWaitMs('/repo', ref(0))).toBe(0);
+    expect(await many.prewarmWaitMs('/repo', ref(4999))).toBeGreaterThan(0);
+  });
+
   it('coalesces concurrent refreshes of one ref across worktrees', async () => {
     const first = refresher.refresh('/repo', target);
     const second = refresher.refresh('/repo-worktree', target, {

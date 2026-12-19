@@ -1037,10 +1037,10 @@ describe('WorkspaceStore', () => {
     await store.openNewTask(); await store.createTask({ title: 'Task', branch: 'existing', base: null, existing: true, workspace: 'auto' }); await settle();
     await store.retryPreparation('use-saved-ref');
     expect(bridge.workspaceRetryTask).not.toHaveBeenCalled();
-    bridge.workspaceTask.mockResolvedValueOnce(ok({ ...failed, setupIssue: { ...failed.setupIssue!, canUseSavedRef: true } }));
+    bridge.workspaceTask.mockResolvedValueOnce(ok({ ...failed, setupIssue: { ...failed.setupIssue!, canUseSavedRef: true, savedCommit: 'c'.repeat(40) } }));
     await store.reconcilePreparation();
     await store.retryPreparation('use-saved-ref'); await settle();
-    expect(bridge.workspaceRetryTask).toHaveBeenCalledWith('scope', task.id, 'use-saved-ref');
+    expect(bridge.workspaceRetryTask).toHaveBeenCalledWith('scope', task.id, 'use-saved-ref', 'c'.repeat(40));
   });
   it('rejects a recovery reply after navigating away from its task', async () => {
     const { store, bridge, start } = setup(); await start();

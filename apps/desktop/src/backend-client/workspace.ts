@@ -174,6 +174,10 @@ function repository(value: unknown): WorkspaceRepository {
     defaultBase: nullable(raw['defaultBase'], WORKSPACE_BRANCH_REF_LIMIT),
   };
 }
+function savedCommitId(value: unknown): string {
+  if (typeof value !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value)) throw invalidResponse();
+  return value;
+}
 function setupIssue(value: unknown): WorkspaceTaskSetupIssue {
   const raw = object(value), code = raw['code'];
   if (code !== 'external-checkout' && code !== 'branch-in-use' && code !== 'environment-busy' && code !== 'other') throw invalidResponse();
@@ -188,6 +192,7 @@ function setupIssue(value: unknown): WorkspaceTaskSetupIssue {
     canUseSnapshot: boolean(raw['canUseSnapshot']),
     ...(raw['closeFailed'] === true ? { closeFailed: true } : {}),
     ...(raw['canExceedWorktreeLimit'] === undefined ? {} : { canExceedWorktreeLimit: boolean(raw['canExceedWorktreeLimit']) }),
+    ...(raw['savedCommit'] === undefined ? {} : { savedCommit: savedCommitId(raw['savedCommit']) }),
     ...(raw['canUseSavedRef'] === undefined ? {} : { canUseSavedRef: boolean(raw['canUseSavedRef']) }),
     ...(path === undefined ? {} : { workspacePath: text(path, 4096) }),
     ...(recovery === undefined ? {} : { workspaceRecovery: recovery }),
@@ -943,13 +948,17 @@ export function registerWorkspaceIpc(
       return result;
     });
   });
-  // Recovery is an optional third argument; keep existing scope + numeric ID calls valid.
+  // The optional commit binds a saved-base retry to the offer that was displayed.
   stops.push(handleForWindow('workspace:retry-task', trusted, (window, ...args) => {
-    const [scope, taskId, recovery] = args;
-    if ((args.length !== 2 && args.length !== 3) || typeof scope !== 'string' || !/^[a-f0-9-]{36}$/.test(scope)) throw new Error('A backend scope is required.');
-    if (args.length === 3 && recovery !== undefined && recovery !== 'use-existing' && recovery !== 'snapshot' && recovery !== 'exceed-worktree-limit' && recovery !== 'restore-branch' && recovery !== 'new-workspace' && recovery !== 'use-saved-ref') throw new Error('Invalid task recovery scope arguments.');
+    const [scope, taskId, recovery, savedCommit] = args;
+    if ((args.length !== 2 && args.length !== 3 && args.length !== 4) || typeof scope !== 'string' || !/^[a-f0-9-]{36}$/.test(scope)) throw new Error('A backend scope is required.');
+    if (args.length === 4) {
+      if (recovery !== 'use-saved-ref') throw invalidResponse();
+      savedCommitId(savedCommit);
+    }
+    if (args.length >= 3 && recovery !== undefined && recovery !== 'use-existing' && recovery !== 'snapshot' && recovery !== 'exceed-worktree-limit' && recovery !== 'restore-branch' && recovery !== 'new-workspace' && recovery !== 'use-saved-ref') throw new Error('Invalid task recovery scope arguments.');
     const targetId = id(taskId);
-    return write(window, scope, `${base}/tasks/${targetId}/retry`, recovery === undefined ? undefined : { recovery }, value => {
+    return write(window, scope, `${base}/tasks/${targetId}/retry`, recovery === undefined ? undefined : { recovery, ...(savedCommit ? { savedCommit } : {}) }, value => {
       const task = parseWorkspaceTask(value);
       if (task.id !== targetId) throw invalidResponse();
       return task;

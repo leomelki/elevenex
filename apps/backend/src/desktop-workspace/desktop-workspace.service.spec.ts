@@ -769,8 +769,11 @@ describe('DesktopWorkspaceService', () => {
         'Could not refresh origin/main. Git stopped making progress while fetching. Retry, or start from the saved revision (aaaaaaa, last fetched 19 hours ago); it may be behind the remote.',
       canUseSnapshot: false,
       canUseSavedRef: true,
+      savedCommit,
     });
-    await service.retryTask(taskId, { recovery: 'use-saved-ref' });
+    await expect(service.retryTask(taskId, { recovery: 'use-saved-ref', savedCommit: 'd'.repeat(40) }))
+      .rejects.toThrow('saved revision changed');
+    await service.retryTask(taskId, { recovery: 'use-saved-ref', savedCommit });
     expect(retryTask).toHaveBeenLastCalledWith(
       taskId,
       { useSavedRef: true },

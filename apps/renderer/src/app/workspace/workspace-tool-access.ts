@@ -9,7 +9,7 @@ interface ToolDetail {
   readonly comparison?: 'branch';
   readonly path?: string;
   readonly tabId?: string;
-  readonly runId?: string;
+  readonly returnId?: string;
   readonly terminalId?: number;
 }
 
@@ -28,12 +28,13 @@ export class WorkspaceToolAccess {
   readonly chat = computed(() => this.nav.chatMatches() ? this.workspace.selected() : null);
   readonly tabLink = computed(() => {
     const target = this.target(), tabId = this.detail().tabId;
-    return target && tabId ? { ...target, tabId } : null;
+    const returnId = this.detail().returnId;
+    return target && tabId ? { ...target, tabId, ...(returnId ? { returnId } : {}) } : null;
   });
-  readonly appLink = computed(() => {
-    const target = this.target(), runId = this.detail().runId;
-    return target && runId ? { ...target, runId } : this.match(this.workspace.appLink());
-  });
+  readonly appLink = computed(() => this.match(this.workspace.appLink()));
+  consumeApp(link: CodeTarget & { readonly runId: string }): void {
+    if (link === this.workspace.appLink()) this.workspace.appLink.set(null);
+  }
   readonly terminalLink = computed(() => {
     const target = this.target(), terminalId = this.detail().terminalId;
     return target && terminalId ? { ...target, terminalId } : this.match(this.workspace.terminalLink());
@@ -46,7 +47,7 @@ export class WorkspaceToolAccess {
     if (this.detail().terminalId !== undefined) this.detail.update(value => ({ ...value, terminalId: undefined }));
     else this.workspace.terminalLink.set(null);
   }
-  consumeTab(): void { this.detail.update(value => ({ ...value, tabId: undefined })); }
+  consumeTab(): void { this.detail.update(value => ({ ...value, tabId: undefined, returnId: undefined })); }
   visit(place: PanelPlace, detail: ToolDetail = {}): void {
     this.nav.visit(place);
     this.detail.set(detail);
@@ -63,6 +64,7 @@ export class WorkspaceToolAccess {
     const { taskId, tool } = intent;
     this.visit({ taskId, tool }, {
       comparison: tool === 'changes' ? 'branch' : undefined, path: intent.path,
+      tabId: tool === 'browser' ? intent.tabId : undefined,
     });
   }
 }

@@ -13,6 +13,9 @@ export function workspaceTaskError(value: string | null): {
   code?: string;
   message?: string;
   savedCommit?: string;
+  ref?: string;
+  savedCommittedAt?: string | null;
+  savedFetchedAt?: string | null;
 } | null {
   if (!value) return null;
   try {

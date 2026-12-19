@@ -2534,6 +2534,66 @@ describe('CodexRuntimeService', () => {
     await repeated;
   });
 
+  it.each(['skills/list', 'turn/steer'])('cancellation during %s cannot promote cleared work', async blocked => {
+    const { service, appServer } = createService();
+    wireAppServerTurn(appServer);
+    const started: string[] = [];
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let signalBlocked!: () => void;
+    const reached = new Promise<void>(resolve => { signalBlocked = resolve; });
+    appServer.request.mockImplementation(async (method: string) => {
+      started.push(method);
+      if (method === 'model/list') return { data: [{ id: 'gpt-test', isDefault: true }] };
+      if (method === 'thread/start') return { thread: { id: 'thread-1' } };
+      if (method === 'turn/start') return { turn: { id: 'turn-1' } };
+      if (method === 'thread/read') return { thread: { turns: [{ id: 'turn-1', status: 'interrupted' }] } };
+      if (method === blocked) {
+        signalBlocked();
+        await pending;
+        if (blocked === 'turn/steer') throw new Error('Late rejection');
+      }
+      return {};
+    });
+    const running = service.submitPrompt(7, 'active');
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await service.submitPrompt(7, '$review', undefined, undefined, { queue: true });
+      const [queued] = (await service.getRuntimeState(7)).pendingPrompts;
+      const steering = service.steerPendingPrompt(7, queued.id);
+      await reached;
+      await service.interrupt(7);
+      await service.clearPendingPrompts(7);
+      release();
+      await steering;
+      await running;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(started.filter(name => name === 'turn/steer')).toHaveLength(blocked === 'skills/list' ? 0 : 1);
+      expect(started.filter(name => name === 'turn/start')).toHaveLength(1);
+      expect(await service.getRuntimeState(7)).toMatchObject({ pendingPrompts: [], dispatchingPrompts: [] });
+    } finally { release(); await service.cleanupSession(7); }
+  });
+
+  it('never retries a steer on an ambiguous transport failure', async () => {
+    const { service, appServer } = createService();
+    const wire = wireAppServerTurn(appServer);
+    const running = service.submitPrompt(7, 'active');
+    await new Promise<void>(resolve => setImmediate(resolve));
+    try {
+      await service.submitPrompt(7, 'queued', undefined, undefined, { queue: true });
+      const [queued] = (await service.getRuntimeState(7)).pendingPrompts;
+      appServer.request.mockRejectedValueOnce(new Error('Transport lost'));
+      await expect(service.steerPendingPrompt(7, queued.id)).rejects.toThrow('Transport lost');
+      expect((await service.getRuntimeState(7)).pendingPrompts).toEqual([]);
+    } finally {
+      wire.notificationHandler({
+        method: 'turn/completed',
+        params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } },
+      });
+      await running;
+    }
+  });
+
   it('steers a queued prompt into the active Codex turn', async () => {
     const { service, appServer } = createService();
     const state = (service as any).ensureRuntimeState(7);

@@ -16,14 +16,13 @@ export class WorkspacePanelNavigation {
   private readonly contexts = linkedSignal({ source: this.workspace.navigationEpoch, computation: () => new Map<string, PanelPlace>() });
   private readonly pinnedPlace = linkedSignal<string, PanelPlace | null>({ source: this.boundary, computation: () => null });
   readonly pinned = computed(() => this.pinnedPlace() !== null);
-  private readonly pinnedOpen = signal(true);
   readonly recent = linkedSignal<string, readonly PanelPlace[]>({ source: this.boundary, computation: () => [] });
   private readonly recentTasks = linkedSignal({ source: this.boundary, computation: () => new Map<number, PanelTarget>() });
   private readonly mainTask = computed(() => this.workspace.taskSelection()?.taskId ?? null);
   readonly contextKey = computed(() => 'task:' + (this.mainTask() ?? ''));
   private readonly memoryKey = computed(() => this.workspace.activeProject() + '/' + this.contextKey());
   private readonly context = computed(() => this.contexts().get(this.memoryKey()));
-  readonly open = computed(() => this.pinned() ? this.pinnedOpen() : this.workspace.panelOpen());
+  readonly open = this.workspace.panelOpen.asReadonly();
   readonly wide = this.workspace.wideReview;
 
   private readonly chosen = computed(() => this.pinnedPlace() ?? this.context());
@@ -98,26 +97,45 @@ export class WorkspacePanelNavigation {
       this.retryIndex();
       const key = this.missingTask();
       if (!key) { this.lookup.set(null); return; }
-      let live = true;
+      let live = true, reading = false, dirty = false;
       const current = () => live && this.missingTask() === key;
-      this.lookup.set(null);
-      void this.bridge.workspaceTask(key.scope, key.id).then(result => {
+      const refresh = async () => {
         if (!current()) return;
-        const valid = result.ok && result.value.id === key.id && (key.project === 'all' || String(result.value.projectId) === key.project);
-        this.lookup.set(valid && result.ok ? { key, task: result.value } : { key, error: result.ok ? 'This task belongs to another project.' : result.error.message });
-      }).catch(() => { if (current()) this.lookup.set({ key, error: 'Could not load this task.' }); });
-      onCleanup(() => { live = false; });
+        if (reading) { dirty = true; return; }
+        reading = true;
+        try {
+          do {
+            dirty = false;
+            const result = await this.bridge.workspaceTask(key.scope, key.id).catch(() => null);
+            if (!current()) return;
+            if (dirty) continue;
+            if (!result?.ok) {
+              this.lookup.set({ key, error: result?.error.message ?? 'Could not load this task.' });
+            } else if (result.value.id !== key.id || (key.project !== 'all' && String(result.value.projectId) !== key.project)) {
+              this.lookup.set({ key, error: 'This task belongs to another project.' });
+            } else {
+              this.lookup.set({ key, task: result.value });
+            }
+          } while (dirty);
+        } finally { reading = false; }
+      };
+      // Only the visible off-page target needs an extra read. Retain the last
+      // value during refresh, and coalesce concurrent invalidations into one pass.
+      if (!this.open()) return;
+      const subscription = this.workspace.panelRefreshes.subscribe(() => { void refresh(); });
+      untracked(() => { void refresh(); });
+      onCleanup(() => { live = false; subscription.unsubscribe(); });
     });
     this.workspace.panelRequests.pipe(takeUntilDestroyed()).subscribe(tool => {
       const place = { taskId: this.mainTask(), tool };
       this.remember(place);
-      if (this.pinned()) this.pinnedPlace.set(place.taskId === null ? null : place);
+      if (this.pinned() && this.pinnedPlace()?.taskId !== place.taskId) this.pinnedPlace.set(null);
+      else if (this.pinned()) this.pinnedPlace.set(place);
     });
     effect(() => this.workspace.followSessionReveals.set(!this.pinned() && this.chatMatches()));
   }
 
   setOpen(open: boolean): void {
-    if (this.pinned()) this.pinnedOpen.set(open);
     this.workspace.panelOpen.set(open);
     if (!open) this.workspace.wideReview.set(false);
   }

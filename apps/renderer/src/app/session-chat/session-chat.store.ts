@@ -1,4 +1,4 @@
-import { elementMarker, elementMarkersIn, serializeBrowserElements, SESSION_CHAT_RETAINED_SEND_LIMIT } from '@elevenex/shared';
+import { requiresQueuedCommand, elementMarker, elementMarkersIn, serializeBrowserElements, SESSION_CHAT_RETAINED_SEND_LIMIT } from '@elevenex/shared';
 import {
   DestroyRef,
   Injector,
@@ -234,6 +234,10 @@ export class SessionChatStore {
     if (this.queue().length || this.waitingPending()) return 'Resolve queued messages before editing.';
     return '';
   });
+  readonly steeringEnabled = computed(() => {
+    const state = this.state();
+    return state?.canSteer !== false && !requiresQueuedCommand(state?.provider, this.draft());
+  });
   readonly queue = computed<readonly QueuedMessage[]>(() => {
     const state = this.state();
     const pending = this.pendingQueue(),
@@ -242,7 +246,8 @@ export class SessionChatStore {
         return {
           ...item,
           ...(renderId ? { renderId } : {}),
-          ...(state?.canSteer === false ? { steerable: false } : {}),
+          ...(state?.canSteer === false || requiresQueuedCommand(state?.provider, item.text)
+            ? { steerable: false } : {}),
         };
       });
     return pending ? [...queue, { id: pending.id, text: pending.text, steerable: false, removable: false }] : queue;

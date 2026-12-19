@@ -1,3 +1,4 @@
+import { requiresQueuedCommand } from '@elevenex/shared';
 import { markSessionAgentTurn } from '../sessions/session-agent-message.js';
 import {
   elevenexMcpUrl,
@@ -1013,6 +1014,7 @@ export class OpenCodeAgentRuntimeProvider
     const active = this.entries.get(sessionId);
     if (
       options?.preferSteering &&
+      !requiresQueuedCommand(this.info.id, prompt) &&
       !options.queue &&
       !images?.length &&
       active?.run &&
@@ -1452,6 +1454,8 @@ export class OpenCodeAgentRuntimeProvider
     const state = await this.state(sessionId);
     const prompt = state.pendingPrompts.find((item) => item.id === id);
     if (!prompt) throw new BadRequestException('Queued prompt was not found.');
+    if (requiresQueuedCommand(this.info.id, prompt.prompt))
+      throw new ConflictException('OpenCode commands run on the next turn. Keep the command queued.');
     // Promote text into a ready native turn without interrupting it.
     const entry = this.entries.get(sessionId);
     if (

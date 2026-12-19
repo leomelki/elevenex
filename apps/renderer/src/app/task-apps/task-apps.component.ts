@@ -58,6 +58,7 @@ export class TaskAppsComponent {
   readonly monitor = input(true);
   readonly viewerVisible = input(true);
   readonly link = input<RunLink | null>(null);
+  readonly linkHandled = output<RunLink>();
   readonly standalone = input(false);
   /** A Windows engine without the desktop session: apps cannot start until it switches. */
   readonly backgroundSession = input(false);
@@ -140,11 +141,17 @@ export class TaskAppsComponent {
         if (changed || linkChanged) {
           this.lastLink = link;
           const selected = this.selected();
-          this.requestedRun = link && this.matches(link) && (linkChanged || !selected || selected === link.runId) ? link.runId : '';
-          if (this.requestedRun && (linkChanged || this.requestedRun !== selected)) this.select(this.requestedRun);
+          if (changed) this.requestedRun = '';
+          if (link && this.matches(link)) {
+            if (linkChanged || !selected || selected === link.runId) {
+              this.requestedRun = link.runId;
+              this.select(link.runId);
+            }
+            this.linkHandled.emit(link);
+          }
         }
         if (!monitor) clearTimeout(this.timer);
-        else if (resumed || changed || (linkChanged && this.requestedRun)) void this.refresh();
+        else if (resumed || changed || (linkChanged && link && this.requestedRun)) void this.refresh();
       });
     });
     inject(DestroyRef).onDestroy(() => {
@@ -184,7 +191,7 @@ export class TaskAppsComponent {
     if (this.reading()) { this.pendingRead = true; return; }
     const generation = this.generation;
     const current = () => generation === this.generation && this.matches(target);
-    const link = this.link();
+    const requestedRun = this.requestedRun;
     const checkedLaunch = this.checkedLaunch;
     this.reading.set(true);
     clearTimeout(this.timer);
@@ -213,7 +220,7 @@ export class TaskAppsComponent {
         );
       }
       // An older read must not dismiss a launch link that asked for a fresh read.
-      if (this.monitor() && !this.hasActiveApp() && !this.pendingRead && this.link() === link) this.idle.emit();
+      if (this.monitor() && !this.hasActiveApp() && !this.pendingRead && this.requestedRun === requestedRun) this.idle.emit();
       if (!this.visibility.hidden() && this.viewerVisible() && this.logsOpen() && this.run()) await this.readLogs();
     } catch { if (current()) this.readFailure.set(describeRead('interrupted', this.place())); }
     finally {

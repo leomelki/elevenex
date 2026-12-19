@@ -836,6 +836,7 @@ export class PiRuntimeService
           return;
         }
         const message = error instanceof Error ? error.message : String(error);
+        this.queuedDispatches.clear(state);
         state.lastError = message;
         if (state.pendingPrompts.length) state.queuePaused = true;
         state.runPhase = 'error';
@@ -1964,6 +1965,7 @@ export class PiRuntimeService
 
   private finishRun(sessionId: number): void {
     const state = this.ensureRuntimeState(sessionId);
+    this.queuedDispatches.clear(state);
     state.runPhase = state.lastError ? 'error' : 'idle';
     state.sessionState = 'idle';
     state.canInterrupt = false;
@@ -1974,6 +1976,7 @@ export class PiRuntimeService
 
   private finalizeInterruptedRun(sessionId: number): void {
     const state = this.ensureRuntimeState(sessionId);
+    this.queuedDispatches.clear(state);
     state.runPhase = 'idle';
     state.sessionState = 'idle';
     state.canInterrupt = false;

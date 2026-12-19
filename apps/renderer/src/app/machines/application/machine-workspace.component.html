@@ -121,7 +121,7 @@
         }
       </div>
       <div workspaceApps #workspaceApps class="review-content">
-        <ex-task-apps [available]="store.taskAppsAvailable()" [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [machine]="machine().name" [remote]="machine().kind !== 'local'" [link]="access.appLink()" [monitor]="active() && nav.open() && !overview()" [viewerVisible]="active() && nav.open() && panel() === 'apps'" [backgroundSession]="!!machine().backgroundSession" (idle)="onAppsIdle()" (desktopSessionRequested)="desktopSessionRequested.emit()" />
+        <ex-task-apps [available]="store.taskAppsAvailable()" [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [machine]="machine().name" [remote]="machine().kind !== 'local'" [link]="access.appLink()" (linkHandled)="access.consumeApp($event)" [monitor]="active() && nav.open() && !overview()" [viewerVisible]="active() && nav.open() && panel() === 'apps'" [backgroundSession]="!!machine().backgroundSession" (idle)="onAppsIdle()" (desktopSessionRequested)="desktopSessionRequested.emit()" />
       </div>
       <ex-task-browser [tabLink]="access.tabLink()" (tabLinkHandled)="access.consumeTab()" [windowContext]="browserWindowContext()" workspaceBrowser #workspaceBrowser [scopeId]="store.offline() ? null : store.scopeId()" [taskId]="readyTargetId()" [sessionId]="panelSession()?.sessionId ?? null" [active]="active() && nav.open() && panel() === 'browser' && !store.offline()" (attentionRequested)="browserAttention()" (contextRequested)="browserContext($event)" />
     </ex-workspace-panels>

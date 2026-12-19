@@ -3,7 +3,7 @@ import { DEFAULT_AGENT_PROVIDERS } from '../../../settings/settings.types.js';
 import { defineTool, ToolError } from '../../tool-registry/tool.types.js';
 
 /**
- * set_provider â€” choose which agent backend (claude/codex/pi/opencode) a session uses.
+ * set_provider â€” choose which agent backend a session uses.
  * Only meaningful before the session has started; switching after start is a
  * no-op for the running runtime.
  */
@@ -13,7 +13,7 @@ export const setProviderTool = defineTool({
   costClass: 'instant',
   mutates: true,
   description:
-    "Set which agent backend a session uses (claude/codex/pi/opencode). âš¡instant. Only applies before the session starts â€” set it before the first prompt_session.",
+    `Set which agent backend a session uses (${DEFAULT_AGENT_PROVIDERS.join('/')}). Only applies before the first prompt_session.`,
   inputShape: {
     sessionId: z
       .number()

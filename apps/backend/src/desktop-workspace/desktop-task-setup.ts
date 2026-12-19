@@ -14,6 +14,7 @@ export interface DesktopTaskSetupIssue {
   readonly canExceedWorktreeLimit?: boolean;
   /** The base could not be refreshed; a saved revision can be used instead. */
   readonly canUseSavedRef?: boolean;
+  readonly savedCommit?: string;
   readonly closeFailed?: true;
   readonly workspaceRecovery?: 'prepare' | 'restore-branch' | 'new-workspace';
 }
@@ -105,7 +106,7 @@ export function desktopTaskSetupIssue(
       '';
     const saved =
       typeof error.savedCommit === 'string' &&
-      /^[0-9a-f]{40,64}$/.test(error.savedCommit)
+      /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(error.savedCommit)
         ? describeSavedRef({
             commit: error.savedCommit,
             committedAt:
@@ -126,7 +127,9 @@ export function desktopTaskSetupIssue(
           : ' Your task has been saved; retry setup or check the repository.'
       }`,
       canUseSnapshot: false,
-      ...(saved ? { canUseSavedRef: true } : {}),
+      ...(saved && typeof error.savedCommit === 'string'
+        ? { canUseSavedRef: true, savedCommit: error.savedCommit }
+        : {}),
     };
   }
   const canUseSnapshot =

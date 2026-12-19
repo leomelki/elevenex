@@ -1,4 +1,5 @@
-import { and, count, desc, eq, isNull, ne } from 'drizzle-orm';
+import { TASK_CHECKOUT_MODES } from '../tasks/task.types.js';
+import { and, count, desc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import type { DrizzleDB } from '../database/database.provider.js';
 import * as schema from '../database/schema/index.js';
 
@@ -23,6 +24,7 @@ export async function querySessionHandles(
   const archived = state === 'archived' || options.status === 'archived';
   const where = and(
     eq(schema.sessions.surface, 'session'),
+    or(isNull(schema.sessions.workspaceId), inArray(schema.workspaces.checkoutMode, TASK_CHECKOUT_MODES)),
     options.repoId === undefined
       ? undefined
       : eq(schema.sessions.repoId, options.repoId),

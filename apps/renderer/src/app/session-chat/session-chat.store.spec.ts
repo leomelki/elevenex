@@ -1007,6 +1007,22 @@ describe("session chat ownership", () => {
     expect(JSON.stringify(bridge.sessionChatCommand.mock.calls)).not.toContain("sendOrigin");
   });
 
+  it('reserves native OpenCode commands for queued delivery while allowing ordinary steering', async () => {
+    const { store, bridge } = setup(); await settle();
+    bridge.sessionChatRead.mockResolvedValueOnce(ok(page(2, {
+      state: { ...state, provider: 'opencode', canSteer: true, queue: [
+        { id: 'command', text: '/review check the diagram' }, { id: 'message', text: 'Keep going' },
+      ] },
+    })));
+    await store.refresh();
+    store.setDraft('/review current diff');
+    expect(store.steeringEnabled()).toBe(false);
+    expect(store.queue()[0]?.steerable).toBe(false);
+    expect(store.queue()[1]?.steerable).not.toBe(false);
+    store.setDraft('Review /tmp/example.txt');
+    expect(store.steeringEnabled()).toBe(true);
+  });
+
   it("keeps queue render identities through receipts while actions use durable IDs", async () => {
     const { store, bridge } = setup(); await settle();
     const existing = { id: "existing", text: "Repeat this" };

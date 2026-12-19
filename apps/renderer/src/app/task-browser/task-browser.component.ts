@@ -23,7 +23,7 @@ export class TaskBrowserComponent {
   readonly moving = signal(false);
   readonly scopeId = input<string | null>(null);
   readonly taskId = input<number | null>(null);
-  readonly tabLink = input<{ readonly scopeId: string; readonly taskId: number; readonly tabId: string } | null>(null);
+  readonly tabLink = input<{ readonly scopeId: string; readonly taskId: number; readonly tabId: string; readonly returnId?: string } | null>(null);
   readonly sessionId = input<number | null>(null);
   readonly active = input(false);
   readonly contextRequested = output<BrowserComposerIntent>();
@@ -136,7 +136,13 @@ export class TaskBrowserComponent {
       untracked(() => {
         const tab = state.tabs.find(item => item.id === link.tabId);
         if (!tab) this.notice.set('This browser tab has closed.');
-        else if (tab.detached || state.active !== tab.id) this.tabCommand('select', tab.id);
+        else if (link.returnId && tab.detached) {
+          void this.store.bridge.taskBrowserReturn?.(link.scopeId, link.taskId, tab.id, link.returnId)
+            .catch(() => {
+              if (this.scopeId() === link.scopeId && this.taskId() === link.taskId)
+                this.notice.set('The browser return expired. Try again from the detached window.');
+            });
+        } else if (tab.detached || state.active !== tab.id) this.tabCommand('select', tab.id);
         this.tabLinkHandled.emit();
       });
     });
@@ -190,7 +196,7 @@ export class TaskBrowserComponent {
       const selected = await this.store.command({ kind: 'select', tabId });
       if (!selected || this.current()?.id !== tabId) return;
     }
-    if (this.scopeId() === scope && this.taskId() === task && this.sessionId() === session) this.command({ kind: 'pick', enabled: true });
+    if (this.active() && this.scopeId() === scope && this.taskId() === task && this.sessionId() === session) this.command({ kind: 'pick', enabled: true });
   }
   private hideSurface(): void { const scope = this.scopeId(), task = this.taskId(); if (scope && task) void this.store.bridge.taskBrowserHide?.(scope, task); }
   dismissNotice(): void { this.notice.set(''); this.store.error.set(''); if (this.store.state()?.pickerMessage) this.command({ kind: 'pick', enabled: false }); }

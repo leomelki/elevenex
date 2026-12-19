@@ -33,7 +33,8 @@ export class TaskPeekComponent {
 
   protected open(tool: TaskToolRequest['tool'], path?: string): void {
     const taskId = this.subject().taskId;
-    if (taskId) this.toolRequested.emit({ taskId, tool, ...(path ? { path } : {}) });
+    const tabId = tool === 'browser' ? this.snapshot()?.browser?.tabId : undefined;
+    if (taskId) this.toolRequested.emit({ taskId, tool, ...(path ? { path } : {}), ...(tabId ? { tabId } : {}) });
   }
   protected focusOut(event: FocusEvent): void {
     if (!(event.relatedTarget instanceof Node) || !this.root.contains(event.relatedTarget)) this.left.emit();

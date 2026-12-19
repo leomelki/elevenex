@@ -165,6 +165,12 @@ describe('TaskGitService remote refresh', () => {
     expect(runs).toHaveLength(0);
   });
 
+  it('refuses to resolve a missing saved base from a later ref update', async () => {
+    saved.mockResolvedValueOnce(null);
+    await expect(service.refresh('/repo', 'origin/main', true)).rejects.toThrow('No saved revision');
+    expect(runs).toHaveLength(0);
+  });
+
   it('stops waiting, and stops the fetch, when the only caller cancels', async () => {
     const controller = new AbortController();
     const refresh = service.refresh(

@@ -38,7 +38,7 @@ task terminals, coordinate other sessions, and reach the human. It is the integr
   Pi receives `ELEVENEX_AGENT_TOKEN` and `ELEVENEX_MCP_URL` through its extension environment.
   Credentials are never written to the coding repository or included in the model prompt.
   Tokens resolve to the calling session, independently of UI focus, and cached identities are
-  checked against the database so deleted sessions lose access. Tokenless callers retain reads
+  checked against the database so deleted sessions and retired workspaces lose access. Tokenless callers retain reads
   and non-destructive mutations; destructive operations and human-channel tools require identity.
 - **Coding session context**: `get_current_session` returns live session/project/repo/workspace
   ids (including taskId/worktreeId), names, task lifecycle, branch, checkout, provider, and plan mode without a transcript or git scan.
@@ -259,7 +259,10 @@ parent wakeup. An optional `role` adds a responsibility to the initial brief.
 For an independent re-check, launch a fresh delegate with the current brief,
 prior findings, and changes.
 
-The backend recovers outstanding notices from its database. If the harness
+The backend recovers outstanding notices from its database. On older databases
+the startup compatibility pass first retires obsolete non-task hosts and revokes
+their tokens. Pending notices for those hosts are marked consumed. Worker tasks,
+ordinary snapshots and saved transcripts remain intact. If the harness
 may have accepted a notice before a crash, Elevenex leaves it unconfirmed
 and avoids starting a second turn. The delegating session can see
 `completionNotice` in `session_status` and inspect the child directly.
@@ -267,7 +270,9 @@ Plan mode and pending task finish requests prevent automatic continuation.
 An explicit stop of the parent clears its outstanding notices. Antigravity
 sessions can receive assignments, session messages and automatic completion
 notices through ACP. A message that starts a new run gets its own turn in chat.
-Steering an active run keeps the message in the current turn.
+Steering an active run keeps the message in the current turn. This also applies
+to a standalone conversation started by another agent. Cancelling a delegation
+invalidates in-flight queue promotions, including pending skill discovery.
 
 Use `prompt_session` for a focused follow-up. Each send to your own delegate
 requests a new completion by default, including after an earlier result was
