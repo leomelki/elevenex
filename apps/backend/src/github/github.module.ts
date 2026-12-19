@@ -13,6 +13,6 @@ import { RepoContextResolverService } from './repo-context-resolver.service.js';
     GhCommandRunnerService,
     RepoContextResolverService,
   ],
-  exports: [GithubService, RepoContextResolverService, GhCommandRunnerService],
+  exports: [GithubService, RepoContextResolverService],
 })
 export class GithubModule {}

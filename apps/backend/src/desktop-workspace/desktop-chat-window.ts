@@ -75,7 +75,6 @@ function previousPromptIndex(items: readonly AgentTranscriptItem[], end: number,
 }
 
 interface ChatWindowOptions {
-  readonly leadCards?: (id:string)=>Pick<import('@elevenex/shared').SessionChatRecord,'leadUpdate'|'leadPlan'|'leadGoal'|'leadDecisionIds'|'leadHandoff'|'leadContinuation'>;
   readonly before?: string;
   readonly following?: string;
   readonly loadingMode?: 'window' | 'progressive';
@@ -149,7 +148,7 @@ function historyCandidates(
       if (first >= start && first !== lastPrompt && history[first].id !== options.keepTurnId) {
         const through = forward ? endOfChatTurn(history, position) : position + 1;
         const summary = through <= end
-          ? turns.summarize(history, first, through, liveIds, projectTool, options.summarizeRecent, !!options.leadCards)
+          ? turns.summarize(history, first, through, liveIds, projectTool, options.summarizeRecent)
           : undefined;
         if (summary) {
           result.push({ item: history[first], summary, historyIndex: first, historyEnd: through - 1 });
@@ -253,7 +252,6 @@ export function chatWindow(
       }
       item = { ...item, changes: capturedChangeSummary(raw, changes) };
     }
-    if (item.kind === 'user' && options.leadCards) item={...item,...options.leadCards(item.id)};
     const liveItem = item;
     if (editable(raw))
       item = { ...item, editable: true };
@@ -283,7 +281,6 @@ export function chatWindow(
     items,
     leadingPrompt: prompt ? {
       ...chatItem(prompt, undefined, changesCache, mediaCache),
-      ...options.leadCards?.(prompt.id),
       ...(editable(prompt) ? { editable: true as const } : {}),
     } : null,
     before:

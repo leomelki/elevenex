@@ -8,7 +8,7 @@ import {
 import { panelTaskSearchText } from './panel-command-search';
 
 const targets: readonly PanelTarget[] = [
-  { id: null, label: 'All tasks', detail: '2 tasks', tools: ['tasks', 'changes'] },
+  { id: 5, label: 'Database migration', tools: ['changes'] },
   { id: 8, label: 'Checkout layout', detail: 'Working', harness: 'codex', tools: ['browser', 'terminal'] },
   { id: 12, label: 'Payment flow', detail: 'Ready for review', harness: 'claude' },
 ];
@@ -64,19 +64,19 @@ describe('Panel navigation controls', () => {
     const overlay = TestBed.inject(OverlayContainer).getContainerElement();
     const settings = root.querySelector<HTMLButtonElement>('[aria-label="Customize tools"]')!;
     settings.focus(); settings.click(); fixture.detectChanges(); await fixture.whenStable();
-    overlay.querySelector<HTMLButtonElement>('[aria-label="Move Changes up"]')!.click();
+    overlay.querySelector<HTMLButtonElement>('[aria-label="Move Browser up"]')!.click();
     fixture.detectChanges(); await fixture.whenStable();
-    expect(document.activeElement?.getAttribute('aria-label')).toBe('Move Changes down');
-    expect(root.querySelector('[data-panel-tool]')?.getAttribute('data-panel-tool')).toBe('changes');
-    expect(root.querySelector('[data-panel-tool="changes"]')?.getAttribute('aria-keyshortcuts')).toBe('Alt+1');
-    overlay.querySelector<HTMLButtonElement>('[aria-label="Show Changes on the tool rail"]')!.click();
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Move Browser down');
+    expect(root.querySelector('[data-panel-tool]')?.getAttribute('data-panel-tool')).toBe('browser');
+    expect(root.querySelector('[data-panel-tool="browser"]')?.getAttribute('aria-keyshortcuts')).toBe('Alt+1');
+    overlay.querySelector<HTMLButtonElement>('[aria-label="Show Browser on the tool rail"]')!.click();
     fixture.detectChanges();
-    expect(root.querySelector('[data-panel-tool="changes"]')).toBeNull();
-    expect(root.querySelector('[data-panel-tool="tasks"]')?.getAttribute('aria-keyshortcuts')).toBe('Alt+1');
-    expect(localStorage.getItem('elevenex.panel.tools.v1')).toContain('"hidden":["changes"]');
+    expect(root.querySelector('[data-panel-tool="browser"]')).toBeNull();
+    expect(root.querySelector('[data-panel-tool="changes"]')?.getAttribute('aria-keyshortcuts')).toBe('Alt+1');
+    expect(localStorage.getItem('elevenex.panel.tools.v1')).toContain('"hidden":["browser"]');
     overlay.querySelector<HTMLButtonElement>('footer button')!.click(); fixture.detectChanges();
     expect(localStorage.getItem('elevenex.panel.tools.v1')).toBeNull();
-    expect(root.querySelector('[data-panel-tool="changes"]')?.getAttribute('aria-keyshortcuts')).toBe('Alt+2');
+    expect(root.querySelector('[data-panel-tool="browser"]')?.getAttribute('aria-keyshortcuts')).toBe('Alt+2');
     overlay.querySelector<HTMLButtonElement>('button.done')!.click();
     fixture.detectChanges(); await fixture.whenStable();
     await vi.waitFor(() => expect(document.activeElement).toBe(settings));
@@ -97,7 +97,7 @@ describe('Panel navigation controls', () => {
     expect(preferences.arrange(available)).toEqual(available);
   });
 
-  it('distinguishes no task from the whole lead and closes the task menu when the panel closes', async () => {
+  it('distinguishes no task from a selected task and closes the task menu when the panel closes', async () => {
     const fixture = TestBed.createComponent(PanelTargetPickerComponent);
     fixture.componentRef.setInput('targets', targets.slice(1));
     fixture.componentRef.setInput('taskId', null);
@@ -115,14 +115,16 @@ describe('Panel navigation controls', () => {
     expect(requested).toHaveBeenCalledExactlyOnceWith(8);
     fixture.componentRef.setInput('targets', targets);
     fixture.detectChanges();
-    expect(trigger.getAttribute('aria-label')).toBe('Task shown: All tasks');
+    fixture.componentRef.setInput('taskId', 5);
+    fixture.detectChanges();
+    expect(trigger.getAttribute('aria-label')).toBe('Task shown: Database migration');
     trigger.click(); fixture.detectChanges();
     fixture.componentRef.setInput('active', false);
     fixture.detectChanges(); await fixture.whenStable();
     expect(overlay.querySelector('[role="menu"]')).toBeNull();
   });
 
-  it('pins and follows through controlled intent', () => {
+  it('pins and unpins through controlled intent', () => {
     const fixture = TestBed.createComponent(PanelTargetPickerComponent);
     fixture.componentRef.setInput('targets', targets);
     fixture.componentRef.setInput('taskId', 12);
@@ -137,26 +139,6 @@ describe('Panel navigation controls', () => {
     fixture.componentRef.setInput('pinned', true);
     fixture.detectChanges();
     pin.click();
-    expect(requested).toHaveBeenLastCalledWith(false);
-  });
-
-  it('offers opt-in lead following even with just one target and exposes a direct way to stop', async () => {
-    const fixture = TestBed.createComponent(PanelTargetPickerComponent);
-    fixture.componentRef.setInput('targets', [targets[1]]);
-    fixture.componentRef.setInput('taskId', 8);
-    fixture.componentRef.setInput('followAvailable', true);
-    const requested = vi.fn();
-    fixture.componentInstance.followChange.subscribe(requested);
-    fixture.detectChanges();
-    const root: HTMLElement = fixture.nativeElement;
-    root.querySelector('button')!.click(); fixture.detectChanges(); await fixture.whenStable();
-    const overlay = TestBed.inject(OverlayContainer).getContainerElement();
-    const follow = overlay.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
-    expect(follow.textContent).toContain('Follow lead updates');
-    follow.click();
-    expect(requested).toHaveBeenCalledExactlyOnceWith(true);
-    fixture.componentRef.setInput('following', true); fixture.detectChanges();
-    root.querySelector<HTMLButtonElement>('[aria-label="Stop following lead updates"]')!.click();
     expect(requested).toHaveBeenLastCalledWith(false);
   });
 
@@ -175,7 +157,7 @@ describe('Panel navigation controls', () => {
     press(buttons[2]!, 'Home');
     expect(document.activeElement).toBe(buttons[0]);
     buttons[0]!.click();
-    expect(requested).toHaveBeenCalledExactlyOnceWith(null);
+    expect(requested).toHaveBeenCalledExactlyOnceWith(5);
   });
 
   function palette() {
@@ -236,9 +218,9 @@ describe('Panel navigation controls', () => {
     expect(go).toHaveBeenLastCalledWith({ taskId: 8, tool: 'browser' });
     fixture.componentRef.setInput('recent', []); fixture.detectChanges();
     expect(overlay.textContent).toContain('No recent places yet');
-    field.value = 'all diff'; field.dispatchEvent(new Event('input')); fixture.detectChanges();
+    field.value = 'database diff'; field.dispatchEvent(new Event('input')); fixture.detectChanges();
     press(field, 'Enter');
-    expect(go).toHaveBeenLastCalledWith({ taskId: null, tool: 'changes' });
+    expect(go).toHaveBeenLastCalledWith({ taskId: 5, tool: 'changes' });
   });
 
   it('keeps a bounded result window with keyboard and pointer access to later pages', async () => {

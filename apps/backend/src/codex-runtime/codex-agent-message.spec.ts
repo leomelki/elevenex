@@ -47,9 +47,9 @@ describe('incoming Codex agent messages', () => {
       { type: 'input_text', text: 'Message Type: NEW_TASK\nTask name: /root/check\nSender: /root\nPayload:\n' },
       { type: 'encrypted_content', encrypted_content: 'hidden' },
     ] });
-    expect(assigned?.notice?.title).toBe('Received an assignment from the lead agent');
+    expect(assigned?.notice?.title).toBe('Received an assignment from the parent agent');
     expect(assigned?.agentMessage).toMatchObject({ recipient: '/root/check', bodyUnavailable: true });
-    expect(assigned?.notice?.inbound).toEqual({ name: 'Lead agent', delivery: 'assignment', withheld: true });
+    expect(assigned?.notice?.inbound).toEqual({ name: 'Parent agent', delivery: 'assignment', withheld: true });
     expect(assigned?.content).not.toContain('Payload:');
   });
   it('displays the spaced completion envelope with a human-readable sender', () => {

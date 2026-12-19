@@ -31,7 +31,7 @@ export class TaskToolPreviews {
     if (stop) destroy.onDestroy(stop);
   }
 
-  readonly pageVersions = linkedSignal(() => {
+  private readonly pageVersions = linkedSignal(() => {
     this.workspace.scopeId();
     this.workspace.activeProject();
     return new Map<string, string>();

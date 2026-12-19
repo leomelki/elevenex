@@ -37,6 +37,7 @@ import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import * as schema from '../database/schema/index.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { ReposService } from '../repos/repos.service.js';
+import { TASK_CHECKOUT_MODES } from '../tasks/task.types.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { BranchesService } from '../branches/branches.service.js';
@@ -67,8 +68,6 @@ export interface PageQuery {
 export interface ProjectPageQuery extends PageQuery {
   images?: string;
   activity?: string;
-  /** Lead-aware attention counts (desktops that show Leads); see readProjectActivity. */
-  leadAttention?: string;
 }
 export function workspaceBody(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))
@@ -241,8 +240,6 @@ export class DesktopWorkspaceService {
     return {
       id: row.id,
       projectId,
-      ownerOrchestratorId: row.ownerOrchestratorId,
-      ownershipVersion: row.ownershipVersion,
       repoId: row.repoId,
       name: row.name,
       branchName: row.taskBranch ?? row.createdFromRef ?? '',
@@ -304,8 +301,7 @@ export class DesktopWorkspaceService {
       .orderBy(asc(schema.projects.id))
       .limit(limit + 1);
     const window = page(rows, limit);
-    const activity = query.activity === 'true' && this.activity
-      ? await readProjectActivity(this.db, this.activity, { leads: query.leadAttention === 'true' }) : undefined;
+    const activity = query.activity === 'true' && this.activity ? await readProjectActivity(this.db, this.activity) : undefined;
     return {
       items: window.items.map(row => ({
         id: row.id, name: row.name, agentInstructions: null,
@@ -345,7 +341,8 @@ export class DesktopWorkspaceService {
     // Search stored names and refs only. No checkout stats, session pages or Git subprocesses per keystroke.
     return this.db.select({ id: workspaces.id, projectId: repos.projectId, name: workspaces.name, branchName: branch })
       .from(workspaces).innerJoin(repos, eq(repos.id, workspaces.repoId)).innerJoin(projects, eq(projects.id, repos.projectId))
-      .where(and(eq(workspaces.role, 'task'), eq(workspaces.isDefault, false), eq(projects.hidden, false), isNull(projects.archivedAt),
+      .where(and(eq(workspaces.isDefault, false), inArray(workspaces.checkoutMode, TASK_CHECKOUT_MODES),
+        eq(projects.hidden, false), isNull(projects.archivedAt),
         project === null ? undefined : eq(repos.projectId, project),
         input.state === 'active' ? isNull(workspaces.archivedAt) : isNotNull(workspaces.archivedAt),
         ...[...new Set(input.query.trim().split(/\s+/u))].map(word => sql`instr(${searchable}, lower(${word})) > 0`)))
@@ -379,7 +376,7 @@ export class DesktopWorkspaceService {
       .where(
         and(
           eq(schema.workspaces.isDefault, false),
-          eq(schema.workspaces.role, 'task'),
+          inArray(schema.workspaces.checkoutMode, TASK_CHECKOUT_MODES),
           eq(schema.projects.hidden, false),
           isNull(schema.projects.archivedAt),
           query.projectId
@@ -438,7 +435,7 @@ export class DesktopWorkspaceService {
       return sidebarPriorityPage(
         this.db, taskId, limit, cursor || null,
         this.activity?.priorityCandidateIds() ?? [],
-        (rows) => this.sidebarSessionViews(rows, taskId, false, task.ownerOrchestratorId),
+        (rows) => this.sidebarSessionViews(rows, taskId),
       );
     }
     if (query.state !== undefined && query.state !== 'normal' && query.state !== 'archived') throw new BadRequestException('Invalid session state.');
@@ -476,22 +473,17 @@ export class DesktopWorkspaceService {
       )
       .orderBy(...(nested ? [latest ? desc(schema.sessions.nestingOrder) : asc(schema.sessions.nestingOrder)] : []), latest ? desc(schema.sessions.id) : asc(schema.sessions.id))
       .limit(limit + 1);
-    const result = page(this.sidebarSessionViews(rows, taskId, !!task.archivedAt, task.ownerOrchestratorId), limit);
+    const result = page(this.sidebarSessionViews(rows, taskId, !!task.archivedAt), limit);
     if (nested && rows.length > limit) result.nextCursor = `${rows[limit - 1].session.nestingOrder}:${rows[limit - 1].session.id}`;
     return latest ? { ...result, items: result.items.reverse() } : result;
   }
-  private sidebarSessionViews(rows: readonly SidebarSessionRow[], taskId: number, archived = false, owner?: number | null) {
-    const activityById = new Map(owner && rows.length ? this.db.select().from(schema.orchestratorActivity).where(and(eq(schema.orchestratorActivity.orchestratorId, owner), inArray(schema.orchestratorActivity.sessionId, rows.map(row => row.session.id)))).all().map(row => [row.sessionId, row] as const) : []);
+  private sidebarSessionViews(rows: readonly SidebarSessionRow[], taskId: number, archived = false) {
     const parentRefs = this.delegates?.parentReferences(rows.map(row => row.session), taskId);
     const summaries = archived ? undefined : this.delegates?.childSummaries(taskId,
       rows.filter(row => row.childCount > 0).map(row => row.session.id));
     return rows.map(({ session, childCount }) => {
       const delegatedBy = parentRefs?.get(session.id);
-      const activity = activityById.get(session.id);
       return { ...this.sessionView(session, taskId), childCount,
-        ...(activity?.pendingKey ? { waitingOn: 'lead' as const } : {}),
-        ...(activity?.quietSinceMs ? { quietSinceMs: activity.quietSinceMs } : {}),
-        ...(activity?.longCommand ? { longCommand: activity.longCommand } : {}),
         ...(delegatedBy ? { delegatedBy, ...this.delegates?.sidebarDetail(session, delegatedBy) } : {}),
         ...summaries?.get(session.id) };
     });

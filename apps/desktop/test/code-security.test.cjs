@@ -155,7 +155,7 @@ test('Code HTTPS is confined to its task origin, rejects foreign origins, confin
     assert.equal((await request('/extension-v2/package.json')).status,200);
     await mkdir(join(root, 'out'));  await writeFile(join(root, 'out/safe.js'), 'export {};');
     assert.equal((await request('/assets/out/safe.js')).status, 200);
-    await symlink(join(root, '..'), join(root, 'out/escape'));
+    await symlink(join(root, '..'), join(root, 'out/escape'), process.platform === 'win32' ? 'junction' : 'dir');
     assert.equal((await request('/assets/out/escape/not-a-runtime-file')).status, 404);
     assert.equal((await request('/assets/%2e%2e%2fsecret')).status, 403);
 

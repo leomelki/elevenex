@@ -13,15 +13,8 @@
       }
       </div></div></div></ex-fold>
       <ex-fold class="snapshot-region" [open]="store.offline()"><p class="as-of" role="status">As of {{ store.asOfLabel() }} · updates resume when {{ machine().name }} is back</p></ex-fold>
-      @if (leadsMain(); as view) {
-        @switch (view.kind) {
-          @case ('lead') { <ex-lead-view [active]="active()" [panelOpen]="nav.open()" [machineName]="machine().name" [reconnectAction]="reconnectAction()" (reconnectRequested)="reconnectRequested.emit()" (panelToggle)="togglePanel()" (sourceRequested)="openLeadSource($event)" (findRequested)="palette.set('all')" /> }
-          @case ('queue') { <ex-decision-queue-view /> }
-          @case ('start') { <ex-work-start-view [mode]="view.kind === 'start' ? view.mode : 'task'" (modeChange)="setStartMode($event)" /> }
-        }
-      } @else if (store.chatOpen()) {
+      @if (store.chatOpen()) {
         <ex-workspace-task-header [panelOpen]="nav.open()" (panelToggle)="togglePanel()" (changesRequested)="reviewWorkingTree()" />
-        <ex-lead-owner-line />
         @if (workspaceNotice(); as notice) {
           <div class="workspace-recovery" [class.attention]="notice.tone === 'attention'" role="status">
             @if (notice.tone === 'working') { <ex-status-glyph status="running" [size]="14" /> } @else { <ex-icon name="workspace" [size]="16" /> }
@@ -37,8 +30,7 @@
           [nativeSidebar]="true" [nativeAgent]="store.selectedNativeAgent()"
           (nativeAgentsObserved)="store.observeNativeAgents($event)" (nativeAgentRequested)="store.openNativeAgent($event)"
           (nativeAgentClosed)="backFromNativeAgent()"
-          [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)"
-          [composerNote]="leadsModel.composerNote()" [requestNote]="leadsModel.requestNote()" (requestNoteAction)="openSessionDecision()" />
+          [agentNavigationBusy]="agentNavigationBusy()" [agentNavigationError]="agentNavigationError()" (agentSessionRequested)="openAgentSession($event)" />
       } @else if (store.pendingTask(); as task) {
         @if (task.setupIssue?.closeFailed) {
           <ex-workspace-task-header #closeRecovery [closeRecovery]="task" />
@@ -78,32 +70,13 @@
     }
     <ex-workspace-panels shellPanel [externalNavigation]="true" [overview]="overview()" [codeActions]="workspaceCode.actions() ?? null"
       [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()"
-      [panel]="panel()" [tasksVisible]="nav.mainLead() !== null" [appsVisible]="appsVisible()" [artefactsVisible]="store.taskArtefactsAvailable()"
+      [panel]="panel()" [appsVisible]="appsVisible()" [artefactsVisible]="store.taskArtefactsAvailable()"
       [wide]="shell.panelWide()" [expandable]="!shell.compact()" (wideChange)="nav.setWide($event)" (closed)="closePanel()">
-      @if (shell.panelWide() && !shell.compact() && panel() !== 'tasks' && nav.mainLead() !== null) {
-        <ex-icon-button panelActions icon="lead" size="sm" label="Show task plan alongside tool" [active]="splitPlan()" (pressed)="splitPlan.set(!splitPlan())" />
-      }
-      @if (panel() !== 'tasks' || nav.following()) {
-        <ex-panel-target-picker panelTarget [targets]="pickerTargets()" [taskId]="nav.taskId()" [active]="nav.open()"
-          [chatTarget]="nav.chatMatches()" [followAvailable]="nav.followAvailable()" [following]="nav.following()" (followChange)="nav.follow($event)"
+        <ex-panel-target-picker panelTarget [targets]="nav.targets()" [taskId]="nav.taskId()" [active]="nav.open()"
+          [chatTarget]="nav.chatMatches()"
           [pinned]="nav.pinned()" [allowPin]="nav.taskId() !== null" (pinRequested)="nav.pin($event)" (targetRequested)="access.selectTarget($event)" />
-      }
-      @if (showStrip() && !(shell.panelWide() && splitPlan())) {
-        <ex-panel-target-strip panelTaskStrip [targets]="nav.leadTargets()" [taskId]="nav.taskId()" (targetRequested)="access.selectTarget($event)" />
-      }
-      @if (shell.panelWide() && splitPlan() && !shell.compact() && panel() !== 'tasks' && nav.mainLead(); as id) {
-        <aside panelPlan class="split-plan" aria-label="Task plan">
-          <ex-lead-panel [leadId]="id" [active]="active() && nav.open()" [chrome]="false" [inspect]="true"
-            [inspectedTaskId]="nav.taskId()" (taskInspected)="access.selectTarget($event)" />
-        </aside>
-      }
       <ng-container workspaceOverview>
-        @if (nav.combined() && nav.mainLead(); as id) {
-          @if (active() && nav.open()) {
-            <ex-lead-tools [leadId]="id" [tool]="panel()" [wide]="shell.panelWide()" [settledWidth]="reviewWidth()"
-              [startReview]="access.detail().startReview ?? 0" (wideChange)="nav.setWide($event)" (toolRequested)="openResource($event)" />
-          }
-        } @else if (overview()) {
+        @if (overview()) {
           <section class="tool-placeholder">
             @if (store.offline()) {
               <ex-opens-when-back [machine]="machine().name" what="Task tools" [compact]="true" (tryRequested)="reconnectRequested.emit()" />
@@ -119,7 +92,6 @@
           </section>
         }
       </ng-container>
-      @if (nav.mainLead(); as leadId) { <ex-lead-panel workspaceTasks #workspaceTasks [leadId]="leadId" [active]="active() && nav.open() && panel() === 'tasks'" [chrome]="false" /> }
       <ex-code-panel workspaceCode #workspaceCode [target]="codeTarget()" [file]="presentedFile()" [taskName]="panelTask()?.name ?? ''" [branch]="panelTask()?.branchName ?? ''"
         [active]="nav.open() && panel() === 'code' && !overview() && active()" [retained]="shell.panelPresent() && panel() === 'code' && !overview() && active()"
         [panelResizing]="shell.panelResizing()" [connected]="!store.offline()" [wide]="shell.panelWide()" (wideChange)="nav.setWide($event)" />
@@ -128,13 +100,10 @@
           <ex-task-terminal [restoreOnly]="store.restoreTerminal()" (restored)="store.restoreTerminal.set(false)" [sessionId]="panelSession()?.sessionId ?? null" [sessionTitle]="panelSession() ? store.selectedSession()?.name ?? '' : ''" [link]="access.terminalLink()" (linkHandled)="access.consumeTerminal()" [machineId]="machine().id" [selection]="terminalSelection()" [available]="!store.offline()" [visible]="terminalVisible()" [askAvailable]="!!panelSession() && store.selectedSession()?.status !== 'archived'" [browserState]="terminalBrowserState()" (question)="askTerminal($event)" (browserRequested)="openTerminalPort($event)" (browserCopyRequested)="openTerminalPort($event, true)" (lastClosed)="closePanel()" />
         }
       </ng-container>
-      <div workspaceChanges #workspaceChanges class="review-content with-approval">
+      <div workspaceChanges #workspaceChanges class="review-content">
         @if (selectedReview(); as target) {
           @if (shell.panelPresent() && panel() === 'changes' && active()) {
-            <ex-session-chat-review #reviewPane [initialComparison]="access.detail().comparison" [initialPath]="access.detail().path" [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" [target]="target" [repositoryAvailable]="store.taskReviewAvailable() && panelTask()?.state === 'ready'" [taskName]="panelTask()?.name ?? ''" (openFileRequested)="openCode(target, $event)" [wide]="shell.panelWide()" [settledWidth]="reviewWidth()" (wideChange)="nav.setWide($event)" (exitRequested)="nav.setWide(false)" />
-            @if (access.detail().approval; as approval) {
-              <ex-review-approval [scopeId]="target.scopeId" [taskId]="target.taskId" [version]="approval.version" [decisionId]="approval.id" [progress]="reviewPane.reviewProgress()" />
-            }
+            <ex-session-chat-review [initialComparison]="access.detail().comparison" [initialPath]="access.detail().path" [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()" [target]="target" [repositoryAvailable]="store.taskReviewAvailable() && panelTask()?.state === 'ready'" [taskName]="panelTask()?.name ?? ''" (openFileRequested)="openCode(target, $event)" [wide]="shell.panelWide()" [settledWidth]="reviewWidth()" (wideChange)="nav.setWide($event)" (exitRequested)="nav.setWide(false)" />
           }
         } @else {
           <p class="review-hint">{{ panelTask() ? 'Open Review beneath a reply for its recorded changes. Repository comparisons require a ready task and a compatible engine.' : 'Choose a task to review its changes.' }}</p>
@@ -164,4 +133,3 @@
 <ex-panel-command-palette [open]="palette() !== null" [recentOnly]="palette() === 'recent'" [tool]="panel()" [tools]="tools()" [targets]="nav.targets()" [searchTasks]="nav.searchTasks()"
   [taskId]="nav.taskId()" [recent]="nav.recent()" [actions]="paletteActions()" (placeRequested)="openPlace($event)" (actionRequested)="paletteAction($event)" (closeRequested)="palette.set(null)" />
 <ex-workspace-dialogs />
-<ex-lead-move-receipt />

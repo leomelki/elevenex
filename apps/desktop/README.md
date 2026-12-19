@@ -46,17 +46,6 @@ binaries from a previous combined engine on the same machine.
 For SSH hosts, the engine downloads components on the host. For hosts without
 GitHub access, see [offline component setup](REMOTE_DEVELOPMENT.md#offline-component-setup).
 
-## Leads
-
-Enable **Show leads** under **Project settings → Tasks** on a Leads-capable engine. **New** opens in Lead mode. Leads plan work, start agents in isolated task worktrees, and route decisions to **Needs you**. Choose Codex, Claude Code, Pi, OpenCode or Antigravity as the lead agent. See the [Leads workflow and engine boundaries](../backend/src/orchestrators/README.md) for runtime requirements.
-
-When `leadsGet` reports `threadedMessages`, the scoped bridge exposes
-`leadMessages`, `leadSendMessage` and `leadMarkRead` through the guarded
-orchestrator POST routes. Use `sideAvailable` on the page to check whether the
-engine accepts side questions. Pages run oldest first. Pass `nextBefore` back
-unchanged when loading older rows because Threads sorts roots by latest reply.
-Keep the original request ID when reconciling an interrupted send.
-
 ## Antigravity
 
 Install the [official Antigravity CLI](https://antigravity.google/docs/getting-started#download-and-install)
@@ -91,7 +80,7 @@ Antigravity sessions get the same Elevenex MCP tools and session identity as
 other harnesses. The installed `agy` must advertise HTTP MCP support in ACP
 worker mode (`--process-per-session`) to connect these tools.
 
-Desktop chat, agent assignments and automatic Lead wakeups use the same
+Desktop chat, agent assignments and automatic completion notices use the same
 unmodified `agy acp` connector. The installed CLI owns credentials and model
 calls. [Google Antigravity terms](https://antigravity.google/terms/)
 

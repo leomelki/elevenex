@@ -122,7 +122,7 @@ export function codexAgentMessage(
   const text = readableText((envelope?.[4] ?? content).trim());
   const { body, resultStatus } = legacy ?? (type === 'FINAL_ANSWER' ? finalResult(text) : { body: text });
   const action = messageType === 'result' ? 'a final response' : type === 'NEW_TASK' ? 'an assignment' : 'a message';
-  const name = sender === '/root' ? 'the lead agent' : senderId === sender ? 'an agent' : sender.split('/').filter(Boolean).at(-1) ?? 'an agent';
+  const name = sender === '/root' ? 'the parent agent' : senderId === sender ? 'an agent' : sender.split('/').filter(Boolean).at(-1) ?? 'an agent';
   const label = sender === '/root' || name === 'an agent' ? 'Agent' : name;
   const title = resultStatus === 'error' ? label + ' failed' :
     resultStatus === 'stopped' ? label + ' stopped' :
@@ -130,7 +130,7 @@ export function codexAgentMessage(
   const delivery = resultStatus === 'error' ? 'failed' as const : resultStatus ??
     (messageType === 'result' ? 'completed' as const : type === 'NEW_TASK' ? 'assignment' as const : 'message' as const);
   const notice = transcriptNotice('agent', title, undefined, resultStatus === 'error' ? 'danger' : 'info', {
-    delivery, ...(sender === '/root' ? { name: 'Lead agent' } : label !== 'Agent' ? { name: label } : {}),
+    delivery, ...(sender === '/root' ? { name: 'Parent agent' } : label !== 'Agent' ? { name: label } : {}),
     ...(!body && !resultStatus ? { withheld: true as const } : {}),
   });
   return {

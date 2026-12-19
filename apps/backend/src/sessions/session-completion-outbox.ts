@@ -14,7 +14,6 @@ import {
 import type { DrizzleDB } from '../database/database.provider.js';
 import {
   sessionCompletionNotices as notices,
-  orchestrators, orchestratorPlanEntries,
   sessionLaunches,
   sessionPromptReceipts as prompts,
   sessionReplyReturns,
@@ -22,7 +21,6 @@ import {
   workspaces,
 } from '../database/schema/index.js';
 import { sessionAgentProvider } from './session-provider.js';
-import { currentHost, hasHumanInput, hostAvailable } from '../orchestrators/host-availability.js';
 
 type Notice = typeof notices.$inferSelect;
 type Outcome = NonNullable<Notice['outcome']>;
@@ -122,7 +120,6 @@ export class SessionCompletionOutbox {
       .set({
         state: returned ? 'consumed' : 'ready',
         outcome,
-        kind: outcome,
         replyId: reply?.id,
         replyText: reply?.content?.trim().slice(0, 8_001),
       })
@@ -134,7 +131,7 @@ export class SessionCompletionOutbox {
   failSession(sessionId: number): void {
     this.db
       .update(notices)
-      .set({ state: 'ready', outcome: 'failed', kind: 'failed' })
+      .set({ state: 'ready', outcome: 'failed' })
       .where(
         and(eq(notices.sessionId, sessionId), eq(notices.state, 'waiting')),
       )
@@ -208,7 +205,6 @@ export class SessionCompletionOutbox {
         replyId: notices.replyId,
         replyText: notices.replyText,
         messageId: notices.messageId,
-        orchestratorId: notices.orchestratorId, kind: notices.kind, payload: notices.payload,
       })
       .from(notices)
       .where(
@@ -246,44 +242,6 @@ export class SessionCompletionOutbox {
     );
   }
 
-  bindWake(ids:number[],wakeId:string):void {this.db.update(notices).set({wakeId}).where(and(inArray(notices.id,ids),eq(notices.state,'dispatching'))).run();}
-
-  private eligibleLead(recipientId: number, ids: number[], wakeId?: string) {
-    if (!ids.length) return;
-    const lead = this.db.select().from(orchestrators).where(eq(orchestrators.sessionId, recipientId)).get();
-    if (lead?.state !== 'active' || lead.turnInterrupted ||
-        !currentHost(this.db, lead.id, recipientId, lead.leadAgent.provider)) return;
-    const rows = this.db.select({event: notices, owner: workspaces.ownerOrchestratorId, version: workspaces.ownershipVersion}).from(notices)
-      .leftJoin(orchestratorPlanEntries, eq(orchestratorPlanEntries.id, notices.entryId))
-      .leftJoin(workspaces, eq(workspaces.id, orchestratorPlanEntries.taskId)).where(inArray(notices.id, ids)).all();
-    if (rows.length === ids.length && rows.every(({ event, owner, version }) =>
-      event.orchestratorId === lead.id && event.recipientId === recipientId &&
-      event.state === 'dispatching' && (wakeId === undefined || event.wakeId === wakeId) &&
-      (event.ownershipVersion === null || (owner === lead.id && version === event.ownershipVersion))))
-      return lead.id;
-  }
-
-  mayDeliverLeadEvents(recipientId: number, ids: number[]): boolean {
-    return this.eligibleLead(recipientId, ids) !== undefined;
-  }
-
-  /** Called synchronously immediately before the native write. Provider setup
-   * can take seconds after claim. Only a batch which never crossed this
-   * boundary can go back to ready when someone has posted in the meantime. */
-  admitLeadWake(recipientId: number, ids: number[], wakeId: string) {
-    return this.db.transaction((tx) => {
-      const leadId = this.eligibleLead(recipientId, ids, wakeId);
-      if (leadId === undefined) return 'stale' as const;
-      if (!hasHumanInput(tx, leadId, true)) return 'admitted' as const;
-      tx.update(notices)
-        .set({ state: 'ready', wakeId: null })
-        .where(and(eq(notices.wakeId, wakeId), inArray(notices.id, ids),
-          eq(notices.recipientId, recipientId), eq(notices.state, 'dispatching')))
-        .run();
-      return 'deferred' as const;
-    }, { behavior: 'immediate' });
-  }
-
   private eligible(
     tx: Pick<DrizzleDB, 'select'>,
     recipientId: number,
@@ -305,11 +263,6 @@ export class SessionCompletionOutbox {
       .innerJoin(workspaces, eq(workspaces.id, sessions.workspaceId))
       .where(eq(sessions.id, recipientId))
       .get();
-    if (recipient?.workspace.role === 'lead_checkout') {
-      const lead = tx.select({ id: orchestrators.id, state: orchestrators.state, stopped: orchestrators.turnInterrupted })
-        .from(orchestrators).where(eq(orchestrators.sessionId, recipientId)).get();
-      if (lead?.state !== 'active' || lead.stopped || !hostAvailable(tx, lead.id, recipientId, true)) return false;
-    }
     return (
       !!recipient &&
       sessionAgentProvider(recipient) === provider &&
@@ -409,18 +362,12 @@ export class SessionCompletionOutbox {
     );
   }
 
-  record(ids: number[], state: 'accepted' | 'unconfirmed', wakeId?: string): void {
+  record(ids: number[], state: 'accepted' | 'unconfirmed'): void {
     if (ids.length)
       this.db
         .update(notices)
         .set({ state })
-        .where(and(
-          wakeId ? eq(notices.wakeId, wakeId) : undefined,
-          wakeId && state === 'accepted'
-            ? inArray(notices.state, ['dispatching', 'unconfirmed'])
-            : eq(notices.state, 'dispatching'),
-          inArray(notices.id, ids),
-        ))
+        .where(and(eq(notices.state, 'dispatching'), inArray(notices.id, ids)))
         .run();
   }
 
@@ -458,7 +405,6 @@ export class SessionCompletionOutbox {
       .where(
         and(
           eq(notices.recipientId, recipientId),
-          isNull(notices.orchestratorId),
           inArray(notices.state, ['waiting', 'ready']),
         ),
       )

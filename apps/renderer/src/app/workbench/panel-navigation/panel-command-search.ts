@@ -1,7 +1,6 @@
 import { PANEL_TOOLS, type PanelCommandAction, type PanelPlace, type PanelTarget, type PanelTool, type PanelToolItem } from './panel-navigation.models';
 
 const aliases: Readonly<Record<PanelTool, string>> = {
-  tasks: 'plan progress',
   changes: 'diff review files',
   browser: 'web preview page',
   terminal: 'shell console',
@@ -43,12 +42,9 @@ export function panelCommands(
   actions: readonly PanelCommandAction[],
 ): readonly PanelCommand[] {
   const places = new Map<string, PanelCommand>();
-  const combined = targets.some(target => target.id === null);
   for (const target of targets) {
     for (const tool of tools) {
       if (target.tools && !target.tools.includes(tool.id)) continue;
-      // The lead plan is one destination even when all of its children offer the Tasks tool.
-      if (tool.id === 'tasks' && combined && target.id !== null) continue;
       const place = { taskId: target.id, tool: tool.id };
       const id = placeKey(place);
       places.set(id, {

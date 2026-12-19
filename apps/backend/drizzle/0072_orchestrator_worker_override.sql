@@ -1,1 +1,0 @@
-ALTER TABLE `orchestrator_plan_entries` ADD `agent` text;

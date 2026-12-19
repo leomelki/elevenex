@@ -1,6 +1,5 @@
 import { McpAgentTokenService } from '../mcp/identity/mcp-agent-token.service.js';
 import { markSessionAgentTurn } from '../sessions/session-agent-message.js';
-import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
 import { nativeArtefactDirectoryInstructions } from '../mcp/artefact-instructions.js';
 import { resolveNativeArtefactDirectory } from '../task-artefacts/task-artefact-target.js';
 import {
@@ -346,7 +345,6 @@ export interface ClaudeTranscriptFileRef {
 interface AgentRuntimeSession {
   worktreePath: string;
   workspaceId?: number | null;
-  workspaceRole?: 'lead_checkout';
   transcriptWorktreePath?: string | null;
   claudeSessionId: string | null;
   claudeModelSelection?: schema.ClaudeModelSelection | null;
@@ -1724,8 +1722,6 @@ export class ClaudeRuntimeService
   ): Promise<ClaudeRuntimeStatePayload> {
     const session = await this.sessionsService.findOne(sessionId);
     const state = this.ensureSessionState(sessionId, session);
-    if (session.workspaceRole === 'lead_checkout')
-      this.sessionsService.updateSessionAgentSelection(sessionId, 'claude', { fastMode: enabled });
     state.fastMode = enabled;
     if (state.sessionMetadata) {
       state.sessionMetadata = {
@@ -2316,11 +2312,6 @@ export class ClaudeRuntimeService
     // them without re-fetching the session row.
     state.surface = session.surface ?? 'session';
     state.agentAutonomyMode = session.agentAutonomyMode ?? null;
-    const lead = session.workspaceRole === 'lead_checkout';
-    if (lead) {
-      state.planMode = false;
-      state.selectedPermissionMode = 'bypassPermissions';
-    }
     // Cached so an autonomous background run — which is registered synchronously
     // from the message pump and cannot await a session lookup — still resolves
     // relative edit paths for permission diff previews.
@@ -2343,7 +2334,6 @@ export class ClaudeRuntimeService
       state.surface,
       state.agentAutonomyMode,
       session.workspaceId,
-      lead,
     );
     if (this.invalidatedSessions.has(sessionId)) {
       throw new Error(`Session ${sessionId} was invalidated before startup`);
@@ -4701,9 +4691,6 @@ export class ClaudeRuntimeService
         ? resultUsage.total_tokens
         : null;
     const runId = run?.runId ?? 'unknown';
-    if (message.uuid && Number.isFinite(message.total_cost_usd) && message.total_cost_usd >= 0) {
-      this.emitEvent({type:'turn_usage',payload:{sessionId,eventId:message.uuid,costUsd:message.total_cost_usd,tokens:totalTokens ?? 0}});
-    }
     this.logger.log(
       `Claude result complete session=${sessionId} run=${runId} totalTokens=${totalTokens ?? 'n/a'} runCount=${state.llmRunCount} isError=${Boolean(message.is_error)}`,
     );
@@ -6660,7 +6647,6 @@ export class ClaudeRuntimeService
     surface: string = 'session',
     agentAutonomyMode: string | null = null,
     taskId?: number | null,
-    lead = false,
   ): Promise<Options> {
     const isAgentSession = surface === 'agent';
     // For the meta-agent, autonomy drives the permission mode unless the human has
@@ -6668,10 +6654,10 @@ export class ClaudeRuntimeService
     const autonomyPolicy = isAgentSession
       ? permissionModeForAutonomy(agentAutonomyMode)
       : null;
-    const effectivePlanMode = !lead && (autonomyPolicy
+    const effectivePlanMode = autonomyPolicy
       ? planMode || autonomyPolicy.planMode
-      : planMode);
-    const effectivePermissionMode = lead ? 'bypassPermissions' : autonomyPolicy
+      : planMode;
+    const effectivePermissionMode = autonomyPolicy
       ? autonomyPolicy.permissionMode
       : this.normalizeStoredPermissionMode(selectedPermissionMode);
     // Always use the independently installed Claude Code CLI. Passing the
@@ -6680,7 +6666,7 @@ export class ClaudeRuntimeService
     const environment = await buildAugmentedEnvAsync(process.env, worktreePath);
     const pathToClaudeCodeExecutable = await this.resolveClaudeBinary();
     const mcpAgentToken = await this.mcpAgentTokens.ensureToken(sessionId);
-    const artefactDirectory = !lead && !isAgentSession && taskId
+    const artefactDirectory = !isAgentSession && taskId
       ? await resolveNativeArtefactDirectory(this.db, sessionId, taskId, worktreePath).catch(error => {
           this.logger.warn(`Managed artefact directory unavailable for Claude session ${sessionId}: ${String(error)}`);
           return undefined;
@@ -6718,7 +6704,6 @@ export class ClaudeRuntimeService
       permissionMode: (effectivePlanMode ? 'plan' : effectivePermissionMode) as
         | PermissionMode
         | undefined,
-      ...(lead ? { allowDangerouslySkipPermissions: true } : {}),
       resume:
         claudeSessionId && claudeSessionId !== '-1'
           ? claudeSessionId
@@ -6739,7 +6724,7 @@ export class ClaudeRuntimeService
       // and the per-session context are split at SYSTEM_PROMPT_DYNAMIC_BOUNDARY
       // so the brain stays cacheable across sessions. Normal coding sessions
       // keep the coding preset and append only the session-tool guidance.
-      systemPrompt: lead ? ORCHESTRATOR_INSTRUCTIONS : isAgentSession
+      systemPrompt: isAgentSession
         ? [
             buildMetaAgentPrompt(agentAutonomyMode),
             SYSTEM_PROMPT_DYNAMIC_BOUNDARY,

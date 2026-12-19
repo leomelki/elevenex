@@ -20,7 +20,7 @@ import type { PermissionChoice } from "../conversation.models";
 })
 export class PermissionPickerComponent {
   readonly value = input<string>("ask");
-  /** Accessible name prefix, such as "Autonomy" for a lead. */
+  /** Accessible name prefix. */
   readonly ariaLabel = input("Permissions");
   /** Optional visible prefix shown before the current choice. */
   readonly visibleLabel = input("");

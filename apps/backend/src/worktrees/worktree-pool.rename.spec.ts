@@ -126,7 +126,7 @@ describe('WorktreePoolService.rename (real git)', () => {
     expect(renamed.name).toBe('fix-login-timeout');
     await expect(fs.stat(expected)).resolves.toBeTruthy();
     const list = await git(repoPath, ['worktree', 'list', '--porcelain']);
-    expect(list).toContain(expected);
+    expect(list).toContain(expected.split(path.sep).join('/'));
   });
 
   it('keeps the new name across later pool listings (reconcile must not clobber it)', async () => {

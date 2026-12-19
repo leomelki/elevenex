@@ -97,7 +97,7 @@ export class TaskListComponent {
   readonly filter = input<SessionStatus | null>(null);
   /**
    * Whether this list renders its own Needs you shortcuts. An owner that merges
-   * them with other asks (a lead's decisions) renders one combined area itself.
+   * them with other asks renders one combined area itself.
    */
   readonly attentionShortcuts = input(true);
   readonly showProjects = input(true);

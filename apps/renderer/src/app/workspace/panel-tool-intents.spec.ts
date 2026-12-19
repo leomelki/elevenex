@@ -3,14 +3,8 @@ import { TestBed } from '@angular/core/testing';
 import type { ElevenexBridge } from '@elevenex/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
-import type { Decision } from '../leads/decisions/decision.models';
 import { PanelToolIntents } from './panel-tool-intents';
 import { WorkspaceStore } from './workspace.store';
-
-const decision: Decision = {
-  id: '18', kind: 'approval', lead: { id: '4', title: 'Checkout' }, reviewTaskId: '23', question: 'Merge the reviewed branch?',
-  state: 'open', version: 3, since: 0, brief: null, options: [], blocks: 1,
-};
 
 function setup() {
   const workspace = { scopeId: signal<string | null>('scope-a'), activeProject: signal('all'), offline: signal(false), taskReviewAvailable: signal(true) };
@@ -24,20 +18,13 @@ function setup() {
 }
 
 describe('workspace panel intents', () => {
-  it('sends an inspection with the exact approval and keeps notes and progress local to its version and workspace', () => {
+  it('scopes task tools to the current project and ignores offline requests', () => {
     const { workspace, tools } = setup(), open = vi.fn();
     tools.requests.subscribe(open);
-    tools.editNote(decision, 'Ready to merge.');
-    tools.reviewDecision(decision);
-    expect(open).toHaveBeenCalledWith({ scopeId: 'scope-a', projectId: 'all', tool: 'changes', taskId: 23, decisionId: 18, decisionVersion: 3, leadId: 4 });
-    expect(tools.approvalNote(18, 3)).toBe('Ready to merge.');
-    expect(tools.approvalNote(18, 4)).toBe('');
-    tools.saveReview({ decisionId: 18, version: 3, viewed: 1, total: 3 });
-    workspace.activeProject.set('2');
-    expect(tools.progressFor(18, 3)).toBeNull();
-    expect(tools.approvalNote(18, 3)).toBe('');
+    tools.openTask({ tool: 'changes', taskId: '23' });
+    expect(open).toHaveBeenCalledWith({ scopeId: 'scope-a', projectId: 'all', tool: 'changes', taskId: 23 });
     workspace.offline.set(true);
-    tools.reviewDecision(decision);
+    tools.openTask({ tool: 'code', taskId: '23' });
     expect(open).toHaveBeenCalledTimes(1);
     expect(tools.peek()).toBeNull();
   });

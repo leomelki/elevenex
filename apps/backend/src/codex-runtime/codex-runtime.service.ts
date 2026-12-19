@@ -34,9 +34,6 @@ import { randomUUID } from 'crypto';
 import { and, eq } from 'drizzle-orm';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import { claudeToolInteractions, type SessionAgentSelection } from '../database/schema/index.js';
-import { orchestratorThreadConfig } from './codex-orchestrator-policy.js';
-import { OrchestratorCheckout } from '../orchestrators/checkout.service.js';
-import { ORCHESTRATOR_INSTRUCTIONS } from '../orchestrators/instructions.js';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -266,7 +263,6 @@ export class CodexRuntimeService
     private readonly mcpAgentTokens: McpAgentTokenService,
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Optional() private readonly turnChanges?: TurnChangesService,
-    @Optional() private readonly leadCheckout?: OrchestratorCheckout,
   ) {
     super();
     this.backgroundTerminals = new CodexBackgroundTerminals(
@@ -1611,22 +1607,11 @@ export class CodexRuntimeService
   ): Promise<CodexRuntimeStatePayload> {
     const session = await this.sessionsService.findOne(sessionId);
     const state = this.ensureRuntimeState(sessionId, session.codexSessionId, undefined, session.agentSelection);
-    const lead = session.workspaceRole === 'lead_checkout';
-    const option = lead ? this.codexModels.find(option => option.id === model) : undefined;
-    const disableFast = option?.supportsFastMode !== true && option !== undefined;
-    const effort = option && state.reasoningEffort && !option.reasoningEfforts?.includes(state.reasoningEffort)
-      ? option.reasoningEfforts?.[0] ?? null
-      : undefined;
-    if (session.agentSelection?.provider === 'codex' || lead)
-      this.sessionsService.updateSessionAgentSelection(sessionId, 'codex', {
-        model, ...(disableFast ? { fastMode: false } : {}),
-        ...(effort !== undefined ? { reasoningEffort: effort } : {}),
-      });
+    if (session.agentSelection?.provider === 'codex')
+      this.sessionsService.updateSessionAgentSelection(sessionId, 'codex', { model });
     state.selectedModel = model;
     state.modelExplicitlySelected = Boolean(model);
     state.pendingFastModeDefault = false;
-    if (disableFast) state.fastMode = false;
-    if (effort !== undefined) state.reasoningEffort = effort;
     this.emitRunState(sessionId);
     return this.toRuntimeStatePayload(sessionId, state);
   }
@@ -1719,7 +1704,7 @@ export class CodexRuntimeService
   ): Promise<CodexRuntimeStatePayload> {
     const session = await this.sessionsService.findOne(sessionId);
     const state = this.ensureRuntimeState(sessionId, session.codexSessionId, undefined, session.agentSelection);
-    if (session.agentSelection?.provider === 'codex' || session.workspaceRole === 'lead_checkout')
+    if (session.agentSelection?.provider === 'codex')
       this.sessionsService.updateSessionAgentSelection(sessionId, 'codex', { reasoningEffort: effort });
     state.reasoningEffort = effort;
     this.emitRunState(sessionId);
@@ -1732,8 +1717,6 @@ export class CodexRuntimeService
   ): Promise<CodexRuntimeStatePayload> {
     const session = await this.sessionsService.findOne(sessionId);
     const state = this.ensureRuntimeState(sessionId, session.codexSessionId, undefined, session.agentSelection);
-    if (session.workspaceRole === 'lead_checkout')
-      this.sessionsService.updateSessionAgentSelection(sessionId, 'codex', { fastMode: enabled });
     state.fastMode = enabled;
     state.pendingFastModeDefault = false;
     if (state.sessionMetadata) {
@@ -4486,20 +4469,13 @@ export class CodexRuntimeService
         state.selectedPermissionMode = policy.permissionMode;
         state.planMode = policy.planMode;
       }
-      const isLead = session.workspaceRole === 'lead_checkout';
-      if (isLead) {
-        if (!this.leadCheckout) throw new Error('Lead checkout not available.');
-        await this.leadCheckout.refresh(sessionId, signal);
-        state.planMode = false;
-        state.selectedPermissionMode = 'bypassPermissions';
-      }
       const permissionOptions = state.planMode
         ? {
             sandboxMode: 'read-only' as const,
             approvalPolicy: 'never' as const,
           }
         : this.mapPermissionMode(state.selectedPermissionMode);
-      const artefactDirectory = !isLead && !isMission && session.workspaceId && permissionOptions.sandboxMode !== 'read-only'
+      const artefactDirectory = !isMission && session.workspaceId && permissionOptions.sandboxMode !== 'read-only'
         ? await resolveNativeArtefactDirectory(this.db, sessionId, session.workspaceId, worktreePath)
           .catch(error => {
             this.logger.warn(`Managed artefact directory unavailable for Codex session ${sessionId}: ${String(error)}`);
@@ -4507,7 +4483,7 @@ export class CodexRuntimeService
           })
         : undefined;
       if (signal.aborted) return;
-      const instructions = isLead ? ORCHESTRATOR_INSTRUCTIONS : isMission
+      const instructions = isMission
         ? buildMetaAgentPrompt(session.agentAutonomyMode)
         : artefactDirectory
           ? `${SESSION_TOOL_INSTRUCTIONS}\n\n${nativeArtefactDirectoryInstructions(artefactDirectory)}`
@@ -4545,7 +4521,7 @@ export class CodexRuntimeService
         sandbox: permissionOptions.sandboxMode,
         approvalPolicy: approvalMap[permissionOptions.approvalPolicy],
         approvalsReviewer,
-        config: isLead ? orchestratorThreadConfig(this.elevenexMcpConfig(mcpAgentToken)) : this.elevenexMcpConfig(mcpAgentToken),
+        config: this.elevenexMcpConfig(mcpAgentToken),
       };
 
       const startFreshThread = async (): Promise<string> => {

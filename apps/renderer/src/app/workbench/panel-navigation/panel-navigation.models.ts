@@ -1,12 +1,10 @@
-import type { ProjectHue } from '../../tasks';
-
-/** A panel destination belongs to the current workspace. A null task is the whole lead. */
+/** A panel destination belongs to the current workspace. A null task means no task is selected. */
 export interface PanelPlace {
   readonly taskId: number | null;
   readonly tool: PanelTool;
 }
 
-export type PanelTool = 'tasks' | 'changes' | 'browser' | 'terminal' | 'code' | 'artefacts' | 'apps';
+export type PanelTool = 'changes' | 'browser' | 'terminal' | 'code' | 'artefacts' | 'apps';
 export type PanelBadgeTone = 'running' | 'review' | 'attention' | 'danger';
 
 export interface PanelTarget {
@@ -15,7 +13,6 @@ export interface PanelTarget {
   readonly detail?: string;
   readonly harness?: string;
   readonly mark?: string;
-  readonly hue?: ProjectHue;
   readonly tone?: PanelBadgeTone | 'done';
   /** Omit to use the available workspace tools. An empty list means no tools are available. */
   readonly tools?: readonly PanelTool[];
@@ -29,7 +26,6 @@ export interface PanelToolItem {
 }
 
 export const PANEL_TOOLS: readonly PanelToolItem[] = [
-  { id: 'tasks', label: 'Tasks', icon: 'lead' },
   { id: 'changes', label: 'Changes', icon: 'changes' },
   { id: 'browser', label: 'Browser', icon: 'globe' },
   { id: 'terminal', label: 'Terminal', icon: 'terminal' },

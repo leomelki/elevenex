@@ -2,9 +2,6 @@ import { OpenCodeServer } from '../opencode-runtime/opencode-server.js';
 import { openCodeModel } from '../opencode-runtime/opencode-transcript.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import type {
   CanUseTool,
@@ -19,18 +16,13 @@ import {
 import { resolveCodexBinaryAsync } from '../codex-runtime/codex-binary.js';
 import { PiSessionRuntime } from '../pi-runtime/pi-session-runtime.js';
 import { SettingsService } from '../settings/settings.service.js';
-import {
-  isolatedClaudeOptions,
-  readIsolatedClaude,
-  type IsolatedClaudeRequest,
-} from './isolated-claude.js';
 
 export type TextAgentProvider = 'claude' | 'codex' | 'pi' | 'opencode';
 
 export const DEFAULT_TEXT_GENERATION_TIMEOUT_MS = 60_000;
 
 /** Races even startup/cleanup APIs that do not implement AbortSignal themselves. */
-export function withCancellation<T>(
+function withCancellation<T>(
   promise: Promise<T>,
   signal: AbortSignal,
 ): Promise<T> {
@@ -140,41 +132,6 @@ export class TextAgentGenerationService {
   private readonly logger = new Logger(TextAgentGenerationService.name);
 
   constructor(private readonly settingsService: SettingsService) {}
-
-  /** Separate from generate(): no caller-controlled cwd, tools, settings or session. */
-  async generateIsolatedClaude(
-    request: IsolatedClaudeRequest,
-  ): Promise<string> {
-    const { signal } = request.controller;
-    signal.throwIfAborted();
-    const sdk = await withCancellation(this.loadClaudeSdk(), signal);
-    if (!sdk) throw new Error('Claude SDK unavailable.');
-    const selected =
-      request.model === undefined
-        ? this.settingsService.getAgentProviderDefaults('claude').model
-        : request.model;
-    const cwd = await mkdtemp(join(tmpdir(), 'elevenex-question-'));
-    try {
-      signal.throwIfAborted();
-      const runtime = sdk.query({
-        prompt: request.prompt,
-        options: isolatedClaudeOptions(request, cwd, selected),
-      });
-      try {
-        return await withCancellation(readIsolatedClaude(runtime), signal);
-      } finally {
-        runtime.close();
-      }
-    } finally {
-      // On Windows a closing CLI can briefly retain its cwd handle.
-      await rm(cwd, {
-        force: true,
-        recursive: true,
-        maxRetries: 3,
-        retryDelay: 40,
-      });
-    }
-  }
 
   async generate(
     request: GenerateTextWithAgentRequest,
@@ -701,7 +658,7 @@ export class TextAgentGenerationService {
     }
   }
 
-  protected async loadClaudeSdk(): Promise<{
+  private async loadClaudeSdk(): Promise<{
     query: (typeof import('@anthropic-ai/claude-agent-sdk'))['query'];
   } | null> {
     try {

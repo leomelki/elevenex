@@ -233,7 +233,6 @@ export interface AppSettings {
   agentModelPresets: AgentModelPreset[];
   /** @deprecated Always 0 (unlimited). Retained for older clients. */
   maxWorktreesPerRepo: 0;
-  leadsMaxRunningAgents?: number;
   runTimeLimitHours: number;
   speechToText: SpeechToTextSettings;
   /**
@@ -262,7 +261,6 @@ export interface UpdateAppSettingsInput {
   agentModelPresets?: AgentModelPreset[];
   /** @deprecated Accepted for older clients and ignored. */
   maxWorktreesPerRepo?: number;
-  leadsMaxRunningAgents?: number;
   runTimeLimitHours?: number;
   /** Partial patch; omitted keys keep their stored value. */
   speechToText?: Partial<SpeechToTextSettings> | null;

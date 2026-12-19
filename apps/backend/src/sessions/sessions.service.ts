@@ -27,7 +27,6 @@ import {
 } from 'drizzle-orm';
 import { EventEmitter } from 'events';
 import { assertWorkspaceCanExecute } from '../workspaces/workspace-ownership.js';
-import { isLeadDirectory } from '../workspaces/lead-directory.js';
 import { DRIZZLE, type DrizzleDB } from '../database/database.provider.js';
 import * as schema from '../database/schema/index.js';
 import { PtyManager } from '../terminal/pty-manager.service.js';
@@ -107,8 +106,6 @@ export class SessionsService extends EventEmitter {
     surface?: SessionSurface;
     activeAgentProvider?: AgentProviderId;
     agentSelection?: schema.SessionAgentSelection;
-    /** Harness for a new conversation in a lead directory; ignored elsewhere. */
-    leadAgent?: schema.SessionAgentSelection;
     delegatingSessionId?: number;
     launch?: SessionLaunchRequest;
     signal?: AbortSignal;
@@ -118,18 +115,9 @@ export class SessionsService extends EventEmitter {
     const resolved = await this.resolveSessionWorkspace(dto);
     let sessionName = dto.name;
     const surface = this.normalizeSurface(dto.surface);
-    const hostCheckout = resolved.role === 'lead_checkout';
-    // A lead moving to a new conversation names its next harness explicitly.
-    const hostPreset = hostCheckout && resolved.workspaceId
-      ? dto.leadAgent ?? this.db.select({ agent: schema.orchestrators.leadAgent })
-        .from(schema.orchestrators)
-        .where(eq(schema.orchestrators.checkoutWorkspaceId, resolved.workspaceId))
-        .get()?.agent
-      : undefined;
-    const activeAgentProvider = hostCheckout
-      ? hostPreset?.provider ?? 'codex'
-      : await this.resolveInitialAgentProvider(dto.activeAgentProvider);
-    const agentSelection = hostCheckout ? hostPreset : dto.agentSelection;
+    const activeAgentProvider = await this.resolveInitialAgentProvider(
+      dto.activeAgentProvider,
+    );
     await this.assertFolderAcceptsSession(
       dto.folderId,
       dto.repoId,
@@ -163,10 +151,10 @@ export class SessionsService extends EventEmitter {
       codexSessionId: '-1',
       piSessionPath: '-1',
       hasInjectedWorktreeContext: false,
-      ...(agentSelection && {
-        agentSelection,
-        ...(activeAgentProvider === 'claude' && agentSelection.model !== undefined
-          ? { claudeModelSelection: { model: agentSelection.model } }
+      ...(dto.agentSelection && {
+        agentSelection: dto.agentSelection,
+        ...(activeAgentProvider === 'claude' && dto.agentSelection.model !== undefined
+          ? { claudeModelSelection: { model: dto.agentSelection.model } }
           : {}),
       }),
     };
@@ -226,24 +214,21 @@ export class SessionsService extends EventEmitter {
     if (result.changes) this.emit('session-launch-delivery', { sessionId, delivery });
   }
 
-  /** Keep edits to opted-in sessions and lead sessions durable across cold starts. */
+  /** Keep edits to an opted-in session's selection durable across cold starts. */
   updateSessionAgentSelection(
     id: number,
     provider: AgentProviderId,
     patch: Omit<schema.SessionAgentSelection, 'provider'>,
   ): void {
     const changed = this.db.transaction(tx => {
-      const session = tx.select({ selection: schema.sessions.agentSelection, role: schema.workspaces.role })
-        .from(schema.sessions)
-        .leftJoin(schema.workspaces, eq(schema.workspaces.id, schema.sessions.workspaceId))
-        .where(eq(schema.sessions.id, id)).get();
-      const selection = session?.selection ?? (session?.role === 'lead_checkout' && provider === 'codex' ? { provider } : null);
-      if (selection?.provider !== provider) return;
-      const { model, reasoningEffort, fastMode } = selection;
+      const session = tx.select({ selection: schema.sessions.agentSelection })
+        .from(schema.sessions).where(eq(schema.sessions.id, id)).get();
+      if (session?.selection?.provider !== provider) return;
+      const { model, reasoningEffort, fastMode } = session.selection;
       if (('model' in patch ? patch.model === model : true) &&
           ('reasoningEffort' in patch ? patch.reasoningEffort === reasoningEffort : true) &&
           ('fastMode' in patch ? patch.fastMode === fastMode : true)) return;
-      tx.update(schema.sessions).set({ agentSelection: { ...selection, ...patch } })
+      tx.update(schema.sessions).set({ agentSelection: { ...session.selection, ...patch } })
         .where(eq(schema.sessions.id, id)).run();
       return true;
     }, { behavior: 'immediate' });
@@ -260,7 +245,6 @@ export class SessionsService extends EventEmitter {
     worktreePath?: string;
   }): Promise<{
     workspaceId: number | null;
-    role?: 'task'|'lead_checkout';
     branchName: string;
     worktreePath: string;
   }> {
@@ -277,10 +261,10 @@ export class SessionsService extends EventEmitter {
       }
       const workspace = await this.assertWorkspaceLinked(rows[0]);
 
+      const branchName = await this.resolveCurrentBranch(workspace.path);
       return {
         workspaceId: workspace.id,
-        role:workspace.role,
-        branchName: await this.workspaceBranchName(workspace),
+        branchName: branchName ?? 'detached',
         worktreePath: workspace.path,
       };
     }
@@ -299,8 +283,8 @@ export class SessionsService extends EventEmitter {
       const current = await this.assertWorkspaceLinked(workspace);
       return {
         workspaceId: current.id,
-        role:current.role,
-        branchName: await this.workspaceBranchName(current),
+        branchName:
+          (await this.resolveCurrentBranch(current.path)) ?? 'detached',
         worktreePath: current.path,
       };
     }
@@ -513,7 +497,6 @@ export class SessionsService extends EventEmitter {
         workspaceName: schema.workspaces.name,
         workspaceArchivedAt: schema.workspaces.archivedAt,
         workspaceTaskState: schema.workspaces.taskState,
-        workspaceRole: schema.workspaces.role,
       })
       .from(schema.sessions)
       .innerJoin(schema.repos, eq(schema.sessions.repoId, schema.repos.id))
@@ -533,7 +516,7 @@ export class SessionsService extends EventEmitter {
       repoColor,
       workspaceName,
       workspaceArchivedAt,
-      workspaceTaskState, workspaceRole,
+      workspaceTaskState,
     } = rows[0];
     return this.withInferredActiveAgentProvider({
       ...session,
@@ -542,7 +525,6 @@ export class SessionsService extends EventEmitter {
       workspaceName,
       workspaceArchivedAt,
       workspaceTaskState,
-      ...(workspaceRole === 'lead_checkout' ? {workspaceRole} : {}),
     });
   }
 
@@ -832,8 +814,6 @@ export class SessionsService extends EventEmitter {
     if (session.activeAgentProvider === normalized) {
       return session;
     }
-    if (session.workspaceRole === 'lead_checkout')
-      throw new ConflictException('The harness is fixed for this lead conversation.');
 
     if (this.hasStartedAgentRuntime(session)) {
       throw new BadRequestException(
@@ -1608,16 +1588,17 @@ export class SessionsService extends EventEmitter {
     }
   }
 
-  private async workspaceBranchName(workspace: typeof schema.workspaces.$inferSelect): Promise<string> {
-    if (isLeadDirectory(workspace)) return '';
+  private async resolveCurrentBranch(
+    worktreePath: string,
+  ): Promise<string | null> {
     try {
-      const branch = await worktreeSimpleGit(workspace.path).revparse([
+      const branch = await worktreeSimpleGit(worktreePath).revparse([
         '--abbrev-ref',
         'HEAD',
       ]);
-      return branch.trim() === 'HEAD' ? 'detached' : branch.trim();
+      return branch.trim() === 'HEAD' ? null : branch.trim();
     } catch {
-      return 'detached';
+      return null;
     }
   }
 }

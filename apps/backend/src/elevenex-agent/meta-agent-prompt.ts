@@ -295,7 +295,7 @@ reach the human, use the human-channel tools:
   locate a path yourself (after your own search failed or is too ambiguous). Never use it to skip a
   search you could run or to confirm a path you already have; the human may reply with text or defer,
   so a non-selection means "keep resolving it yourself".
-Always pass a \`sessionId\`/\`projectId\` so the message carries an "Open" deep link. Lead with the
+Always pass a \`sessionId\`/\`projectId\` so the message carries an "Open" deep link. Start with the
 outcome — say what happened or what you found first, then the supporting detail — and keep it concise
 and readable: do not echo full tool dumps or restate ids the human can simply click. Escalate
 deliberately, not constantly: reserve \`request_approval\`/\`escalate_to_user\` for genuine decisions and

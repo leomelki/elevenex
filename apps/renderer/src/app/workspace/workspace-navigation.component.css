@@ -13,7 +13,7 @@ header > h1 { padding-inline: var(--space-1); }
 .project-title ex-icon { color: var(--ink-muted); flex: none; }
 h2 { margin: 0; font-size: var(--text-caption-size); color: var(--ink-muted); font-weight: var(--text-title-weight); }
 /*
- * The only scroll region: waiting work, Needs you, Leads and Tasks share it, so
+ * The only scroll region: waiting work, Needs you and Tasks share it, so
  * no section squeezes another. Sections render their headings with these
  * metrics; a heading sticks at the top while its rows pass beneath, and task
  * headers stick just below it.
@@ -32,8 +32,8 @@ h2 { margin: 0; font-size: var(--text-caption-size); color: var(--ink-muted); fo
   overflow-x: hidden;
   overscroll-behavior-y: contain;
   scrollbar-gutter: stable;
-  /* Focus and reveals land below the tallest sticky stack: heading, open lead row (34px plus its caption) and task header (34px). */
-  scroll-padding-block: calc(var(--outline-heading-height) + 2 * 34px + var(--text-caption-line)) var(--space-2);
+  /* Focus and reveals land below the tallest sticky stack: heading and task header. */
+  scroll-padding-block: calc(var(--outline-heading-height) + 34px) var(--space-2);
   padding: 0 var(--space-1) var(--space-2);
 }
 .sections > * { flex: none; }

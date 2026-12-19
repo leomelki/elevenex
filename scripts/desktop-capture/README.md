@@ -126,13 +126,11 @@ those surfaces. Await the child feature's usable state before yielding. DOM and
 accessibility diagnostics still describe the trusted shell; native feature smoke
 checks must inspect the isolated child separately.
 
-## Motion
+### Task panel navigation
 
-`scenarios/leads.mjs` uses the `/leads` preview to verify the lead composition in both themes: the
-1440×900 density budget with 40 leads (the shell sized without the preview's chrome), the Activity
-line, the exact recorded choice, the keyboard-only Needs you queue with auto-advance and focus, a
-deliberate merge approval, a failed save with Retry, a conflict, a withdrawal, the empty queue, a
-narrow window and reduced motion. Run it with `--url http://127.0.0.1:4310`.
+With the preview server running, use `pnpm desktop:capture scripts/desktop-capture/scenarios/task-panel-navigation.mjs --url http://127.0.0.1:4310/connected-workspace`. The scenario searches for a different task, opens Changes, pins that panel while switching conversations, then unpins it and checks keyboard access in both themes.
+
+## Motion
 
 `scenarios/artefacts.mjs` uses the `/artefacts` preview to verify the production
 panel, chart deep links, zoom, expanded folders and a selected-text reference in

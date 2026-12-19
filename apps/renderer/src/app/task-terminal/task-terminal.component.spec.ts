@@ -75,7 +75,7 @@ describe('Task terminal panel lifecycle', () => {
     expect(bridge.taskTerminalCreate).not.toHaveBeenCalled();
   });
 
-  it('selects an existing user terminal from the whole-lead list without starting another shell', async () => {
+  it('selects an existing user terminal from a task link without starting another shell', async () => {
     const { fixture, component, bridge } = setup([terminal(1), terminal(1, 2)]);
     fixture.componentRef.setInput('link', { scopeId: 'scope', taskId: 1, terminalId: 2 });
     fixture.componentRef.setInput('visible', true);

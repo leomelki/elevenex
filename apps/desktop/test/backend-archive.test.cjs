@@ -114,7 +114,9 @@ test('runtime archives built from an accepted stage install, and links fail the 
   assert.equal(await readFile(join(root, 'installed/backend/bin/Elevenex Agent.app/Contents/MacOS/Elevenex Agent'), 'utf8'), 'agent');
 
   // The desktop installer rejects these tar entries, so the build must name them.
-  await symlink('Elevenex Agent.app/Contents/MacOS/Elevenex Agent', join(backend, 'bin/task-app-macos'));
+  const alias = join(backend, 'bin/task-app-macos');
+  if (process.platform === 'win32') await symlink(bundle, alias, 'junction');
+  else await symlink('Elevenex Agent.app/Contents/MacOS/Elevenex Agent', alias);
   await link(join(backend, 'main.cjs'), join(backend, 'main-copy.cjs'));
   assert.throws(() => validateArchivableTree(backend), error =>
     /bin[\\/]task-app-macos \(symlink\)/.test(error.message) && /hard link to main/.test(error.message));

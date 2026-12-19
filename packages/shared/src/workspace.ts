@@ -9,14 +9,6 @@ export interface WorkspacePageQuery {
   readonly limit?: number;
   readonly cursor?: string;
 }
-export interface WorkspaceProjectQuery extends WorkspacePageQuery {
-  /**
-   * Lead-aware attention badges (engines advertising `WorkspaceRevision.leads`):
-   * routed questions belong to their lead; open decisions and failing leads are
-   * yours. Omit it to keep ordinary session attention.
-   */
-  readonly leadAttention?: true;
-}
 export interface WorkspaceProject {
   readonly id: number;
   readonly name: string;
@@ -44,8 +36,6 @@ export interface WorkspaceProjectDetail {
   readonly repositories: WorkspacePage<WorkspaceRepository>;
 }
 export interface WorkspaceTask {
-  readonly ownerOrchestratorId?: number | null;
-  readonly ownershipVersion?: number;
   /** The creating agent may close this task after collecting its result. */
   readonly temporary?: true;
   /** Optional for older runtimes; counts repositories in this task's project. */
@@ -98,9 +88,6 @@ export interface WorkspaceTaskSetupIssue {
   readonly workspaceRecovery?: 'prepare' | 'restore-branch' | 'new-workspace';
 }
 export interface WorkspaceSession {
-  readonly waitingOn?: 'lead';
-  readonly quietSinceMs?: number;
-  readonly longCommand?: { readonly command: string; readonly startedAt: string };
   /** Engine permits permanent removal only before any conversation starts. */
   readonly canDelete?: boolean;
   readonly parentSessionId?: number | null;
@@ -313,10 +300,6 @@ export interface WorkspaceRevision {
   readonly taskArtefacts?: true;
   readonly artefactChanges?: readonly { readonly revision: number; readonly taskId: number }[];
   readonly sessionPriority?: true;
-  readonly leads?: true;
-  readonly leadsRevision?: number;
-  /** Complete changes since from, or omitted if the window must reconcile its visible pages. */
-  readonly leadChanges?: { readonly from: number; readonly ids: readonly number[]; readonly decisions: boolean; readonly closed: boolean };
   readonly sessionNesting?: true;
   readonly sessionNestingOrder?: true;
   readonly sessionArchive?: true;

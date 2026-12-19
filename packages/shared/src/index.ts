@@ -42,7 +42,7 @@ import type { TaskReviewRead, TaskReviewPage, TaskReviewFileRead, TaskReviewFile
 export type * from './task-review';
 export { isTaskReviewComparison, isTaskReviewPath, TASK_REVIEW_CONTEXT_LINES } from './task-review';
 import type { WorkspaceCommitPreview, WorkspaceCommitQuery } from './workspace-commit';
-import type { WorkspaceRevision, WorkspaceRevisionWait, WorkspaceMoveSession, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceClosePreview, WorkspaceGitSummary, WorkspaceGitAction, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceFolder, WorkspaceFolderQuery, WorkspacePage, WorkspaceProjectPage, WorkspaceProjectQuery, WorkspaceProjectDetail, WorkspaceRenameTask, WorkspaceSession, WorkspaceSessionPage, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskRecovery, WorkspaceTaskQuery, WorkspaceUpdateProject } from './workspace';
+import type { WorkspaceRevision, WorkspaceRevisionWait, WorkspaceMoveSession, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceClosePreview, WorkspaceGitSummary, WorkspaceGitAction, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceFolder, WorkspaceFolderQuery, WorkspacePage, WorkspacePageQuery, WorkspaceProjectPage, WorkspaceProjectDetail, WorkspaceRenameTask, WorkspaceSession, WorkspaceSessionPage, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskRecovery, WorkspaceTaskQuery, WorkspaceUpdateProject } from './workspace';
 export type * from './workspace';
 export { isWorkspacePriorityStatus, WORKSPACE_ARCHIVE_AGENT_LIMIT, WORKSPACE_BRANCH_NAME_LIMIT, WORKSPACE_BRANCH_REF_LIMIT } from './workspace';
 export * from './workspace-project-image';
@@ -73,13 +73,7 @@ export interface GitStatus {
   readonly mock: true;
 }
 
-export * from './leads';
-export * from './lead-messages';
-export { readLeadChatCards } from './lead-chat';
-import type { LeadInvokeContracts, LeadBridge } from './leads';
-export * from './lead-notifications';
-import type { LeadNotificationBridge, LeadNotificationEventContracts, LeadNotificationInvokeContracts } from './lead-notifications';
-export interface InvokeContracts extends LeadInvokeContracts, LeadNotificationInvokeContracts {
+export interface InvokeContracts {
   'task-artefact:list': { args: [scopeId: string, taskId: number, after?: number]; result: BackendResult<TaskArtefactPage> };
   'task-artefact:versions': { args: [scopeId: string, taskId: number, id: string, after?: number]; result: BackendResult<TaskArtefactPage> };
   'task-artefact:open': { args: [scopeId: string, address: TaskArtefactAddress, requestId: string]; result: BackendResult<TaskArtefactView> };
@@ -197,7 +191,7 @@ export interface InvokeContracts extends LeadInvokeContracts, LeadNotificationIn
   'workspace:wait': { args: [scopeId: string, input: WorkspaceRevisionWait]; result: BackendResult<WorkspaceRevision> };
   'workspace:cancel-wait': { args: [scopeId: string, requestId: string]; result: void };
   'workspace:revision': { args: [scopeId: string]; result: BackendResult<WorkspaceRevision> };
-  'workspace:projects': { args: [scopeId: string, input: WorkspaceProjectQuery]; result: BackendResult<WorkspaceProjectPage> };
+  'workspace:projects': { args: [scopeId: string, input: WorkspacePageQuery]; result: BackendResult<WorkspaceProjectPage> };
   'workspace:project-name-availability': { args: [scopeId: string, name: string]; result: BackendResult<{ readonly available: boolean }> };
   'workspace:project': { args: [scopeId: string, input: number]; result: BackendResult<WorkspaceProjectDetail> };
   'workspace:tasks': { args: [scopeId: string, input: WorkspaceTaskQuery]; result: BackendResult<WorkspacePage<WorkspaceTask>> };
@@ -247,7 +241,7 @@ export interface InvokeContracts extends LeadInvokeContracts, LeadNotificationIn
   'remote:open-local-network-settings': { args: []; result: void };
 }
 
-export interface EventContracts extends LeadNotificationEventContracts {
+export interface EventContracts {
   'task-app:frame': TaskAppFrame;
   'task-app:closed': TaskAppClosed;
   'session-chat:stream': SessionChatStreamEvent;
@@ -279,7 +273,7 @@ export type Subscribe = <C extends keyof EventContracts>(
 ) => () => void;
 
 /** The entire public preload API; raw IPC and Electron events stay private. */
-export interface ElevenexBridge extends LeadBridge, LeadNotificationBridge {
+export interface ElevenexBridge {
   taskAppsRead?(scopeId: string, taskId: number): Promise<BackendResult<readonly TaskAppRun[]>>;
   taskAppOutput?(scopeId: string, taskId: number, runId: string): Promise<BackendResult<string>>;
   taskAppApprove?(scopeId: string, taskId: number, runId: string): Promise<BackendResult<void>>;
@@ -413,7 +407,7 @@ export interface ElevenexBridge extends LeadBridge, LeadNotificationBridge {
   taskArtefactOpen(scopeId: string, address: TaskArtefactAddress, requestId: string): Promise<BackendResult<TaskArtefactView>>;
   taskArtefactRelease(scopeId: string, requestId: string): Promise<void>;
   workspaceRevision(scopeId: string): Promise<BackendResult<WorkspaceRevision>>;
-  workspaceProjects(scopeId: string, input: WorkspaceProjectQuery): Promise<BackendResult<WorkspaceProjectPage>>;
+  workspaceProjects(scopeId: string, input: WorkspacePageQuery): Promise<BackendResult<WorkspaceProjectPage>>;
   workspaceProjectNameAvailability(scopeId: string, name: string): Promise<BackendResult<{ readonly available: boolean }>>;
   workspaceProject(scopeId: string, input: number): Promise<BackendResult<WorkspaceProjectDetail>>;
   workspaceTasks(scopeId: string, input: WorkspaceTaskQuery): Promise<BackendResult<WorkspacePage<WorkspaceTask>>>;

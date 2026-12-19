@@ -450,8 +450,9 @@ export class TaskWorktreeAllocator {
     let listed = await this.worktrees.listWorktrees(repoPath, {
       includeMissing: true,
     });
-    const previous =
-      task.path && listed.find((entry) => entry.path === task.path);
+    // Git for Windows reports forward slashes even when the pool stored native paths.
+    const checkout = task.path && path.resolve(task.path);
+    const previous = checkout && listed.find((entry) => path.resolve(entry.path) === checkout);
     if (branch && previous && (await isMissingWorktreePath(previous.path))) {
       const lockedCheckoutError = () =>
         new ConflictException({
@@ -467,7 +468,7 @@ export class TaskWorktreeAllocator {
         .from(schema.taskReservations)
         .where(
           and(
-            eq(schema.taskReservations.path, previous.path),
+            inArray(schema.taskReservations.path, [task.path, previous.path]),
             ne(schema.taskReservations.taskId, task.id),
           ),
         );
@@ -477,7 +478,7 @@ export class TaskWorktreeAllocator {
         .from(schema.workspaces)
         .where(
           and(
-            eq(schema.workspaces.path, previous.path),
+            inArray(schema.workspaces.path, [task.path, previous.path]),
             eq(schema.workspaces.linkStatus, 'linked'),
             eq(schema.workspaces.isDefault, false),
             ne(schema.workspaces.id, task.id),

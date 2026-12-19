@@ -17,6 +17,7 @@ import {
   desc,
   eq,
   gt,
+  inArray,
   isNull,
   isNotNull,
   lt,
@@ -41,7 +42,7 @@ import { TaskGitService, taskBranchSlug } from './task-git.service.js';
 import { TaskWorktreeAllocator } from './task-worktree-allocator.service.js';
 import { TaskAppHost, type AppLaunch } from '../task-apps/task-app-host.js';
 import { AppSetupError } from '../task-apps/app-setup-error.js';
-import { TaskSetup } from './task.types.js';
+import { TASK_CHECKOUT_MODES, type TaskSetup } from './task.types.js';
 import {
   prepareTaskMissingConversation,
   taskRecoveryCandidates,
@@ -53,7 +54,6 @@ import {
   refreshWorkspaceCheckout,
 } from '../workspaces/workspace-ownership.js';
 import { compareWorkspaceOrder } from '../workspaces/workspace-order.js';
-import { isLeadDirectory } from '../workspaces/lead-directory.js';
 import { isMissingWorktreePath } from '../worktrees/worktree-path.js';
 import {
   MISSING_WORKTREE_ERROR,
@@ -286,7 +286,7 @@ export class TasksService
       }
       if (task.taskState === 'preparing') this.schedule(task.id);
       else if (task.taskState === 'finishing')
-        void this.finish(task.id, true, undefined, { leadCheckout: task.role === 'lead_checkout' }).catch((error) =>
+        void this.finish(task.id, true).catch((error) =>
           this.logger.error(`Could not finish task ${task.id}`, error),
         );
       else if (task.taskState === 'releasing')
@@ -337,7 +337,8 @@ export class TasksService
         .from(schema.workspaces)
         .where(eq(schema.workspaces.id, id))
     )[0];
-    if (!task || task.isDefault) throw new NotFoundException('Task not found.');
+    if (!task || task.isDefault || !TASK_CHECKOUT_MODES.some(mode => mode === task.checkoutMode))
+      throw new NotFoundException('Task not found.');
     return task;
   }
 
@@ -347,7 +348,6 @@ export class TasksService
     // Migrated tasks retain their identity. Observe their branch once, on demand,
     // rather than scanning every checkout during backend startup.
     if (
-      task.role === 'task' &&
       !task.taskConfig &&
       !task.taskBranch &&
       !task.startingCommit &&
@@ -476,6 +476,7 @@ export class TasksService
                   eq(schema.workspaces.id, cursor),
                   eq(schema.workspaces.repoId, repoId),
                   eq(schema.workspaces.isDefault, false),
+                  inArray(schema.workspaces.checkoutMode, TASK_CHECKOUT_MODES),
                   isNull(schema.workspaces.archivedAt),
                 ),
               )
@@ -489,7 +490,7 @@ export class TasksService
         and(
           eq(schema.workspaces.repoId, repoId),
           eq(schema.workspaces.isDefault, false),
-          eq(schema.workspaces.role, 'task'),
+          inArray(schema.workspaces.checkoutMode, TASK_CHECKOUT_MODES),
           state === 'finished'
             ? isNotNull(schema.workspaces.archivedAt)
             : isNull(schema.workspaces.archivedAt),
@@ -598,7 +599,7 @@ export class TasksService
     return { task, timedOut: timedOut && task.taskState === 'preparing' };
   }
 
-  async create(repoId: number, input: TaskSetup, temporaryCreatorId?: number, ownerOrchestratorId?: number) {
+  async create(repoId: number, input: TaskSetup, temporaryCreatorId?: number) {
     const repo = await this.repo(repoId);
     await this.projects.assertProjectIsActive(repo.projectId);
     const existing = (
@@ -609,7 +610,6 @@ export class TasksService
     )[0];
     const creatorId = temporaryCreatorId ?? null;
     if (existing) {
-      if (existing.role !== 'task') throw new ConflictException('This request belongs to a different workflow.');
       if (existing.repoId !== repoId)
         throw new ConflictException('This request belongs to another repository.');
       if (existing.taskCreatedBySessionId !== creatorId)
@@ -635,7 +635,6 @@ export class TasksService
         linkStatus: 'unlinked',
         taskState: 'preparing',
         taskRequestId: input.requestId,
-        ...(ownerOrchestratorId !== undefined ? { ownerOrchestratorId, ownershipVersion: 1 } : {}),
         taskCreatedBySessionId: creatorId,
         taskTemporary: creatorId !== null,
         taskConfig: JSON.stringify(setup),
@@ -652,7 +651,7 @@ export class TasksService
           .from(schema.workspaces)
           .where(eq(schema.workspaces.taskRequestId, input.requestId))
       )[0];
-    if (!task || task.role !== 'task' || task.repoId !== repoId || task.taskCreatedBySessionId !== creatorId)
+    if (!task || task.repoId !== repoId || task.taskCreatedBySessionId !== creatorId)
       throw new ConflictException('Could not reserve the task request.');
     this.schedule(task.id);
     this.navigationEvents?.invalidate();
@@ -665,7 +664,6 @@ export class TasksService
     expectedFailure?: string | null,
   ) {
     const task = await this.record(id);
-    if (isLeadDirectory(task)) throw new ConflictException('Retry this conversation from its lead.');
     const repo = await this.repo(task.repoId);
     const key = await this.git.repositoryKey(repo.path);
     return this.git.exclusive(key, () =>
@@ -1041,11 +1039,7 @@ export class TasksService
         setup.localBranch = remote
           ? remote.branch
           : setup.branchName.replace(/^refs\/heads\//, '');
-        // A lead starts from a fully qualified default ref and checks out the
-        // resolved commit detached. Its bookkeeping name is never attached.
-        const leadSnapshot = task.role === 'lead_checkout' && setup.mode === 'existing' && setup.checkoutMode === 'snapshot' &&
-          (base.startsWith('refs/heads/') || (base.startsWith('refs/remotes/') && remote !== null));
-        if (!leadSnapshot) await this.git.validateBranch(repo.path, setup.localBranch);
+        await this.git.validateBranch(repo.path, setup.localBranch);
         if (setup.mode === 'new') setup.baseRef = base;
         if (
           remote &&
@@ -1065,7 +1059,7 @@ export class TasksService
               canSnapshot: true,
             });
         }
-        if (setup.mode === 'existing' && !remote && !leadSnapshot) {
+        if (setup.mode === 'existing' && !remote) {
           if (!(await this.git.hasLocalBranch(repo.path, setup.localBranch)))
             throw new ConflictException({
               code: 'branch_missing',
@@ -1194,12 +1188,6 @@ export class TasksService
         desiredBranch: null,
         taskConfig: JSON.stringify(setup),
       });
-      // The lead launcher opens and configures its host conversation. Keep
-      // that work outside the repository checkout lease.
-      if (current.role === 'lead_checkout') {
-        this.branches.invalidateCache(repo.path);
-        return;
-      }
       const sessions = await this.db
         .select()
         .from(schema.sessions)
@@ -1282,15 +1270,7 @@ export class TasksService
     });
   }
 
-  /**
-   * Counts running work that would block finishing. `excludedSessionIds` are
-   * sessions the caller is entitled to stop (its own turn, or a lead's agents);
-   * finishing archives and stops them with the task.
-   */
-  async finishPreview(
-    id: number,
-    excludedSessionIds: ReadonlySet<number> = new Set(),
-  ) {
+  async finishPreview(id: number, excludeSessionId?: number) {
     const task = await this.record(id);
     const sessions = await this.db
       .select()
@@ -1319,7 +1299,7 @@ export class TasksService
       ...(apps ? { apps } : {}),
       agents: sessions.filter(
         (session) =>
-          !excludedSessionIds.has(session.id) &&
+          session.id !== excludeSessionId &&
           session.status !== 'archived' &&
           !this.sessionIsIdle(session.id),
       ).length,
@@ -1331,7 +1311,6 @@ export class TasksService
   /** MCP self-finish: consent is checked by the tool; no caller is stopped here. */
   async finishAfterTurn(id: number, sessionId: number, confirmStop = false) {
     const task = await this.record(id);
-    if(task.role==='lead_checkout')throw new ConflictException('Close the lead to release its checkout.');
     const repo = await this.repo(task.repoId);
     await this.projects.assertProjectIsActive(repo.projectId);
     const key = await this.git.repositoryKey(repo.path);
@@ -1362,7 +1341,7 @@ export class TasksService
         throw new ConflictException(
           'Another conversation has already scheduled this task for finishing.',
         );
-      const running = await this.finishPreview(id, new Set([sessionId]));
+      const running = await this.finishPreview(id, sessionId);
       if (
         !confirmStop &&
         (running.agents || running.terminals || running.actions || running.apps)
@@ -1494,20 +1473,12 @@ export class TasksService
     afterTurn?: FinishRequest,
     options: {
       readonly allowArchivedProject?: boolean;
-      readonly leadCheckout?: boolean;
       readonly confirmedApps?: number;
       readonly agent?: { readonly sessionId: number; readonly userRequested: boolean };
-      /**
-       * Sessions the caller may stop without `confirmStop`, such as a lead's
-       * assigned agents. Their hook activity can lag an interrupt or report
-       * background work, so they never block; finishing archives and stops them.
-       */
-      readonly stopSessionIds?: ReadonlySet<number>;
     } = {},
   ) {
     const afterSessionId = afterTurn?.sessionId;
     const task = await this.record(id);
-    if (task.role === 'lead_checkout' && !options.leadCheckout) throw new ConflictException('Close the lead to release its checkout.');
     if (task.archivedAt) {
       this.finishRequests.delete(id);
       this.idleFinishRequests.delete(id);
@@ -1518,8 +1489,7 @@ export class TasksService
     // tasks. Ordinary task actions retain their archived-project restriction.
     if (!options.allowArchivedProject)
       await this.projects.assertProjectIsActive(repo.projectId);
-    const directoryHost = isLeadDirectory(task);
-    const key = directoryHost ? `lead-directory:${id}` : await this.git.repositoryKey(repo.path);
+    const key = await this.git.repositoryKey(repo.path);
     return this.git.exclusive(key, async () => {
       const current = await this.record(id);
       if (current.archivedAt) {
@@ -1546,7 +1516,7 @@ export class TasksService
           throw new ConflictException('This task already has a scheduled finish.');
         await this.assertTemporaryCheckoutClean(current, repo, key);
       }
-      const running = await this.finishPreview(id, options.stopSessionIds);
+      const running = await this.finishPreview(id);
       if (options.confirmedApps !== undefined && (running.apps ?? 0) > options.confirmedApps)
         throw new ConflictException('Running apps have changed. Check the close preview in an Apps-capable desktop before closing the task.');
       if (afterSessionId !== undefined) {
@@ -1650,7 +1620,7 @@ export class TasksService
           for (const action of await this.actions.listByWorktree(current.path, true))
             await this.actions.stop(action.id, true);
         }
-        let released = directoryHost || current.linkStatus !== 'linked';
+        let released = current.linkStatus !== 'linked';
         let retentionReason: { code: string; message: string } | null = null;
         let finalCommit = current.finalCommit;
         let taskBranch = current.taskBranch;
@@ -1741,10 +1711,8 @@ export class TasksService
               }
             : {}),
         });
-        if (!directoryHost) {
-          this.branches.invalidateCache(repo.path);
-          releaseGitWorktreeCaches(current.path);
-        }
+        this.branches.invalidateCache(repo.path);
+        releaseGitWorktreeCaches(current.path);
         return this.get(id);
       } catch (error) {
         await this.update(id, {
@@ -1761,7 +1729,6 @@ export class TasksService
   }
 
   private assertReleaseAllowed(current: Task) {
-    if (isLeadDirectory(current)) throw new ConflictException('This lead has no worktree to release.');
     if (current.archivedAt)
       throw new ConflictException(
         'Reopen this task before releasing its worktree.',
@@ -2217,7 +2184,6 @@ export class TasksService
 
   async reopen(id: number) {
     const task = await this.record(id);
-    if (isLeadDirectory(task)) throw new ConflictException('Open this conversation from its lead.');
     const repo = await this.repo(task.repoId);
     await this.projects.assertProjectIsActive(repo.projectId);
     if (!task.archivedAt) return this.get(id);
@@ -2290,7 +2256,6 @@ export class TasksService
   ) {
     setup.preparationStage = stage;
     await this.update(id, { taskConfig: JSON.stringify(setup) }, 'preparing');
-    this.navigationEvents?.emit('task-preparation-stage', id);
     this.navigationEvents?.invalidate();
   }
 
@@ -2324,7 +2289,6 @@ export class TasksService
           .run();
       return result.changes;
     });
-    if(changed && values.archivedAt)this.navigationEvents?.emit('orchestrator-task-closed',id);
     if (
       changed &&
       (values.taskState || 'archivedAt' in values || 'name' in values)

@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { LEAD_HOST_PROVIDERS } from '@elevenex/shared';
 import { defineTool } from '../../tool-registry/tool.types.js';
 
 export const listAgentHarnessesTool = defineTool({
@@ -23,7 +22,6 @@ export const listAgentHarnessesTool = defineTool({
             provider: info.id,
             name: info.displayName,
             nativeSubagents: info.capabilities.subagents,
-            canHostLead: LEAD_HOST_PROVIDERS.some(provider => provider === info.id),
           })),
         },
         nextStep:
@@ -42,7 +40,6 @@ export const listAgentHarnessesTool = defineTool({
     return {
       data: {
         provider: catalog.provider,
-        canHostLead: LEAD_HOST_PROVIDERS.some(provider => provider === catalog.provider),
         providerDefaultModelId: catalog.providerDefaultModelId,
         supportsModelSelection: catalog.supportsModelSelection,
         reasoningEfforts: catalog.reasoningEfforts,

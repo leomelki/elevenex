@@ -25,7 +25,7 @@ header {
   justify-content: flex-end;
 }
 /*
- * Shrink order (plan §9.6): the diff stat hides first, then the branch collapses
+ * Shrink order: the diff stat hides first, then the branch collapses
  * to its icon, and the title shrinks last. While the branch can still yield, the
  * title doesn't flex at all (a fractional share would ellipsize it); it is only
  * capped so a very long title leaves room for its neighbours.

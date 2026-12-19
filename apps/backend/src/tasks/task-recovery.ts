@@ -15,6 +15,7 @@ import {
   sql,
 } from 'drizzle-orm';
 import type { DrizzleDB } from '../database/database.provider.js';
+import { TASK_CHECKOUT_MODES } from './task.types.js';
 import { sessions, workspaces } from '../database/schema/index.js';
 
 function missingInitialConversation(db: DrizzleDB) {
@@ -56,7 +57,6 @@ export async function* taskRecoveryCandidates(
   const query = db
     .select({
       id: workspaces.id,
-      role: workspaces.role,
       taskState: workspaces.taskState,
       taskError: workspaces.taskError,
       taskFinishRequest: workspaces.taskFinishRequest,
@@ -67,6 +67,7 @@ export async function* taskRecoveryCandidates(
         gt(workspaces.id, sql.placeholder('cursor')),
         lte(workspaces.id, newest.id),
         isNull(workspaces.archivedAt),
+        inArray(workspaces.checkoutMode, TASK_CHECKOUT_MODES),
         or(
           inArray(workspaces.taskState, ['finishing', 'releasing']),
           and(

@@ -77,12 +77,6 @@ export class SessionChatReviewComponent {
   });
   private readonly reader = inject(ReviewReader);
   protected readonly metadata = new ReviewFilePages(this.reader, inject(ReviewViewedFiles, { optional: true }));
-  /** Approval progress applies to the complete branch comparison at its current revision. */
-  readonly reviewProgress = computed(() => {
-    const page = this.page();
-    return page && !page.guard && !this.busy() && !this.unreachable() && !this.query() && this.comparison() === 'branch'
-      ? { viewed: this.metadata.viewedCount(), total: page.total, head: page.head ?? null } : null;
-  });
   readonly files = this.metadata.files;
   protected readonly detachable = !!this.reader.bridge?.taskReviewOpenWindow;
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;

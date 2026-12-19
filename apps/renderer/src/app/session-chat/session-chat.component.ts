@@ -1,8 +1,8 @@
-import { taskAppLinkId, taskTerminalLinkId, type ChatExchange } from '../conversation';
+import { taskAppLinkId, taskTerminalLinkId } from '../conversation';
 import type { SessionChatSlashItem } from '@elevenex/shared';
 import { elementMarkersIn, parseTaskArtefactLink, SESSION_CHAT_PROMPT_LIMIT, type BrowserElementSnapshot, type DelegatedSessionWork, type SessionAgentReference, type TaskArtefactAddress } from '@elevenex/shared';
 import { OpensWhenBackComponent } from '../machines';
-import { DOCUMENT, NgTemplateOutlet } from '@angular/common';
+import { DOCUMENT } from '@angular/common';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { SessionChatAttachments } from './session-chat-attachments';
 import { SessionChatMedia } from './session-chat-media';
@@ -15,7 +15,6 @@ import {
   DestroyRef,
   ElementRef,
   Injector,
-  TemplateRef,
   computed,
   effect,
   inject,
@@ -29,7 +28,6 @@ import {
 import {
   ApprovalCardComponent,
   AgentUsageNoticeComponent,
-  AgentPickerComponent,
   AgentMarkComponent,
   ChatComponent,
   ChatLoadingComponent,
@@ -80,26 +78,6 @@ import { sameBackendData } from '../backend/same-backend-data';
 import { SessionAgentTurnProjection } from './session-agent-turns';
 import { MAX_NATIVE_AGENTS_PER_CONVERSATION, type NativeAgentNavigation } from './native-agent-navigation';
 
-/** The agent and readiness for a host's next conversation, chosen in this chat's composer. */
-export interface HostContinuation {
-  readonly agent: AgentConfig;
-  readonly harnesses: readonly AgentHarness[];
-  readonly modelsLoading: boolean;
-  readonly modelsError: string;
-  readonly modelsRefreshAvailable: boolean;
-  readonly reasoningAvailable: boolean;
-  readonly fastAvailable: boolean;
-  /** The next agent is known; Start stays disabled until then. */
-  readonly ready: boolean;
-  readonly busy: boolean;
-}
-export type HostContinuationIntent =
-  | { readonly kind: 'open' }
-  | { readonly kind: 'agent'; readonly agent: AgentConfig }
-  | { readonly kind: 'refresh' }
-  | { readonly kind: 'cancel' }
-  | { readonly kind: 'start'; readonly note: string };
-
 export interface AgentChatFocus {
   readonly selection: ChatSelection;
   readonly action: AgentWorkIntent['action'];
@@ -129,8 +107,6 @@ function limitFor(limits: readonly AgentPlanLimit[], model: string): { limit?: A
     ChatComponent,
     ChatLoadingComponent,
     ComposerComponent,
-    NgTemplateOutlet,
-    AgentPickerComponent,
     ApprovalCardComponent,
     AgentUsageNoticeComponent,
     AgentMarkComponent,
@@ -180,11 +156,7 @@ export class SessionChatComponent {
   readonly creationCheck = output<void>();
   readonly creationDiscard = output<void>();
   readonly archived = input(false);
-  /** The host owns normal messaging. Keep inspection and agent controls, without a second input path. */
-  readonly hostManagesMessages = input(false);
   readonly artefactsAvailable = input(true);
-  /** Other tasks whose saved artefacts the conversation host can open. */
-  readonly allowsArtefactsFromTask = input<((taskId: number) => boolean) | null>(null);
   readonly workspaceUnavailable = input(false);
   readonly active = input(true);
   readonly machineName = input('the machine');
@@ -199,43 +171,6 @@ export class SessionChatComponent {
   readonly agentSessionRequested = output<{ readonly source: ChatSelection; readonly intent: AgentWorkIntent & { readonly target: { readonly kind: 'session'; readonly session: SessionAgentReference } } }>();
   readonly nativeSidebar = input(false);
   readonly nativeAgent = input<NativeAgentNavigation | null>(null);
-  /**
-   * Optional owner re-presentation of exchanges (a lead folds silent update
-   * turns). Pure: it receives the projected list and returns exchanges with
-   * `projection` set; the templates render the owner's rows.
-   */
-  /**
-   * Context for a pending question or permission, shown above its card: for a
-   * led agent, who else is answering it. The card stays answerable here.
-   */
-  readonly requestNote = input<{ readonly text: string; readonly action?: string } | null>(null);
-  readonly requestNoteAction = output<void>();
-  /**
-   * A lead's host conversation uses the lead's persisted autonomy in place
-   * of the conversation's native Plan/Code, permission and preset controls.
-   */
-  readonly hostControls = input<{ readonly label: string; readonly value: string; readonly choices: readonly PermissionChoice[]; readonly busy: boolean } | null>(null);
-  readonly hostControlChange = output<string>();
-  /**
-   * The host can continue in a new conversation: the agent menu offers Fork to…
-   * for another harness and Compact once context fills up. Either asks to `open`.
-   */
-  readonly continuationAvailable = input(false);
-  /**
-   * While set, the composer writes the new conversation's first message with
-   * the host's next agent; Send and Start now emit `start` instead of sending here.
-   */
-  readonly continuation = input<HostContinuation | null>(null);
-  readonly continuationIntent = output<HostContinuationIntent>();
-  /** Why an archived conversation can't take messages, when restoring it isn't the way back. */
-  readonly archivedPlaceholder = input('');
-  /** The idle composer's placeholder; empty keeps the agent wording (hosts such as a lead name who reads it). */
-  readonly messagePlaceholder = input('');
-  /** One quiet line above the composer, such as who else sees what you send. */
-  readonly composerNote = input('');
-  readonly exchangeProjection = input<((exchanges: readonly ChatExchange[]) => readonly ChatExchange[]) | null>(null);
-  readonly exchangeBefore = input<TemplateRef<{ readonly $implicit: ChatExchange }> | null>(null);
-  readonly exchangeAfter = input<TemplateRef<{ readonly $implicit: ChatExchange }> | null>(null);
   readonly nativeAgentsObserved = output<{ readonly source: ChatSelection; readonly agents: readonly NativeAgentNavigation[]; readonly history: string }>();
   readonly nativeAgentRequested = output<{ readonly source: ChatSelection; readonly agent: NativeAgentNavigation }>();
   readonly nativeAgentClosed = output<void>();
@@ -251,7 +186,7 @@ export class SessionChatComponent {
   readonly fileLinkRequested = output<ChatSelection & { readonly path: string }>();
   readonly reviewRequested = output<ChatSelection & { readonly turnId: string; readonly path?: string }>();
   readonly store = inject(SessionChatStore);
-  readonly canStageArtefact = computed(() => !this.hostManagesMessages() && this.active() && !!this.selection() && !this.store.readOnly() &&
+  readonly canStageArtefact = computed(() => this.active() && !!this.selection() && !this.store.readOnly() &&
     !this.store.historical() && !this.store.busy() && !this.store.uncertain());
 
   stageArtefactReference(reference: string): boolean {
@@ -263,11 +198,7 @@ export class SessionChatComponent {
     return true;
   }
   private readonly agentTurns = new SessionAgentTurnProjection();
-  /** The rendered exchange window, after any owner projection; owners read it to place their rows. */
-  readonly exchanges = computed(() => {
-    const exchanges = this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId);
-    return this.exchangeProjection()?.(exchanges) ?? exchanges;
-  },
+  protected readonly exchanges = computed(() => this.agentTurns.project(this.store.exchanges(), this.store.state(), this.selection()?.taskId),
     { equal: (left, right) => left.length === right.length && left.every((exchange, index) => exchange === right[index]) });
   protected readonly delegated = computed(() => this.store.state()?.delegation);
   protected readonly agentNavigationDisabled = computed(() => this.store.offline() || this.store.confirmingLiveState() || this.agentNavigationBusy());
@@ -318,7 +249,6 @@ export class SessionChatComponent {
    * Returns the pin (0 for text-only context), or null when nothing was staged.
    */
   stageBrowserContext(text: string, element?: BrowserElementSnapshot): number | null {
-    if (this.hostManagesMessages()) return null;
     if (this.store.readOnly() || this.store.historical() || this.store.busy() || this.store.uncertain()) { this.attachments.error.set('This conversation cannot add context right now. Finish the pending action or choose an active conversation.'); return null; }
     let marker = 0;
     if (element) {
@@ -534,8 +464,6 @@ export class SessionChatComponent {
   readonly showWelcome = computed(
     () =>
       !this.archived() &&
-      // A lead host never picks a preset; its agent is fixed by the lead.
-      !this.hostControls() &&
       (this.store.starting() || !!this.store.state()) &&
       this.store.empty() &&
       !this.store.state()?.providerLocked &&
@@ -762,12 +690,12 @@ export class SessionChatComponent {
 
   dragOver(event: DragEvent): void {
     if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
-    if (this.presetEditing() || this.hostManagesMessages()) event.preventDefault();
+    if (this.presetEditing()) event.preventDefault();
     else if (this.store.state()?.attachments) this.composer()?.dragOver(event);
   }
   dropFiles(event: DragEvent): void {
     if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
-    if (this.presetEditing() || this.hostManagesMessages()) event.preventDefault();
+    if (this.presetEditing()) event.preventDefault();
     else if (this.store.state()?.attachments) this.composer()?.drop(event);
   }
   constructor() {
@@ -1026,35 +954,11 @@ export class SessionChatComponent {
     if (!result.ok) this.store.error.set(result.error.message);
     else this.store.notice.set('Stop requested for ' + sessionAgentTitle(session));
   }
-  protected openContinuation(): void {
-    this.continuationIntent.emit({ kind: 'open' });
-    afterNextRender(() => this.focusComposer(), { injector: this.injector });
-  }
-  private readonly activityControls = viewChild<ElementRef<HTMLElement>>('activityControls');
-  protected cancelContinuation(): void {
-    this.continuationIntent.emit({ kind: 'cancel' });
-    afterNextRender(() => {
-      if (this.hostManagesMessages()) this.activityControls()?.nativeElement.focus({ preventScroll: true });
-      else this.focusComposer();
-    }, { injector: this.injector });
-  }
-  /** Like a send, the draft leaves the composer; the host restores it if the start fails. */
-  protected startContinuation(text: string): void {
-    const next = this.continuation();
-    if (!next?.ready || next.busy) return;
-    this.store.setDraft('');
-    this.continuationIntent.emit({ kind: 'start', note: text.trim() });
-  }
-  /** Puts back a message whose new conversation did not start. */
-  restoreDraft(text: string): void {
-    if (text && !this.store.draft().trim()) this.store.setDraft(text);
-    this.focusComposer();
-  }
   focusComposer(): void {
     this.composer()?.focusEditor();
   }
   openPromptEditor(itemId: string): void {
-    if (this.hostManagesMessages() || !this.selection() || this.archived() || this.store.promptEditDisabledReason()) return;
+    if (!this.selection() || this.archived() || this.store.promptEditDisabledReason()) return;
     this.editingPrompt.set(itemId);
   }
   closePromptEditor(edited: boolean): void {
@@ -1064,7 +968,7 @@ export class SessionChatComponent {
     this.focusComposer();
   }
   submit(submission: ComposerSubmission): void {
-    if (this.hostManagesMessages() || this.presetEditing()) return;
+    if (this.presetEditing()) return;
     void this.store.submit(submission, text => this.composer()?.writeDraft(text));
   }
   queueAction(type: "steer-queued" | "cancel-queued", id: string): void {
@@ -1076,7 +980,6 @@ export class SessionChatComponent {
     void this.store.perform({ type: 'resume-queue' });
   }
   continue(): void {
-    if (this.hostManagesMessages()) return;
     this.store.setDraft("Please continue.");
     this.focusComposer();
   }
@@ -1109,7 +1012,7 @@ export class SessionChatComponent {
   }): void {
     if (intent.action === "copy")
       void this.copy(
-        this.exchanges().find((exchange) => exchange.id === intent.id)
+        this.store.exchanges().find((exchange) => exchange.id === intent.id)
           ?.answer ?? "",
       );
   }
@@ -1119,12 +1022,11 @@ export class SessionChatComponent {
       const selection = this.selection();
       if (!this.artefactsAvailable()) {
         this.store.error.set('This machine needs an update to open artefacts.');
-      } else if (selection && this.active() && !this.store.offline() &&
-        (selection.taskId === address.taskId || this.allowsArtefactsFromTask()?.(address.taskId))) {
+      } else if (selection?.taskId === address.taskId && !this.store.offline()) {
         this.agentId.set(null);
         this.artefactRequested.emit({ ...selection, address });
       } else {
-        this.store.error.set('Open the task that published this artefact on its machine.');
+        this.store.error.set('Open the conversation’s task on its machine to view this artefact.');
       }
       return;
     }

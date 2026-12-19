@@ -119,7 +119,9 @@ export class PlaywrightWorkerClient {
       }
       const worker = new Worker(PLAYWRIGHT_WORKER_SOURCE, {
         eval: true,
-        env: {},
+        // On Windows os.tmpdir() falls back to SystemRoot when TEMP is unset.
+        // Give the worker its own scratch space without inheriting parent secrets.
+        env: process.platform === 'win32' ? { TEMP: this.directory, TMP: this.directory } : {},
         execArgv: [],
         workerData: {
           artifacts: this.directory,

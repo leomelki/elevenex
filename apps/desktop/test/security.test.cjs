@@ -1,10 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { resolve } = require('node:path');
 const { rendererPath, isAppUrl, isExternalUrl, contentSecurityPolicy } = require('../dist/security');
 
 test('protocol confines paths and provides history fallback without masking missing assets', () => {
-  assert.equal(rendererPath('/renderer', 'app://elevenex/task/example'), '/renderer/index.html');
-  assert.equal(rendererPath('/renderer', 'app://elevenex/chunk.js'), '/renderer/chunk.js');
+  assert.equal(rendererPath('/renderer', 'app://elevenex/task/example'), resolve('/renderer/index.html'));
+  assert.equal(rendererPath('/renderer', 'app://elevenex/chunk.js'), resolve('/renderer/chunk.js'));
   for (const url of ['app://other/index.html', 'app://elevenex/%2e%2e%2fsecret', 'app://elevenex/%00', 'app://elevenex/%5csecret', 'app://elevenex/%ZZ']) {
     assert.equal(rendererPath('/renderer', url), undefined, url);
   }

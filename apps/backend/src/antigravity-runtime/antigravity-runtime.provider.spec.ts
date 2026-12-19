@@ -40,7 +40,7 @@ describe('interactive Antigravity through ACP stdio', () => {
   let profileHome: string;
   const sessionId = 7;
 
-  const makeProvider = (lead = false) => {
+  const makeProvider = () => {
     const orm = drizzle(db, { schema });
     const sessions = {
       findOne: jest.fn(() =>
@@ -50,7 +50,6 @@ describe('interactive Antigravity through ACP stdio', () => {
           surface: 'session',
           activeAgentProvider: 'antigravity',
           worktreePath: __dirname,
-          ...(lead ? { workspaceRole: 'lead_checkout', agentSelection: { provider: 'antigravity', model: 'other-model' } } : {}),
           ...orm
             .select({
               name: schema.sessions.name,
@@ -176,19 +175,6 @@ describe('interactive Antigravity through ACP stdio', () => {
     expect(await provider.getHistory(sessionId)).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'user', content: 'agent delegation' }),
     ]));
-  });
-
-  it('runs and resumes a Lead with its selected model and the shared mandate', async () => {
-    let provider = makeProvider(true);
-    await provider.submitPrompt(sessionId, 'lead fixture goal');
-    expect(await provider.getRuntimeState(sessionId)).toMatchObject({ permissionMode: 'bypassPermissions', selectedModel: 'other-model' });
-    await provider.onModuleDestroy();
-    provider = makeProvider(true);
-    await provider.submitPrompt(sessionId, 'lead fixture wake');
-    const text = (await provider.getHistory(sessionId)).map(item => item.content);
-    expect(text).toContain('lead fixture wake');
-    expect(text).toContain('resumed, other-model: lead fixture wake');
-    expect(text.join('\n')).not.toContain('including inspection, one-line fixes');
   });
 
   it('retains background activity and accepts a permission-first wake before draining the queue', async () => {

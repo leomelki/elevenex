@@ -50,9 +50,5 @@ button.target:disabled { cursor: default; }
 .pin[aria-pressed="true"]:hover { box-shadow: inset 0 0 0 1px var(--accent); }
 .menu-name { flex: 1 1 auto; }
 .menu-state { flex: 0 3 auto; max-width: 13ch; }
-.menu-rule { margin: var(--space-1); border-top: 1px solid var(--line); }
-.follow-option { display: grid; min-width: 0; gap: 2px; padding-block: 2px; }
-.follow-option strong { font-weight: 600; }
-.follow-option small { color: var(--ink-muted); font: var(--text-caption-weight) var(--text-caption-size)/var(--text-caption-line) var(--font-sans); }
 @container (max-width: 470px) { .state { display: none; } }
 @container (max-width: 265px) { .pin span { display: none; } }

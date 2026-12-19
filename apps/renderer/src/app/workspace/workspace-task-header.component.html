@@ -26,7 +26,6 @@
     (branchRename)="openGitDialog()"
     (gitAction)="gitAction($event)"
     (changesRequested)="changesRequested.emit()">
-    <ex-give-to-lead taskActions />
     <ng-container gitStatus>
       @if (git.pullError(); as error) {
         <div class="git-status pull-failure">

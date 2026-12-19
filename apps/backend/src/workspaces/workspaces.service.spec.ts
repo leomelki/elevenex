@@ -205,7 +205,7 @@ describe('WorkspacesService', () => {
     sessionsServiceMock.findByRepo.mockResolvedValue([session] as never);
     jest
       .mocked(isMissingWorktreePath)
-      .mockImplementation(async (value) => value === session.worktreePath);
+      .mockImplementation(async (value) => path.resolve(value) === path.resolve(session.worktreePath));
 
     for (let i = 0; i < 2; i++) {
       expect(
@@ -351,43 +351,23 @@ describe('WorkspacesService', () => {
           .insert(schema.repos)
           .values({ projectId: project.id, name: 'repo', path: '/repo' })
           .returning();
-        const [main, duplicate, another, leased, history] = await upgrade
-          .insert(schema.workspaces)
-          .values([
-            {
-              repoId: repo.id,
-              path: repo.path,
-              name: 'Main checkout',
-              isDefault: true,
-            },
-            {
-              repoId: repo.id,
-              path: repo.path,
-              name: 'Main checkout',
-              isDefault: true,
-            },
-            {
-              repoId: repo.id,
-              path: repo.path,
-              name: 'Main checkout',
-              isDefault: true,
-            },
-            {
-              repoId: repo.id,
-              path: '/leased',
-              name: 'Leased duplicate',
-              isDefault: true,
-            },
-            {
-              repoId: repo.id,
-              path: repo.path,
-              name: 'Main checkout',
-              archivedAt: '2026-01-01',
-              taskRequestId: 'history',
-              linkStatus: 'unlinked',
-            },
-          ])
-          .returning();
+        // Seed the historical schema explicitly. Current Drizzle inserts also name
+        // columns introduced after this migration, even when their values are omitted.
+        const stamp = new Date().toISOString();
+        const insertWorkspace = sqlite.prepare(
+          'INSERT INTO workspaces (repo_id, path, name, is_default, archived_at, task_request_id, link_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        );
+        const addWorkspace = (checkout: string, name: string, archived = false) => ({
+          id: Number(insertWorkspace.run(
+            repo.id, checkout, name, archived ? 0 : 1, archived ? '2026-01-01' : null,
+            archived ? 'history' : null, archived ? 'unlinked' : 'linked', stamp, stamp,
+          ).lastInsertRowid),
+        });
+        const main = addWorkspace(repo.path, 'Main checkout');
+        const duplicate = addWorkspace(repo.path, 'Main checkout');
+        const another = addWorkspace(repo.path, 'Main checkout');
+        const leased = addWorkspace('/leased', 'Leased duplicate');
+        const history = addWorkspace(repo.path, 'Main checkout', true);
         const [original, incoming] = await upgrade
           .insert(schema.sessionFolders)
           .values([
@@ -415,28 +395,20 @@ describe('WorkspacesService', () => {
           ])
           .returning();
         const folders = [original, incoming, ...extraFolders];
-        const sessions = await upgrade
-          .insert(schema.sessions)
-          .values(
-            folders.map((folder) => ({
-              repoId: repo.id,
-              workspaceId: folder.workspaceId,
-              folderId: folder.id,
-              worktreePath:
-                folder.workspaceId === leased.id ? '/leased' : repo.path,
-              branchName: 'main',
-              status: 'archived',
-            })),
-          )
-          .returning();
-        await upgrade.insert(schema.userTerminals).values(
-          [main, duplicate].map((workspace) => ({
-            workspaceId: workspace.id,
-            worktreePath: repo.path,
-            name: 'Shell',
-            shell: 'zsh',
-          })),
+        const insertSession = sqlite.prepare(
+          'INSERT INTO sessions (repo_id, workspace_id, folder_id, worktree_path, branch_name, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
         );
+        for (const folder of folders) {
+          insertSession.run(repo.id, folder.workspaceId, folder.id,
+            folder.workspaceId === leased.id ? '/leased' : repo.path, 'main', 'archived', stamp, stamp);
+        }
+        const sessions = sqlite.prepare<[], { workspace_id: number }>('SELECT * FROM sessions ORDER BY id').all();
+        const insertTerminal = sqlite.prepare(
+          'INSERT INTO user_terminals (workspace_id, worktree_path, name, shell, created_at) VALUES (?, ?, ?, ?, ?)',
+        );
+        for (const workspace of [main, duplicate]) {
+          insertTerminal.run(workspace.id, repo.path, 'Shell', 'zsh', stamp);
+        }
         await upgrade.insert(schema.actions).values(
           [main, duplicate].map((workspace) => ({
             workspaceId: workspace.id,
@@ -489,11 +461,10 @@ describe('WorkspacesService', () => {
         expect(merged.filter((folder) => folder.name === 'Work')).toHaveLength(
           3,
         );
-        expect(await upgrade.select().from(schema.sessions)).toEqual(
+        expect(sqlite.prepare('SELECT * FROM sessions ORDER BY id').all()).toMatchObject(
           sessions.map((session) => ({
             ...session,
-            workspaceId:
-              session.workspaceId === leased.id ? leased.id : main.id,
+            workspace_id: session.workspace_id === leased.id ? leased.id : main.id,
           })),
         );
         const terminals = await upgrade.select().from(schema.userTerminals);

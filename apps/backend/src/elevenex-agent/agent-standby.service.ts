@@ -51,7 +51,7 @@ export class AgentStandbyService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit(): Promise<void> {
     await this.cleanOrphanedStandbys();
-    // Only a legacy mission request warms a standby. Leads own their own checkouts.
+    // Only a legacy mission request warms a standby.
   }
 
   /**

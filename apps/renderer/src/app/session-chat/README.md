@@ -6,12 +6,6 @@ components; those components remain independent of the bridge and providers.
 `MachineWorkspace` provides the chat client and drafts at workspace lifetime,
 so nested/preview backend scopes resolve consistently.
 
-With `hostManagesMessages`, the host provides its own writing surface.
-SessionChat retains history, decision handling, activity and the agent picker.
-It omits the ordinary composer, prompt editing and queue actions, and rejects
-ordinary submissions. An explicitly requested host continuation can still
-collect a note and emits it through `continuationIntent`.
-
 `workspaceUnavailable` keeps a saved conversation readable while its task needs
 workspace recovery. The owner supplies it separately from `archived`; it blocks
 commands and the composer without suggesting the conversation was archived.

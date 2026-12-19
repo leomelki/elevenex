@@ -53,7 +53,7 @@ test('native file selection uploads multiple binary/empty files and skips existi
 
 test('folder upload/download preserves nested and empty folders, excludes Git metadata and symlinks, and pages large directories', () => fixture(async root => {
   const source = join(root,'source'), target = join(root,'downloaded'); await mkdir(source); await mkdir(join(source,'empty')); await mkdir(join(source,'.git'));
-  await writeFile(join(source,'.git','secret'),'hidden'); await symlink(root,join(source,'link'));
+  await writeFile(join(source,'.git','secret'),'hidden'); await symlink(root, join(source, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   await Promise.all(Array.from({length:205},(_,i)=>writeFile(join(source,`file-${String(i).padStart(3,'0')}`),`content ${i}`)));
   const api = backend(), transfers = new CodeTransfers({ upload: async () => [source], download: async () => target, replace: async () => 'replace' },api.call);
   let result = transfers.start({direction:'upload-folder',paths:['/']});

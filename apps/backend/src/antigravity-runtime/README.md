@@ -1,12 +1,9 @@
 # Antigravity runtime
 
 The backend starts the machine’s official `agy acp` executable in a task’s
-worktree or Lead directory. The CLI owns credentials, model calls and tool
+worktree. The CLI owns credentials, model calls and tool
 execution. Desktop chat, delegated assignments, session messages and automatic
 wakeups all submit turns through the same unmodified CLI and ACP connection.
-Lead turns add the shared Lead instructions to the ACP prompt and use the Lead
-session's full-access policy. The transcript retains the original goal or wake
-message.
 
 `AcpStdio` owns the subprocess and the bounded newline-delimited JSON-RPC
 transport. The provider owns one process per active Elevenex conversation and

@@ -326,7 +326,6 @@ describe('SettingsService', () => {
       defaultReasoningEffortByProvider: {},
       agentModelPresets: [],
       maxWorktreesPerRepo: 0,
-      leadsMaxRunningAgents: 12,
       runTimeLimitHours: 0,
       speechToText: DEFAULT_SPEECH_TO_TEXT_SETTINGS,
       speechToTextApiKeyConfigured: false,

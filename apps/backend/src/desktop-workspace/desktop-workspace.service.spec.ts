@@ -412,6 +412,14 @@ describe('DesktopWorkspaceService', () => {
       BadRequestException,
     );
   });
+  it('keeps unsupported workspace directories out of task lists and searches', async () => {
+    await database.db.insert(schema.workspaces).values({
+      repoId, name: 'Archived tool host', path: checkout + '-host', checkoutMode: 'directory',
+    });
+    const page = await service.listTasks({ projectId: String(projectId) });
+    expect(page.items.map(row => row.id)).toEqual([taskId]);
+    expect(await service.searchTasks({ state: 'active', query: 'tool host' })).toEqual([]);
+  });
   it('searches stored task names and branches beyond the navigation window within the selected project', async () => {
     const siblings = Array.from({ length: 28 }, (_, index) => ({ repoId, name: 'Build ' + index, path: checkout + '-' + index, taskBranch: 'feature/build-' + index }));
     await database.db.insert(schema.workspaces).values(siblings);

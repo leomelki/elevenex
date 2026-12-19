@@ -1,6 +1,6 @@
 import { existsSync } from 'fs';
 import { createRequire } from 'module';
-import { join } from 'path';
+import { join, resolve } from 'path';
 import {
   getBackendRuntimeRoot,
 } from './runtime-paths.js';
@@ -18,13 +18,14 @@ const mockCreateRequire = jest.mocked(createRequire);
 
 describe('runtime-paths', () => {
   const originalCwd = process.cwd;
+  const root = resolve('/repo');
   const originalRuntimeRoot = process.env.ELEVENEX_BACKEND_RUNTIME_ROOT;
   const workbench = (root: string) =>
     join(root, 'out', 'vs', 'code', 'browser', 'workbench', 'workbench.html');
 
   beforeEach(() => {
     jest.resetAllMocks();
-    process.cwd = jest.fn(() => '/repo');
+    process.cwd = jest.fn(() => root);
     delete process.env.ELEVENEX_BACKEND_RUNTIME_ROOT;
   });
 
@@ -36,15 +37,15 @@ describe('runtime-paths', () => {
   });
 
   it('prefers the repo root for runtime assets when launched from apps/backend in dev', () => {
-    process.cwd = jest.fn(() => '/repo/apps/backend');
+    process.cwd = jest.fn(() => join(root, 'apps', 'backend'));
 
-    mockExistsSync.mockImplementation((targetPath: any) => {
+    mockExistsSync.mockImplementation((targetPath) => {
       return (
-        targetPath === '/repo/apps/frontend/proxy.conf.json' ||
-        targetPath === '/repo/apps/backend/package.json'
+        targetPath === join(root, 'apps', 'frontend', 'proxy.conf.json') ||
+        targetPath === join(root, 'apps', 'backend', 'package.json')
       );
     });
 
-    expect(getBackendRuntimeRoot()).toBe('/repo');
+    expect(getBackendRuntimeRoot()).toBe(root);
   });
 });

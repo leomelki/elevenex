@@ -470,26 +470,12 @@ export class ChatScrollComponent {
     this.revealAnchor(target);
   }
 
-  /** Jump to the answer itself. A long turn can place its prompt and work
-   * several screens above it. Leave space for the pinned prompt to appear. */
-  focusReply(id: string): void {
-    const target = this.content().nativeElement.querySelector<HTMLElement>(
-      '[data-chat-anchor="' + CSS.escape(id + ':reply') + '"] [data-chat-answer]',
-    );
-    if (!target) return;
-    this.disclosure = undefined;
-    this.interruptSendReveal();
-    target.focus({ preventScroll: true });
-    const reminder = this.reminderElement()?.nativeElement.offsetHeight ?? 0;
-    this.revealAnchor(target, Math.max(64, reminder + 16));
-  }
-
-  private revealAnchor(target: HTMLElement, inset = 24): void {
+  private revealAnchor(target: HTMLElement): void {
     const viewport = this.viewport().nativeElement;
     const top = Math.max(0,
       target.getBoundingClientRect().top -
       viewport.getBoundingClientRect().top +
-      viewport.scrollTop - inset);
+      viewport.scrollTop - 24);
     if (top < viewport.scrollHeight - viewport.clientHeight - 1)
       this.followingEnd = false;
     if (!this.reducedMotion()) this.deferScrollUpdates();

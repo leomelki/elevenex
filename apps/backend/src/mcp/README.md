@@ -128,8 +128,10 @@ guarantees so individual tools can't regress them:
   `await_task_ready`, `open_task_session`, `rename_task`, `move_task`, `retry_task`, `preview_finish_task`, `finish_task`, `cancel_finish_task`,
   `reopen_task`, `read_task_draft`, `set_task_draft`.
 - **Creation**: `create_task` uses `TasksService` for branch/path reservations, remote refresh,
-  clean checkout reuse, snapshot review, external checkout consent and quota recovery. taskId
-  is the existing workspaceId. It remains stable after finish/reopen while its checkout can change.
+  clean checkout reuse, snapshot review, external checkout consent and saved base recovery.
+  A failed refresh reports the cause and any saved commit with its age. Use `useSavedRef` only
+  after an explicit choice. `retry_task` keeps the saved setup unless a field is replaced.
+  The engine reuses suitable worktrees but imposes no count cap. `taskId` is the existing `workspaceId`. It remains stable after finish/reopen while its checkout can change.
   `open_task_session` reuses a conversation; `create_session` adds another conversation to a ready
   task, derives repo/checkout from it, and uses the configured provider default. Same-task sessions
   and `fork_session` share files. A separate task is needed for isolated parallel work.
@@ -263,9 +265,9 @@ and avoids starting a second turn. The delegating session can see
 `completionNotice` in `session_status` and inspect the child directly.
 Plan mode and pending task finish requests prevent automatic continuation.
 An explicit stop of the parent clears its outstanding notices. Antigravity
-parents can launch and wait for delegates. If work outlasts the wait or is
-launched asynchronously, collect it with `await_session_event`. Starting a new
-Antigravity turn requires a desktop chat send.
+sessions can receive assignments, session messages and automatic completion
+notices through ACP. A message that starts a new run gets its own turn in chat.
+Steering an active run keeps the message in the current turn.
 
 Use `prompt_session` for a focused follow-up. Each send to your own delegate
 requests a new completion by default, including after an earlier result was

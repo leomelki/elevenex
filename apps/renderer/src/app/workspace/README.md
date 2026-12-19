@@ -25,11 +25,11 @@ temporarily unavailable, without navigation loading states or transient error
 banners. Failed navigation revisions retry on the next observation; explicit
 navigation, refresh and mutations retain their loading and error feedback.
 
-Saved task setup failures explain workspace quota limits and offer **Create
-workspace anyway** only when the backend advertises that recovery. This explicit
-choice retries the same task above the limit without changing the configured
-limit. Ordinary retry remains available after freeing a workspace. Busy and
-uncertain setup writes retain the existing disabled/reconciliation behavior.
+New task prewarms the repository base. If refreshing it fails, **Retry setup**
+tries the remote again. **Use saved revision** appears only when the engine has
+an earlier commit available. Its age helps the user decide whether to proceed.
+The choice stays with that setup through retries. Older tasks saved at a workspace
+limit can be retried normally. New workspaces have no per-repository count cap.
 
 Missing workspace folders retain their task and conversation identities. Visible
 task pages check directory availability without scanning Git or transcripts.
@@ -65,11 +65,11 @@ Unsent input and domain-event cursors in the existing context are preserved.
 
 ### Task tools beside a conversation
 
-The connected shell projects its persistent tool rail into `shellTools`. Its target is independent of the conversation. The first visit to a lead opens Tasks on a wide window once it has a plan. The task picker and agent marks switch between the combined lead and individual checkouts. Pin keeps the selected tool and task while moving among conversations in the project. Expanding a tool offers the task plan alongside it when both fit. Narrow windows use the shell's drawer and restore focus on close.
+The connected shell projects its persistent tool rail into `shellTools`. Its target is independent of the conversation. Use the picker to select another task without leaving the conversation. Pin keeps the selected tool and task while moving among conversations in the project. Narrow windows use the shell's drawer and restore focus on close.
 
-The workspace remembers each task's tool and each lead's target, tool and panel state during navigation. The existing window/backend resume record restores the selected conversation's layout on restart. The searchable palette includes task/tool pairs, recent places and navigation actions. Engines advertising `taskSearch` search stored task names and branches outside the visible sidebar, with at most 24 results per query. Older engines search the loaded window. The desktop saves the tool rail's order and visibility on the device.
+The workspace remembers the tool and panel target for each task during navigation. The existing window/backend resume record restores the selected conversation's layout on restart. The searchable palette includes task/tool pairs, recent places and navigation actions. Engines advertising `taskSearch` search stored task names and branches outside the visible sidebar, with at most 24 results per query. Older engines search the loaded window. The desktop saves the tool rail's order and visibility on the device.
 
-Unique task names in a lead's Markdown prose open the same inspection card as a sidebar task. Code spans and existing links retain their original meaning. Viewed-file marks travel with the task, comparison and revision when switching tools or stepping through the review queue. Approvals retain their versioned target and current note. The local branch comparison includes working edits.
+Viewed-file marks travel with the task, comparison and revision when switching tools. The local branch comparison includes working edits.
 
 | Keyboard | Action |
 | --- | --- |
@@ -79,9 +79,8 @@ Unique task names in a lead's Markdown prose open the same inspection card as a 
 | Alt 1–7 | Open the corresponding visible rail tool |
 | Alt ↑ / ↓ | Switch task in the current tool |
 | Alt ← / → | Back or forward through workspace places |
-| J / K | Next or previous task in an open review queue |
 
-`WorkspacePanelNavigation` owns the bounded navigation memory and reads one task record when the target is outside the loaded window. `WorkspaceToolAccess` binds a resource request to the scope, project, conversation context, task and tool that received it. A browser pick, terminal question or artefact mention reaches a composer only for the matching conversation. Following lead updates is opt-in. A new report or approval can bring its branch review into view, and a lead's `show_user` card can point to Browser or Changes. Pinning, closing the panel or manually opening another place ends following.
+`WorkspacePanelNavigation` owns the bounded navigation memory and reads one task record when the target is outside the loaded window. `WorkspaceToolAccess` binds a resource request to the scope, project, conversation context, task and tool that received it. A browser pick, terminal question or artefact mention reaches a composer only for the matching conversation.
 
 The same context keeps collapsed task IDs across sidebar remounts and remembers
 the last opened conversation in each project's Active view, including All
@@ -196,11 +195,10 @@ Both paths to Close task check live work and running resources before closing.
   totals. Focus mode mutes the other loaded project tiles. Task list identity
   and folds remain owned by the reusable outline components.
 - The sidebar has **one scroll region** below the project header and status summary
-  and above the footer: waiting work, Needs you, Leads and the bounded task window
+  and above the footer: waiting work, Needs you and the bounded task window
   scroll together, so no section squeezes another. It supplies the shared sticky
   metrics (`--outline-heading-gap`, `--outline-heading-height`,
-  `--outline-sticky-top`, `--outline-sticky-surface`) that section headings, lead
-  rows and task headers use to stack while their rows pass beneath. Refresh lives in the footer to preserve project-title
+  `--outline-sticky-top`, `--outline-sticky-surface`) that section headings and task headers use to stack while their rows pass beneath. Refresh lives in the footer to preserve project-title
   space. Closed history omits the active-session filters. Project navigation
   removes only tasks outside the destination view before loading its replacement.
   All matching tasks and their sessions stay mounted throughout loading and on

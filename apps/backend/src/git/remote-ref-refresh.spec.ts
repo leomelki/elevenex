@@ -63,7 +63,9 @@ describe('runFetchProcess', () => {
     expect(error.message).toBe(
       'git fetch made no progress for 0s (last: Receiving objects:  43% (43/100)).',
     );
-    expect(error.detail.signal).toBe('SIGTERM');
+    // Windows taskkill may report an exit code or a forced termination instead of SIGTERM.
+    if (posix) expect(error.detail.signal).toBe('SIGTERM');
+    else expect(error.detail.signal ?? error.detail.exitCode).not.toBeNull();
     expect(error.detail.durationMs).toBeLessThan(5_000);
   });
 

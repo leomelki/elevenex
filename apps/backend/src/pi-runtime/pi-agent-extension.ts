@@ -3,7 +3,6 @@ import { SESSION_TOOL_INSTRUCTIONS } from '../mcp/session-tool-context.js';
 import { readFile } from 'fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { orchestratorToolNames } from '../orchestrators/host-tools.js';
 import { PI_AGENT_TURN_MARKER, piAgentTurnCandidate } from '../sessions/session-agent-message.js';
 
 interface PiUsage {
@@ -115,8 +114,7 @@ export default function elevenexAgentExtension(pi: PiExtensionApi): void {
     });
   }
   if (!process.env.ELEVENEX_AGENT_TOKEN) return;
-  const isLead = process.env.ELEVENEX_PI_LEAD === '1';
-  const isMission = !isLead && Boolean(process.env.ELEVENEX_AGENT_PROMPT);
+  const isMission = Boolean(process.env.ELEVENEX_AGENT_PROMPT);
   let client: Client | null = null;
   let toolNames: string[] = [];
   let bridge: PiMcpBridge | null = null;
@@ -180,7 +178,6 @@ export default function elevenexAgentExtension(pi: PiExtensionApi): void {
           timeout: 20_000,
         });
         for (const tool of page.tools) {
-          if (isLead && !orchestratorToolNames.some(name => name === tool.name)) continue;
           const name = `mcp__elevenex__${tool.name}`;
           toolNames.push(name);
           pi.registerTool({
@@ -208,8 +205,6 @@ export default function elevenexAgentExtension(pi: PiExtensionApi): void {
         }
         cursor = page.nextCursor;
       } while (cursor);
-      if (isLead && !orchestratorToolNames.every(name => toolNames.includes(`mcp__elevenex__${name}`)))
-        throw new Error('Pi could not load the Elevenex lead tools.');
       // Missions operate through Elevenex; built-in shell/edit tools would bypass its mandate.
       pi.setActiveTools(
         isMission
@@ -224,7 +219,7 @@ export default function elevenexAgentExtension(pi: PiExtensionApi): void {
       if (!isMission)
         ctx.ui.setStatus('elevenex_mcp_status', `error: ${String(error)}`);
       toolNames = [];
-      if (isLead || isMission) {
+      if (isMission) {
         ctx.ui.setStatus('elevenex_agent_ready', `error: ${String(error)}`);
         return;
       }
@@ -273,7 +268,7 @@ export default function elevenexAgentExtension(pi: PiExtensionApi): void {
       ctx.ui.setStatus(PI_AGENT_TURN_MARKER, candidate);
     }
     return {
-      systemPrompt: isLead || isMission
+      systemPrompt: isMission
         ? await readFile(process.env.ELEVENEX_AGENT_PROMPT!, 'utf8')
         : `${start?.systemPrompt ?? ''}\n\n${SESSION_TOOL_INSTRUCTIONS}`,
     };

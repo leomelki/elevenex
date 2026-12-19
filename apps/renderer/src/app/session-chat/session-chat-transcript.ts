@@ -478,7 +478,6 @@ function projectExchanges(
                       ? "tool"
                       : "note",
               text: messageText(item),
-              ...(item.assistantPhase ? { assistantPhase: item.assistantPhase } : {}),
               agentEntry: item.agent,
               detail: item.kind === "error" ? item.text : undefined,
               status:
@@ -529,7 +528,6 @@ function projectExchanges(
       prompt: group.prompt,
       promptEditable: group.promptItem?.editable,
       sender: group.promptItem?.sender,
-      ...leadTurn(group.promptItem, records),
       agentIndex: saved?.agents,
       mentions: group.mentions,
       attachments: group.id === pending?.id ? pending.attachments : group.attachments,
@@ -572,7 +570,6 @@ function projectExchanges(
           ? steps.find((step) => followingIds.has(step.id))?.id
           : undefined,
       answerId: finalEnd > finalStart ? renderId(records[finalStart]!) : undefined,
-      ...(replyPhase ? { answerPhase: replyPhase } : {}),
       replyIds: records.slice(finalStart, finalEnd).filter(item => item.kind === 'assistant').map(item => item.id),
       answer,
       // Name the harness as the picker does ("Claude Code", not "claude").
@@ -597,18 +594,4 @@ function projectExchanges(
   if (cache.exchanges.length !== exchanges.length || exchanges.some((exchange, i) => exchange !== cache.exchanges[i]))
     cache.exchanges = exchanges;
   return cache.exchanges;
-}
-
-/** Lead markers ride on the turn's prompt so compact history keeps them; loaded rows can add a plan or goal. */
-function leadTurn(prompt: SessionChatItem | undefined, records: readonly SessionChatItem[]): Pick<ChatExchange, 'lead'> {
-  const update = prompt?.leadUpdate, decisionIds = prompt?.leadDecisionIds?.length ? prompt.leadDecisionIds : undefined;
-  let plan = prompt?.leadPlan, goal = prompt?.leadGoal;
-  // Ordinary turns carry no lead fields; this scan touches only the turn's loaded rows.
-  for (let index = records.length - 1; index >= 0 && (!plan || !goal); index--) {
-    plan ??= records[index]!.leadPlan; goal ??= records[index]!.leadGoal;
-  }
-  const handoff = prompt?.leadHandoff, continuation = prompt?.leadContinuation;
-  return update || plan || goal || decisionIds || handoff || continuation
-    ? { lead: { ...(update ? { update } : {}), ...(plan ? { plan } : {}), ...(goal ? { goal } : {}), ...(decisionIds ? { decisionIds } : {}),
-      ...(handoff ? { handoff } : {}), ...(continuation ? { continuation } : {}) } } : {};
 }

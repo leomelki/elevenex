@@ -1,5 +1,8 @@
 export type TaskMode = 'new' | 'existing';
-export type TaskCheckoutMode = 'branch' | 'snapshot';
+/** Older databases can contain directories that were never Git checkouts.
+ * Leave their history untouched and keep them out of task execution and recovery. */
+export const TASK_CHECKOUT_MODES = ['branch', 'snapshot'] as const;
+export type TaskCheckoutMode = (typeof TASK_CHECKOUT_MODES)[number];
 export type TaskState =
   | 'preparing'
   | 'ready'

@@ -21,9 +21,6 @@ export class WorkspacePanelsComponent implements OnChanges {
   readonly browserContent = contentChild('workspaceBrowser');
   readonly artefactsContent = contentChild('workspaceArtefacts');
   readonly appsContent = contentChild('workspaceApps');
-  readonly tasksContent = contentChild('workspaceTasks');
-  /** A led task's lead plan (Leads); shown first when supplied. */
-  readonly tasksVisible = input(false);
   readonly externalNavigation = input(false);
   /** An all-task collection or a target lookup state occupies the current tool's viewport. */
   readonly overview = input(false);
@@ -38,7 +35,6 @@ export class WorkspacePanelsComponent implements OnChanges {
   readonly closed = output<void>();
   readonly wideChange = output<boolean>();
   protected readonly panels: readonly PanelTab[] = [
-    { id: 'tasks', label: 'Tasks', icon: 'lead', panelId: 'workspace-panel-tasks' },
     { id: 'terminal', label: 'Terminal', icon: 'terminal', panelId: 'workspace-panel-terminal' },
     { id: 'changes', label: 'Changes', icon: 'changes', panelId: 'workspace-panel-changes' },
     { id: 'artefacts', label: 'Artefacts', icon: 'layers', panelId: 'workspace-panel-artefacts' },
@@ -47,10 +43,8 @@ export class WorkspacePanelsComponent implements OnChanges {
     { id: 'apps', label: 'Apps', icon: 'window', panelId: 'workspace-panel-apps' },
   ];
   protected readonly tabs = computed(() => this.panels.filter(tab =>
-    (tab.id !== 'apps' || this.appsVisible()) && (tab.id !== 'artefacts' || this.artefactsVisible()) && (tab.id !== 'tasks' || this.tasksVisible()))
+    (tab.id !== 'apps' || this.appsVisible()) && (tab.id !== 'artefacts' || this.artefactsVisible()))
     .map(tab => tab.id === 'artefacts' ? { ...tab, badge: this.artefactsUnread() } : tab));
-  /** Every panel keeps its section (and content) mounted, except Tasks, which exists only for led tasks. */
-  protected readonly sections = computed(() => this.panels.filter(tab => tab.id !== 'tasks' || this.tasksVisible()));
   protected readonly current = computed(() => this.tabs().find(tab => tab.id === this.panel()) ?? this.panels.find(tab => tab.id === 'changes')!);
   private readonly root = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly injector = inject(Injector);
@@ -73,7 +67,6 @@ export class WorkspacePanelsComponent implements OnChanges {
     const removed = [
       ...(changes['appsVisible']?.previousValue && !this.appsVisible() ? ['workspace-panel-apps'] : []),
       ...(changes['artefactsVisible']?.previousValue && !this.artefactsVisible() ? ['workspace-panel-artefacts'] : []),
-      ...(changes['tasksVisible']?.previousValue && !this.tasksVisible() ? ['workspace-panel-tasks'] : []),
     ];
     if (!removed.length) return;
     const document = this.root.ownerDocument;

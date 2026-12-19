@@ -9,11 +9,9 @@
   [inspectTool]="store.tools.provider()"
   [toolImages]="media.toolImages()"
   [exchanges]="exchanges()"
-  [exchangeBefore]="exchangeBefore()"
-  [exchangeAfter]="exchangeAfter()"
   [agentNavigationDisabled]="agentNavigationDisabled()"
   (agentRequested)="agentIntent($event)"
-  [promptEditing]="!hostManagesMessages() && !archived() && !workspaceUnavailable()"
+  [promptEditing]="!archived() && !workspaceUnavailable()"
   [promptEditDisabledReason]="store.promptEditDisabledReason()"
   (promptEditRequested)="openPromptEditor($event)"
   [centerComposer]="showWelcome()"
@@ -28,7 +26,7 @@
   (historyCancelled)="store.cancelHistory()"
   (latestRequested)="latest()"
   [stoppable]="!archived() && !store.confirmingLiveState() && !!store.state()?.canInterrupt"
-  [retryable]="!hostManagesMessages() && !blocked()"
+  [retryable]="!blocked()"
   [copiedCode]="copiedCode()"
   (stop)="store.perform({ type: 'stop' })"
   (retry)="continue()"
@@ -72,14 +70,6 @@
         <span role="alert">{{ error }}</span>
         <button exButton variant="ghost" size="sm" [disabled]="store.loading() || store.offline()" (click)="latest()">Refresh</button>
       </div>
-    }
-    @if (requestNote(); as note) {
-      @if (store.state()?.permission || store.state()?.question) {
-        <p class="request-note" role="note">
-          <span>{{ note.text }}</span>
-          @if (note.action) { <button exButton variant="ghost" size="sm" type="button" (click)="requestNoteAction.emit()">{{ note.action }}</button> }
-        </p>
-      }
     }
     @if (store.state()?.permission; as request) {
       <ex-approval-card
@@ -323,7 +313,6 @@
         }
       </div>
     }
-    @if (!hostManagesMessages()) {
     @if (store.delivery()?.checking) {
       <p class="feedback delivery-status" role="status">Confirming message delivery…</p>
     }
@@ -385,7 +374,6 @@
         </button>
       </div>
     }
-    }
     @if (!archived()) {
       <ex-agent-usage-notice
         [agent]="agent()"
@@ -393,7 +381,6 @@
         (dismissed)="focusComposer()"
       />
     }
-    @if (!hostManagesMessages()) {
     @if (store.draftError(); as error) {
       <div class="feedback error" role="alert">
         <span>{{ error }}</span>
@@ -415,103 +402,68 @@
         </div>
       }
     }
-    }
-    @let next = continuation();
-    @if (hostManagesMessages() && !next) {
-      <div #activityControls class="activity-controls" role="group" aria-label="Agent settings" tabindex="-1">
-        @if (agent(); as current) {
-          <ex-agent-picker [value]="current" [harnesses]="harnesses()" [locked]="true"
-            [disabled]="archived() || workspaceUnavailable() || store.offline() || store.waitingPending() || !!store.uncertain() ||
-              (store.state()?.provider === 'antigravity' && store.state()?.canInterrupt === true)"
-            [busy]="!!store.busy() || store.sending() || store.loading()"
-            [modelsLoading]="modelCatalog.loading()" [modelsError]="modelCatalog.error()" [modelsRefreshAvailable]="canRefreshModels()"
-            (modelsRefreshRequested)="refreshModels()" [showSavePreset]="false"
-            [reasoningAvailable]="!!store.state()?.controls?.reasoning" [fastAvailable]="fastAvailable()"
-            [showFork]="continuationAvailable()" [canCompact]="continuationAvailable()"
-            (changed)="agentChanged($event)" (fork)="openContinuation()" (compactRequested)="openContinuation()" />
-        }
-        <ng-container [ngTemplateOutlet]="workControls" />
-      </div>
-    } @else {
-    @if (next) {
-      <div class="continuation-note" role="status">
-        <ex-icon name="fork" [size]="14" />
-        <span><strong>Your next message starts a new conversation.</strong> The lead keeps its plan, tasks and decisions, and reads a summary of this chat.</span>
-        <button exButton variant="ghost" size="sm" type="button" (click)="cancelContinuation()">Cancel</button>
-        <button exButton size="sm" type="button" [disabled]="!next.ready || next.busy" (click)="startContinuation(store.draft())">Start now</button>
-      </div>
-    } @else if (composerNote()) { <p class="composer-note">{{ composerNote() }}</p> }
     <ex-composer
       [attr.inert]="presetEditing() ? '' : null"
       [clearOnSubmit]="false"
       [draft]="store.draft()"
       (draftChange)="store.setDraft($event)"
-      [running]="!next && store.running()"
+      [running]="store.running()"
       [steeringEnabled]="store.state()?.canSteer !== false"
       [disabled]="archived() || workspaceUnavailable()"
-      [sending]="next ? next.busy : !!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
-      [submissionDisabled]="next ? !next.ready : store.submissionBlocked()"
-      [submitLabel]="next ? 'Start new conversation' : undefined"
-      [submitLabelVisible]="!next"
+      [sending]="!!creation() || store.loading() || store.draftRestoring() || !!store.busy() || (!store.offline() && (store.sending() || store.waitingPending())) || !!store.outbox?.restoring() || (!store.state() && !store.offline())"
+      [submissionDisabled]="store.submissionBlocked()"
       [waitingAction]="reconnectAction() === 'Try now' ? 'Reconnect' : reconnectAction()"
       [waitingFor]="store.offline() && !creation() ? machineName() : undefined"
-      [waiting]="hostManagesMessages() ? [] : store.waitingMessages()"
+      [waiting]="store.waitingMessages()"
       (waitingRemoved)="store.outbox?.remove($event); focusComposer()"
       (waitingEdited)="store.outbox?.edit($event.id, $event.text); focusComposer()"
       (waitingEditing)="store.outbox?.setEditing($event)"
       (reconnectRequested)="reconnectRequested.emit()"
-      [stoppable]="!next && !store.confirmingLiveState() && !!store.state()?.canInterrupt"
-      [mode]="hostControls() || !store.state()?.plan ? 'code' : 'plan'"
-      [modeAvailable]="!hostControls() && store.state()?.controls?.plan !== false"
-      [agent]="next ? next.agent : agent()"
-      [agentPurpose]="next ? 'New conversation' : ''"
-      [harnesses]="next ? next.harnesses : harnesses()"
-      [agentLocked]="next ? next.harnesses.length < 2 : !!hostControls() || store.state()?.providerLocked !== false"
-      [settingsDisabled]="next ? next.busy :
+      [stoppable]="!store.confirmingLiveState() && !!store.state()?.canInterrupt"
+      [mode]="store.state()?.plan ? 'plan' : 'code'"
+      [modeAvailable]="store.state()?.controls?.plan !== false"
+      [agent]="agent()"
+      [harnesses]="harnesses()"
+      [agentLocked]="store.state()?.providerLocked !== false"
+      [settingsDisabled]="
         store.offline() || store.waitingPending() || !!store.uncertain() || !store.state() ||
         (store.state()?.provider === 'antigravity' && store.state()?.canInterrupt === true)
       "
-      [modelsLoading]="next ? next.modelsLoading : modelCatalog.loading()"
-      [modelsRefreshAvailable]="next ? next.modelsRefreshAvailable : canRefreshModels()"
-      [modelsError]="next ? next.modelsError : modelCatalog.error()"
-      (modelsRefreshRequested)="next ? continuationIntent.emit({ kind: 'refresh' }) : refreshModels()"
-      [showFork]="!next && continuationAvailable()"
-      (forkAgent)="openContinuation()"
-      [canCompact]="!next && continuationAvailable()"
-      (compactRequested)="openContinuation()"
+      [settingsBusy]="!!store.busy() || store.sending() || store.loading()"
+      [modelsLoading]="modelCatalog.loading()"
+      [modelsRefreshAvailable]="canRefreshModels()"
+      [modelsError]="modelCatalog.error()"
+      (modelsRefreshRequested)="refreshModels()"
+      [showFork]="false"
       [showSavePreset]="
-        !hostControls() &&
         store.state()?.presets !== undefined &&
         store.state()?.providerLocked === false &&
         presetFlow.presets().length < 24
       "
       (savePreset)="presetFlow.createPresetFromAgent($event)"
-      [reasoningAvailable]="next ? next.reasoningAvailable : !!store.state()?.controls?.reasoning"
-      [fastAvailable]="next ? next.fastAvailable : fastAvailable()"
-      [permission]="hostControls()?.value ?? (store.state()?.permissionMode || '')"
-      [permissionChoices]="hostControls()?.choices ?? permissions()"
-      [permissionAriaLabel]="hostControls()?.label ?? 'Permissions'"
-      [permissionVisibleLabel]="hostControls()?.label ?? ''"
-      [settingsBusy]="!!hostControls()?.busy || !!store.busy() || store.sending() || store.loading()"
+      [reasoningAvailable]="!!store.state()?.controls?.reasoning"
+      [fastAvailable]="fastAvailable()"
+      [permission]="store.state()?.permissionMode || ''"
+      [permissionChoices]="permissions()"
       (modeChanged)="
         store.perform({ type: 'plan', enabled: $event === 'plan' })
       "
-      (agentChanged)="next ? continuationIntent.emit({ kind: 'agent', agent: $event }) : agentChanged($event)"
+      (agentChanged)="agentChanged($event)"
       (permissionChanged)="
-        hostControls() ? hostControlChange.emit($event) : store.perform({ type: 'permission-mode', mode: $event })
+        store.perform({ type: 'permission-mode', mode: $event })
       "
       [showTools]="false"
-      [attachmentsEnabled]="!next && !!store.state()?.attachments"
+      [attachmentsEnabled]="!!store.state()?.attachments"
       [attachments]="attachments.files()"
-      [elementPickAvailable]="!next && !!store.state()?.browserElements && !archived() && !store.readOnly()"
+      [elementPickAvailable]="!!store.state()?.browserElements && !archived() && !store.readOnly()"
       (elementPickRequested)="pickBrowserElement()"
       (elementRepick)="pickBrowserElement($event.tabId)"
       (filesAttached)="attachments.add($event)"
       (attachmentRemoved)="attachments.remove($event); focusComposer()"
       (attachmentRetry)="attachments.retry($event); focusComposer()"
       [showDictation]="false"
-      [mentionsEnabled]="!next && (!!store.state()?.sessionMentions || !!store.state()?.browserElements)"
-      [slashScope]="next ? '' : slashScope()"
+      [mentionsEnabled]="!!store.state()?.sessionMentions || !!store.state()?.browserElements"
+      [slashScope]="slashScope()"
       [slashItems]="slashView()?.items ?? []"
       [slashStatus]="slashView()?.status ?? 'Loading skills and commands…'"
       [sessionMentionScope]="selection()?.scopeId"
@@ -521,21 +473,18 @@
       (contextRemoved)="store.removeMention($event); focusComposer()"
       [queueEditable]="false"
       [queueReorderable]="false"
-      [queue]="hostManagesMessages() ? [] : store.queue()"
+      [queue]="store.queue()"
       [queueDisabled]="store.offline() || !!store.busy() || store.sending() || !!store.uncertain()"
       [placeholder]="
-        next ? 'Write to the new conversation, or Start now' :
         workspaceUnavailable() ? 'Prepare the workspace to continue' : archived()
-          ? (archivedPlaceholder() || 'Restore this session to send messages')
+          ? 'Restore this session to send messages'
           : !store.offline() && store.running()
             ? (store.state()?.canSteer === false ? 'Add a follow-up…' : 'Add a follow-up · Alt Enter to steer')
-            : messagePlaceholder()
-              ? messagePlaceholder()
-              : store.state()?.sessionMentions
-                ? 'Message the agent, or @ to mention a session…'
-                : 'Message the agent…'
+            : store.state()?.sessionMentions
+              ? 'Message the agent, or @ to mention a session…'
+              : 'Message the agent…'
       "
-      (submitted)="next ? startContinuation($event.text) : submit($event)"
+      (submitted)="submit($event)"
       (stop)="store.perform({ type: 'stop' })"
       (focusLastMessage)="chat()?.focusLastMessage()"
       (queueSteer)="queueAction('steer-queued', $event)"
@@ -557,11 +506,6 @@
         }
       </ng-container>
       <ng-container composerSettings>
-        <ng-container [ngTemplateOutlet]="workControls" />
-      </ng-container>
-    </ex-composer>
-    }
-    <ng-template #workControls>
         @if (store.state()?.work; as work) {
           <!-- Keyed by conversation so seen issues and an open panel never carry across sessions. -->
           @for (key of [identity()]; track key) {
@@ -582,7 +526,8 @@
             />
           }
         }
-    </ng-template>
+      </ng-container>
+    </ex-composer>
   </div>
 </ex-chat>
   } @else if (store.offline() || message()) {

@@ -29,6 +29,11 @@ function startupFixture(t, replies, handoff = async () => ({ ...old, ready: fals
     return value;
   });
   t.mock.method(control, 'requestHandoff', async (...args) => { stops++; return handoff(...args); });
+  if (process.platform === 'win32') {
+    const windows = require('../dist/remote/windows-runtime');
+    t.mock.method(windows, 'desktopSessionAvailable', async () => true);
+    t.mock.method(windows, 'startWindowsRuntime', async () => { starts++; });
+  }
   t.mock.method(processes, 'spawn', () => { starts++; return Object.assign(new EventEmitter(), { unref() {} }); });
   return { reads: () => reads, stops: () => stops, starts: () => starts };
 }
@@ -57,11 +62,12 @@ test('handoff proofs bind method, path, time, instance and both revisions withou
 
 test('development checkouts use scoped ownership ports and preserve the release lock', () => {
   const home = '/fixture/home';
-  const legacy = 20000 + createHash('sha256').update(`${home}:1000:elevenex-desktop`).digest().readUInt32BE(0) % 20000;
+  const windows = process.platform === 'win32';
+  const legacy = 20000 + createHash('sha256').update(windows ? join(home, '.elevenex/desktop-remote').toLowerCase() : `${home}:1000:elevenex-desktop`).digest().readUInt32BE(0) % 20000;
   assert.equal(control.ownershipPort(join(home, '.elevenex/desktop-remote'), home, 1000), legacy);
   const first = control.ownershipPort(join(home, '.elevenex/desktop-remote-dev', 'a'.repeat(32)), home, 1000);
   const second = control.ownershipPort(join(home, '.elevenex/desktop-remote-dev', 'b'.repeat(32)), home, 1000);
-  assert.ok(first >= 10000 && first < 20000);
+  assert.ok(windows ? first >= 20000 && first < 40000 : first >= 10000 && first < 20000);
   assert.notEqual(first, second);
 });
 

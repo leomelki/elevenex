@@ -7,7 +7,6 @@ import { agentControl, sessionAgentTitle, type AgentWorkIntent } from '../agents
 import {
   ChangeDetectionStrategy,
   Component,
-  TemplateRef,
   input,
   linkedSignal,
   output,
@@ -41,8 +40,7 @@ function navigationState(exchange: ChatExchange): TurnNavigationItem['state'] {
 }
 
 function navigationLabel(exchange: ChatExchange): string {
-  return exchange.projection?.navigationLabel ??
-    (exchange.sender?.startsTurn ? 'Message from ' + sessionAgentTitle(exchange.sender.session) : exchange.prompt);
+  return exchange.sender?.startsTurn ? 'Message from ' + sessionAgentTitle(exchange.sender.session) : exchange.prompt;
 }
 
 @Component({
@@ -79,9 +77,6 @@ export class ChatComponent {
   readonly historyCancelled = output<void>();
   readonly latestRequested = output<void>();
   readonly exchanges = input<readonly ChatExchange[]>([]);
-  /** Owner templates placed by `ChatExchange.projection`; the context is the exchange. */
-  readonly exchangeBefore = input<TemplateRef<{ readonly $implicit: ChatExchange }> | null>(null);
-  readonly exchangeAfter = input<TemplateRef<{ readonly $implicit: ChatExchange }> | null>(null);
   readonly promptEditing = input(false);
   readonly promptEditDisabledReason = input('');
   readonly promptEditRequested = output<string>();
@@ -117,7 +112,7 @@ export class ChatComponent {
   readonly active = signal("");
   readonly scroll = viewChild(ChatScrollComponent);
   readonly navigation = linkedSignal<readonly ChatExchange[], readonly TurnNavigationItem[]>({
-    source: () => this.exchanges().filter(exchange => !exchange.projection?.hidden),
+    source: this.exchanges,
     computation: (exchanges, previous) => {
       // Answer chunks update the exchange without changing any CDK marker.
       if (previous && exchanges.length === previous.value.length && exchanges.every((exchange, index) => {
@@ -129,7 +124,7 @@ export class ChatComponent {
     },
   }).asReadonly();
   focusLastMessage(): void {
-    const id = this.navigation().at(-1)?.id;
+    const id = this.exchanges().at(-1)?.id;
     if (id) this.scroll()?.scrollToMessage(id);
   }
   protected openSender(session: SessionAgentReference, event: Event): void {

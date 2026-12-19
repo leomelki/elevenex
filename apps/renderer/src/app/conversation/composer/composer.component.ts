@@ -105,7 +105,7 @@ export class ComposerComponent implements OnChanges {
   readonly harnesses = input<readonly AgentHarness[]>([]);
   readonly hideAgent = input(false);
   readonly agentLocked = input(true);
-  /** Show the agent but allow no model or preset change (a lead's host). */
+  /** Show the agent but allow no model or preset change. */
   readonly agentReadOnly = input(false);
   readonly permissionAriaLabel = input("Permissions");
   readonly permissionVisibleLabel = input("");

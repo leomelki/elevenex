@@ -9,12 +9,7 @@
   @if (current?.detail; as detail) {
     <span class="state">{{ detail }}</span>
   }
-  @if (followAvailable() && following()) {
-    <button class="pin" type="button" [disabled]="!active()" aria-pressed="true" aria-label="Stop following lead updates"
-      exTooltip="Stop following lead updates" [tooltipDescribe]="false" (click)="followChange.emit(false)">
-      <ex-icon name="eye" [size]="13" /><span>Following lead</span>
-    </button>
-  } @else if (allowPin() && (pinned() || (current && current.id !== null))) {
+  @if (allowPin() && (pinned() || (current && current.id !== null))) {
     @let pinLabel = pinned() ? 'Unpin panel and follow the open chat' : 'Pin panel to ' + current?.label;
     <button class="pin" type="button" [disabled]="!active()" [attr.aria-pressed]="pinned()" [attr.aria-label]="pinLabel"
       [exTooltip]="pinLabel" [tooltipDescribe]="false" (click)="pinRequested.emit(!pinned())">
@@ -33,16 +28,6 @@
         @if (candidate.detail) { <span class="menu-state">{{ candidate.detail }}</span> }
       </button>
       @if (candidate.id === null && !last) { <div role="separator" class="menu-rule"></div> }
-    }
-    @if (followAvailable()) {
-      @if (targets().length) { <div role="separator" class="menu-rule"></div> }
-      <button exDropdownItem [typeaheadLabel]="following() ? 'Stop following lead updates' : 'Follow lead updates'" (triggered)="followChange.emit(!following())">
-        <ex-icon name="eye" [size]="15" />
-        <span class="follow-option">
-          <strong>{{ following() ? 'Stop following lead updates' : 'Follow lead updates' }}</strong>
-          <small>Show the task that reports or needs you.</small>
-        </span>
-      </button>
     }
   </ex-dropdown-menu>
 </ng-template>

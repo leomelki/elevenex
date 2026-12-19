@@ -2,6 +2,7 @@ import { and, asc, desc, eq, isNull, isNotNull } from 'drizzle-orm';
 import { BadRequestException } from '@nestjs/common';
 import { promises as fs } from 'node:fs';
 import type { DrizzleDB } from '../database/database.provider.js';
+import { TASK_CHECKOUT_MODES } from '../tasks/task.types.js';
 import * as schema from '../database/schema/index.js';
 import {
   MISSING_WORKTREE_ERROR,
@@ -194,7 +195,7 @@ export async function assertWorkspaceCanExecute(
       .from(schema.workspaces)
       .where(eq(schema.workspaces.id, workspaceId))
   )[0];
-  if (!initial)
+  if (!initial || !TASK_CHECKOUT_MODES.some(mode => mode === initial.checkoutMode))
     throw new BadRequestException(
       'Reopen the task and wait for its worktree before running commands.',
     );

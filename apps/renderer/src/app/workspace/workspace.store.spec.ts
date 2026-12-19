@@ -106,66 +106,6 @@ it('keeps identical provider agent IDs scoped to their respective parent convers
   expect(store.selectedNativeAgent()?.title).toBe('Review 6');
 });
 
-it('asks for lead-aware project badges only while this window shows Leads', async () => {
-  localStorage.setItem('elevenex.leads.enabled', 'on');
-  try {
-    const { store, bridge, start } = setup();
-    Object.assign(bridge, { leadsList: vi.fn() });
-    await start();
-    // The engine hasn't advertised Leads yet: ordinary attention.
-    expect(bridge.workspaceProjects.mock.calls.every(([, query]) => !('leadAttention' in query))).toBe(true);
-    const reads = bridge.workspaceProjects.mock.calls.length;
-    store.leadsAvailable.set(true);
-    TestBed.tick(); await settle();
-    // Turning it on re-reads only the visible project window, now lead-aware.
-    expect(bridge.workspaceProjects.mock.calls.slice(reads)).toEqual([['scope', { limit: 50, leadAttention: true }]]);
-    store.leadsAvailable.set(false);
-    TestBed.tick(); await settle();
-    expect(bridge.workspaceProjects.mock.calls.at(-1)).toEqual(['scope', { limit: 50 }]);
-  } finally { localStorage.removeItem('elevenex.leads.enabled'); }
-});
-
-it('publishes the lead revision and its targeted changes from a live navigation reply', async () => {
-  vi.useFakeTimers();
-  const { store, bridge, start } = setup();
-  const initial = { revision: 1, version: 1, revisionWait: true, leads: true, leadsRevision: 4 } as const;
-  const changes = { from: 4, ids: [7], decisions: false, closed: false };
-  bridge.workspaceRevision.mockResolvedValue(ok(initial));
-  bridge.workspaceWait.mockResolvedValueOnce(ok({ ...initial, revision: 2, leadsRevision: 5, leadChanges: changes }));
-  await start();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(bridge.workspaceWait).toHaveBeenCalledWith('scope', expect.objectContaining({ after: 1 }));
-  expect(store.leadsRevision()).toBe(5);
-  expect(store.leadChanges()).toEqual(changes);
-});
-
-it('retains the Leads capability and task ownership while a reconnect probe fails', async () => {
-  const { store, bridge, start, emit } = setup();
-  const capability = ok({ revision: 1, version: 1, leads: true, leadsRevision: 4 } as const);
-  bridge.workspaceRevision.mockResolvedValue(capability);
-  bridge.workspaceTasks.mockResolvedValue(ok(page([{ ...task, ownerOrchestratorId: 7, ownershipVersion: 1 }])));
-  await start();
-  const epoch = store.navigationEpoch();
-  expect(store.leadsScopeId()).toBe('scope');
-
-  emit({ revision: 2, scope: null }); TestBed.tick();
-  expect(store.leadsScopeId()).toBeNull();
-  expect(store.taskOwners().get('3')?.leadId).toBe(7);
-
-  bridge.workspaceRevision.mockResolvedValue({ ok: false, error: { code: 'transport', message: 'Unavailable' } });
-  emit({ revision: 3, scope: { id: 'recovered', environment: { kind: 'local' } } }); TestBed.tick();
-  await settle();
-  await store.refresh();
-  expect(store.navigationEpoch()).toBe(epoch);
-  expect(store.leadsAvailable()).toBe(true);
-  expect(store.leadsScopeId()).toBeNull();
-  expect(store.taskOwners().get('3')?.leadId).toBe(7);
-
-  bridge.workspaceRevision.mockResolvedValue(capability);
-  await store.refresh();
-  expect(store.leadsScopeId()).toBe('recovered');
-});
-
 describe('Workspace resume', () => {
   const activeView: WorkspaceViewState = { panel: 'terminal', panelOpen: true, wideReview: false, closed: false, focused: true, filter: 'review', projectCursor: null, taskCursor: null };
   const savedClosedView: WorkspaceViewState = { ...activeView, closed: true, taskCursor: '2' };

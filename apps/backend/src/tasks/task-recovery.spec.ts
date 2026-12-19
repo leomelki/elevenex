@@ -64,6 +64,7 @@ describe('persisted task recovery', () => {
       expected.push(task({ taskState: 'preparing' }));
       conversation(task());
     }
+    task({ checkoutMode: 'directory', taskState: 'preparing' });
     const archivedConversation = task();
     conversation(archivedConversation, 'session', 'archived');
     const missionOnly = task();

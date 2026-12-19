@@ -1,19 +1,11 @@
 import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
-import { taskArtefactLink } from '@elevenex/shared';
-import type { BackendResult, ElevenexBridge, SessionChatItem, TaskAppRun } from '@elevenex/shared';
+import type { BackendResult, ElevenexBridge, TaskAppRun } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
-import { By } from '@angular/platform-browser';
 import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspace-fixture';
-import { previewChatState } from '../../../../preview/session-chat-fixture';
-import { LeadsWorkspaceFixture } from '../../../../preview/leads-workspace-fixture';
 import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
-import { LeadsPreferenceService } from '../../leads/application/leads-preference.service';
-import { LeadsStore } from '../../leads/application/leads.store';
-import { DecisionsStore } from '../../leads/application/decisions.store';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { WorkspacePanelNavigation } from '../../workspace/workspace-panel-navigation';
 import { WorkspacePanelHistory } from '../../workspace/workspace-panel-history';
-import { SessionChatComponent } from '../../session-chat/session-chat.component';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
 
 async function settle(fixture: ComponentFixture<MachineWorkspaceComponent>): Promise<void> {
@@ -35,18 +27,6 @@ function mountWorkspace() {
   fixture.detectChanges();
   return { fixture, component: fixture.componentInstance, root: fixture.nativeElement as HTMLElement };
 }
-function mountLeadWorkspace() {
-  TestBed.configureTestingModule({ providers: [LeadsWorkspaceFixture, BackendClientService,
-    { provide: ELEVENEX_BRIDGE, useExisting: LeadsWorkspaceFixture }] });
-  TestBed.inject(LeadsPreferenceService).set('on');
-  const platform = TestBed.inject(LeadsWorkspaceFixture);
-  platform.seedPanelTools();
-  const mounted = mountWorkspace();
-  const services = mounted.fixture.debugElement.injector;
-  return { ...mounted, platform, leads: services.get(LeadsStore), nav: services.get(WorkspacePanelNavigation),
-    intents: services.get(PanelToolIntents), decisions: services.get(DecisionsStore), history: services.get(WorkspacePanelHistory) };
-}
-
 // Each test mounts the full connected workspace (the first also pays its one-time
 // setup), which takes 1–2 s locally and several times longer on a busy CI runner.
 describe('Connected workspace composition', { timeout: 20_000 }, () => {
@@ -56,82 +36,6 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
   });
   afterEach(() => { TestBed.resetTestingModule(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-
-  it('selects either the lead or the current session in the sidebar', async ({ onTestFinished }) => {
-    TestBed.configureTestingModule({ providers: [
-      LeadsWorkspaceFixture, BackendClientService,
-      { provide: ELEVENEX_BRIDGE, useExisting: LeadsWorkspaceFixture },
-    ] });
-    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
-    TestBed.inject(LeadsPreferenceService).set('on');
-    const { fixture, root } = mountWorkspace();
-    await settle(fixture);
-    const lead = root.querySelector<HTMLButtonElement>('[data-focus-key="lead:7"]')!;
-    const ownSession = 'ex-task-list [data-session-id="101"] .select';
-    const ledSession = 'ex-lead-outline [data-session-id="231"] .select';
-    const currentRows = () => [...root.querySelectorAll('ex-workspace-navigation [aria-current="true"]')];
-
-    root.querySelector<HTMLButtonElement>(ownSession)!.click();
-    await settle(fixture);
-    expect(currentRows()).toEqual([root.querySelector(ownSession)]);
-
-    lead.click();
-    await settle(fixture);
-    expect(currentRows()).toEqual([lead]);
-    expect(root.querySelector('ex-lead-view')).not.toBeNull();
-
-    root.querySelector<HTMLButtonElement>('ex-lead-outline [data-task-id="23"] header .toggle')!.click();
-    await settle(fixture);
-    root.querySelector<HTMLButtonElement>(ledSession)!.click();
-    await settle(fixture);
-    expect(currentRows()).toEqual([root.querySelector(ledSession)]);
-    expect(root.querySelector('ex-lead-view')).toBeNull();
-
-    lead.click();
-    await settle(fixture);
-    expect(currentRows()).toEqual([lead]);
-  });
-
-  it('keeps decisions unique and writing separate across the Lead feed, a reply, side questions and agent history', async () => {
-    const { fixture, platform, root } = mountLeadWorkspace();
-    platform.seedThreads();
-    await settle(fixture);
-    const click = async (selector: string) => {
-      root.querySelector<HTMLButtonElement>(selector)!.click();
-      await settle(fixture);
-    };
-    const editor = (name: string) => root.querySelector<HTMLTextAreaElement>('ex-lead-feed textarea[aria-label="' + name + '"]')!;
-    const type = (input: HTMLTextAreaElement, value: string) => {
-      input.value = value;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      fixture.detectChanges();
-    };
-    await click('[data-focus-key="lead:7"]');
-    expect(root.querySelector('ex-lead-view ex-session-chat')).toBeNull();
-    expect(root.querySelectorAll('[data-lead-decision="31"]')).toHaveLength(1);
-    expect(root.querySelector('ex-lead-tool-handoff')).not.toBeNull();
-    type(editor('Message the lead'), 'Main draft');
-    await click('[data-reply="5"]');
-    type(editor('Reply in thread'), 'Reply draft');
-    await click('[data-reply="2"]');
-    expect(editor('Reply in thread').value).toBe('');
-    await click('[data-reply="5"]');
-    expect(editor('Reply in thread').value).toBe('Reply draft');
-    await click('ex-lead-feed nav button:nth-child(3)');
-    expect(editor('Ask a side question').value).toBe('');
-    expect(root.querySelector('ex-lead-feed')?.textContent).not.toContain('Mobile 3.2 still uses');
-    await click('ex-lead-shortcuts [aria-label="Activity and history"]');
-    expect(root.querySelector('ex-lead-view ex-session-chat')).not.toBeNull();
-    expect(root.querySelector('ex-lead-view ex-session-chat ex-composer')).toBeNull();
-    expect(root.querySelector('ex-lead-view ex-session-chat ex-agent-picker')).not.toBeNull();
-    const activity = fixture.debugElement.query(By.directive(SessionChatComponent)).injector.get(SessionChatComponent);
-    const send = vi.spyOn(activity.store, 'submit');
-    activity.submit({ text: 'Do not route through host chat', intent: 'send', context: [] });
-    expect(send).not.toHaveBeenCalled();
-    await click('ex-lead-shortcuts [aria-label="Activity and history"]');
-    expect(editor('Message the lead').value).toBe('Main draft');
-    expect(platform.feed.sent).toEqual([]);
-  });
 
   it('mounts Terminal on first opening and retains its owner across panel switches', async () => {
     const { fixture, component, root } = setup();
@@ -148,187 +52,56 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     expect(mounted?.closest('[role="tabpanel"]')?.hasAttribute('inert')).toBe(true);
   });
 
-  it('pins another task’s browser across chats, keeps writing scoped, and restores each place', async ({ onTestFinished }) => {
-    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
-    const { fixture, root, component, leads, nav, intents } = mountLeadWorkspace();
+  it('pins another task’s browser across chats, keeps writing scoped, and restores each place', async () => {
+    const { fixture, root, component } = setup();
+    const nav = fixture.debugElement.injector.get(WorkspacePanelNavigation);
+    const intents = fixture.debugElement.injector.get(PanelToolIntents);
     await settle(fixture);
     component.store.selectSession({ taskId: '11', sessionId: '101' });
     component.store.selectPanel('code');
-    leads.open('lead', { leadId: 7 });
     await settle(fixture);
-    expect(nav.tool()).toBe('tasks');
-    intents.openTask({ taskId: '21', tool: 'changes' }, 7);
+    intents.openTask({ taskId: '12', tool: 'changes' });
     await settle(fixture);
     component.browserAttention();
     expect(nav.tool()).toBe('changes');
-    intents.openTask({ taskId: '21', tool: 'browser' }, 7);
+    intents.openTask({ taskId: '12', tool: 'browser' });
     await settle(fixture);
-    expect(root.querySelector('ex-lead-view')).not.toBeNull();
-    expect(component.codeTarget()?.taskId).toBe(21);
+    expect(component.codeTarget()?.taskId).toBe(12);
     expect(component.store.selected()?.sessionId).toBe(101);
     expect(nav.chatMatches()).toBe(false);
     const before = fixture.debugElement.injector.get(SessionChatDrafts).entry(component.store.selected()!);
-    component.askTerminal({ scopeId: component.store.scopeId()!, taskId: 21, command: 'test', code: 1, output: 'Example' });
+    component.askTerminal({ scopeId: component.store.scopeId()!, taskId: 12, command: 'test', code: 1, output: 'Example' });
     expect(before.text()).toBe('');
     root.querySelector<HTMLButtonElement>('[aria-label^="Pin panel to"]')!.click();
-    leads.closeMain();
+    await settle(fixture);
+    component.store.selectSession({ taskId: '11', sessionId: '102' });
     await settle(fixture);
     expect(nav.open()).toBe(true);
     expect(nav.tool()).toBe('browser');
-    expect(nav.taskId()).toBe(21);
+    expect(nav.taskId()).toBe(12);
     root.querySelector<HTMLButtonElement>('[aria-label^="Unpin panel"]')!.click();
     await settle(fixture);
     expect(nav.taskId()).toBe(11);
     expect(nav.tool()).toBe('code');
-    leads.open('lead', { leadId: 7 });
-    await settle(fixture);
-    expect([nav.taskId(), nav.tool()]).toEqual([21, 'browser']);
   });
 
-  it('walks back and forward across a session and a lead without replaying resource actions', async ({ onTestFinished }) => {
-    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
-    const { component, fixture, nav, leads, history, intents, platform } = mountLeadWorkspace();
-    await settle(fixture);
-    component.store.selectSession({ taskId: '11', sessionId: '101' }); component.store.selectPanel('code');
-    await settle(fixture);
-    leads.open('lead', { leadId: 7 }); await settle(fixture);
-    intents.openTask({ taskId: '21', tool: 'changes' }, 7); await settle(fixture);
-    await history.go(-1); await settle(fixture);
-    expect([leads.selectedLeadId(), nav.tool()]).toEqual([7, 'tasks']);
-    await history.go(-1); await settle(fixture);
-    expect([leads.viewing(), component.store.selected()?.sessionId, nav.tool()]).toEqual([null, 101, 'code']);
-    await history.go(1); await settle(fixture);
-    expect([leads.selectedLeadId(), nav.tool()]).toEqual([7, 'tasks']);
-    expect(platform.sentAnswers).toHaveLength(0);
-  });
-
-  it('opens the linked revision from lead chat beside the conversation', async ({ onTestFinished }) => {
-    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
-    const { fixture, root, component, leads, nav, platform } = mountLeadWorkspace();
-    const open = vi.spyOn(platform, 'taskArtefactOpen');
+  it('walks back and forward between normal task tools without replaying resource actions', async () => {
+    const { fixture, component } = setup();
+    const history = fixture.debugElement.injector.get(WorkspacePanelHistory);
+    const nav = fixture.debugElement.injector.get(WorkspacePanelNavigation);
     await settle(fixture);
     component.store.selectSession({ taskId: '11', sessionId: '101' });
-    leads.open('lead', { leadId: 7 });
+    nav.visit({ taskId: 11, tool: 'code' });
     await settle(fixture);
-
-    root.querySelector<HTMLButtonElement>('ex-lead-view button.artefact-card')!.click();
+    nav.visit({ taskId: 12, tool: 'terminal' });
     await settle(fixture);
-    expect(open).toHaveBeenCalledExactlyOnceWith(component.store.scopeId(), expect.objectContaining({
-      taskId: 21, id: 'retry-results', revision: 1,
-    }), expect.any(String));
-    expect(root.querySelector('ex-artefacts')?.textContent).toContain('200 concurrent retries');
-    expect([leads.selectedLeadId(), component.store.selected()?.sessionId, nav.taskId(), nav.tool()]).toEqual([7, 101, 21, 'artefacts']);
-  });
-
-  it('rejects links to tasks outside the lead plan', async ({ onTestFinished }) => {
-    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
-    const { fixture, root, leads, platform } = mountLeadWorkspace();
-    const open = vi.spyOn(platform, 'taskArtefactOpen');
+    await history.go(-1);
     await settle(fixture);
-    leads.open('lead', { leadId: 7 });
+    expect([nav.taskId(), nav.tool()]).toEqual([11, 'code']);
+    await history.go(1);
     await settle(fixture);
-    const chat = fixture.debugElement.query(By.directive(SessionChatComponent)).injector.get(SessionChatComponent);
-    chat.openLink(taskArtefactLink({ taskId: 11, id: 'other-report', revision: 1 }));
-    await settle(fixture);
-
-    expect(root.querySelector('ex-lead-view')?.textContent).toContain('Open the task that published this artefact on its machine.');
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it('renders final replies only once after silent updates, on reopening, and while inspecting work', async ({ onTestFinished }) => {
-    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
-    const { fixture, root, leads, platform } = mountLeadWorkspace();
-    const item = (id: string, kind: SessionChatItem['kind'], text: string): SessionChatItem => ({
-      id, kind, text, toolId: null, toolName: null, toolKind: null, input: '', timestamp: '2026-12-01T10:00:00Z',
-      error: false, truncated: false,
-    });
-    const wake = (id: string) => ({ ...item(id, 'user', 'Private lead instructions'),
-      leadUpdate: { notable: false, events: [{ id: 1, kind: 'agent_message', at: '', summary: 'Private agent update' }] } });
-    platform.chat.seed(901, {
-      state: previewChatState(),
-      items: [
-        wake('quiet'), wake('quiet2'), wake('work'), item('t', 'thinking', 'Private reasoning'),
-        { ...item('call', 'tool_use', ''), toolKind: 'mcp', toolName: 'mcp__elevenex__lead_board', input: 'Private input', toolId: 'read' },
-        { ...item('response', 'tool_result', 'Private response'), toolId: 'read' },
-        { ...item('milestone', 'assistant', 'First milestone.\n\n**Everything passed.**'), assistantPhase: 'final' },
-        item('next', 'user', 'Next task'), item('next-answer', 'assistant', 'The second task is ready.'),
-      ],
-    });
-    await settle(fixture);
-    for (let pass = 0; pass < 2; pass++) {
-      leads.open('lead', { leadId: 7 });
-      await settle(fixture);
-      const chat = root.querySelector<HTMLElement>('ex-lead-view ex-session-chat')!;
-      expect(chat.querySelectorAll('ex-lead-activity')).toHaveLength(1);
-      expect(chat.querySelectorAll('.timeline-row.reply')).toHaveLength(2);
-      expect(chat.querySelector('.timeline-row.reply strong')?.textContent?.trim()).toBe('Everything passed.');
-      expect(chat.querySelectorAll('.timeline-row.reply strong')).toHaveLength(1);
-      expect(chat.textContent).toContain('First milestone');
-      expect(chat.textContent).toContain('The second task is ready.');
-      expect(root.querySelector('ex-lead-shortcuts [aria-label="Jump to a reply"]')?.textContent).toContain('2');
-      chat.querySelector<HTMLButtonElement>('button.work')!.click();
-      await settle(fixture);
-      expect(chat.textContent).not.toContain('Private');
-      const session = fixture.debugElement.query(By.directive(SessionChatComponent)).injector.get(SessionChatComponent);
-      expect(session.chat()?.navigation().map(row => row.label)).toEqual(['2 task updates', 'Task update', 'Next task']);
-      leads.closeMain(); await settle(fixture);
-    }
-  });
-
-  it('invalidates both armed approvals after a revision change and prevents a cross-surface double answer', async ({ onTestFinished }) => {
-    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
-    const { fixture, root, leads, intents, decisions, platform } = mountLeadWorkspace();
-    await settle(fixture);
-    leads.open('queue', { key: 'decision:32' }); await settle(fixture);
-    const record = decisions.record(32)!;
-    const queue = 'ex-decision-queue ex-decision-card';
-    const footer = 'ex-review-approval';
-    const arm = (area: string) => root.querySelector<HTMLButtonElement>(area + ' [data-answer="approve"]')!.click();
-    const confirm = (area: string) => root.querySelector<HTMLButtonElement>(area + ' [data-confirm-approval]');
-    arm(queue); arm(footer); await settle(fixture);
-    const staleCard = confirm(queue)!, staleFooter = confirm(footer)!;
-    expect(staleCard && staleFooter).toBeTruthy();
-    const newer = { ...record, version: record.version + 1, approvalAction: { ...record.approvalAction!, target: '#1976 into stable' } };
-    vi.spyOn(platform, 'decisionsGet').mockResolvedValue({ ok: true, value: newer });
-    await decisions.load(32);
-    await settle(fixture);
-    expect(root.querySelector(queue)?.textContent).toContain('#1976 into stable');
-    expect(root.querySelector(footer)?.textContent).toContain('decision changed');
-    expect(confirm(queue)).toBeNull();
-    expect(confirm(footer)).toBeNull();
-    staleCard.click(); staleFooter.click();
-    expect(platform.sentAnswers).toHaveLength(0);
-    intents.reviewDecision(decisions.view(32)!);
-    await settle(fixture);
-    arm(queue); arm(footer); await settle(fixture);
-    const currentCard = confirm(queue)!, currentFooter = confirm(footer)!;
-    currentCard.click(); currentFooter.click(); currentCard.click();
-    await settle(fixture);
-    expect(platform.sentAnswers).toHaveLength(1);
-    expect(platform.sentAnswers[0]).toMatchObject({ decisionId: 32, expectedVersion: newer.version, choice: 'approve' });
-  });
-
-  it('opens approval evidence without answering and sends the current note only on the named footer action', async ({ onTestFinished }) => {
-    onTestFinished(() => localStorage.removeItem('elevenex.leads.enabled'));
-    const { fixture, root, leads, nav, intents, decisions, platform } = mountLeadWorkspace();
-    await settle(fixture);
-    leads.open('queue', { key: 'decision:32' }); await settle(fixture);
-    const decision = decisions.view(32)!;
-    intents.editNote(decision, 'Ship after the rollout window.');
-    intents.reviewDecision(decision); await settle(fixture);
-    expect([leads.viewing()?.kind, nav.taskId(), nav.tool()]).toEqual(['queue', 21, 'changes']);
-    expect(platform.sentAnswers).toEqual([]);
-    const approve = root.querySelector<HTMLButtonElement>('ex-review-approval button')!;
-    expect(approve.textContent).toContain('Merge #1931');
-    expect(approve.disabled).toBe(false);
-    approve.click(); await settle(fixture);
-    expect(platform.sentAnswers).toHaveLength(0);
-    const confirm = root.querySelector<HTMLButtonElement>('ex-review-approval [data-confirm-approval]')!;
-    expect(confirm.textContent).toContain('Merge #1931');
-    confirm.click(); confirm.click();
-    await settle(fixture);
-    expect(platform.sentAnswers).toHaveLength(1);
-    expect(platform.sentAnswers[0]).toMatchObject({ decisionId: 32, expectedVersion: decision.version, note: 'Ship after the rollout window.' });
+    expect([nav.taskId(), nav.tool()]).toEqual([12, 'terminal']);
+    expect(component.store.selected()?.sessionId).toBe(101);
   });
 
   it('keeps the separate review action in the Changes panel', async () => {

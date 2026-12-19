@@ -1,5 +1,4 @@
 import { registerTaskTerminalIpc } from './task-terminal';
-import { registerOrchestratorIpc } from './orchestrators';
 import { registerWorkspaceIpc } from './workspace';
 import { registerSessionChatIpc } from './session-chat';
 import { registerSessionChatStreamIpc } from './session-chat-stream-ipc';
@@ -23,11 +22,10 @@ export function registerBackendClientIpc(client: BackendClient, trusted: Trusted
     return client.info(windowId, args[0]);
   });
   const stopWorkspace = registerWorkspaceIpc(client, trusted, taskFinished);
-  const stopOrchestrators = registerOrchestratorIpc(client, trusted);
   const stopChat = registerSessionChatIpc(client, trusted);
   const stopChatStream = registerSessionChatStreamIpc(client, trusted);
   const stopTerminals = registerTaskTerminalIpc(client, trusted, terminals);
   const stopStreams = registerTerminalStreamIpc(client, trusted, diagnoseTerminal);
   const stopPreferences = registerTerminalPreferencesIpc(client, trusted, preferences);
-  return () => { stopState(); stopInfo(); stopOrchestrators(); stopWorkspace(); stopChat(); stopChatStream(); stopTerminals(); stopStreams(); stopPreferences(); };
+  return () => { stopState(); stopInfo(); stopWorkspace(); stopChat(); stopChatStream(); stopTerminals(); stopStreams(); stopPreferences(); };
 }

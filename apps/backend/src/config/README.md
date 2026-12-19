@@ -190,6 +190,20 @@ consumer retaining a snapshot still observes subsequent fetches. Worktree cache
 release also clears its reftable snapshot. Never convert modern ref storage to
 loose files merely to accommodate an older reader.
 
+### Refreshing a task base
+
+Task setup and Changes share one fetch per physical repository and tracking
+ref. Opening New task can start it ahead of checkout. Background attempts
+back off from two to thirty minutes on repeated failures. An active fetch
+has a 90-second idle timeout and a 15-minute total deadline. Review waits up
+to eight seconds and lets the fetch complete in the background. Task setup
+waits without holding the checkout lock. Cancelling one caller preserves the
+fetch for other waiters.
+
+When a fetch fails, the engine can offer the saved commit with its age. Only
+an explicit choice uses that revision. Bounded diagnostics with URL credentials
+redacted rotate under the engine data root in `logs/git-refresh.log`.
+
 ### Repository tuning
 
 Git's own enabled commit graphs, multi-pack indexes, untracked caches, supported

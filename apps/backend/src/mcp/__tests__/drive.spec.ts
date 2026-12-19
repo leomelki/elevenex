@@ -199,9 +199,13 @@ describe('Drive tool group', () => {
       );
       expect(services.sessions.start).toHaveBeenCalledWith(7);
       expect(runtime.submitPrompt).toHaveBeenCalledWith(
-        7, '[Elevenex session message from session #42]\n\ndo the thing', 'do the thing',
-        undefined, expect.objectContaining({ waitForCompletion: false }),
+        7, expect.any(String), 'do the thing',
+        undefined, expect.objectContaining({ waitForCompletion: false, agentMessage: true }),
       );
+      expect(splitSessionAgentPrompt(runtime.submitPrompt.mock.calls[0][1] as string)).toMatchObject({
+        text: 'do the thing',
+        sender: { purpose: 'message', session: { sessionId: 42 }, messageId: expect.any(String) },
+      });
       expect(res.data).toMatchObject({
         sessionId: 7,
         accepted: true,

@@ -145,7 +145,6 @@ export class SettingsService implements OnModuleInit {
         defaultReasoningEffortByProvider: {},
         agentModelPresets: [],
         maxWorktreesPerRepo: 0,
-        leadsMaxRunningAgents:12,
         runTimeLimitHours: DEFAULT_RUN_TIME_LIMIT_HOURS,
         speechToText,
         speechToTextApiKeyConfigured: envKey !== null,
@@ -602,8 +601,6 @@ export class SettingsService implements OnModuleInit {
       }
     }
 
-    const leadsMaxRunningAgents=input.leadsMaxRunningAgents??current.leadsMaxRunningAgents??12;
-    if(!Number.isSafeInteger(leadsMaxRunningAgents)||leadsMaxRunningAgents<1||leadsMaxRunningAgents>100)throw new BadRequestException('Choose a machine limit between 1 and 100 lead agents.');
     if (input.maxWorktreesPerRepo !== undefined)
       this.assertMaxWorktreesPerRepo(input.maxWorktreesPerRepo);
 
@@ -621,7 +618,6 @@ export class SettingsService implements OnModuleInit {
     const row = {
       defaultClaudeSessionSurface,
       defaultAgentProvider,
-      leadsMaxRunningAgents,
       runTimeLimitHours,
       sessionToolbarButtons: this.serializeSessionToolbarButtons(
         sessionToolbarButtons,
@@ -797,7 +793,6 @@ export class SettingsService implements OnModuleInit {
       defaultModelByProvider,
       defaultReasoningEffortByProvider,
       agentModelPresets,
-      leadsMaxRunningAgents:row.leadsMaxRunningAgents??12,
       maxWorktreesPerRepo: 0,
       runTimeLimitHours: this.runTimeLimitHours,
       speechToText,
