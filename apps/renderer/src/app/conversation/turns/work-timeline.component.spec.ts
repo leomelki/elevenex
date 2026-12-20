@@ -96,21 +96,22 @@ describe("message-delimited work sections", () => {
   });
 
   it('mounts the visible tools on restoring a long live turn and retains them through group disclosure', async () => {
-    const steps = Array.from({ length: 160 }, (_, index) => tool('cmd-' + index));
+    // Exceed the 32-row eager limit without mounting hundreds of controls in jsdom.
+    const steps = Array.from({ length: 40 }, (_, index) => tool('cmd-' + index));
     const { host, fixture } = setup(exchange(steps));
     expect(host.querySelectorAll('ex-tool-step')).toHaveLength(5);
-    const latest = head(host, 'cmd-159');
+    const latest = head(host, 'cmd-39');
     const earlier = group(host, 'cmd-0')!;
-    expect(earlier.getAttribute('aria-label')).toContain('155 commands');
+    expect(earlier.getAttribute('aria-label')).toContain('35 commands');
     earlier.click();
     await settle(fixture);
-    expect(host.querySelectorAll('ex-tool-step')).toHaveLength(160);
-    expect(head(host, 'cmd-159')).toBe(latest);
+    expect(host.querySelectorAll('ex-tool-step')).toHaveLength(steps.length);
+    expect(head(host, 'cmd-39')).toBe(latest);
     earlier.click();
     await settle(fixture);
     expect(visible(host, 'cmd-0')).toBe(false);
-    expect(visible(host, 'cmd-159')).toBe(true);
-    expect(head(host, 'cmd-159')).toBe(latest);
+    expect(visible(host, 'cmd-39')).toBe(true);
+    expect(head(host, 'cmd-39')).toBe(latest);
   });
 
   it('retains an inline media receipt when closed work is compacted out of a long turn', () => {
