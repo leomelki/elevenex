@@ -2318,23 +2318,30 @@ export class CodexRuntimeService
 
           state.pendingPrompts = state.pendingPrompts.filter(prompt => prompt !== selected);
           state.queuePaused = true;
-          const finishDispatch = this.queuedDispatches.begin(state, selected);
+          let received = false;
+          const finishDispatch = this.queuedDispatches.begin(state, selected, () => { received = true; });
           this.emitRunState(sessionId);
           try {
             await this.appServer.request('turn/steer', { threadId, expectedTurnId: turnId, input: built.input });
           } catch (error) {
-            if (!current() || !finishDispatch()) return;
-            // Only a definitive protocol rejection proves the input never ran.
-            // A lost transport receipt must not replay the prompt.
-            if (error instanceof CodexAppServerResponseError &&
-                (error.code === -32600 || error.code === -32601 || error.code === -32602)) {
-              state.pendingPrompts = [selected, ...state.pendingPrompts];
-            } else {
-              state.lastError = 'Could not confirm steering. Check the conversation before sending again.';
+            if (!current()) return;
+            // A native user item can arrive before the RPC fails. Reconcile even
+            // when no desktop is reading the transcript, then follow the success
+            // path for confirmed delivery so later prompts keep moving.
+            this.queuedDispatches.current(state);
+            if (!received) {
+              finishDispatch();
+              // Only a definitive protocol rejection proves the input never ran.
+              if (error instanceof CodexAppServerResponseError &&
+                  (error.code === -32600 || error.code === -32601 || error.code === -32602)) {
+                state.pendingPrompts = [selected, ...state.pendingPrompts];
+              } else {
+                state.lastError = 'Could not confirm steering. Check the conversation before sending again.';
+              }
+              state.queuePaused = state.pendingPrompts.length > 0;
+              this.emitRunState(sessionId);
+              throw error;
             }
-            state.queuePaused = state.pendingPrompts.length > 0;
-            this.emitRunState(sessionId);
-            throw error;
           }
           if (!current()) return;
           state.queuePaused = false;
@@ -3158,6 +3165,8 @@ export class CodexRuntimeService
       return;
     }
     const state = this.ensureRuntimeState(sessionId);
+    // A steer may still be awaiting its RPC result when the turn ends.
+    if (this.promotions.has(state)) this.queuedDispatches.current(state);
     this.queuedDispatches.clear(state);
     state.runPhase = state.lastError ? 'error' : 'idle';
     state.sessionState = 'idle';

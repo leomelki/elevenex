@@ -2574,6 +2574,42 @@ describe('CodexRuntimeService', () => {
     } finally { release(); await service.cleanupSession(7); }
   });
 
+  it.each(['unread', 'read', 'completed'])('keeps the queue running when a confirmed steer loses its RPC reply (%s)', async phase => {
+    const { service, appServer } = createService();
+    const wire = wireAppServerTurn(appServer);
+    const running = service.submitPrompt(7, 'active');
+    const complete = () => wire.notificationHandler({ method: 'turn/completed', params: {
+      threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' },
+    } });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    try {
+      await service.submitPrompt(7, 'first', undefined, undefined, { queue: true });
+      await service.submitPrompt(7, 'second', undefined, undefined, { queue: true });
+      const [first, second] = (await service.getRuntimeState(7)).pendingPrompts;
+      appServer.request.mockImplementationOnce(async () => {
+        wire.notificationHandler({ method: 'item/started', params: {
+          threadId: 'thread-1', turnId: 'turn-1',
+          item: { id: 'native-first', type: 'userMessage', content: [{ type: 'text', text: 'first' }] },
+        } });
+        await new Promise<void>(resolve => setImmediate(resolve));
+        if (phase === 'read') await service.getRuntimeState(7);
+        if (phase === 'completed') {
+          complete();
+          await running;
+        }
+        throw new Error('Transport lost');
+      });
+      await service.steerPendingPrompt(7, first.id);
+      expect(await service.getRuntimeState(7)).toMatchObject({
+        pendingPrompts: [second], dispatchingPrompts: [], queuePaused: false,
+      });
+    } finally {
+      await service.clearPendingPrompts(7);
+      if (phase !== 'completed') complete();
+      await running;
+    }
+  });
+
   it('never retries a steer on an ambiguous transport failure', async () => {
     const { service, appServer } = createService();
     const wire = wireAppServerTurn(appServer);

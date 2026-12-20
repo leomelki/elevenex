@@ -13,6 +13,7 @@ export interface QueuedPromptDispatch {
 
 interface Dispatch extends QueuedPromptDispatch {
   readonly agentMessage?: true;
+  readonly onReceipt?: () => void;
   readonly existingUsers: Set<string>;
 }
 
@@ -20,11 +21,16 @@ interface Dispatch extends QueuedPromptDispatch {
 export class QueuedPromptDispatches {
   private readonly pending = new WeakMap<RuntimeTranscript, Dispatch[]>();
 
-  begin(state: RuntimeTranscript, prompt: { id: string; prompt: string; agentMessage?: true }): () => boolean {
+  begin(
+    state: RuntimeTranscript,
+    prompt: { id: string; prompt: string; agentMessage?: true },
+    onReceipt?: () => void,
+  ): () => boolean {
     const dispatch = {
       id: prompt.id,
       prompt: prompt.prompt,
       agentMessage: prompt.agentMessage,
+      onReceipt,
       timestamp: new Date().toISOString(),
       existingUsers: new Set(state.liveItems.filter(item => item.kind === 'user').map(item => item.id)),
     };
@@ -52,6 +58,7 @@ export class QueuedPromptDispatches {
       });
       if (!receipt) return true;
       claimed.add(receipt.id);
+      dispatch.onReceipt?.();
       return false;
     });
     if (remaining.length !== pending.length) {
