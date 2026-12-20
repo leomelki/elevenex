@@ -23,6 +23,12 @@ Its outer launch viewport clips without scrolling; the Home projection owns its
 own scroll area. This prevents focus in a retained iframe from shifting the
 workspace toward the enlarged, hidden Home animation.
 
+The optional `[titleAction]` slot in `TitleBar` sits outside the centered island.
+`MachineApp` projects `DesktopUpdateComponent` there opposite the native buttons.
+It follows desktop-wide update events independently of local or SSH engine state.
+Use `/machine-startup` and `scripts/desktop-capture/scenarios/desktop-updates.mjs`
+for controlled update states, progress, keyboard dismissal and focus restoration.
+
 `TitleBar` reserves native window controls; it does not draw imitation traffic
 lights. Its reference height is 34px; the shared app shell uses it too. The island
 is anchored 5px from its top and centered independently of its width. TitleBar is

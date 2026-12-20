@@ -36,6 +36,7 @@ permissions:
 
 env:
   ELEVENEX_BACKEND_VERSION: ${{ inputs.source-sha }}
+  ELEVENEX_DESKTOP_CHANNEL: ${{ inputs.release-tag != '' && github.event_name == 'push' && github.ref_name || '' }}
   ELEVENEX_RELEASE_TAG: ${{ inputs.release-tag || format('runtime-{0}', inputs.source-sha) }}
 
 jobs:
@@ -90,8 +91,8 @@ jobs:
             runner: macos-15
             local-runner: ${{ vars.MACOS_BUILD_RUNNER_LABEL }}
             arch: arm64
-            package-args: --mac dmg
-            installers: elevenex-new-desktop-macos-arm64.dmg
+            package-args: --mac dmg zip
+            installers: elevenex-new-desktop-macos-arm64.dmg elevenex-new-desktop-macos-arm64.zip
             executable: mac-arm64/Elevenex Desktop.app/Contents/MacOS/Elevenex Desktop
           - target: linux-x64
             runner: ubuntu-22.04
@@ -192,6 +193,10 @@ jobs:
           APPLE_TEAM_ID: ${{ inputs.release-tag != '' && runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
         run: |
           args=()
+          # A monotonic package version also lets the Debian package manager see upgrades.
+          if [[ -n "$ELEVENEX_DESKTOP_CHANNEL" ]]; then
+            args+=("-c.extraMetadata.version=0.1.$GITHUB_RUN_NUMBER")
+          fi
           if [[ -n "${electron_config_cache:-}" ]]; then
             args+=("-c.electronDownload.cache=$electron_config_cache")
           fi

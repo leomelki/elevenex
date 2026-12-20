@@ -16,6 +16,7 @@ const targets = [
 ];
 const desktop = [
   'elevenex-new-desktop-macos-arm64.dmg',
+  'elevenex-new-desktop-macos-arm64.zip',
   'elevenex-new-desktop-linux-x86_64.AppImage',
   'elevenex-new-desktop-linux-amd64.deb',
   'elevenex-new-desktop-linux-arm64.AppImage',
@@ -84,12 +85,13 @@ test('complete preview assets produce a manifest with matching runtime identity 
 test('branch releases retain the commit-based runtime tag', (context) => {
   const directory = fixture(context);
   const releaseTag = `runtime-${sha}`;
-  const result = publish(directory, { RELEASE_PR: '', RELEASE_TAG: releaseTag, GITHUB_REF: 'refs/heads/main' });
+  const result = publish(directory, { RELEASE_PR: '', RELEASE_TAG: releaseTag, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'push', GITHUB_RUN_NUMBER: '42' });
   assert.equal(result.status, 0, result.stderr);
   const manifest = JSON.parse(readFileSync(path.join(directory, 'manifest-new-desktop.json'), 'utf8'));
   assert.equal(manifest.releaseTag, releaseTag);
   assert.equal(manifest.ref, 'refs/heads/main');
   assert.equal(manifest.pullRequest, null);
+  assert.equal(manifest.desktopBuild, 42);
 });
 
 test('missing, corrupt and checksum-less uploads prevent publication', (context) => {

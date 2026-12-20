@@ -1,6 +1,7 @@
 <div class="window" [class.ex-offline]="unreachable()" data-modal-window>
  <div class="window-content" data-modal-background>
   <ex-title-bar>
+    <ex-desktop-update titleAction />
     <ex-title-island [contentKey]="island()?.key ?? (launcher.open() ? (islandMachine()?.id ?? 'home') : backMachine()?.id ? 'back-' + backMachine()!.id : 'home')" [tone]="island()?.tone ?? 'rest'" [tall]="!!reach()?.fresh && (!!challenge() || reach()?.tone === 'danger')" [progress]="island()?.progress" [open]="panelOpen()" [panel]="machinePanel" controls="machine-panel" [label]="islandLabel()" (pressed)="pressIsland()" (dismissed)="panelOpen.set(false)">
       @if (island(); as news) { <span class="island-news" role="status"><ex-icon [name]="news.icon" [size]="13" />{{ news.text }}@if (reach()?.fresh && (challenge() || reach()?.tone === 'danger')) { <small>{{ reach()?.detail }}</small> }</span> }
       @else if (launcher.open() && launcher.current(); as machine) { <ex-island-name [machine]="machine" /> }

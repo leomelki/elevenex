@@ -125,6 +125,9 @@ function checkContract(invoke: Invoke, subscribe: Subscribe): void {
   void invoke('machines:undo-remove', { host: 'dev', identityFile: '/arbitrary/key' });
   expectTypeOf(invoke('git:status', '/workspace')).toEqualTypeOf<Promise<GitStatus>>();
   expectTypeOf(invoke('app:version')).toEqualTypeOf<Promise<string>>();
+  expectTypeOf(invoke('update:state')).toEqualTypeOf<Promise<import('@elevenex/shared').DesktopUpdate>>();
+  // @ts-expect-error The renderer cannot select an installer or feed.
+  void invoke('update:action', 'install', '/tmp/installer');
   expectTypeOf(invoke('backend:status')).toEqualTypeOf<Promise<BackendStatus>>();
   expectTypeOf(invoke('backend-client:info', 'scope-id')).toEqualTypeOf<Promise<BackendResult<BackendInfo>>>();
   // @ts-expect-error Workspace reads require the scope that supplied the selected resource.

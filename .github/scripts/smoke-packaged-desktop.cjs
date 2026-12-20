@@ -19,12 +19,17 @@ function checkPackagedRelease(executable) {
     assert.equal(release.version, process.env.ELEVENEX_BACKEND_VERSION, 'Packaged backend revision');
   }
   assert.equal(release.tag, process.env.ELEVENEX_RELEASE_TAG ?? `runtime-${release.version}`, 'Packaged backend release tag');
+  if (process.env.ELEVENEX_DESKTOP_CHANNEL) {
+    assert.equal(release.channel, process.env.ELEVENEX_DESKTOP_CHANNEL);
+    assert.equal(release.build, Number(process.env.GITHUB_RUN_NUMBER));
+  }
+  return release;
 }
 
 async function smoke(executable) {
   // The runtime for this revision has not been published yet. Verify the app's
   // bundled release metadata separately from on-demand backend startup.
-  checkPackagedRelease(executable);
+  const release = checkPackagedRelease(executable);
   const profile = await mkdtemp(join(tmpdir(), 'elevenex-package-'));
   const env = { ...process.env, HOME: profile, XDG_CONFIG_HOME: profile, APPDATA: profile, USERPROFILE: profile };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -47,7 +52,7 @@ async function smoke(executable) {
     for (const stream of [child.stdout, child.stderr]) {
       stream.on('data', chunk => { logs = (logs + chunk).slice(-16384); });
     }
-    await Promise.race([closed, checkWindow(profile, signal)]);
+    await Promise.race([closed, checkWindow(profile, signal, release)]);
     console.log('Verified the packaged backend revision and Machine Home over app:// with idle backend IPC.');
   } catch (error) {
     throw new Error(`${error.message}\n${logs}`, { cause: error });
@@ -59,7 +64,7 @@ async function smoke(executable) {
   }
 }
 
-async function checkWindow(profile, signal) {
+async function checkWindow(profile, signal, release) {
   const portFile = join(profile, 'DevToolsActivePort');
   let port = 0;
   while (!port) {
@@ -89,9 +94,12 @@ async function checkWindow(profile, signal) {
       const response = once(socket, 'message', { signal });
       socket.send(JSON.stringify({
         id, method: 'Runtime.evaluate', params: {
-          expression: `(async () => document.querySelector('ex-machine-home h1') ? {
+          expression: `(async () => document.querySelector('ex-machine-home h1') &&
+            (${!release.channel} || document.querySelector('ex-desktop-update button')) ? {
               platform: window.elevenex.platform,
               version: await window.elevenex.appVersion(),
+              updates: await window.elevenex.desktopUpdate(),
+              updateControl: !!document.querySelector('ex-desktop-update button'),
               backend: await window.elevenex.backendStatus(),
               requireType: typeof window.require,
             } : null)()`,
@@ -112,6 +120,12 @@ async function checkWindow(profile, signal) {
     }
     assert.equal(bridge.platform, process.platform);
     assert.match(bridge.version, /^\d+\.\d+\.\d+/);
+    if (release.channel) {
+      assert.equal(bridge.version, '0.1.' + release.build);
+      assert.equal(bridge.updates.channel, release.channel);
+      assert.equal(bridge.updates.build, release.build);
+      assert.equal(bridge.updateControl, true);
+    } else assert.equal(bridge.updates.phase, 'disabled');
     assert.equal(bridge.requireType, 'undefined');
     assert.deepEqual(bridge.backend, { phase: 'idle', version: null });
   } finally {

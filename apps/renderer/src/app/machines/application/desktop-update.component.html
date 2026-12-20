@@ -1,0 +1,63 @@
+@if (state(); as update) {
+  @if (update.phase !== 'disabled') {
+    <button #origin class="trigger" type="button" aria-haspopup="dialog" [attr.aria-label]="hint()" [exTooltip]="hint()" tooltipSide="bottom"
+      [class.highlight]="update.nextBuild" (click)="open.set(true)">
+      <ex-icon [name]="update.nextBuild ? (update.phase === 'ready' ? 'check' : 'download') : 'refresh'" [size]="14" />
+      @if (update.nextBuild) {
+        <span>
+          @switch (update.phase) {
+            @case ('downloading') { {{ update.total ? ((fraction()! * 100 | number:'1.0-0') + '%') : 'Updating' }} }
+            @case ('ready') { Install update }
+            @case ('installing') { Installing… }
+            @default { Update }
+          }
+        </span>
+      }
+    </button>
+    <ex-modal-layer [open]="open()" [from]="origin" (closeRequested)="open.set(false)">
+      <section role="dialog" aria-modal="true" aria-label="Desktop updates" [attr.inert]="open() ? null : ''">
+        <header>
+          <img src="/icons/icon.svg" width="38" height="38" alt="" />
+          <div>
+            <strong>Elevenex Desktop</strong>
+            <p>Build {{ update.build }} · {{ update.channel }}</p>
+          </div>
+          <ex-icon-button icon="x" label="Close" (pressed)="open.set(false)" />
+        </header>
+        <div class="status">
+          <h2 role="status" tabindex="-1" cdkFocusInitial>{{ title() }}</h2>
+          @switch (update.phase) {
+            @case ('available') { <p>Download build {{ update.nextBuild }} in the background. Install it when you’re ready.</p> }
+            @case ('downloading') {
+              <p>{{ update.received / 1000000 | number:'1.1-1' }}@if (update.total) { of {{ update.total / 1000000 | number:'1.1-1' }} } MB · You can close this dialog.</p>
+              <ex-progress-line label="Desktop update download" [value]="fraction()" />
+            }
+            @case ('ready') {
+              <p>Build {{ update.nextBuild }} is verified. {{ update.installer === 'deb' ? 'Finish in your system’s package installer, then reopen Elevenex.' : 'Save your work before closing all Elevenex windows.' }}</p>
+            }
+            @case ('checking') { <ex-progress-line label="Checking GitHub" /> }
+            @case ('installing') { <ex-progress-line label="Preparing installer" /> }
+            @case ('current') { <p>Last checked {{ update.checkedAt | date:'medium' }}</p> }
+            @default { <p>Check GitHub for a newer build of Elevenex.</p> }
+          }
+          @if (failure() || update.error) { <p class="error" role="alert">{{ failure() || update.error }}</p> }
+          <div class="actions">
+            @switch (update.phase) {
+              @case ('available') { <button exButton variant="primary" (click)="act('download')"><ex-icon name="download" [size]="15" />Download update</button> }
+              @case ('downloading') { <button exButton (click)="act('cancel')">Cancel download</button> }
+              @case ('ready') { <button exButton variant="primary" (click)="act('install')">{{ update.installer === 'deb' ? 'Open installer…' : 'Quit and update…' }}</button> }
+              @case ('installing') { <button exButton disabled>Preparing…</button> }
+              @default { <button exButton variant="primary" [disabled]="update.phase === 'checking'" (click)="act('check')">Check for updates</button> }
+            }
+            @if (update.error) { <button exButton variant="ghost" (click)="act('release')">GitHub releases</button> }
+            @else if (update.nextBuild) { <button exButton variant="ghost" (click)="act('changes')">View changes <ex-icon name="arrow-up" class="out" [size]="13" /></button> }
+          </div>
+        </div>
+        <footer>
+          <div><strong>Check automatically</strong><p>Every six hours. You choose when to download.</p></div>
+          <ex-switch label="Check automatically" [on]="update.automatic" [disabled]="saving()" (changed)="automatic($event)" />
+        </footer>
+      </section>
+    </ex-modal-layer>
+  }
+}

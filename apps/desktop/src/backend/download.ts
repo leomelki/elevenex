@@ -132,13 +132,14 @@ export async function downloadBackend(
   }
 }
 
-/** Components pin the checksum in the already verified engine archive. */
+/** Components and installers pin the digest before fetching an archive. */
 export async function downloadPinnedArchive(
   url: string, destination: string, expected: string, signal: AbortSignal,
+  progress: (value: DownloadProgress) => void = () => undefined, request: Fetch = fetch,
 ): Promise<void> {
-  const response = await releaseResponse(url, signal);
+  const response = await releaseResponse(url, signal, request);
   try {
-    await saveArchive(response, expected, destination, signal, () => undefined);
+    await saveArchive(response, expected, destination, signal, progress);
   } finally {
     await response.body?.cancel().catch(() => undefined);
   }

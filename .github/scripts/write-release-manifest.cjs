@@ -19,6 +19,7 @@ async function main() {
   ];
   const desktop = [
     { key: 'macos-arm64', archive: 'elevenex-new-desktop-macos-arm64.dmg' },
+    { key: 'macos-arm64', archive: 'elevenex-new-desktop-macos-arm64.zip' },
     { key: 'linux-x64', archive: 'elevenex-new-desktop-linux-x86_64.AppImage' },
     { key: 'linux-x64', archive: 'elevenex-new-desktop-linux-amd64.deb' },
     { key: 'linux-arm64', archive: 'elevenex-new-desktop-linux-arm64.AppImage' },
@@ -52,7 +53,10 @@ async function main() {
   }
   const ref = pullRequest ? `refs/pull/${pullRequest}/head` : process.env.GITHUB_REF;
   // Keep the manifest shape and filename published by the desktop previews.
+  const desktopBuild = process.env.GITHUB_EVENT_NAME === 'push' && !pullRequest ? Number(process.env.GITHUB_RUN_NUMBER) : null;
+  if (desktopBuild !== null && (!Number.isSafeInteger(desktopBuild) || desktopBuild < 1)) throw new Error('Invalid desktop build number');
   const manifest = { version, ref, releaseTag, pullRequest, targets, desktopRuntime: [], desktop, backend,
+    ...(desktopBuild ? { desktopBuild } : {}),
     ...(components.length ? { components } : {}), sourceMaps: null };
   await writeFile(join(artifactsDir, 'manifest-new-desktop.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 }

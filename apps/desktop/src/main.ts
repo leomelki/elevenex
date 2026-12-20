@@ -34,6 +34,7 @@ import { MachineApplication } from './machines/application';
 import { MachinePreferences } from './machines/preferences';
 import { registerMachineIpc } from './machines/ipc';
 import { applicationIcon, installApplicationIdentity } from './application-identity';
+import { desktopUpdates } from './updates/application';
 import { registerClipboardIpc } from './clipboard';
 
 protocol.registerSchemesAsPrivileged([{
@@ -294,13 +295,14 @@ void app.whenReady().then(async () => {
   } else {
     await registerRendererProtocol();
   }
+  updates = await desktopUpdates(userData, trusted);
   handle('app:version', trusted, () => app.getVersion());
   const unregisterWindowVisibility = handleForWindow('window:hidden', trusted, (id, ...args) => {
     if (args.length) throw new Error('Window visibility accepts no arguments');
     const window = BrowserWindow.getAllWindows().find(window => window.webContents.id === id);
     return !window || windowHidden(window);
   });
-  app.once('will-quit', unregisterWindowVisibility);
+  app.once('will-quit', () => { unregisterWindowVisibility(); updates?.dispose(); });
   const unregisterClipboard = registerClipboardIpc(trusted);
   app.once('will-quit', unregisterClipboard);
   const unsubscribeBackend = registerBackendIpc(backend, trusted);
@@ -377,10 +379,30 @@ void app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+let updates: Awaited<ReturnType<typeof desktopUpdates>> | undefined;
 let quitting = false;
+let shutdownComplete = false;
 app.on('before-quit', (event) => {
-  if (quitting) return;
+  if (shutdownComplete) return;
   event.preventDefault();
+  if (quitting) return;
   quitting = true;
-  void code.dispose().then(async () => { disposeIdentity?.(); disposeIdentity = undefined; backendClient.dispose(); machines.dispose(); taskBrowser?.dispose(); await terminals.close(); await Promise.allSettled([taskBrowser?.flush(), state.save(), backend.dispose(), remote.dispose(), remoteArchives.dispose(), machinePreferences.flush(), terminalPreferences.flush()]); app.quit(); }, async error => { quitting = false; await dialog.showMessageBox({ type: 'warning', message: 'Editor changes are still retained in the open window', detail: error instanceof Error ? error.message : 'Finish backing up your editor changes before quitting.', buttons: ['Keep open'] }); });
+  void code.dispose().then(async () => {
+    disposeIdentity?.();
+    disposeIdentity = undefined;
+    backendClient.dispose();
+    machines.dispose();
+    taskBrowser?.dispose();
+    await terminals.close();
+    await Promise.allSettled([taskBrowser?.flush(), state.save(), backend.dispose(), remote.dispose(),
+      remoteArchives.dispose(), machinePreferences.flush(), terminalPreferences.flush()]);
+    shutdownComplete = true;
+    if (updates) await updates.quit();
+    else app.quit();
+  }, async error => {
+    updates?.cancelQuit();
+    quitting = false;
+    await dialog.showMessageBox({ type: 'warning', message: 'Editor changes are still retained in the open window',
+      detail: error instanceof Error ? error.message : 'Finish backing up your editor changes before quitting.', buttons: ['Keep open'] });
+  });
 });

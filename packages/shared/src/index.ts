@@ -57,6 +57,22 @@ export type * from './machines';
 export type Theme = 'light' | 'dark';
 export type DesktopPlatform = 'darwin' | 'win32' | 'linux';
 
+export type DesktopInstaller = 'nsis' | 'mac' | 'deb' | 'appimage';
+export type DesktopUpdateAction = 'check' | 'download' | 'cancel' | 'install' | 'changes' | 'release';
+export interface DesktopUpdate {
+  readonly revision: number;
+  readonly phase: 'disabled' | 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing';
+  readonly build: number;
+  readonly channel: string;
+  readonly installer: DesktopInstaller | null;
+  readonly automatic: boolean;
+  readonly checkedAt: number | null;
+  readonly nextBuild: number | null;
+  readonly received: number;
+  readonly total: number | null;
+  readonly error: string | null;
+}
+
 /** A snapshot is always available; URLs are usable only while phase is ready. */
 export type BackendStatus =
   | { readonly phase: 'idle' | 'checking' | 'extracting' | 'starting' | 'stopping' | 'stopped'; readonly version: string | null }
@@ -171,6 +187,9 @@ export interface InvokeContracts {
   'machines:undo-remove': { args: [token: string]; result: MachineState };
   'machines:dismiss-removal': { args: [token: string]; result: void };
   'app:version': { args: []; result: string };
+  'update:state': { args: []; result: DesktopUpdate };
+  'update:action': { args: [action: DesktopUpdateAction]; result: void };
+  'update:automatic': { args: [enabled: boolean]; result: void };
   'window:hidden': { args: []; result: boolean };
   /** Write plain text (at most 16 MiB UTF-8) to the local system clipboard. */
   'clipboard:write-text': { args: [text: string]; result: void };
@@ -255,6 +274,7 @@ export interface EventContracts {
   'task-browser:frame': TaskBrowserFrame;
   'machines:changed': MachineState;
   'theme:changed': Theme;
+  'update:changed': DesktopUpdate;
   'window:title-bar-pressed': void;
   'window:hidden-changed': boolean;
   'backend:changed': BackendStatus;
@@ -380,6 +400,10 @@ export interface ElevenexBridge {
   sshHostSuggestions(query: string): Promise<readonly SshHostSuggestion[]>;
   onMachineStateChanged(listener: (state: MachineState) => void): () => void;
   appVersion(): Promise<InvokeContracts['app:version']['result']>;
+  desktopUpdate(): Promise<DesktopUpdate>;
+  desktopUpdateAction(action: DesktopUpdateAction): Promise<void>;
+  setAutomaticUpdateChecks(enabled: boolean): Promise<void>;
+  onDesktopUpdate(listener: (state: DesktopUpdate) => void): () => void;
   windowHidden(): Promise<boolean>;
   onWindowHiddenChanged(listener: (hidden: boolean) => void): () => void;
   writeClipboardText(...args: InvokeContracts['clipboard:write-text']['args']): Promise<InvokeContracts['clipboard:write-text']['result']>;

@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+
+export default async function* (capture) {
+  await capture.viewport(1120, 780);
+  await capture.evaluate(() => document.querySelector('a[href="/machine-startup"]').scrollIntoView());
+  await capture.click('a[href="/machine-startup"]');
+  const trigger = 'ex-desktop-update button';
+  const dialog = '[role="dialog"][aria-label="Desktop updates"]';
+  const patch = state => capture.component('ex-machine-startup-demo', (component, value) => component.platform.previewUpdate(value), state);
+  await capture.waitFor(selector => document.querySelector(selector), trigger);
+  await capture.component('ex-machine-startup-demo', component => component.platform.ready());
+  await capture.theme('dark');
+  await capture.settle();
+  yield { name: 'available', selector: 'ex-machine-app', inspect: [trigger] };
+  await capture.hover(trigger);
+  await capture.click(trigger);
+  await capture.waitFor(selector => document.querySelector(selector)?.contains(document.activeElement), dialog);
+  await capture.waitFor(() => !document.getAnimations().some(animation => animation.playState === 'running' && animation.effect.getTiming().iterations === 1));
+  yield { name: 'download', selector: dialog, inspect: [dialog] };
+  await capture.click(dialog + ' [role=switch]');
+  await capture.waitFor(() => document.querySelector('[aria-label="Check automatically"]')?.getAttribute('aria-checked') === 'false');
+  await capture.click(dialog + ' .actions button:first-child');
+  await capture.waitFor(() => document.querySelector('[aria-valuenow="60"]'));
+  yield { name: 'progress', selector: dialog };
+  await capture.press('Escape');
+  await capture.waitFor(selector => document.activeElement.matches(selector), trigger);
+  assert.match(await capture.evaluate(selector => document.querySelector(selector).textContent, trigger), /60%/);
+  await capture.theme('light');
+  await capture.viewport(740, 670);
+  await capture.reducedMotion(true);
+  await capture.press('Enter');
+  await capture.waitFor(selector => document.querySelector(selector)?.contains(document.activeElement), dialog);
+  await capture.click(dialog + ' .actions button:first-child');
+  await patch({ phase: 'checking', nextBuild: null });
+  assert.equal(await capture.evaluate(selector => document.querySelector(selector + ' .actions button').disabled, dialog), true);
+  yield { name: 'checking', selector: dialog };
+  await patch({ phase: 'idle', error: 'Couldn’t check GitHub for updates. Check your connection or try again later.' });
+  yield { name: 'retry', selector: dialog };
+  await patch({ phase: 'current', error: null });
+  yield { name: 'current', selector: dialog };
+  await patch({ phase: 'ready', nextBuild: 1862 });
+  yield { name: 'ready', selector: dialog, inspect: [dialog] };
+  await capture.press('Escape');
+  await capture.waitFor(selector => document.activeElement.matches(selector), trigger);
+}

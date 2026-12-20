@@ -1,4 +1,4 @@
-import type { WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
+import type { DesktopUpdate, DesktopUpdateAction, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
 import { Injectable } from '@angular/core';
 import type { BackendClientState, BackendResult, BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, MachineEditInput, MachineState, RemoteChallenge, RemoteHost, RemoteHostInput, WorkspaceFolder, WorkspacePage, WorkspaceProject, WorkspaceSession, WorkspaceSessionQuery, WorkspaceTask, WorkspaceTaskQuery } from '@elevenex/shared';
 
@@ -24,6 +24,27 @@ export class MachineStartupFixture {
   private nextHost = 0;
   private nextChallenge = 0;
   private readonly removed = new Map<string, { host: RemoteHost; index: number }>();
+
+  private update: DesktopUpdate = {
+    revision: 0, build: 1834, channel: 'master', installer: 'mac', automatic: true,
+    phase: 'available', nextBuild: 1862, checkedAt: Date.now(), received: 0, total: null, error: null,
+  };
+  private readonly updateListeners = new Set<(value: DesktopUpdate) => void>();
+  desktopUpdate = async () => this.update;
+  onDesktopUpdate = (listener: (value: DesktopUpdate) => void) => {
+    this.updateListeners.add(listener);
+    return () => this.updateListeners.delete(listener);
+  };
+  previewUpdate(value: Partial<DesktopUpdate>): void {
+    this.update = { ...this.update, ...value, revision: this.update.revision + 1 };
+    this.updateListeners.forEach(listener => listener(this.update));
+  }
+  setAutomaticUpdateChecks = async (automatic: boolean) => this.previewUpdate({ automatic });
+  desktopUpdateAction = async (action: DesktopUpdateAction) => {
+    if (action === 'check') this.previewUpdate({ phase: 'available', nextBuild: 1862, error: null });
+    if (action === 'download') this.previewUpdate({ phase: 'downloading', received: 78000000, total: 130000000 });
+    if (action === 'cancel') this.previewUpdate({ phase: 'available' });
+  };
 
   machineState = async () => this.state;
   environmentStatus = async () => this.state.environment;

@@ -12,6 +12,7 @@ import { MachineActionsService } from './machine-actions.service';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
 import { FRESH_PROMPT_MS, LONG_OUTAGE_MS, machineReach } from './machine-reach';
 import { WindowVisibilityService } from '../../shell/window-visibility.service';
+import { DesktopUpdateComponent } from './desktop-update.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 
 type WaitingUpdate = NonNullable<RemoteConnectionStatus['updateWaiting']> & { readonly hostId: string; readonly name: string };
@@ -21,7 +22,7 @@ interface ServerChoice { readonly hostId: string; readonly name: string }
 @Component({
   selector: 'ex-machine-app',
   providers: [MachineConnectionService, MachineLauncherService, SshSetupService, MachineActionsService],
-  imports: [ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent, EditMachineComponent, MachineMenuPopupComponent, AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, RemoteChallengeDialogComponent, MachineWorkspaceComponent, MachineErrorDialogComponent],
+  imports: [DesktopUpdateComponent, ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent, EditMachineComponent, MachineMenuPopupComponent, AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, RemoteChallengeDialogComponent, MachineWorkspaceComponent, MachineErrorDialogComponent],
   templateUrl: './machine-app.component.html',
   styleUrl: './machine-app.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

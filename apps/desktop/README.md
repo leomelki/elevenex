@@ -233,6 +233,45 @@ Desktop and runtime builds can use local GitHub Actions runner pools on trusted
 branches. See the [local runner guide](../../docs/local-actions-runners.md) for
 the WSL, Windows and macOS labels, prerequisites, and verification workflows.
 
+## Desktop updates
+
+The title bar's **Desktop updates** button is available on Home and in the
+workspace. It shows an available build, download progress or a ready installer.
+Automatic checks default to 30 seconds after launch and every six hours
+thereafter. The switch is stored in the desktop profile under `updates/checks`.
+Manual checks still work when it is off. Downloads start only on request.
+Closing the dialog keeps them running. A completed download survives a quit.
+A fresh check must match the pending build and verify its digest again before
+it can be installed. A separate native confirmation warns about local work
+before the normal editor backup and shutdown sequence.
+
+Only packaged push releases opt in. The release workflow stamps the branch
+(`master`, `main` or `feat/new-ui`) and workflow run number into the bundled
+metadata and uses package version `0.1.<run number>`. Keep the release workflow's
+run counter monotonic. Development, CI-only, manually dispatched and PR builds
+have no channel. Older installations without this feature need a one-time
+manual upgrade to a channel build.
+
+- `src/updates/feed.ts` requests one successful push from GitHub Actions for the
+  installed branch. A newer run with a different SHA must match the release
+  manifest's branch, tag, build and SHA. A rollback should ship as a new push.
+- `manager.ts` owns the timer, ordered snapshots, preferences and a single
+  cancellable operation across windows. Downloads use the backend's bounded
+  HTTPS transport and SHA-256 verification. The repository and GitHub hosting
+  are trusted. A checksum alone cannot authenticate a compromised publisher.
+- `application.ts` owns IPC and the handoff after confirmation. The renderer
+  cannot supply feeds, paths, commands or digests. `install.ts` checks the
+  staged file again. Windows opens NSIS with the Internet zone marker and
+  requires a matching valid publisher on signed installations. Configure
+  `WINDOWS_CERT_BASE64` and `WINDOWS_CERT_PASSWORD` for signed releases.
+  Unsigned installations depend on GitHub and Windows policy.
+- macOS uses the release ZIP, served briefly to Squirrel.Mac on a random
+  loopback port and path by `mac.ts`. Squirrel validates the app signature
+  and owns installation and relaunch. The DMG remains the manual installer.
+- Linux replaces a user-owned type 2 AppImage atomically beside its original
+  and relaunches. For DEB installs the system package handler owns upgrade
+  and authentication. Reopen Elevenex after it finishes.
+
 ## Application icons
 
 `elevenex-logo.svg` at the repository root is the source of truth. Run
@@ -394,7 +433,7 @@ paths validate the full set of assets before publishing.
 
 | Target | Installer |
 | --- | --- |
-| macOS ARM64 (Apple Silicon) | DMG, signed and notarized |
+| macOS ARM64 (Apple Silicon) | DMG and updater ZIP with the signed and notarized app |
 | Linux x64 and ARM64 | AppImage and DEB for each architecture |
 | Windows x64 | NSIS installer, signed when Windows certificate secrets are configured |
 

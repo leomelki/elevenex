@@ -21,7 +21,7 @@ function packageKind(archive) {
 function renderReleaseNotes({ manifest, repository, tag, sha, pullRequest }) {
   const base = `https://github.com/${repository}/releases/download/${tag}`;
   const rows = Object.entries(platformNames).flatMap(([key, name]) => {
-    const links = manifest.desktop.filter(asset => asset.key === key)
+    const links = manifest.desktop.filter(asset => asset.key === key && !asset.archive.endsWith('.zip'))
       .map(({ archive }) => `[${packageKind(archive)}](${base}/${archive})`);
     return links.length ? [`| ${name} | ${links.join(' · ')} |`] : [];
   });
