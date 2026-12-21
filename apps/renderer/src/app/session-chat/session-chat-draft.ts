@@ -1,5 +1,5 @@
-import { signal } from '@angular/core';
-import type { ElevenexBridge, EnvironmentSelection, SessionChatDraftTarget, SessionChatRetainedSend } from '@elevenex/shared';
+import { computed, signal } from '@angular/core';
+import type { ElevenexBridge, EnvironmentSelection, SessionChatAction, SessionChatDraftTarget, SessionChatRetainedSend } from '@elevenex/shared';
 import type { ConversationAttachment, ConversationMention } from '../conversation';
 
 export interface AttachmentDraft extends ConversationAttachment { readonly file: File }
@@ -29,7 +29,9 @@ export class SessionDraft {
   readonly text = this.value.asReadonly();
   /** Distinguishes named presets with identical settings while this composer is retained. */
   readonly preferredPresetId = signal<string | null>(null);
-  readonly uncertain = signal('');
+  // A stop can overlap another action. Keep both owners across navigation.
+  private readonly actions = signal<readonly { type: SessionChatAction['type'] }[]>([]);
+  readonly busy = computed(() => this.actions().at(-1)?.type ?? '');
   readonly files = signal<readonly AttachmentDraft[]>([]);
   readonly mentions = signal<readonly ConversationMention[]>([]);
   private readonly failure = signal('');
@@ -58,6 +60,12 @@ export class SessionDraft {
     if (this.text() === text) return;
     this.value.set(text);
     this.changed();
+  }
+
+  beginAction(type: SessionChatAction['type']): () => void {
+    const command = { type };
+    this.actions.update(actions => [...actions, command]);
+    return () => this.actions.update(actions => actions.filter(item => item !== command));
   }
 
   beginSend(id: string, text: string, original: string): { consumed: boolean; saved?: Promise<boolean> } {

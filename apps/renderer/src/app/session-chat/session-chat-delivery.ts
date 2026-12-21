@@ -7,7 +7,7 @@ export function ambiguousChatDelivery(error: BackendClientError): boolean {
 
 /** A few indexed reads cover late acceptance without keeping a poller alive indefinitely. */
 export async function checkChatDelivery(
-  client: SessionChatClient, scope: string, target: SessionChatTarget, deliveryId: string, signal: AbortSignal, delays: readonly number[] = [0, 500, 1500, 4000],
+  client: SessionChatClient, scope: string, target: SessionChatTarget, deliveryId: string, signal: AbortSignal, delays: readonly number[] = [0, 500, 1500, 4000, 12000],
 ): Promise<'accepted' | 'failed' | 'pending' | 'unknown'> {
   let pending = false;
   for (const delay of delays) {

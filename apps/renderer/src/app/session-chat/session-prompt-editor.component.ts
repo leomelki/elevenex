@@ -31,7 +31,7 @@ export class SessionPromptEditorComponent {
   protected readonly snapshot = signal<SessionChatPromptEdit | null>(null);
   protected readonly draft = signal('');
   protected readonly error = signal('');
-  protected readonly checking = signal(false);
+  protected readonly interrupted = signal(false);
   protected readonly refreshRequired = signal(false);
   protected readonly copied = signal(false);
   protected readonly limit = SESSION_CHAT_PROMPT_LIMIT;
@@ -39,7 +39,7 @@ export class SessionPromptEditorComponent {
   protected readonly canSave = computed(() => {
     const snapshot = this.snapshot(), draft = this.draft().trim();
     return this.open() && !!snapshot && !!draft && draft !== snapshot.text.trim() &&
-      this.draft().length <= this.limit && !this.saving() && !this.checking() &&
+      this.draft().length <= this.limit && !this.saving() && !this.interrupted() &&
       !this.preparing() && !this.refreshRequired() &&
       !this.store.promptEditDisabledReason();
   });
@@ -117,8 +117,8 @@ export class SessionPromptEditorComponent {
       this.edited = true;
       this.close();
     } else {
-      this.checking.set(!!this.store.uncertain());
       const failure = this.store.promptEditError();
+      this.interrupted.set(!!failure?.interrupted);
       this.refreshRequired.set(failure?.status === 409);
       this.error.set(failure?.message || this.store.promptEditDisabledReason() || 'Could not resend the message.');
       this.editor()?.nativeElement.focus({ preventScroll: true });

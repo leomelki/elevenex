@@ -1,4 +1,4 @@
-import { parseBrowserElements } from '@elevenex/shared';
+import { parseBrowserElements, SESSION_CHAT_RETAINED_SEND_LIMIT } from '@elevenex/shared';
 import { conditionalChatRows, parseChatCacheProof } from '@elevenex/shared';
 import { chatCacheDigest } from './session-chat-conditional';
 import { TestBed } from "@angular/core/testing";
@@ -20,6 +20,7 @@ import {
   ELEVENEX_BRIDGE,
 } from "../backend/backend-client.service";
 import { SessionDraft, type StartingSession, SessionChatDrafts } from "./session-chat-drafts";
+import { SessionChatOutbox } from './session-chat-outbox';
 import { SessionChatStore } from "./session-chat.store";
 import { SessionChatLoadingPolicy, SESSION_CHAT_PROGRESSIVE_LOADING, SESSION_CHAT_SLOW_OPEN_MS } from './session-chat-loading';
 import { chatExchanges } from "./session-chat-transcript";
@@ -85,7 +86,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 type DraftBridge = Pick<ElevenexBridge, 'sessionChatDraftRead' | 'sessionChatDraftSave'>;
-function setup(options: { initial?: Promise<BackendResult<SessionChatPage>>; progressive?: boolean; localDrafts?: DraftBridge; scopeId?: string; stream?: boolean } = {}) {
+function setup(options: { outbox?: boolean; initial?: Promise<BackendResult<SessionChatPage>>; progressive?: boolean; localDrafts?: DraftBridge; scopeId?: string; stream?: boolean } = {}) {
   const scope = signal<BackendClientState>({
     revision: 1,
     scope: { id: options.scopeId ?? "scope", environment: { kind: "local" as const } },
@@ -121,6 +122,7 @@ function setup(options: { initial?: Promise<BackendResult<SessionChatPage>>; pro
     providers: [
       SessionChatStore,
       SessionChatDrafts,
+      ...(options.outbox ? [SessionChatOutbox] : []),
       ...(options.progressive === undefined ? [] : [{ provide: SESSION_CHAT_PROGRESSIVE_LOADING, useValue: options.progressive }]),
       { provide: ELEVENEX_BRIDGE, useValue: { ...bridge, ...options.localDrafts } },
       { provide: BackendClientService, useValue: { state: scope } },
@@ -711,6 +713,28 @@ describe("session chat ownership", () => {
     expect(store.draft()).toBe('Next idea');
   });
 
+  it('journals new writing independently when the draft receipt slots are full', async () => {
+    const localDrafts = localDraftBridge();
+    const target = { taskId: 1, sessionId: 2 };
+    const retained = Array.from({ length: SESSION_CHAT_RETAINED_SEND_LIMIT }, (_, i) =>
+      ({ id: crypto.randomUUID(), text: 'Previous ' + i }));
+    await localDrafts.sessionChatDraftSave({ kind: 'local' }, 'test-machine', {
+      target, draft: { text: 'New request', retained },
+    });
+    const { store, bridge } = setup({ localDrafts, outbox: true });
+    store.outbox!.connect('scope');
+    await settle(); TestBed.tick(); await settle();
+    expect(store.submissionBlocked()).toBe(false);
+    await store.submit({ text: store.draft(), intent: 'queue', context: [] });
+    TestBed.tick(); await settle();
+    expect(bridge.sessionChatCommand).toHaveBeenCalledExactlyOnceWith('scope', expect.objectContaining({
+      ...target, deliveryId: expect.any(String), action: { type: 'send', text: 'New request', queue: true },
+    }));
+    expect(store.draft()).toBe('');
+    expect(store.retained()).toEqual(retained);
+    expect(store.outbox!.items()).toEqual([]);
+  });
+
   it('keeps a pre-receipt interrupted send separate from a usable draft after relaunch', async () => {
     const localDrafts = localDraftBridge();
     const target = { taskId: 1, sessionId: 2 };
@@ -878,7 +902,7 @@ describe("session chat ownership", () => {
       await vi.advanceTimersByTimeAsync(status === 500 ? 80 : 3000);
       expect(store.error()).toBe('');
       expect(store.loading()).toBe(false);
-      expect(store.uncertain()).toBe('');
+      expect(store.submissionBlocked()).toBe(false);
       expect(store.exchanges()).toBe(exchanges);
       expect(store.state()).toBe(previousState);
       expect(store.draft()).toBe('Next thought');
@@ -951,7 +975,7 @@ describe("session chat ownership", () => {
     read.resolve({ ok: false, error: { code: 'http', status: 503, message: 'Backend request failed.' } });
     await settle();
     expect(store.error()).toBe('');
-    expect(store.uncertain()).toBe('');
+    expect(store.submissionBlocked()).toBe(false);
     expect(store.draft()).toBe('');
     expect(store.exchanges().at(-1)?.prompt).toBe('Delivered prompt');
     bridge.sessionChatRead.mockResolvedValueOnce(ok(page(2, {
@@ -1357,7 +1381,7 @@ describe("session chat ownership", () => {
     const deliveryId = bridge.sessionChatCommand.mock.lastCall?.[1].deliveryId;
     store.setDraft('New writing');
     TestBed.tick(); await settle();
-    expect(store.submissionBlocked()).toBe(true);
+    expect(store.submissionBlocked()).toBe(false);
     await vi.advanceTimersByTimeAsync(6000);
     TestBed.tick(); await settle();
     expect(store.retained()).toEqual([expect.objectContaining({ id: deliveryId, text: 'Earlier message' })]);
@@ -1599,6 +1623,63 @@ describe("session chat ownership", () => {
     expect(store.busy()).toBe('');
   });
 
+  it.each(['outcome-unknown', 'timeout', 'stale-scope'] as const)(
+    'refreshes live controls automatically after %s without touching the draft', async code => {
+      const { store, bridge } = setup(); await settle();
+      store.setDraft('Independent writing');
+      const read = deferred<BackendResult<SessionChatPage>>();
+      bridge.sessionChatRead.mockReturnValueOnce(read.promise);
+      bridge.sessionChatCommand.mockResolvedValueOnce({ ok: false, error: { code, message: 'Check delivery' } });
+      await store.perform({ type: 'plan', enabled: true });
+      expect(store.error()).toBe('');
+      expect(store.submissionBlocked()).toBe(true);
+      expect(bridge.sessionChatRead.mock.lastCall?.[1].after).toBeUndefined();
+      read.resolve(ok(page(2, { state: { ...state, plan: true } })));
+      await settle();
+      expect(store.state()?.plan).toBe(true);
+      expect(store.draft()).toBe('Independent writing');
+      expect(store.submissionBlocked()).toBe(false);
+      expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('requests a fresh snapshot after a lost reply while hidden and ignores the old stream', async () => {
+    const { store, bridge, minimize, receive } = setup({ stream: true });
+    receive(0, { type: 'page', delivery: 1, page: page() });
+    const reply = deferred<BackendResult<{ accepted: true }>>();
+    bridge.sessionChatCommand.mockReturnValueOnce(reply.promise);
+    const stop = store.perform({ type: 'stop' });
+    minimize(true);
+    reply.resolve({ ok: false, error: { code: 'outcome-unknown', message: 'Lost reply' } });
+    await stop;
+    minimize(false); await settle();
+    expect(bridge.sessionChatWatch.mock.lastCall?.[1].after).toBeUndefined();
+    receive(0, { type: 'page', delivery: 2, page: page() });
+    expect(store.submissionBlocked()).toBe(true);
+    receive(1, { type: 'page', delivery: 1, page: page() });
+    expect(store.submissionBlocked()).toBe(false);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it('tracks an overlapping stop independently through a round trip to another chat', async () => {
+    const { store, bridge } = setup(); await settle();
+    const update = deferred<BackendResult<{ accepted: true }>>();
+    bridge.sessionChatCommand.mockReturnValueOnce(update.promise);
+    const pending = store.perform({ type: 'plan', enabled: true });
+    await store.perform({ type: 'stop' });
+    store.open({ scopeId: 'scope', taskId: 1, sessionId: 3 }, false); await settle();
+    expect(store.busy()).toBe('');
+    store.open({ scopeId: 'scope', taskId: 1, sessionId: 2 }, false); await settle();
+    expect(store.busy()).toBe('plan');
+    bridge.sessionChatRead.mockResolvedValueOnce(ok(page(2, { state: { ...state, plan: true } })));
+    update.resolve({ ok: false, error: { code: 'outcome-unknown', message: 'Lost reply' } });
+    await pending; await settle();
+    expect(store.busy()).toBe('');
+    expect(store.state()?.plan).toBe(true);
+    expect(store.error()).toBe('');
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(2);
+  });
+
   it('blocks edits from stale scopes and reconciles unknown outcomes without replaying the command', async () => {
     const { store, bridge } = setup(); await settle();
     const target = { scopeId: 'scope', taskId: 1, sessionId: 2 };
@@ -1607,9 +1688,10 @@ describe("session chat ownership", () => {
     bridge.sessionChatCommand.mockResolvedValueOnce({ ok: false, error: { code: 'outcome-unknown', message: 'Check the conversation.' } });
     await expect(store.editPrompt(target, 'prompt', 'a'.repeat(64), 'Updated')).resolves.toBe(false);
     await settle();
-    expect(store.uncertain()).toBe('Check the conversation.');
-    expect(store.checked()).toBe(true);
-    await expect(store.editPrompt(target, 'prompt', 'a'.repeat(64), 'Updated')).resolves.toBe(false);
+    expect(store.promptEditError()?.interrupted).toBe(true);
+    expect(store.error()).toBe('');
+    expect(store.submissionBlocked()).toBe(false);
+    expect(bridge.sessionChatRead).toHaveBeenCalledTimes(2);
     expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(1);
   });
 

@@ -817,6 +817,20 @@ describe("connected chat reply rendering", () => {
     expect(root.querySelector('.feedback.error')?.textContent).toContain('The message was rejected.');
   });
 
+  it('recovers an interrupted stop without a delivery prompt or a draft decision', async () => {
+    const { fixture, root, complete, bridge } = setup();
+    await settle(fixture);
+    const store = fixture.componentInstance.store;
+    store.setDraft('Next request');
+    const pending = store.perform({ type: 'stop' });
+    complete({ ok: false, error: { code: 'outcome-unknown', message: 'Check delivery' } });
+    await pending; await settle(fixture);
+    expect(root.textContent).not.toMatch(/Keep draft|Check delivery|Refresh conversation|Draft retained/);
+    expect(root.querySelector<HTMLTextAreaElement>('ex-composer textarea')?.value).toBe('Next request');
+    expect(root.querySelector<HTMLButtonElement>('ex-composer button.send')?.disabled).toBe(false);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps an earlier ambiguous message outside the editable draft and shows passive copy', async () => {
     const { fixture, root, complete } = setup();
     await settle(fixture);
@@ -827,9 +841,9 @@ describe("connected chat reply rendering", () => {
     complete({ ok: false, error: { code: 'outcome-unknown', message: 'Lost reply' } });
     await settle(fixture);
     expect(textarea.value).toBe('');
-    expect(root.querySelector('.retained-sends summary')?.textContent).toContain('An earlier message may not have reached the agent');
-    expect(root.querySelector('.retained-sends')?.textContent).toContain('It’s saved separately from your draft.');
-    expect(root.querySelector('.retained-sends')?.textContent).not.toMatch(/Delivery unconfirmed|Check again|Check delivery/);
+    expect(root.querySelector('.retained-sends summary')?.textContent).toContain('Saved messages');
+    expect(root.querySelector('.retained-text')?.textContent).toContain('Earlier writing');
+    expect(root.textContent).not.toMatch(/Keep draft|Check delivery|Confirming message|may not have reached|Lost reply/);
     textarea.value = 'New writing';
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     await settle(fixture);

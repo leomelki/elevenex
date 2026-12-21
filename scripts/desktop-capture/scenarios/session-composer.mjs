@@ -111,9 +111,10 @@ export default async function* (capture) {
   // Unknown delivery is retained and never implicitly resubmitted.
   await capture.viewport(1440, 960); await mode('unknown');
   await capture.fill('ex-composer textarea', 'Retain this message if delivery is uncertain'); await capture.press('Enter');
-  await capture.waitFor(() => document.querySelector('ex-session-chat .feedback.error'));
-  await capture.waitFor(() => document.querySelector('ex-composer textarea').value === 'Retain this message if delivery is uncertain');
+  await capture.waitFor(() => document.querySelector('ex-session-chat .retained-text')?.textContent.includes('Retain this message'));
+  assert.equal(await capture.evaluate(() => document.querySelector('ex-composer textarea').value), '');
+  await capture.fill('ex-composer textarea', 'New writing');
   await finish();
-  assert.equal(await capture.evaluate(() => document.querySelector('ex-composer .send').disabled), true);
-  yield { name: 'uncertain-composer', inspect: ['ex-composer', 'ex-session-chat .feedback'] };
+  assert.equal(await capture.evaluate(() => document.querySelector('ex-composer .send').disabled), false);
+  yield { name: 'recovered-composer', inspect: ['ex-composer', 'ex-session-chat .retained-sends'] };
 }

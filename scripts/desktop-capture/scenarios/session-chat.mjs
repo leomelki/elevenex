@@ -68,7 +68,7 @@ export default async function* (capture) {
   }
   await capture.viewport(1440, 960); await mode('unknown');
   await capture.fill('ex-composer textarea', 'A send with uncertain delivery'); await capture.press('Enter');
-  await capture.waitFor(() => document.querySelector('ex-session-chat .retained-sends')?.textContent.includes('may not have reached the agent'));
+  await capture.waitFor(() => document.querySelector('ex-session-chat .retained-sends')?.textContent.includes('A send with uncertain delivery'));
   assert.equal(await capture.evaluate(() => document.querySelector('ex-composer textarea')?.value), '');
   await capture.click('ex-session-chat .retained-sends summary');
   yield { name: 'uncertain-delivery', inspect: ['ex-session-chat .retained-sends', 'ex-composer'] };

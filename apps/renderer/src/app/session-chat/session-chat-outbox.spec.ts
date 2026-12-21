@@ -56,6 +56,17 @@ describe('Local waiting chat actions', () => {
     ]);
     expect(outbox.items().map(item => item.status)).toEqual(['unknown']);
   });
+  it('advances past an interrupted approval after a fresh read without resubmitting it', async () => {
+    const { outbox, client, connect } = setup();
+    client.read.mockResolvedValueOnce(ok({ ...page(), state: { ...previewChatState(), permission: { id: 'request', title: 'Review', description: '', allowAlways: false, input: '' } } }));
+    client.command.mockResolvedValueOnce({ ok: false, error: { code: 'timeout', message: 'Lost reply' } });
+    outbox.enqueue(target, { type: 'permission', id: 'request', decision: 'approved' }, 'Approval', null);
+    outbox.enqueue(target, { type: 'send', text: 'Follow up', queue: false }, 'Follow up', null);
+    await connect();
+    expect(client.command.mock.calls.map(([, request]) => request.action.type)).toEqual(['permission', 'send']);
+    expect(outbox.items()).toEqual([]);
+  });
+
   it('rejects expired approvals and stop requests for a different turn', async () => {
     const { outbox, client, connect } = setup();
     outbox.enqueue(target, { type: 'permission', id: 'old-approval', decision: 'approved' }, 'Approval', null);

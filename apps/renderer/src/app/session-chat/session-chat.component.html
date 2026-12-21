@@ -303,19 +303,6 @@
         </button>
       </div>
     }
-    @if (store.uncertain()) {
-      <div class="feedback delivery-status">
-        <span role="status">{{ store.uncertain() }}</span>
-        @if (store.checked()) {
-          <button exButton variant="ghost" size="sm" (click)="store.acknowledgeUncertain()">Keep draft</button>
-        } @else {
-          <button exButton variant="ghost" size="sm" [disabled]="store.offline() || store.loading()" (click)="store.refresh()">Refresh conversation</button>
-        }
-      </div>
-    }
-    @if (store.delivery()?.checking) {
-      <p class="feedback delivery-status" role="status">Confirming message delivery…</p>
-    }
     @if (store.sendError(); as reason) {
       <div class="feedback error">
         <span role="alert"><strong>Message wasn’t sent.</strong> {{ reason }}</span>
@@ -324,19 +311,13 @@
     }
     @if (store.visibleRetained().length || store.waitingResidual().length) {
       <details class="retained-sends">
-        <summary>
-          @switch (store.retainedUnconfirmedCount()) {
-            @case (0) { Earlier messages }
-            @case (1) { An earlier message may not have reached the agent }
-            @default { Some messages may not have reached the agent }
-          }
-        </summary>
+        <summary>Saved messages</summary>
         @for (item of store.visibleRetained(); track item.id) {
           <div class="retained-send">
             <p class="retained-text">{{ item.text || 'Message with attachments' }}</p>
             <div class="retained-actions">
-              <span>{{ item.rejected ? 'Message wasn’t sent.' : store.deliveryInProgress(item.id) ? 'The engine is still confirming delivery.' : 'This message might have reached the agent. It’s saved separately from your draft.' }}</span>
               @if (item.rejected) {
+                <span>Message wasn’t sent.</span>
                 <button exButton variant="ghost" size="sm" (click)="store.removeRetained(item.id, true); focusComposer()">Edit as draft</button>
               } @else if (item.text) {
                 <button exButton variant="ghost" size="sm" (click)="copy(item.text)">Copy text</button>
@@ -349,16 +330,12 @@
           <div class="retained-send">
             <p class="retained-text">{{ item.label }}</p>
             <div class="retained-actions">
-              <span>This message might have reached the agent. It’s saved separately from your draft.</span>
               <button exButton variant="ghost" size="sm" (click)="copy(item.label)">Copy text</button>
               <button exButton variant="ghost" size="sm" (click)="store.outbox?.remove(item.id); focusComposer()">Dismiss</button>
             </div>
           </div>
         }
       </details>
-    }
-    @if (store.retainedLimit()) {
-      <p class="feedback delivery-status" role="status">Dismiss an earlier message to make room for another send.</p>
     }
     @if (store.state()?.queuePaused && store.queue().length && !store.dispatching()) {
       <div class="feedback">
@@ -389,13 +366,13 @@
     }
     @if (attachments.error()) { <p class="feedback error" role="alert">{{ attachments.error() }}</p> }
     @for (item of store.waiting(); track item.id) {
-      @if (item.status === 'failed' || (item.status === 'unknown' && item.action.type !== 'send')) {
-        <div class="feedback" [class.error]="item.status === 'failed'">
-          <span [attr.role]="item.status === 'failed' ? 'alert' : 'status'">
-            @if (item.status === 'failed' && item.action.type === 'send') { <strong>Queued message wasn’t sent.</strong> }
+      @if (item.status === 'failed') {
+        <div class="feedback error">
+          <span role="alert">
+            @if (item.action.type === 'send') { <strong>Queued message wasn’t sent.</strong> }
             {{ item.error }}
           </span>
-          @if (item.status === 'failed' && item.action.type === 'send' && !archived() && !workspaceUnavailable()) {
+          @if (item.action.type === 'send' && !archived() && !workspaceUnavailable()) {
             <button exButton variant="ghost" size="sm" (click)="store.outbox?.retryRejected(item.id)">Retry</button>
           }
           <button exButton variant="ghost" size="sm" (click)="store.outbox?.remove(item.id); focusComposer()">Dismiss</button>
@@ -426,7 +403,7 @@
       [harnesses]="harnesses()"
       [agentLocked]="store.state()?.providerLocked !== false"
       [settingsDisabled]="
-        store.offline() || store.waitingPending() || !!store.uncertain() || !store.state() ||
+        store.offline() || store.waitingPending() || store.confirmingLiveState() || !store.state() ||
         (store.state()?.provider === 'antigravity' && store.state()?.canInterrupt === true)
       "
       [settingsBusy]="!!store.busy() || store.sending() || store.loading()"
@@ -474,7 +451,7 @@
       [queueEditable]="false"
       [queueReorderable]="false"
       [queue]="store.queue()"
-      [queueDisabled]="store.offline() || !!store.busy() || store.sending() || !!store.uncertain()"
+      [queueDisabled]="store.offline() || !!store.busy() || store.sending() || store.confirmingLiveState()"
       [placeholder]="
         workspaceUnavailable() ? 'Prepare the workspace to continue' : archived()
           ? 'Restore this session to send messages'
@@ -586,7 +563,7 @@
     [defaultAvailable]="!!presetFlow.defaultPreset()"
     [open]="presetFlow.creatorOpen()"
     [busy]="presetFlow.presetSaving()"
-    [blocked]="!!store.uncertain() || draft.identity !== identity()"
+    [blocked]="store.confirmingLiveState() || draft.identity !== identity()"
     [reasoningAvailable]="!!store.state()?.controls?.reasoning"
     [fastAvailable]="!!store.state()?.controls?.fast"
     [error]="presetFlow.presetError()"

@@ -93,7 +93,7 @@ export class SessionChatOutbox {
     if (!this.current(target.scopeId)) return;
     const item = this.items().find(entry => entry.id === id && entry.status === 'unknown' &&
       entry.target.taskId === target.taskId && entry.target.sessionId === target.sessionId);
-    if (!item) return;
+    if (!item || item.action.type !== 'send') return;
     this.checks.get(id)?.abort();
     void this.checkSend(target.scopeId, item);
   }
@@ -128,7 +128,7 @@ export class SessionChatOutbox {
     const abort = new AbortController();
     this.checks.set(item.id, abort);
     this.activeChecks.set(new Set([...this.checks.keys(), ...this.enginePending]));
-    const result = await checkChatDelivery(this.client, scope, item.target, deliveryId, abort.signal, [0, 500, 1500, 4000, 12000]);
+    const result = await checkChatDelivery(this.client, scope, item.target, deliveryId, abort.signal);
     if (this.checks.get(item.id) !== abort) return;
     this.checks.delete(item.id);
     if (result === 'pending') this.enginePending.add(item.id);
@@ -155,8 +155,13 @@ export class SessionChatOutbox {
     if (this.working || !this.current(scope)) return;
     this.working = true;
     try {
+      const deferred = new Set<string>();
       while (this.current(scope)) {
-        const item = this.items().find(item => item.status === 'waiting' && !this.items().some(other => other.target.sessionId === item.target.sessionId && ((other.status === 'unknown' && other.action.type !== 'send') || other.status === 'sending')));
+        // Stop and decision commands are tied to the live turn. After an
+        // interrupted claim, refresh that turn before advancing the outbox.
+        // Never send the old command again, even if its control is still there.
+        const item = this.items().find(item => item.status === 'unknown' && item.action.type !== 'send' && !deferred.has(item.id))
+          ?? this.items().find(item => item.status === 'waiting');
         if (!item || this.editing() === item.id) break;
         const requestId = crypto.randomUUID();
         this.pendingRead = { scope, id: requestId };
@@ -165,6 +170,13 @@ export class SessionChatOutbox {
         const page = await read;
         this.pendingRead = null;
         if (!this.current(scope)) { this.client.cancel(scope, requestId); break; }
+        if (item.status === 'unknown') {
+          // A failed read leaves the journal claim for the next reconnect.
+          // Later writing has its own preflight, so it can still proceed.
+          if (page.ok || page.error.status === 404) this.remove(item.id);
+          else deferred.add(item.id);
+          continue;
+        }
         if (!this.items().some(entry => entry.id === item.id && entry.status === 'waiting')) continue;
         if (!page.ok) { this.update(item.id, { status: 'failed', error: 'Could not reach this conversation. The queued action was not sent.' }); continue; }
         if (this.editing() === item.id) continue;
@@ -175,7 +187,14 @@ export class SessionChatOutbox {
         this.update(item.id, { status: 'sending' }, false);
         if (!await this.persist()) { this.update(item.id, { status: 'failed', error: 'Waiting writing could not be saved safely. Nothing was sent.' }); break; }
         if (!this.current(scope)) { if (!this.disposed) this.update(item.id, { status: 'waiting' }); break; }
-        const action = latest.action.type === 'send' ? { ...latest.action, queue: page.value.state.queuePaused || page.value.state.phase === 'running' || page.value.state.phase === 'waiting' } : latest.action;
+        // A live send using the outbox for space preserves its steering
+        // intent. After a scope change, always join an active turn's queue.
+        const liveSubmission = latest.target.scopeId === scope;
+        const action = latest.action.type === 'send' ? {
+          ...latest.action,
+          queue: latest.action.queue || page.value.state.queuePaused ||
+            (!liveSubmission && (page.value.state.phase === 'running' || page.value.state.phase === 'waiting')),
+        } : latest.action;
         const deliveryId = latest.id.startsWith('waiting-') ? latest.id.slice('waiting-'.length) : undefined;
         const reply = await this.client.command(scope, {
           taskId: latest.target.taskId, sessionId: latest.target.sessionId, action,
@@ -187,7 +206,7 @@ export class SessionChatOutbox {
           const unknown = ambiguousChatDelivery(reply.error);
           this.update(item.id, {
             status: unknown ? 'unknown' : 'failed',
-            error: unknown ? 'The earlier action may have reached the agent.' : reply.error.message,
+            error: unknown ? undefined : reply.error.message,
           });
         }
       }

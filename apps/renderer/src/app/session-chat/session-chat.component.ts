@@ -63,6 +63,7 @@ import {
   TickerComponent,
 } from "../ui";
 import type { StartingSession } from './session-chat-drafts';
+import { ambiguousChatDelivery } from './session-chat-delivery';
 import { SessionChatStore, type ChatSelection } from "./session-chat.store";
 import { SessionChatContentComponent } from "./session-chat-content.component";
 import { SessionPromptEditorComponent } from './session-prompt-editor.component';
@@ -187,7 +188,7 @@ export class SessionChatComponent {
   readonly reviewRequested = output<ChatSelection & { readonly turnId: string; readonly path?: string }>();
   readonly store = inject(SessionChatStore);
   readonly canStageArtefact = computed(() => this.active() && !!this.selection() && !this.store.readOnly() &&
-    !this.store.historical() && !this.store.busy() && !this.store.uncertain());
+    !this.store.historical() && !this.store.busy());
 
   stageArtefactReference(reference: string): boolean {
     if (!this.canStageArtefact()) return false;
@@ -216,7 +217,7 @@ export class SessionChatComponent {
   });
   protected readonly moreDecisions = signal(false);
   private readonly agentClient = inject(SessionChatClient);
-  private readonly stoppingAgents = new Set<number>();
+  private readonly stoppingAgents = new Map<number, ChatSelection>();
   /** One scroll/editor lifetime per selected session, retained through recovery. */
   readonly chatViews = computed(() => [{ revision: this.store.viewRevision() }]);
   readonly modelCatalog = new SessionChatModels(inject(SessionChatClient));
@@ -249,7 +250,7 @@ export class SessionChatComponent {
    * Returns the pin (0 for text-only context), or null when nothing was staged.
    */
   stageBrowserContext(text: string, element?: BrowserElementSnapshot): number | null {
-    if (this.store.readOnly() || this.store.historical() || this.store.busy() || this.store.uncertain()) { this.attachments.error.set('This conversation cannot add context right now. Finish the pending action or choose an active conversation.'); return null; }
+    if (this.store.readOnly() || this.store.historical() || this.store.busy()) { this.attachments.error.set('This conversation cannot add context right now. Finish the pending action or choose an active conversation.'); return null; }
     let marker = 0;
     if (element) {
       if (!this.store.state()?.browserElements) { this.attachments.error.set('This engine or harness cannot send element images. Update it or choose a harness with image support.'); return null; }
@@ -413,7 +414,6 @@ export class SessionChatComponent {
       this.store.confirmingLiveState() ||
       !!this.store.busy() ||
       this.store.sending() ||
-      !!this.store.uncertain() ||
       this.archived() ||
       this.workspaceUnavailable() ||
       !this.store.state(),
@@ -421,7 +421,6 @@ export class SessionChatComponent {
   readonly activityDisabledReason = computed(() => this.workspaceUnavailable() ? 'Prepare the workspace to continue.' : this.archived() ? 'This session is archived. Activity is read only.'
     : this.store.offline() ? 'Reconnect to control this work.'
     : this.store.confirmingLiveState() ? 'Checking the current conversation state.'
-    : this.store.uncertain() ? 'Check the previous action’s outcome before another action.'
     : this.store.busy() || this.store.sending() ? 'An action is in progress.' : '');
   private readonly modelLimits = computed(
     () => sessionModelLimits(this.modelQuota(), this.usageTime()),
@@ -947,12 +946,16 @@ export class SessionChatComponent {
     const active = this.store.state()?.work?.sessions?.find(row => row.session.sessionId === id);
     if (this.archived() || !active || (active.status !== 'running' && active.status !== 'waiting') ||
         active.session.taskId !== source.taskId || this.stoppingAgents.has(id)) return;
-    this.stoppingAgents.add(id);
-    const result = await this.agentClient.command(source.scopeId, { taskId: source.taskId, sessionId: id, action: { type: 'stop' } });
-    if (source !== this.selection()) return;
-    if (result.ok || result.error.code !== 'outcome-unknown') this.stoppingAgents.delete(id);
-    if (!result.ok) this.store.error.set(result.error.message);
-    else this.store.notice.set('Stop requested for ' + sessionAgentTitle(session));
+    this.stoppingAgents.set(id, source);
+    try {
+      const result = await this.agentClient.command(source.scopeId, { taskId: source.taskId, sessionId: id, action: { type: 'stop' } });
+      if (source !== this.selection()) return;
+      if (result.ok) this.store.notice.set('Stop requested for ' + sessionAgentTitle(session));
+      else if (ambiguousChatDelivery(result.error)) await this.store.refresh();
+      else this.store.error.set(result.error.message);
+    } finally {
+      if (this.stoppingAgents.get(id) === source) this.stoppingAgents.delete(id);
+    }
   }
   focusComposer(): void {
     this.composer()?.focusEditor();

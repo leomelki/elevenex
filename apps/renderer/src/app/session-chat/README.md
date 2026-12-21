@@ -263,12 +263,14 @@ Older engines omit the capability and retain their original send contract.
   of the exact request receipt. A matching transcript or queue row can wake
   the check and preserve animation identity. Only the command reply or its
   scoped receipt confirms delivery. Older engines and interrupted handoffs
-  may leave delivery unconfirmed. The composer releases the draft after the
-  first bounded check and retains the earlier submission in its own disclosure.
-  A positive pending receipt stays quiet while new writing can proceed.
-  An exact settlement hint, an additional passive probe, or a future
-  connection or session change wakes a scoped receipt read. The pending payload stays separate from the draft and is never
-  requeued. A late definitive rejection can be recovered explicitly as a draft.
+  may leave delivery unconfirmed. After one receipt read the composer is
+  available for new writing. Bounded background reads, a settlement hint,
+  reconnecting or reopening the session can resolve the earlier send.
+  Pending receipts stay quiet. Saved messages holds unresolved copies
+  separately from the editor, with no automatic resubmission. A late
+  definitive rejection can be recovered explicitly as a draft.
+  If all eight receipt slots are occupied, the workspace outbox journals
+  the new request independently and preserves the earlier copies.
   The workspace outbox likewise keeps unresolved sends separate from waiting
   writing and offers Retry only after a definitive rejection.
 - `session-chat-transcript` projects provider-neutral items into stable turns,
@@ -1069,13 +1071,19 @@ dispatch. Interrupted or ambiguous prompt claims leave the dispatchable queue.
 Automatic reads reconcile the exact request ID after a lost reply and after
 reconnect. A scoped receipt removes an accepted item or exposes a deliberate
 Retry for a rejected one. An unresolved message stays available separately under
-Earlier messages while later drafts and other queued messages can proceed.
+Saved messages while later drafts and other queued messages can proceed.
 Older interrupted claims without a receipt keep their text in the same
 disclosure. Connection recovery releases stale reads and never dispatches those
 claims. Waiting writing is retained per window and configured machine across
 app restarts. SSH credential prompts remain outside the journal.
 
-Draft text, files, mentions and in-flight uncertainty share the retained entry
+Stop, decision and settings actions have no prompt receipt. The selected chat
+refreshes live controls after an interrupted command without replaying it or
+asking for a draft decision. A stop can overlap a settings request. Each action
+releases only its own busy state. On reconnect the outbox reads the conversation
+before retiring interrupted control actions. Only never-dispatched items can run.
+
+Draft text, files, mentions and in-flight actions share the retained entry
 through a same-machine scope rebind. Late command results update their original
 draft entry without overwriting another session. Local draft storage is
 independent of the waiting-action journal. It cannot dispatch messages. The

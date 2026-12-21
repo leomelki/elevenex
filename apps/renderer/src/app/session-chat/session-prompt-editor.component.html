@@ -40,9 +40,9 @@
             </button>
           }
           <button exButton variant="secondary" [disabled]="saving()" (click)="close()">
-            {{ checking() ? 'Check conversation' : 'Cancel' }}
+            {{ interrupted() ? 'Close' : 'Cancel' }}
           </button>
-          @if (!checking()) {
+          @if (!interrupted()) {
             <button exButton variant="primary" [disabled]="primaryDisabled()" [attr.aria-label]="primaryLabel()"
               [attr.aria-keyshortcuts]="refreshRequired() ? null : 'Control+Enter Meta+Enter'" (click)="primaryAction()">
               <ex-ease-swap [value]="primaryLabel()" />
