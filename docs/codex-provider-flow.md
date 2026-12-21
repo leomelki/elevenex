@@ -84,6 +84,9 @@ with `thread/rollback`; current versions trim the fork natively.
 
 Paginated threads can return an empty `thread/read` turn list. Elevenex derives
 their boundaries and visible user-message counts from the saved rollout events.
+Fork verification counts these events before chat formatting. An answer to an
+asynchronous question counts as a Codex user message even though the chat
+displays it under the question.
 Paginated forks store a `history_base` reference instead of copying the parent
 rollout. History reads resolve the frozen byte/ordinal prefix recursively,
 including nested forks, and keep the child's identity and message anchors stable.

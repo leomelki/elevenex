@@ -342,12 +342,15 @@ export class CodexHistoryService {
       const path = rolloutPath ?? (await this.findSessionFile(threadId));
       if (path) {
         try {
-          const history = this.normalizeRecords(await this.readJsonl(path));
-          if (
-            history.filter((item) => item.kind === 'user').length ===
-            expectedUserMessages
-          ) {
-            return history;
+          const records = await this.readJsonl(path);
+          // Match Codex's userMessage count before normalization turns
+          // asynchronous answers into tool results in the displayed history.
+          let userMessages = 0;
+          for (const entry of records) {
+            if (this.isVisibleUserMessage(entry)) userMessages++;
+          }
+          if (userMessages === expectedUserMessages) {
+            return this.normalizeRecords(records);
           }
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;

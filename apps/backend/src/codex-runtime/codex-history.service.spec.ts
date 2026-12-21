@@ -1168,6 +1168,55 @@ describe('CodexHistoryService', () => {
     }
   });
 
+  it('verifies a fork before an interrupted turn when a retained answer becomes a question receipt', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'codex-history-'));
+    try {
+      const service = new CodexHistoryService(root);
+      const event = (turn_id: string, type: string, item?: object) => ({
+        type: 'event_msg',
+        payload: { type, turn_id, item },
+      });
+      const prompt = (turn: string, text: string) =>
+        event(turn, 'item_completed', {
+          type: 'UserMessage',
+          content: [{ type: 'text', text }],
+        });
+      const retained = [
+        event('first', 'task_started'),
+        prompt('first', 'Review the changes'),
+        event('first', 'item_completed', {
+          type: 'AgentMessage',
+          delivery: 'async',
+          id: 'scope',
+          questions: [{ title: 'Which files?' }],
+        }),
+        prompt('first', 'Which files?\nAnswer: All'),
+        event('first', 'task_complete'),
+      ];
+      await writeFile(
+        join(root, 'rollout-source.jsonl'),
+        jsonl([
+          ...retained,
+          event('last', 'task_started'),
+          prompt('last', 'Check again'),
+          event('last', 'turn_aborted'),
+        ]),
+      );
+      await writeFile(join(root, 'rollout-fork.jsonl'), jsonl(retained));
+      const [first, last] = await service.getThreadTurns('source');
+      expect(last.status).toBe('interrupted');
+      expect(first.items).toHaveLength(2);
+      const history = await service.waitForHistory('fork', first.items.length);
+      expect(history).toMatchObject([
+        { kind: 'user', content: 'Review the changes' },
+        { kind: 'tool_use', toolUseId: 'scope' },
+        { kind: 'tool_result', toolUseId: 'scope' },
+      ]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('waits for delayed rollout creation and rollback persistence', async () => {
     const root = await mkdtemp(join(tmpdir(), 'codex-history-'));
     try {
