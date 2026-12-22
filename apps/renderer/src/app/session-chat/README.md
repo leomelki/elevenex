@@ -743,8 +743,11 @@ edits. Harness changes retain the agent menu and its focus while the new catalog
 loads; settings and sending stay blocked until the new provider is confirmed.
 Engines advertising `presetCatalogs` also supply the selected harness's model
 list independently of a running conversation. One scoped catalog read starts
-when that session/harness becomes active; live runtime model capabilities take
-precedence, with the catalog filling a cold runtime's empty list. Discovery
+when that session/harness becomes active. Opening the picker rechecks the
+catalog after ten seconds, keeping existing choices usable during the read.
+An explicit refresh supersedes a pending background check. An unlocked session
+prefers the latest catalog. A locked session keeps its live model capabilities
+and falls back to the catalog when its own list is empty. Discovery
 shows loading and retryable errors, and the agent menu's Refresh models action
 requests a fresh provider probe. Selection, machine changes and teardown cancel
 the read and discard late replies. This never submits or replays a prompt.

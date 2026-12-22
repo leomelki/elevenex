@@ -245,6 +245,61 @@ describe('findBinary PATH precedence', () => {
   });
 });
 
+it.each([
+  ['darwin', '/bin/zsh', '/opt/homebrew/bin'],
+  ['linux', '/bin/bash', '/usr/local/bin'],
+])(
+  'refreshes the host PATH while idle on %s',
+  async (platform, shell, fallback) => {
+    Object.defineProperty(process, 'platform', {
+      ...originalPlatform,
+      value: platform,
+    });
+    process.env.HOME = '/home/fixture';
+    process.env.SHELL = shell;
+    process.env.PATH = '/usr/bin:/bin';
+    loadSystemPaths();
+    const { ShellEnvService } = jest.requireActual<
+      typeof import('./shell-env.service.js')
+    >('./shell-env.service.js');
+    mockSpawn.mockImplementation(() => createShellProcess());
+    const service = new ShellEnvService();
+    try {
+      service.startWarmup();
+      await closeShellProcess(children[0], envOutput('/old/bin'));
+      await service.onApplicationBootstrap();
+      const worktree = systemPaths.buildAugmentedEnvAsync(process.env, '/repo');
+      await closeShellProcess(children[1], envOutput('/repo/bin'));
+      await worktree;
+
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+      expect(mockSpawn).toHaveBeenCalledTimes(3);
+      const manual = systemPaths.refreshLoginShellEnv(true);
+      expect(mockSpawn).toHaveBeenCalledTimes(3);
+      expect(mockSpawn).toHaveBeenLastCalledWith(
+        shell,
+        ['-i', '-l', '-c', expect.stringContaining(envBoundary)],
+        expect.objectContaining({ cwd: '/home/fixture' }),
+      );
+      expect(process.env.PATH).toContain('/old/bin');
+      await closeShellProcess(children[2], envOutput('/new tools/bin'));
+      await manual;
+      expect(process.env.PATH).toContain('/new tools/bin');
+      expect(process.env.PATH).not.toContain('/old/bin');
+      expect(process.env.PATH).toContain(fallback);
+
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+      await closeShellProcess(children[3], envOutput(''));
+      expect(process.env.PATH).toContain('/new tools/bin');
+      expect(mockSpawn).toHaveBeenCalledTimes(4);
+    } finally {
+      service.onModuleDestroy();
+    }
+    await jest.advanceTimersByTimeAsync(5 * 60_000);
+    expect(mockSpawn).toHaveBeenCalledTimes(4);
+  },
+);
+
 describePosix('system-paths per-cwd env cache', () => {
   let nowSpy: jest.SpyInstance<number, []>;
 
@@ -1430,10 +1485,114 @@ describe('system-paths Windows env handling', () => {
     loadSystemPaths();
   });
 
-  it('does not spawn a POSIX login shell when refreshing env', async () => {
-    await systemPaths.refreshLoginShellEnv(true);
+  it('rediscovers Claude after an installer moves it off the inherited PATH', async () => {
+    process.env.Path = process.env.PATH = 'WinGet';
+    process.env.PATHEXT = '.EXE';
+    process.env.ProgramFiles = 'Programs';
+    loadSystemPaths();
+    const original = path.join('WinGet', 'claude.EXE');
+    const user = path.join(os.homedir(), '.local', 'bin', 'claude.exe');
+    const machine = path.join('Programs', 'Claude Code', 'claude.exe');
+    const installed = new Set([original, user, machine]);
+    jest
+      .spyOn(
+        jest.requireActual<typeof fs.promises>('node:fs/promises'),
+        'access',
+      )
+      .mockImplementation((file) =>
+        installed.has(String(file))
+          ? Promise.resolve()
+          : Promise.reject(new Error('missing')),
+      );
 
-    expect(mockSpawn).not.toHaveBeenCalled();
+    expect(await systemPaths.findBinaryAsync('claude')).toBe(original);
+    installed.delete(original);
+    systemPaths.clearBinaryPathCache();
+    expect(await systemPaths.findBinaryAsync('claude')).toBe(user);
+    installed.delete(user);
+    jest.advanceTimersByTime(1000);
+    expect(await systemPaths.findBinaryAsync('claude')).toBe(machine);
+    expect(await systemPaths.findBinaryAsync(original)).toBeNull();
+    expect(systemPaths.buildAugmentedPath()).not.toContain('Claude Code');
+  });
+
+  it('updates Windows PATH at startup, on demand and while idle without a login shell', async () => {
+    const { ShellEnvService } = jest.requireActual<
+      typeof import('./shell-env.service.js')
+    >('./shell-env.service.js');
+    const reader = jest.spyOn(
+      jest.requireActual<typeof import('./windows-path.js')>(
+        './windows-path.js',
+      ),
+      'readRegisteredPath',
+    );
+    delete process.env.PATH;
+    process.env.Path = 'C:\\Launcher';
+    process.env.PATHEXT = '.EXE';
+    reader
+      .mockResolvedValueOnce('c:/launcher/;C:\\Tools;relative')
+      .mockResolvedValueOnce('D:\\Updated')
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValueOnce('D:\\Latest');
+    const service = new ShellEnvService();
+    try {
+      service.startWarmup();
+      const launch = systemPaths.buildAugmentedEnvAsync(
+        process.env,
+        'C:\\repo',
+      );
+      await service.onApplicationBootstrap();
+      expect((await launch).Path).toBe('C:\\Launcher;C:\\Tools');
+      expect(reader).toHaveBeenCalledTimes(1);
+      expect(process.env.PATH).toBeUndefined();
+      const access = jest.spyOn(
+        jest.requireActual<typeof fs.promises>('node:fs/promises'),
+        'access',
+      );
+      access.mockImplementation((file) =>
+        String(file).startsWith('C:\\Launcher')
+          ? Promise.reject(new Error('missing'))
+          : Promise.resolve(),
+      );
+      expect(await systemPaths.findBinaryAsync('agent')).toBe(
+        path.join('C:\\Tools', 'agent.EXE'),
+      );
+      await Promise.all([
+        systemPaths.refreshLoginShellEnv(true),
+        systemPaths.refreshLoginShellEnv(true),
+      ]);
+      expect(reader).toHaveBeenCalledTimes(2);
+      expect(await systemPaths.findBinaryAsync('agent')).toBe(
+        path.join('D:\\Updated', 'agent.EXE'),
+      );
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+      expect(process.env.Path).toBe('C:\\Launcher;D:\\Updated');
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+      expect(process.env.Path).toBe('C:\\Launcher;D:\\Latest');
+      expect(mockSpawn).not.toHaveBeenCalled();
+    } finally {
+      service.onModuleDestroy();
+    }
+    await jest.advanceTimersByTimeAsync(5 * 60_000);
+    expect(reader).toHaveBeenCalledTimes(4);
+  });
+
+  it('aborts Windows discovery on shutdown and ignores a late result', async () => {
+    const original = systemPaths.buildAugmentedPath();
+    const reader = jest.spyOn(
+      jest.requireActual<typeof import('./windows-path.js')>(
+        './windows-path.js',
+      ),
+      'readRegisteredPath',
+    );
+    let finish!: (value: string) => void;
+    reader.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const refresh = systemPaths.refreshLoginShellEnv(true);
+    systemPaths.disposeShellEnvironment();
+    expect(reader.mock.calls[0][0]?.aborted).toBe(true);
+    finish('C:\\Late');
+    await refresh;
+    expect(systemPaths.buildAugmentedPath()).toBe(original);
   });
 
   it('uses the inherited Windows path without shell-env refreshes', async () => {

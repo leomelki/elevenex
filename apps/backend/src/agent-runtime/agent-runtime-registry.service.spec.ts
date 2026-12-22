@@ -6,6 +6,7 @@ import {
 } from '../config/system-paths.js';
 
 jest.mock('../config/system-paths.js', () => ({
+  findBinaryAsync: jest.fn().mockResolvedValue(null),
   clearBinaryPathCache: jest.fn(),
   refreshLoginShellEnv: jest.fn().mockResolvedValue(undefined),
 }));
@@ -39,10 +40,12 @@ describe('provider catalog capabilities', () => {
       { info: { id: 'codex', displayName: 'Codex' }, getModelCatalog: codex },
     ] as unknown as AgentRuntimeProvider[]);
     expect(
-      (await registry.listModelCatalogs(false, 'claude')).map(
+      (await registry.listModelCatalogs('picker', 'claude')).map(
         (item) => item.provider,
       ),
     ).toEqual(['claude']);
+    expect(refreshLoginShellEnv).toHaveBeenCalledWith(false, 10_000);
+    expect(claude).toHaveBeenCalledWith(false);
     expect(codex).not.toHaveBeenCalled();
     await expect(registry.listModelCatalogs(false, 'missing')).rejects.toThrow(
       'not available',

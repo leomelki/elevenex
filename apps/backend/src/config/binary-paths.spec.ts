@@ -1,15 +1,19 @@
+import { join } from 'node:path';
 import * as fs from 'node:fs';
 import * as promises from 'node:fs/promises';
 import { BinaryPathResolver } from './binary-paths.js';
 
 describe('asynchronous executable discovery', () => {
+  const first = join('/first', 'codex');
+  const second = join('/second', 'codex');
+  const newCli = join('/first', 'new-cli');
   let path: string;
   let executables: Set<string>;
   let resolver: BinaryPathResolver;
   beforeEach(() => {
     jest.useFakeTimers({ now: 0 });
     path = '/first:/second';
-    executables = new Set(['/first/codex', '/second/codex']);
+    executables = new Set([first, second]);
     resolver = new BinaryPathResolver(
       () => ({ path, extensions: undefined }),
       false,
@@ -35,9 +39,9 @@ describe('asynchronous executable discovery', () => {
     const paths = await Promise.all(
       Array.from({ length: 1000 }, () => resolver.findAsync('codex')),
     );
-    expect(new Set(paths)).toEqual(new Set(['/first/codex']));
+    expect(new Set(paths)).toEqual(new Set([first]));
     expect(promises.access).toHaveBeenCalledTimes(1);
-    expect(resolver.find('codex')).toBe('/first/codex');
+    expect(resolver.find('codex')).toBe(first);
     expect(fs.accessSync).not.toHaveBeenCalled();
   });
 
@@ -60,17 +64,17 @@ describe('asynchronous executable discovery', () => {
     expect((await Promise.all(results)).filter(Boolean)).toHaveLength(128);
   });
   it('adopts a new PATH and removed binaries after the short validation interval', async () => {
-    expect(await resolver.findAsync('codex')).toBe('/first/codex');
+    expect(await resolver.findAsync('codex')).toBe(first);
     path = '/second:/first';
-    expect(await resolver.findAsync('codex')).toBe('/second/codex');
-    executables.delete('/second/codex');
+    expect(await resolver.findAsync('codex')).toBe(second);
+    executables.delete(second);
     jest.advanceTimersByTime(1000);
-    expect(await resolver.findAsync('codex')).toBe('/first/codex');
+    expect(await resolver.findAsync('codex')).toBe(first);
   });
   it('retries missing tools without a negative lookup cache', async () => {
     expect(await resolver.findAsync('new-cli')).toBeNull();
-    executables.add('/first/new-cli');
-    expect(await resolver.findAsync('new-cli')).toBe('/first/new-cli');
+    executables.add(newCli);
+    expect(await resolver.findAsync('new-cli')).toBe(newCli);
   });
   it('does not let an older lookup repopulate the cache after invalidation', async () => {
     let finish!: () => void;
@@ -82,10 +86,10 @@ describe('asynchronous executable discovery', () => {
     );
     const old = resolver.findAsync('codex');
     resolver.clear();
-    executables.delete('/first/codex');
-    expect(await resolver.findAsync('codex')).toBe('/second/codex');
+    executables.delete(first);
+    expect(await resolver.findAsync('codex')).toBe(second);
     finish();
     await old;
-    expect(await resolver.findAsync('codex')).toBe('/second/codex');
+    expect(await resolver.findAsync('codex')).toBe(second);
   });
 });

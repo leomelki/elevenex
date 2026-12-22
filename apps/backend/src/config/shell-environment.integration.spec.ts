@@ -7,6 +7,8 @@ import {
   buildAugmentedEnvAsync,
   clearBinaryPathCache,
   findBinary,
+  findBinaryAsync,
+  refreshLoginShellEnv,
 } from './system-paths.js';
 
 const describePosix = process.platform === 'win32' ? describe.skip : describe;
@@ -16,6 +18,8 @@ describePosix('real login-shell environment', () => {
     const directory = await mkdtemp(join(os.tmpdir(), 'elevenex shell env '));
     const home = join(directory, 'home');
     const workspace = join(directory, 'workspace');
+    const mac = process.platform === 'darwin';
+    const profile = join(home, mac ? '.zprofile' : '.bash_profile');
     const originalEnv = { ...process.env };
     const homeLookup = jest
       .spyOn(jest.requireActual<typeof os>('os'), 'homedir')
@@ -24,7 +28,7 @@ describePosix('real login-shell environment', () => {
       await mkdir(join(home, 'bin'), { recursive: true });
       await mkdir(workspace);
       await writeFile(
-        join(home, '.bash_profile'),
+        profile,
         [
           "printf 'startup banner\\n'",
           'export PATH="$HOME/bin:$PATH"',
@@ -35,7 +39,7 @@ describePosix('real login-shell environment', () => {
         ].join('\n'),
       );
       await writeFile(
-        join(home, '.bash_logout'),
+        join(home, mac ? '.zlogout' : '.bash_logout'),
         "printf 'logout banner\\n'\n",
       );
       await writeFile(
@@ -47,7 +51,8 @@ describePosix('real login-shell environment', () => {
         mode: 0o755,
       });
       process.env.HOME = home;
-      process.env.SHELL = '/bin/bash';
+      process.env.SHELL = mac ? '/bin/zsh' : '/bin/bash';
+      if (mac) process.env.ZDOTDIR = home;
       process.env.PATH = '/usr/bin:/bin';
       clearBinaryPathCache();
 
@@ -81,10 +86,24 @@ describePosix('real login-shell environment', () => {
           mode: 0o755,
         },
       );
-      await appendFile(
-        join(home, '.bash_profile'),
-        '\nexport PATH="$HOME/new tools:$PATH"\n',
-      );
+      await appendFile(profile, '\nexport PATH="$HOME/new tools:$PATH"\n');
+      // An installer can move a CLI without deleting the old executable.
+      // The next host capture must switch discovery to the preferred path.
+      const replacement = join(newBin, 'elevenex-fixture-cli');
+      await writeFile(replacement, '#!/bin/sh\nprintf updated\n', {
+        mode: 0o755,
+      });
+      expect(await findBinaryAsync('elevenex-fixture-cli')).toBe(binary);
+      await refreshLoginShellEnv(true);
+      expect(await findBinaryAsync('elevenex-fixture-cli')).toBe(replacement);
+      expect(
+        (
+          await promisify(execFile)('elevenex-fixture-cli', [], {
+            env: await buildAugmentedEnvAsync(),
+            timeout: 5000,
+          })
+        ).stdout,
+      ).toBe('updated');
       const terminal = await buildAugmentedEnvAsync(process.env, workspace, {
         refreshWorktree: true,
       });

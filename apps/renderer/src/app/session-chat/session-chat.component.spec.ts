@@ -1541,6 +1541,28 @@ describe("connected composer controls", () => {
     expect(document.querySelectorAll('.agent-settings [role="option"]')).toHaveLength(0);
     expect(document.querySelector(".agent-settings")?.textContent).toContain("No models reported yet");
   });
+  it('checks a cold session on picker open without replaying a command or trusting an old alias', async () => {
+    const { fixture, root, bridge } = setup([], {
+      ...state, provider: 'claude', presetCatalogs: true, providerLocked: false,
+      models: [{ id: 'sonnet', label: 'Previous' }], model: 'sonnet',
+    });
+    await settle(fixture);
+    const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 11_000);
+    try {
+      const current = await bridge.sessionChatCatalog.mock.results[0]!.value;
+      bridge.sessionChatCatalog.mockResolvedValueOnce({
+        ...current, value: { ...current.value, models: [{ ...current.value.models[0]!, label: 'Updated' }] },
+      });
+      root.querySelector<HTMLButtonElement>('ex-agent-picker > button')!.click();
+      await settle(fixture);
+      expect(bridge.sessionChatCatalog).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('.agent-settings [role="option"]')?.textContent).toContain('Updated');
+      expect(fixture.componentInstance.agent()?.modelLabel).toBe('Updated');
+      expect(bridge.sessionChatCommand).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
+  });
   for (const provider of ['codex', 'claude', 'pi', 'opencode', 'antigravity']) {
     it(`loads ${provider} models before its first conversation and refreshes without sending`, async () => {
       const { fixture, root, bridge } = setup([], { ...state, provider, presetCatalogs: true });
@@ -1550,6 +1572,7 @@ describe("connected composer controls", () => {
       root.querySelector<HTMLButtonElement>('ex-agent-picker > button')!.click();
       await settle(fixture);
       expect(document.querySelector('.agent-settings [role="option"]')?.textContent).toContain('Sonnet');
+      expect(bridge.sessionChatCatalog).toHaveBeenCalledTimes(1);
       if (provider === 'antigravity') {
         expect(document.querySelector('.agent-settings [role="option"]')?.getAttribute('aria-selected')).toBe('true');
         expect(fixture.componentInstance.agent()).toMatchObject({ model: 'sonnet', thinking: 'high' });

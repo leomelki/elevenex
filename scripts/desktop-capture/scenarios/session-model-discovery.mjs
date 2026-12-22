@@ -21,22 +21,15 @@ export default async function* (capture) {
     await capture.component('ex-connected-workspace-demo', c => c.fixture.chat.catalogBehavior(4000, true));
     await capture.component('ex-session-chat', c => { c.modelCatalog.reset(); c.refreshModels(); });
     await capture.click('ex-agent-picker > button');
-    await capture.waitFor(() => document.querySelector('.agent-settings')?.getAttribute('aria-busy') === 'true');
+    await capture.waitFor(() => !!document.querySelector('.agent-settings [role=listbox][aria-busy=true]'));
     await finish();
     yield { name: theme + '-loading-models', inspect: ['.agent-settings', '.agent-settings button', 'ex-composer textarea'] };
     await capture.waitFor(() => document.querySelector('.agent-settings')?.textContent.includes('Could not load'));
     await finish();
     yield { name: theme + '-discovery-failed', inspect: ['.agent-settings', '.agent-settings [role=status]'] };
     await capture.component('ex-connected-workspace-demo', c => c.fixture.chat.catalogBehavior(300, false));
-    const refresh = await capture.evaluate(() => {
-      const buttons = [...document.querySelectorAll('.agent-settings button')];
-      const index = buttons.findIndex(b => b.textContent.includes('Refresh models'));
-      buttons[index].setAttribute('data-capture-refresh', '');
-      return index >= 0;
-    });
-    assert.equal(refresh, true);
-    await capture.click('[data-capture-refresh]');
-    await capture.waitFor(() => document.querySelector('.agent-settings')?.getAttribute('aria-busy') === 'false' && !!document.querySelector('.agent-settings [role=option]'));
+    await capture.click('.agent-settings button[aria-label="Retry model refresh"]');
+    await capture.waitFor(() => !!document.querySelector('.agent-settings [role=listbox]:not([aria-busy=true]) [role=option]'));
     assert.equal(await capture.evaluate(() => document.querySelector('.agent-settings [role=option]').textContent.includes('GPT-6')), true);
     assert.equal(await capture.evaluate(() => document.querySelector('ex-composer textarea').value), 'Keep this unsent message');
     await finish();

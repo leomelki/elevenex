@@ -34,7 +34,6 @@ import { AgentChannelGateway } from './mcp/human-channel/agent-channel.gateway.j
 import { DesktopPortForwardingGateway } from './mcp/port-forwarding/desktop-port-forwarding.gateway.js';
 import { CookieProxyService } from './plannotator/cookie-proxy.service.js';
 import * as http from 'http';
-import * as express from 'express';
 import { createEdgeProxyServer } from './proxy/edge-proxy.server.js';
 import { DesktopTerminalGateway } from './user-terminal/stream/desktop-terminal.gateway.js';
 import {
@@ -49,6 +48,7 @@ import {
   getBackendRuntimeRoot,
 } from './config/runtime-paths.js';
 import { ShellEnvService } from './config/shell-env.service.js';
+import { AgentRuntimeRegistryService } from './agent-runtime/agent-runtime-registry.service.js';
 import { runtimeComponents } from './config/runtime-components.js';
 import {
   buildMcpAuthProxyUnavailableHtml,
@@ -94,25 +94,6 @@ async function bootstrap() {
   // shutdown hooks first instead of orphaning PTY tails and watchers.
   app.get(RuntimeControlService).bindApplication(app);
   const runtimeRoot = getBackendRuntimeRoot();
-
-  // Trigger a throttled async refresh of the cached login-shell environment
-  // on every incoming HTTP request. Lets the user edit their dotfiles
-  // (PATH, nvm, fnm, etc.) and have elevenex pick up the changes by
-  // reconnecting — no backend restart needed. The refresh is throttled to
-  // once per 30s inside the service and never blocks the request.
-  // (WebSocket upgrades bypass express middleware; HTTP traffic from the
-  // frontend keeps the cache fresh enough for them.)
-  const shellEnvService = app.get(ShellEnvService);
-  app.use(
-    (
-      _req: express.Request,
-      _res: express.Response,
-      next: express.NextFunction,
-    ) => {
-      shellEnvService.refresh();
-      next();
-    },
-  );
 
   // Register MCP auth proxy BEFORE body-parser so req stream is readable
   // Proxies localhost MCP auth servers for SSH/remote access: /api/mcp-auth-proxy/:port/*
@@ -288,7 +269,8 @@ async function bootstrap() {
   // bootstrap missions. Socket-only desktop transport has no public TCP API.
   await app.get(McpAgentEndpointService).prepare();
   // Capture against the fully configured environment while Nest initializes.
-  shellEnvService.startWarmup();
+  const agents = app.get(AgentRuntimeRegistryService);
+  app.get(ShellEnvService).startWarmup(() => agents.checkInstallations());
   // Video tools can join the same transfer. Application readiness stays independent.
   void runtimeComponents.ensure('ffmpeg').catch(() => undefined);
   await app.init();

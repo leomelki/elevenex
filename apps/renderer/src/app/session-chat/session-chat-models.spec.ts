@@ -9,6 +9,34 @@ function catalog(provider = 'codex'): BackendResult<SessionChatCatalog> {
 }
 
 describe('selected harness model discovery', () => {
+  it('keeps current choices usable and lets manual reload supersede a slow open check', async () => {
+    const replies: ((value: BackendResult<SessionChatCatalog>) => void)[] = [];
+    const client = {
+      catalog: vi.fn(() => new Promise<BackendResult<SessionChatCatalog>>(resolve => replies.push(resolve))),
+      cancel: vi.fn(),
+    };
+    const models = new SessionChatModels(client);
+    const initial = models.load(selection, 'claude');
+    replies[0]!(catalog('claude'));
+    await initial;
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 11_000);
+    try {
+      models.checkOnOpen(selection, 'claude');
+      expect(models.loading()).toBe(false);
+      expect(models.value()?.models).toHaveLength(1);
+      const manual = models.load(selection, 'claude', true);
+      expect(client.cancel).toHaveBeenCalledTimes(1);
+      replies[2]!(catalog('claude'));
+      await manual;
+      replies[1]!({ ok: false, error: { code: 'transport', message: 'Old request' } });
+      await Promise.resolve();
+      expect(models.error()).toBe('');
+      expect(models.value()?.models).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('loads without starting a session, coalesces reads and uses an explicit refresh for retry', async () => {
     let finish!: (value: BackendResult<SessionChatCatalog>) => void;
     const client = { catalog: vi.fn(() => new Promise<BackendResult<SessionChatCatalog>>(resolve => { finish = resolve; })), cancel: vi.fn() };

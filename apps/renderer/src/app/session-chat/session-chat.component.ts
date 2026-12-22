@@ -431,7 +431,7 @@ export class SessionChatComponent {
     const limits = this.modelLimits();
     const catalog = this.modelCatalog.value();
     const catalogModels = state && catalog?.provider === state.provider ? catalog.models : [];
-    const models = state?.provider === 'antigravity' && !state.providerLocked && catalogModels.length
+    const models = !state?.providerLocked && catalogModels.length
       ? catalogModels
       : state?.models.length ? state.models : catalogModels;
     return models.map((model) => ({
@@ -533,8 +533,8 @@ export class SessionChatComponent {
         this.harnesses().find((harness) => harness.id === state.provider)
           ?.mark ?? "Ag",
       model,
-      modelLabel: state.models.find(option => option.id === model)?.label ??
-        discovered?.models.find(option => option.id === model)?.label ?? model,
+      modelLabel: this.models().find(option => option.id === model)?.label ??
+        state.models.find(option => option.id === model)?.label ?? model,
       thinking: pendingReasoning !== undefined ? pendingReasoning ?? undefined :
         state.reasoning ?? (model === discovered?.model ? discovered?.reasoning ?? undefined : undefined),
       fast: state.fast,
@@ -735,6 +735,14 @@ export class SessionChatComponent {
         if (target && selection && provider) void this.modelCatalog.load(selection, provider);
       });
       cleanup(() => this.modelCatalog.reset());
+    });
+    effect(() => {
+      if (!this.composer()?.agentPicker()?.open() || !this.canRefreshModels()) return;
+      untracked(() => {
+        const selection = this.selection();
+        const provider = this.store.state()?.provider;
+        if (selection && provider) this.modelCatalog.checkOnOpen(selection, provider);
+      });
     });
     const view = this.document.defaultView;
     const foreground = () => this.foreground.set(this.document.hasFocus() && !this.document.hidden);

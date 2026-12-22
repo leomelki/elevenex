@@ -3065,6 +3065,7 @@ describe('ClaudeRuntimeService', () => {
     const state = runtimeService.ensureRuntimeState(7);
     const publish = jest.spyOn(runtimeService, 'emitRunState');
     state.availableModels = [
+      { id: 'new', displayName: 'Stale alias' },
       { id: 'project-model', displayName: 'Project', supportsEffort: true },
     ];
     try {
@@ -3076,11 +3077,12 @@ describe('ClaudeRuntimeService', () => {
       expect(second.models[0].id).toBe('new');
       expect(models).toHaveBeenCalledTimes(1);
       expect(close).toHaveBeenCalledTimes(1);
-      expect(state.availableModels[0].id).toBe('new');
-      expect(
-        state.availableModels.find((model: any) => model.id === 'project-model')
-          ?.supportsEffort,
-      ).toBe(true);
+      expect(state).toMatchObject({
+        availableModels: [
+          { id: 'new', displayName: 'New' },
+          { id: 'project-model', supportsEffort: true },
+        ],
+      });
       expect(publish).toHaveBeenCalledTimes(1);
       await service.getModelCatalog(true);
       expect(publish).toHaveBeenCalledTimes(1);
@@ -3108,6 +3110,7 @@ describe('ClaudeRuntimeService', () => {
       const failed = await service.getModelCatalog(true);
       expect(failed.models[0].id).toBe('new');
       expect(failed.unavailableReason).toContain('Could not refresh Claude');
+      expect(failed.unavailableReason).toContain('last known model list');
     } finally {
       options.mockRestore();
       models.mockRestore();

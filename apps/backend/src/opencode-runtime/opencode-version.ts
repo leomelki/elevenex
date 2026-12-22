@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { access, realpath, stat } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
+import { binaryIdentity } from '../config/binary-identity.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { buildSpawnCommand, findBinaryAsync } from '../config/system-paths.js';
@@ -33,14 +34,7 @@ export async function openCodeMajorVersion(
   cwd: string,
   env: NodeJS.ProcessEnv,
 ): Promise<number> {
-  let identity: string | null = null;
-  try {
-    const path = await realpath(binary);
-    const file = await stat(path);
-    identity = `${path}:${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
-  } catch {
-    // An unresolved PATH command can still launch, but must not stay cached.
-  }
+  const identity = await binaryIdentity(binary);
   const key = identity
     ? binary
     : `${binary}\0${cwd}\0${env.PATH ?? env.Path ?? ''}`;

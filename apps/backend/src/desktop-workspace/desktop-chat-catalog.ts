@@ -11,14 +11,14 @@ export async function chatCatalog(
   registry: AgentRuntimeRegistryService,
   settings: SettingsService,
   providerId: string,
-  refresh = false,
+  refresh: boolean | 'picker' = false,
 ) {
   if (!/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(providerId))
     throw new BadRequestException('Invalid harness.');
   const provider = registry.getProvider(providerId);
-  const [catalog] = await (refresh
+  const [catalog] = await (refresh === true
     ? registry.refreshModelCatalogs(providerId)
-    : registry.listModelCatalogs(false, providerId));
+    : registry.listModelCatalogs(refresh, providerId));
   if (!catalog) throw new BadRequestException('This harness is unavailable.');
   const reasoningAvailable = typeof provider.setReasoningEffort === 'function';
   const fastAvailable = typeof provider.setFastMode === 'function';

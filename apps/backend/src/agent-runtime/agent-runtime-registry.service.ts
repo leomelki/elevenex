@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { AGENT_RUNTIME_PROVIDERS } from './agent-runtime.tokens.js';
+import { AgentCliDiscovery } from './agent-cli-discovery.js';
 import {
   clearBinaryPathCache,
   refreshLoginShellEnv,
@@ -22,6 +23,7 @@ import type {
 export class AgentRuntimeRegistryService {
   private readonly logger = new Logger('AgentRuntimeRegistryService');
   private readonly providersById: Map<string, AgentRuntimeProvider>;
+  private readonly discovery = new AgentCliDiscovery();
 
   constructor(
     @Inject(AGENT_RUNTIME_PROVIDERS)
@@ -34,6 +36,20 @@ export class AgentRuntimeRegistryService {
 
   listProviders(): AgentRuntimeProviderInfo[] {
     return [...this.providersById.values()].map((provider) => provider.info);
+  }
+
+  checkInstallations(): void {
+    for (const provider of this.providersById.values()) {
+      void this.discovery.check(provider, 'background').catch(() => {
+        this.logger.debug(
+          `Could not check the ${provider.info.id} installation.`,
+        );
+      });
+    }
+  }
+
+  onModuleDestroy(): void {
+    this.discovery.close();
   }
 
   /**
@@ -51,7 +67,7 @@ export class AgentRuntimeRegistryService {
   }
 
   async listModelCatalogs(
-    refresh = false,
+    refresh: boolean | 'picker' = false,
     providerId?: string,
   ): Promise<AgentProviderModelCatalog[]> {
     const providers = providerId
@@ -75,7 +91,13 @@ export class AgentRuntimeRegistryService {
         }
 
         try {
-          const catalog = await provider.getModelCatalog(refresh);
+          const updated = refresh
+            ? await this.discovery.check(
+                provider,
+                refresh === true ? 'manual' : 'picker',
+              )
+            : null;
+          const catalog = updated ?? (await provider.getModelCatalog(false));
           return {
             ...base,
             ...catalog,

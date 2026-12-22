@@ -8,6 +8,7 @@ export class SessionChatModels {
   readonly value = signal<SessionChatCatalog | null>(null);
   readonly loading = signal(false);
   readonly error = signal('');
+  private lastRead = -Infinity;
   private pending: { readonly scopeId: string; readonly requestId: string } | null = null;
 
   constructor(private readonly client: Pick<SessionChatClient, 'catalog' | 'cancel'>) {}
@@ -15,17 +16,30 @@ export class SessionChatModels {
   reset(): void {
     if (this.pending) this.client.cancel(this.pending.scopeId, this.pending.requestId);
     this.pending = null;
+    this.lastRead = -Infinity;
     this.loading.set(false);
     this.error.set('');
     this.value.set(null);
   }
 
-  async load(selection: ChatSelection, provider: string, refresh = false): Promise<void> {
-    if (this.pending) return;
+  checkOnOpen(selection: ChatSelection, provider: string): void {
+    if (performance.now() - this.lastRead < 10_000) return;
+    void this.load(selection, provider, false, true);
+  }
+
+  async load(selection: ChatSelection, provider: string, refresh = false, background = false): Promise<void> {
+    if (this.pending) {
+      if (!refresh || this.loading()) return;
+      this.client.cancel(this.pending.scopeId, this.pending.requestId);
+    }
+    this.lastRead = performance.now();
     const pending = { scopeId: selection.scopeId, requestId: crypto.randomUUID() };
     this.pending = pending;
-    this.loading.set(true);
-    this.error.set('');
+    const silent = background && !!this.value()?.models.length;
+    if (!silent) {
+      this.loading.set(true);
+      this.error.set('');
+    }
     const result = await this.client.catalog(selection.scopeId, {
       taskId: selection.taskId, sessionId: selection.sessionId, provider,
       requestId: pending.requestId, ...(refresh ? { refresh: true } : {}),
@@ -33,6 +47,7 @@ export class SessionChatModels {
     if (this.pending !== pending) return;
     this.pending = null;
     this.loading.set(false);
+    if (silent && (!result.ok || result.value.provider !== provider || !result.value.models.length)) return;
     if (!result.ok) {
       this.error.set(result.error.message);
     } else if (result.value.provider === provider) {

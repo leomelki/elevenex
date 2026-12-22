@@ -22,6 +22,7 @@ export class BinaryPathResolver {
   constructor(
     private readonly context: () => BinaryContext,
     private readonly windows: boolean,
+    private readonly fallbacks?: ReadonlyMap<string, readonly string[]>,
   ) {}
 
   clear(): void {
@@ -154,5 +155,10 @@ export class BinaryPathResolver {
         const binary = directory ? join(directory, candidate) : candidate;
         if (binary !== preferred) yield binary;
       }
+    if (!explicit) {
+      for (const binary of this.fallbacks?.get(name) ?? []) {
+        if (binary !== preferred) yield binary;
+      }
+    }
   }
 }

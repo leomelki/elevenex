@@ -836,7 +836,12 @@ export class DesktopChatService implements OnModuleDestroy {
 
   async catalog(taskId: number, sessionId: number, providerId: string, refresh = false) {
     await this.target(taskId, sessionId);
-    const catalog = await chatCatalog(this.registry, this.settings, providerId, refresh);
+    const catalog = await chatCatalog(
+      this.registry,
+      this.settings,
+      providerId,
+      refresh || 'picker',
+    );
     // Antigravity discovers mode choices along with models on the same ACP probe.
     if (providerId === 'antigravity' && this.feeds.get(sessionId)?.provider.info.id === providerId)
       this.invalidate(sessionId);

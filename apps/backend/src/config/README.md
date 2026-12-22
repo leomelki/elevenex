@@ -4,7 +4,26 @@
 binary discovery and environment assembly. `ShellEnvService` starts the global
 capture once the MCP endpoint is configured, in parallel with module
 initialization. Backend readiness still gives that capture the configured
-bootstrap wait. HTTP activity schedules throttled refreshes.
+bootstrap wait. A single backend timer refreshes the host environment every
+five minutes, including during idle or socket-only sessions. Desktop model
+picker reads reuse host discovery for ten seconds. Explicit model refreshes
+bypass that throttle. Overlapping requests share the same capture. Worktree
+shells are only loaded on demand.
+
+`agent-runtime/agent-cli-discovery.ts` tracks the resolved executable for
+Claude Code, Codex, Pi, OpenCode and Antigravity. It checks all five after a
+scheduled host refresh and just the requested provider on picker reads.
+Changes to the resolved file, including in-place replacements and retargeted
+symlinks, trigger that provider's catalog refresh. These checks do not run
+version commands. Providers retain their own catalog schedules for changes
+unrelated to CLI installation. Use Refresh models for changes behind an
+unchanged launcher script or to force a fresh provider query.
+
+On macOS and Linux, the backend runs the account's interactive login shell
+at home. Put CLI paths in a startup file that shell actually reads. For
+example, Bash login shells read the first available user login profile, which
+may need to source \`~/.bashrc\`. GUI launchers with a minimal PATH also get
+\`~/.local/bin\`, \`/usr/local/bin\` and, on macOS, \`/opt/homebrew/bin\` as fallbacks.
 
 `shell-refresh-queue.ts` owns admission, priorities, coalescing, queue deadlines
 and cancellation. `account-shell.ts` isolates NSS/LDAP account discovery in one
@@ -68,12 +87,17 @@ shell launches. Cold callers have a deadline across global and worktree setup;
 cancelling a caller stops its later work without killing a capture shared by
 other callers. Captures already started may finish and warm the cache.
 
-On Windows, new desktop terminal launches supplement the inherited `Path`
-with current machine and account registry entries. The async query is shared
-while in flight and has a three-second timeout. Inherited entries retain their
-order because they can include launcher-specific configuration. An explicit
-profile `Path` override or removal skips the query. Shell startup files are
-handled by the selected interpreter in the terminal.
+On Windows, the backend reads machine and user `Path` entries at startup,
+every five minutes and before an explicit model refresh. Concurrent backend reads
+share a single profile-free PowerShell query with a three-second timeout.
+Inherited paths keep their priority. Each successful read replaces the
+previous registry additions, ignoring relative directories and duplicates.
+Failures keep the last usable PATH. A change invalidates executable lookups
+and applies to new processes. Running agents keep their existing environment.
+
+New desktop terminal launches also check the registry directly through
+`windows-path.ts` unless the profile overrides or removes `Path`. The selected
+interpreter handles shell startup files in the terminal.
 
 Waiting captures are bounded separately from active processes. Required cold
 reads run ahead of background refreshes; global setup has reserved admission.
@@ -114,6 +138,14 @@ backend host. A CLI installed on the desktop Mac is not available to the remote
 backend. Install the desired CLI there, or configure `ELEVENEX_CODEX_BIN` /
 `ELEVENEX_CLAUDE_BIN` in the backend's environment for a custom executable path.
 Refresh the agent models after changing the installation or shell configuration.
+
+On Windows, if the backend's inherited PATH no longer locates Claude Code
+after an update, Elevenex also checks `%USERPROFILE%\.local\bin\claude.exe`
+and then `%ProgramFiles%\Claude Code\claude.exe`. An explicit
+`ELEVENEX_CLAUDE_BIN` path takes precedence. If discovery fails, the picker
+can still show the last successful catalog. For other installation locations,
+add the directory to the Windows PATH and refresh models, or set the override
+before launch.
 
 FNM's [shell initialization](https://github.com/Schniz/fnm/blob/master/src/commands/env.rs)
 creates a unique `fnm_multishells/<id>/bin` directory per POSIX shell

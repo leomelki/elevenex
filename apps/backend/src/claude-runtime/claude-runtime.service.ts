@@ -849,7 +849,10 @@ export class ClaudeRuntimeService
       ),
       providerDefaultModelId: null,
       supportsModelSelection: true,
-      unavailableReason: this.modelsRefreshError,
+      unavailableReason:
+        this.modelsRefreshError && this.modelsCache?.length
+          ? `${this.modelsRefreshError} Showing the last known model list.`
+          : this.modelsRefreshError,
     };
   }
 
@@ -7008,7 +7011,7 @@ export class ClaudeRuntimeService
     const cliVersion = this.claudeCliOverride.version ?? 'unknown';
     const source = this.claudeCliOverride.configured
       ? 'ELEVENEX_CLAUDE_BIN'
-      : 'PATH';
+      : 'automatic discovery';
     this.logger.log(
       `Claude runtime configured from ${source}: ${this.claudeCliOverride.path} (sdk=${sdkVersion}, sdkClaudeCode=${sdkClaudeCodeVersion}, cliVersion=${cliVersion}).`,
     );
@@ -7360,9 +7363,14 @@ export class ClaudeRuntimeService
           this.modelsCache = mapped;
           if (changed) {
             for (const [sessionId, state] of this.runtimeStates) {
+              const live = this.sessionRuntimes.has(sessionId);
               const models = new Map(mapped.map((model) => [model.id, model]));
               for (const model of state.availableModels) {
-                models.set(model.id, { ...models.get(model.id), ...model });
+                // Only a live CLI can have project-specific overrides. A cold
+                // session's cached alias (e.g. opus) must follow the new CLI.
+                if (live || !models.has(model.id)) {
+                  models.set(model.id, { ...models.get(model.id), ...model });
+                }
               }
               state.availableModels = [...models.values()];
               this.emitRunState(sessionId);
@@ -7378,8 +7386,9 @@ export class ClaudeRuntimeService
         );
         return this.modelsCache ?? [...FALLBACK_MODELS];
       } catch (error) {
-        this.modelsRefreshError =
-          'Could not refresh Claude models. Check that its CLI is installed and signed in.';
+        this.modelsRefreshError = this.claudeCliOverride
+          ? 'Could not refresh Claude models. Check that its CLI is installed and signed in.'
+          : 'Could not refresh Claude models. Claude Code was not found. Restart the backend after changing PATH or set ELEVENEX_CLAUDE_BIN.';
         // Keep serving the last known-good list rather than clearing it out
         // on a transient failure (e.g. Claude CLI briefly unavailable).
         this.modelsCacheAt = Date.now();

@@ -15,6 +15,7 @@ import { shellEnvironmentOptions } from './shell-environment-options.js';
 import { BinaryPathResolver } from './binary-paths.js';
 import { AccountShellLookup } from './account-shell.js';
 import { ShellRefreshQueue } from './shell-refresh-queue.js';
+import { readRegisteredPath, supplementWindowsPath } from './windows-path.js';
 
 const logger = new Logger('SystemPaths');
 const IS_WINDOWS = process.platform === 'win32';
@@ -22,10 +23,6 @@ const PATH_DELIMITER = IS_WINDOWS ? ';' : ':';
 const FNM_MULTISHELL_BIN = IS_WINDOWS
   ? /(?:^|[/\\])fnm_multishells[/\\][^/\\]+[/\\]?$/i
   : /(?:^|[/\\])fnm_multishells[/\\][^/\\]+[/\\]bin[/\\]?$/;
-
-export function isLoginShellEnvRefreshEnabled(): boolean {
-  return !IS_WINDOWS;
-}
 
 // The remote and embedded runtimes ship their own Node build and are launched
 // through an absolute path to it, so `node` itself never lands on PATH. Tools
@@ -93,12 +90,24 @@ let _shellEnvCache: NodeJS.ProcessEnv | null = null;
 const shellProjection = new ShellEnvironmentProjection();
 let _lastRefreshAt = Number.NEGATIVE_INFINITY;
 let shellEnvironmentDisposed = false;
+// An installer can move Claude out of WinGet while the daemon still has
+// its old PATH. Only probe native Claude executables, without extending
+// the search path for unrelated commands or child processes.
+const binaryFallbacks = new Map<string, readonly string[]>();
+if (IS_WINDOWS) {
+  const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+  binaryFallbacks.set('claude', [
+    join(homedir(), '.local', 'bin', 'claude.exe'),
+    join(programFiles, 'Claude Code', 'claude.exe'),
+  ]);
+}
 const binaryResolver = new BinaryPathResolver(
   () => ({
     path: buildAugmentedPath(),
     extensions: IS_WINDOWS ? process.env.PATHEXT : undefined,
   }),
   IS_WINDOWS,
+  binaryFallbacks,
 );
 
 // Per-cwd login-shell env cache. Some users wire version managers (nvm/fnm/
@@ -128,6 +137,31 @@ const shellRefreshes = new ShellRefreshQueue(
     else if (entry) {
       entry.lastRefreshAttemptAt = Date.now();
       entry.attempted = true;
+    }
+    if (IS_WINDOWS) {
+      try {
+        const registered = await readRegisteredPath(signal);
+        if (signal.aborted) return null;
+        // Rebuild only our additions, retaining launcher and application paths.
+        // A failed read must leave the last usable PATH in place.
+        const baseline = shellProjection.baseline(process.env);
+        const next = { ...baseline };
+        supplementWindowsPath(next, registered);
+        if (getPathEnvValue(next) !== getPathEnvValue(process.env)) {
+          shellProjection.apply(process.env, baseline, next);
+        }
+        // A new executable can appear earlier on an unchanged PATH.
+        binaryResolver.clear();
+        // Windows has no login exports to merge into custom environments.
+        _shellEnvCache = {};
+        return _shellEnvCache;
+      } catch {
+        if (!signal.aborted)
+          logger.warn(
+            'Could not refresh Windows PATH. Keeping the current PATH.',
+          );
+        return null;
+      }
     }
     const parsed = await runLoginShell(cwd, signal);
     if (!parsed || signal.aborted) return null;
@@ -351,9 +385,9 @@ function runLoginShell(
       }
       // Decode once so UTF-8 values split across chunks remain intact.
       const parsed = parseEnvOutput(Buffer.concat(chunks).toString('utf8'));
-      if (Object.keys(parsed).length === 0) {
+      if (!parsed.PATH?.trim()) {
         logger.warn(
-          `async shell-env load produced no variables (${cwdTag(cwd)} shell=${shell} elapsed=${elapsed}ms)`,
+          `async shell-env load produced no usable PATH (${cwdTag(cwd)} shell=${shell} elapsed=${elapsed}ms)`,
         );
         resolve(null);
         return;
@@ -549,32 +583,21 @@ function getCwdEnv(cwd: string): NodeJS.ProcessEnv {
   return fallbackEnv;
 }
 
-// Asynchronously re-run the login shell and update the cache. Throttled so
-// rapid bursts of client connections don't trigger repeated expensive shell
-// startups. Non-blocking: callers can fire-and-forget.
-//
-// `force=true` bypasses the throttle (used by service bootstrap).
-export function refreshLoginShellEnv(force = false): Promise<void> {
-  if (!isLoginShellEnvRefreshEnabled()) {
-    return Promise.resolve();
-  }
-
+// Bootstrap, scheduled and manual refreshes bypass the cold-read throttle.
+// All callers join an existing capture, even when forced.
+export function refreshLoginShellEnv(
+  force = false,
+  maxAgeMs = REFRESH_THROTTLE_MS,
+): Promise<void> {
   const now = Date.now();
   if (shellRefreshes.has(undefined)) {
     return shellRefreshes.request().then(() => undefined);
   }
-  if (
-    !force &&
-    now >= _lastRefreshAt &&
-    now - _lastRefreshAt < REFRESH_THROTTLE_MS
-  ) {
+  if (!force && now >= _lastRefreshAt && now - _lastRefreshAt < maxAgeMs) {
     return Promise.resolve();
   }
 
-  // Set the throttle timestamp BEFORE the refresh completes so concurrent
-  // callers within the window skip immediately. A fast-failing refresh will
-  // therefore lock out retries for ~60s — acceptable trade-off vs. thundering
-  // herd if the shell is slow to start.
+  // Throttle failed attempts too, so a broken shell cannot cause a spawn loop.
   _lastRefreshAt = now;
 
   return shellRefreshes.request().then(() => undefined);
@@ -936,7 +959,7 @@ async function captureAugmentedEnv(
   refreshWorktree = false,
 ): Promise<NodeJS.ProcessEnv> {
   const hasWorktreeCapture = cwd && _cwdEnvCache.get(cwd)?.captured;
-  if (!IS_WINDOWS && !_shellEnvCache && !hasWorktreeCapture) {
+  if (!_shellEnvCache && !hasWorktreeCapture) {
     await refreshLoginShellEnv();
   }
   signal?.throwIfAborted();
@@ -996,7 +1019,7 @@ export async function buildAugmentedEnvAsync(
   const cachedWorktree = cwd ? _cwdEnvCache.get(cwd) : undefined;
   const refreshWorktree = Boolean(cwd && options.refreshWorktree);
   if (
-    IS_WINDOWS ||
+    (IS_WINDOWS && (_shellEnvCache || !shellRefreshes.has(undefined))) ||
     (!refreshWorktree && (cwd ? cachedWorktree?.captured : _shellEnvCache))
   )
     return buildAugmentedEnv(base, cwd);

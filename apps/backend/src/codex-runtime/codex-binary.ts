@@ -1,5 +1,5 @@
 import { findBinary, findBinaryAsync } from '../config/system-paths.js';
-import { realpath, stat } from 'node:fs/promises';
+import { binaryIdentity } from '../config/binary-identity.js';
 
 /** Small async check; follows npm/native-install symlinks to the actual file. */
 export async function codexBinaryIdentity(
@@ -7,9 +7,7 @@ export async function codexBinaryIdentity(
 ): Promise<string | null> {
   try {
     binary ??= await resolveCodexBinaryAsync();
-    const path = await realpath(binary);
-    const file = await stat(path);
-    return `${path}:${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
+    return binaryIdentity(binary);
   } catch {
     // An unavailable identity must not cause an unnecessary server restart.
     return null;
