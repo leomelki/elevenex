@@ -393,18 +393,42 @@ describe('PiRuntimeService lifecycle', () => {
     }
   });
 
-  it('releases a completed run when final evidence fails, allowing the next explicit prompt', async () => {
+  it('frees the session for the next message while change evidence is still rendering', async () => {
+    let release!: () => void;
+    const changes = { begin: jest.fn(async () => undefined), finish: jest.fn(async () => undefined), cancelSession: jest.fn() };
+    const rendering = new Promise<void>(started => {
+      changes.finish.mockImplementationOnce(() => {
+        started();
+        return new Promise(resolve => { release = () => resolve(undefined); });
+      });
+    });
+    const { service } = createService({ turnChanges: changes });
+    mockSpawn.mockReturnValue(createPiProcess('/tmp/pi-slow-evidence.jsonl') as never);
+    try {
+      const first = service.submitPrompt(1, 'First turn');
+      await rendering;
+      const accepted = jest.fn();
+      await service.submitPrompt(1, 'Second turn', undefined, undefined, {
+        waitForCompletion: false, human: true, beforeDispatch: jest.fn(), onAccepted: accepted,
+      });
+      expect(accepted).toHaveBeenCalledWith('running');
+      release();
+      await first;
+    } finally { release(); await service.onModuleDestroy(); }
+  });
+
+  it('completes the reply and allows the next prompt when final evidence fails', async () => {
     const changes = { begin: jest.fn(async () => undefined), finish: jest.fn(async () => undefined), cancelSession: jest.fn() };
     changes.finish.mockRejectedValueOnce(new Error('Cannot save final evidence'));
     const { service, sessions } = createService({ turnChanges: changes });
     const child = createPiProcess('/tmp/pi-final-evidence-failure.jsonl');
     mockSpawn.mockReturnValue(child as never);
     try {
-      await expect(service.submitPrompt(1, 'First turn')).rejects.toThrow('Cannot save final evidence');
-      expect(sessions.markCompletionUnreviewed).not.toHaveBeenCalled();
+      await service.submitPrompt(1, 'First turn');
+      expect(sessions.markCompletionUnreviewed).toHaveBeenCalledTimes(1);
       await service.submitPrompt(1, 'Second explicit turn');
       expect(child.stdin.writes.filter(line => JSON.parse(line).type === 'prompt')).toHaveLength(2);
-      expect(sessions.markCompletionUnreviewed).toHaveBeenCalledTimes(1);
+      expect(sessions.markCompletionUnreviewed).toHaveBeenCalledTimes(2);
     } finally { await service.onModuleDestroy(); }
   });
   it('persists one unseen completion when a real prompt finishes', async () => {

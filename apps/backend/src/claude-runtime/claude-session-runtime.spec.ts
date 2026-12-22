@@ -512,6 +512,58 @@ describe('ClaudeSessionRuntime', () => {
     }
   });
 
+  it('confirms a tracked prompt from the CLI queue receipt before any model output', async () => {
+    const { runtime, queries } = createRuntime();
+    const accepted = jest.fn();
+    const turn = runtime.submitTurn({
+      type: 'user', uuid: 'tracked', parent_tool_use_id: null, message: { role: 'user', content: 'Think hard' },
+    }, accepted, jest.fn());
+    try {
+      await flushAsync();
+      const prompt = (query as jest.Mock).mock.calls[0][0].prompt as AsyncIterable<unknown>;
+      await prompt[Symbol.asyncIterator]().next();
+      queries[0].emit({ type: 'command_lifecycle', command_uuid: 'another', state: 'queued' });
+      queries[0].emit({ type: 'command_lifecycle', command_uuid: 'tracked', state: 'cancelled' });
+      await flushAsync();
+      expect(accepted).not.toHaveBeenCalled();
+      queries[0].emit({ type: 'command_lifecycle', command_uuid: 'tracked', state: 'queued' });
+      await flushAsync();
+      expect(accepted).toHaveBeenCalledTimes(1);
+      queries[0].emit({ type: 'user', uuid: 'tracked', message: { role: 'user', content: 'Think hard' } });
+      queries[0].emit({ type: 'result', user_message_uuid: 'tracked' });
+      await turn;
+      expect(accepted).toHaveBeenCalledTimes(1);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('never hands a prompt to a CLI that fails to launch, nor leaks the failed turn', async () => {
+    const { runtime, queries } = createRuntime();
+    const unhandled = jest.fn();
+    process.on('unhandledRejection', unhandled);
+    const mock = createMockQuery();
+    mock.initializationResult.mockRejectedValue(new Error('Claude Code native binary not found'));
+    (query as jest.Mock).mockImplementationOnce(() => { queries.push(mock); return mock; });
+    const dispatch = jest.fn();
+    try {
+      await expect(runtime.submitTurn({
+        type: 'user', uuid: 'tracked', parent_tool_use_id: null, message: { role: 'user', content: 'Hello' },
+      }, jest.fn(), dispatch)).rejects.toThrow('binary not found');
+      const prompt = (query as jest.Mock).mock.calls.at(-1)[0].prompt as AsyncIterable<unknown>;
+      const consumed = jest.fn();
+      void prompt[Symbol.asyncIterator]().next().then(consumed);
+      await flushAsync();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(consumed).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+      await runtime.close();
+    }
+  });
+
   it('does not let an unrelated autonomous result complete a user submission', async () => {
     const { runtime, queries } = createRuntime();
     let finished = false;

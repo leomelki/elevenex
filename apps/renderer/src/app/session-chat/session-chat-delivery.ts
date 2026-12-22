@@ -39,3 +39,17 @@ export async function checkChatDelivery(
   }
   return pending && !signal.aborted ? 'pending' : 'unknown';
 }
+
+const PENDING_RECHECK_MS = 15_000;
+
+/** Follow one send to its outcome. A pending answer means the engine still owns
+ * it, and its settlement hint can be missed, so keep one slow read going until
+ * the conversation closes. */
+export async function followChatDelivery(
+  client: SessionChatClient, scope: string, target: SessionChatTarget, deliveryId: string, signal: AbortSignal,
+): Promise<'accepted' | 'failed' | 'unknown'> {
+  let result = await checkChatDelivery(client, scope, target, deliveryId, signal);
+  while (result === 'pending' && !signal.aborted)
+    result = await checkChatDelivery(client, scope, target, deliveryId, signal, [PENDING_RECHECK_MS]);
+  return result === 'pending' ? 'unknown' : result;
+}

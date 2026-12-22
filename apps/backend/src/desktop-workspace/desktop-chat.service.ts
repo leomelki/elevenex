@@ -132,11 +132,14 @@ function openingCacheProof(known: unknown, opening?: string) {
 
 const cacheDigest = (json: string) => createHash('sha256').update(json).digest('hex');
 
+/** Applying a preset can restart an idle harness. Stay within the desktop's send timeout. */
+const CONFIGURATION_WAIT_MS = 6_000;
+
 /** Only selected conversations are observed. Idle feeds expire and never hydrate sidebar sessions. */
 @Injectable()
 export class DesktopChatService implements OnModuleDestroy {
   private readonly logger = new Logger(DesktopChatService.name);
-  private readonly configuring = new Set<number>();
+  private readonly configuring = new Map<number, Promise<void>>();
   private readonly writing = new Map<number, { count: number; editing: boolean }>();
   private readonly feeds = new Map<number, ChatFeed>();
   private readonly providerObservers = new Map<AgentRuntimeProvider, { count: number; changed: (event: AgentRuntimeEvent) => void }>();
@@ -967,7 +970,7 @@ export class DesktopChatService implements OnModuleDestroy {
   }
 
   async command(taskId: number, sessionId: number, value: unknown) {
-    const session = await this.target(taskId, sessionId);
+    let session = await this.target(taskId, sessionId);
     const action = record(value);
     if (action.type === 'mark-seen') {
       const at = action.completionAt;
@@ -976,20 +979,32 @@ export class DesktopChatService implements OnModuleDestroy {
       await this.sessions.markCompletionReviewed(sessionId, at);
       return { accepted: true as const };
     }
+    const applying = this.configuring.get(sessionId);
+    if (applying && action.type === 'send') {
+      // A message sent right after a preset change belongs to the new settings.
+      const waited = new AbortController();
+      await Promise.race([applying, delay(CONFIGURATION_WAIT_MS, undefined, { signal: waited.signal }).catch(() => undefined)]);
+      waited.abort();
+      session = await this.target(taskId, sessionId);
+    }
     if (this.configuring.has(sessionId))
-      throw new ConflictException(
-        'An agent configuration is being applied. Please wait.',
-      );
+      throw new ConflictException({
+        code: 'chat_configuring',
+        message: 'An agent configuration is being applied. Please wait.',
+      });
     const active = this.writing.get(sessionId);
     const editing = action.type === 'edit-prompt';
     if (active?.editing || (editing && active))
-      throw new ConflictException('Another conversation action is in progress. Please wait.');
+      throw new ConflictException({
+        code: 'chat_action_in_progress', message: 'Another conversation action is in progress. Please wait.',
+      });
     const writing = active ?? { count: 0, editing };
     writing.count++;
     this.writing.set(sessionId, writing);
     const catalogEdit = ['preset-update', 'preset-reorder', 'preset-delete', 'preset-restore'].includes(String(action.type));
     const preset = catalogEdit || ['preset', 'save-preset', 'preset-default', 'preset-default-restore'].includes(String(action.type));
-    if (preset) this.configuring.add(sessionId);
+    let configured: (() => void) | undefined;
+    if (preset) this.configuring.set(sessionId, new Promise(resolve => { configured = resolve; }));
     try {
       if (editing) return await this.editPrompt(taskId, sessionId, session, action);
       const result = preset
@@ -1012,9 +1027,11 @@ export class DesktopChatService implements OnModuleDestroy {
       if (action.type === 'stop') this.sessions.emit('session-turn-interrupted', { sessionId });
       if ([
         'provider', 'model', 'reasoning', 'fast', 'preset', 'save-preset',
-        'preset-default', 'send',
+        'preset-default',
       ].includes(String(action.type)))
         await this.rememberConfiguration(sessionId);
+      // The message is already accepted. Saving a startup fallback must not hold its reply.
+      else if (action.type === 'send') void this.rememberConfiguration(sessionId);
       if (catalogEdit || action.type === 'save-preset' || action.type === 'preset-default' || action.type === 'preset-default-restore') {
         for (const id of this.feeds.keys()) if (id !== sessionId) this.invalidate(id);
       }
@@ -1023,6 +1040,7 @@ export class DesktopChatService implements OnModuleDestroy {
     } finally {
       if (--writing.count === 0) this.writing.delete(sessionId);
       if (preset) this.configuring.delete(sessionId);
+      configured?.();
       if (preset || action.type === 'provider') this.release(sessionId);
     }
   }

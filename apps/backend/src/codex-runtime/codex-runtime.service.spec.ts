@@ -15,7 +15,7 @@ import { CodexRuntimeService } from './codex-runtime.service.js';
 import { CodexAppServerClient, CodexAppServerResponseError } from './codex-app-server.js';
 import type { CodexAppServerNotification } from './codex-app-server.js';
 import { chatWork } from '../desktop-workspace/desktop-chat-work.js';
-import type { TurnChangesService } from '../agent-runtime/turn-changes.service.js';
+import type { TurnChangeCapture, TurnChangesService } from '../agent-runtime/turn-changes.service.js';
 import { sessionAgentPrompt, splitSessionAgentPrompt } from '../sessions/session-agent-message.js';
 
 describe('CodexRuntimeService', () => {
@@ -341,7 +341,7 @@ describe('CodexRuntimeService', () => {
       } finally { service.onModuleDestroy(); }
     },
   );
-  it('records completion after final evidence and retains successful output if marker storage fails', async () => {
+  it('records completion without waiting for change evidence and retains successful output if marker storage fails', async () => {
     let finish!: () => void;
     const finishing = new Promise<void>(resolve => { finish = resolve; });
     const changes = { begin: jest.fn(async () => undefined), finish: jest.fn(async () => { await finishing; return undefined; }) };
@@ -354,7 +354,7 @@ describe('CodexRuntimeService', () => {
       wire.notificationHandler({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
       await new Promise<void>(resolve => setImmediate(resolve));
       expect(changes.finish).toHaveBeenCalled();
-      expect(sessionsService.markCompletionUnreviewed).not.toHaveBeenCalled();
+      expect(sessionsService.markCompletionUnreviewed).toHaveBeenCalledTimes(1);
       finish(); await pending;
       expect(sessionsService.markCompletionUnreviewed).toHaveBeenCalledTimes(1);
       expect((await service.getRuntimeState(7)).runPhase).toBe('idle');
@@ -1577,8 +1577,11 @@ describe('CodexRuntimeService', () => {
       state.queuePaused = trigger === 'resume';
       const submit = jest
         .spyOn(service, 'submitPrompt')
-        .mockRejectedValueOnce(new Error('submission outcome unavailable'))
-        .mockResolvedValueOnce(undefined);
+        .mockImplementationOnce(async (_id, _prompt, _title, _images, options) => {
+          options?.beforeDispatch?.();
+          throw new Error('submission outcome unavailable');
+        })
+        .mockImplementationOnce(async (_id, _prompt, _title, _images, options) => options?.beforeDispatch?.());
       if (trigger === 'resume') await service.resumePendingPrompts(7);
       else {
         wire.notificationHandler({
@@ -1607,12 +1610,102 @@ describe('CodexRuntimeService', () => {
         queued[1].prompt,
         undefined,
         undefined,
+        expect.objectContaining({ beforeDispatch: expect.any(Function) }),
       );
       expect(state.pendingPrompts).toEqual([]);
       expect(state.queuePaused).toBe(false);
       expect(state.lastError).toBeNull();
     },
   );
+
+  it('keeps a queued message that never reached Codex, paused for the user', async () => {
+    const { service } = createService();
+    const state = (service as any).ensureRuntimeState(7);
+    const queued = { id: 'unsent', prompt: 'Still needed', queuedAt: '2026-10-23T11:00:00Z' };
+    state.pendingPrompts = [queued];
+    jest.spyOn(service, 'submitPrompt').mockRejectedValueOnce(new Error('workspace unavailable'));
+    await service.resumePendingPrompts(7);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(state).toMatchObject({
+      pendingPrompts: [queued], queuePaused: true, lastError: expect.stringContaining('was not sent'),
+    });
+  });
+
+  it('frees the session for the next message while change evidence is still rendering', async () => {
+    let release!: () => void;
+    const turnChanges = {
+      begin: jest.fn<TurnChangesService['begin']>().mockResolvedValue({} as TurnChangeCapture),
+      finish: jest.fn<TurnChangesService['finish']>().mockReturnValueOnce(new Promise(resolve => {
+        release = () => resolve({ id: 'turn-changes:1', kind: 'system', timestamp: '2026-10-23T11:00:00Z' });
+      })).mockResolvedValue(undefined),
+    };
+    const { service, appServer } = createService(undefined, turnChanges);
+    const wire = wireAppServerTurn(appServer);
+    const markers: unknown[] = [];
+    service.on('event', (event: any) => { if (event.payload.item?.id === 'turn-changes:1') markers.push(event.payload); });
+    await service.submitPrompt(7, 'First', undefined, undefined, { waitForCompletion: false, beforeDispatch: jest.fn() });
+    wire.notificationHandler({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const accepted = jest.fn();
+    await service.submitPrompt(7, 'Second', undefined, undefined, {
+      waitForCompletion: false, human: true, beforeDispatch: jest.fn(), onAccepted: accepted,
+    });
+    // It starts right away instead of waiting in the queue behind a finished turn.
+    expect(accepted).toHaveBeenCalledWith('running');
+    release();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    // Evidence from the first turn reloads history; it never joins the second turn's live output.
+    expect(markers).toEqual([expect.objectContaining({ historyChanged: true })]);
+    expect((await service.getRuntimeState(7)).liveItems).not.toContainEqual(expect.objectContaining({ id: 'turn-changes:1' }));
+    wire.notificationHandler({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  });
+
+  it('runs a message the user sends while the previous turn is stopping', async () => {
+    const { service, appServer } = createService();
+    const wire = wireAppServerTurn(appServer);
+    await service.submitPrompt(7, 'First', undefined, undefined, { waitForCompletion: false, beforeDispatch: jest.fn() });
+    const base = appServer.request.getMockImplementation()!;
+    let confirm!: () => void;
+    const stopped = new Promise<void>(resolve => { confirm = resolve; });
+    appServer.request.mockImplementation(async (method: string, params: unknown) => {
+      if (method === 'turn/interrupt') { await stopped; return {}; }
+      if (method === 'thread/read') return { thread: { turns: [{ id: 'turn-1', status: 'interrupted' }] } };
+      return base(method, params);
+    });
+    const stop = service.interrupt(7);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const accepted = jest.fn();
+    await service.submitPrompt(7, 'Do this instead', undefined, undefined, {
+      waitForCompletion: false, human: true, beforeDispatch: jest.fn(), onAccepted: accepted,
+    });
+    expect(accepted).toHaveBeenCalledWith('queued');
+    confirm();
+    await stop;
+    const starts = () => appServer.request.mock.calls.filter(([method]) => method === 'turn/start').length;
+    for (let i = 0; i < 100 && starts() < 2; i++) await new Promise<void>((resolve) => setTimeout(resolve, 5));
+    expect(wire.turnStartParams).toMatchObject({ input: [{ type: 'text', text: 'Do this instead' }] });
+    expect(await service.getRuntimeState(7)).toMatchObject({ pendingPrompts: [], queuePaused: false, runPhase: 'running' });
+    wire.notificationHandler({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  });
+
+  it('reports a turn request that Codex refused as not sent', async () => {
+    const { service, appServer } = createService();
+    wireAppServerTurn(appServer);
+    const base = appServer.request.getMockImplementation()!;
+    appServer.request.mockImplementation(async (method: string, params: unknown) => {
+      if (method === 'turn/start') throw new CodexAppServerResponseError('Invalid request', -32602);
+      return base(method, params);
+    });
+    const dispatched = jest.fn(), accepted = jest.fn(), rejected = jest.fn();
+    await service.submitPrompt(7, 'Refused', undefined, undefined, {
+      waitForCompletion: false, beforeDispatch: dispatched, onAccepted: accepted, onRejected: rejected,
+    });
+    expect(dispatched).toHaveBeenCalledTimes(1);
+    expect(rejected).toHaveBeenCalledTimes(1);
+    expect(accepted).not.toHaveBeenCalled();
+  });
 
   it.each(['resume', 'completion'])(
     'retains queued work when stop becomes unconfirmed before scheduled %s dispatch',
@@ -1668,7 +1761,7 @@ describe('CodexRuntimeService', () => {
     },
   );
 
-  it('never requeues an executed queued turn when turn-change cleanup rejects', async () => {
+  it('continues the queue without replaying an executed turn when turn-change cleanup rejects', async () => {
     const capture = {
       id: 'capture',
       sessionId: 7,
@@ -1747,18 +1840,8 @@ describe('CodexRuntimeService', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(results).toHaveLength(1);
     expect(turnChanges.finish).toHaveBeenCalledWith(capture, 'thread-1');
-    expect(state).toMatchObject({
-      pendingPrompts: [queued[1]],
-      queuePaused: true,
-      runPhase: 'error',
-      lastError: expect.stringMatching(
-        /capture cleanup failed.*not been requeued/,
-      ),
-    });
-    expect(runtime.activeRuns.has(7)).toBe(false);
-    turnChanges.finish.mockResolvedValueOnce(undefined);
-    await service.resumePendingPrompts(7);
     await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(state).toMatchObject({ pendingPrompts: [], queuePaused: false, lastError: null });
     expect(
       appServer.request.mock.calls
         .filter(([method]) => method === 'turn/start')
@@ -1960,7 +2043,7 @@ describe('CodexRuntimeService', () => {
     expect(appServer.request).not.toHaveBeenCalledWith('turn/start', expect.anything());
   });
 
-  it('publishes cleanup failures after a desktop send was acknowledged', async () => {
+  it('does not turn missing change evidence into a failed reply', async () => {
     const turnChanges = {
       begin: jest.fn<TurnChangesService['begin']>().mockResolvedValue(undefined),
       finish: jest.fn<TurnChangesService['finish']>().mockRejectedValue(new Error('capture cleanup failed')),
@@ -1974,7 +2057,7 @@ describe('CodexRuntimeService', () => {
       params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } },
     });
     await new Promise<void>((resolve) => setImmediate(resolve));
-    expect(await service.getRuntimeState(7)).toMatchObject({ runPhase: 'error', lastError: 'capture cleanup failed', canInterrupt: false });
+    expect(await service.getRuntimeState(7)).toMatchObject({ runPhase: 'idle', lastError: null, canInterrupt: false });
   });
 
   it('accepts a new prompt after reactivation and reloads the task’s current environment', async () => {

@@ -736,12 +736,33 @@ dispatch fence at their handoff boundary. Restart converts an interrupted
 preparation into a definite failure and keeps crossed fences without a
 receipt unresolved. The new preparation value uses the existing SQLite text
 column. Legacy commands with no delivery UUID keep their prior behavior.
-Codex records acceptance from its matching native turn-start response.
-Claude fences SDK input consumption and matches a native user replay or result
-to the exact message UUID. Antigravity and OpenCode can wait through the native
-result. Pi uses its runtime's prompt acknowledgement. Queue acknowledgement denotes
-acceptance into the engine's volatile queue. It is not durable queue execution
-across an engine restart.
+Acceptance never waits for a reply, because a turn can outlast the send request:
+Codex records it from its matching native turn-start response. Claude receives
+the prompt only after the CLI has initialized, and matches the CLI's
+`command_lifecycle` event to the exact message UUID. CLIs without that event
+confirm through the native user replay or result. OpenCode confirms from V2
+admission or the first new native message in the idle session. Antigravity's ACP
+has no prompt acknowledgement, so a prompt is accepted once it is saved in the
+conversation and written to the agent. Pi uses its runtime's prompt
+acknowledgement. Queue acknowledgement denotes acceptance into the engine's
+volatile queue. It is not durable queue execution across an engine restart.
+
+An acceptance always settles the receipt as accepted, even if a provider skipped
+the fence. A harness that fails before the fence, or answers a dispatched prompt
+with a definite refusal (`onRejected`), settles it as failed. Refusals carry a
+`chat_*` code that main maps to fixed text.
+
+A finished turn releases its session before its worktree changes are rendered.
+Rendering can take minutes in a large checkout. The capture freezes the turn's
+end state first, and the next turn takes its starting state after that, so
+neither includes the other's edits. If the marker is ready only after a newer
+turn has started, it reloads saved history instead of joining the live output.
+
+Stop pauses messages that were already queued, and automatic ones that arrive
+while the turn is stopping. A message the user sends after pressing Stop runs
+once the stop is confirmed. A queued message that never crossed the fence
+returns to a paused queue. A failed turn also pauses its queue, so the chat can
+offer Resume.
 
 `sessionChatDelivery` is a named, cancellable read scoped to the current
 window, task, session and delivery UUID. The backend checks session membership
@@ -754,6 +775,9 @@ records nor transcript text establish that another dispatch would be safe.
 A remote handoff can take effect before the engine commits acceptance.
 The current providers do not share a durable, restart-queryable idempotency
 contract for that interval. Only an exact receipt settles it automatically.
+The desktop also drops an unresolved saved copy once the same text appears in
+the conversation. That only removes a redundant copy; it is not a receipt and
+never causes a send.
 Direct drafts and outbox entries retain the submitted identity separately
 from later writing. Unknown requests stay outside the dispatchable queue.
 New backend `taskRequests: true` capability adds `workspaceTaskRequest(scope,

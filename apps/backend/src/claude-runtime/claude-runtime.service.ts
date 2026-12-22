@@ -656,6 +656,8 @@ export class ClaudeRuntimeService
   private readonly lastPrewarmAt = new Map<number, number>();
   private readonly runtimeStates = new Map<number, RuntimeState>();
   private readonly queuedDispatches = new QueuedPromptDispatches();
+  /** Queues holding a message the user sent while the previous turn was stopping. */
+  private readonly sentAfterStop = new WeakSet<RuntimeState>();
   private readonly invalidatedSessions = new Set<number>();
   private readonly sessionGenerations = new Map<number, number>();
   // Active MCP OAuth flows whose underlying Claude CLI subprocess (and loopback
@@ -2618,6 +2620,7 @@ export class ClaudeRuntimeService
         (preserveQueueOrder && this.runtimeStates.get(sessionId)?.pendingPrompts.length)
       )
         return this.runPrompt(sessionId, prompt, titlePrompt, images, options);
+      options.beforeDispatch?.('steered');
       running.query.steer(
         this.buildSdkUserMessage(trimmedPrompt, validatedImages, options.human),
       );
@@ -2905,8 +2908,6 @@ export class ClaudeRuntimeService
       } finally {
         // Keep the initialization guard clear across normal, interrupted, and
         // runtime-error paths after activeRuns registration.
-        const changes = await this.turnChanges?.finish(changeCapture, state.claudeSessionId);
-        if (changes && !this.invalidatedSessions.has(sessionId)) this.pushItem(sessionId, changes);
         this.initializingRuns.delete(sessionId);
         const run = this.activeRuns.get(sessionId);
         const interrupted = Boolean(run?.interruptRequested);
@@ -2918,14 +2919,15 @@ export class ClaudeRuntimeService
         run?.resolveCompletion();
         if (interrupted) {
           this.finalizeInterruptedRun(sessionId);
-        }
-        if (!interrupted) {
-          // Deferred so background bookkeeping triggered by this run's final
-          // messages settles first; drainPendingPrompts re-checks whether the
-          // session is actually free before sending anything.
-          setImmediate(() => this.drainPendingPrompts(sessionId));
-        }
+        } else this.pauseQueueAfterFailure(sessionId, state);
+        // Deferred so background bookkeeping triggered by this run's final
+        // messages settles first; drainPendingPrompts re-checks whether the
+        // session is actually free before sending anything.
+        setImmediate(() => this.drainPendingPrompts(sessionId));
         this.enforceIdleRuntimeLimit(sessionId);
+        // Diffing a large checkout can take far longer than the turn. The
+        // session is already free for the next message while it runs.
+        await this.publishTurnChanges(sessionId, state, changeCapture);
       }
     } catch (error) {
       if (this.initializingRuns.get(sessionId) === runId)
@@ -2943,6 +2945,7 @@ export class ClaudeRuntimeService
         initializationState.runPhase = 'error';
         initializationState.sessionState = 'idle';
         initializationState.canInterrupt = false;
+        this.pauseQueueAfterFailure(sessionId, initializationState);
         this.emitEvent({ type: 'error', payload: { sessionId, message } });
         this.emitRunState(sessionId);
         void this.claudeHooksService.updateStatus(sessionId, 'idle', {
@@ -2951,6 +2954,26 @@ export class ClaudeRuntimeService
       }
       throw error;
     }
+  }
+
+  private async publishTurnChanges(
+    sessionId: number, state: RuntimeState, capture: TurnChangeCapture | undefined,
+  ): Promise<void> {
+    const changes = await this.turnChanges?.finish(capture, state.claudeSessionId).catch((error: unknown) => {
+      this.logger.warn(`Could not publish Claude changes for session ${sessionId}: ${String(error)}`);
+      return undefined;
+    });
+    if (!changes || this.invalidatedSessions.has(sessionId) || this.runtimeStates.get(sessionId) !== state) return;
+    if (!this.activeRuns.has(sessionId) && !this.initializingRuns.has(sessionId)) this.pushItem(sessionId, changes);
+    // The saved marker belongs to the turn before the one now streaming.
+    else this.emitEvent({ type: 'message_start', payload: { sessionId, item: changes, historyChanged: true } });
+  }
+
+  /** A failed turn holds queued messages. Show that as a paused queue, which can be resumed. */
+  private pauseQueueAfterFailure(sessionId: number, state: RuntimeState): void {
+    if (!state.lastError || state.queuePaused || !state.pendingPrompts.length) return;
+    state.queuePaused = true;
+    this.emitRunState(sessionId);
   }
 
   private async queuePendingPrompt(
@@ -2979,7 +3002,10 @@ export class ClaudeRuntimeService
       },
     ];
     if (this.activeRuns.get(sessionId)?.interruptRequested) {
-      existingState.queuePaused = true;
+      // Stop holds earlier and automatic messages. One the user sends after
+      // pressing Stop is their next instruction, so it follows the stopped turn.
+      if (options.human && !existingState.queuePaused) this.sentAfterStop.add(existingState);
+      else existingState.queuePaused = true;
     }
     this.emitRunState(sessionId);
     // The previous turn can finish while the session row is being read.
@@ -3121,6 +3147,7 @@ export class ClaudeRuntimeService
 
   async interrupt(sessionId: number): Promise<void> {
     const state = this.ensureRuntimeState(sessionId);
+    this.sentAfterStop.delete(state);
     if (state.pendingPrompts.length > 0) {
       state.queuePaused = true;
       this.emitRunState(sessionId);
@@ -3142,6 +3169,7 @@ export class ClaudeRuntimeService
     if (this.activeRuns.get(sessionId) === run) {
       this.activeRuns.delete(sessionId);
       this.finalizeInterruptedRun(sessionId);
+      this.drainPendingPrompts(sessionId);
     }
   }
 
@@ -3898,25 +3926,44 @@ export class ClaudeRuntimeService
       return;
     }
 
+    this.sentAfterStop.delete(state);
     const [next, ...rest] = state.pendingPrompts;
     state.pendingPrompts = rest;
     const finishDispatch = this.queuedDispatches.begin(state, next);
     this.emitRunState(sessionId);
     setImmediate(() => {
       if (this.runtimeStates.get(sessionId) !== state || this.invalidatedSessions.has(sessionId)) return;
+      let dispatched = false;
       void this.submitPrompt(sessionId, next.prompt, undefined, next.images, {
         human: next.human,
         agentMessage: next.agentMessage,
-      }).catch((error) => {
+        beforeDispatch: () => { dispatched = true; },
+      }).then(() => {
+        // Stopped during startup. The CLI never received this message.
+        if (dispatched) return;
+        finishDispatch();
+        this.restoreQueuedPrompt(sessionId, state, next);
+      }, (error) => {
         this.logger.error(
           `Pending prompt drain failed session=${sessionId}: ${
             error instanceof Error ? error.message : String(error)
           }`,
         );
+        if (!dispatched) this.restoreQueuedPrompt(sessionId, state, next);
         if (finishDispatch() && this.runtimeStates.get(sessionId) === state)
           this.emitRunState(sessionId);
       });
     });
+  }
+
+  /** Put back a message that provably never reached the CLI, for the user to resume. */
+  private restoreQueuedPrompt(
+    sessionId: number, state: RuntimeState, prompt: RuntimeState['pendingPrompts'][number],
+  ): void {
+    if (this.runtimeStates.get(sessionId) !== state || this.invalidatedSessions.has(sessionId)) return;
+    state.pendingPrompts = [prompt, ...state.pendingPrompts];
+    state.queuePaused = true;
+    this.emitRunState(sessionId);
   }
 
   private async handleSdkMessage(
@@ -6000,7 +6047,7 @@ export class ClaudeRuntimeService
     state.pendingUserInputRequest = null;
     state.liveItems = [];
     state.lastError = null;
-    state.queuePaused = state.pendingPrompts.length > 0;
+    state.queuePaused = state.pendingPrompts.length > 0 && !this.sentAfterStop.has(state);
     // Stopping the session stops its background work too — the interrupt goes
     // to the whole agent loop, not just the visible turn.
     this.clearAllBackgroundWork(sessionId, 'run_interrupted');

@@ -889,7 +889,7 @@ describe('selected session chat', () => {
       const upload = await attachments.chunk(2, { id: '11111111-1111-4111-8111-111111111111', name: 'reference.png', size: 8, offset: 0, data });
       const text = `Review this image.\n\n[reference.png](<${upload.path}>)`;
       await chat.command(1, 2, { type: 'send', text, queue: false });
-      expect(runtime.submitPrompt).toHaveBeenCalledWith(2, text, undefined, [{ mediaType: 'image/png', data }], { human: true, queue: false, waitForCompletion: false });
+      expect(runtime.submitPrompt).toHaveBeenCalledWith(2, text, undefined, [{ mediaType: 'image/png', data }], { human: true, queue: false, preferSteering: true, waitForCompletion: false });
     } finally {
       await attachments.onModuleDestroy();
       if (previous === undefined) delete process.env.ELEVENEX_DATA_ROOT; else process.env.ELEVENEX_DATA_ROOT = previous;
@@ -927,6 +927,8 @@ describe('selected session chat', () => {
     expect(rememberAgentConfig).toHaveBeenCalledWith({ provider: 'codex', model: 'gpt', reasoningEffort: 'high', fastMode: true });
     rememberAgentConfig.mockClear();
     await chat.command(1, 2, { type: 'send', text: 'Hello', queue: false });
+    // Saving the fallback never holds the reply to an accepted message.
+    await new Promise(resolve => setImmediate(resolve));
     expect(rememberAgentConfig).toHaveBeenCalledTimes(1);
     rememberAgentConfig.mockClear();
     await expect(chat.command(1, 2, { type: 'reasoning', effort: 'invalid' })).rejects.toThrow('Unsupported thinking');
@@ -946,7 +948,7 @@ describe('selected session chat', () => {
     expect((await read())!.items[0].text).toBe(text);
     await chat.command(1, 2, { type: 'send', text: '/review changes', queue: false, artefactTheme: 'light' });
     expect(runtime.submitPrompt).toHaveBeenLastCalledWith(2, '/review changes', '/review changes', undefined,
-      { human: true, queue: false, waitForCompletion: false });
+      { human: true, queue: false, preferSteering: true, waitForCompletion: false });
   });
 
   it('resolves session context for queued sends and never submits a prompt if a reference cannot be resolved', async () => {
@@ -967,7 +969,7 @@ describe('selected session chat', () => {
     await expect(chat.command(1, 2, { type: 'send', text: 'Hello', queue: false })).resolves.toEqual({ accepted: true });
     expect(runtime.submitPrompt).toHaveBeenCalledTimes(1);
     expect(runtime.submitPrompt).toHaveBeenCalledWith(2, 'Hello', undefined, undefined,
-      { human: true, queue: false, waitForCompletion: false });
+      { human: true, queue: false, preferSteering: true, waitForCompletion: false });
   });
 
   it('remembers a fully applied preset and leaves the fallback alone on partial failure', async () => {
@@ -986,6 +988,19 @@ describe('selected session chat', () => {
     runtime.setReasoningEffort.mockRejectedValueOnce(new Error('Disconnected'));
     await expect(chat.command(1, 2, action)).rejects.toThrow('could not be fully applied');
     expect(rememberAgentConfig).not.toHaveBeenCalled();
+  });
+
+  it('sends a message written while a preset is still applying, after it finishes', async () => {
+    let configured!: () => void;
+    (chat as any).configuring.set(2, new Promise<void>(resolve => { configured = resolve; }));
+    const sent = chat.command(1, 2, { type: 'send', text: 'With the new preset', queue: false });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(runtime.submitPrompt).not.toHaveBeenCalled();
+    await expect(chat.command(1, 2, { type: 'fast', enabled: false })).rejects.toMatchObject({ response: { code: 'chat_configuring' } });
+    (chat as any).configuring.delete(2);
+    configured();
+    await expect(sent).resolves.toEqual({ accepted: true });
+    expect(runtime.submitPrompt).toHaveBeenCalledTimes(1);
   });
 
   it('coalesces prepared reply reads until transcript invalidation', async () => {

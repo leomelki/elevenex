@@ -1936,6 +1936,45 @@ describe('ClaudeRuntimeService', () => {
     ]);
   });
 
+  it('puts back a queued message that never reached the CLI, paused for the user', async () => {
+    const state = (service as any).ensureRuntimeState(7);
+    const queued = { id: 'unsent', prompt: 'Still needed', queuedAt: new Date().toISOString() };
+    state.pendingPrompts = [queued];
+    const submit = jest.spyOn(service, 'submitPrompt').mockRejectedValue(new Error('Claude could not start'));
+    try {
+      (service as any).drainPendingPrompts(7);
+      expect(state.pendingPrompts).toEqual([]);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(state).toMatchObject({ pendingPrompts: [queued], queuePaused: true });
+      expect(submit).toHaveBeenCalledTimes(1);
+    } finally { submit.mockRestore(); }
+  });
+
+  it('crosses the dispatch fence before steering, so a delivered steer is never reported as unsent', async () => {
+    const order: string[] = [];
+    (service as any).activeRuns.set(7, { query: { canSteer: true, steer: () => { order.push('steer'); } }, interruptRequested: false });
+    await service.submitPrompt(7, 'Also check the tests', undefined, undefined, {
+      human: true, waitForCompletion: false,
+      beforeDispatch: () => { order.push('dispatched'); },
+      onAccepted: disposition => { order.push(disposition); },
+    });
+    expect(order).toEqual(['dispatched', 'steer', 'steered']);
+    (service as any).activeRuns.delete(7);
+  });
+
+  it.each([true, false])('after Stop, runs what the user sends next and holds automatic messages (human: %s)', async human => {
+    const state = (service as any).ensureRuntimeState(7);
+    (service as any).activeRuns.set(7, { query: { canSteer: true }, interruptRequested: true, permissionRequestOrder: [] });
+    await service.submitPrompt(7, 'Next instruction', undefined, undefined, { human, waitForCompletion: false });
+    expect(state.queuePaused).toBe(!human);
+    (service as any).finalizeInterruptedRun(7);
+    expect(state).toMatchObject({ queuePaused: !human, pendingPrompts: [expect.objectContaining({ prompt: 'Next instruction' })] });
+    (service as any).activeRuns.delete(7);
+    await service.interrupt(7);
+    expect(state.queuePaused).toBe(true);
+  });
+
   it('starts a queued send when the previous run ends during its session read', async () => {
     const session = await sessionsService.findOne(7);
     let release!: (value: unknown) => void;
@@ -1952,7 +1991,7 @@ describe('ClaudeRuntimeService', () => {
       await submit;
       expect(accepted).toHaveBeenCalledWith('queued');
       await new Promise<void>(resolve => setImmediate(resolve));
-      expect(dispatch).toHaveBeenCalledWith(7, 'Run when available', undefined, undefined, { human: false });
+      expect(dispatch).toHaveBeenCalledWith(7, 'Run when available', undefined, undefined, expect.objectContaining({ human: false }));
     } finally { dispatch.mockRestore(); }
   });
 
@@ -5767,7 +5806,7 @@ describe('ClaudeRuntimeService', () => {
       ];
       const submitPrompt = jest
         .spyOn(service, 'submitPrompt')
-        .mockResolvedValue(undefined);
+        .mockImplementation(async (_id, _prompt, _title, _images, options) => options?.beforeDispatch?.());
 
       (service as any).drainPendingPrompts(SESSION_ID);
       expect(submitPrompt).not.toHaveBeenCalled();
@@ -5780,7 +5819,7 @@ describe('ClaudeRuntimeService', () => {
         'queued while busy',
         undefined,
         undefined,
-        { human: undefined },
+        expect.objectContaining({ human: undefined }),
       );
       expect(state.pendingPrompts).toEqual([]);
     });

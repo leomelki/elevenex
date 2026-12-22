@@ -19,6 +19,9 @@ interface PendingRequest {
   timer: NodeJS.Timeout;
 }
 
+/** Pi answered the command with a refusal. A closed pipe or timeout is not one. */
+export class PiCommandRejected extends Error {}
+
 export class PiSessionRuntime extends EventEmitter {
   private child: ChildProcessWithoutNullStreams | null = null;
   private startPromise: Promise<void> | null = null;
@@ -159,7 +162,7 @@ export class PiSessionRuntime extends EventEmitter {
     });
     const response = await promise;
     if (!response.success) {
-      throw new Error(
+      throw new PiCommandRejected(
         response.error ?? `Pi RPC command failed: ${command.type}`,
       );
     }

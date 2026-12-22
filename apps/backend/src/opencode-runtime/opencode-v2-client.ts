@@ -554,6 +554,7 @@ export function createOpenCodeV2Client(
             ),
           signal,
         );
+        input.onAdmitted?.();
         return wait(input.sessionID, { signal: options?.signal ?? undefined });
       },
       command: async (input, options) => {

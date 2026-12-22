@@ -186,6 +186,8 @@ export interface AgentPromptOptions {
   /** Desktop persists its dispatch fence immediately before the runtime accepts or writes this prompt. */
   beforeDispatch?: (disposition?: AgentPromptDisposition) => void;
   onAccepted?: (disposition: AgentPromptDisposition) => void;
+  /** The harness answered this dispatched prompt with a definite refusal, so it never ran. */
+  onRejected?: () => void;
 }
 
 /** Set by desktop chat handlers, never copied from prompt request bodies. */

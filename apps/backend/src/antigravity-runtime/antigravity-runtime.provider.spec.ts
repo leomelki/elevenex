@@ -38,6 +38,7 @@ describe('interactive Antigravity through ACP stdio', () => {
   let spawn: jest.SpiedFunction<typeof childProcess.spawn>;
   let complete: jest.Mock;
   let renameTitle: jest.Mock;
+  let finishChanges: jest.Mock;
   let profileHome: string;
   const sessionId = 7;
 
@@ -76,7 +77,8 @@ describe('interactive Antigravity through ACP stdio', () => {
       } as unknown as SettingsService,
       {
         begin: jest.fn().mockResolvedValue(undefined),
-        finish: jest.fn().mockResolvedValue(undefined),
+        finish: finishChanges,
+        cancelSession: jest.fn(),
         attachHistory: jest.fn(
           (_id: number, _provider: string, _native: string, items: unknown[]) =>
             Promise.resolve(items),
@@ -106,6 +108,7 @@ describe('interactive Antigravity through ACP stdio', () => {
   }
 
   beforeEach(async () => {
+    finishChanges = jest.fn().mockResolvedValue(undefined);
     jest.replaceProperty(process, 'env', {
       ...process.env,
       ELEVENEX_MCP_URL: mcpUrl,
@@ -176,6 +179,27 @@ describe('interactive Antigravity through ACP stdio', () => {
     expect(await provider.getHistory(sessionId)).toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: 'user', content: 'agent delegation' }),
     ]));
+  });
+
+  it('accepts a prompt once the agent has it, without waiting for the reply or its change evidence', async () => {
+    const provider = makeProvider(), order: string[] = [];
+    let release!: () => void;
+    finishChanges.mockReturnValueOnce(new Promise<void>(resolve => { release = resolve; }));
+    await provider.submitPrompt(sessionId, 'agent delegation', undefined, undefined, {
+      beforeDispatch: () => { order.push('dispatched'); },
+      onAccepted: disposition => { order.push(disposition); },
+      waitForCompletion: false,
+    });
+    order.push('returned');
+    expect(order).toEqual(['dispatched', 'running', 'returned']);
+    expect((await provider.getRuntimeState(sessionId)).runPhase).toBe('running');
+    // The turn ends and frees the session while its diff is still rendering.
+    await waitFor(provider, state => state.runPhase === 'idle' && !state.canInterrupt);
+    expect(finishChanges).toHaveBeenCalledTimes(1);
+    expect(await provider.getHistory(sessionId)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'user', content: 'agent delegation' }),
+    ]));
+    release();
   });
 
   it('retains background activity and accepts a permission-first wake before draining the queue', async () => {

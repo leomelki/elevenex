@@ -21,6 +21,8 @@ function prepend(first: string, rest: string): string {
 interface SubmissionContext {
   readonly files?: readonly AttachmentDraft[];
   readonly mentions?: readonly ConversationMention[];
+  /** Rows visible at submit. A later row with the same text is this message's copy. */
+  readonly knownIds?: ReadonlySet<string>;
 }
 
 /** One composer entry. Files and mention chips retain their window lifetime. */
@@ -68,11 +70,11 @@ export class SessionDraft {
     return () => this.actions.update(actions => actions.filter(item => item !== command));
   }
 
-  beginSend(id: string, text: string, original: string): { consumed: boolean; saved?: Promise<boolean> } {
+  beginSend(id: string, text: string, original: string, knownIds?: ReadonlySet<string>): { consumed: boolean; saved?: Promise<boolean> } {
     const consumed = this.text() === original;
     this.submission.set({
       id, text: original.trim() === text.trim() ? original : text,
-      files: this.files(), mentions: this.mentions(), checking: false,
+      files: this.files(), mentions: this.mentions(), knownIds, checking: false,
     });
     if (consumed) this.value.set('');
     this.files.set([]);
@@ -98,8 +100,8 @@ export class SessionDraft {
   retainSend(id: string): void {
     const send = this.submission();
     if (send?.id !== id || !send.checking) return;
-    const { text, files, mentions } = send;
-    this.retainedSends.update(items => [...items, { id, text, files, mentions }]);
+    const { text, files, mentions, knownIds } = send;
+    this.retainedSends.update(items => [...items, { id, text, files, mentions, knownIds }]);
     this.submission.set(null);
     this.changed();
   }
@@ -113,7 +115,7 @@ export class SessionDraft {
 
   removeRetained(id: string | null, restore = false): void {
     const item = this.retained().find(item => item.id === id);
-    if (!item || (restore && !item.rejected)) return;
+    if (!item) return;
     this.retainedSends.update(items => items.filter(item => item.id !== id));
     if (restore) this.restoreContent(item);
     this.changed();

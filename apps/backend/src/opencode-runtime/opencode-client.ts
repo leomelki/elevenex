@@ -41,6 +41,8 @@ export interface OpenCodeClient {
     prompt(
       input: Parameters<OpencodeClient['session']['prompt']>[0] & {
         skill?: { id: string; name: string };
+        /** Called once the server owns the prompt, when it reports that before the reply. */
+        onAdmitted?: () => void;
       },
       options?: Parameters<OpencodeClient['session']['prompt']>[1],
     ): ReturnType<Operation<OpencodeClient['session']['prompt']>>;

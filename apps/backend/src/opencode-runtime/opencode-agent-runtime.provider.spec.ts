@@ -1139,6 +1139,33 @@ describe('OpenCode runtime lifecycle', () => {
       f.provider.onModuleDestroy();
     }
   });
+  it('confirms a tracked prompt from its first native message, long before the turn returns', async () => {
+    const f = fixture();
+    try {
+      const dispatched = jest.fn(), accepted = jest.fn();
+      let returned = false;
+      const sent = f.provider.submitPrompt(1, 'Long task', undefined, undefined, {
+        waitForCompletion: false, beforeDispatch: dispatched, onAccepted: accepted,
+      }).then(() => { returned = true; });
+      for (let i = 0; i < 20 && !f.client.session.prompt.mock.calls.length; i++) await tick();
+      expect(dispatched).toHaveBeenCalledTimes(1);
+      expect(returned).toBe(false);
+      f.send({
+        type: 'message.updated',
+        properties: { info: { id: 'msg-user', sessionID: 's', role: 'user', time: { created: 1 }, agent: 'build', model: { providerID: 'test', modelID: 'model' } } },
+      } as never);
+      await sent;
+      expect(accepted).toHaveBeenCalledTimes(1);
+      expect(accepted).toHaveBeenCalledWith('running');
+      expect((await f.provider.getRuntimeState(1)).runPhase).toBe('running');
+      f.turn.resolve({ data: undefined });
+      await tick();
+      await tick();
+      expect(accepted).toHaveBeenCalledTimes(1);
+    } finally {
+      f.provider.onModuleDestroy();
+    }
+  });
   it.each(['legacy without steering', 'v1', 'v2'] as const)(
     'uses the available follow-up delivery on OpenCode %s',
     async (version) => {

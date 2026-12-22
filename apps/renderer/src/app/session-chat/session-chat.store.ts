@@ -21,7 +21,7 @@ import type {
 import { BackendClientService } from '../backend/backend-client.service';
 import { sameBackendData } from '../backend/same-backend-data';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
-import { ambiguousChatDelivery, checkChatDelivery } from './session-chat-delivery';
+import { ambiguousChatDelivery, checkChatDelivery, followChatDelivery } from './session-chat-delivery';
 import { SessionChatOutbox } from './session-chat-outbox';
 import { CHAT_TURN_TOO_LARGE, chatTailContext, completeChatTail, promptBefore, retainChatWindow } from './session-chat-tail';
 import { SessionChatLoadingPolicy, SESSION_CHAT_SLOW_OPEN_MS } from './session-chat-loading';
@@ -183,18 +183,21 @@ export class SessionChatStore {
   readonly sending = computed(() => this.delivery()?.checking === false);
   private readonly deliveryHint = signal('');
   readonly retained = computed(() => this.activeEntry().retained());
-  private readonly enginePendingReceipts = signal<ReadonlySet<string>>(new Set());
+  /** Sends still being confirmed. Their bubble stays in the chat, so they need no notice. */
+  private readonly openReceipts = signal<ReadonlySet<string>>(new Set());
   readonly visibleRetained = computed(() => this.retained().filter(item =>
-    !this.deliveryInProgress(item.id)));
+    item.id === null || !this.openReceipts().has(item.id)));
+  readonly rejectedRetained = computed(() => this.visibleRetained().some(item => item.rejected));
   private readonly retainedLimit = computed(() => this.retained().length >= SESSION_CHAT_RETAINED_SEND_LIMIT);
   readonly submissionBlocked = computed(() => this.confirmingLiveState() ||
     (!this.offline() && !!this.delivery()));
-  private deliveryInProgress(id: string | null): boolean { return id !== null && this.enginePendingReceipts().has(id); }
   readonly sendError = signal('');
   private readonly retainedChecks = new Map<string, AbortController | null>();
   private retainedScope?: ChatSelection;
 
   removeRetained(id: string | null, restore = false): void {
+    // A send still being confirmed must not become a second copy to send.
+    if (restore && id !== null && this.openReceipts().has(id)) return;
     this.entry.removeRetained(id, restore);
   }
 
@@ -375,7 +378,10 @@ export class SessionChatStore {
       const eligible = pending && (pending.checking || hinted);
       if (!eligible || !scope || !this.active() || !this.selection) return;
       if (this.offline()) {
-        if (pending.checking) this.retainSend(entry, pending.id);
+        if (pending.checking) {
+          this.clearOptimistic(pending.id);
+          entry.retainSend(pending.id);
+        }
         return;
       }
       const selection = this.selection;
@@ -385,18 +391,26 @@ export class SessionChatStore {
         if (abort.signal.aborted || this.selection !== selection || this.offline() || entry.delivery()?.id !== pending.id) return;
         if (result === 'unknown' || result === 'pending') {
           if (pending.checking) {
-            this.setReceiptPending(pending.id, result === 'pending');
-            this.retainSend(entry, pending.id);
+            // Release the composer and keep the sent bubble while the longer
+            // checks run. Only a final answer replaces it with a notice.
+            this.setReceiptOpen(pending.id, true);
+            entry.retainSend(pending.id);
           }
           return;
         }
-        this.settleSend(entry, pending.id, result === 'accepted', 'The message was rejected.');
+        this.settleSend(entry, pending.id, result === 'accepted', 'The agent did not accept it.');
       });
     });
     effect(() => {
       const entry = this.activeEntry(), retained = entry.retained();
       const selection = this.selectedScope() && this.active() && !this.offline() ? this.selection : null;
       untracked(() => this.syncRetainedChecks(entry, retained, selection));
+    });
+    effect(() => {
+      const retained = this.visibleRetained(), residual = this.waitingResidual();
+      if (!retained.length && !residual.length) return;
+      const prompts = this.visibleItems().filter(item => item.kind === 'user' && !item.sender);
+      untracked(() => this.releaseSavedCopies(retained, residual, prompts));
     });
     effect(() => {
       if (this.progressiveLoading()) untracked(() => {
@@ -1139,7 +1153,9 @@ export class SessionChatStore {
     const original = this.draft();
     if (this.historical()) {
       const epoch = this.epoch;
-      if (!await this.refresh() || epoch !== this.epoch) return;
+      const latest = await this.refresh();
+      if (epoch !== this.epoch) return;
+      if (!latest) { this.sendError.set('The latest messages could not be loaded. Your draft is still here.'); return; }
     }
     if (
       !this.selection || (!this.state() && !this.offline()) ||
@@ -1204,7 +1220,7 @@ export class SessionChatStore {
     pendingChannel.set(pending);
     this.error.set('');
     this.notice.set('');
-    const { consumed, saved } = entry.beginSend(deliveryId, submission.text, original);
+    const { consumed, saved } = entry.beginSend(deliveryId, submission.text, original, pending.knownIds);
     if (consumed) writeDraft?.('');
     if (saved && !await saved) {
       this.settleSend(entry, deliveryId, false, 'Could not save this message before sending.');
@@ -1234,16 +1250,33 @@ export class SessionChatStore {
     if (!result.ok && this.selection === selection) writeDraft?.(entry.text());
   }
 
-  private retainSend(entry: SessionDraft, id: string): void {
-    this.clearOptimistic(id);
-    entry.retainSend(id);
+  /** A saved copy protects writing that might be lost. Once the same text is in
+   * the conversation, nothing is left to recover. This never affects delivery. */
+  private releaseSavedCopies(
+    retained: ReturnType<SessionDraft['retained']>, residual: readonly { readonly id: string; readonly label: string }[],
+    prompts: readonly SessionChatItem[],
+  ): void {
+    const claimed = new Set<string>();
+    const inConversation = (text: string, known?: ReadonlySet<string>) => {
+      const row = prompts.find(item => !claimed.has(item.id) && !known?.has(item.id) && item.text === text.trim());
+      if (row) claimed.add(row.id);
+      return !!row;
+    };
+    for (const item of retained) {
+      // Without the submit window, an earlier identical message cannot show
+      // that a rejected one was sent again.
+      if (item.rejected && !item.knownIds) continue;
+      if (inConversation(item.text, item.knownIds)) this.entry.removeRetained(item.id);
+    }
+    for (const item of residual)
+      if (inConversation(item.label)) this.outbox?.remove(item.id);
   }
 
-  private setReceiptPending(id: string, pending: boolean): void {
-    this.enginePendingReceipts.update(current => {
-      if (current.has(id) === pending) return current;
+  private setReceiptOpen(id: string, open: boolean): void {
+    this.openReceipts.update(current => {
+      if (current.has(id) === open) return current;
       const next = new Set(current);
-      if (pending) next.add(id);
+      if (open) next.add(id);
       else next.delete(id);
       return next;
     });
@@ -1255,7 +1288,7 @@ export class SessionChatStore {
     if (target !== this.retainedScope) {
       for (const check of this.retainedChecks.values()) check?.abort();
       this.retainedChecks.clear();
-      this.enginePendingReceipts.set(new Set());
+      this.openReceipts.set(new Set());
       this.retainedScope = target ?? undefined;
     }
     if (!target) return;
@@ -1264,18 +1297,20 @@ export class SessionChatStore {
       if (ids.has(id)) continue;
       check?.abort();
       this.retainedChecks.delete(id);
-      this.setReceiptPending(id, false);
+      this.setReceiptOpen(id, false);
     }
     for (const id of ids) {
       if (this.retainedChecks.has(id)) continue;
       const abort = new AbortController();
       this.retainedChecks.set(id, abort);
+      this.setReceiptOpen(id, true);
       // Keep the composer available during the longer receipt checks.
-      void checkChatDelivery(this.client, target.scopeId, target, id, abort.signal).then(result => {
+      void followChatDelivery(this.client, target.scopeId, target, id, abort.signal).then(result => {
         if (abort.signal.aborted || this.selection !== target || this.offline()) return;
         this.retainedChecks.set(id, null);
-        this.setReceiptPending(id, result === 'pending');
-        if (result === 'accepted' || result === 'failed') entry.reconcileRetained(id, result === 'failed');
+        if (result !== 'accepted') this.clearOptimistic(id);
+        if (result !== 'unknown') entry.reconcileRetained(id, result === 'failed');
+        this.setReceiptOpen(id, false);
       });
     }
   }

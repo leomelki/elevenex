@@ -63,7 +63,13 @@ export interface TurnChangeCapture {
   partial?: true;
   providerSessionId?: string;
   claudeTools: Map<string, string>;
+  /** Settles once this turn's end state is frozen, before its patches render. */
+  sealed?: Promise<void>;
 }
+
+/** The next turn waits this long for the previous end state. Beyond it, the
+ * tracker marks both turns as overlapping instead of delaying the prompt. */
+const SEAL_WAIT_MS = 5_000;
 
 @Injectable()
 export class TurnChangesService implements OnModuleDestroy {
@@ -73,6 +79,8 @@ export class TurnChangesService implements OnModuleDestroy {
   private readonly roots = new Map<string, string>();
   private readonly idle = new Map<string, NodeJS.Timeout>();
   private readonly active = new Map<number, TurnChangeCapture>();
+  /** Finished turns still rendering evidence. They no longer own their session. */
+  private readonly finishing = new Set<TurnChangeCapture>();
   private destroyed = false;
 
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
@@ -99,7 +107,7 @@ export class TurnChangesService implements OnModuleDestroy {
         ? { providerSessionId }
         : {}),
     };
-    this.cancelSession(sessionId);
+    this.cancelActive(sessionId);
     this.active.set(sessionId, capture);
     try {
       const canonical = await realpath(cwd);
@@ -121,6 +129,7 @@ export class TurnChangesService implements OnModuleDestroy {
         });
       }
       capture.tracker = await pending;
+      await this.previousTurnSealed(sessionId);
       capture.turn = await capture.tracker.begin();
       capture.root = capture.tracker.root;
       if (this.destroyed || capture.cancelled)
@@ -600,6 +609,16 @@ export class TurnChangesService implements OnModuleDestroy {
   ): Promise<ClaudeTranscriptItem | undefined> {
     if (!capture) return;
     capture.accepting = false;
+    // The marker belongs to the turn that just ended. Rendering its evidence
+    // can outlast the start of the next turn.
+    const finishedAt = new Date().toISOString();
+    let seal!: () => void;
+    capture.sealed = new Promise<void>((resolve) => {
+      seal = resolve;
+    });
+    this.finishing.add(capture);
+    if (this.active.get(capture.sessionId) === capture)
+      this.active.delete(capture.sessionId);
     // An unfinished invocation has no trustworthy command end boundary.
     for (const command of capture.commands.values())
       if (!command.pending) {
@@ -613,7 +632,7 @@ export class TurnChangesService implements OnModuleDestroy {
       const commandWork = Promise.all(
         [...capture.commands.values()].map((command) => command.pending),
       );
-      details = await capture.tracker.finish(capture.turn, commandWork);
+      details = await capture.tracker.finish(capture.turn, commandWork, seal);
     } catch (error) {
       this.logger.warn(
         `Could not finish turn change capture for session ${capture.sessionId}: ${String(error)}`,
@@ -632,8 +651,8 @@ export class TurnChangesService implements OnModuleDestroy {
         },
       };
     } finally {
-      if (this.active.get(capture.sessionId) === capture)
-        this.active.delete(capture.sessionId);
+      seal();
+      this.finishing.delete(capture);
       this.retireIdle();
     }
     if (
@@ -654,7 +673,6 @@ export class TurnChangesService implements OnModuleDestroy {
       tools: [...capture.tools.values()],
       ...(capture.partial ? { partial: true } : {}),
     };
-    const finishedAt = new Date().toISOString();
     try {
       await this.db.insert(turnChanges).values({
         id: capture.id,
@@ -793,13 +811,38 @@ export class TurnChangesService implements OnModuleDestroy {
   }
 
   cancelSession(sessionId: number): void {
+    for (const capture of this.finishing)
+      if (capture.sessionId === sessionId) this.cancelCapture(capture);
+    this.cancelActive(sessionId);
+  }
+
+  private cancelActive(sessionId: number): void {
     const capture = this.active.get(sessionId);
     if (capture) {
-      capture.cancelled = true;
-      if (capture.turn) capture.tracker?.cancel(capture.turn);
+      this.cancelCapture(capture);
       this.active.delete(sessionId);
     }
     this.retireIdle();
+  }
+
+  private cancelCapture(capture: TurnChangeCapture): void {
+    capture.cancelled = true;
+    if (capture.turn) capture.tracker?.cancel(capture.turn);
+  }
+
+  private async previousTurnSealed(sessionId: number): Promise<void> {
+    const pending = [...this.finishing]
+      .filter((capture) => capture.sessionId === sessionId)
+      .map((capture) => capture.sealed ?? Promise.resolve());
+    if (!pending.length) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.all(pending),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, SEAL_WAIT_MS);
+      }),
+    ]);
+    clearTimeout(timer);
   }
 
   private clearIdle(key: string): void {
@@ -811,7 +854,9 @@ export class TurnChangesService implements OnModuleDestroy {
   private retireIdle(): void {
     for (const [key, tracker] of this.trackers) {
       if (
-        [...this.active.values()].some((capture) => capture.trackerKey === key)
+        [...this.active.values(), ...this.finishing].some(
+          (capture) => capture.trackerKey === key,
+        )
       )
         continue;
       if (this.idle.has(key)) continue;
@@ -832,7 +877,8 @@ export class TurnChangesService implements OnModuleDestroy {
   async onModuleDestroy(): Promise<void> {
     this.destroyed = true;
     for (const timer of this.idle.values()) clearTimeout(timer);
-    for (const capture of this.active.values()) capture.cancelled = true;
+    for (const capture of [...this.active.values(), ...this.finishing])
+      capture.cancelled = true;
     await Promise.allSettled(
       [...this.trackers.values()].map(async (pending) =>
         (await pending).close(),

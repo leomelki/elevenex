@@ -266,9 +266,12 @@ Older engines omit the capability and retain their original send contract.
   may leave delivery unconfirmed. After one receipt read the composer is
   available for new writing. Bounded background reads, a settlement hint,
   reconnecting or reopening the session can resolve the earlier send.
-  Pending receipts stay quiet. Saved messages holds unresolved copies
-  separately from the editor, with no automatic resubmission. A late
-  definitive rejection can be recovered explicitly as a draft.
+  The sent bubble stays in the chat while a receipt is still being checked or
+  is pending, and a pending one is read again every 15 seconds. Only a final
+  answer replaces the bubble: Saved messages then holds the copy separately
+  from the editor, with no automatic resubmission. Edit as draft returns it to
+  the composer. The disclosure opens by itself for a definitive rejection. A
+  copy leaves once the same text appears in the conversation after the send.
   If all eight receipt slots are occupied, the workspace outbox journals
   the new request independently and preserves the earlier copies.
   The workspace outbox likewise keeps unresolved sends separate from waiting

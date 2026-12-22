@@ -124,6 +124,8 @@ interface Entry {
   pendingPrompts: (ClaudePendingPrompt & { visiblePrompt?: string })[];
   liveItems: AgentTranscriptItem[];
   queuePaused: boolean;
+  /** The queue holds a message the user sent while the previous turn was stopping. */
+  sentAfterStop?: boolean;
   turn?: AntigravityTurn;
   storedTurnId?: number;
   run?: Promise<void>;
@@ -680,8 +682,6 @@ export class AntigravityRuntimeProvider
         (options.requireSteering || !entry.pendingPrompts.length)) {
       const request = await this.steer(entry, { prompt, visiblePrompt: titlePrompt, images }, options.beforeDispatch);
       if (request) {
-        if (options.beforeDispatch && !acpText((await request.response).stopReason))
-          throw new ConflictException('Antigravity did not confirm the steered message.');
         options.onAccepted?.('steered');
         return;
       }
@@ -717,15 +717,23 @@ export class AntigravityRuntimeProvider
         queuedAt: new Date().toISOString(),
         ...(options?.agentMessage ? { agentMessage: true as const } : {}),
       });
-      if (entry.stopping) entry.queuePaused = true;
+      if (entry.stopping) {
+        // Stop holds earlier and automatic messages. One the user sends after
+        // pressing Stop is their next instruction, so it follows the stopped turn.
+        if (options?.human && !entry.queuePaused) entry.sentAfterStop = true;
+        else entry.queuePaused = true;
+      }
       this.emitState(entry.id);
       options?.onAccepted?.('queued');
       return;
     }
     const run = this.startRun(entry, session, prompt, titlePrompt, images, options);
+    // ACP has no prompt acknowledgement: `session/prompt` answers when the turn
+    // ends. The message is already saved in the conversation and written to the
+    // agent here, so a later failure belongs to the turn, not to this send.
     await run.receipt;
-    if (!options?.beforeDispatch) options?.onAccepted?.('running');
-    if (options?.beforeDispatch || options?.waitForCompletion !== false) await run.completed;
+    options?.onAccepted?.('running');
+    if (options?.waitForCompletion !== false) await run.completed;
   }
 
   private assertInteractiveOrigin(origin?: InteractivePromptOrigin) {
@@ -1153,7 +1161,6 @@ export class AntigravityRuntimeProvider
       let result: Record<string, unknown>;
       try {
         result = await response;
-        if (options?.beforeDispatch && acpText(result.stopReason)) options.onAccepted?.('running');
       } catch (error) {
         if (!entry.steerRequest) throw error;
         result = await entry.steerRequest;
@@ -1166,7 +1173,7 @@ export class AntigravityRuntimeProvider
       cancelled = result.stopReason === 'cancelled';
       successful = !entry.stopping && !cancelled;
       if (successful) this.quota.available(entry.options.model?.current);
-      if (!successful && entry.pendingPrompts.length) entry.queuePaused = true;
+      if (!successful && entry.pendingPrompts.length && !entry.sentAfterStop) entry.queuePaused = true;
     } catch (error) {
       entry.transport?.close();
       failure =
@@ -1185,7 +1192,7 @@ export class AntigravityRuntimeProvider
         this.applyTitleFallback(entry.id, titleJob);
       }
       try {
-        await this.persistTurn(entry, capture);
+        this.persistTurn(entry, capture);
       } catch {
         failure = this.fail(
           entry,
@@ -1289,38 +1296,48 @@ export class AntigravityRuntimeProvider
     }
   }
 
-  private async persistTurn(
+  private persistTurn(
     entry: Entry,
     capture: TurnChangeCapture | undefined,
   ) {
-    try {
-      await this.changes.finish(capture, entry.nativeId);
-    } finally {
-      const id = entry.storedTurnId;
-      entry.storedTurnId = undefined;
-      entry.turn = undefined;
-      const items = entry.liveItems;
-      entry.liveItems = [];
-      if (id !== undefined) {
-        if (items.length) {
-          this.db
-            .update(antigravityTurns)
-            .set({ items: scopedAntigravityItems(entry.nativeId, items) })
-            .where(eq(antigravityTurns.id, id))
-            .run();
-        } else {
-          this.db
-            .delete(antigravityTurns)
-            .where(eq(antigravityTurns.id, id))
-            .run();
-        }
-        if (!entry.closed)
-          this.emit('event', {
-            type: 'history_snapshot',
-            payload: { sessionId: entry.id },
-          });
-      }
+    // Diffing a large checkout can take far longer than the turn. Save the
+    // conversation now and add its change evidence when that is ready.
+    void this.publishTurnChanges(entry, capture);
+    const id = entry.storedTurnId;
+    entry.storedTurnId = undefined;
+    entry.turn = undefined;
+    const items = entry.liveItems;
+    entry.liveItems = [];
+    if (id === undefined) return;
+    if (items.length) {
+      this.db
+        .update(antigravityTurns)
+        .set({ items: scopedAntigravityItems(entry.nativeId, items) })
+        .where(eq(antigravityTurns.id, id))
+        .run();
+    } else {
+      this.db
+        .delete(antigravityTurns)
+        .where(eq(antigravityTurns.id, id))
+        .run();
     }
+    this.historyChanged(entry);
+  }
+
+  private async publishTurnChanges(entry: Entry, capture: TurnChangeCapture | undefined) {
+    try {
+      if (await this.changes.finish(capture, entry.nativeId)) this.historyChanged(entry);
+    } catch (error) {
+      this.logger.warn(`Could not publish Antigravity changes for session ${entry.id}: ${String(error)}`);
+    }
+  }
+
+  private historyChanged(entry: Entry) {
+    if (entry.closed) return;
+    this.emit('event', {
+      type: 'history_snapshot',
+      payload: { sessionId: entry.id },
+    });
   }
 
   private beginDetachedReply(entry: Entry) {
@@ -1361,7 +1378,7 @@ export class AntigravityRuntimeProvider
       if (!entry.closed && !entry.stopping) this.fail(entry, error);
     } finally {
       try {
-        await this.persistTurn(entry, capture);
+        this.persistTurn(entry, capture);
         if (hasReply) this.markCompletion(entry);
       } catch {
         if (!entry.closed)
@@ -1702,6 +1719,7 @@ export class AntigravityRuntimeProvider
       return;
     entry.stopping = true;
     entry.acceptsWake = false;
+    entry.sentAfterStop = false;
     entry.queuePaused = entry.pendingPrompts.length > 0;
     if (entry.transport && !entry.transport.closed) {
       entry.transport.notify('session/cancel', { sessionId: entry.nativeId });
@@ -1849,6 +1867,7 @@ export class AntigravityRuntimeProvider
     this.assertInteractiveSession(session);
     const next = entry.pendingPrompts.shift();
     if (!next) return;
+    entry.sentAfterStop = false;
     const clearDispatch = this.dispatches.begin(entry, next);
     try {
       await this.startRun(
@@ -1875,6 +1894,7 @@ export class AntigravityRuntimeProvider
     const entry = this.entries.get(sessionId);
     if (!entry) return;
     this.dispose(entry);
+    this.changes.cancelSession(sessionId);
     await Promise.all([
       entry.run?.catch(() => undefined),
       entry.titleJob?.pending,

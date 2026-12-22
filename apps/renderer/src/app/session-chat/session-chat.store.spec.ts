@@ -1397,6 +1397,68 @@ describe("session chat ownership", () => {
     expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps the sent bubble in the chat while a slow engine confirms it, with no saved-message notice', async () => {
+    const { store, bridge } = setup(); await settle();
+    bridge.sessionChatDelivery.mockImplementation(async (_scope, input) => ok({ ...input, status: 'pending' }));
+    bridge.sessionChatCommand.mockResolvedValueOnce({ ok: false, error: { code: 'outcome-unknown', message: 'Lost reply' } });
+    await store.submit({ text: 'A slow cold start', intent: 'send', context: [] });
+    const shown = () => store.exchanges().some(exchange => JSON.stringify(exchange).includes('A slow cold start'));
+    for (let elapsed = 0; elapsed < 60; elapsed++) {
+      TestBed.tick(); await settle();
+      expect(shown()).toBe(true);
+      expect(store.visibleRetained()).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(store.submissionBlocked()).toBe(false);
+    // Even with no settlement hint, the slow follow-up read reconciles it.
+    bridge.sessionChatDelivery.mockImplementation(async (_scope, input) => ok({ ...input, status: 'accepted' }));
+    await vi.advanceTimersByTimeAsync(15_000); TestBed.tick(); await settle();
+    expect(store.retained()).toEqual([]);
+    expect(shown()).toBe(true);
+    expect(bridge.sessionChatCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it('replaces the bubble with a saved copy only once delivery stays unconfirmed', async () => {
+    const { store, bridge } = setup(); await settle();
+    bridge.sessionChatDelivery.mockImplementation(async (_scope, input) => ok({ ...input, status: 'unconfirmed' }));
+    bridge.sessionChatCommand.mockResolvedValueOnce({ ok: false, error: { code: 'outcome-unknown', message: 'Lost reply' } });
+    await store.submit({ text: 'Lost in a crash', intent: 'send', context: [] });
+    for (let i = 0; i < 3; i++) { TestBed.tick(); await settle(); }
+    expect(store.visibleRetained()).toEqual([expect.objectContaining({ text: 'Lost in a crash' })]);
+    expect(store.running()).toBe(false);
+    store.removeRetained(store.visibleRetained()[0]!.id, true);
+    expect(store.draft()).toBe('Lost in a crash');
+  });
+
+  it('drops a saved copy once the same message is in the conversation', async () => {
+    const localDrafts = localDraftBridge();
+    await localDrafts.sessionChatDraftSave({ kind: 'local' }, 'test-machine', {
+      target: { taskId: 1, sessionId: 2 },
+      draft: { text: '', retained: [{ id: crypto.randomUUID(), text: 'Speed up the build ' }, { id: crypto.randomUUID(), text: 'Still missing' }] },
+    });
+    const { store, bridge } = setup({ localDrafts });
+    bridge.sessionChatDelivery.mockImplementation(async (_scope, input) => ok({ ...input, status: 'unconfirmed' }));
+    bridge.sessionChatRead.mockResolvedValue(ok(page(2, { items: [
+      item('prompt', 'user', 'Speed up the build'), item('reply', 'assistant', 'Working on it'),
+    ] })));
+    for (let i = 0; i < 4; i++) { await settle(); TestBed.tick(); }
+    await store.refresh();
+    for (let i = 0; i < 3; i++) { TestBed.tick(); await settle(); }
+    expect(store.visibleRetained()).toEqual([expect.objectContaining({ text: 'Still missing' })]);
+    expect(bridge.sessionChatCommand).not.toHaveBeenCalled();
+  });
+
+  it('does not mistake an earlier identical message for an unconfirmed one', async () => {
+    const { store, bridge } = setup(); await settle();
+    bridge.sessionChatRead.mockResolvedValue(ok(page(2, { items: [item('old', 'user', 'continue'), item('reply', 'assistant', 'Done')] })));
+    await store.refresh();
+    bridge.sessionChatDelivery.mockImplementation(async (_scope, input) => ok({ ...input, status: 'unconfirmed' }));
+    bridge.sessionChatCommand.mockResolvedValueOnce({ ok: false, error: { code: 'outcome-unknown', message: 'Lost reply' } });
+    await store.submit({ text: 'continue', intent: 'send', context: [] });
+    for (let i = 0; i < 4; i++) { TestBed.tick(); await settle(); }
+    expect(store.visibleRetained()).toEqual([expect.objectContaining({ text: 'continue' })]);
+  });
+
   it('keeps a positively pending receipt out of the uncertainty UI after the foreground window', async () => {
     const { store, bridge } = setup(); await settle();
     bridge.sessionChatDelivery.mockImplementation(async (_scope, input) => ok({ ...input, status: 'pending' }));

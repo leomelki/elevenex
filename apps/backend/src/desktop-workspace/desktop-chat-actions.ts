@@ -70,7 +70,7 @@ export async function executeChatAction(
         throw new BadRequestException('Invalid queue option.');
       if (action.sessionIds !== undefined && !exports) throw new BadRequestException('Session mentions are unavailable.');
       const input = text(action.text, SESSION_CHAT_PROMPT_LIMIT);
-      await trackDesktopChatDelivery(sessions.delegationHandoffs?.prompts, sessionId, deliveryId, [input, queue, action.sessionIds], async (dispatch, onAccepted) => {
+      await trackDesktopChatDelivery(sessions.delegationHandoffs?.prompts, sessionId, deliveryId, [input, queue, action.sessionIds], async (dispatch, onAccepted, onRejected) => {
         const prompt = withArtefactTheme(exports
           ? await appendChatMentions(input, action.sessionIds, exports)
           : input, action.artefactTheme);
@@ -81,9 +81,12 @@ export async function executeChatAction(
           human: true,
           ...(provider.info.id === 'antigravity' ? { origin: 'desktop-chat' } : {}),
           queue,
+          // Claude steers unqueued input itself, even ahead of a waiting queue.
+          ...(!queue && provider.info.id !== 'claude' ? { preferSteering: true } : {}),
           waitForCompletion: false,
           ...(dispatch ? { beforeDispatch: dispatch } : {}),
           ...(onAccepted ? { onAccepted } : {}),
+          ...(onRejected ? { onRejected } : {}),
         });
       }, deliveryId => sessions.emit('desktop-chat-delivery-settled', { sessionId, deliveryId }));
       break;

@@ -310,7 +310,7 @@
       </div>
     }
     @if (store.visibleRetained().length || store.waitingResidual().length) {
-      <details class="retained-sends">
+      <details class="retained-sends" [open]="store.rejectedRetained()">
         <summary>Saved messages</summary>
         @for (item of store.visibleRetained(); track item.id) {
           <div class="retained-send">
@@ -318,10 +318,10 @@
             <div class="retained-actions">
               @if (item.rejected) {
                 <span>Message wasn’t sent.</span>
-                <button exButton variant="ghost" size="sm" (click)="store.removeRetained(item.id, true); focusComposer()">Edit as draft</button>
-              } @else if (item.text) {
-                <button exButton variant="ghost" size="sm" (click)="copy(item.text)">Copy text</button>
+              } @else {
+                <span>May not have been sent.</span>
               }
+              <button exButton variant="ghost" size="sm" (click)="store.removeRetained(item.id, true); focusComposer()">Edit as draft</button>
               <button exButton variant="ghost" size="sm" (click)="store.removeRetained(item.id); focusComposer()">Dismiss</button>
             </div>
           </div>

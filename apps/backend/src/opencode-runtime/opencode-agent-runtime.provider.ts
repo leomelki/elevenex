@@ -9,7 +9,7 @@ import type { OpenCodeClient, OpenCodeSteerReceipt, OpenCodeTurnSelection } from
 import { OpenCodeTranscriptStore } from './opencode-transcript-store.js';
 import { OpenCodeSessionTree } from './opencode-session-tree.js';
 import { canonicalizeAgentTool } from '../agent-runtime/agent-tool-normalization.js';
-import { TurnChangesService } from '../agent-runtime/turn-changes.service.js';
+import { TurnChangesService, type TurnChangeCapture } from '../agent-runtime/turn-changes.service.js';
 import {
   BadRequestException,
   ConflictException,
@@ -83,6 +83,9 @@ interface RuntimeEntry {
   permissions: PermissionRequest[];
   questions: QuestionRequest[];
   run: Promise<void> | null;
+  changeCapture?: TurnChangeCapture;
+  /** Confirms the dispatched prompt from the first native message it produces. */
+  acknowledge?: () => void;
   turnSelection?: OpenCodeTurnSelection;
   steering: Set<Promise<void>>;
   steerReceipts: Set<OpenCodeSteerReceipt>;
@@ -128,6 +131,8 @@ export class OpenCodeAgentRuntimeProvider
   private readonly starts = new Map<number, Promise<RuntimeEntry>>();
   private readonly states = new Map<number, ClaudeRuntimeStatePayload>();
   private readonly queuedDispatches = new QueuedPromptDispatches();
+  /** Queues holding a message the user sent while the previous turn was stopping. */
+  private readonly sentAfterStop = new WeakSet<ClaudeRuntimeStatePayload>();
   private readonly clients = new Map<number, number>();
   private readonly generations = new Map<number, number>();
   private readonly interruptions = new Map<number, number>();
@@ -679,6 +684,9 @@ export class OpenCodeAgentRuntimeProvider
           }
           break;
         }
+        // OpenCode answers a prompt only after its whole turn. The session was
+        // idle at dispatch, so its next new message proves the prompt arrived.
+        if (entry.acknowledge && !entry.transcript.messages.has(message.id)) entry.acknowledge();
         for (const part of entry.transcript.putMessage(message))
           this.emitPart(entry, part);
         // V1 changes primary agents through user messages, including native plan_exit.
@@ -1027,6 +1035,7 @@ export class OpenCodeAgentRuntimeProvider
       (options.requireSteering || !state.pendingPrompts.length) &&
       !this.interrupts.has(sessionId)
     ) {
+      options.beforeDispatch?.('steered');
       await this.steerActivePrompt(active, state.claudeSessionId, prompt);
       options.onAccepted?.('steered');
       return;
@@ -1050,12 +1059,13 @@ export class OpenCodeAgentRuntimeProvider
           ...(images?.length ? { images } : {}),
         },
       ];
-      if (
-        this.interrupts.has(sessionId) ||
-        this.entries.get(sessionId)?.interruptRequested ||
-        state.runPhase === 'error'
-      )
-        state.queuePaused = true;
+      if (state.runPhase === 'error') state.queuePaused = true;
+      else if (this.interrupts.has(sessionId) || this.entries.get(sessionId)?.interruptRequested) {
+        // Stop holds earlier and automatic messages. One the user sends after
+        // pressing Stop is their next instruction, so it follows the stopped turn.
+        if (options?.human && !state.queuePaused) this.sentAfterStop.add(state);
+        else state.queuePaused = true;
+      }
       this.emit('event', { type: 'run_state', payload: state });
       options?.onAccepted?.('queued');
       return;
@@ -1104,6 +1114,12 @@ export class OpenCodeAgentRuntimeProvider
       () => {
         this.queuedDispatches.clear(state);
         entry.run = null;
+        entry.acknowledge = undefined;
+        // Diffing a large checkout can take far longer than the turn. It must
+        // not hold the session or the next message.
+        const capture = entry.changeCapture;
+        entry.changeCapture = undefined;
+        void this.publishTurnChanges(entry, capture);
         entry.turnSelection = undefined;
         entry.steerReceipts.clear();
         if (entry.turnController === turnController)
@@ -1204,13 +1220,20 @@ export class OpenCodeAgentRuntimeProvider
     const sessionContext = this.turnChanges
       ? await this.sessions.findOne(state.sessionId)
       : undefined;
-    const changeCapture = sessionContext
+    entry.changeCapture = sessionContext
       ? await this.turnChanges?.begin(
           state.sessionId,
           'opencode',
           sessionContext.worktreePath,
         )
       : undefined;
+    let acknowledged = false;
+    const acknowledge = () => {
+      entry.acknowledge = undefined;
+      if (acknowledged) return;
+      acknowledged = true;
+      delivery?.acknowledge();
+    };
     try {
       if (!state.claudeSessionId) {
         const session = (
@@ -1275,7 +1298,7 @@ export class OpenCodeAgentRuntimeProvider
         await client.selectAgent?.(state.claudeSessionId, agent.id, { signal });
         if (signal.aborted) return;
         await this.setPlanMode(state.sessionId, agent.id === 'plan');
-        delivery?.acknowledge();
+        acknowledge();
         return;
       }
       const knownCommand = command && knownCommands.find(item => item.name === command[1]);
@@ -1286,6 +1309,7 @@ export class OpenCodeAgentRuntimeProvider
       const selection = { ...common, model, system: entry.system };
       entry.turnSelection = selection;
       delivery?.beforeDispatch();
+      if (delivery) entry.acknowledge = acknowledge;
       const result =
         command?.[1] === 'compact' && client.compact
           ? (await client.compact(state.claudeSessionId, selection, { signal }),
@@ -1315,12 +1339,13 @@ export class OpenCodeAgentRuntimeProvider
                     model,
                     system: entry.system,
                     ...(skill ? { skill: { id: skill.id, name: skill.name } } : {}),
+                    ...(delivery ? { onAdmitted: acknowledge } : {}),
                     parts: [{ type: 'text', text: prompt }, ...parts],
                   },
                   { signal },
                 );
-      if (delivery && 'error' in result && result.error) throw new Error('OpenCode did not confirm the message.');
-      delivery?.acknowledge();
+      if (delivery && !acknowledged && 'error' in result && result.error) throw new Error('OpenCode did not confirm the message.');
+      acknowledge();
       if (signal.aborted) return;
       if (result.data) {
         const buffered = entry.transcript.putMessage(result.data.info);
@@ -1362,19 +1387,19 @@ export class OpenCodeAgentRuntimeProvider
       }
     } catch (error) {
       if (!signal.aborted) this.fail(entry, error);
-    } finally {
-      const changes = await this.turnChanges?.finish(
-        changeCapture,
-        state.claudeSessionId,
-      );
-      if (changes && !entry.controller.signal.aborted) {
-        state.liveItems = [...state.liveItems, changes];
-        this.emit('event', {
-          type: 'message_start',
-          payload: { sessionId: state.sessionId, item: changes },
-        });
-      }
     }
+  }
+  private async publishTurnChanges(entry: RuntimeEntry, capture: TurnChangeCapture | undefined): Promise<void> {
+    const { state } = entry;
+    const changes = await this.turnChanges?.finish(capture, state.claudeSessionId).catch(() => undefined);
+    if (!changes || entry.controller.signal.aborted) return;
+    // The saved marker belongs to the turn before one that is already running.
+    const newerTurn = !!entry.run || state.canInterrupt;
+    if (!newerTurn) state.liveItems = [...state.liveItems, changes];
+    this.emit('event', {
+      type: 'message_start',
+      payload: { sessionId: state.sessionId, item: changes, ...(newerTurn ? { historyChanged: true } : {}) },
+    });
   }
   private async generateTitle(
     entry: RuntimeEntry,
@@ -1396,11 +1421,21 @@ export class OpenCodeAgentRuntimeProvider
     }
   }
   interrupt(sessionId: number): Promise<void> {
+    const stopped = this.states.get(sessionId);
+    // Pressing Stop again also holds a message sent after the first press.
+    if (stopped && this.sentAfterStop.delete(stopped)) stopped.queuePaused = true;
     const pending = this.interrupts.get(sessionId);
     if (pending) return pending;
     const interruption = this.abortTurn(sessionId).finally(() => {
       if (this.interrupts.get(sessionId) === interruption)
         this.interrupts.delete(sessionId);
+      const state = this.states.get(sessionId);
+      if (!state || !this.sentAfterStop.has(state)) return;
+      if (state.runPhase === 'error') this.sentAfterStop.delete(state);
+      else void this.drain(sessionId).catch(error => {
+        const entry = this.entries.get(sessionId);
+        if (entry) this.fail(entry, error);
+      });
     });
     this.interrupts.set(sessionId, interruption);
     return interruption;
@@ -1411,7 +1446,8 @@ export class OpenCodeAgentRuntimeProvider
       sessionId,
       (this.interruptions.get(sessionId) ?? 0) + 1,
     );
-    state.queuePaused = state.pendingPrompts.length > 0;
+    // A message can arrive while this stop reads the session.
+    state.queuePaused = state.pendingPrompts.length > 0 && !this.sentAfterStop.has(state);
     const entry = await this.ensure(sessionId);
     entry.interruptRequested = true;
     entry.turnController?.abort();
@@ -1429,7 +1465,7 @@ export class OpenCodeAgentRuntimeProvider
     await entry.run;
     if (entry.controller.signal.aborted) return;
     entry.interruptRequested = false;
-    state.queuePaused = state.pendingPrompts.length > 0;
+    state.queuePaused = state.pendingPrompts.length > 0 && !this.sentAfterStop.has(state);
     state.canInterrupt = false;
     state.runPhase = 'idle';
     this.emitState(entry);
@@ -1491,6 +1527,7 @@ export class OpenCodeAgentRuntimeProvider
     if (state.canInterrupt || state.queuePaused || !state.pendingPrompts.length)
       return;
     const [next, ...remaining] = state.pendingPrompts;
+    this.sentAfterStop.delete(state);
     state.pendingPrompts = remaining;
     await this.sendQueuedPrompt(sessionId, state, next);
   }
@@ -1501,10 +1538,19 @@ export class OpenCodeAgentRuntimeProvider
     prompt: ClaudeRuntimeStatePayload['pendingPrompts'][number],
   ): Promise<void> {
     const finishDispatch = this.queuedDispatches.begin(state, prompt);
+    let dispatched = false;
     try {
-      await this.submitPrompt(sessionId, prompt.prompt, undefined, prompt.images,
-        ...(prompt.agentMessage ? [{ agentMessage: true as const }] : []));
+      await this.submitPrompt(sessionId, prompt.prompt, undefined, prompt.images, {
+        ...(prompt.agentMessage ? { agentMessage: true as const } : {}),
+        beforeDispatch: () => { dispatched = true; },
+      });
     } finally {
+      // Put back a message that provably never reached OpenCode, for the user to resume.
+      if (!dispatched && this.states.get(sessionId) === state) {
+        state.pendingPrompts = [prompt, ...state.pendingPrompts];
+        state.queuePaused = true;
+        this.emit('event', { type: 'run_state', payload: state });
+      }
       // A startup failure or interruption before the turn registered has no run cleanup.
       if (!this.entries.get(sessionId)?.run && finishDispatch() && this.states.get(sessionId) === state)
         this.emit('event', { type: 'run_state', payload: state });

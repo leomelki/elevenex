@@ -124,3 +124,47 @@ it('settles a provider that stops during preparation and emits only the exact du
     sqlite.close();
   }
 });
+
+it('believes an acceptance even if the harness skipped the dispatch fence', async () => {
+  const { sqlite, receipts } = setup();
+  try {
+    const id = randomUUID();
+    await trackDesktopChatDelivery(receipts, 2, id, ['Steer'], async (_begin, accepted) => { accepted?.('steered'); });
+    expect(receipts.find(desktopChatDeliveryKey(2, id))).toMatchObject({ delivery: 'accepted', disposition: 'steered' });
+  } finally {
+    sqlite.close();
+  }
+});
+
+it('keeps one claim when a declined steer continues as a queued message', async () => {
+  const { sqlite, receipts } = setup();
+  try {
+    const id = randomUUID();
+    await trackDesktopChatDelivery(receipts, 2, id, ['Follow up'], async (begin, accepted) => {
+      begin?.();
+      begin?.();
+      accepted?.('queued');
+    });
+    expect(receipts.find(desktopChatDeliveryKey(2, id))).toMatchObject({ delivery: 'accepted', disposition: 'queued' });
+  } finally {
+    sqlite.close();
+  }
+});
+
+it('settles a harness that cannot start, or refuses the message, as definitely unsent', async () => {
+  const { sqlite, receipts } = setup();
+  try {
+    const failed = randomUUID(), refused = randomUUID();
+    await expect(trackDesktopChatDelivery(receipts, 2, failed, ['A'], async () => {
+      throw new Error('Claude Code native binary not found');
+    })).rejects.toMatchObject({ status: 409, response: { code: 'chat_agent_failed' } });
+    await expect(trackDesktopChatDelivery(receipts, 2, refused, ['B'], async (begin, _accepted, rejected) => {
+      begin?.();
+      rejected?.();
+    })).rejects.toMatchObject({ status: 409, response: { code: 'chat_message_rejected' } });
+    for (const id of [failed, refused])
+      expect(receipts.find(desktopChatDeliveryKey(2, id))?.delivery).toBe('failed');
+  } finally {
+    sqlite.close();
+  }
+});

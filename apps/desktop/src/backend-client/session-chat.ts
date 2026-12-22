@@ -29,6 +29,15 @@ import { BackendRequestError, requestBackendJson } from "./transport";
 import { isSessionChatDeliveryId, SESSION_CHAT_FULL_TIMELINE_BYTES, SESSION_CHAT_TURN_WORK_BATCH_BYTES, SESSION_CHAT_TURN_WORK_LIMIT } from '@elevenex/shared';
 
 /** Transport stays on the existing per-window lease, including capability routing and cancellation. */
+/** Shown after “Message wasn’t sent.”, so each reason reads on its own. */
+const CHAT_CONFLICTS: Readonly<Record<string, string>> = {
+  chat_message_rejected: 'The agent did not accept it.',
+  chat_agent_stopped: 'The agent stopped before it was sent.',
+  chat_agent_failed: 'The agent could not start.',
+  chat_configuring: 'The agent settings are still being applied. Try again in a moment.',
+  chat_action_in_progress: 'Another action is still in progress. Try again in a moment.',
+};
+
 export function registerSessionChatIpc(
   client: BackendClient,
   trusted: TrustedSender,
@@ -332,6 +341,7 @@ export function registerSessionChatIpc(
                 method: "POST",
                 body,
                 limit: 4096,
+                conflictMessages: CHAT_CONFLICTS,
               },
               signal,
             ),

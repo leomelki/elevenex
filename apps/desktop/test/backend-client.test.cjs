@@ -614,6 +614,43 @@ test('project deletion explains cleanup failures using bounded known codes witho
   assert.equal(calls, cases.length + 1, 'rejected deletions are never automatically replayed');
 });
 
+test('a refused chat message explains why it was not sent, without exposing server text', async context => {
+  const { URLSearchParams } = require('node:url');
+  const { readFile } = require('node:fs/promises'), vm = require('node:vm');
+  const handlers = new Map(), ipc = {}, adapter = {};
+  let body = '';
+  const url = await server(context, (_request, reply) => { reply.writeHead(409, json); reply.end(body); });
+  const client = new BackendClient(() => local(url), () => {});
+  context.after(() => client.dispose()); client.attach(42);
+  const scope = client.state(42).scope.id, frame = {}, sender = { id: 42 };
+  vm.runInNewContext(await readFile(require.resolve('../dist/ipc'), 'utf8'), { exports: ipc, require: () => ({ ipcMain: { handle: (key, handler) => handlers.set(key, handler), removeHandler: key => handlers.delete(key) } }) });
+  vm.runInNewContext(await readFile(require.resolve('../dist/backend-client/session-chat'), 'utf8'), {
+    exports: adapter, URLSearchParams,
+    require: name => name === '../ipc' ? ipc : ({
+      electron: { nativeTheme: { shouldUseDarkColors: true } },
+      './session-chat-agents': { registerChatAgents: () => () => undefined },
+      './session-chat-attachments': { registerChatAttachments: () => () => undefined },
+      './session-chat-media': { registerSessionChatMedia: () => () => undefined },
+    })[name] ?? require(name.startsWith('./') ? '../dist/backend-client/' + name.slice(2) : name),
+  });
+  context.after(adapter.registerSessionChatIpc(client, candidate => candidate === frame));
+  const send = () => handlers.get('session-chat:command')({ senderFrame: frame, sender }, scope, {
+    taskId: 5, sessionId: 9, deliveryId: '12345678-1234-4234-8234-123456789abc', action: { type: 'send', text: 'Hello', queue: false },
+  });
+  for (const [code, expected] of [
+    ['chat_agent_failed', 'The agent could not start.'],
+    ['chat_agent_stopped', 'The agent stopped before it was sent.'],
+    ['chat_message_rejected', 'The agent did not accept it.'],
+    ['unknown', 'The operation conflicts with the current workspace state.'],
+  ]) {
+    body = JSON.stringify({ code, message: 'private backend text' });
+    const result = await send();
+    assert.equal(result.ok, false);
+    assert.equal(result.error.status, 409);
+    assert.equal(result.error.message, expected);
+  }
+});
+
 test('workspace branch IPC preserves exact refs and accepts legacy branch replies', async context => {
   const { readFile } = require('node:fs/promises');
   const { URLSearchParams } = require('node:url');

@@ -97,6 +97,22 @@ describe('TurnChangesService persistence and lifecycle', () => {
     ).toEqual(history);
   });
 
+  it('lets the next turn start while the previous evidence renders, without mixing the two', async () => {
+    const first = await service.begin(7, 'codex', directory);
+    await writeFile(join(directory, 'first.ts'), 'first\n');
+    const authoredAt = new Date().toISOString();
+    const finishing = service.finish(first, 'conversation');
+    const second = await service.begin(7, 'codex', directory);
+    await writeFile(join(directory, 'second.ts'), 'second\n');
+    const [earlier, later] = [await finishing, await service.finish(second, 'conversation')];
+    expect(earlier?.turnChanges).toMatchObject({ files: 1, filesChanged: [{ path: 'first.ts' }], capture: { shared: false } });
+    expect(later?.turnChanges).toMatchObject({ files: 1, filesChanged: [{ path: 'second.ts' }], capture: { shared: false } });
+    // Saved history places each marker inside its own turn.
+    expect(earlier!.timestamp <= second.startedAt).toBe(true);
+    const history = await service.attachHistory(7, 'codex', 'conversation', [item(authoredAt)]);
+    expect(history[1]).toEqual(earlier);
+  });
+
   it('does not restore observations for a rewound-away turn or persist a cancelled session', async () => {
     const capture = await service.begin(7, 'codex', directory);
     await writeFile(join(directory, 'created'), 'new\n');

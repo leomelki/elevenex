@@ -57,7 +57,7 @@ import type {
   ClaudeUserInputRequest,
 } from '../claude-runtime/claude-runtime.types.js';
 import { PiAuthService } from './pi-auth.service.js';
-import { PiSessionRuntime } from './pi-session-runtime.js';
+import { PiCommandRejected, PiSessionRuntime } from './pi-session-runtime.js';
 import type {
   PiAuthStatus,
   PiRpcExtensionUiRequest,
@@ -132,6 +132,8 @@ export class PiRuntimeService
   private readonly interruptedInitializations = new Set<number>();
   private readonly runtimeStates = new Map<number, PiRuntimeState>();
   private readonly queuedDispatches = new QueuedPromptDispatches();
+  /** Queues holding a message the user sent while the previous turn was stopping. */
+  private readonly sentAfterStop = new WeakSet<PiRuntimeState>();
   private readonly runtimes = new Map<number, PiRuntimeEntry>();
   private readonly runtimeStarts = new Map<number, Promise<PiSessionRuntime>>();
   // Cleanup invalidates work before awaiting it; reopening starts a new owner.
@@ -622,7 +624,9 @@ export class PiRuntimeService
       (options.preferSteering || options.requireSteering) && !options.queue &&
       this.activeRuns.has(sessionId) && !state?.queuePaused && (options.requireSteering || !state?.pendingPrompts.length)
     ) {
-      const disposition = await this.steerActivePrompt(sessionId, trimmedPrompt, normalizedImages, options.agentMessage);
+      const disposition = await this.steerActivePrompt(
+        sessionId, trimmedPrompt, normalizedImages, options.agentMessage, options.beforeDispatch,
+      );
       if (disposition) {
         options.onAccepted?.(disposition);
         return;
@@ -637,7 +641,7 @@ export class PiRuntimeService
       this.runtimeStates.get(sessionId)?.queuePaused
     ) {
       options.beforeDispatch?.('queued');
-      this.queuePendingPrompt(sessionId, trimmedPrompt, images, options.agentMessage);
+      this.queuePendingPrompt(sessionId, trimmedPrompt, images, options.agentMessage, options.human);
       options.onAccepted?.('queued');
       return;
     }
@@ -662,11 +666,15 @@ export class PiRuntimeService
       generation,
       onAccepted,
       options.beforeDispatch,
-    ).finally(() => {
-      if (this.promptTasks.get(sessionId) === task)
+      options.onRejected,
+    );
+    // The previous turn can still be saving its change evidence. Cleanup waits
+    // for both before the checkout is reused.
+    const tracked: Promise<void> = Promise.allSettled([this.promptTasks.get(sessionId), task]).then(() => {
+      if (this.promptTasks.get(sessionId) === tracked)
         this.promptTasks.delete(sessionId);
     });
-    this.promptTasks.set(sessionId, task);
+    this.promptTasks.set(sessionId, tracked);
     return receipt ? Promise.race([receipt, task.then(() => {
       if (!owned) throw new ConflictException('Pi stopped before accepting the message.');
     })]) : task;
@@ -677,11 +685,13 @@ export class PiRuntimeService
     message: string,
     images: Array<Record<string, string>>,
     agentMessage?: true,
+    beforeDispatch?: AgentPromptOptions['beforeDispatch'],
   ): Promise<'steered' | 'running' | undefined> {
     const run = this.activeRuns.get(sessionId);
     const runtime = this.runtimes.get(sessionId)?.runtime;
     if (!runtime || !run?.promptAccepted || run.agentEnded || run.interruptRequested)
       return;
+    beforeDispatch?.('steered');
     run.steeringSends++;
     try {
       const receipt = await runtime.send<{ disposition?: string } | undefined>({
@@ -713,6 +723,7 @@ export class PiRuntimeService
     generation: number,
     onAccepted?: () => void,
     beforeDispatch?: () => void,
+    onRejected?: () => void,
   ): Promise<void> {
     const ownsSession = () => this.ownsSession(sessionId, generation);
     let state: PiRuntimeState | null = null;
@@ -748,6 +759,7 @@ export class PiRuntimeService
         this.initializingRuns.delete(sessionId);
         this.finalizeInterruptedRun(sessionId);
         this.scheduleIdleShutdown(sessionId);
+        if (!state.queuePaused) this.dispatchQueuedPrompt(sessionId, state);
         return;
       }
 
@@ -844,38 +856,30 @@ export class PiRuntimeService
         state.canInterrupt = false;
         this.emitEvent({ type: 'error', payload: { sessionId, message } });
         this.emitRunState(sessionId);
+        if (!accepted && error instanceof PiCommandRejected) onRejected?.();
         if (onAccepted && !accepted) throw error;
       } finally {
-        let changesFinished = false;
-        try {
-          const changes = await this.turnChanges?.finish(
-            changeCapture,
-            state.piSessionPath,
-          );
-          if (changes && ownsSession() && this.activeRuns.get(sessionId) === run)
-            this.pushItem(sessionId, changes);
-          if (completed && ownsSession() && this.activeRuns.get(sessionId) === run && !run.interruptRequested) {
-            try {
-              await this.sessionsService.markCompletionUnreviewed(sessionId, 'completed');
-            } catch (error) {
-              this.logger.warn(`Failed to record Pi completion for session ${sessionId}: ${String(error)}`);
-            }
-          }
-          changesFinished = true;
-        } finally {
-          if (this.activeRuns.get(sessionId) === run)
-            this.activeRuns.delete(sessionId);
-          if (ownsSession()) this.scheduleIdleShutdown(sessionId);
-          if (
-            changesFinished &&
-            ownsSession() &&
-            !state.lastError &&
-            !state.queuePaused &&
-            state.pendingPrompts.length > 0
-          ) {
-            this.dispatchQueuedPrompt(sessionId, state);
+        if (completed && ownsSession() && this.activeRuns.get(sessionId) === run && !run.interruptRequested) {
+          try {
+            await this.sessionsService.markCompletionUnreviewed(sessionId, 'completed');
+          } catch (error) {
+            this.logger.warn(`Failed to record Pi completion for session ${sessionId}: ${String(error)}`);
           }
         }
+        if (this.activeRuns.get(sessionId) === run)
+          this.activeRuns.delete(sessionId);
+        if (ownsSession()) this.scheduleIdleShutdown(sessionId);
+        if (
+          ownsSession() &&
+          !state.lastError &&
+          !state.queuePaused &&
+          state.pendingPrompts.length > 0
+        ) {
+          this.dispatchQueuedPrompt(sessionId, state);
+        }
+        // Diffing a large checkout can take far longer than the turn. The
+        // session is already free for the next message while it runs.
+        await this.publishTurnChanges(sessionId, state, changeCapture, ownsSession);
       }
     } catch (error) {
       if (!ownsSession()) return;
@@ -896,11 +900,26 @@ export class PiRuntimeService
     }
   }
 
+  private async publishTurnChanges(
+    sessionId: number, state: PiRuntimeState, capture: TurnChangeCapture | undefined, ownsSession: () => boolean,
+  ): Promise<void> {
+    try {
+      const changes = await this.turnChanges?.finish(capture, state.piSessionPath);
+      if (!changes || !ownsSession()) return;
+      if (!this.activeRuns.has(sessionId) && !this.initializingRuns.has(sessionId)) this.pushItem(sessionId, changes);
+      // The saved marker belongs to the turn before the one now streaming.
+      else this.emitEvent({ type: 'message_start', payload: { sessionId, item: changes, historyChanged: true } });
+    } catch (error) {
+      this.logger.warn(`Could not publish Pi changes for session ${sessionId}: ${String(error)}`);
+    }
+  }
+
   private queuePendingPrompt(
     sessionId: number,
     prompt: string,
     images?: AgentImageInput[],
     agentMessage?: true,
+    human?: boolean,
   ): void {
     const state = this.ensureRuntimeState(sessionId);
     state.pendingPrompts = [
@@ -917,13 +936,17 @@ export class PiRuntimeService
       this.activeRuns.get(sessionId)?.interruptRequested ||
       this.interruptedInitializations.has(sessionId)
     ) {
-      state.queuePaused = true;
+      // Stop holds earlier and automatic messages. One the user sends after
+      // pressing Stop is their next instruction, so it follows the stopped turn.
+      if (human && !state.queuePaused) this.sentAfterStop.add(state);
+      else state.queuePaused = true;
     }
     this.emitRunState(sessionId);
   }
 
   async interrupt(sessionId: number): Promise<void> {
     const state = this.ensureRuntimeState(sessionId);
+    this.sentAfterStop.delete(state);
     if (state.pendingPrompts.length > 0) {
       state.queuePaused = true;
       this.emitRunState(sessionId);
@@ -1009,9 +1032,11 @@ export class PiRuntimeService
     const [next, ...rest] = state.pendingPrompts;
     if (!next) return;
     const generation = this.sessionGeneration(sessionId);
+    this.sentAfterStop.delete(state);
     state.pendingPrompts = rest;
     const finishDispatch = this.queuedDispatches.begin(state, next);
     this.emitRunState(sessionId);
+    let unsent = true;
     setImmediate(() => {
       if (this.runtimeStates.get(sessionId) !== state || !this.ownsSession(sessionId, generation)) return;
       void this.submitPrompt(
@@ -1019,12 +1044,22 @@ export class PiRuntimeService
         next.prompt,
         undefined,
         next.images,
-        ...(next.agentMessage ? [{ agentMessage: true as const }] : []),
+        {
+          ...(next.agentMessage ? { agentMessage: true as const } : {}),
+          beforeDispatch: () => { unsent = false; },
+          onRejected: () => { unsent = true; },
+        },
       ).catch((error) => {
         this.logger.error(
           `Queued Pi prompt failed session=${sessionId}: ${String(error)}`,
         );
       }).finally(() => {
+        // Put back a message that provably never reached Pi, for the user to resume.
+        if (unsent && this.runtimeStates.get(sessionId) === state && this.ownsSession(sessionId, generation)) {
+          state.pendingPrompts = [next, ...state.pendingPrompts];
+          state.queuePaused = true;
+          this.emitRunState(sessionId);
+        }
         if (finishDispatch() && this.runtimeStates.get(sessionId) === state)
           this.emitRunState(sessionId);
       });
@@ -1981,7 +2016,7 @@ export class PiRuntimeService
     state.sessionState = 'idle';
     state.canInterrupt = false;
     state.lastError = null;
-    state.queuePaused = state.pendingPrompts.length > 0;
+    state.queuePaused = state.pendingPrompts.length > 0 && !this.sentAfterStop.has(state);
     state.pendingUserInputRequest = null;
     this.emitRunState(sessionId);
     this.emitEvent({ type: 'complete', payload: { sessionId } });

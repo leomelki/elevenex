@@ -200,6 +200,8 @@ interface CodexRateLimitsResponse {
   rateLimitsByLimitId?: Record<string, CodexRateLimitSnapshot> | null;
 }
 
+class CodexPromptRejected extends Error {}
+
 @Injectable()
 export class CodexRuntimeService
   extends EventEmitter
@@ -212,6 +214,10 @@ export class CodexRuntimeService
   private readonly rewindingSessions = new Set<number>();
   private readonly runtimeStates = new Map<number, CodexRuntimeState>();
   private readonly queuedDispatches = new QueuedPromptDispatches();
+  /** Queues holding a message the user sent while the previous turn was stopping. */
+  private readonly sentAfterStop = new WeakSet<CodexRuntimeState>();
+  /** Stops still being confirmed. A failed stop leaves only `unconfirmedStops`. */
+  private readonly stopping = new Set<number>();
   // Clearing a queue also invalidates a promotion awaiting discovery or a receipt.
   private readonly promotions = new WeakMap<CodexRuntimeState, symbol>();
   private readonly subagentTrackers = new Map<number, CodexSubagentTracker>();
@@ -1773,11 +1779,13 @@ export class CodexRuntimeService
   private queuePromptIfBusy(
     sessionId: number, prompt: string, images: AgentImageInput[], options: AgentPromptOptions,
   ): boolean {
-    if (this.unconfirmedStops.has(sessionId)) {
+    const stopping = this.stopping.has(sessionId);
+    if (this.unconfirmedStops.has(sessionId) && !stopping) {
       this.emitRunState(sessionId);
       throw new ConflictException(CODEX_STOP_UNCONFIRMED_MESSAGE);
     }
     if (
+      stopping ||
       this.activeRuns.has(sessionId) ||
       this.runtimeStates.get(sessionId)?.queuePaused
     ) {
@@ -1793,8 +1801,11 @@ export class CodexRuntimeService
           ...(images.length ? { images } : {}),
         },
       ];
-      if (this.activeRuns.get(sessionId)?.interruptRequested) {
-        state.queuePaused = true;
+      if (stopping || this.activeRuns.get(sessionId)?.interruptRequested) {
+        // Stop holds earlier and automatic messages. One the user sends after
+        // pressing Stop is their next instruction, so it follows the stopped turn.
+        if (options.human && !state.queuePaused) this.sentAfterStop.add(state);
+        else state.queuePaused = true;
       }
       this.emitRunState(sessionId);
       return true;
@@ -1809,7 +1820,7 @@ export class CodexRuntimeService
     images?: AgentImageInput[],
     options: AgentPromptOptions = {},
   ): Promise<void> {
-    const { onAccepted, beforeDispatch } = options;
+    const { onAccepted, onRejected, beforeDispatch } = options;
     const generation = this.sessionGenerations.get(sessionId) ?? 0;
     this.assertNotRewinding(sessionId);
     const trimmedPrompt = prompt.trim();
@@ -1821,7 +1832,7 @@ export class CodexRuntimeService
       !validatedImages.length &&
       this.activeRuns.has(sessionId)
     ) {
-      if (await this.trySteerFollowUp(sessionId, trimmedPrompt, options.requireSteering === true)) {
+      if (await this.trySteerFollowUp(sessionId, trimmedPrompt, options.requireSteering === true, beforeDispatch)) {
         onAccepted?.('steered');
         return;
       }
@@ -2018,54 +2029,58 @@ export class CodexRuntimeService
       state.runPhase = 'error';
       state.sessionState = 'idle';
       state.canInterrupt = false;
+      if (error instanceof CodexPromptRejected) onRejected?.();
       this.emitEvent({ type: 'error', payload: { sessionId, message } });
       this.emitRunState(sessionId);
       this.logger.error(`Codex run failed session=${sessionId}: ${message}`);
     } finally {
       if (ownsSession() && activeRun.threadId && !activeRun.interruptRequested)
         this.backgroundTerminals.turnFinished(activeRun.threadId);
-      let changesFinished = false;
-      try {
-        const changes = await this.turnChanges?.finish(
-          changeCapture,
-          state.codexSessionId,
-        );
-        if (changes && ownsSession() && this.activeRuns.get(sessionId) === activeRun)
-          this.pushItem(sessionId, changes);
-        // Persist after final transcript/change evidence is available. Rewind,
-        // interruption, cleanup and a stream without completion are not replies.
-        if (
-          completed && !interrupted && !state.lastError &&
-          !abortController.signal.aborted && !activeRun.interruptRequested &&
-          this.activeRuns.get(sessionId) === activeRun && ownsSession()
-        ) {
-          try {
-            await this.sessionsService.markCompletionUnreviewed(sessionId, 'completed');
-          } catch (error) {
-            this.logger.warn(`Failed to record Codex completion for session ${sessionId}: ${String(error)}`);
-          }
-        }
-        changesFinished = true;
-      } finally {
-        // Capture failure must not strand the run or unblock automatic dispatch.
-        const run = activeRun;
-        if (this.activeRuns.get(sessionId) === run) this.activeRuns.delete(sessionId);
-        state.asyncAnswerPrompts.clear();
-        run.resolveTurnReady();
-        run.resolveCompletion();
-        if (stagedImageDir) {
-          void rm(stagedImageDir, { recursive: true, force: true });
-        }
-        if (
-          changesFinished &&
-          ownsSession() &&
-          !state.lastError &&
-          !state.queuePaused &&
-          state.pendingPrompts.length > 0
-        ) {
-          this.dispatchQueuedPrompt(sessionId, state);
+      // Rewind, interruption, cleanup and a stream without completion are not replies.
+      if (
+        completed && !interrupted && !state.lastError &&
+        !abortController.signal.aborted && !activeRun.interruptRequested &&
+        this.activeRuns.get(sessionId) === activeRun && ownsSession()
+      ) {
+        try {
+          await this.sessionsService.markCompletionUnreviewed(sessionId, 'completed');
+        } catch (error) {
+          this.logger.warn(`Failed to record Codex completion for session ${sessionId}: ${String(error)}`);
         }
       }
+      if (this.activeRuns.get(sessionId) === activeRun) this.activeRuns.delete(sessionId);
+      state.asyncAnswerPrompts.clear();
+      activeRun.resolveTurnReady();
+      activeRun.resolveCompletion();
+      if (stagedImageDir) {
+        void rm(stagedImageDir, { recursive: true, force: true });
+      }
+      if (ownsSession() && state.pendingPrompts.length) {
+        if (state.lastError && !state.queuePaused) {
+          // A failed turn holds queued messages. Show that as a paused queue,
+          // which can be resumed.
+          state.queuePaused = true;
+          this.emitRunState(sessionId);
+        } else if (!state.lastError && !state.queuePaused) this.dispatchQueuedPrompt(sessionId, state);
+      }
+      // Diffing a large checkout can take far longer than the turn. The session
+      // is already free for the next message while it runs.
+      await this.publishTurnChanges(sessionId, state, changeCapture, ownsSession);
+    }
+  }
+
+  private async publishTurnChanges(
+    sessionId: number, state: CodexRuntimeState, capture: TurnChangeCapture | undefined, ownsSession: () => boolean,
+  ): Promise<void> {
+    try {
+      const changes = await this.turnChanges?.finish(capture, state.codexSessionId);
+      if (!changes || !ownsSession()) return;
+      if (!this.activeRuns.has(sessionId)) this.pushItem(sessionId, changes);
+      // The saved marker belongs to the turn before the one now streaming.
+      else this.emitEvent({ type: 'message_start', payload: { sessionId, item: changes, historyChanged: true } });
+    } catch (error) {
+      // Missing change evidence says nothing about the reply or the queue.
+      this.logger.warn(`Could not publish Codex changes for session ${sessionId}: ${String(error)}`);
     }
   }
 
@@ -2073,6 +2088,7 @@ export class CodexRuntimeService
     sessionId: number,
     text: string,
     explicit: boolean,
+    beforeDispatch?: AgentPromptOptions['beforeDispatch'],
   ): Promise<boolean> {
     const run = this.activeRuns.get(sessionId);
     const state = this.runtimeStates.get(sessionId);
@@ -2093,6 +2109,7 @@ export class CodexRuntimeService
       if (this.activeRuns.get(sessionId) !== run || run.turnId !== turnId ||
           run.interruptRequested || run.abortController.signal.aborted || this.unconfirmedStops.has(sessionId) ||
           state?.queuePaused || (!explicit && state?.pendingPrompts.length)) return false;
+      beforeDispatch?.('steered');
       await this.appServer.request('turn/steer', {
         threadId: run.threadId,
         expectedTurnId: turnId,
@@ -2112,8 +2129,24 @@ export class CodexRuntimeService
   }
 
   async interrupt(sessionId: number): Promise<void> {
+    this.stopping.add(sessionId);
+    try {
+      await this.stopRun(sessionId);
+    } finally {
+      this.stopping.delete(sessionId);
+      const state = this.runtimeStates.get(sessionId);
+      if (state && this.unconfirmedStops.has(sessionId)) {
+        this.sentAfterStop.delete(state);
+        this.emitRunState(sessionId);
+      } else if (state && this.sentAfterStop.has(state) && !this.activeRuns.has(sessionId))
+        this.dispatchQueuedPrompt(sessionId, state);
+    }
+  }
+
+  private async stopRun(sessionId: number): Promise<void> {
     const state = this.ensureRuntimeState(sessionId);
     this.promotions.delete(state);
+    this.sentAfterStop.delete(state);
     if (state.pendingPrompts.length > 0) {
       state.queuePaused = true;
       this.emitRunState(sessionId);
@@ -2397,31 +2430,43 @@ export class CodexRuntimeService
         this.emitRunState(sessionId);
         return;
       }
-      if (state.queuePaused || this.activeRuns.has(sessionId)) return;
+      // interrupt() dispatches a message sent during the stop once it settles.
+      if (state.queuePaused || this.stopping.has(sessionId) || this.activeRuns.has(sessionId)) return;
       const [next, ...rest] = state.pendingPrompts;
       if (!next) return;
+      this.sentAfterStop.delete(state);
       state.pendingPrompts = rest;
       const finishDispatch = this.queuedDispatches.begin(state, next);
       this.emitRunState(sessionId);
+      let unsent = true;
       void this.submitPrompt(
         sessionId,
         next.prompt,
         undefined,
         next.images,
-        ...(next.agentMessage ? [{ agentMessage: true as const }] : []),
-      ).catch((error) => {
+        {
+          ...(next.agentMessage ? { agentMessage: true as const } : {}),
+          beforeDispatch: () => { unsent = false; },
+          onRejected: () => { unsent = true; },
+        },
+      ).then(() => {
+        // Stopped or failed before Codex received the message.
+        if (unsent) this.restoreQueuedPrompt(sessionId, state, next);
+      }, (error) => {
         this.logger.error(
           `Queued Codex prompt failed session=${sessionId}: ${String(error)}`,
         );
         if (this.runtimeStates.get(sessionId) !== state) return;
-        state.queuePaused = true;
+        if (unsent) this.restoreQueuedPrompt(sessionId, state, next);
+        else state.queuePaused = state.pendingPrompts.length > 0;
         state.runPhase = 'error';
         state.sessionState = 'requires_action';
         if (!this.unconfirmedStops.has(sessionId)) {
           const message = error instanceof Error ? error.message : String(error);
-          // submitPrompt spans execution and cleanup. A rejection provides no
-          // evidence that native work was not dispatched; never requeue it.
-          state.lastError = `Queued Codex prompt failed: ${message}. It may have executed and has not been requeued. Review its result before submitting it again.`;
+          // submitPrompt spans execution and cleanup. Once dispatched, a
+          // rejection is no evidence that native work did not run.
+          state.lastError = unsent ? `Queued Codex prompt was not sent: ${message}`
+            : `Queued Codex prompt failed: ${message}. It may have executed and has not been requeued. Review its result before submitting it again.`;
         }
         this.emitRunState(sessionId);
         this.emitEvent({
@@ -2433,6 +2478,16 @@ export class CodexRuntimeService
           this.emitRunState(sessionId);
       });
     });
+  }
+
+  /** Put back a message that provably never reached Codex, for the user to resume. */
+  private restoreQueuedPrompt(
+    sessionId: number, state: CodexRuntimeState, prompt: CodexRuntimeState['pendingPrompts'][number],
+  ): void {
+    if (this.runtimeStates.get(sessionId) !== state || this.invalidatedSessions.has(sessionId)) return;
+    state.pendingPrompts = [prompt, ...state.pendingPrompts];
+    state.queuePaused = true;
+    this.emitRunState(sessionId);
   }
 
   clearPendingPrompts(sessionId: number): Promise<void> {
@@ -3193,7 +3248,7 @@ export class CodexRuntimeService
       state.sessionState = 'idle';
       state.canInterrupt = false;
       state.lastError = null;
-      state.queuePaused = state.pendingPrompts.length > 0;
+      state.queuePaused = state.pendingPrompts.length > 0 && !this.sentAfterStop.has(state);
     }
     state.liveItems = [];
     state.asyncAnswerPrompts.clear();
@@ -3330,7 +3385,9 @@ export class CodexRuntimeService
     state.runPhase = 'waiting';
     state.sessionState = 'requires_action';
     state.canInterrupt = true;
-    state.queuePaused = true;
+    // interrupt() already holds earlier messages. While it is still confirming
+    // the stop, a message sent since then stays ready to follow.
+    if (!this.stopping.has(sessionId)) state.queuePaused = true;
     if (!state.lastError?.startsWith(CODEX_STOP_UNCONFIRMED_MESSAGE))
       state.lastError = CODEX_STOP_UNCONFIRMED_MESSAGE;
   }
@@ -4615,7 +4672,14 @@ export class CodexRuntimeService
           serviceTier,
           ...this.buildCollaborationModeParams(state, instructions),
         },
-      );
+      ).catch((error: unknown) => {
+        // The server answered that the request itself was invalid. Transport
+        // and internal failures do not prove that the turn never started.
+        if (error instanceof CodexAppServerResponseError &&
+            (error.code === -32600 || error.code === -32601 || error.code === -32602))
+          throw new CodexPromptRejected(error.message);
+        throw error;
+      });
       const startedTurnId = turnStart.turn?.id;
       if (typeof startedTurnId === 'string' && startedTurnId) {
         accepted?.();

@@ -4,7 +4,7 @@ import type { SavedWaitingChat, SessionChatAction, SessionChatState } from '@ele
 import { BackendClientService } from '../backend/backend-client.service';
 import { SessionChatClient } from '../backend/session-chat-client.service';
 import { WorkspaceWritingJournal } from '../workspace/workspace-writing-journal';
-import { ambiguousChatDelivery, checkChatDelivery } from './session-chat-delivery';
+import { ambiguousChatDelivery, followChatDelivery } from './session-chat-delivery';
 import type { ChatSelection } from './session-chat.store';
 import { lastTurnPromptId } from './session-chat-turn-boundary';
 
@@ -33,7 +33,6 @@ export class SessionChatOutbox {
   private disposed = false;
   private readonly checks = new Map<string, AbortController>();
   private readonly checked = new Set<string>();
-  private readonly enginePending = new Set<string>();
   private checkingScope: string | null = null;
   private readonly activeChecks = signal<ReadonlySet<string>>(new Set());
   readonly checking = this.activeChecks.asReadonly();
@@ -103,7 +102,6 @@ export class SessionChatOutbox {
       for (const check of this.checks.values()) check.abort();
       this.checks.clear();
       this.checked.clear();
-      this.enginePending.clear();
       this.activeChecks.set(new Set());
       this.checkingScope = scope;
     }
@@ -113,9 +111,8 @@ export class SessionChatOutbox {
       this.checks.get(id)?.abort();
       this.checks.delete(id);
       this.checked.delete(id);
-      this.enginePending.delete(id);
     }
-    this.activeChecks.set(new Set([...this.checks.keys(), ...this.enginePending]));
+    this.activeChecks.set(new Set(this.checks.keys()));
     if (scope) for (const item of items) {
       if (!this.checked.has(item.id)) void this.checkSend(scope, item);
     }
@@ -127,13 +124,11 @@ export class SessionChatOutbox {
     if (!isSessionChatDeliveryId(deliveryId)) return;
     const abort = new AbortController();
     this.checks.set(item.id, abort);
-    this.activeChecks.set(new Set([...this.checks.keys(), ...this.enginePending]));
-    const result = await checkChatDelivery(this.client, scope, item.target, deliveryId, abort.signal);
+    this.activeChecks.set(new Set(this.checks.keys()));
+    const result = await followChatDelivery(this.client, scope, item.target, deliveryId, abort.signal);
     if (this.checks.get(item.id) !== abort) return;
     this.checks.delete(item.id);
-    if (result === 'pending') this.enginePending.add(item.id);
-    else this.enginePending.delete(item.id);
-    this.activeChecks.set(new Set([...this.checks.keys(), ...this.enginePending]));
+    this.activeChecks.set(new Set(this.checks.keys()));
     if (abort.signal.aborted || !this.current(scope) || !this.items().some(entry => entry.id === item.id && entry.status === 'unknown')) return;
     if (result === 'accepted') this.remove(item.id);
     if (result === 'failed') this.update(item.id, { status: 'failed', error: 'The message was rejected.' });

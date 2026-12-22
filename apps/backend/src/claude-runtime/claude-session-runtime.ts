@@ -24,6 +24,14 @@ interface ActiveTurn {
   delivery?: { id: string; beforeDispatch: () => void; accepted?: () => void; dispatched: boolean };
 }
 
+/** Newer CLIs report ownership of each input; this SDK version omits the type. */
+function acceptedCommand(message: SDKMessage): string | undefined {
+  const event = message as unknown as { type: string; command_uuid?: unknown; state?: unknown };
+  return event.type === 'command_lifecycle' && typeof event.command_uuid === 'string' &&
+    (event.state === 'queued' || event.state === 'started' || event.state === 'completed')
+    ? event.command_uuid : undefined;
+}
+
 export interface ClaudeSessionRuntimeDeps {
   sessionId: number;
   options: Options;
@@ -358,8 +366,9 @@ export class ClaudeSessionRuntime {
     this.hasSubmittedTurnValue = true;
     this.lastUsedAtMsValue = Date.now();
 
+    let turn!: ActiveTurn;
     const turnPromise = new Promise<void>((resolve, reject) => {
-      this.activeTurn = {
+      this.activeTurn = turn = {
         unrestrictedExecution: this.deps.options.permissionMode === 'bypassPermissions',
         resolve,
         reject,
@@ -369,12 +378,18 @@ export class ClaudeSessionRuntime {
         } : {}),
         messageIds: new Set(input.uuid ? [input.uuid] : []),
       };
-      this.inputQueue.push(input);
-      this.wakeInput();
     });
+    // Startup can reject the turn before it is awaited below.
+    turnPromise.catch(() => undefined);
 
     try {
+      // The SDK consumes input as soon as it is available, even when the CLI
+      // fails to launch. Hand the prompt over only to an initialized process.
       await this.ensureStarted('turn');
+      if (this.activeTurn === turn) {
+        this.inputQueue.push(input);
+        this.wakeInput();
+      }
       if (!beforeDispatch) onAccepted?.();
       await turnPromise;
     } catch (error) {
@@ -417,7 +432,11 @@ export class ClaudeSessionRuntime {
     try {
       for await (const message of runtimeQuery) {
         const delivery = this.activeTurn?.delivery;
+        // The lifecycle receipt confirms the CLI queue owns this message. Its
+        // replay follows the first model output, which can take minutes. CLIs
+        // without lifecycle events still confirm through the replay or result.
         if (delivery?.dispatched && (
+          acceptedCommand(message) === delivery.id ||
           (message.type === 'user' && message.uuid === delivery.id) ||
           (message.type === 'result' && (message.user_message_uuid === delivery.id || message.user_message_uuids?.includes(delivery.id)))
         )) {

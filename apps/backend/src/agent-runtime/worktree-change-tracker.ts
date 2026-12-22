@@ -493,11 +493,14 @@ export class WorktreeChangeTracker {
     };
   }
 
+  /** `sealed` runs once the turn's end state is frozen. Later edits belong to
+   * the next turn, even while this turn's patches are still being rendered. */
   finish(
     capture: WorktreeTurnCapture,
     drain?: Promise<unknown>,
+    sealed?: () => void,
   ): Promise<TurnChangeDetails> {
-    const pending = this.finishCapture(capture, drain);
+    const pending = this.finishCapture(capture, drain, sealed);
     this.finishing.add(pending);
     void pending
       .finally(() => this.finishing.delete(pending))
@@ -508,6 +511,7 @@ export class WorktreeChangeTracker {
   private async finishCapture(
     capture: WorktreeTurnCapture,
     drain?: Promise<unknown>,
+    sealed?: () => void,
   ): Promise<TurnChangeDetails> {
     if (this.closed || capture.finished || !this.turns.has(capture))
       throw new Error('Turn change capture is no longer active');
@@ -596,6 +600,8 @@ export class WorktreeChangeTracker {
         (path) => !capture.baseline.files.has(path),
       );
       const current = await this.readVersions(candidates);
+      this.turns.delete(capture);
+      sealed?.();
       const filesChanged: TurnChangedFile[] = [];
       const unchangedPaths: string[] = [];
       const patchBudget = { bytes: TURN_PATCH_BYTES };
@@ -641,7 +647,7 @@ export class WorktreeChangeTracker {
       }
       if (filesChanged.length || capture.baseline.head !== end.head)
         clearWorktreeFingerprintCache(this.root);
-      // A turn can overlap after the endpoint scan began, while patches render.
+      // A turn can overlap while the endpoint scan is still running.
       if (capture.shared)
         for (const file of filesChanged) file.attribution = 'shared';
       const notices = [
@@ -671,8 +677,9 @@ export class WorktreeChangeTracker {
         },
       };
     } finally {
-      await drain?.catch(() => undefined);
       this.turns.delete(capture);
+      sealed?.();
+      await drain?.catch(() => undefined);
       this.releaseBoundary(capture.baseline);
     }
   }
