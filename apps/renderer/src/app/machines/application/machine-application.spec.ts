@@ -202,6 +202,14 @@ describe('Production machine application', () => {
     expect(remotePresentation({ ...status, phase: 'recovering', stage: 'authentication' }).busy).toEqual({ step: 'Reconnecting', progress: undefined });
   });
 
+  it('keeps a stalled connection open and says that it is slow', async () => {
+    const { platform, connection } = setup(); await flush();
+    const host = await connection.addHost({ name: 'dev-box', host: 'dev-box' }); await connection.select({ kind: 'remote', hostId: host.id });
+    const status = (await platform.machineState()).environment.connection!;
+    expect(remotePresentation({ ...status, phase: 'ready', transport: 'unresponsive' })).toEqual({ conn: 'live', status: 'Slow connection' });
+    expect(remotePresentation({ ...status, phase: 'ready', transport: 'healthy' }).status).toBe('Ready to work');
+  });
+
   it('says why it is reconnecting instead of only "Reconnecting"', async () => {
     const { platform, connection } = setup(); await flush();
     const host = await connection.addHost({ name: 'dev-box', host: 'dev-box' }); await connection.select({ kind: 'remote', hostId: host.id });

@@ -108,6 +108,74 @@ test('delayed health keeps a transport that still delivers bytes, but a silent o
   assert.equal(prolonged.connection.snapshot().failure.stage, 'application');
 });
 
+test('a brief silence keeps the transport, while a longer one or a changed network reconnects', { timeout: 15000 }, async t => {
+  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  const open = async silentHealthWindow => {
+    const state = { silent: false, closes: 0, missed: 0 }; const events = [];
+    const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+      changed: () => events.push(connection.snapshot()), healthInterval: 10, healthTimeout: 200, backoff: 60000, silentHealthWindow,
+      connect: async options => {
+        const exit = deferred(); options.progress('runtime');
+        return { instance: 'runtime', exited: exit.promise, receivedAt: () => 0,
+          health: async signal => {
+            if (!state.silent) return { ready: true, instance: 'runtime' };
+            state.missed++;
+            return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+          },
+          forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }),
+          close: async () => { state.closes++; exit.resolve(); } };
+      },
+    });
+    t.after(() => connection.dispose());
+    connection.acquire(1, true); await until(() => connection.snapshot().phase === 'ready');
+    return { connection, state, events };
+  };
+  const brief = await open(60000);
+  brief.state.silent = true;
+  await until(() => brief.state.missed >= 3);
+  assert.equal(brief.connection.snapshot().phase, 'ready'); assert.equal(brief.connection.snapshot().transport, 'unresponsive');
+  assert.ok(brief.connection.backendUrl(), 'the workspace keeps its connection during a stall');
+  brief.state.silent = false;
+  await until(() => brief.connection.snapshot().transport === 'healthy');
+  assert.equal(brief.state.closes, 0); assert.equal(brief.connection.snapshot().generation, 1);
+  assert.equal(brief.events.filter(status => status.transport === 'unresponsive').length, 1, 'a stall is published once');
+
+  const lost = await open(300);
+  lost.state.silent = true;
+  await until(() => lost.state.closes === 1);
+  assert.equal(lost.connection.snapshot().phase, 'recovering');
+
+  // The same generous window no longer applies once the old address is gone.
+  brief.state.silent = true; brief.connection.networkChanged();
+  for (let waited = 0; waited < 8000 && brief.state.closes === 0; waited += 50) await delay(50);
+  assert.equal(brief.state.closes, 1);
+});
+
+test('a background reconnect without SSH progress alternates with an independent connection', { timeout: 10000 }, async t => {
+  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const attempts = []; let lose; let signingIn = false;
+  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'test', name: 'test', host: 'test' }, release: async () => release,
+    changed: () => undefined, healthInterval: 60000, backoff: 1, connectStall: 100,
+    connect: async options => {
+      attempts.push(options.independent);
+      if (signingIn) { options.authentication('key-accepted'); await delay(400, undefined, { signal: options.signal }); }
+      else if (attempts.length > 1 && !options.independent) await delay(30000, undefined, { signal: options.signal });
+      const exit = deferred(); lose = exit.resolve; options.progress('runtime');
+      return { instance: 'runtime', exited: exit.promise, health: async () => ({ ready: true, instance: 'runtime' }),
+        forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }), close: async () => exit.resolve() };
+    },
+  });
+  t.after(async () => { await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  connection.acquire(1, true); await until(() => connection.snapshot().generation === 1);
+  lose(); await until(() => connection.snapshot().generation === 2);
+  assert.deepEqual(attempts, [false, false, true]);
+  signingIn = true; lose(); await until(() => connection.snapshot().generation === 3);
+  assert.deepEqual(attempts, [false, false, true, false], 'a sign-in waiting on a person is not cut short');
+});
+
 test('transport exit cancels a pending health check and enters transport recovery', async t => {
   const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

@@ -21,6 +21,9 @@ export function localMachine(status: BackendStatus, name: string): Machine {
 }
 
 export function remotePresentation(connection: RemoteConnectionStatus): Pick<Machine, 'conn' | 'status' | 'last' | 'busy' | 'error' | 'backgroundSession'> {
+  // A brief stall keeps the workspace open; the connection resumes or reconnects by itself.
+  if (connection.phase === 'ready' && connection.transport === 'unresponsive') return { conn: 'live', status: 'Slow connection',
+    ...(connection.windowsSession === 'background' ? { backgroundSession: true } : {}) };
   if (connection.phase === 'ready') return connection.windowsSession === 'background'
     ? { conn: 'live', status: 'Ready · no Windows sign-in', backgroundSession: true } : { conn: 'live', status: 'Ready to work' };
   if (connection.updateWaiting) return { conn: 'idle', busy: { step: 'Waiting to update the engine' } };
