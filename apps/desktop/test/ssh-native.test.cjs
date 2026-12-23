@@ -68,10 +68,10 @@ test('native SSH follows config for trust, keys, jumps, agents, forwards and mul
     await writeFile(config, `${prefix}Host target jump\n HostName 127.0.0.1\n Port ${port}\n User ${userInfo().username}\n IdentityFile ${root}/${identity}\n IdentitiesOnly yes\n IdentityAgent ${agentPath}\n UserKnownHostsFile ${knownHosts}\n StrictHostKeyChecking ask\n FingerprintHash md5\n NumberOfPasswordPrompts 2\n ExitOnForwardFailure yes\n${forwarding === null ? '' : ` ForwardAgent ${forwarding}\n`}Host target\n ProxyJump jump\n`);
   }
   await writeConfig(); const challenges = [];
-  async function connect(command, interactive = true, answer = challenge => challenge.kind === 'credential' ? 'fixture-passphrase' : 'yes', overrides = {}, authentication = []) {
+  async function connect(command, interactive = true, answer = challenge => challenge.kind === 'credential' ? 'fixture-passphrase' : 'yes', overrides = {}, authentication = [], independent = false, signal = AbortSignal.timeout(10000)) {
     const session = await spawnSsh({ id: 'fixture', name: 'fixture', host: 'target', configFile: config, ...overrides }, command,
-      async challenge => { challenges.push(challenge); return answer(challenge); }, interactive, AbortSignal.timeout(10000), require.resolve('../dist/remote/askpass-helper.js'),
-      state => authentication.push({ state, at: Date.now() }));
+      async challenge => { challenges.push(challenge); return answer(challenge); }, interactive, signal, require.resolve('../dist/remote/askpass-helper.js'),
+      state => authentication.push({ state, at: Date.now() }), process.env, independent);
     sessions.push(session); let output = ''; session.child.stdout.on('data', bytes => { output += bytes; }); await session.exited; await session.stop(); return { output, diagnostics: session.diagnostics(), code: session.child.exitCode, signal: session.child.signalCode, authentication: authentication.map(value => value.state) };
   }
   const initialConnection = await connect('printf SSH_FIXTURE_OK');
@@ -186,6 +186,13 @@ test('native SSH follows config for trust, keys, jumps, agents, forwards and mul
   // A multiplexed session is authenticated by the existing master without a new login.
   assert.equal(multiplexed.output, 'MUX_OK'); assert.deepEqual(multiplexed.authentication, ['authenticated']);
   assert.equal(master.exitCode, null); await run('ssh', ['-F', config, '-S', controlPath, '-O', 'check', 'jump']);
+  // A master whose network died still accepts sessions but never answers them.
+  // An independent attempt must bypass it for the ProxyJump client as well.
+  master.kill('SIGSTOP');
+  const stalled = await connect('printf UNEXPECTED', false, undefined, {}, [], false, AbortSignal.timeout(1500));
+  assert.equal(stalled.output, ''); assert.deepEqual(stalled.authentication, [], 'a dead master reports no login progress');
+  assert.equal((await connect('printf INDEPENDENT_OK', false, undefined, {}, [], true)).output, 'INDEPENDENT_OK');
+  master.kill('SIGCONT');
   const masterExited = new Promise(resolve => master.once('close', resolve)); master.kill('SIGTERM'); await masterExited;
   // Configured AddKeysToAgent ask is a confirmation, not a password prompt.
   await run('ssh-add', ['-D'], { ...process.env, SSH_AUTH_SOCK: agentPath });

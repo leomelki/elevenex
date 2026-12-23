@@ -41,7 +41,7 @@ export async function sshExecutable(environment: NodeJS.ProcessEnv, platform: No
 
 /** OpenSSH owns configuration; these arguments only reserve the app's stdio session. */
 export async function spawnSsh(host: RemoteHost, command: string, ask: Ask, interactive: boolean, signal: AbortSignal, helper: string,
-  authentication?: (state: SshAuthentication) => void, environment: NodeJS.ProcessEnv = process.env): Promise<{
+  authentication?: (state: SshAuthentication) => void, environment: NodeJS.ProcessEnv = process.env, independent = false): Promise<{
   child: ChildProcessWithoutNullStreams; exited: Promise<void>; diagnostics(): string; stop(): Promise<void>;
 }> {
   for (const file of [host.identityFile, host.configFile]) if (file) await access(file);
@@ -61,7 +61,17 @@ export async function spawnSsh(host: RemoteHost, command: string, ask: Ask, inte
     // Reusing an existing ControlPath is safe. Publishing a shared master here
     // would let stopping this app's process kill other windows or terminal work.
     if (!interactive) args.push('-o', 'BatchMode=yes');
-    if (host.configFile) {
+    // A dead shared master cannot be bypassed with -o alone: OpenSSH starts the
+    // ProxyJump client with only -F. Put the override before the user's settings,
+    // where the first value wins, for both clients. Win32-OpenSSH has no masters.
+    if (independent && process.platform !== 'win32') {
+      const config = join(directory, 'config');
+      const selected = join(directory, 'selected');
+      if (host.configFile) await symlink(resolve(host.configFile), selected);
+      const sources = host.configFile ? [selected] : ['~/.ssh/config', '/etc/ssh/ssh_config'];
+      await writeFile(config, `Host *\n ControlPath none\n${sources.map(source => `Include ${includePath(source)}\n`).join('')}`, { mode: 0o600 });
+      args.push('-F', config);
+    } else if (host.configFile) {
       const config = join(directory, 'config');
       // ProxyJump embeds -F in a shell command without quoting its pathname on
       // some clients. A symlink preserves the selected file without depending

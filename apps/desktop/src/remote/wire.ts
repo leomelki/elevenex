@@ -149,6 +149,9 @@ export class Wire extends EventEmitter {
 }
 
 const CHUNK_BYTES = 64 * 1024;
+/** The opener waits a network round trip; the accepting side only dials its own target. */
+const OPEN_TIMEOUT = 30_000;
+const ACCEPT_TIMEOUT = 10_000;
 const WINDOW_BYTES = 512 * 1024;
 interface SocketChannel {
   appBinary: boolean;
@@ -212,11 +215,11 @@ export class SocketChannels {
 
   open(socket: Socket, port: number, onOpen?: (available: boolean) => void, host?: string, appBinary = false): void {
     const id = ++this.sequence;
-    if (this.attach(id, socket, onOpen, appBinary)) this.send({ type: 'open', id, port, ...(appBinary ? { appBinary: true } : {}), ...(host === undefined ? {} : { host }) });
+    if (this.attach(id, socket, onOpen, appBinary, OPEN_TIMEOUT)) this.send({ type: 'open', id, port, ...(appBinary ? { appBinary: true } : {}), ...(host === undefined ? {} : { host }) });
   }
   openBrowser(socket: Socket, host: string, port: number, onOpen: (available: boolean) => void): void {
     const id = ++this.sequence;
-    if (this.attach(id, socket, onOpen)) this.send({ type: 'browser-open', id, host, port });
+    if (this.attach(id, socket, onOpen, false, OPEN_TIMEOUT)) this.send({ type: 'browser-open', id, host, port });
   }
   acceptBrowser(id: number, host: string, port: number, resolve: (host: string, port: number) => Promise<BrowserSocketTarget>): void {
     if (this.channels.has(id)) { this.wire.close(); return; }
@@ -268,11 +271,11 @@ export class SocketChannels {
       this.send({ type: 'data', id, data: entry.appBinary ? bytes : bytes.toString('base64') });
     }
   }
-  private attach(id: number, socket: Socket, onOpen?: (available: boolean) => void, appBinary = false): boolean {
+  private attach(id: number, socket: Socket, onOpen?: (available: boolean) => void, appBinary = false, timeout = ACCEPT_TIMEOUT): boolean {
     if (this.channels.size >= 64) { socket.destroy(); onOpen?.(false); this.send({ type: 'error', id }); return false; }
     if (appBinary) socket.setNoDelay(true);
     socket.allowHalfOpen = true; socket.pause();
-    const timer = setTimeout(() => this.closeChannel(id), 10_000);
+    const timer = setTimeout(() => this.closeChannel(id), timeout);
     const entry: SocketChannel = { appBinary, socket, timer, sent: 0, receiving: 0, opened: false, localEnded: false, remoteEnded: false, socketClosed: false, onOpen };
     this.channels.set(id, entry);
     socket.on('readable', () => this.pump(id, entry));

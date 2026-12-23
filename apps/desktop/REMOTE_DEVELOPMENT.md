@@ -94,7 +94,12 @@ Only the app's session requirements are supplied as command-line options:
 - `ControlMaster=no` prevents this owned process from publishing a shared master
   whose termination would disrupt other sessions. An existing configured
   ControlPath is reused normally; neither its master nor its listeners are
-  stopped by app disconnect. ControlPath and ControlPersist are not rewritten.
+  stopped by app disconnect. ControlPath and ControlPersist are not rewritten,
+  except when a background reconnect makes no SSH progress: a master whose network
+  died accepts sessions without answering them. The next attempt then uses a private
+  config that sets `ControlPath none` before including the user's settings, so the
+  ProxyJump client bypasses the dead master too. Attempts alternate with increasing
+  waits (from 10 seconds) and never interrupt a sign-in that has started.
 - Background restoration adds `BatchMode=yes` and denies UI prompts. Explicit
   connect/retry retains the user's BatchMode. Interactive asks use the app's
   SSH_ASKPASS broker; the real DISPLAY environment is preserved.
@@ -530,7 +535,11 @@ setup stages, downloads, bridge requests and application health.
 Health replies share the SSH stream with forwarded data, so on a slow link they
 can queue behind a transcript or media transfer. While a connected transport
 keeps delivering bytes, a delayed health reply logs `delayed` and keeps the
-transport for up to 60 seconds; a silent transport or a longer delay reconnects.
+transport for up to 60 seconds. A silent transport is kept through about 15
+seconds of missed replies, because mobile links often pause and then resume the
+same TCP stream. After an address change or wake that window is about 9 seconds.
+Meanwhile the snapshot stays `ready` with `transport: 'unresponsive'`, shown as
+"Slow connection". Backend requests allow 30 seconds so that they outlive a stall.
 Intentional pause/disconnect publishes the owning window's state before socket
 cleanup or settings writes finish. That window reports no authenticated transport
 and its saved forwards report `stopped`; another window sharing the host can

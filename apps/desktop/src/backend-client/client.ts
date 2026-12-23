@@ -125,7 +125,7 @@ export class BackendClient {
     if (window.state.scope.id !== scopeId) return Promise.resolve(stale());
     if (window.pending) return window.pending.result;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), 20000);
     const target = window.target;
     const result = (async (): Promise<BackendResult<BackendInfo>> => {
       try {
@@ -180,7 +180,9 @@ export class BackendClient {
     key: string | null,
     mutation: boolean,
     operation: (endpoint: BackendEndpoint, signal: AbortSignal) => Promise<T>,
-    timeoutMs: number | null = 10000,
+    // Outlive a stall that the SSH transport survives, so a pause on a mobile
+    // link does not turn a pending mutation into an unknown outcome.
+    timeoutMs: number | null = 30000,
     ownerSignal?: AbortSignal,
   ): Promise<BackendResult<T>> {
     this.refresh(windowId);

@@ -23,6 +23,12 @@ export interface ConnectionOptions {
   readonly retryWindow?: number;
   /** How long health may stay delayed while the transport still delivers bytes. */
   readonly delayedHealthWindow?: number;
+  /** How long a connected transport may stay silent after a missed health reply. */
+  readonly silentHealthWindow?: number;
+  /** Deadline of an ordinary health check. */
+  readonly healthTimeout?: number;
+  /** How long a background reconnect may show no SSH progress before trying another path. */
+  readonly connectStall?: number;
   readonly now?: () => number;
   /** Overrides the sign-in deadline; tests use it to observe expiry. */
   readonly authenticationTimeout?: number;
@@ -34,6 +40,15 @@ export interface ConnectionOptions {
   readonly localNetwork?: (target: LocalNetworkTarget, signal: AbortSignal) => Promise<void>;
 }
 
+const HEALTH_TIMEOUT = 4000;
+/** While stalled, one longer check accepts a reply that a mobile link delivers late. */
+const STALLED_HEALTH_TIMEOUT = 10_000;
+const STALLED_HEALTH_INTERVAL = 1000;
+/** Mobile handovers and radio wakeups commonly pause traffic for several seconds. */
+const SILENT_HEALTH_WINDOW = 12_000;
+/** After an address change or wake the old socket is probably dead, so decide sooner. */
+const CHANGED_NETWORK_WINDOW = 5000;
+const CONNECT_STALL = 10_000;
 /** Ordinary agent and hardware signing finishes well within this delay. */
 const SLOW_SIGN_IN_NOTICE = 3000;
 // Hedged: the wait is usually a confirmation outside the app, but can be a slow
@@ -51,6 +66,8 @@ class SignInProgress {
   constructor(private readonly notice: (slow: boolean) => void, private readonly suppressed: () => boolean) {}
   /** The server accepted a key and the login has not finished. */
   get afterKeyAccepted(): boolean { return this.state === 'key-accepted'; }
+  /** No server, including a jump host, has started a login yet. */
+  get waitingForServer(): boolean { return this.state === 'connecting'; }
   update(state: SshAuthentication): void {
     this.state = state;
     if (state !== 'key-accepted') { this.finish(); return; }
@@ -82,6 +99,8 @@ export class RemoteConnection {
   private loop: Promise<void> | undefined;
   private wakeup: AbortController | undefined;
   private paused = false;
+  /** The network changed since the last successful health check. */
+  private networkSuspect = false;
   private outageStarted: number | undefined;
   private interactiveOwner: number | undefined;
   private requestedInteractiveOwner: number | undefined;
@@ -171,6 +190,7 @@ export class RemoteConnection {
   }
   networkChanged(): void {
     if (!this.active) return;
+    this.networkSuspect = true;
     // Only the clock stop resumes automatically. Authentication/trust failures wait for a person.
     if (this.status.retryStoppedAt !== undefined) {
       this.paused = false; this.outageStarted = undefined;
@@ -235,6 +255,8 @@ export class RemoteConnection {
   }
   private async coordinate(signal: AbortSignal): Promise<void> {
     let attempt = 0;
+    let connectedBefore = false;
+    let connectStalls = 0;
     while (!signal.aborted && this.active && !this.paused) {
       this.interactiveOwner = this.requestedInteractiveOwner;
       this.requestedInteractiveOwner = undefined;
@@ -242,6 +264,7 @@ export class RemoteConnection {
       this.attemptInteractive = interactive;
       let stage: RemoteStage = 'authentication';
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let stallTimer: ReturnType<typeof setTimeout> | undefined;
       const deadline = new AbortController();
       const setupSignal = AbortSignal.any([signal, deadline.signal]);
       // A login stalled after key acceptance usually waits on a confirmation the
@@ -266,8 +289,18 @@ export class RemoteConnection {
         const release = await this.options.release();
         this.log(stage, 'revision', `Expected backend revision ${release.version}; attempt ${attempt}.`);
         setupSignal.throwIfAborted();
+        // A shared SSH master whose network died accepts new sessions but never
+        // answers them until its own keepalive expires, often after 90 seconds.
+        // Alternate with an independent connection; longer waits still let a
+        // slow network or proxy finish. A sign-in in progress is never cut short.
+        const independent = !interactive && connectStalls % 2 === 1;
+        if (connectedBefore && !interactive) stallTimer = setTimeout(() => {
+          if (stage !== 'authentication' || !signIn.waitingForServer) return;
+          connectStalls++;
+          deadline.abort(failure('authentication', 'timeout', 'The server is not answering yet. Trying again.', 'retry', true));
+        }, Math.min(60_000, (this.options.connectStall ?? CONNECT_STALL) * 2 ** Math.floor(connectStalls / 2)));
         const transport = await (this.options.connect ?? connectRemote)({
-          remoteShell: this.remoteShell, host: this.options.host, root: this.options.root, helper: this.options.helper, environment: this.options.environment, release, signal: setupSignal, interactive, ask: this.ask, authentication, prepareArchive: this.options.prepareArchive, developmentNamespace: this.options.developmentNamespace, allowBackgroundSession: this.backgroundSession,
+          remoteShell: this.remoteShell, host: this.options.host, root: this.options.root, helper: this.options.helper, environment: this.options.environment, release, signal: setupSignal, interactive, independent, ask: this.ask, authentication, prepareArchive: this.options.prepareArchive, developmentNamespace: this.options.developmentNamespace, allowBackgroundSession: this.backgroundSession,
           progress: (next, value) => {
             if (setupSignal.aborted) return;
             if (stage !== next) { stage = next; resetDeadline(stage); this.log(stage, 'stage', `Remote ${stage} started.`); }
@@ -304,6 +337,7 @@ export class RemoteConnection {
         this.interactiveOwner = undefined;
         this.requestedInteractiveOwner = undefined;
         this.outageStarted = undefined;
+        connectedBefore = true; connectStalls = 0; this.networkSuspect = false;
         this.log('application', 'ready', 'Remote application readiness verified.');
         this.publish({ ...this.status, phase: 'ready', stage: 'application', authenticated: true, transport: 'healthy', application: 'ready',
           generation: this.status.generation + 1, instanceId: ready.instance, failure: null, progress: null, retryAt: null, retryStoppedAt: undefined, unreachableSince: undefined, updateWaiting: undefined,
@@ -320,25 +354,45 @@ export class RemoteConnection {
         let delayedSince: number | undefined;
         while (!signal.aborted) {
           this.wakeup = new AbortController();
-          await delay(this.options.healthInterval ?? 5000, undefined, { signal: AbortSignal.any([connected, this.wakeup.signal]) }).catch(() => undefined);
+          const interval = this.options.healthInterval ?? 5000;
+          await delay(delayedSince === undefined ? interval : Math.min(interval, STALLED_HEALTH_INTERVAL), undefined, { signal: AbortSignal.any([connected, this.wakeup.signal]) }).catch(() => undefined);
           connected.throwIfAborted();
           const checkedAt = Date.now();
           let current: { ready: boolean; instance: string };
-          try { current = await this.check(transport, url, release.version, connected); }
+          const suspect = this.networkSuspect;
+          const timeout = this.options.healthTimeout ?? HEALTH_TIMEOUT;
+          try { current = await this.check(transport, url, release.version, connected,
+            delayedSince === undefined || suspect ? timeout : Math.max(timeout, this.options.healthTimeout ?? STALLED_HEALTH_TIMEOUT)); }
           catch (error) {
             connected.throwIfAborted();
             // Health replies share the SSH stream with bulk frames. On a slow
             // link they can queue behind a transcript or media transfer for
             // longer than the check timeout. Closing that live transport would
-            // discard the transfer and repeat the resync that saturated it, so
-            // only a silent transport, or a delay past the grace window, is lost.
-            const delivering = (transport.receivedAt?.() ?? 0) > checkedAt;
+            // discard the transfer and repeat the resync that saturated it. A
+            // mobile link can also go silent briefly and then resume the same
+            // TCP stream. Only a longer silence or delay means it is lost.
+            const problem = asFailure(error, 'application');
+            const receivedAt = transport.receivedAt?.() ?? 0;
+            const delivering = receivedAt > checkedAt;
+            const firstDelay = delayedSince === undefined;
             delayedSince ??= checkedAt;
-            if (!delivering || !asFailure(error, 'application').transient || Date.now() - delayedSince > (this.options.delayedHealthWindow ?? 60_000)) throw error;
-            if (delayedSince === checkedAt) this.log('application', 'delayed', 'The remote health reply was delayed behind other transfers. Keeping the active SSH transport.');
+            const silentFor = Date.now() - Math.max(receivedAt, delayedSince);
+            const silentWindow = Math.min(this.options.silentHealthWindow ?? SILENT_HEALTH_WINDOW, this.networkSuspect ? CHANGED_NETWORK_WINDOW : Infinity);
+            const waiting = delivering || problem.code === 'timeout' && silentFor <= silentWindow;
+            if (!waiting || !problem.transient || Date.now() - delayedSince > (this.options.delayedHealthWindow ?? 60_000)) throw error;
+            if (firstDelay) {
+              this.log('application', 'delayed', 'The remote health reply was delayed. Keeping the active SSH transport.');
+              this.publish({ ...this.status, transport: 'unresponsive' });
+            }
             continue;
           }
-          delayedSince = undefined;
+          // A reply to a check that began before the change proves nothing about it.
+          if (suspect) this.networkSuspect = false;
+          if (delayedSince !== undefined) {
+            delayedSince = undefined;
+            this.log('application', 'resumed', 'The remote connection is responding again.');
+            this.publish({ ...this.status, transport: 'healthy' });
+          }
           if (current.instance !== this.status.instanceId) throw failure('application', 'unavailable', 'The remote runtime restarted. Reconnect and reconcile the selected task and session.', 'retry', true);
           if (Date.now() - connectedAt > 60_000) attempt = 0;
         }
@@ -362,6 +416,7 @@ export class RemoteConnection {
           transport: 'unresponsive', application: 'unavailable', failure: problem, progress: null, retryAt: null, unreachableSince: this.outageStarted, retryStoppedAt: stopped ? now : undefined, updateWaiting: undefined, slowSignIn: undefined });
       } finally {
         if (timer) clearTimeout(timer);
+        if (stallTimer) clearTimeout(stallTimer);
         signIn.finish();
         this.forcePendingUpdate = undefined;
         this.forcedInstance = undefined;
@@ -389,8 +444,9 @@ export class RemoteConnection {
     }
   }
 
-  private async check(transport: RemoteTransport, url: string, version: string, signal: AbortSignal): Promise<{ ready: boolean; instance: string }> {
-    const healthSignal = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
+  private async check(transport: RemoteTransport, url: string, version: string, signal: AbortSignal, timeout = HEALTH_TIMEOUT): Promise<{ ready: boolean; instance: string }> {
+    const deadline = AbortSignal.timeout(timeout);
+    const healthSignal = AbortSignal.any([signal, deadline]);
     try {
       const health = await transport.health(healthSignal);
       if (!health.ready) throw new Error('Application unavailable');
@@ -401,7 +457,7 @@ export class RemoteConnection {
       return health;
     } catch (error) {
       if (error instanceof Error && 'failure' in error) throw error;
-      throw failure('application', 'unavailable', 'The remote application is not responding through the SSH transport. Reconnecting to check it again.', 'retry', true);
+      throw failure('application', deadline.aborted ? 'timeout' : 'unavailable', 'The remote application is not responding through the SSH transport. Reconnecting to check it again.', 'retry', true);
     }
   }
 }

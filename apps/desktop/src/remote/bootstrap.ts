@@ -55,6 +55,8 @@ export interface ConnectOptions {
   readonly allowBackgroundSession?: boolean;
   /** The local environment for OpenSSH and the config commands it runs; defaults to process.env. */
   readonly environment?: (signal: AbortSignal) => Promise<NodeJS.ProcessEnv>;
+  /** Bypass shared SSH masters for this attempt. */
+  readonly independent?: boolean;
   /** Process boundary injection for native failure-path tests; never exposed over IPC. */
   readonly spawn?: typeof spawnSsh;
   /** Classifies a macOS Local Network privacy block from SSH output; injectable for tests. */
@@ -100,7 +102,7 @@ async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'win
     ? await bootstrapWindowsScript(options.release, nonce, options.developmentNamespace, options.interactive, options.allowBackgroundSession)
     : await bootstrapScript(options.release, nonce, !options.developmentNamespace, options.developmentNamespace, options.interactive);
   const ssh = await Promise.resolve(options.environment?.(signal)).then(environment =>
-    (options.spawn ?? spawnSsh)(options.host, command, options.ask, options.interactive, signal, options.helper, options.authentication, environment)).catch((error: unknown) => {
+    (options.spawn ?? spawnSsh)(options.host, command, options.ask, options.interactive, signal, options.helper, options.authentication, environment, options.independent)).catch((error: unknown) => {
     if (error instanceof RemoteError) throw error;
     throw sshFailure(error instanceof Error ? error.message : '', 'authentication');
   });

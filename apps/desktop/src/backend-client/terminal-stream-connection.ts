@@ -45,7 +45,7 @@ export function connectTerminalStream(
     url.search = new URLSearchParams({ agentTerminals: '1', taskId: String(target.taskId), terminalId: String(target.terminalId), after: String(target.after),
       ...(target.generation ? { generation: target.generation } : {}) }).toString();
     let socket: WebSocket;
-    try { socket = new WebSocket(url, { headers: endpoint.headers, perMessageDeflate: false, maxPayload: 1024 * 1024, handshakeTimeout: 10000, followRedirects: false }); }
+    try { socket = new WebSocket(url, { headers: endpoint.headers, perMessageDeflate: false, maxPayload: 1024 * 1024, handshakeTimeout: 20000, followRedirects: false }); }
     catch { release(); return unavailable(); }
     let closed = false, ready = false, sentInput = 0, ackInput = 0, delivery = 0, acknowledged = 0, cursor = target.after;
     const report = (diagnostic: TerminalStreamDiagnostic) => {
@@ -61,7 +61,7 @@ export function connectTerminalStream(
     const inputSizes = new Map<number, number>(); let pendingBytes = 0;
     let settle!: (value: BackendResult<{ readonly accepted: true }>) => void;
     const result = new Promise<BackendResult<{ readonly accepted: true }>>(resolve => { settle = resolve; });
-    const deadline = setTimeout(() => stream.close(true), 10000);
+    const deadline = setTimeout(() => stream.close(true), 20000);
     let lastActivity = Date.now();
     // The server pings even when output/metadata is unchanged. A broken tunnel
     // or wedged engine must not leave an apparently live input sink forever.
