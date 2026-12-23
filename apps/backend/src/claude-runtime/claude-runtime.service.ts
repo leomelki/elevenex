@@ -174,7 +174,14 @@ import {
   ClaudeToolInteractionSummary,
 } from './claude-runtime.types.js';
 import { ClaudeChildTranscriptStore } from './claude-subagent-history.js';
-import { ClaudeSdkChildHistory, SDK_CHILD_PAGE_SIZE } from './claude-sdk-child-history.js';
+import { ClaudeSdkChildHistory, SDK_CHILD_PAGE_SIZE, type ClaudeSdkSource } from './claude-sdk-child-history.js';
+import {
+  claudeConfigDirectory,
+  ClaudeTranscriptLocator,
+  transcriptConfigDirectory,
+  type ClaudeLaunchTarget,
+} from './claude-transcript-locator.js';
+import { ClaudeTranscriptStore, parseTranscriptLines } from './claude-transcript-store.js';
 import {
   claudeVersionAtLeast,
   claudeAgentReceipt,
@@ -634,7 +641,21 @@ export class ClaudeRuntimeService
     number,
     { session: string; at: number; promise: Promise<readonly string[]> }
   >();
-  private readonly transcriptPaths = new Map<string, string>();
+  private readonly transcripts = new ClaudeTranscriptLocator({
+    launchEnvironment: (worktreePath) =>
+      buildAugmentedEnvAsync(process.env, worktreePath),
+    rememberedDirectories: () =>
+      this.settingsService.getClaudeConfigDirectories(),
+    rememberDirectory: (directory) => {
+      void this.settingsService
+        .rememberClaudeConfigDirectory(directory)
+        .catch((error) =>
+          this.logger.warn(
+            `Could not save the Claude config folder: ${String(error)}`,
+          ),
+        );
+    },
+  });
   private readonly activeRuns = new Map<number, ActiveRunState>();
   private readonly rewinding = new Set<number>();
   private readonly sessionRuntimes = new Map<number, ClaudeSessionRuntime>();
@@ -937,9 +958,11 @@ export class ClaudeRuntimeService
       return previous.promise;
     const generation = this.sessionGenerations.get(sessionId) ?? 0;
     const promise = (async () => {
-      const ids = await listSubagents(nativeSession, {
-        dir: session.transcriptWorktreePath ?? session.worktreePath,
-      });
+      const dir = session.transcriptWorktreePath ?? session.worktreePath;
+      const ids = await listSubagents(
+        nativeSession,
+        this.sdkSource(dir, await this.transcripts.find(dir, nativeSession)),
+      );
       const current = () => this.runtimeStates.get(sessionId) === state &&
         generation === (this.sessionGenerations.get(sessionId) ?? 0);
       if (!current()) return [];
@@ -1045,13 +1068,16 @@ export class ClaudeRuntimeService
         }
       }
       if (!messages) {
-        const dir = session.transcriptWorktreePath ?? session.worktreePath;
+        const source = this.sdkSource(
+          session.transcriptWorktreePath ?? session.worktreePath,
+          ref.transcriptPath,
+        );
         if (options.paged) {
           if (boundary) throw new Error('The previous native transcript is no longer available.');
-          ({ messages, currentNativePage, nextNativePage } = await this.sdkChildHistory.read(session.claudeSessionId, id, dir, options.page));
+          ({ messages, currentNativePage, nextNativePage } = await this.sdkChildHistory.read(session.claudeSessionId, id, source, options.page));
         } else {
           // Keep the first-message window used by existing API consumers.
-          messages = await getSubagentMessages(session.claudeSessionId, id, { dir, limit: SDK_CHILD_PAGE_SIZE + 1 });
+          messages = await getSubagentMessages(session.claudeSessionId, id, { ...source, limit: SDK_CHILD_PAGE_SIZE + 1 });
           if (messages.length > SDK_CHILD_PAGE_SIZE) {
             retention = 'partial';
             messages = messages.slice(0, SDK_CHILD_PAGE_SIZE);
@@ -1257,7 +1283,7 @@ export class ClaudeRuntimeService
       worktreePath: session.worktreePath,
       claudeSessionId,
       transcriptPath: claudeSessionId
-        ? await this.findTranscriptPath(
+        ? await this.transcripts.find(
             session.transcriptWorktreePath ?? session.worktreePath,
             claudeSessionId,
           )
@@ -1363,7 +1389,7 @@ export class ClaudeRuntimeService
     await this.prewarmInFlight.get(sessionId);
     await this.sessionRuntimeCreateInFlight.get(sessionId)?.catch(() => undefined);
     const dir = session.transcriptWorktreePath ?? session.worktreePath;
-    const transcriptPath = await this.findTranscriptPath(dir, session.claudeSessionId);
+    const transcriptPath = await this.transcripts.find(dir, session.claudeSessionId);
 
     if (!transcriptPath) {
       throw new NotFoundException('Claude transcript not found.');
@@ -1388,7 +1414,8 @@ export class ClaudeRuntimeService
     // The SDK copies through an inclusive UUID. Fork the prefix and keep the
     // original transcript intact, including its file history.
     const upToMessageId = this.findPreviousTranscriptMessageId(records, targetIndex);
-    const rewound = upToMessageId ? await forkSession(session.claudeSessionId, { dir, upToMessageId, title: session.name ?? undefined }) : null;
+    if (upToMessageId) await this.assertResumable(session.worktreePath, transcriptPath);
+    const rewound = upToMessageId ? await forkSession(session.claudeSessionId, { ...this.sdkSource(dir, transcriptPath), upToMessageId, title: session.name ?? undefined }) : null;
     if (upToMessageId && (!rewound?.sessionId || rewound.sessionId === session.claudeSessionId))
       throw new Error('Claude did not create the edited conversation.');
 
@@ -1437,8 +1464,9 @@ export class ClaudeRuntimeService
       throw new NotFoundException('Claude session not found.');
     }
 
-    const transcriptPath = await this.findTranscriptPath(
-      session.transcriptWorktreePath ?? session.worktreePath,
+    const dir = session.transcriptWorktreePath ?? session.worktreePath;
+    const transcriptPath = await this.transcripts.find(
+      dir,
       session.claudeSessionId,
     );
     if (!transcriptPath) {
@@ -1499,8 +1527,9 @@ export class ClaudeRuntimeService
       };
     }
 
+    await this.assertResumable(session.worktreePath, transcriptPath);
     const result = await forkSession(session.claudeSessionId, {
-      dir: session.transcriptWorktreePath ?? session.worktreePath,
+      ...this.sdkSource(dir, transcriptPath),
       upToMessageId,
       title: request.childSessionName,
     });
@@ -1818,8 +1847,7 @@ export class ClaudeRuntimeService
     const native = await this.sessionRuntimes.get(sessionId)?.supportedCommands().catch(() => undefined);
     const metadata = this.runtimeStates.get(sessionId)?.sessionMetadata;
     const { worktreePath } = await this.sessionsService.findOne(sessionId);
-    const config = process.env['CLAUDE_CONFIG_DIR']?.trim() || join(homedir(), '.claude');
-    const roots = [join(config, 'skills'), join(worktreePath, '.claude', 'skills')];
+    const roots = [join(claudeConfigDirectory(), 'skills'), join(worktreePath, '.claude', 'skills')];
     const descriptions = new Map<string, string>();
     for (const root of roots) {
       signal.throwIfAborted();
@@ -2322,7 +2350,7 @@ export class ClaudeRuntimeService
     // relative edit paths for permission diff previews.
     state.worktreePath = session.worktreePath;
 
-    await this.rebindTranscript(sessionId, session);
+    await this.prepareTranscript(sessionId, session);
     const canUseTool = this.createCanUseTool(sessionId, state);
     const onElicitation = this.createOnElicitation(sessionId, state);
     const options = await this.buildQueryOptions(
@@ -7998,7 +8026,7 @@ export class ClaudeRuntimeService
     claudeSessionId: string,
     interactionsByToolUseId: Map<string, ClaudeToolInteractionSummary>,
   ): Promise<ClaudeTranscriptItem[]> {
-    const transcriptPath = await this.findTranscriptPath(
+    const transcriptPath = await this.transcripts.find(
       worktreePath,
       claudeSessionId,
     );
@@ -8959,29 +8987,77 @@ export class ClaudeRuntimeService
     }
   }
 
-  private async rebindTranscript(
+  /**
+   * Makes the saved conversation available where Claude resumes it. Moving to
+   * another checkout copies it within its config folder. It never moves between
+   * config folders, which usually belong to different accounts.
+   */
+  private async prepareTranscript(
     sessionId: number,
     session: AgentRuntimeSession,
   ): Promise<void> {
-    if (
-      !session.claudeSessionId ||
-      session.claudeSessionId === '-1' ||
-      !session.transcriptWorktreePath ||
-      session.transcriptWorktreePath === session.worktreePath
-    )
-      return;
-    const source = await this.findTranscriptPath(
-      session.transcriptWorktreePath,
+    if (!session.claudeSessionId || session.claudeSessionId === '-1') return;
+    const savedWorktree = session.transcriptWorktreePath ?? session.worktreePath;
+    const moved = savedWorktree !== session.worktreePath;
+    const launch = await this.transcripts.launchTarget(session.worktreePath);
+    const source = await this.transcripts.find(
+      savedWorktree,
       session.claudeSessionId,
+      launch.configDirectory,
     );
-    if (!source)
+    if (!source) {
+      if (!moved) return;
       throw new ConflictException(
         'The saved conversation could not be found. Start a new session in this task.',
       );
-    const destination = this.getTranscriptPath(
-      session.worktreePath,
-      session.claudeSessionId,
+    }
+    this.assertSameConfigDirectory(source, launch);
+    if (!moved) return;
+    const destination = join(launch.projectDirectory, basename(source));
+    if (destination !== source)
+      await this.copyTranscript(source, destination, session.claudeSessionId);
+    await this.db
+      .update(schema.sessions)
+      .set({ transcriptWorktreePath: session.worktreePath })
+      .where(eq(schema.sessions.id, sessionId));
+    session.transcriptWorktreePath = session.worktreePath;
+  }
+
+  /** Claude resumes only conversations from the config folder it starts with. */
+  private async assertResumable(
+    worktreePath: string,
+    transcriptPath: string,
+  ): Promise<void> {
+    this.assertSameConfigDirectory(
+      transcriptPath,
+      await this.transcripts.launchTarget(worktreePath),
     );
+  }
+
+  private assertSameConfigDirectory(
+    transcriptPath: string,
+    launch: ClaudeLaunchTarget,
+  ): void {
+    const saved = transcriptConfigDirectory(transcriptPath);
+    if (saved !== launch.configDirectory)
+      throw new ConflictException(
+        `This conversation is saved in ${saved}, but Claude now uses ${launch.configDirectory}. Set CLAUDE_CONFIG_DIR back to that folder to continue it, or start a new session.`,
+      );
+  }
+
+  /** SDK helpers read this process's config folder. A workspace can use another. */
+  private sdkSource(dir: string, transcriptPath: string | null): ClaudeSdkSource {
+    return !transcriptPath ||
+      transcriptConfigDirectory(transcriptPath) === claudeConfigDirectory()
+      ? { dir }
+      : { dir, sessionStore: new ClaudeTranscriptStore(dirname(transcriptPath)) };
+  }
+
+  private async copyTranscript(
+    source: string,
+    destination: string,
+    claudeSessionId: string,
+  ): Promise<void> {
     await mkdir(dirname(destination), { recursive: true });
     // The persisted provenance is authoritative. A previous assignment may have
     // left an older copy here; replace it atomically before changing provenance.
@@ -8994,11 +9070,8 @@ export class ClaudeRuntimeService
     } finally {
       await rm(temporary, { force: true });
     }
-    const sourceChildren = join(dirname(source), session.claudeSessionId);
-    const destinationChildren = join(
-      dirname(destination),
-      session.claudeSessionId,
-    );
+    const sourceChildren = join(dirname(source), claudeSessionId);
+    const destinationChildren = join(dirname(destination), claudeSessionId);
     try {
       await cp(sourceChildren, destinationChildren, {
         recursive: true,
@@ -9007,104 +9080,12 @@ export class ClaudeRuntimeService
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    await this.db
-      .update(schema.sessions)
-      .set({ transcriptWorktreePath: session.worktreePath })
-      .where(eq(schema.sessions.id, sessionId));
-    session.transcriptWorktreePath = session.worktreePath;
-  }
-
-  private getTranscriptPath(
-    worktreePath: string,
-    claudeSessionId: string,
-  ): string {
-    return join(
-      homedir(),
-      '.claude',
-      'projects',
-      sanitizeClaudeProjectPath(worktreePath),
-      `${claudeSessionId}.jsonl`,
-    );
-  }
-
-  private async findTranscriptPath(
-    worktreePath: string,
-    claudeSessionId: string,
-  ): Promise<string | null> {
-    const key = JSON.stringify([worktreePath, claudeSessionId]);
-    const computedPath = this.getTranscriptPath(worktreePath, claudeSessionId);
-    if (await this.pathExists(computedPath)) {
-      return computedPath;
-    }
-
-    const resolvedPath = await this.resolveWorktreePath(worktreePath);
-    if (resolvedPath !== worktreePath) {
-      const resolvedComputedPath = this.getTranscriptPath(
-        resolvedPath,
-        claudeSessionId,
-      );
-      if (await this.pathExists(resolvedComputedPath)) {
-        return resolvedComputedPath;
-      }
-    }
-
-    // Prefer the current runtime directory even if an older fallback copy is
-    // still present after a transcript migration.
-    const cachedPath = this.transcriptPaths.get(key);
-    if (cachedPath && (await this.pathExists(cachedPath))) return cachedPath;
-    this.transcriptPaths.delete(key);
-
-    const projectsDir = join(homedir(), '.claude', 'projects');
-    try {
-      const entries = await readdir(projectsDir);
-      for (const entry of entries) {
-        const candidatePath = join(
-          projectsDir,
-          entry,
-          `${claudeSessionId}.jsonl`,
-        );
-        if (await this.pathExists(candidatePath)) {
-          if (this.transcriptPaths.size >= 256) {
-            this.transcriptPaths.delete(
-              this.transcriptPaths.keys().next().value!,
-            );
-          }
-          this.transcriptPaths.set(key, candidatePath);
-          return candidatePath;
-        }
-      }
-    } catch {
-      // projects directory doesn't exist or can't be read
-    }
-
-    return null;
-  }
-
-  private async resolveWorktreePath(worktreePath: string): Promise<string> {
-    try {
-      const resolved = resolve(worktreePath);
-      const real = await realpath(resolved);
-      return real.normalize('NFC');
-    } catch {
-      return worktreePath.normalize('NFC');
-    }
   }
 
   private async loadTranscriptRecords(
     transcriptPath: string,
   ): Promise<ClaudeTranscriptRecord[]> {
-    const raw = await readFile(transcriptPath, 'utf8');
-    const records: ClaudeTranscriptRecord[] = [];
-    for (const line of raw.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        records.push(JSON.parse(trimmed) as ClaudeTranscriptRecord);
-      } catch {
-        // Truncated line from an interrupted write — skip and recover what we can.
-      }
-    }
-    return records;
+    return parseTranscriptLines(await readFile(transcriptPath, 'utf8'));
   }
 
   private resetEphemeralRuntimeState(state: RuntimeState): void {
@@ -9212,17 +9193,6 @@ export class ClaudeRuntimeService
   }
 }
 
-const MAX_PROJECT_KEY_LENGTH = 200;
-
-function sanitizeClaudeProjectPath(worktreePath: string): string {
-  const encoded = worktreePath.normalize('NFC').replace(/[^a-zA-Z0-9]/g, '-');
-  if (encoded.length <= MAX_PROJECT_KEY_LENGTH) {
-    return encoded;
-  }
-  const hash = Math.abs(hashString(encoded)).toString(36);
-  return `${encoded.slice(0, MAX_PROJECT_KEY_LENGTH)}-${hash}`;
-}
-
 function normalizeToolResultContent(content: unknown): Pick<
   ClaudeTranscriptItem,
   'content' | 'images'
@@ -9305,15 +9275,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object'
     ? (value as Record<string, unknown>)
     : null;
-}
-
-function hashString(str: string): number {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = ((hash << 5) - hash + char) | 0;
-  }
-  return hash;
 }
 
 function flushIo(): Promise<void> {

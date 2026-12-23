@@ -25,6 +25,7 @@ import {
   DEFAULT_RUN_TIME_LIMIT_HOURS,
   MAX_RUN_TIME_LIMIT_HOURS,
   DEFAULT_SPEECH_TO_TEXT_SETTINGS,
+  MAX_CLAUDE_CONFIG_DIRECTORIES,
   DefaultAgentProvider,
   DefaultClaudeSessionSurface,
   LOCAL_WHISPER_MODELS,
@@ -112,6 +113,7 @@ export class SettingsService implements OnModuleInit {
   private defaultPresets: AgentModelPreset[] = [];
   private presetDefaultProvider: DefaultAgentProvider = DEFAULT_AGENT_PROVIDER;
   private lastUsedAgentConfig: LastUsedAgentConfig | null = null;
+  private claudeConfigDirectories: readonly string[] = [];
 
   private agentDefaultsCache: {
     models: AgentProviderPreferenceMap;
@@ -260,6 +262,44 @@ export class SettingsService implements OnModuleInit {
         set: { lastUsedAgentConfig: serialized },
       });
     this.lastUsedAgentConfig = config;
+  }
+
+  /** Custom Claude config folders with saved conversations, newest first. */
+  getClaudeConfigDirectories(): readonly string[] {
+    return this.claudeConfigDirectories;
+  }
+
+  async rememberClaudeConfigDirectory(directory: string): Promise<void> {
+    if (this.claudeConfigDirectories.includes(directory)) return;
+    // Update the cache first so parallel history reads write only once.
+    this.claudeConfigDirectories = [
+      directory,
+      ...this.claudeConfigDirectories,
+    ].slice(0, MAX_CLAUDE_CONFIG_DIRECTORIES);
+    const serialized = JSON.stringify(this.claudeConfigDirectories);
+    await this.db
+      .insert(schema.appSettings)
+      .values({
+        id: SINGLETON_SETTINGS_ID,
+        claudeConfigDirectories: serialized,
+      })
+      .onConflictDoUpdate({
+        target: schema.appSettings.id,
+        set: { claudeConfigDirectories: serialized },
+      });
+  }
+
+  private parseClaudeConfigDirectories(value: string | null): string[] {
+    try {
+      const directories: unknown = JSON.parse(value ?? '[]');
+      return Array.isArray(directories)
+        ? directories
+            .filter((item): item is string => typeof item === 'string')
+            .slice(0, MAX_CLAUDE_CONFIG_DIRECTORIES)
+        : [];
+    } catch {
+      return [];
+    }
   }
 
   private parseLastUsedAgentConfig(value: unknown): LastUsedAgentConfig | null {
@@ -702,6 +742,9 @@ export class SettingsService implements OnModuleInit {
   }
 
   private toResponse(row: typeof schema.appSettings.$inferSelect): AppSettings {
+    this.claudeConfigDirectories = this.parseClaudeConfigDirectories(
+      row.claudeConfigDirectories,
+    );
     this.lastUsedAgentConfig = null;
     if (row.lastUsedAgentConfig && row.lastUsedAgentConfig.length <= 8192) {
       try {

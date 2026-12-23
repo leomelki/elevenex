@@ -1,6 +1,8 @@
-import { getSubagentMessages, type SessionMessage } from '@anthropic-ai/claude-agent-sdk';
+import { getSubagentMessages, type GetSubagentMessagesOptions, type SessionMessage } from '@anthropic-ai/claude-agent-sdk';
 
 export const SDK_CHILD_PAGE_SIZE = 300;
+/** Where the SDK finds the parent conversation. */
+export type ClaudeSdkSource = Pick<GetSubagentMessagesOptions, 'sessionStore'> & { dir: string };
 interface Page {
   messages: SessionMessage[];
   currentNativePage: string;
@@ -13,12 +15,12 @@ export class ClaudeSdkChildHistory {
   private readonly latest = new Map<string, number>();
   private readonly pending = new Map<string, Promise<Page>>();
 
-  read(sessionId: string, agentId: string, dir: string, cursor?: string): Promise<Page> {
-    const key = JSON.stringify([sessionId, agentId, dir]);
+  read(sessionId: string, agentId: string, source: ClaudeSdkSource, cursor?: string): Promise<Page> {
+    const key = JSON.stringify([sessionId, agentId, source.dir]);
     const request = key + (cursor ?? '');
     const prior = this.pending.get(request);
     if (prior) return prior;
-    const fetch = (offset: number, limit: number) => getSubagentMessages(sessionId, agentId, { dir, offset, limit });
+    const fetch = (offset: number, limit: number) => getSubagentMessages(sessionId, agentId, { ...source, offset, limit });
     const read = this.page(key, cursor, fetch).finally(() => this.pending.delete(request));
     this.pending.set(request, read);
     return read;

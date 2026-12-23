@@ -74,6 +74,26 @@ these results; legacy calls before warm-up may still perform synchronous I/O.
 New Codex/Claude processes resolve their binary after
 environment warm-up; already running agents retain their process and environment.
 
+## Claude config folders
+
+Claude Code saves conversations under `CLAUDE_CONFIG_DIR`, or `~/.claude` when it
+is unset. The folder can differ between worktrees and change when the user
+switches accounts. `claude-runtime/claude-transcript-locator.ts` is the only place
+that resolves these paths. It mirrors the CLI, including relative folders,
+`CLAUDE_CODE_PROJECT_DIR_NAME` and the hash added to long project paths.
+
+- Lookups check the worktree's last launch folder, the backend's folder,
+  `~/.claude` and up to 16 remembered custom folders, in that order. A miss reads
+  the worktree environment once, then searches all project folders.
+- Folders that held a conversation are remembered in `app_settings`, so history
+  stays readable after `CLAUDE_CONFIG_DIR` changes. They are not sent to clients.
+- Conversations are never copied between config folders, which usually belong to
+  different accounts. Resuming, editing or forking one from another folder fails
+  with an explanation and keeps its history.
+- Agent SDK helpers only read the backend's folder. Pass them
+  `ClaudeTranscriptStore` for a conversation saved elsewhere. `getSessionMessages`
+  omits everything before a compaction, so it is only a last resort.
+
 ## Slow shells and resource tuning
 
 Warm global/worktree reads normally return the last successful environment immediately,

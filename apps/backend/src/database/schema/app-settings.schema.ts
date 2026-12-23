@@ -18,6 +18,9 @@ export const appSettings = sqliteTable('app_settings', {
   agentModelPresets: text('agent_model_presets'),
   // One bounded config snapshot; never promoted to an explicit preset default.
   lastUsedAgentConfig: text('last_used_agent_config'),
+  // JSON array of custom Claude config folders that held conversations. Keeps
+  // their history readable after CLAUDE_CONFIG_DIR changes. Never sent to clients.
+  claudeConfigDirectories: text('claude_config_directories'),
   sessionToolbarButtons: text('session_toolbar_buttons'),
   // Retain existing values for compatibility with older backend versions.
   maxWorktreesPerRepo: integer('max_worktrees_per_repo').notNull().default(5),
