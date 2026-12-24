@@ -128,6 +128,9 @@ test('Windows bootstrap transfers the complete immutable bridge as an exact-leng
   assert.ok(command.length < 8191, 'Windows cmd.exe command line limit');
   assert.ok(loader.includes('[byte[]]::new(' + payload.length + ')'));
   const script = gunzipSync(payload).toString('utf8');
+  // The console stream can hang on SSH pipes; the loader and archive must share one unbuffered reader.
+  assert.match(loader, /\$channel=\[IO\.FileStream\]::new\(\$handle,\[IO\.FileAccess\]::Read,1\)/);
+  assert.doesNotMatch(script, /OpenStandardInput|\$channel=/);
   const { modules, sources, clientId } = await remoteClientSources();
   const entries = [...script.matchAll(/^Write-Module '([^']+)' '([a-zA-Z0-9+/=]+)'$/gm)];
   assert.deepEqual(entries.map(match => match[1]), modules.map(name => name + '.js'));

@@ -34,13 +34,22 @@ public static class ElevenexRuntimeLauncher {
 
 /** Windows OpenSSH can invoke either cmd or PowerShell. The fixed UTF-16 loader fits
  * both command lines. It consumes exactly the gzip payload, leaving the SSH stream
- * at the archive header (or the bridge's first wire packet on a cached install). */
+ * at the archive header (or the bridge's first wire packet on a cached install).
+ *
+ * Windows PowerShell's console stream can wait forever on an SSH pipe when input
+ * arrives after the read starts, or partway through a large transfer. Read the
+ * same inherited handle through an unbuffered FileStream instead. The handle is
+ * not owned here: the bridge process inherits it once installation completes. */
 function command(size: number): string {
   const loader = `
 $ErrorActionPreference='Stop'
 try {
   if ([Environment]::OSVersion.Platform -ne 'Win32NT' -or $PSVersionTable.PSEdition -ne 'Desktop') { throw 'EX11_COMPATIBILITY: Windows PowerShell 5.1 is required.' }
-  $channel=[Console]::OpenStandardInput()
+  $console=[Console]::OpenStandardInput()
+  $field=$console.GetType().GetField('_handle',[Reflection.BindingFlags]'NonPublic,Instance')
+  if (!$field) { throw 'EX11_COMPATIBILITY: Windows PowerShell 5.1 on .NET Framework 4 is required.' }
+  $handle=[Microsoft.Win32.SafeHandles.SafeFileHandle]::new($field.GetValue($console).DangerousGetHandle(),$false)
+  $channel=[IO.FileStream]::new($handle,[IO.FileAccess]::Read,1)
   $payload=[byte[]]::new(${size})
   $position=0
   while ($position -lt $payload.Length) {
@@ -126,21 +135,10 @@ function Assert-Runtime([string]$path) {
     if ($file.Length -eq 0) { throw 'EX11_CONFIGURATION: Incomplete runtime installation.' }
   }
 }
-function Archive-Input {
-  # Windows PowerShell's console stream stops returning SSH pipe input partway
-  # through a large transfer, which stalls the archive indefinitely. Read the
-  # same inherited handle through an unbuffered FileStream. The handle is not
-  # owned here: the bridge process inherits it once installation completes.
-  $field=$channel.GetType().GetField('_handle',[Reflection.BindingFlags]'NonPublic,Instance')
-  if (!$field) { throw 'EX11_COMPATIBILITY: Windows PowerShell 5.1 on .NET Framework 4 is required.' }
-  $handle=[Microsoft.Win32.SafeHandles.SafeFileHandle]::new($field.GetValue($channel).DangerousGetHandle(),$false)
-  return [IO.FileStream]::new($handle,[IO.FileAccess]::Read,1)
-}
 function Read-Archive([string]$path) {
-  # Read from the original binary stream without buffering. Text readers buffer
+  # Continue on the loader's unbuffered $channel. Text readers buffer
   # past the LF and would discard the first compressed bytes or the first live
   # wire packet.
-  $channel=Archive-Input
   $header=[Text.StringBuilder]::new()
   while ($header.Length -lt 80) {
     $b=$channel.ReadByte()
