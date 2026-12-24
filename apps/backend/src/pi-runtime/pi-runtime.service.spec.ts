@@ -1217,7 +1217,7 @@ describe('PiRuntimeService lifecycle', () => {
     await service.onModuleDestroy();
   });
 
-  it('steers accepted Pi turns over native RPC without restarting or draining the local queue', async () => {
+  it.each(['preferSteering', 'requireSteering'] as const)('steers accepted Pi turns without draining the local queue (%s)', async mode => {
     const child = createPiProcess('/tmp/pi-session-1.jsonl', { holdPrompts: true });
     mockSpawn.mockReturnValue(child as never);
     const { service } = createService({ idleMs: '60000' });
@@ -1226,7 +1226,7 @@ describe('PiRuntimeService lifecycle', () => {
       await service.submitPrompt(1, 'Later', undefined, undefined, { queue: true });
       const accepted = jest.fn();
       await service.submitPrompt(1, 'Redirect', undefined, undefined, {
-        requireSteering: true, onAccepted: accepted,
+        [mode]: true, onAccepted: accepted,
       });
       expect(accepted).toHaveBeenCalledWith('steered');
       expect(await service.getRuntimeState(1)).toMatchObject({

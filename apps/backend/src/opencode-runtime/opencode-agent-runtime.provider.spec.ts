@@ -1176,6 +1176,7 @@ describe('OpenCode runtime lifecycle', () => {
       try {
         await f.provider.submitPrompt(1, 'Initial assignment');
         await tick();
+        await f.provider.submitPrompt(1, 'Later', undefined, undefined, { human: true, queue: true });
         const accepted = jest.fn();
         await f.provider.submitPrompt(1, 'Focus on the failing test', undefined, undefined, {
           preferSteering: true,
@@ -1186,11 +1187,11 @@ describe('OpenCode runtime lifecycle', () => {
             's', 'Focus on the failing test', expect.any(Object), { signal: expect.any(AbortSignal) },
           );
           expect(accepted).toHaveBeenCalledWith('steered');
-          expect((await f.provider.getRuntimeState(1)).pendingPrompts).toEqual([]);
+          expect((await f.provider.getRuntimeState(1)).pendingPrompts).toMatchObject([{ prompt: 'Later' }]);
         } else {
           expect(accepted).toHaveBeenCalledWith('queued');
           expect((await f.provider.getRuntimeState(1)).pendingPrompts)
-            .toMatchObject([{ prompt: 'Focus on the failing test' }]);
+            .toMatchObject([{ prompt: 'Later' }, { prompt: 'Focus on the failing test' }]);
         }
         expect(f.client.session.prompt).toHaveBeenCalledTimes(1);
         expect(f.client.session.abort).not.toHaveBeenCalled();

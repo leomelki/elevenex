@@ -39,6 +39,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { SessionsService } from '../sessions/sessions.service.js';
 import type { AgentImageInput, AgentPromptOptions } from '../agent-runtime/agent-runtime.types.js';
+import { shouldAttemptSteering } from '../agent-runtime/prompt-steering.js';
 import { markSessionAgentTurn } from '../sessions/session-agent-message.js';
 import { QueuedPromptDispatches } from '../agent-runtime/queued-prompt-dispatches.js';
 import type {
@@ -1828,12 +1829,12 @@ export class CodexRuntimeService
     const validatedImages = this.validateImageInputs(images);
     if (!trimmedPrompt && !validatedImages.length) return;
     if (
-      options.preferSteering &&
+      (options.preferSteering || options.requireSteering) &&
       !options.queue &&
       !validatedImages.length &&
       this.activeRuns.has(sessionId)
     ) {
-      if (await this.trySteerFollowUp(sessionId, trimmedPrompt, options.requireSteering === true, beforeDispatch)) {
+      if (await this.trySteerFollowUp(sessionId, trimmedPrompt, options)) {
         onAccepted?.('steered');
         return;
       }
@@ -2088,8 +2089,7 @@ export class CodexRuntimeService
   private async trySteerFollowUp(
     sessionId: number,
     text: string,
-    explicit: boolean,
-    beforeDispatch?: AgentPromptOptions['beforeDispatch'],
+    options: AgentPromptOptions,
   ): Promise<boolean> {
     const run = this.activeRuns.get(sessionId);
     const state = this.runtimeStates.get(sessionId);
@@ -2100,8 +2100,7 @@ export class CodexRuntimeService
       run.interruptRequested ||
       run.abortController.signal.aborted ||
       this.unconfirmedStops.has(sessionId) ||
-      state?.queuePaused ||
-      (!explicit && state?.pendingPrompts.length)
+      !shouldAttemptSteering(options, state)
     ) return false;
 
     try {
@@ -2109,8 +2108,8 @@ export class CodexRuntimeService
       const input = cwd ? await codexSkillInput(this.appServer, cwd, text) : [{ type: 'text', text }];
       if (this.activeRuns.get(sessionId) !== run || run.turnId !== turnId ||
           run.interruptRequested || run.abortController.signal.aborted || this.unconfirmedStops.has(sessionId) ||
-          state?.queuePaused || (!explicit && state?.pendingPrompts.length)) return false;
-      beforeDispatch?.('steered');
+          !shouldAttemptSteering(options, state)) return false;
+      options.beforeDispatch?.('steered');
       await this.appServer.request('turn/steer', {
         threadId: run.threadId,
         expectedTurnId: turnId,

@@ -325,7 +325,7 @@ describe('interactive Antigravity through ACP stdio', () => {
     expect(state.pendingPrompts).toHaveLength(1);
   });
 
-  it.each(['queued', 'agent'])('sends a %s message as a native steer and advertises the CLI commands', async (source) => {
+  it.each(['queued', 'agent', 'agent with backlog'])('sends a %s message as a native steer and advertises the CLI commands', async (source) => {
     const runtime = makeProvider();
     await runtime.submitPrompt(
       sessionId,
@@ -347,8 +347,16 @@ describe('interactive Antigravity through ACP stdio', () => {
       await runtime.steerPendingPrompt(sessionId, state.pendingPrompts[0].id);
     } else {
       const onAccepted = jest.fn();
-      await runtime.submitPrompt(sessionId, 'steer now', undefined, undefined, { requireSteering: true, onAccepted });
+      if (source === 'agent with backlog')
+        await runtime.submitPrompt(sessionId, 'Later', undefined, undefined, { ...request, human: true, queue: true });
+      await runtime.submitPrompt(sessionId, 'steer now', undefined, undefined, {
+        preferSteering: true, requireSteering: source === 'agent', onAccepted,
+      });
       expect(onAccepted).toHaveBeenCalledWith('steered');
+      if (source === 'agent with backlog') {
+        expect((await runtime.getRuntimeState(sessionId)).pendingPrompts).toMatchObject([{ prompt: 'Later' }]);
+        await runtime.clearPendingPrompts(sessionId);
+      }
     }
     await waitFor(runtime, (state) => state.runPhase === 'idle');
     expect(await runtime.getHistory(sessionId)).toEqual(

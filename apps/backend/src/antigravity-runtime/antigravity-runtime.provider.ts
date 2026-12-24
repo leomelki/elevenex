@@ -22,6 +22,7 @@ import type {
   AgentTranscriptItem,
   InteractivePromptOrigin,
 } from '../agent-runtime/agent-runtime.types.js';
+import { shouldAttemptSteering } from '../agent-runtime/prompt-steering.js';
 import { QueuedPromptDispatches } from '../agent-runtime/queued-prompt-dispatches.js';
 import { TurnChangesService } from '../agent-runtime/turn-changes.service.js';
 import type { TurnChangeCapture } from '../agent-runtime/turn-changes.service.js';
@@ -678,8 +679,7 @@ export class AntigravityRuntimeProvider
     const session = await this.sessionService.findOne(sessionId);
     this.assertInteractiveSession(session);
     const entry = this.entry(session);
-    if (!options?.queue && (options?.preferSteering || options?.requireSteering) &&
-        (options.requireSteering || !entry.pendingPrompts.length)) {
+    if (options && shouldAttemptSteering(options, entry)) {
       const request = await this.steer(entry, { prompt, visiblePrompt: titlePrompt, images }, options.beforeDispatch);
       if (request) {
         options.onAccepted?.('steered');

@@ -246,7 +246,8 @@ work and end the turn when none remains. When the child asks for a blocking deci
 finishes, Elevenex delivers the child session ID, outcome, and an excerpt when
 available. Reply excerpts share an 8,000-character budget per notice. Codex
 and Claude can receive the notice during a running turn through native
-steering. Earlier prompts and a paused queue take precedence. When the current
+steering even with prompts waiting for later turns. A paused queue or a
+prompt being dispatched holds the notice back. When the current
 turn cannot accept the notice, it is queued for a later turn or held until the
 parent is idle. Ready siblings can share one notice. A parent already waiting on
 the child receives the event through the wait. The notice asks the parent to
@@ -306,8 +307,9 @@ Authenticated sends carry the sender’s session ID. The tool starts an idle ses
 for an active turn on Codex, Claude, Pi, and OpenCode v1 or v2 when the harness
 can accept it. Claude schedules priority input for its next native boundary,
 and Pi delivers steering before its next model call.
-Busy harnesses without live steering queue the follow-up. An existing queue
-takes precedence over automatic steering. `mode:"queue"` requests
+Automatic steering leaves prompts queued for later turns in their original
+order. A paused queue blocks steering. Busy harnesses without live steering
+append the follow-up to the queue. `mode:"queue"` requests
 a separate turn. `mode:"steer"` requires a live turn that can accept steering.
 `mode:"restart"` explicitly interrupts active work before submitting and requires
 an empty prompt queue. The send reports `running`, `steered`

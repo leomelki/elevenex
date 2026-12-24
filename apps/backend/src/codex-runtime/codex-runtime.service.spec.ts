@@ -1937,15 +1937,15 @@ describe('CodexRuntimeService', () => {
     }
   });
 
-  it.each(['live', 'queued', 'existing queue', 'explicit', 'rejected', 'rejected explicit', 'unknown'] as const)(
-    'delivers an agent follow-up with %s steering',
+  it.each(['live', 'queued', 'existing queue', 'human follow-up', 'explicit', 'rejected', 'rejected explicit', 'unknown'] as const)(
+    'delivers a follow-up with %s steering',
     async (delivery) => {
       const { service, appServer } = createService();
       const wire = wireAppServerTurn(appServer);
       const initial = service.submitPrompt(7, 'Initial assignment');
       await new Promise<void>((resolve) => setImmediate(resolve));
-      if (delivery === 'existing queue' || delivery === 'explicit')
-        await service.submitPrompt(7, 'Earlier queued work');
+      if (['existing queue', 'human follow-up', 'explicit'].includes(delivery))
+        await service.submitPrompt(7, 'Earlier queued work', undefined, undefined, { human: true, queue: true });
       const accepted = jest.fn();
       if (delivery === 'rejected' || delivery === 'rejected explicit') {
         appServer.request.mockRejectedValueOnce(
@@ -1960,6 +1960,7 @@ describe('CodexRuntimeService', () => {
           preferSteering: true,
           requireSteering: delivery === 'explicit' || delivery === 'rejected explicit',
           queue: delivery === 'queued',
+          human: delivery === 'human follow-up',
           onAccepted: accepted,
         });
         if (delivery === 'unknown') {
@@ -1970,10 +1971,10 @@ describe('CodexRuntimeService', () => {
           expect(accepted).not.toHaveBeenCalled();
         } else {
           await sent;
-          expect(accepted).toHaveBeenCalledWith(delivery === 'live' || delivery === 'explicit' ? 'steered' : 'queued');
+          expect(accepted).toHaveBeenCalledWith(['live', 'existing queue', 'explicit'].includes(delivery) ? 'steered' : 'queued');
         }
         const steers = appServer.request.mock.calls.filter(([method]) => method === 'turn/steer');
-        expect(steers).toEqual(delivery === 'queued' || delivery === 'existing queue' ? [] : [['turn/steer', {
+        expect(steers).toEqual(delivery === 'queued' || delivery === 'human follow-up' ? [] : [['turn/steer', {
           threadId: 'thread-1',
           expectedTurnId: 'turn-1',
           input: [{ type: 'text', text: 'Focus on the failing test' }],
@@ -1982,7 +1983,8 @@ describe('CodexRuntimeService', () => {
           .toEqual({
             live: [],
             queued: ['Focus on the failing test'],
-            'existing queue': ['Earlier queued work', 'Focus on the failing test'],
+            'existing queue': ['Earlier queued work'],
+            'human follow-up': ['Earlier queued work', 'Focus on the failing test'],
             explicit: ['Earlier queued work'],
             rejected: ['Focus on the failing test'],
             'rejected explicit': [],

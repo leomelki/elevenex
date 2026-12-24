@@ -474,6 +474,7 @@ describe('cross-harness delegation through MCP', () => {
         sessionState: 'running',
         runPhase: 'running',
         pendingPrompts: [{ prompt: 'Earlier user input' }],
+        queuePaused: true,
       });
       const call = await f.connect(f.root.id);
       f.startNotices();
@@ -524,6 +525,7 @@ describe('cross-harness delegation through MCP', () => {
         f.parentRuntime.getRuntimeState.mockResolvedValue({
           sessionState: 'running',
           runPhase: 'running',
+          pendingPrompts: [{ prompt: 'Later user input' }],
         });
         f.parentRuntime.submitPrompt.mockImplementationOnce(
           async (_id, _prompt, _title, _images, options) => {

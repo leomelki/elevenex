@@ -37,6 +37,7 @@ import type {
   AgentForkConversationRequest,
   AgentLoginMode,
 } from '../agent-runtime/agent-runtime.types.js';
+import { shouldAttemptSteering } from '../agent-runtime/prompt-steering.js';
 import { QueuedPromptDispatches } from '../agent-runtime/queued-prompt-dispatches.js';
 import type {
   ClaudeRuntimeStatePayload,
@@ -1021,9 +1022,8 @@ export class OpenCodeAgentRuntimeProvider
       );
     const active = this.entries.get(sessionId);
     if (
-      options?.preferSteering &&
+      options && shouldAttemptSteering(options, state) &&
       !requiresQueuedCommand(this.info.id, prompt) &&
-      !options.queue &&
       !images?.length &&
       active?.run &&
       active.client?.steerPrompt &&
@@ -1031,8 +1031,6 @@ export class OpenCodeAgentRuntimeProvider
       state.claudeSessionId &&
       !active.interruptRequested &&
       !active.controller.signal.aborted &&
-      !state.queuePaused &&
-      (options.requireSteering || !state.pendingPrompts.length) &&
       !this.interrupts.has(sessionId)
     ) {
       options.beforeDispatch?.('steered');

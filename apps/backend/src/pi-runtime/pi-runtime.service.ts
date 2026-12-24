@@ -38,6 +38,7 @@ import type {
   AgentPromptOptions,
 } from '../agent-runtime/agent-runtime.types.js';
 import type { AgentProviderModelCatalogPayload } from '../agent-runtime/agent-runtime.types.js';
+import { shouldAttemptSteering } from '../agent-runtime/prompt-steering.js';
 import { QueuedPromptDispatches } from '../agent-runtime/queued-prompt-dispatches.js';
 import {
   orderReasoningEfforts,
@@ -621,8 +622,7 @@ export class PiRuntimeService
 
     const state = this.runtimeStates.get(sessionId);
     if (
-      (options.preferSteering || options.requireSteering) && !options.queue &&
-      this.activeRuns.has(sessionId) && !state?.queuePaused && (options.requireSteering || !state?.pendingPrompts.length)
+      this.activeRuns.has(sessionId) && shouldAttemptSteering(options, state)
     ) {
       const disposition = await this.steerActivePrompt(
         sessionId, trimmedPrompt, normalizedImages, options.agentMessage, options.beforeDispatch,

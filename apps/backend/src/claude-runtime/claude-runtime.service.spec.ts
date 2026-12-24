@@ -2085,15 +2085,17 @@ describe('ClaudeRuntimeService', () => {
     } finally { submit.mockRestore(); }
   });
 
-  it('crosses the dispatch fence before steering, so a delivered steer is never reported as unsent', async () => {
+  it.each(['human', 'agent'])('crosses the dispatch fence before steering %s input with queued work', async source => {
     const order: string[] = [];
     (service as any).activeRuns.set(7, { query: { canSteer: true, steer: () => { order.push('steer'); } }, interruptRequested: false });
+    await service.submitPrompt(7, 'Later', undefined, undefined, { human: true, queue: true });
     await service.submitPrompt(7, 'Also check the tests', undefined, undefined, {
-      human: true, waitForCompletion: false,
+      human: source === 'human', preferSteering: source === 'agent', waitForCompletion: false,
       beforeDispatch: () => { order.push('dispatched'); },
       onAccepted: disposition => { order.push(disposition); },
     });
     expect(order).toEqual(['dispatched', 'steer', 'steered']);
+    expect(service['runtimeStates'].get(7)?.pendingPrompts).toMatchObject([{ prompt: 'Later' }]);
     (service as any).activeRuns.delete(7);
   });
 

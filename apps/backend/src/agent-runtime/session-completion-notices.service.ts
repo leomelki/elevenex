@@ -300,7 +300,6 @@ export class SessionCompletionNoticesService
       runtime.info.capabilities.nonInterruptingSteering &&
       state.sessionState === 'running' &&
       state.runPhase === 'running' &&
-      !state.pendingPrompts?.length &&
       !state.dispatchingPrompts?.length &&
       !pendingActionKey(state)
     )

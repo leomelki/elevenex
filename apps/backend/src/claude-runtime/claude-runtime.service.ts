@@ -213,6 +213,7 @@ import type {
   AgentProviderModelCatalogPayload,
   AgentPromptOptions,
 } from '../agent-runtime/agent-runtime.types.js';
+import { shouldAttemptSteering } from '../agent-runtime/prompt-steering.js';
 import { QueuedPromptDispatches } from '../agent-runtime/queued-prompt-dispatches.js';
 import { SettingsService } from '../settings/settings.service.js';
 
@@ -2631,21 +2632,24 @@ export class ClaudeRuntimeService
     }
 
     const running = this.activeRuns.get(sessionId);
-    const preserveQueueOrder = options.preferSteering && !options.requireSteering;
+    // Claude also steers ordinary unqueued input by default.
+    const canSteer = () => {
+      const state = this.runtimeStates.get(sessionId);
+      return options.preferSteering || options.requireSteering
+        ? shouldAttemptSteering(options, state)
+        : !options.queue && !state?.queuePaused;
+    };
     if (
       running &&
       !running.interruptRequested &&
       running.query.canSteer &&
-      !options.queue &&
-      !this.runtimeStates.get(sessionId)?.queuePaused &&
-      !(preserveQueueOrder && this.runtimeStates.get(sessionId)?.pendingPrompts.length)
+      canSteer()
     ) {
       await this.sessionsService.assertSessionWorkspaceLinked(sessionId);
       if (
         this.activeRuns.get(sessionId) !== running ||
         running.interruptRequested ||
-        this.runtimeStates.get(sessionId)?.queuePaused ||
-        (preserveQueueOrder && this.runtimeStates.get(sessionId)?.pendingPrompts.length)
+        !canSteer()
       )
         return this.runPrompt(sessionId, prompt, titlePrompt, images, options);
       options.beforeDispatch?.('steered');
