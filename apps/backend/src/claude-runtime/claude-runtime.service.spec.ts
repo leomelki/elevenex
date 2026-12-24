@@ -120,8 +120,8 @@ describe('ClaudeRuntimeService', () => {
   let getAgentProviderDefaults: jest.Mock;
   let settings: {
     getAgentProviderDefaults: jest.Mock;
-    getClaudeConfigDirectories: jest.Mock;
-    rememberClaudeConfigDirectory: jest.Mock;
+    getAgentDirectories: jest.Mock;
+    rememberAgentDirectory: jest.Mock;
   };
   let loggerLogSpy: jest.SpyInstance;
   let loggerWarnSpy: jest.SpyInstance;
@@ -245,7 +245,7 @@ describe('ClaudeRuntimeService', () => {
 
     it('keeps a conversation from another Claude folder readable without resuming or forking it', async () => {
       const previous = join(root, 'account-1');
-      settings.getClaudeConfigDirectories.mockReturnValue([previous]);
+      settings.getAgentDirectories.mockReturnValue([previous]);
       await transcriptIn(previous, session.worktreePath, [
         { type: 'user', uuid: 'first', message: { content: 'Earlier account' } },
         { type: 'assistant', uuid: 'answer', message: { content: [{ type: 'text', text: 'Done' }] } },
@@ -384,8 +384,8 @@ describe('ClaudeRuntimeService', () => {
 
     settings = {
       getAgentProviderDefaults,
-      getClaudeConfigDirectories: jest.fn().mockReturnValue([]),
-      rememberClaudeConfigDirectory: jest.fn().mockResolvedValue(undefined),
+      getAgentDirectories: jest.fn().mockReturnValue([]),
+      rememberAgentDirectory: jest.fn().mockResolvedValue(undefined),
     };
 
     const module: TestingModule = await Test.createTestingModule({

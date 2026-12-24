@@ -3,7 +3,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { piAgentDirectory } from './pi-agent-directory.js';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
@@ -83,10 +83,7 @@ export class PiMcpBridge {
   ): Promise<{ names: string[]; statuses: PiMcpStatus[] }> {
     const cwd = process.env.ELEVENEX_MCP_CWD || process.cwd();
     const files = [
-      join(
-        process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'),
-        'mcp.json',
-      ),
+      join(piAgentDirectory(), 'mcp.json'),
       join(cwd, '.pi', 'mcp.json'),
     ];
     const configs = await Promise.all(

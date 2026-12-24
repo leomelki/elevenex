@@ -7,7 +7,6 @@ import {
 import type { Readable } from 'stream';
 import { EventEmitter } from 'events';
 import { promises as fs } from 'fs';
-import { homedir } from 'os';
 import { join } from 'path';
 import { promisify } from 'util';
 import {
@@ -16,6 +15,7 @@ import {
   buildSpawnCommand,
 } from '../config/system-paths.js';
 import { resolveCodexBinaryAsync } from './codex-binary.js';
+import { codexHome } from './codex-home.js';
 import type {
   CodexAuthStatus,
   CodexLoginMode,
@@ -44,7 +44,6 @@ interface ActiveLogin {
 @Injectable()
 export class CodexAuthService extends EventEmitter {
   private readonly logger = new Logger('CodexAuthService');
-  private readonly authPath = join(homedir(), '.codex', 'auth.json');
   private active: ActiveLogin | null = null;
   private lastError: string | null = null;
   // The Codex binary version is fixed for the lifetime of the install — caching
@@ -53,6 +52,11 @@ export class CodexAuthService extends EventEmitter {
   private versionCache: { value: string | null; expiresAt: number } | null =
     null;
   private versionInFlight: Promise<string | null> | null = null;
+
+  // CODEX_HOME can come from the login shell, which loads after startup.
+  private get authPath(): string {
+    return join(codexHome(), 'auth.json');
+  }
 
   async getStatus(): Promise<CodexAuthStatus> {
     const [version, authFile] = await Promise.all([

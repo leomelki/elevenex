@@ -1,0 +1,1 @@
+ALTER TABLE `app_settings` ADD `codex_homes` text;

@@ -74,25 +74,40 @@ these results; legacy calls before warm-up may still perform synchronous I/O.
 New Codex/Claude processes resolve their binary after
 environment warm-up; already running agents retain their process and environment.
 
-## Claude config folders
+## Agent data folders
 
-Claude Code saves conversations under `CLAUDE_CONFIG_DIR`, or `~/.claude` when it
-is unset. The folder can differ between worktrees and change when the user
-switches accounts. `claude-runtime/claude-transcript-locator.ts` is the only place
-that resolves these paths. It mirrors the CLI, including relative folders,
-`CLAUDE_CODE_PROJECT_DIR_NAME` and the hash added to long project paths.
+Users can move each agent's data folder, often to separate accounts. Resolve these
+folders only through the helpers below. Read them when needed, because the login
+shell can add the variables after startup.
 
-- Lookups check the worktree's last launch folder, the backend's folder,
-  `~/.claude` and up to 16 remembered custom folders, in that order. A miss reads
-  the worktree environment once, then searches all project folders.
-- Folders that held a conversation are remembered in `app_settings`, so history
-  stays readable after `CLAUDE_CONFIG_DIR` changes. They are not sent to clients.
-- Conversations are never copied between config folders, which usually belong to
-  different accounts. Resuming, editing or forking one from another folder fails
-  with an explanation and keeps its history.
+| Agent | Folder | Where Elevenex reads history |
+| --- | --- | --- |
+| Claude | `CLAUDE_CONFIG_DIR` or `~/.claude` | `claude-transcript-locator.ts` |
+| Codex | `CODEX_HOME` or `~/.codex` | `codex-home.ts`, `CodexHistoryService` |
+| Pi | `PI_CODING_AGENT_DIR` or `~/.pi/agent` | The full session path saved with the session |
+| OpenCode | Owned by OpenCode | Its server's `message` list. `context` omits compacted messages. |
+| Antigravity | Owned by Antigravity | Elevenex's database |
+
+For Claude and Codex, lookups start with the folder the agent runs with, then try
+the default and up to 16 remembered folders. Folders that held a conversation are
+remembered in `app_settings` and are not sent to clients. History therefore stays
+readable after switching accounts.
+
+Conversations are never copied between these folders. Continuing, editing or
+forking one from another folder fails with an explanation. Never replace the saved
+session ID in that case, because it would hide the history.
+
+Claude details:
+
+- The folder can differ between worktrees. The locator mirrors the CLI, including
+  relative folders, `CLAUDE_CODE_PROJECT_DIR_NAME` and the hash added to long project
+  paths. A miss reads the worktree environment once, then searches all projects.
 - Agent SDK helpers only read the backend's folder. Pass them
   `ClaudeTranscriptStore` for a conversation saved elsewhere. `getSessionMessages`
   omits everything before a compaction, so it is only a last resort.
+
+Codex runs one app-server for all worktrees, so its home is the same everywhere.
+Archiving a thread moves it to `archived_sessions`, which is searched too.
 
 ## Slow shells and resource tuning
 

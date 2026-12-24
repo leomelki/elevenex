@@ -645,10 +645,10 @@ export class ClaudeRuntimeService
     launchEnvironment: (worktreePath) =>
       buildAugmentedEnvAsync(process.env, worktreePath),
     rememberedDirectories: () =>
-      this.settingsService.getClaudeConfigDirectories(),
+      this.settingsService.getAgentDirectories('claude'),
     rememberDirectory: (directory) => {
       void this.settingsService
-        .rememberClaudeConfigDirectory(directory)
+        .rememberAgentDirectory('claude', directory)
         .catch((error) =>
           this.logger.warn(
             `Could not save the Claude config folder: ${String(error)}`,

@@ -2228,6 +2228,9 @@ describe('CodexRuntimeService', () => {
       }),
     };
     const historyService = {
+      assertInCurrentHome: jest
+        .fn<() => Promise<void>>()
+        .mockResolvedValue(undefined),
       getThreadTurns: jest.fn<() => Promise<any[]>>().mockResolvedValue([]),
       getSubagentSnapshot: jest
         .fn<() => Promise<any>>()
@@ -3305,6 +3308,35 @@ describe('CodexRuntimeService', () => {
       await running;
     },
   );
+
+  it('keeps the thread association when another Codex home has the conversation', async () => {
+    const { service, appServer, sessionsService, historyService } =
+      createService();
+    const runtime = service as any;
+    const state = runtime.ensureRuntimeState(7, 'thread-1');
+    state.cachedWorktreePath = '/tmp/project';
+    wireAppServerTurn(appServer);
+    appServer.request.mockRejectedValue(
+      new Error('no rollout found for thread id thread-1'),
+    );
+    appServer.request.mockResolvedValueOnce({
+      data: [{ id: 'gpt-test', isDefault: true }],
+    });
+    historyService.assertInCurrentHome.mockRejectedValue(
+      new Error('This conversation is saved in /home/dev/.codex-work'),
+    );
+    await service.submitPrompt(7, 'continue');
+    expect(state).toMatchObject({
+      codexSessionId: 'thread-1',
+      runPhase: 'error',
+      lastError: 'This conversation is saved in /home/dev/.codex-work',
+    });
+    expect(appServer.request).not.toHaveBeenCalledWith(
+      'thread/start',
+      expect.anything(),
+    );
+    expect(sessionsService.updateCodexSessionId).not.toHaveBeenCalled();
+  });
 
   it('prewarms the shared app-server and caches session metadata', async () => {
     const { service, sessionsService, authService, appServer } =

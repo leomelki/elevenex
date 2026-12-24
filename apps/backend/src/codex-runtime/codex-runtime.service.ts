@@ -1482,6 +1482,7 @@ export class CodexRuntimeService
     },
     config?: Record<string, unknown>,
   ): Promise<{ threadId: string; history: ClaudeTranscriptItem[] }> {
+    await this.historyService.assertInCurrentHome(target.threadId);
     // Validate the boundary before creating a child, including when a native
     // beforeTurnId fork excludes that turn from its response entirely.
     const source = await this.appServer.request<CodexThreadHistoryResult>(
@@ -4628,6 +4629,8 @@ export class CodexRuntimeService
             )
           )
             throw error;
+          // Replacing a thread that another Codex home still has would hide it.
+          await this.historyService.assertInCurrentHome(threadIdFilter);
           this.logger.warn(
             `thread/resume failed for ${threadIdFilter}, starting fresh thread: ${
               message

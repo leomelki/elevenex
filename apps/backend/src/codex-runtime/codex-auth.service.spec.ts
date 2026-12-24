@@ -1,4 +1,6 @@
 import { promises as fs } from 'fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const mockExecFile = jest.fn<
   Promise<{ stdout: string; stderr: string }>,
@@ -59,6 +61,22 @@ describe('Codex installation discovery', () => {
     );
     await service.getFastStatus();
     expect(mockExecFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the credentials of the configured Codex home', async () => {
+    const configured = process.env.CODEX_HOME;
+    const service = new CodexAuthService();
+    mockExecFile.mockResolvedValue({ stdout: 'codex 1', stderr: '' });
+    try {
+      // The login shell can add the variable after the service was created.
+      process.env.CODEX_HOME = join(tmpdir(), 'codex-work');
+      const authPath = join(tmpdir(), 'codex-work', 'auth.json');
+      expect(await service.getStatus()).toMatchObject({ authPath });
+      expect(fs.readFile).toHaveBeenCalledWith(authPath, 'utf-8');
+    } finally {
+      if (configured === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = configured;
+    }
   });
 
   it('rechecks a missing CLI after three seconds', async () => {

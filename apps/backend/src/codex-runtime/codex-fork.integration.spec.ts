@@ -151,7 +151,7 @@ integration('Codex fork persistence with the installed app-server', () => {
             )
             .join('\n') + '\n';
         await writeFile(sourcePath, sourceContent);
-        const history = new CodexHistoryService(sessionsRoot);
+        const history = new CodexHistoryService();
         const appServer = new CodexAppServerClient();
         clients.push(appServer);
         const parent = { id: 7, codexSessionId: sourceId };

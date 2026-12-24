@@ -53,7 +53,9 @@ export interface AgentModelPreset {
   isDefault?: boolean;
 }
 
-export const MAX_CLAUDE_CONFIG_DIRECTORIES = 16;
+/** Agents whose saved conversations Elevenex reads from a folder users can move. */
+export type AgentDirectoryProvider = 'claude' | 'codex';
+export const MAX_AGENT_DIRECTORIES = 16;
 export const MAX_AGENT_MODEL_PRESETS = 24;
 export const MAX_AGENT_MODEL_PRESET_NAME_LENGTH = 48;
 

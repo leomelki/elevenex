@@ -2,7 +2,7 @@ import { attachmentRoot } from './desktop-chat-attachments.js';
 import { BadRequestException } from '@nestjs/common';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { codexHome } from '../codex-runtime/codex-home.js';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
 import { normalizeMarkdownFilePath } from '../files/markdown-file-path.js';
@@ -238,7 +238,7 @@ export async function readChatMedia(
       ? attachmentRoot(sessionId)
       : null;
     const generatedImages = provider === 'codex'
-      ? join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'generated_images')
+      ? join(codexHome(), 'generated_images')
       : null;
     const path = await realpath(resolve(workspace, filePath));
     const [workspaceRoot, attachmentDirectory, generatedDirectory] = await Promise.all([

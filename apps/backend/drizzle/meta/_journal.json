@@ -484,6 +484,13 @@
       "when": 1798063298443,
       "tag": "0068_claude_config_directories",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1798066410902,
+      "tag": "0069_codex_homes",
+      "breakpoints": true
     }
   ]
 }

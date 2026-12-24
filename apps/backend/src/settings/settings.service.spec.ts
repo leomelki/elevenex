@@ -5,7 +5,7 @@ import { SettingsService } from './settings.service.js';
 import { createTestDb } from '../database/testing/create-test-db.js';
 import {
   DEFAULT_SPEECH_TO_TEXT_SETTINGS,
-  MAX_CLAUDE_CONFIG_DIRECTORIES,
+  MAX_AGENT_DIRECTORIES,
   MAX_WORKTREES_PER_REPO_CEILING,
 } from './settings.types.js';
 
@@ -74,27 +74,29 @@ function createDbMock(initialRows: unknown[] = []) {
 }
 
 describe('SettingsService', () => {
-  it('remembers Claude config folders across restarts without exposing them', async () => {
+  it('remembers agent folders across restarts without exposing them', async () => {
     const { db, sqlite } = createTestDb();
     try {
       const settings = new SettingsService(db);
       await Promise.all([
-        settings.rememberClaudeConfigDirectory('/home/dev/.claude-work'),
-        settings.rememberClaudeConfigDirectory('/home/dev/.claude-work'),
+        settings.rememberAgentDirectory('claude', '/home/dev/.claude-work'),
+        settings.rememberAgentDirectory('claude', '/home/dev/.claude-work'),
       ]);
-      for (let index = 0; index < MAX_CLAUDE_CONFIG_DIRECTORIES - 1; index++)
-        await settings.rememberClaudeConfigDirectory(`/config/${index}`);
+      for (let index = 0; index < MAX_AGENT_DIRECTORIES - 1; index++)
+        await settings.rememberAgentDirectory('claude', `/config/${index}`);
+      await settings.rememberAgentDirectory('codex', '/home/dev/.codex-work');
       await settings.update({ runTimeLimitHours: 2 });
 
       const restarted = new SettingsService(db);
       await restarted.onModuleInit();
-      const directories = restarted.getClaudeConfigDirectories();
-      expect(directories).toHaveLength(MAX_CLAUDE_CONFIG_DIRECTORIES);
+      expect(restarted.getAgentDirectories('codex')).toEqual(['/home/dev/.codex-work']);
+      const directories = restarted.getAgentDirectories('claude');
+      expect(directories).toHaveLength(MAX_AGENT_DIRECTORIES);
       expect(directories.at(-1)).toBe('/home/dev/.claude-work');
-      expect(JSON.stringify(await restarted.findOne())).not.toContain('.claude-work');
+      expect(JSON.stringify(await restarted.findOne())).not.toMatch(/claude-work|codex-work/);
 
-      await restarted.rememberClaudeConfigDirectory('/config/new');
-      expect(restarted.getClaudeConfigDirectories()).not.toContain('/home/dev/.claude-work');
+      await restarted.rememberAgentDirectory('claude', '/config/new');
+      expect(restarted.getAgentDirectories('claude')).not.toContain('/home/dev/.claude-work');
     } finally {
       sqlite.close();
     }

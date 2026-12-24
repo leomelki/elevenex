@@ -2,6 +2,7 @@ import { codexImageResult } from './codex-image-result.js';
 import { stripCodexWorktreeContext } from './codex-user-message.js';
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -18,8 +19,9 @@ import { codexInterruption, codexModelReroute, codexSubagentActivity } from './c
 import { transcriptNotice } from '../agent-runtime/transcript-notice.js';
 import { promises as fs } from 'fs';
 import { createReadStream } from 'fs';
-import { homedir } from 'os';
-import { basename, join } from 'path';
+import { basename, join, sep } from 'path';
+import { SettingsService } from '../settings/settings.service.js';
+import { codexHome } from './codex-home.js';
 import { createInterface } from 'readline';
 import { setTimeout as delay } from 'timers/promises';
 import { canonicalizeAgentTool } from '../agent-runtime/agent-tool-normalization.js';
@@ -76,10 +78,9 @@ export const CODEX_HISTORY_SESSIONS_ROOT = Symbol(
 @Injectable()
 export class CodexHistoryService {
   private readonly logger = new Logger('CodexHistoryService');
-  private readonly sessionsRoot: string;
   private readonly sessionPaths = new Map<string, string>();
   private readonly pathSearches = new Map<string, Promise<string | null>>();
-  private fileScan: Promise<string[]> | null = null;
+  private readonly folderScans = new Map<string, Promise<string[]>>();
   private readonly subagentCache = new TranscriptFileCache<{
     bytes: number;
     history: ClaudeTranscriptItem[];
@@ -100,9 +101,63 @@ export class CodexHistoryService {
   constructor(
     @Optional()
     @Inject(CODEX_HISTORY_SESSIONS_ROOT)
-    sessionsRoot?: string,
-  ) {
-    this.sessionsRoot = sessionsRoot ?? join(homedir(), '.codex', 'sessions');
+    private readonly sessionsRoot?: string,
+    @Optional() private readonly settings?: SettingsService,
+  ) {}
+
+  /**
+   * Codex can only continue threads from the home it runs with. Threads from
+   * another account's home stay readable, but must not be replaced or copied.
+   */
+  async assertInCurrentHome(threadId: string): Promise<void> {
+    const path = await this.findSessionFile(threadId);
+    const home = path && this.homeOf(path);
+    if (home && home !== codexHome())
+      throw new ConflictException(
+        `This conversation is saved in ${home}, but Codex now uses ${codexHome()}. Set CODEX_HOME back to that folder to continue it, or start a new session.`,
+      );
+  }
+
+  /** Folders with rollouts, starting with the home the app-server uses. */
+  private sessionFolders(): { home?: string; path: string }[] {
+    if (this.sessionsRoot) return [{ path: this.sessionsRoot }];
+    const homes = new Set([
+      codexHome(),
+      codexHome({}),
+      ...(this.settings?.getAgentDirectories('codex') ?? []),
+    ]);
+    // Archiving a thread moves its rollout. Its history remains valid.
+    return [...homes].flatMap((home) =>
+      ['sessions', 'archived_sessions'].map((folder) => ({
+        home,
+        path: join(home, folder),
+      })),
+    );
+  }
+
+  private homeOf(path: string): string | undefined {
+    return this.sessionFolders().find((folder) =>
+      path.startsWith(folder.path + sep),
+    )?.home;
+  }
+
+  /** Opening several tabs must not launch duplicate recursive scans. */
+  private listRollouts(folder: string): Promise<string[]> {
+    let scan = this.folderScans.get(folder);
+    if (!scan) {
+      scan = this.findJsonlFiles(folder).finally(() =>
+        this.folderScans.delete(folder),
+      );
+      this.folderScans.set(folder, scan);
+    }
+    return scan;
+  }
+
+  private async listAllRollouts(): Promise<string[]> {
+    const lists = await Promise.all(
+      this.sessionFolders().map((folder) => this.listRollouts(folder.path)),
+    );
+    return lists.flat();
   }
 
   async getHistory(
@@ -260,8 +315,7 @@ export class CodexHistoryService {
     if (Date.now() - this.childMetadataAt < 30_000) return Promise.resolve();
     if (this.childMetadataScan) return this.childMetadataScan;
     const scan = (async () => {
-      const paths = await (this.fileScan ??
-        this.findJsonlFiles(this.sessionsRoot));
+      const paths = await this.listAllRollouts();
       const index = new Map<string, Map<string, string | undefined>>();
       for (let cursor = 0; cursor < paths.length; cursor += 8) {
         await Promise.all(
@@ -496,7 +550,7 @@ export class CodexHistoryService {
   }
 
   async listSessions(): Promise<CodexHistorySessionSummary[]> {
-    const paths = await this.findJsonlFiles(this.sessionsRoot);
+    const paths = await this.listAllRollouts();
     const summaries = await Promise.all(
       paths.map((path) =>
         this.parseSessionSummary(path).catch((error) => {
@@ -1167,17 +1221,19 @@ export class CodexHistoryService {
     const existing = this.pathSearches.get(sessionId);
     if (existing) return existing;
     const search = (async () => {
-      // Opening several tabs must not launch duplicate recursive scans.
-      const scan = (this.fileScan ??= this.findJsonlFiles(this.sessionsRoot));
-      let paths: string[];
-      try {
-        paths = await scan;
-      } finally {
-        if (this.fileScan === scan) this.fileScan = null;
+      // Names contain the thread ID. Only list another home when needed.
+      const scanned: string[] = [];
+      let path: string | null = null;
+      for (const folder of this.sessionFolders()) {
+        const paths = await this.listRollouts(folder.path);
+        path =
+          paths.find((candidate) => basename(candidate).includes(sessionId)) ??
+          null;
+        if (path) break;
+        scanned.push(...paths);
       }
-      const path =
-        paths.find((candidate) => basename(candidate).includes(sessionId)) ??
-        (await this.findFileBySessionMeta(paths, sessionId));
+      path ??= await this.findFileBySessionMeta(scanned, sessionId);
+      if (path) this.rememberHome(path);
       if (path) {
         if (this.sessionPaths.size >= 512) {
           this.sessionPaths.delete(this.sessionPaths.keys().next().value!);
@@ -1195,6 +1251,17 @@ export class CodexHistoryService {
       if (this.pathSearches.get(sessionId) === search)
         this.pathSearches.delete(sessionId);
     }
+  }
+
+  /** Keeps history readable after CODEX_HOME changes. */
+  private rememberHome(path: string): void {
+    const home = this.homeOf(path);
+    if (!home || home === codexHome({})) return;
+    void this.settings
+      ?.rememberAgentDirectory('codex', home)
+      .catch((error) =>
+        this.logger.warn(`Could not save the Codex home: ${String(error)}`),
+      );
   }
 
   private async findFileBySessionMeta(

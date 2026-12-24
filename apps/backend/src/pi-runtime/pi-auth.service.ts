@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'crypto';
 import { execFile as execFileCallback } from 'child_process';
 import { createServer, type Server } from 'http';
 import { promises as fs } from 'fs';
-import { homedir } from 'os';
+import { piAgentDirectory } from './pi-agent-directory.js';
 import { dirname, join } from 'path';
 import { EventEmitter } from 'events';
 import { promisify } from 'util';
@@ -103,12 +103,19 @@ type AuthCredential =
 @Injectable()
 export class PiAuthService extends EventEmitter {
   private readonly logger = new Logger('PiAuthService');
-  private readonly authPath = join(homedir(), '.pi', 'agent', 'auth.json');
-  private readonly modelsPath = join(homedir(), '.pi', 'agent', 'models.json');
   private versionCache: { value: string | null; expiresAt: number } | null =
     null;
   private active: ActiveLogin | null = null;
   private lastError: string | null = null;
+
+  // PI_CODING_AGENT_DIR can come from the login shell, which loads after startup.
+  private get authPath(): string {
+    return join(piAgentDirectory(), 'auth.json');
+  }
+
+  private get modelsPath(): string {
+    return join(piAgentDirectory(), 'models.json');
+  }
 
   async getStatus(): Promise<PiAuthStatus> {
     const version = await this.readVersion();

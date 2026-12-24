@@ -1,4 +1,6 @@
 import { homedir } from 'node:os';
+import { codexHome } from '../../codex-runtime/codex-home.js';
+import { piAgentDirectory } from '../../pi-runtime/pi-agent-directory.js';
 import { join } from 'node:path';
 import { BadRequestException } from '@nestjs/common';
 import {
@@ -105,10 +107,7 @@ export function configSources(
     case 'codex':
       return [
         {
-          path: join(
-            process.env.CODEX_HOME || join(homedir(), '.codex'),
-            'config.toml',
-          ),
+          path: join(codexHome(), 'config.toml'),
           scope: 'user',
           format: 'toml',
           serverPath: ['mcp_servers'],
@@ -164,13 +163,7 @@ export function configSources(
     // Pi has no native MCP client. These files are read by our Pi extension.
     case 'pi':
       return [
-        json(
-          join(
-            process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent'),
-            'mcp.json',
-          ),
-          'user',
-        ),
+        json(join(piAgentDirectory(), 'mcp.json'), 'user'),
         json(join(cwd, '.pi', 'mcp.json'), 'project'),
       ];
   }

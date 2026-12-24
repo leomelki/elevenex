@@ -21,6 +21,8 @@ export const appSettings = sqliteTable('app_settings', {
   // JSON array of custom Claude config folders that held conversations. Keeps
   // their history readable after CLAUDE_CONFIG_DIR changes. Never sent to clients.
   claudeConfigDirectories: text('claude_config_directories'),
+  // The same for CODEX_HOME.
+  codexHomes: text('codex_homes'),
   sessionToolbarButtons: text('session_toolbar_buttons'),
   // Retain existing values for compatibility with older backend versions.
   maxWorktreesPerRepo: integer('max_worktrees_per_repo').notNull().default(5),

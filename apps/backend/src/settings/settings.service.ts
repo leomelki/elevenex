@@ -25,7 +25,8 @@ import {
   DEFAULT_RUN_TIME_LIMIT_HOURS,
   MAX_RUN_TIME_LIMIT_HOURS,
   DEFAULT_SPEECH_TO_TEXT_SETTINGS,
-  MAX_CLAUDE_CONFIG_DIRECTORIES,
+  AgentDirectoryProvider,
+  MAX_AGENT_DIRECTORIES,
   DefaultAgentProvider,
   DefaultClaudeSessionSurface,
   LOCAL_WHISPER_MODELS,
@@ -50,6 +51,13 @@ import {
 } from './settings.types.js';
 
 const SINGLETON_SETTINGS_ID = 1;
+const AGENT_DIRECTORY_COLUMNS = {
+  claude: 'claudeConfigDirectories',
+  codex: 'codexHomes',
+} as const satisfies Record<
+  AgentDirectoryProvider,
+  keyof typeof schema.appSettings.$inferSelect
+>;
 
 /**
  * Reads the dictation language set from a stored row, accepting the single
@@ -113,7 +121,10 @@ export class SettingsService implements OnModuleInit {
   private defaultPresets: AgentModelPreset[] = [];
   private presetDefaultProvider: DefaultAgentProvider = DEFAULT_AGENT_PROVIDER;
   private lastUsedAgentConfig: LastUsedAgentConfig | null = null;
-  private claudeConfigDirectories: readonly string[] = [];
+  private readonly agentDirectories = new Map<
+    AgentDirectoryProvider,
+    readonly string[]
+  >();
 
   private agentDefaultsCache: {
     models: AgentProviderPreferenceMap;
@@ -264,38 +275,36 @@ export class SettingsService implements OnModuleInit {
     this.lastUsedAgentConfig = config;
   }
 
-  /** Custom Claude config folders with saved conversations, newest first. */
-  getClaudeConfigDirectories(): readonly string[] {
-    return this.claudeConfigDirectories;
+  /** Custom folders that held an agent's conversations, newest first. */
+  getAgentDirectories(provider: AgentDirectoryProvider): readonly string[] {
+    return this.agentDirectories.get(provider) ?? [];
   }
 
-  async rememberClaudeConfigDirectory(directory: string): Promise<void> {
-    if (this.claudeConfigDirectories.includes(directory)) return;
+  async rememberAgentDirectory(
+    provider: AgentDirectoryProvider,
+    directory: string,
+  ): Promise<void> {
+    const known = this.getAgentDirectories(provider);
+    if (known.includes(directory)) return;
+    const directories = [directory, ...known].slice(0, MAX_AGENT_DIRECTORIES);
     // Update the cache first so parallel history reads write only once.
-    this.claudeConfigDirectories = [
-      directory,
-      ...this.claudeConfigDirectories,
-    ].slice(0, MAX_CLAUDE_CONFIG_DIRECTORIES);
-    const serialized = JSON.stringify(this.claudeConfigDirectories);
+    this.agentDirectories.set(provider, directories);
+    const patch = {
+      [AGENT_DIRECTORY_COLUMNS[provider]]: JSON.stringify(directories),
+    };
     await this.db
       .insert(schema.appSettings)
-      .values({
-        id: SINGLETON_SETTINGS_ID,
-        claudeConfigDirectories: serialized,
-      })
-      .onConflictDoUpdate({
-        target: schema.appSettings.id,
-        set: { claudeConfigDirectories: serialized },
-      });
+      .values({ id: SINGLETON_SETTINGS_ID, ...patch })
+      .onConflictDoUpdate({ target: schema.appSettings.id, set: patch });
   }
 
-  private parseClaudeConfigDirectories(value: string | null): string[] {
+  private parseAgentDirectories(value: string | null): string[] {
     try {
       const directories: unknown = JSON.parse(value ?? '[]');
       return Array.isArray(directories)
         ? directories
             .filter((item): item is string => typeof item === 'string')
-            .slice(0, MAX_CLAUDE_CONFIG_DIRECTORIES)
+            .slice(0, MAX_AGENT_DIRECTORIES)
         : [];
     } catch {
       return [];
@@ -742,9 +751,11 @@ export class SettingsService implements OnModuleInit {
   }
 
   private toResponse(row: typeof schema.appSettings.$inferSelect): AppSettings {
-    this.claudeConfigDirectories = this.parseClaudeConfigDirectories(
-      row.claudeConfigDirectories,
-    );
+    for (const provider of ['claude', 'codex'] as const)
+      this.agentDirectories.set(
+        provider,
+        this.parseAgentDirectories(row[AGENT_DIRECTORY_COLUMNS[provider]]),
+      );
     this.lastUsedAgentConfig = null;
     if (row.lastUsedAgentConfig && row.lastUsedAgentConfig.length <= 8192) {
       try {
