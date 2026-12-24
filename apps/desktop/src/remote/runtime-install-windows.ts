@@ -70,7 +70,7 @@ try {
 }
 
 export async function bootstrapWindowsScript(
-  release: BackendRelease, nonce: string, developmentNamespace?: string, allowUpdate = false, allowBackground = false,
+  release: BackendRelease, nonce: string, developmentNamespace?: string, allowUpdate = false, allowBackground = false, serverDownload = true,
 ): Promise<{ command: string; payload: Buffer }> {
   // These identifiers are the only metadata embedded in executable source.
   backendRelease(release, 'win32', 'x64');
@@ -152,6 +152,8 @@ function Read-Archive([string]$path) {
   if ($remaining -gt 1073741824) { throw 'EX11_CONFIGURATION: Archive is too large.' }
   $file=[IO.File]::Open($path,'CreateNew','Write','None')
   $buffer=[byte[]]::new(65536)
+  $received=[int64]0
+  $clock=[Diagnostics.Stopwatch]::StartNew()
   $sha=[Security.Cryptography.SHA256]::Create()
   try {
     while ($remaining -gt 0) {
@@ -160,12 +162,80 @@ function Read-Archive([string]$path) {
       [void]$sha.TransformBlock($buffer,0,$n,$buffer,0)
       $file.Write($buffer,0,$n)
       $remaining-=$n
+      $received+=$n
+      if ($clock.ElapsedMilliseconds -ge 500) { Report ('EX11:${nonce}:upload-progress:'+$received); $clock.Restart() }
     }
     [void]$sha.TransformFinalBlock([byte[]]::new(0),0,0)
     $actual=[BitConverter]::ToString($sha.Hash).Replace('-','')
   } finally { $file.Dispose(); $sha.Dispose() }
   if ($actual -ne $hash) { throw 'EX11_CONFIGURATION: Transferred runtime checksum mismatch.' }
   return $hash
+}
+
+# Validate every redirect against the same hosts as the desktop's downloader.
+function Open-Release([string]$url) {
+  $hosts=@('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','github-releases.githubusercontent.com')
+  $uri=[Uri]$url
+  for ($i=0; $i -le 5; $i++) {
+    if ($uri.Scheme -ne 'https' -or $hosts -notcontains $uri.Host -or $uri.UserInfo -or $uri.Port -ne 443) { throw 'Unapproved release host' }
+    $request=[Net.HttpWebRequest]::Create($uri)
+    $request.AllowAutoRedirect=$false
+    $request.UserAgent='Elevenex'
+    $request.Timeout=30000
+    $request.ReadWriteTimeout=45000
+    $response=$request.GetResponse()
+    $status=[int]$response.StatusCode
+    if ($status -eq 200) { return $response }
+    $location=$response.Headers['Location']
+    $response.Dispose()
+    if (@(301,302,303,307,308) -notcontains $status -or !$location) { throw 'Unexpected release response' }
+    $uri=[Uri]::new($uri,$location)
+  }
+  throw 'Too many release redirects'
+}
+function Receive-Release([string]$path) {
+  $name='elevenex-backend-windows-'+$target+'.tar.gz'
+  $url='https://github.com/leomelki/elevenex/releases/download/${release.tag}/'+$name
+  $response=Open-Release ($url+'.sha256')
+  try {
+    $reader=[IO.StreamReader]::new($response.GetResponseStream(),[Text.Encoding]::UTF8)
+    $text=[char[]]::new(4096)
+    $line=[string]::new($text,0,$reader.ReadBlock($text,0,$text.Length)).Trim()
+  } finally { $response.Dispose() }
+  if ($line -notmatch '^([0-9a-fA-F]{64})[ \t]+\*?(\S+)$' -or $Matches[2] -cne $name) { throw 'Invalid release checksum' }
+  $hash=$Matches[1].ToLowerInvariant()
+  $response=Open-Release $url
+  $file=[IO.File]::Open($path,'Create','Write','None')
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try {
+    $total=$response.ContentLength
+    if ($total -gt 1073741824) { throw 'Archive is too large' }
+    $label=if ($total -gt 0) { [string]$total } else { '' }
+    $stream=$response.GetResponseStream()
+    $buffer=[byte[]]::new(65536)
+    $received=[int64]0
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    while (($n=$stream.Read($buffer,0,$buffer.Length)) -gt 0) {
+      $received+=$n
+      if ($received -gt 1073741824) { throw 'Archive is too large' }
+      [void]$sha.TransformBlock($buffer,0,$n,$buffer,0)
+      $file.Write($buffer,0,$n)
+      if ($clock.ElapsedMilliseconds -ge 500) { Report ('EX11:${nonce}:download-progress:'+$received+':'+$label); $clock.Restart() }
+    }
+    [void]$sha.TransformFinalBlock([byte[]]::new(0),0,0)
+    if ([BitConverter]::ToString($sha.Hash).Replace('-','') -ne $hash) { throw 'Release checksum mismatch' }
+  } finally { $file.Dispose(); $sha.Dispose(); $response.Dispose() }
+  return $hash
+}
+function Download-Archive([string]$path) {
+  # Older Windows PowerShell defaults omit TLS 1.2, which GitHub requires.
+  [Net.ServicePointManager]::SecurityProtocol=[Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+  for ($attempt=0; $attempt -lt 3; $attempt++) {
+    if ($attempt) { Start-Sleep -Seconds $attempt }
+    try { return Receive-Release $path } catch { }
+  }
+  # Errors can contain signed release URLs; report only the outcome.
+  throw 'EX11_DOWNLOAD: The server could not download the engine.'
 }
 
 Remove-Item Env:NODE_OPTIONS,Env:NODE_PATH,Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
@@ -200,9 +270,10 @@ if ([IO.Directory]::Exists($cache)) {
   $stage=Join-Path $runtimes ('.install-'+[Guid]::NewGuid().ToString('N'))
   Private-Directory $stage
   try {
-    Report ('EX11:${nonce}:cache:no')
     $archive=Join-Path $stage 'archive.tar.gz'
-    $digest=Read-Archive $archive
+${serverDownload ? `    Report ('EX11:${nonce}:download:server')
+    $digest=Download-Archive $archive` : `    Report ('EX11:${nonce}:cache:no')
+    $digest=Read-Archive $archive`}
     Report ('EX11:${nonce}:installation:start')
     & $tar -xzf $archive -C $stage
     if ($LASTEXITCODE -ne 0) { throw 'EX11_CONFIGURATION: Runtime extraction failed.' }

@@ -114,6 +114,8 @@ export class RemoteConnection {
   private forcedInstance: string | undefined;
   /** "Start without sign-in" lasts for this connection; every new connect asks again. */
   private backgroundSession = false;
+  /** "Upload from this computer" lasts until the server is ready or released. */
+  private engineUpload = false;
 
   constructor(private readonly options: ConnectionOptions) { this.status = disconnected(options.host.id); this.remoteShell = options.remoteShell; }
   snapshot(): RemoteConnectionStatus { return structuredClone(this.status); }
@@ -156,7 +158,7 @@ export class RemoteConnection {
       this.options.changed();
     }
     if (this.owners.size) return;
-    this.backgroundSession = false;
+    this.backgroundSession = false; this.engineUpload = false;
     this.lifetime?.abort(); this.wakeup?.abort();
     await this.loop;
     if (!this.active) this.publish({ ...disconnected(this.options.host.id), generation: this.status.generation });
@@ -177,6 +179,11 @@ export class RemoteConnection {
   allowBackgroundSession(): void {
     if (this.status.phase !== 'paused' || this.status.failure?.action !== 'choose-session') throw new Error('This server is no longer waiting for a Windows sign-in.');
     this.backgroundSession = true;
+  }
+  /** Supply the engine from this device after the server could not download it. */
+  allowEngineUpload(): void {
+    if (this.status.phase !== 'paused' || this.status.failure?.action !== 'choose-upload') throw new Error('This server is no longer waiting for an engine upload.');
+    this.engineUpload = true;
   }
   async useDesktopSession(windowId: number): Promise<'switching' | 'signed-out'> {
     if (!this.owners.has(windowId)) throw new Error('This window is not connected to the server.');
@@ -263,6 +270,7 @@ export class RemoteConnection {
       const interactive = this.interactiveOwner !== undefined;
       this.attemptInteractive = interactive;
       let stage: RemoteStage = 'authentication';
+      let transferred: number | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let stallTimer: ReturnType<typeof setTimeout> | undefined;
       const deadline = new AbortController();
@@ -276,7 +284,7 @@ export class RemoteConnection {
       }, () => this.challenge !== undefined || setupSignal.aborted);
       const resetDeadline = (next: RemoteStage) => {
         if (timer) clearTimeout(timer);
-        const timeout = next === 'download' ? 360_000 : next === 'installation' ? 180_000 : next === 'authentication' ? this.options.authenticationTimeout ?? (interactive ? 150_000 : 60_000) : 60_000;
+        const timeout = next === 'download' ? 360_000 : next === 'upload' ? 120_000 : next === 'installation' ? 180_000 : next === 'authentication' ? this.options.authenticationTimeout ?? (interactive ? 150_000 : 60_000) : 60_000;
         timer = setTimeout(() => deadline.abort(next === 'authentication' && signIn.afterKeyAccepted && !this.challenge ? unfinishedSignIn()
           : failure(next, 'timeout', 'The remote operation timed out. Check the host and network, then retry.', 'retry', true)), timeout);
       };
@@ -284,7 +292,7 @@ export class RemoteConnection {
       let blocked: LocalNetworkTarget | undefined;
       try {
         this.publish({ ...this.status, phase: attempt ? 'recovering' : 'connecting', stage, authenticated: false,
-          transport: 'opening', application: 'unknown', attempt: ++attempt, retryAt: null, failure: null, progress: null, updateWaiting: undefined, slowSignIn: undefined, windowsSession: undefined });
+          transport: 'opening', application: 'unknown', attempt: ++attempt, retryAt: null, failure: null, progress: null, updateWaiting: undefined, slowSignIn: undefined, windowsSession: undefined, engineUpload: this.engineUpload ? true : undefined });
         resetDeadline(stage);
         const release = await this.options.release();
         this.log(stage, 'revision', `Expected backend revision ${release.version}; attempt ${attempt}.`);
@@ -300,10 +308,13 @@ export class RemoteConnection {
           deadline.abort(failure('authentication', 'timeout', 'The server is not answering yet. Trying again.', 'retry', true));
         }, Math.min(60_000, (this.options.connectStall ?? CONNECT_STALL) * 2 ** Math.floor(connectStalls / 2)));
         const transport = await (this.options.connect ?? connectRemote)({
-          remoteShell: this.remoteShell, host: this.options.host, root: this.options.root, helper: this.options.helper, environment: this.options.environment, release, signal: setupSignal, interactive, independent, ask: this.ask, authentication, prepareArchive: this.options.prepareArchive, developmentNamespace: this.options.developmentNamespace, allowBackgroundSession: this.backgroundSession,
+          remoteShell: this.remoteShell, host: this.options.host, root: this.options.root, helper: this.options.helper, environment: this.options.environment, release, signal: setupSignal, interactive, independent, ask: this.ask, authentication, prepareArchive: this.options.prepareArchive, developmentNamespace: this.options.developmentNamespace, allowBackgroundSession: this.backgroundSession, uploadEngine: this.engineUpload,
           progress: (next, value) => {
             if (setupSignal.aborted) return;
             if (stage !== next) { stage = next; resetDeadline(stage); this.log(stage, 'stage', `Remote ${stage} started.`); }
+            // A slow transfer may take many minutes. Only one that stops moving has failed.
+            else if (value && value.receivedBytes !== transferred) resetDeadline(stage);
+            transferred = value?.receivedBytes;
             if (stage !== 'authentication') signIn.finish();
             this.publish({ ...this.status, phase: next === 'discovery' ? 'connecting' : 'setting-up', stage: next,
               authenticated: true, progress: value ?? null, application: next === 'runtime' ? 'starting' : 'unknown' });
@@ -337,10 +348,11 @@ export class RemoteConnection {
         this.interactiveOwner = undefined;
         this.requestedInteractiveOwner = undefined;
         this.outageStarted = undefined;
+        this.engineUpload = false;
         connectedBefore = true; connectStalls = 0; this.networkSuspect = false;
         this.log('application', 'ready', 'Remote application readiness verified.');
         this.publish({ ...this.status, phase: 'ready', stage: 'application', authenticated: true, transport: 'healthy', application: 'ready',
-          generation: this.status.generation + 1, instanceId: ready.instance, failure: null, progress: null, retryAt: null, retryStoppedAt: undefined, unreachableSince: undefined, updateWaiting: undefined,
+          generation: this.status.generation + 1, instanceId: ready.instance, failure: null, progress: null, retryAt: null, retryStoppedAt: undefined, unreachableSince: undefined, updateWaiting: undefined, engineUpload: undefined,
           windowsSession: transport.windowsSession });
         const connectedAt = Date.now();
         // The exit promise can stay pending for days. Register once per SSH

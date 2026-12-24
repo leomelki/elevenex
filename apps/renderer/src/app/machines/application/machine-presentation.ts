@@ -5,7 +5,7 @@ export const machineId = (selection: EnvironmentSelection): string => selection.
 export const machineSelection = (id: string): EnvironmentSelection => id === 'local' ? { kind: 'local' } : { kind: 'remote', hostId: id };
 const failureStep = (message: string): string => message.split(/[.!?](?:\s|$)/, 1)[0] || message;
 const failureAction = (action: NonNullable<RemoteConnectionStatus['failure']>['action']): string =>
-  action === 'verify-host' ? 'Review the key' : action === 'choose-session' ? 'Choose how to start' : action === 'allow-local-network' ? 'Allow access' : 'Try again';
+  action === 'verify-host' ? 'Review the key' : action === 'choose-session' ? 'Choose how to start' : action === 'choose-upload' ? 'Choose how to install' : action === 'allow-local-network' ? 'Allow access' : 'Try again';
 const progress = (received: number, total: number | null): number | undefined => total && total > 0 ? Math.min(1, Math.max(0, received / total)) : undefined;
 
 export function localMachine(status: BackendStatus, name: string): Machine {
@@ -30,7 +30,7 @@ export function remotePresentation(connection: RemoteConnectionStatus): Pick<Mac
   if (connection.phase === 'paused' || connection.phase === 'disconnected') return { conn: connection.failure ? 'fail' : 'idle', last: connection.failure?.message ?? 'Open to connect', error: connection.failure ? { step: failureStep(connection.failure.message), tone: connection.failure.code === 'host-trust' ? 'danger' : 'warn', progress: connection.progress ? progress(connection.progress.receivedBytes, connection.progress.totalBytes) : undefined, action: failureAction(connection.failure.action) } : undefined };
   const labels: Record<RemoteConnectionStatus['stage'], string> = {
     authentication: connection.phase === 'awaiting-input' ? 'Waiting for your sign-in' : 'Connecting over SSH',
-    discovery: 'Checking the server', download: 'Downloading the engine', installation: 'Installing the engine', runtime: 'Starting the engine', transport: 'Connecting', application: 'Starting Elevenex',
+    discovery: 'Checking the server', download: connection.engineUpload ? 'Downloading to this computer' : 'Downloading the engine', upload: 'Uploading the engine', installation: 'Installing the engine', runtime: 'Starting the engine', transport: 'Connecting', application: 'Starting Elevenex',
   };
   const step = connection.slowSignIn ? 'Still signing in' : connection.phase === 'recovering' ? 'Reconnecting' : labels[connection.stage];
   // While retrying, say why the last attempt failed instead of only "Reconnecting".
@@ -66,13 +66,15 @@ export function engineSteps(status: BackendStatus): readonly ReadyStep[] {
 }
 
 export function remoteEngineSteps(status: RemoteConnectionStatus): readonly ReadyStep[] {
-  const order = ['discovery', 'download', 'installation', 'runtime', 'transport', 'application'];
+  const uploading = status.engineUpload || status.stage === 'upload';
+  const order = ['discovery', 'download', 'upload', 'installation', 'runtime', 'transport', 'application'];
   const index = order.indexOf(status.stage);
   return [
-    { id: 'download', label: 'Download the engine' }, { id: 'installation', label: 'Install the engine' },
+    { id: 'download', label: uploading ? 'Download to this computer' : 'Download the engine' },
+    ...(uploading ? [{ id: 'upload', label: 'Upload to the server' }] : []), { id: 'installation', label: 'Install the engine' },
     { id: 'runtime', label: 'Start the engine' }, { id: 'application', label: 'Connect to Elevenex' },
   ].map(step => ({ ...step, state: order.indexOf(step.id) < index ? 'done' : order.indexOf(step.id) === index ? 'active' : 'todo',
-    progress: step.id === 'download' && status.stage === 'download' && status.progress ? progress(status.progress.receivedBytes, status.progress.totalBytes) : undefined }));
+    progress: step.id === status.stage && status.progress ? progress(status.progress.receivedBytes, status.progress.totalBytes) : undefined }));
 }
 
 /** Mirrors the destination grammar, never shell text. Main validates independently. */

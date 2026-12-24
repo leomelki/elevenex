@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { PassThrough } = require('node:stream');
 const { setTimeout: delay } = require('node:timers/promises');
+const { setImmediate } = require('node:timers');
 const { RemoteConnection } = require('../dist/remote/connection');
 const { backendRelease } = require('../dist/backend/release');
 const { failure } = require('../dist/remote/failure');
@@ -119,4 +120,49 @@ test('desktop session detection reads tasklist CSV rows, not its localized empty
   assert.equal(listsProcesses('Informations : aucune tâche en service ne correspond aux critères spécifiés.\r\n'), false);
   assert.equal(listsProcesses(''), false);
   assert.equal(listsProcesses('"explorer.exe","5412","Console","1","98 304 Ko"\r\n'), true);
+});
+
+test('a server that cannot download the engine waits for the choice to upload, and a slow upload outlives its stall limit', async t => {
+  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const attempts = []; let options; let finish;
+  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'box', name: 'box', host: 'box' }, release: async () => release,
+    changed: () => undefined, healthInterval: 60000, backoff: 1, random: () => 0.5,
+    connect: async value => {
+      options = value; attempts.push(value.uploadEngine);
+      value.progress('download');
+      if (!value.uploadEngine) throw failure('download', 'unavailable', 'This server couldn’t download the engine from GitHub.', 'choose-upload');
+      value.progress('upload', { receivedBytes: 0, totalBytes: 100 });
+      const uploaded = deferred(); finish = uploaded.resolve;
+      await Promise.race([uploaded.promise, new Promise((_resolve, reject) => value.signal.addEventListener('abort', () => reject(value.signal.reason), { once: true }))]);
+      const exit = deferred();
+      return { instance: 'one', remoteShell: 'posix', exited: exit.promise, health: async () => ({ ready: true, instance: 'one' }),
+        forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }), close: async () => exit.resolve() };
+    },
+  });
+  const settled = async condition => { for (let i = 0; i < 2000 && !condition(); i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(condition()); };
+  t.after(async () => { t.mock.timers.reset(); await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+
+  assert.throws(() => connection.allowEngineUpload(), /no longer waiting/);
+  connection.acquire(1, true);
+  await settled(() => connection.snapshot().phase === 'paused');
+  assert.equal(connection.snapshot().failure.action, 'choose-upload'); assert.deepEqual(attempts, [false]);
+
+  connection.allowEngineUpload(); connection.retry(1);
+  await settled(() => connection.snapshot().stage === 'upload');
+  assert.deepEqual(attempts, [false, true]); assert.equal(connection.snapshot().engineUpload, true);
+  // Ten minutes of slow but steady progress must not be cut short.
+  for (let received = 1; received <= 10; received++) { t.mock.timers.tick(60_000); options.progress('upload', { receivedBytes: received, totalBytes: 100 }); }
+  assert.equal(options.signal.aborted, false);
+  // Repeating the same count is a stall, not progress.
+  t.mock.timers.tick(60_000); options.progress('upload', { receivedBytes: 10, totalBytes: 100 }); t.mock.timers.tick(60_000);
+  assert.equal(options.signal.aborted, true);
+  await settled(() => connection.snapshot().retryAt !== null);
+  assert.equal(connection.snapshot().failure.code, 'timeout');
+  t.mock.timers.tick(10_000);
+  await settled(() => attempts.length === 3); assert.equal(attempts[2], true, 'the choice survives an interrupted upload');
+  finish();
+  await settled(() => connection.snapshot().phase === 'ready');
+  assert.equal(connection.snapshot().engineUpload, undefined);
 });

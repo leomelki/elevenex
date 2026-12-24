@@ -14,6 +14,8 @@ export class ReleaseHttpError extends Error {
   }
 }
 
+/** A slow connection may need many minutes; only a silent one has failed. */
+const IDLE_TIMEOUT = 60_000;
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const RELEASE_HOSTS = new Set(['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'github-releases.githubusercontent.com']);
 
@@ -115,8 +117,9 @@ export async function downloadBackend(
   progress: (value: DownloadProgress) => void, request: Fetch = fetch,
 ): Promise<string> {
   const lifetime = new AbortController();
-  const downloadSignal = AbortSignal.any([signal, lifetime.signal, AbortSignal.timeout(5 * 60_000)]);
+  const downloadSignal = AbortSignal.any([signal, lifetime.signal]);
   downloadSignal.throwIfAborted();
+  const idle = setTimeout(() => lifetime.abort(new DOMException('Backend download stalled', 'TimeoutError')), IDLE_TIMEOUT);
   // Overlap redirects and connection setup. The body only goes to disk
   // after receiving a valid checksum for this archive.
   const checksum = releaseChecksum(release, downloadSignal, request);
@@ -124,8 +127,9 @@ export async function downloadBackend(
   try {
     const [expected, response] = await Promise.all([checksum, archive]);
     downloadSignal.throwIfAborted();
-    return await saveArchive(response, expected, destination, downloadSignal, progress);
+    return await saveArchive(response, expected, destination, downloadSignal, value => { idle.refresh(); progress(value); });
   } finally {
+    clearTimeout(idle);
     lifetime.abort();
     // Also release a response that was already open when the checksum failed.
     void archive.then(response => response.body?.cancel()).catch(() => undefined);

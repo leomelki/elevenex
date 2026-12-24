@@ -406,6 +406,14 @@ export class RemoteManager {
     connection.allowBackgroundSession();
     return this.retry(windowId);
   }
+  async uploadEngine(windowId: number, hostId: string): Promise<EnvironmentSnapshot> {
+    this.assertWritable();
+    if (this.hostId(this.remoteWindow(windowId)) !== hostId) throw new Error('The selected server changed.');
+    const connection = this.connections.get(hostId);
+    if (!connection) throw new Error('This server is no longer waiting for an engine upload.');
+    connection.allowEngineUpload();
+    return this.retry(windowId);
+  }
   useDesktopSession(windowId: number, hostId: string): Promise<'switching' | 'signed-out'> {
     this.assertWritable();
     const window = this.remoteWindow(windowId);

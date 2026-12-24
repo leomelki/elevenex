@@ -136,6 +136,12 @@ export class MachineStartupFixture {
     this.ready('background');
     return this.state.environment;
   };
+  uploadRemoteEngine = async (hostId: string) => {
+    const connection = this.state.environment.connection;
+    if (connection?.hostId !== hostId || connection.failure?.action !== 'choose-upload') throw new Error('Stale upload choice');
+    this.transferEngine('download', 0.4, true);
+    return this.state.environment;
+  };
   /** Preview only: `desktopSignedIn` decides whether the switch succeeds. */
   desktopSignedIn = false;
   useRemoteDesktopSession = async (hostId: string): Promise<'switching' | 'signed-out'> => {
@@ -195,6 +201,15 @@ export class MachineStartupFixture {
   needsWindowsSignIn(): void {
     const environment = this.state.environment;
     if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'paused', stage: 'runtime', authenticated: true, failure: { stage: 'runtime', code: 'compatibility', message: 'Nobody is signed in to Windows on this server. Sign in there to use apps, or start without apps.', action: 'choose-session', transient: false } } } });
+  }
+  /** A server that could not download the engine itself. */
+  needsEngineUpload(): void {
+    const environment = this.state.environment;
+    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'paused', stage: 'download', authenticated: true, engineUpload: undefined, progress: null, failure: { stage: 'download', code: 'unavailable', message: 'This server couldn’t download the engine from GitHub. Check its internet access and try again, or download it on this computer and upload it.', action: 'choose-upload', transient: false } } } });
+  }
+  transferEngine(stage: 'download' | 'upload', fraction: number, engineUpload = false): void {
+    const environment = this.state.environment;
+    if (environment.connection) this.publish({ environment: { ...environment, challenge: null, connection: { ...environment.connection, phase: 'setting-up', stage, authenticated: true, failure: null, engineUpload: engineUpload ? true : undefined, progress: { receivedBytes: fraction * 50_000_000, totalBytes: 50_000_000 } } } });
   }
   stopRetries(): void {
     const environment = this.state.environment;

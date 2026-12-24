@@ -51,6 +51,11 @@ export class MachineConnectionService {
     await this.bridge.startRemoteWithoutApps(hostId);
     await this.refresh();
   }
+  /** The server could not download the engine: download it here and upload it over SSH. */
+  async uploadEngine(hostId: string): Promise<void> {
+    await this.bridge.uploadRemoteEngine(hostId);
+    await this.refresh();
+  }
   useDesktopSession(hostId: string): Promise<'switching' | 'signed-out'> { return this.bridge.useRemoteDesktopSession(hostId); }
   async opened(selection: EnvironmentSelection): Promise<void> { this.accept(await this.bridge.markMachineOpened(selection)); }
   async addHost(input: RemoteHostInput) {

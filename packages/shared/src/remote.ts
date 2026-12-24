@@ -41,17 +41,18 @@ export interface EnvironmentContext {
   /** Optional so contexts saved by earlier desktop releases remain valid. */
   readonly workspace?: WorkspaceViewState;
 }
-export type RemoteStage = 'authentication' | 'discovery' | 'download' | 'installation' | 'runtime' | 'transport' | 'application';
+export type RemoteStage = 'authentication' | 'discovery' | 'download' | 'upload' | 'installation' | 'runtime' | 'transport' | 'application';
 export interface RemoteFailure {
   readonly stage: RemoteStage;
   readonly code: 'authentication' | 'host-trust' | 'configuration' | 'compatibility' | 'timeout' | 'unavailable';
   readonly message: string;
   /**
    * choose-session: nobody is signed in to a Windows host; retry after signing in, or start without apps.
+   * choose-upload: the server could not download the engine; try again, or download it here and upload it over SSH.
    * allow-local-network: macOS Local Network privacy blocks this app from the server's address;
    * the connection resumes by itself once the person allows it in System Settings.
    */
-  readonly action: 'retry' | 'authenticate' | 'verify-host' | 'edit' | 'install-prerequisites' | 'choose-session' | 'allow-local-network';
+  readonly action: 'retry' | 'authenticate' | 'verify-host' | 'edit' | 'install-prerequisites' | 'choose-session' | 'choose-upload' | 'allow-local-network';
   readonly transient: boolean;
 }
 export interface RemoteChallenge {
@@ -86,6 +87,8 @@ export interface RemoteConnectionStatus {
    * to Windows; it cannot run apps until it moves to the desktop session.
    */
   readonly windowsSession?: 'desktop' | 'background';
+  /** The person chose to download the engine on this device and upload it to the server. */
+  readonly engineUpload?: true;
   readonly progress: { readonly receivedBytes: number; readonly totalBytes: number | null } | null;
   /** Changes after every successful reconnection. Reject work from older generations. */
   readonly generation: number;

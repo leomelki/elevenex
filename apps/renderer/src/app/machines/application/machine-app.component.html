@@ -102,6 +102,21 @@
     </section>
   }
 </ex-modal-layer>
+<ex-modal-layer [open]="!!uploadChoice()" (closeRequested)="chooseUpload('cancel')">
+  @if (retainedUploadChoice(); as pending) {
+    <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="engine-upload-title" [attr.inert]="uploadChoice() ? null : ''">
+      <h2 id="engine-upload-title">{{ pending.name }} couldn’t download the engine</h2>
+      <p>Check that it can reach GitHub, then try again.</p>
+      <p>Or download it on this computer and upload it over SSH. This can take several minutes on a slow connection.</p>
+      @if (uploadChoiceError()) { <p role="alert">{{ uploadChoiceError() }}</p> }
+      <div class="update-actions">
+        <button exButton [disabled]="uploadChoiceBusy()" (click)="chooseUpload('cancel')">Cancel</button>
+        <button exButton [disabled]="uploadChoiceBusy()" (click)="chooseUpload('retry')">Try again</button>
+        <button exButton variant="primary" [disabled]="uploadChoiceBusy()" (click)="chooseUpload('upload')">Upload from this computer</button>
+      </div>
+    </section>
+  }
+</ex-modal-layer>
 <ex-modal-layer [open]="!!desktopSwitch()" (closeRequested)="closeDesktopSwitch()">
   @if (retainedDesktopSwitch(); as pending) {
     <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="desktop-session-title" [attr.inert]="desktopSwitch() ? null : ''" [attr.aria-busy]="desktopSwitchBusy() ? 'true' : null">

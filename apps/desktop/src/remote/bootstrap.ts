@@ -53,6 +53,8 @@ export interface ConnectOptions {
   readonly developmentNamespace?: string;
   /** Windows: start a runtime without a desktop session (apps unavailable) when nobody is signed in. */
   readonly allowBackgroundSession?: boolean;
+  /** Supply the engine from this device instead of downloading it on the server. */
+  readonly uploadEngine?: boolean;
   /** The local environment for OpenSSH and the config commands it runs; defaults to process.env. */
   readonly environment?: (signal: AbortSignal) => Promise<NodeJS.ProcessEnv>;
   /** Bypass shared SSH masters for this attempt. */
@@ -98,9 +100,11 @@ async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'win
   const signal = AbortSignal.any([options.signal, cancellation.signal]);
   const { progress } = options;
   const nonce = randomBytes(16).toString('hex');
+  // Development runtimes exist only on this device.
+  const serverDownload = !options.uploadEngine && !options.developmentNamespace;
   const { command, payload } = remoteShell === 'windows'
-    ? await bootstrapWindowsScript(options.release, nonce, options.developmentNamespace, options.interactive, options.allowBackgroundSession)
-    : await bootstrapScript(options.release, nonce, !options.developmentNamespace, options.developmentNamespace, options.interactive);
+    ? await bootstrapWindowsScript(options.release, nonce, options.developmentNamespace, options.interactive, options.allowBackgroundSession, serverDownload)
+    : await bootstrapScript(options.release, nonce, serverDownload, options.developmentNamespace, options.interactive);
   const ssh = await Promise.resolve(options.environment?.(signal)).then(environment =>
     (options.spawn ?? spawnSsh)(options.host, command, options.ask, options.interactive, signal, options.helper, options.authentication, environment, options.independent)).catch((error: unknown) => {
     if (error instanceof RemoteError) throw error;
@@ -112,6 +116,7 @@ async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'win
   const transportEnded = ssh.exited.then(async () => {
     const stderr = ssh.diagnostics();
     if (stage === 'authentication' && missingShell(remoteShell, ssh.child.exitCode, stderr)) throw new RemoteShellUnavailable();
+    if (/EX11_DOWNLOAD/.test(stderr)) throw failure('download', 'unavailable', 'This server couldn’t download the engine from GitHub. Check its internet access and try again, or download it on this computer and upload it.', 'choose-upload');
     if (/EX11_SIGNIN/.test(stderr)) throw failure('runtime', 'compatibility', 'Nobody is signed in to Windows on this server. Sign in there to use apps, or start without apps.', 'choose-session');
     if (/Windows interactive runtime unavailable|EX11_WINDOWS_LOGIN/.test(stderr)) throw failure('runtime', 'compatibility', 'Sign in to Windows with the SSH account so that its interactive app host can start, then retry.', 'retry');
     if (/EX11_UPDATE: legacy daemon/.test(stderr)) throw failure('runtime', 'compatibility', 'The running remote daemon predates automatic updates. Stop that verified daemon once using the remote development guide, then Retry. Later updates stop and replace it automatically.', 'retry');
@@ -136,6 +141,7 @@ async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'win
   const setup = (async () => {
     let remoteRelease: BackendRelease | undefined;
     let buffer = '';
+    let archiveBytes: number | null = null;
     let work: Promise<void> = Promise.resolve();
     let receive: (bytes: Buffer) => void;
     await new Promise<void>((resolve, reject) => {
@@ -161,17 +167,23 @@ async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'win
               && (totalBytes === null || (Number.isSafeInteger(totalBytes) && totalBytes >= receivedBytes && totalBytes <= 1073741824))) {
               progress('download', { receivedBytes, totalBytes });
             }
+          } else if (fields[2] === 'upload-progress') {
+            const receivedBytes = Number(fields[3]);
+            if (stage === 'upload' && archiveBytes !== null && Number.isSafeInteger(receivedBytes) && receivedBytes >= 0 && receivedBytes <= archiveBytes)
+              progress('upload', { receivedBytes, totalBytes: archiveBytes });
           } else if (fields[2] === 'installation') {
             stage = 'installation'; progress(stage);
           } else if (fields[2] === 'cache' && fields[3] === 'no') {
             if (!remoteRelease) { reject(new Error('Missing remote platform')); return; }
             const release = remoteRelease;
             work = (async () => {
-              const preparationStage = options.developmentNamespace ? 'installation' : 'download';
+              const preparationStage = options.developmentNamespace ? 'upload' : 'download';
               stage = preparationStage; progress(stage);
               const downloadProgress = (value: DownloadProgress) => progress(preparationStage, value);
               const archive = options.prepareArchive ? await options.prepareArchive(release, signal, downloadProgress) : await archiveFor(options.root, release, signal, downloadProgress);
-              signal.throwIfAborted(); stage = 'installation'; progress(stage);
+              signal.throwIfAborted(); stage = 'upload'; archiveBytes = archive.bytes;
+              // The server reports what it received; bytes written here only fill SSH's buffers.
+              progress(stage, { receivedBytes: 0, totalBytes: archive.bytes });
               ssh.child.stdin.write(`${archive.bytes} ${archive.digest}\n`);
               const input = createReadStream(archive.path, { signal });
               // Do not end stdin: it becomes the persistent bridge channel.

@@ -301,7 +301,7 @@ test('real remote handoff preserves data, coalesces clients, fences old bridges 
   assert.equal((await info(original)).pid, before.pid);
 
   t.diagnostic('Checking preparation failure.');
-  await assert.rejects(connect(releaseFor('d'.repeat(40)), { prepareArchive: async () => { throw new Error('fixture download failed'); } }), /fixture download failed/);
+  await assert.rejects(connect(releaseFor('d'.repeat(40)), { uploadEngine: true, prepareArchive: async () => { throw new Error('fixture download failed'); } }), /fixture download failed/);
   assert.equal((await info(original)).pid, before.pid, 'preparation failure must leave the old backend running');
 
   t.diagnostic('Updating with concurrent clients.');

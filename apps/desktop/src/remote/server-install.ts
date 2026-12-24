@@ -9,31 +9,34 @@ import { backendRelease, type BackendRelease } from '../backend/release';
 export async function installFromServer(
   destination: string, release: BackendRelease, signal: AbortSignal,
   progress: (value: DownloadProgress) => void,
-  download: typeof downloadBackend = downloadBackend,
+  download: typeof downloadBackend = downloadBackend, idleTimeout = 45_000,
 ): Promise<void> {
   for (let attempt = 0; attempt < 3; attempt++) {
     signal.throwIfAborted();
     const stage = await mkdtemp(join(destination, '.download-'));
     try {
-      // One slow host cannot indefinitely postpone the client transfer fallback.
-      const deadline = AbortSignal.timeout(45_000);
-      const attemptSignal = AbortSignal.any([signal, deadline]);
+      // Slow downloads continue; one that delivers nothing cannot postpone the
+      // choice to upload from the desktop.
+      const deadline = new AbortController();
+      const idle = setTimeout(() => deadline.abort(new DOMException('Download stalled', 'TimeoutError')), idleTimeout);
+      const attemptSignal = AbortSignal.any([signal, deadline.signal]);
       const archive = join(stage, 'archive.tar.gz');
       let received = 0;
       const digest = await download(release, archive, attemptSignal, value => {
+        idle.refresh();
         received = value.receivedBytes;
         progress(value);
       }).catch((error: unknown) => {
         signal.throwIfAborted();
         // A host that received no bytes within one attempt, or was denied
-        // access to the release, can immediately try the desktop transfer.
-        if ((deadline.aborted && received === 0)
+        // access to the release, fails at once so the person can choose.
+        if ((deadline.signal.aborted && received === 0)
           || (error instanceof ReleaseHttpError && [401, 403, 404, 407, 410].includes(error.status))) throw error;
         if (attempt === 2) throw new Error('Server download failed after three attempts', { cause: error });
-      });
+      }).finally(() => clearTimeout(idle));
       if (digest !== undefined) {
         // A verified archive with invalid contents will fail the same way on
-        // every retry. Let the caller fall back after cleanup.
+        // every retry. Let the caller report it after cleanup.
         await extractBackend(archive, stage, attemptSignal);
         attemptSignal.throwIfAborted();
         await rename(join(stage, 'backend'), join(destination, 'backend'));

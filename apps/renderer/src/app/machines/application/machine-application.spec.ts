@@ -7,7 +7,7 @@ import { MachineLauncherService } from './machine-launcher.service';
 import { MachineActionsService } from './machine-actions.service';
 import { SshSetupService } from './ssh-setup.service';
 import { machineHomeStatus } from '../machine-home-status';
-import { remotePresentation, parseSshDestination } from './machine-presentation';
+import { remoteEngineSteps, remotePresentation, parseSshDestination } from './machine-presentation';
 import { RemoteChallengeDialogComponent } from './remote-challenge-dialog.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 
@@ -258,6 +258,23 @@ describe('Production machine application', () => {
     const switching = connection.useDesktopSession(host.id); await vi.advanceTimersByTimeAsync(600);
     expect(await switching).toBe('switching'); await connection.refresh(); await flush();
     expect(launcher.machines().find(machine => machine.id === host.id)!.backgroundSession).toBeUndefined();
+  });
+
+  it('uploads the engine only after the person chooses it, and shows the upload as its own step', async () => {
+    const { platform, launcher, connection } = setup(); await flush();
+    const host = await connection.addHost({ name: 'Offline box', host: 'offline' });
+    const remote = () => connection.state()!.environment.connection!;
+    await launcher.choose(host.id); platform.transferEngine('download', 0.5); await flush();
+    expect(remoteEngineSteps(remote()).map(step => step.id)).toEqual(['download', 'installation', 'runtime', 'application']);
+    platform.needsEngineUpload(); await flush();
+    expect(launcher.machines().find(machine => machine.id === host.id)!.error?.action).toBe('Choose how to install');
+    await connection.uploadEngine(host.id); await flush();
+    expect(launcher.machines().find(machine => machine.id === host.id)!.busy?.step).toBe('Downloading to this computer');
+    platform.transferEngine('upload', 0.25, true); await flush();
+    expect(launcher.machines().find(machine => machine.id === host.id)!.busy).toMatchObject({ step: 'Uploading the engine', progress: 0.25 });
+    expect(remoteEngineSteps(remote()).map(step => [step.id, step.state, step.progress])).toEqual([
+      ['download', 'done', undefined], ['upload', 'active', 0.25], ['installation', 'todo', undefined], ['runtime', 'todo', undefined], ['application', 'todo', undefined]]);
+    await expect(connection.uploadEngine(host.id)).rejects.toThrow(/Stale/);
   });
 
   it('accepts explicit SSH destinations and rejects command syntax and invalid ports', () => {

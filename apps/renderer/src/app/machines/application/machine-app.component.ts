@@ -70,6 +70,18 @@ export class MachineAppComponent {
   });
   readonly sessionChoiceBusy = signal(false);
   readonly sessionChoiceError = signal('');
+  /** The server could not download the engine; uploading it from here is the person's choice. */
+  readonly uploadChoice = computed<ServerChoice | null>(() => {
+    const environment = this.connection.state()?.environment;
+    if (!environment || environment.selection.kind !== 'remote') return null;
+    const connection = environment.connection;
+    return connection?.phase === 'paused' && connection.failure?.action === 'choose-upload' ? this.serverChoice(environment.selection.hostId) : null;
+  });
+  readonly retainedUploadChoice = linkedSignal<ServerChoice | null, ServerChoice | null>({
+    source: this.uploadChoice, computation: (choice, previous) => choice ?? previous?.value ?? null,
+  });
+  readonly uploadChoiceBusy = signal(false);
+  readonly uploadChoiceError = signal('');
   /** Confirmation for moving a background Windows engine to the desktop session. */
   readonly desktopSwitch = signal<ServerChoice | null>(null);
   readonly retainedDesktopSwitch = linkedSignal<ServerChoice | null, ServerChoice | null>({
@@ -95,7 +107,7 @@ export class MachineAppComponent {
       const local = state?.localBackend.phase, remote = state?.environment.connection;
       return { machineId, open: this.launcher.open(),
         installing: machineId === 'local' ? !!local && ['checking', 'downloading', 'extracting'].includes(local)
-          : remote?.phase === 'setting-up' && ['download', 'installation'].includes(remote.stage),
+          : remote?.phase === 'setting-up' && ['download', 'upload', 'installation'].includes(remote.stage),
         starting: machineId === 'local' ? local === 'starting' : remote?.phase === 'setting-up' };
     },
     // Retain a real engine update through startup, while an ordinary crash or
@@ -236,6 +248,18 @@ export class MachineAppComponent {
     } catch {
       if (!this.destroy.destroyed && this.sessionChoice()?.hostId === pending.hostId) this.sessionChoiceError.set('The request could not be sent. Try again.');
     } finally { if (!this.destroy.destroyed) this.sessionChoiceBusy.set(false); }
+  }
+  async chooseUpload(choice: 'upload' | 'retry' | 'cancel'): Promise<void> {
+    const pending = this.uploadChoice();
+    if (!pending || this.uploadChoiceBusy()) return;
+    this.uploadChoiceBusy.set(true); this.uploadChoiceError.set('');
+    try {
+      if (choice === 'upload') await this.connection.uploadEngine(pending.hostId);
+      else if (choice === 'retry') await this.connection.retry();
+      else { this.launcher.pendingId.set(null); await this.connection.disconnect(); }
+    } catch {
+      if (!this.destroy.destroyed && this.uploadChoice()?.hostId === pending.hostId) this.uploadChoiceError.set('The request could not be sent. Try again.');
+    } finally { if (!this.destroy.destroyed) this.uploadChoiceBusy.set(false); }
   }
   requestDesktopSession(): void {
     const selection = this.connection.state()?.environment.selection;

@@ -45,7 +45,7 @@ test('server checksum and unsafe archive failures never publish an installation'
   }
 });
 
-test('server falls back without retrying when the release host denies access', async t => {
+test('server download stops without retrying when the release host denies access', async t => {
   const root = await temporary(t);
   let attempts = 0;
   const remote = releaseFetch(release, archive(), { status: 403 });
@@ -57,16 +57,13 @@ test('server falls back without retrying when the release host denies access', a
   assert.deepEqual(await readdir(root), []);
 });
 
-test('server falls back after the first timed-out attempt with no data', async t => {
+test('server download stops after the first stalled attempt with no data', async t => {
   const root = await temporary(t);
-  const timeout = new globalThis.DOMException('Download deadline', 'TimeoutError');
-  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(timeout));
   let attempts = 0;
   await assert.rejects(installFromServer(root, release, new AbortController().signal, () => {}, async (_release, _destination, signal) => {
     attempts++;
-    signal.throwIfAborted();
-    assert.fail('Expected the attempt to time out');
-  }), { name: 'TimeoutError' });
+    await new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  }, 20), { name: 'TimeoutError' });
   assert.equal(attempts, 1);
   assert.deepEqual(await readdir(root), []);
 });
@@ -79,8 +76,8 @@ test('cancellation during server retry backoff cleans up and stops subsequent at
   await assert.rejects(operation, /abort/i); assert.equal(attempts, 1); assert.deepEqual(await readdir(root), []);
 });
 
-for (const mode of ['server', 'fallback', 'development']) test(`native bootstrap uses ${mode} installation`, async t => {
-  const fails = mode === 'fallback'; const development = mode === 'development';
+for (const mode of ['server', 'curl', 'denied', 'upload', 'development']) test(`native bootstrap uses ${mode} installation`, async t => {
+  const fails = mode === 'denied'; const development = mode === 'development'; const uploads = development || mode === 'upload';
   if (process.platform === 'win32') return t.skip('POSIX remote bootstrap');
   const home = await temporary(t); const bin = join(home, 'bin'); await mkdir(bin);
   // This preload is confined to the test's node wrapper. Production URLs and
@@ -94,9 +91,22 @@ for (const mode of ['server', 'fallback', 'development']) test(`native bootstrap
   const calls = join(home, 'calls');
   await writeFile(preload, `globalThis.fetch=async url=>{require('fs').appendFileSync(${JSON.stringify(calls)},'1');if(${fails})return new Response(null,{status:403});return String(url).endsWith('.sha256')?new Response('${digest}  ${release.archiveName}'):new Response(Buffer.from('${bytes.toString('base64')}','base64'));};`);
   await writeFile(join(bin, 'node'), `#!/bin/sh\nexec ${shellQuote(process.execPath)} --require ${shellQuote(preload)} "$@"\n`, { mode: 0o700 });
+  if (mode === 'curl') {
+    // A host without a usable Node downloads with curl, still over HTTPS only.
+    await writeFile(join(bin, 'node'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+    await writeFile(join(home, 'archive'), bytes);
+    await writeFile(join(bin, 'curl'), `#!/bin/sh
+printf 1 >> ${shellQuote(calls)}
+case "$*" in *"--proto =https --proto-redir =https"*) ;; *) exit 9;; esac
+out=; head=; for arg; do [ "$previous" = -o ] && out=$arg; [ "$arg" = -I ] && head=1; previous=$arg; url=$arg; done
+[ "\${url%.sha256}" = ${shellQuote(release.url)} ] || exit 9
+[ -z "$head" ] || { printf 'HTTP/2 302\\r\\nContent-Length: 0\\r\\n\\r\\nHTTP/2 200\\r\\ncontent-length: ${bytes.length}\\r\\n'; exit; }
+case "$url" in *.sha256) printf '${digest}  ${release.archiveName}\\r\\n' > "$out";; *) cat ${shellQuote(join(home, 'archive'))} > "$out"; sleep 2;; esac
+`, { mode: 0o700 });
+  }
   const nonce = randomBytes(16).toString('hex');
   const namespace = development ? 'd'.repeat(32) : undefined;
-  const { command, payload } = await bootstrapScript(release, nonce, !development, namespace);
+  const { command, payload } = await bootstrapScript(release, nonce, !uploads, namespace);
   const child = spawn('sh', ['-c', command], { env: { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}` }, stdio: ['pipe', 'pipe', 'pipe'] });
   const exited = new Promise(resolve => child.once('close', resolve));
   t.after(() => child.kill('SIGTERM'));
@@ -109,9 +119,15 @@ for (const mode of ['server', 'fallback', 'development']) test(`native bootstrap
       sent = true; child.stdin.end(Buffer.concat([Buffer.from(`${bytes.length} ${digest}\n`), bytes]));
     }
   });
-  assert.equal(await exited, 0, diagnostics); assert.equal(sent, fails || development);
-  if (development) await assert.rejects(readFile(calls), { code: 'ENOENT' });
-  else assert.equal((await readFile(calls, 'utf8')).length, 2);
+  if (fails) {
+    // Uploading is the person's choice: the host reports the failure and never asks for an archive.
+    assert.equal(await exited, 1); assert.equal(sent, false); assert.match(diagnostics, /^EX11_DOWNLOAD: /m);
+    return assert.deepEqual(await readdir(join(home, '.elevenex/desktop-remote/runtimes')), []);
+  }
+  assert.equal(await exited, 0, diagnostics); assert.equal(sent, uploads);
+  if (mode === 'curl') assert.match(output, new RegExp(`download-progress:${bytes.length}:${bytes.length}\\n`));
+  if (uploads) await assert.rejects(readFile(calls), { code: 'ENOENT' });
+  else assert.equal((await readFile(calls, 'utf8')).length, mode === 'curl' ? 3 : 2);
   const root = join(home, '.elevenex', development ? `desktop-remote-dev/${namespace}` : 'desktop-remote', 'runtimes');
   assert.deepEqual(await readdir(root), [`${release.tag}-${release.target}`]);
   assert.equal(await readFile(join(root, `${release.tag}-${release.target}`, 'installation.sha256'), 'utf8'), digest);
@@ -131,6 +147,10 @@ test('Windows bootstrap transfers the complete immutable bridge as an exact-leng
   // The console stream can hang on SSH pipes; the loader and archive must share one unbuffered reader.
   assert.match(loader, /\$channel=\[IO\.FileStream\]::new\(\$handle,\[IO\.FileAccess\]::Read,1\)/);
   assert.doesNotMatch(script, /OpenStandardInput|\$channel=/);
+  // A host downloads its own engine unless the person chose to upload it.
+  assert.match(script, /\$digest=Download-Archive \$archive/); assert.doesNotMatch(script, /cache:no/);
+  const upload = gunzipSync((await bootstrapWindowsScript(release, nonce, undefined, true, false, false)).payload).toString('utf8');
+  assert.match(upload, /cache:no[\s\S]*\$digest=Read-Archive \$archive/); assert.doesNotMatch(upload, /\$digest=Download-Archive/);
   const { modules, sources, clientId } = await remoteClientSources();
   const entries = [...script.matchAll(/^Write-Module '([^']+)' '([a-zA-Z0-9+/=]+)'$/gm)];
   assert.deepEqual(entries.map(match => match[1]), modules.map(name => name + '.js'));

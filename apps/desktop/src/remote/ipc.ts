@@ -42,6 +42,10 @@ export function registerRemoteIpc(remote: RemoteManager, backend: BackendManager
     if (typeof hostId !== 'string') throw new Error('Invalid remote host');
     return remote.startWithoutApps(window, hostId);
   });
+  register('remote:upload-engine', 1, (window, hostId) => {
+    if (typeof hostId !== 'string') throw new Error('Invalid remote host');
+    return remote.uploadEngine(window, hostId);
+  });
   register('remote:use-desktop-session', 1, (window, hostId) => {
     if (typeof hostId !== 'string') throw new Error('Invalid remote host');
     return remote.useDesktopSession(window, hostId);

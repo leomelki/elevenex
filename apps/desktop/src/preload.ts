@@ -186,6 +186,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   retryRemote: () => invoke('remote:retry'),
   forceRemoteUpdate: (hostId, instance) => invoke('remote:force-update', hostId, instance),
   startRemoteWithoutApps: hostId => invoke('remote:start-without-apps', hostId),
+  uploadRemoteEngine: hostId => invoke('remote:upload-engine', hostId),
   useRemoteDesktopSession: hostId => invoke('remote:use-desktop-session', hostId),
   pauseRemoteRecovery: () => invoke('remote:pause'),
   disconnectRemote: () => invoke('remote:disconnect'),

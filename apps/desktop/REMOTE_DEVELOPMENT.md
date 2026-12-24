@@ -188,9 +188,9 @@ host. Alpine/musl requires a different runtime. Home paths longer than the
 Unix socket limit require a shorter remote home.
 
 Windows SSH hosts use Windows PowerShell 5.1 with its built-in `Add-Type`
-compiler, built-in tar.exe, Task Scheduler, and Git on PATH. The desktop
-transfers the validated Windows x64/arm64 archive over SSH on the first
-connection. The Windows host verifies the size and digest
+compiler, built-in tar.exe, Task Scheduler, and Git on PATH. PowerShell
+downloads the x64/arm64 archive from GitHub on the first connection, or receives
+it over SSH when that choice was made. The Windows host verifies the digest
 before publishing the runtime in the account's private
 `%LOCALAPPDATA%\Elevenex\desktop-remote` directory. Checkout builds use
 `desktop-remote\dev\<namespace>`. Reparse points and unexpected permissions
@@ -256,21 +256,25 @@ launcher. On Windows:
 
 Release-platform certification remains outstanding.
 
-The selected desktop release's `elevenex-backend-<target>.tar.gz` and checksum are
-first downloaded on a **POSIX server**, when its PATH provides Node 22+. This optional
-installer receives the same HTTPS host/redirect allowlist, bounded download and
-safe archive validators as the client. It retries download failures up to
-three attempts, each bounded to 45 seconds, with one- and two-second backoff.
-An access denial, missing asset, timed-out download with no data, or rejection
-of a verified archive goes straight to the client transfer. It validates
-checksums, paths, entry types and expanded size before publishing anything.
-No download errors or signed release URLs are copied into diagnostics.
-A host without compatible Node skips direct downloads. Bundled Node is
-included in every installed runtime.
+The **server downloads** the selected desktop release's
+`elevenex-backend-<target>.tar.gz` and checksum from GitHub itself. POSIX hosts use
+Node 22+ from PATH with the client's downloader and archive validators, or `curl`
+when there is no suitable Node; Windows hosts use PowerShell. All are HTTPS only
+and verify the published checksum. The Node and Windows installers also check every
+redirect against the client's host allowlist. A download may be slow, but fails after
+45 seconds without data. Failures are retried up to three times. No download errors or
+signed release URLs are copied into diagnostics. Bundled Node is included in every
+installed runtime.
 
-When a direct install fails or is unavailable, the client downloads and
-validates the archive, then streams it over the authenticated SSH channel into a
-private remote staging directory. An application-owned client archive cache
+If the server cannot download the engine, bootstrap exits with `EX11_DOWNLOAD` and the
+connection pauses to ask. **Try again** repeats the server download. **Upload from this
+computer** makes the client download and validate the archive, then stream it over the
+authenticated SSH channel into a private remote staging directory. The choice lasts
+until the server is ready or disconnected. Uploading is a separate stage with progress
+reported by the server; it times out after two minutes without new bytes, not after
+a fixed duration. Development runtimes exist only on the client and are always uploaded.
+
+An application-owned client archive cache
 coalesces downloads, hashing and extraction across hosts. Cancelling one host
 only releases its own lease; preparation aborts after its last owner leaves.
 The remote independently verifies transferred bytes, tests bundled Node, and
