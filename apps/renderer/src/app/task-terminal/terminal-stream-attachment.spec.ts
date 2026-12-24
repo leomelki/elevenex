@@ -42,7 +42,7 @@ describe('Terminal stream view ownership', () => {
       expect(owner.interrupted).not.toHaveBeenCalled();
     } finally { attachment.dispose(); surface.dispose(); }
   });
-  it('pipelines input without waiting for remote acknowledgements and flags interrupted outcomes', async () => {
+  it('pipelines input without waiting for remote acknowledgements and stops on interruption', async () => {
     const { attachment, surface, emit, terminal, bridge, owner } = setup();
     try {
       await attachment.start(); emit({ type: 'control', writable: true });
@@ -53,9 +53,67 @@ describe('Terminal stream view ownership', () => {
       expect(bridge.taskTerminalStreamWrite.mock.calls).toHaveLength(2);
       emit({ type: 'input-ack', sequence: 1 });
       emit({ type: 'closed', uncertain: false, message: 'disconnected' });
-      expect(owner.interrupted).toHaveBeenCalledWith('disconnected', true);
+      expect(owner.interrupted).toHaveBeenCalledExactlyOnceWith('disconnected');
       expect(attachment.ready).toBe(false);
       expect(await attachment.input('c', 'generation', 'text')).toBe(false);
+    } finally { attachment.dispose(); surface.dispose(); }
+  });
+  it('keeps typing available through further pages of live output', async () => {
+    const { attachment, surface, emit, terminal, owner } = setup();
+    try {
+      await attachment.start(); emit({ type: 'control', writable: true });
+      const page = (delivery: number, from: number, more: boolean) => emit({ type: 'output', delivery, output: {
+        terminal, generation: 'generation', from, next: from + 1, data: 'x', gap: false, more } });
+      page(1, 0, true); await attachment.settled();
+      expect(attachment.ready).toBe(false);
+      page(2, 1, false); await attachment.settled();
+      expect(attachment.ready).toBe(true);
+      const ready: boolean[] = [];
+      owner.changed.mockImplementation(() => ready.push(attachment.ready));
+      page(3, 2, true); page(4, 3, true); await attachment.settled();
+      expect(ready).toEqual([true, true]);
+      expect(await attachment.input('\x03', 'generation', 'text')).toBe(true);
+    } finally { attachment.dispose(); surface.dispose(); }
+  });
+  it('delivers accepted keystrokes while a recovery snapshot is still drawing', async () => {
+    const { attachment, surface, emit, terminal, bridge, owner } = setup();
+    try {
+      await attachment.start(); emit({ type: 'control', writable: true });
+      emit({ type: 'snapshot', delivery: 1, terminal, sequence: 5, size: { cols: 80, rows: 24 }, data: 'half', first: true, last: false });
+      await attachment.settled();
+      expect(attachment.ready).toBe(false);
+      expect(await attachment.input('a', 'generation', 'text')).toBe(true);
+      expect(bridge.taskTerminalStreamWrite).toHaveBeenCalledTimes(1);
+      expect(owner.interrupted).not.toHaveBeenCalled();
+    } finally { attachment.dispose(); surface.dispose(); }
+  });
+  it('waits for acknowledgements instead of overflowing a slow engine', async () => {
+    const { attachment, surface, emit, bridge, owner } = setup();
+    try {
+      await attachment.start(); emit({ type: 'control', writable: true });
+      for (let index = 0; index < 8; index++) expect(await attachment.input('x', 'generation', 'text')).toBe(true);
+      const waiting = attachment.input('later', 'generation', 'text');
+      await Promise.resolve();
+      expect(bridge.taskTerminalStreamWrite).toHaveBeenCalledTimes(8);
+      emit({ type: 'input-ack', sequence: 1 });
+      expect(await waiting).toBe(true);
+      expect(bridge.taskTerminalStreamWrite).toHaveBeenLastCalledWith('scope', expect.objectContaining({ sequence: 9, data: 'later' }));
+      const interrupted = attachment.input('never', 'generation', 'text');
+      attachment.dispose();
+      expect(await interrupted).toBe(false);
+      expect(bridge.taskTerminalStreamWrite).toHaveBeenCalledTimes(9);
+      expect(owner.interrupted).not.toHaveBeenCalled();
+    } finally { attachment.dispose(); surface.dispose(); }
+  });
+  it.each(['refused', 'rejected'])('reattaches after a %s chunk so later typing has a valid sequence', async outcome => {
+    const { attachment, surface, emit, bridge, owner, detach } = setup();
+    try {
+      await attachment.start(); emit({ type: 'control', writable: true });
+      if (outcome === 'refused') bridge.taskTerminalStreamWrite.mockResolvedValueOnce({ ok: false } as never);
+      else bridge.taskTerminalStreamWrite.mockRejectedValueOnce(new Error('IPC failed'));
+      expect(await attachment.input('x', 'generation', 'text')).toBe(false);
+      expect(owner.interrupted).toHaveBeenCalledTimes(1);
+      expect(detach).toHaveBeenCalledTimes(1);
     } finally { attachment.dispose(); surface.dispose(); }
   });
   it('does not return a credit or advance a replacement surface before a pending write completes', async () => {

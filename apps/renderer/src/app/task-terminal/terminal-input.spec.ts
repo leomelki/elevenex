@@ -33,23 +33,22 @@ describe("User terminal input ownership", () => {
     await vi.waitFor(() => expect(sent.join("")).toBe(data));
     queue.dispose();
   });
-  it("blocks after an unknown outcome and requires explicit resume without replaying input", async () => {
-    const failed = vi.fn(),
-      send = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
-    const queue = new TerminalInputQueue(send, failed);
+  it.each(["refused", "rejected"])("keeps accepting typing after a %s send without replaying or completing it", async outcome => {
+    const rejected = vi.fn(), send = vi.fn(async () => true);
+    if (outcome === "refused") send.mockResolvedValueOnce(false);
+    else send.mockRejectedValueOnce(new Error("disconnected"));
+    const queue = new TerminalInputQueue(send, rejected);
     queue.bind(target);
-    queue.push("first");
-    queue.push("pending");
-    await vi.waitFor(() => expect(queue.blocked).toBe(true));
-    queue.push("do not replay");
+    queue.push("x".repeat(9000));
+    await vi.waitFor(() => expect(queue.idle).toBe(true));
     expect(send).toHaveBeenCalledTimes(1);
-    expect(failed).toHaveBeenCalled();
-    queue.resume();
-    queue.push("new");
-    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith("new", target, "text"));
+    expect(queue.push("new")).toBe(true);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send).toHaveBeenLastCalledWith("new", target, "text");
+    expect(rejected).not.toHaveBeenCalled();
     queue.dispose();
   });
-  it("clears pending input when the connection generation changes during a dispatch", async () => {
+  it("drops the rest of a paste when its attachment ends during a dispatch", async () => {
     let resolve!: (value: boolean) => void;
     const send = vi.fn(
       () =>
@@ -61,36 +60,26 @@ describe("User terminal input ownership", () => {
     queue.bind(target);
     queue.push("a".repeat(16000));
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-    queue.resume();
+    queue.discard();
     resolve(false);
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(queue.idle).toBe(true));
     expect(send).toHaveBeenCalledTimes(1);
-    expect(queue.blocked).toBe(false);
     queue.dispose();
   });
 });
 
-it("keeps interrupted input blocked across reconnect until the person resumes", async () => {
+it("sends typing that follows a reconnect once the interrupted chunk settles", async () => {
   let resolve!: (value: boolean) => void;
-  const send = vi.fn(
-      () =>
-        new Promise<boolean>((done) => {
-          resolve = done;
-        }),
-    ),
-    failed = vi.fn();
-  const queue = new TerminalInputQueue(send, failed);
+  const send = vi.fn(async () => true).mockImplementationOnce(() => new Promise<boolean>(done => { resolve = done; }));
+  const queue = new TerminalInputQueue(send, vi.fn());
   queue.bind(target);
   queue.push("not replayed");
   await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
-  queue.reconnect();
+  queue.discard();
+  expect(queue.push("typed after")).toBe(true);
   resolve(false);
-  await Promise.resolve();
-  expect(queue.blocked).toBe(true);
-  expect(failed).toHaveBeenCalled();
-  queue.push("blocked");
-  expect(send).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send).toHaveBeenLastCalledWith("typed after", target, "text");
   queue.dispose();
 });
 
@@ -104,12 +93,8 @@ it("discards the rest of a paste on process replacement and binds new typing exp
   const replacement = { ...target, generation: "replacement" };
   queue.bind(replacement);
   resolve(true);
-  await Promise.resolve();
-  await Promise.resolve();
-  expect(queue.blocked).toBe(true);
+  await vi.waitFor(() => expect(queue.idle).toBe(true));
   expect(send).toHaveBeenCalledExactlyOnceWith("x".repeat(4096), target, "text");
-  queue.push("discarded");
-  queue.resume();
   queue.push("new");
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith("new", replacement, "text"));
   resolve(true);

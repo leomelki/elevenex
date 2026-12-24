@@ -70,7 +70,7 @@ describe('Task terminal attachment ownership', () => {
     expect(focus.mock.instances).toEqual([surfaces[0]]);
   });
 
-  it('stops queued paste on detach and requires explicit resume on reopening', async () => {
+  it('stops queued paste on detach and accepts typing as soon as the terminal reopens', async () => {
     const { fixture, bridge, component, surfaces } = setup();
     await vi.waitFor(async () => { await settle(fixture); expect(surfaces).toHaveLength(1); });
     let complete!: (result: { ok: boolean; value: { accepted: boolean } }) => void;
@@ -83,8 +83,7 @@ describe('Task terminal attachment ownership', () => {
     fixture.componentRef.setInput('visible', true); await settle(fixture);
     complete({ ok: true, value: { accepted: true } }); await settle(fixture);
     expect(bridge.taskTerminalInput).toHaveBeenCalledTimes(1);
-    expect(component.inputBlocked()).toBe(true);
-    component.resumeInput();
+    expect(component.notice()).toBe('');
     surfaces[0]!.terminal.input('new', true); await settle(fixture);
     expect(bridge.taskTerminalInput).toHaveBeenLastCalledWith('scope', {
       taskId: 1, terminalId: 1, generation: 'original', data: 'new',

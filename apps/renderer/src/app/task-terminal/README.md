@@ -125,18 +125,24 @@ cancels it. Development-console attachment counters distinguish lifetime changes
 from stream retries without logging PTY content or input.
 
 Input is pipelined over the stream without a remote round trip per chunk. Text
-and binary mouse input share one bounded, ordered queue. No input is retried.
-Unknown outcomes clear pending data and require explicit **Resume typing**;
-this also applies when hiding a view with unacknowledged input. Reconnect uses a
-new attachment and input sequence, and only resumes confirmed output. One focused
-view owns input/resize when several windows display the same PTY.
+and binary mouse input share one bounded, ordered queue. At most eight chunks
+await acknowledgement; further typing coalesces in the queue, so a slow engine
+cannot overflow its limits and drop the connection. Reconnect uses a new
+attachment and input sequence. One focused view owns input/resize when several
+windows display the same PTY.
 
-Connection and paused-typing notices float above the output without changing
-the terminal grid or moving its content. Dismissing a notice reveals covered
-output without unpausing typing; **Resume typing** stays available in the toolbar.
-Ordinary reconnects never claim that
-input was lost. A paused-typing warning survives further reconnects until the
-person explicitly resumes; reconnect does not resend unconfirmed keystrokes.
+Typing is never paused for confirmation. No input is retried: an interrupted send
+drops the unsent rest of that input, so a truncated paste cannot be completed, and
+typing works again as soon as the terminal reattaches. A chunk refused by main
+replaces the attachment, because input sequences are strict. Live output pages do
+not disable typing, so Ctrl-C works during heavy output; only the initial replay
+and a recovery snapshot do. Hiding a view or changing tabs ends its subscription
+at once, while main keeps the socket for up to two seconds until the engine has
+accepted the input already sent.
+
+Connection notices float above the output without changing the terminal grid or
+moving its content. They clear on reattachment; dismissing one returns focus to
+the terminal.
 
 The backend worker retains confirmed screen state independently of the view and
 answers terminal queries even while hidden. Cursor recovery uses incremental

@@ -3,14 +3,13 @@
   @if (shareTarget(); as target) {
     <ex-terminal-share-menu terminalActions [agent]="target.terminal.agent" [sessionId]="target.sessionId" [sessionTitle]="sessionTitle()" [disabled]="disabled()" (action)="share(target.terminal, target.sessionId, $event)" />
   }
-  @if (inputBlocked() && current()?.alive) { <button #resumeButton terminalActions exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="resumeInput()">Resume typing</button> }
   <div terminalContent class="live-content">
     @if (current(); as terminal) {
       @if (terminal.agent; as agent) { <ex-agent-terminal-controls [agent]="agent" [disabled]="disabled()" (action)="agentAction(terminal, $event)" /> }
     }
     @if (store.error()) { <div class="notice error" role="alert">{{ store.error() }}<button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="store.refresh()">Refresh</button></div> }
     @if (!available()) { <p class="notice" role="status">Reconnect to reattach. Terminals continue on their machine.</p> }
-    @if (notice()) { <ex-toast class="connection-notice" [title]="inputBlocked() ? 'Typing paused' : 'Terminal connection'" [detail]="notice()" glyph="attention" (dismissed)="dismissNotice()" /> }
+    @if (notice()) { <ex-toast class="connection-notice" title="Terminal connection" [detail]="notice()" glyph="attention" (dismissed)="dismissNotice()" /> }
     <span class="visually-hidden" role="status">{{ showStartup() ? 'Opening terminal…' : '' }}</span>
     @if (showStartup()) {
       <div class="startup-skeleton" aria-hidden="true" [style.--cell-width]="startupCell() ? startupCell()!.width + 'px' : null" [style.--cell-height]="startupCell() ? startupCell()!.height + 'px' : null">

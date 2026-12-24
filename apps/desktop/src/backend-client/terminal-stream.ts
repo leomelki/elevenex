@@ -19,6 +19,12 @@ function attachment(raw: unknown): TaskTerminalAttachment {
  * well as the network. Raw bytes never enter Angular's change graph. */
 export function registerTerminalStreamIpc(client: BackendClient, trusted: TrustedSender, diagnose?: (diagnostic: TerminalStreamDiagnostic) => void): () => void {
   const streams = new Map<number, TerminalStreamConnection>();
+  // Includes detached connections still waiting for their last input to be accepted.
+  const connections = new Set<TerminalStreamConnection>();
+  const detach = (window: number, stream: TerminalStreamConnection | undefined) => {
+    if (!stream) return;
+    streams.delete(window); stream.detach();
+  };
   const lookup = (window: number, scope: string, input: TaskTerminalAttachment): TerminalStreamConnection | undefined => {
     if (client.state(window).scope?.id !== scope) return undefined;
     const stream = streams.get(window);
@@ -31,19 +37,19 @@ export function registerTerminalStreamIpc(client: BackendClient, trusted: Truste
     const target: TaskTerminalAttach = { ...attachment(raw), generation: value['generation'] === null ? null : generation(value['generation']), after: integer(value['after']) };
     const lease = client.lease(window, scope);
     if (!lease.ok) return lease;
-    streams.get(window)?.close();
+    detach(window, streams.get(window));
     const connection = connectTerminalStream(scope, target, lease.value, packet => {
       if (client.state(window).scope?.id === scope) sendToWindow(window, 'task-terminal:stream', {
         taskId: target.taskId, terminalId: target.terminalId, attachmentId: target.attachmentId, scopeId: scope, packet,
       });
-    }, stream => { if (streams.get(window) === stream) streams.delete(window); }, diagnose);
+    }, stream => { connections.delete(stream); if (streams.get(window) === stream) streams.delete(window); }, diagnose);
     if (!connection.ok) return connection;
-    streams.set(window, connection.value);
+    streams.set(window, connection.value); connections.add(connection.value);
     return connection.value.ready;
   })];
   stops.push(handleForWindow('task-terminal:detach', trusted, (window, scope, input) => {
     keys(object(input), ['taskId', 'terminalId', 'attachmentId']);
-    generation(scope); lookup(window, scope, attachment(input))?.close();
+    generation(scope); detach(window, lookup(window, scope, attachment(input)));
   }));
   stops.push(handleForWindow('task-terminal:stream-write', trusted, (window, scope, raw) => {
     generation(scope); const value = object(raw);
@@ -82,5 +88,5 @@ export function registerTerminalStreamIpc(client: BackendClient, trusted: Truste
       return reply['text'];
     });
   }));
-  return () => { for (const stop of stops) stop(); for (const stream of [...streams.values()]) stream.close(); };
+  return () => { for (const stop of stops) stop(); for (const stream of [...connections]) stream.close(); };
 }

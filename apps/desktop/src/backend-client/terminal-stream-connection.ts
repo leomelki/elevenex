@@ -20,6 +20,8 @@ export interface TerminalStreamConnection {
   readonly scope: string;
   readonly socket: WebSocket;
   close(notify?: boolean): void;
+  /** Ends the view at once. Input already sent gets a short, bounded time to be accepted. */
+  detach(): void;
   write(input: TaskTerminalStreamWrite): BackendResult<{ readonly accepted: true }>;
   acknowledge(delivery: number): void;
 }
@@ -47,7 +49,7 @@ export function connectTerminalStream(
     let socket: WebSocket;
     try { socket = new WebSocket(url, { headers: endpoint.headers, perMessageDeflate: false, maxPayload: 1024 * 1024, handshakeTimeout: 20000, followRedirects: false }); }
     catch { release(); return unavailable(); }
-    let closed = false, ready = false, sentInput = 0, ackInput = 0, delivery = 0, acknowledged = 0, cursor = target.after;
+    let closed = false, detached = false, ready = false, sentInput = 0, ackInput = 0, delivery = 0, acknowledged = 0, cursor = target.after;
     const report = (diagnostic: TerminalStreamDiagnostic) => {
       if (closed || !diagnose) return;
       // Diagnostics stay in main. Never include request URLs, headers or PTY
@@ -67,19 +69,28 @@ export function connectTerminalStream(
     // or wedged engine must not leave an apparently live input sink forever.
     const heartbeat = setInterval(() => { if (Date.now() - lastActivity > 35000) stream.close(true); }, 15000);
     heartbeat.unref();
+    let draining: ReturnType<typeof setTimeout> | undefined;
     const abort = () => stream.close();
     const stream: TerminalStreamConnection = {
       scope, target, socket, ready: result,
       close: (notify = false) => {
         if (closed) return;
-        closed = true; clearTimeout(deadline); clearInterval(heartbeat); signal.removeEventListener('abort', abort);
+        closed = true; clearTimeout(deadline); clearTimeout(draining); clearInterval(heartbeat); signal.removeEventListener('abort', abort);
         closedConnection(stream);
-        if (notify) emit({ type: 'closed', uncertain: sentInput > ackInput, message: 'Terminal connection interrupted. Reattaching never replays input.' });
+        if (notify && !detached) emit({ type: 'closed', uncertain: sentInput > ackInput, message: 'Terminal connection interrupted. Reattaching never replays input.' });
         settle(unavailable()); release(); socket.terminate(); inputSizes.clear();
+      },
+      detach: () => {
+        if (closed || detached) return;
+        detached = true;
+        // The engine drops queued input when a view disconnects. Hiding the panel
+        // or changing tabs right after Enter must not lose that keystroke.
+        if (ackInput === sentInput) stream.close();
+        else draining = setTimeout(() => stream.close(), 2000);
       },
       write: input => {
         const bytes = Buffer.byteLength(input.data);
-        if (!ready || closed || socket.readyState !== WebSocket.OPEN || input.generation !== currentGeneration ||
+        if (!ready || closed || detached || socket.readyState !== WebSocket.OPEN || input.generation !== currentGeneration ||
             input.sequence !== sentInput + 1 || pendingBytes + bytes > 128 * 1024 || socket.bufferedAmount > 256 * 1024) return unavailable();
         sentInput = input.sequence; pendingBytes += bytes; inputSizes.set(sentInput, bytes);
         socket.send(JSON.stringify({ type: 'input', kind: input.kind, sequence: sentInput, generation: input.generation, data: input.data }), error => { if (error) stream.close(true); });
@@ -133,8 +144,8 @@ export function connectTerminalStream(
         if (packet.type === 'closed') report({ type: 'server-closed', phase: ready ? 'stream' : 'handshake', detail: packet.message });
         if (!ready && packet.type === 'metadata') { ready = true; clearTimeout(deadline); settle(accepted); }
         reason = 'packet-dispatch';
-        emit(packet);
-        if (packet.type === 'closed') stream.close();
+        if (!detached) emit(packet);
+        if (packet.type === 'closed' || (detached && ackInput === sentInput)) stream.close();
       } catch {
         // Use fixed reason codes, never parser errors containing raw PTY data.
         report({ type: 'protocol', phase: ready ? 'stream' : 'handshake', detail: reason });

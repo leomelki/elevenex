@@ -112,6 +112,52 @@ test('trusted IPC pipelines over a private socket, validates cursors and isolate
   assert.equal(handlers.size, 7); stop(); assert.equal(handlers.size, 0);
 });
 
+test('detaching a view lets already sent input reach the engine before closing, within a bounded time', async context => {
+  const server = createServer(), wss = new WebSocketServer({ server });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  context.after(() => { for (const peer of wss.clients) peer.terminate(); wss.close(); return new Promise(resolve => server.close(resolve)); });
+  const generation = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const list = { taskId: 1, terminals: [], scripts: [], limit: 16, streamVersion: 1 };
+  const received = []; let peer;
+  wss.on('connection', socket => {
+    peer = socket;
+    socket.on('message', data => received.push(JSON.parse(data.toString())));
+    socket.send(JSON.stringify({ type: 'metadata', list }));
+  });
+  const connect = async () => {
+    const packets = []; let releases = 0;
+    const result = connectTerminalStream('scope', { taskId: 1, terminalId: 2, generation, after: 0 }, {
+      endpoint: { url: `http://127.0.0.1:${server.address().port}`, headers: {} }, signal: new AbortController().signal, release: () => releases++,
+    }, packet => packets.push(packet), () => {});
+    assert.equal(result.ok, true); context.after(() => result.value.close());
+    assert.equal((await result.value.ready).ok, true);
+    return { stream: result.value, packets, released: () => releases };
+  };
+  const write = (stream, sequence) => stream.write({ taskId: 1, terminalId: 2, attachmentId: generation, generation, sequence, kind: 'text', data: '\r' });
+
+  const idle = await connect();
+  idle.stream.detach();
+  assert.equal(idle.released(), 1, 'an idle view closes immediately');
+
+  const pending = await connect();
+  assert.equal(write(pending.stream, 1).ok, true);
+  pending.stream.detach();
+  assert.equal(pending.released(), 0);
+  assert.equal(write(pending.stream, 2).ok, false, 'a detached view cannot type');
+  await until(() => received.some(frame => frame.type === 'input'));
+  const delivered = pending.packets.length;
+  peer.send(JSON.stringify({ type: 'control', writable: false }));
+  peer.send(JSON.stringify({ type: 'input-ack', sequence: 1 }));
+  await until(() => pending.released() === 1);
+  assert.equal(pending.packets.length, delivered, 'a detached view receives nothing further');
+
+  const stalled = await connect();
+  assert.equal(write(stalled.stream, 1).ok, true);
+  stalled.stream.detach();
+  await until(() => stalled.released() === 1);
+  assert.equal(stalled.packets.some(packet => packet.type === 'closed'), false);
+});
+
 test('stream leases follow scope invalidation, document reset and window cleanup', () => {
   let target = { identity: 'one', url: 'http://127.0.0.1:1', version: 'a'.repeat(40), headers: {}, environment: { kind: 'local' } };
   const client = new BackendClient(() => target, () => {});

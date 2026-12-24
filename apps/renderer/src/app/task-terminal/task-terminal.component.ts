@@ -26,7 +26,7 @@ import {
   TaskTerminalStore,
   type TerminalSelection,
 } from "./task-terminal.store";
-import { TerminalInputQueue, TERMINAL_INPUT_INTERRUPTED } from "./terminal-input";
+import { TerminalInputQueue } from "./terminal-input";
 import type { TerminalSurface } from "./terminal-surface";
 import { prepareTerminalFonts, terminalCellSize, type TerminalCellSize } from './terminal-metrics';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
@@ -102,7 +102,6 @@ export class TaskTerminalComponent {
   private focusOnAttach = false;
   private minimizedFocusKey?: string;
   private readonly host = viewChild<ElementRef<HTMLElement>>("surface");
-  private readonly resumeButton = viewChild<unknown, ElementRef<HTMLButtonElement>>('resumeButton', { read: ElementRef });
   private readonly surfaces = new Map<string, SurfaceEntry>();
   private attached?: SurfaceEntry;
   private attachmentKey = '';
@@ -121,7 +120,6 @@ export class TaskTerminalComponent {
   /** Measured xterm cell, so the startup skeleton occupies the cells the shell will paint. */
   protected readonly startupCell = signal<TerminalCellSize | undefined>(undefined);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
-  readonly inputBlocked = signal(false);
   readonly searchResult = signal("");
   readonly searchMatches = signal<number | null>(null);
   readonly preferences = signal<TaskTerminalPreferences>({ profile: null, prediction: 'auto' });
@@ -343,12 +341,11 @@ export class TaskTerminalComponent {
       this.store.markSeen(this.attached.terminal.id, this.attached.surface.sequence);
       if (this.attached.stream) {
         this.diagnoseAttachment('streamDetach', reason);
-        if (this.attached.stream.uncertain) this.attached.input.interrupt(TERMINAL_INPUT_INTERRUPTED);
         this.attached.reading = this.attached.stream.settled();
         this.attached.stream.dispose(); this.attached.stream = undefined;
       }
       this.attached.streamReady = false;
-      this.attached.input.reconnect();
+      this.attached.input.discard();
       this.attached.desiredSize = undefined;
       this.attached.size = undefined;
       this.attached.surface.detach();
@@ -411,6 +408,7 @@ export class TaskTerminalComponent {
               this.timer = setTimeout(() => void this.pump(active, this.revision), 0);
             }
           }
+          if (!reply.ok) active?.surface.localEcho.suspend();
           return reply.ok;
         },
         (message) => {
@@ -418,13 +416,7 @@ export class TaskTerminalComponent {
           if (!active) return;
           active.surface.localEcho.suspend();
           active.notice = message;
-          if (active === this.attached) {
-            this.notice.set(message);
-            this.inputBlocked.set(active.input.blocked);
-            active.surface.setEnabled(
-              !active.input.blocked && this.canType(active),
-            );
-          }
+          if (active === this.attached) this.notice.set(message);
         },
       );
       entry = {
@@ -454,7 +446,6 @@ export class TaskTerminalComponent {
     this.attached = entry;
     this.diagnoseAttachment('attach', 'effect/lifetime');
     this.notice.set(entry.notice);
-    this.inputBlocked.set(entry.input.blocked);
     entry.surface.attach(host, this.canType(entry), true);
     entry.surface.terminal.options.windowsPty = terminal.windowsPty;
     entry.surface.localEcho.setEnabled(this.prediction());
@@ -493,26 +484,20 @@ export class TaskTerminalComponent {
         if (stream.ready && !entry.streamReady) {
           clearTimeout(this.timer); this.timer = undefined;
           entry.size = undefined; entry.retries = 0; entry.surface.fit();
-          if (!entry.input.blocked) { entry.notice = ''; this.notice.set(''); }
+          entry.notice = ''; this.notice.set('');
           if (entry.surface.terminal.element?.contains(document.activeElement)) stream.focus();
         }
         entry.streamReady = stream.ready;
       },
-      interrupted: (_message, uncertain) => {
+      interrupted: () => {
         if (entry !== this.attached || revision !== this.revision || entry.stream !== stream) return;
         this.diagnoseAttachment('retry', 'stream/interrupted');
         this.diagnoseAttachment('streamDetach', 'stream/interrupted');
         entry.reading = stream.settled();
         entry.stream = undefined; entry.streamReady = false;
-        if (uncertain) entry.input.interrupt(TERMINAL_INPUT_INTERRUPTED);
-        else {
-          entry.input.reconnect();
-          // Preserve an existing input warning across repeated reconnects.
-          if (!entry.input.blocked) {
-            entry.notice = 'Terminal connection lost. Reconnecting…';
-            this.notice.set(entry.notice);
-          }
-        }
+        entry.input.discard();
+        entry.notice = 'Terminal connection lost. Reconnecting…';
+        this.notice.set(entry.notice);
         entry.surface.setEnabled(false);
         void this.store.refresh();
         clearTimeout(this.timer);
@@ -540,8 +525,7 @@ export class TaskTerminalComponent {
       this.store.connected() &&
       entry.terminal.alive && (!entry.terminal.agent || entry.terminal.agent.control === 'human' || entry.terminal.agent.shared === true && entry.terminal.agent.control === 'command') &&
       !!entry.terminal.generation &&
-      (this.store.snapshot()?.streamVersion !== 1 || entry.stream?.ready === true) &&
-      !entry.input.blocked
+      (this.store.snapshot()?.streamVersion !== 1 || entry.stream?.ready === true)
     );
   }
   private async pump(entry: SurfaceEntry, revision: number): Promise<void> {
@@ -578,7 +562,7 @@ export class TaskTerminalComponent {
       entry.terminal = reply.terminal;
       if (reply.generation)
         entry.input.bind({ ...entry.target, terminalId: entry.terminal.id, generation: reply.generation });
-      else entry.input.reconnect();
+      else entry.input.discard();
       if (reply.gap) {
         const firstAttach = entry.surface.generation === null;
         const changed =
@@ -706,22 +690,10 @@ export class TaskTerminalComponent {
     this.searchResult.set("");
     this.searchMatches.set(null);
   }
-  resumeInput(): void {
-    const entry = this.attached;
-    if (entry) {
-      entry.input.resume();
-      entry.notice = "";
-      this.notice.set("");
-      this.inputBlocked.set(false);
-      entry.surface.setEnabled(this.canType(entry));
-      entry.surface.focus();
-    }
-  }
   dismissNotice(): void {
     if (this.attached) this.attached.notice = '';
     this.notice.set('');
-    if (this.inputBlocked()) this.resumeButton()?.nativeElement.focus();
-    else this.attached?.surface.focus();
+    this.attached?.surface.focus();
   }
   find(event: { query: string; backwards: boolean }): void {
     const result = this.attached?.surface.search(event.query, event.backwards);

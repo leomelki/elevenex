@@ -218,29 +218,46 @@ describe('Task terminal streaming attachment lifetime', () => {
     expect(state.bridge.taskTerminalAttach).toHaveBeenCalledTimes(1);
     expect(state.bridge.taskTerminalDetach).not.toHaveBeenCalled();
     expect(state.component.notice()).toBe('');
-    expect(state.component.inputBlocked()).toBe(false);
     expect(state.surfaces[0]!.terminal.options.disableStdin).toBe(true);
     expect(state.surfaces[0]!.context()).toContain('$');
   });
 
-  it('preserves the input warning through repeated interruptions until explicit resume', async () => {
+  it('resumes typing by itself after an interruption with unconfirmed input, without replaying it', async () => {
     const state = setup();
     await settle(state.fixture);
     await vi.waitFor(() => expect(state.bridge.taskTerminalAttach).toHaveBeenCalledTimes(1));
     await state.handshake();
-    state.emit({ type: 'closed', uncertain: true, message: 'Legacy engine input interruption' });
+    const surface = state.surfaces[0]!;
+    surface.terminal.input('unconfirmed', true);
+    await vi.waitFor(() => expect(state.bridge.taskTerminalStreamWrite).toHaveBeenCalledTimes(1));
+    state.emit({ type: 'closed', uncertain: true, message: 'Input interruption' });
     await settle(state.fixture);
-    expect(state.component.inputBlocked()).toBe(true);
-    expect(state.component.notice()).toContain('Some keystrokes');
+    expect(state.component.notice()).toBe('Terminal connection lost. Reconnecting…');
     await vi.waitFor(() => expect(state.bridge.taskTerminalAttach).toHaveBeenCalledTimes(2));
     await state.handshake();
-    const warning = state.component.notice();
-    state.emit({ type: 'closed', uncertain: false, message: 'Another interruption' });
+    await vi.waitFor(() => expect(surface.terminal.options.disableStdin).toBe(false));
+    expect(state.component.notice()).toBe('');
+    expect(state.bridge.taskTerminalStreamWrite).toHaveBeenCalledTimes(1);
+    surface.terminal.input('new', true);
+    await vi.waitFor(() => expect(state.bridge.taskTerminalStreamWrite).toHaveBeenCalledTimes(2));
+    expect(state.bridge.taskTerminalStreamWrite).toHaveBeenLastCalledWith('scope', expect.objectContaining({ sequence: 1, data: 'new' }));
+  });
+
+  it('keeps typing available after hiding the terminal with unacknowledged input', async () => {
+    const state = setup();
     await settle(state.fixture);
-    expect(state.component.notice()).toBe(warning);
-    expect(state.component.inputBlocked()).toBe(true);
-    expect(state.bridge.taskTerminalStreamWrite).not.toHaveBeenCalled();
-    state.fixture.componentRef.setInput('visible', false);
-    await settle(state.fixture);
+    await vi.waitFor(() => expect(state.bridge.taskTerminalAttach).toHaveBeenCalledTimes(1));
+    await state.handshake();
+    const surface = state.surfaces[0]!;
+    surface.terminal.input('ls\r', true);
+    await vi.waitFor(() => expect(state.bridge.taskTerminalStreamWrite).toHaveBeenCalledTimes(1));
+    state.fixture.componentRef.setInput('visible', false); await settle(state.fixture);
+    state.fixture.componentRef.setInput('visible', true); await settle(state.fixture);
+    expect(state.bridge.taskTerminalAttach).toHaveBeenCalledTimes(2);
+    await state.handshake();
+    await vi.waitFor(() => expect(surface.terminal.options.disableStdin).toBe(false));
+    expect(state.component.notice()).toBe('');
+    surface.terminal.input('new', true);
+    await vi.waitFor(() => expect(state.bridge.taskTerminalStreamWrite).toHaveBeenLastCalledWith('scope', expect.objectContaining({ data: 'new' })));
   });
 });
