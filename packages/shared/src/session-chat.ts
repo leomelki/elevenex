@@ -129,6 +129,10 @@ export interface SessionChatRecord {
   /** Provider-reported command facts; absent values remain unknown. */
   readonly execution?: {
     readonly exitCode?: number;
+    /** The command uses this nonzero status for an expected outcome. */
+    readonly expectedExit?: boolean;
+    /** The receipt text is command output, even when it resembles provider metadata. */
+    readonly outputIsText?: boolean;
     readonly cwd?: string;
     readonly interrupted?: boolean;
   };

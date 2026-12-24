@@ -1334,6 +1334,10 @@ test('command facts remain optional, bounded and allowlisted across the bridge',
   const parse = extra => parseChatPage({ taskId: 1, sessionId: 2, cursor: 'cursor', before: null, reset: true, items: [{ ...item, ...extra }], events: [], state }, 1, 2).items[0];
   assert.equal(parse({}).execution, undefined);
   assert.deepEqual(parse({ execution: { cwd: '/repo', exitCode: -1, interrupted: true, private: 'discard' } }).execution, { cwd: '/repo', exitCode: -1, interrupted: true });
+  assert.deepEqual(parse({ execution: { exitCode: 1, expectedExit: true } }).execution, { exitCode: 1, expectedExit: true });
+  assert.throws(() => parse({ execution: { expectedExit: 'true' } }));
+  assert.deepEqual(parse({ execution: { outputIsText: true } }).execution, { outputIsText: true });
+  assert.throws(() => parse({ execution: { outputIsText: 1 } }));
   for (const execution of [null, [], { exitCode: 0.5 }, { exitCode: Infinity }, { exitCode: '0' }, { cwd: 'x'.repeat(4001) }, { interrupted: 'false' }]) assert.throws(() => parse({ execution }));
 });
 

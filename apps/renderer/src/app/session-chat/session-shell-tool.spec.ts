@@ -29,6 +29,45 @@ const result = (value: unknown, extra: Partial<SessionChatItem> = {}) =>
   });
 
 describe("desktop shell receipts", () => {
+  it.each([
+    '{"output":"failed","interrupted":true,"exitCode":2}',
+    'Wall time: 1 second\nProcess exited with code 2\nFinal output:\nmissing',
+  ])("does not interpret raw command output as a receipt: %s", output => {
+    const receipt = result(output, { execution: { outputIsText: true } });
+    const presentation = presentSessionTool(item(), receipt);
+    expect(presentation.meta).toBeUndefined();
+    expect(presentation.shell).toMatchObject({ output, failed: false, interrupted: false });
+    expect(chatExchanges([item(), receipt], null, new Set())[0]?.steps?.find(step => step.id === "call")?.status).toBe("done");
+  });
+
+  it("keeps an expected exit visible without reclassifying the step as failed", () => {
+    const call = item({ input: JSON.stringify({ command: "rg missing" }) });
+    const receipt = result("", { execution: { exitCode: 1, expectedExit: true } });
+    expect(presentSessionTool(call, receipt)).toMatchObject({
+      meta: "Exit 1", shell: { exitCode: 1, failed: false },
+    });
+    const step = chatExchanges([call, receipt], null, new Set())[0]?.steps?.find(value => value.id === "call");
+    expect(step?.status).toBe("done");
+  });
+
+  it.each(["Exit code: 1\n", "Process exited with code 2\r\n", "log\nExit code: 3", '{"exitCode":1}'])(
+    "keeps printed status text as output: %s", output => {
+      const presentation = presentSessionTool(item(), result(output));
+      expect(presentation.meta).toBeUndefined();
+      expect(presentation.shell).toMatchObject({ output, failed: false });
+    },
+  );
+
+  it("only unwraps a complete legacy receipt when native facts are missing", () => {
+    const text = "Chunk ID: abc\r\nWall time: 1 second\r\nProcess exited with code 2\r\nFinal output:\r\nmissing";
+    expect(presentSessionTool(item(), result(text)).shell).toMatchObject({
+      output: "missing", exitCode: 2, failed: true,
+    });
+    expect(presentSessionTool(item(), result(text, { execution: { exitCode: 0 } })).shell).toMatchObject({
+      output: text, exitCode: 0, failed: false,
+    });
+  });
+
   it("preserves both streams, native facts, duration, and multiline commands", () => {
     expect(
       presentSessionTool(

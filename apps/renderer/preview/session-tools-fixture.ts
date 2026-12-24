@@ -166,6 +166,13 @@ export function sessionShellItems(): SessionChatItem[] {
     items.push(base(id, "tool_use", "", { toolId: id, toolKind: "bash", toolName: "Bash", input: JSON.stringify({ command: example.command, description: example.description, cwd: "/workspace/elevenex/desktop" }) }));
     items.push(base(id + "-result", "tool_result", JSON.stringify({ stdout: example.output, exit_code: example.code, duration_ms: 2400 }), { toolId: id, toolKind: "bash", execution: { exitCode: example.code } }));
   });
-  items.push(base("shell-answer", "assistant", "The desktop checks passed. The offline run needs its dependency cache restored."));
+  items.push(
+    base("shell-4", "tool_use", "", { toolId: "shell-4", toolKind: "bash", toolName: "PowerShell",
+      input: JSON.stringify({ command: "Get-Content engine.log -Tail 6; Get-Content build-*/log -Tail 5 -ErrorAction SilentlyContinue" }) }),
+    base("shell-4-result", "tool_result", "Compiling the server", {
+      toolId: "shell-4", toolKind: "bash", execution: { exitCode: 1, expectedExit: true },
+    }),
+    base("shell-answer", "assistant", "The desktop checks passed. The offline run needs its dependency cache restored."),
+  );
   return items;
 }

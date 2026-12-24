@@ -32,8 +32,13 @@ export function transcriptToolHeading(raw: AgentTranscriptItem,
     const input = typeof raw.toolInput === 'string' ? decode(display(raw.toolInput)) : raw.toolInput;
     return sessionChatToolHeading(tool, input);
   }
-  const output = tool.toolKind === 'glob' || (tool.toolKind === 'bash' && facts.execution?.exitCode === undefined)
+  const output = tool.toolKind === 'glob' ||
+    (tool.toolKind === 'bash' && !facts.execution?.outputIsText && facts.execution?.exitCode === undefined)
     ? preview?.() : undefined;
+  // An imported result without a call can consist solely of an exit label.
+  // Preserve that label without interpreting it as a failure.
+  const imported = !call && tool.toolKind === 'bash' && /^Exit code: (-?\d+)$/.exec(output?.text ?? '');
+  if (imported && Number.isSafeInteger(Number(imported[1]))) return { summary: '', meta: `Exit ${Number(imported[1])}` };
   return sessionChatToolHeading(tool, undefined, {
     text: output?.text ?? '', truncated: output?.truncated ?? false, error: facts.error, execution: facts.execution,
   }, output ? decode(output.text) : undefined);

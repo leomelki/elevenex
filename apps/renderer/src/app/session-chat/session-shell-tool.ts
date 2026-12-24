@@ -11,17 +11,11 @@ const text = (data: Data, ...keys: string[]): string => {
     if (typeof data[key] === "string" && data[key]) return data[key];
   return "";
 };
-const integer = (value: unknown): number | undefined => {
-  if (typeof value === "string" && /^-?\d+$/.test(value)) value = Number(value);
-  return typeof value === "number" && Number.isSafeInteger(value)
-    ? value
-    : undefined;
-};
 const OUTPUT_LIMIT = 100_000;
 const COMMAND_LIMIT = 24_000;
 
 export function hasShellReceiptFields(data: Data): boolean {
-  return ["stdout", "stderr", "output", "exit_code", "exitCode", "interrupted", "duration_ms", "durationMs"]
+  return ["stdout", "stderr", "output"]
     .some(key => Object.hasOwn(data, key));
 }
 
@@ -32,20 +26,13 @@ export function sessionShellTool(
   result: SessionChatItem | undefined,
   decodedInput: unknown,
   output: unknown,
+  { exit: exitCode, outputOffset }: { exit?: number; outputOffset?: number },
 ): ShellToolPresentation {
   const input = record(decodedInput);
   const data = record(output);
   const command =
     text(input, "command", "cmd", "input") ||
     (typeof decodedInput === "string" ? decodedInput : "");
-  const exitCode =
-    integer(result?.execution?.exitCode) ??
-    integer(data["exit_code"] ?? data["exitCode"]) ??
-    integer(
-      result?.text.match(
-        /^(?:Chunk ID:[^\n]*\n|Wall time:[^\n]*\n)*(?:Process exited with code|Exit code:)\s*(-?\d+)(?:\n|$)/i,
-      )?.[1],
-    );
   const render = (value: unknown): string => typeof value === "string" ? value : "";
   let captured = "";
   if (hasShellReceiptFields(data)) {
@@ -63,14 +50,7 @@ export function sessionShellTool(
       .filter(Boolean)
       .join("\n");
   } else if (result) {
-    // Only strip the known leading transport receipt, never similarly named command output.
-    captured =
-      typeof output === "string"
-        ? output.replace(
-            /^(?:Chunk ID:.*\n|Wall time:.*\n|Process exited with code.*\n|Final output:\n)+/g,
-            "",
-          )
-        : result.text;
+    captured = result.text.slice(outputOffset);
   }
   const ms = data["duration_ms"] ?? data["durationMs"];
   const seconds =
@@ -88,11 +68,11 @@ export function sessionShellTool(
     output: captured.slice(-OUTPUT_LIMIT),
     ...(exitCode !== undefined ? { exitCode } : {}),
     interrupted:
-      result?.execution?.interrupted === true || data["interrupted"] === true,
+      result?.execution?.interrupted ?? (result?.execution?.exitCode === undefined && data["interrupted"] === true),
     failed:
       item.error ||
       result?.error === true ||
-      (exitCode !== undefined && exitCode !== 0),
+      (exitCode !== undefined && exitCode !== 0 && !result?.execution?.expectedExit),
     ...(seconds !== undefined
       ? {
           duration:

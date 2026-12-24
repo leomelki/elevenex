@@ -323,6 +323,15 @@ Older engines omit the capability and retain their original send contract.
   their request context in the expanded call. The terminal shows captured text
   alongside useful structured fields. Shortened output access stays in the work
   timeline alongside its tool.
+- Command outcomes come from the backend for both live and saved work. A reported
+  exit of 1 stays visible without a failure count for simple search misses,
+  false file tests, missing command or process lookups, comparisons that found
+  differences, and PowerShell log reads that returned
+  output before a final optional wildcard read. The optional `execution.expectedExit`
+  flag keeps expanded details consistent with the timeline. Interruptions and
+  unrecognized nonzero exits still count as failures. When the backend marks
+  `execution.outputIsText`, the renderer treats the result as plain output, including
+  JSON and log lines that resemble another command's receipt.
 - Codex history restores native command, patch, MCP and web-search receipts with
   the live stream's tool IDs and orders native prose and calls by their recorded
   start within the turn. Code-mode `exec` envelopes are omitted when native

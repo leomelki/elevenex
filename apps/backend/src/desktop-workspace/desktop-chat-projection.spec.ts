@@ -1,4 +1,5 @@
 import type { AgentTranscriptItem } from '../agent-runtime/agent-runtime.types.js';
+import { canonicalizeAgentTool } from '../agent-runtime/agent-tool-normalization.js';
 import { codexAgentMessage } from '../codex-runtime/codex-agent-message.js';
 import { chatItem } from './desktop-chat-projection.js';
 import { ChatHistoryIndex, chatWindow } from './desktop-chat-window.js';
@@ -13,10 +14,58 @@ const result = (providerToolResult: unknown): AgentTranscriptItem => ({
 });
 
 describe('desktop command facts', () => {
+  it.each([
+    'rg missing src', 'grep -q pattern file', 'git grep missing', 'diff a b', 'git diff --quiet',
+    "/usr/bin/grep -E 'missing|absent' /dev/null", 'rg "(foo|bar)" src', 'git diff --cached --exit-code',
+    'cmp -s a b', 'command -v missing_tool', 'pgrep -x missing', 'test -f optional',
+    '[ -d "optional directory" ]', '[[ -e optional ]]', 'git merge-base --is-ancestor HEAD main',
+  ])(
+    'retains a normal negative result from %s across native and text receipts', script => {
+      const call = { ...command, toolInput: { command: script } };
+      for (const raw of [
+        result({ exit_code: 1 }),
+        result({ exit_code: '1' }),
+        { ...result({ exitCode: 1 }), isError: true },
+        { ...result(undefined), content: 'Exit code: 1\r\n', isError: true },
+        { ...result(undefined), content: '\nCommand exited with code 1', isError: true },
+      ]) {
+        expect(chatItem(raw, call)).toMatchObject({ error: false, execution: { exitCode: 1, expectedExit: true } });
+      }
+    },
+  );
+
+  it.each([
+    'pnpm test', 'rg pattern | npm test', 'grep a b && false', 'rg a; exit 1',
+    'test -f missing || npm test', 'command -v node && pnpm test', 'cmp a b > missing/output',
+    'git diff -- --quiet', 'git diff --check', 'grep "unterminated', 'test -f x\nfalse',
+    'npm test; Get-Content *.log -ErrorAction SilentlyContinue',
+    'Get-Content a; Get-Content *.log', 'Get-Content a; Get-Content $(exit 1)/* -ErrorAction SilentlyContinue',
+  ])('does not infer success from partial output of %s', script => {
+    expect(chatItem(result({ exitCode: 1 }), { ...command, toolInput: { command: script } }).error).toBe(true);
+  });
+
+  it('preserves search errors, interruptions and missing evidence', () => {
+    const call = { ...command, toolInput: { command: 'rg test' } };
+    for (const facts of [{ exitCode: 2 }, { exitCode: 1, interrupted: true }, { exitCode: 0 },
+      { exitCode: 1, stderr: 'Permission denied' }, { exitCode: 1, error: 'Timed out' }, {}])
+      expect(chatItem({ ...result(facts), isError: true }, call).error).toBe(true);
+    expect(chatItem({ ...result(undefined), content: 'Exit code: 1\n' }, command).error).toBe(false);
+  });
+
+  it('only treats an optional wildcard read as expected when it has output', () => {
+    const call = { ...command, toolKind: 'read' as const, toolInput: {
+      command: 'Get-Content engine.log; Get-Content build-*/log -ErrorAction SilentlyContinue',
+    } };
+    for (const content of ['', 'Exit code: 1\r\n', 'Command exited with code 1'])
+      expect(chatItem({ ...result({ exitCode: 1 }), content, isError: true }, call).error).toBe(true);
+    expect(chatItem(result({ exitCode: 1 }), call).error).toBe(false);
+    expect(chatItem(result({ exitCode: 2 }), { ...call, toolKind: 'mcp' })).toMatchObject({ error: false });
+  });
+
   it('retains reported exit and workspace separately from readable output', () => {
     const value = chatItem(result({ exit_code: -1, private: 'discard' }), command);
     expect(value.text).toBe('test output');
-    expect(value.execution).toEqual({ exitCode: -1, cwd: '/repo' });
+    expect(value.execution).toEqual({ exitCode: -1, cwd: '/repo', outputIsText: true });
     expect(value.error).toBe(true);
     expect(chatItem(command).execution).toEqual({ cwd: '/repo' });
   });
@@ -31,9 +80,19 @@ describe('desktop command facts', () => {
 
   it('keeps absent facts unknown and drops malformed or unrelated metadata', () => {
     const withoutCwd = { ...command, toolInput: { command: 'pnpm test' } };
-    expect(chatItem(result(undefined), withoutCwd).execution).toBeUndefined();
-    expect(chatItem(result({ exitCode: NaN, interrupted: 'false', cwd: 'x'.repeat(4001) }), withoutCwd).execution).toBeUndefined();
+    expect(chatItem(result(undefined), withoutCwd).execution).toEqual({ outputIsText: true });
+    expect(chatItem(result({ exitCode: NaN, interrupted: 'false', cwd: 'x'.repeat(4001) }), withoutCwd).execution).toEqual({ outputIsText: true });
     expect(chatItem(result({ exitCode: 0 }), { ...command, toolKind: 'mcp', toolInput: {} }).execution).toBeUndefined();
+  });
+
+  it('distinguishes Linux command output from a provider receipt even without a native exit code', () => {
+    const text = '{"output":"failed","interrupted":true,"exitCode":2}';
+    const call = { ...command, ...canonicalizeAgentTool('Bash', { command: ['/bin/bash', '-lc', 'cat report.json'] }) };
+    const projected = chatItem({ ...result(undefined), content: text }, call);
+    expect(projected).toMatchObject({ error: false, execution: { outputIsText: true } });
+    expect(JSON.parse(projected.text)).toEqual(JSON.parse(text));
+    const probe = { ...command, ...canonicalizeAgentTool('Bash', { command: ['/bin/bash', '-lc', 'test -d optional'] }) };
+    expect(chatItem({ ...result({ exitCode: 1 }), isError: true }, probe).error).toBe(false);
   });
 });
 

@@ -160,6 +160,8 @@ function execution(value: unknown): NonNullable<SessionChatItem["execution"]> {
   if (exitCode !== undefined && (typeof exitCode !== "number" || !Number.isSafeInteger(exitCode))) throw invalid();
   return {
     ...(typeof exitCode === "number" ? { exitCode } : {}),
+    ...(raw["expectedExit"] !== undefined ? { expectedExit: bool(raw["expectedExit"]) } : {}),
+    ...(raw["outputIsText"] !== undefined ? { outputIsText: bool(raw["outputIsText"]) } : {}),
     ...(raw["cwd"] !== undefined ? { cwd: chatText(raw["cwd"], 4000) } : {}),
     ...(raw["interrupted"] !== undefined ? { interrupted: bool(raw["interrupted"]) } : {}),
   };

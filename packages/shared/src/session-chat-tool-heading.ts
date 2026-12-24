@@ -28,18 +28,25 @@ export function sessionChatToolHeading(tool: Tool, decodedInput: unknown, result
     tool.toolName || 'Tool';
   let summary = defaultTitle;
   let meta = '';
-  let exit: string | number | undefined;
+  let exit: number | undefined;
   switch (tool.toolKind) {
     case 'bash': {
       const command = text(input, 'command', 'cmd', 'input') ||
         (typeof decodedInput === 'string' ? decodedInput : '');
       summary = command.slice(0, SESSION_CHAT_TOOL_LABEL_LIMIT).split('\n')[0] || defaultTitle;
       const data = object(output);
-      const reported = result?.execution?.exitCode ?? data['exit_code'] ?? data['exitCode'] ??
-        result?.text.match(/(?:Process exited with code|Exit code:)\s*(-?\d+)/i)?.[1];
-      if (typeof reported === 'number' || typeof reported === 'string') exit = reported;
+      const streams = 'stdout' in data || 'stderr' in data || 'output' in data;
+      // A standalone status line may be ordinary program output. Only decode
+      // the complete legacy transport header when native facts are absent.
+      const header = !result?.execution?.outputIsText && result?.execution?.exitCode === undefined
+        ? /^(?:Chunk ID:[^\n]*\n)?Wall time:[^\n]*\nProcess exited with code (-?\d+)\r?\nFinal output:\r?\n/.exec(result?.text ?? '')
+        : null;
+      const reported = result?.execution?.exitCode ?? (streams ? data['exit_code'] ?? data['exitCode'] : header?.[1]);
+      if (typeof reported === 'number' && Number.isSafeInteger(reported)) exit = reported;
+      else if (typeof reported === 'string' && /^-?\d+$/.test(reported) && Number.isSafeInteger(Number(reported))) exit = Number(reported);
       if (result?.execution?.interrupted) meta = 'Interrupted';
       else if (exit !== undefined) meta = `Exit ${exit}`;
+      if (header) return { summary, meta, exit, outputOffset: header[0].length };
       break;
     }
     case 'read': {

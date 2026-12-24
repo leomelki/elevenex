@@ -5,7 +5,11 @@ export default async function* (capture) {
   await capture.evaluate(() => { if (location.pathname !== '/connected-workspace') location.href = '/connected-workspace'; });
   await capture.waitFor(() => document.querySelector('ex-workspace-navigation ex-task-list'));
   await capture.component('ex-machine-workspace', component => component.store.selectSession({ taskId: '11', sessionId: '101' }));
-  const scroll = selector => capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center' }), selector);
+  const scroll = async selector => {
+    await capture.waitFor(selector => document.querySelector(selector), selector);
+    await capture.evaluate(selector => document.querySelector(selector).scrollIntoView({ block: 'center', behavior: 'instant' }), selector);
+    await capture.settle();
+  };
   const finish = async () => {
     await capture.settle();
     await capture.waitFor(() => document.getAnimations().every(animation => !Number.isFinite(animation.effect?.getComputedTiming().endTime) || animation.playState !== 'running'));
@@ -22,12 +26,14 @@ export default async function* (capture) {
     if (await capture.evaluate(selector => document.querySelector(selector + ' .work').getAttribute('aria-expanded') !== 'true', turn)) await capture.click(turn + ' .work');
     await finish();
     for (let count = 0; count < 4; count++) {
-      const closed = turn + ' ex-work-timeline .group[aria-expanded="false"]';
+      const closed = turn + ' ex-work-timeline .group-fold:not([inert]) .group[aria-expanded="false"]';
       if (!await capture.evaluate(selector => !!document.querySelector(selector), closed)) break;
       await scroll(closed); await capture.click(closed); await finish();
     }
-    for (let index = 0; index < 4; index++) {
+    const cases = ['passed', 'failed', 'empty', 'long-output', 'optional-read'];
+    for (let index = 0; index < cases.length; index++) {
       const selector = tool(index);
+      await scroll(`[data-work-step="shell-${index}"]`);
       await scroll(selector + ' .head');
       if (await capture.evaluate(selector => document.querySelector(selector + ' .head').getAttribute('aria-expanded') !== 'true', selector)) {
         await capture.evaluate(selector => document.querySelector(selector + ' .head').focus(), selector);
@@ -73,7 +79,11 @@ export default async function* (capture) {
       await scroll(selector);
       if (await capture.evaluate(() => !!document.querySelector('ex-chat-scroll .reminder-top button'))) await capture.click('ex-chat-scroll .reminder-top button');
       await finish();
-      yield { name: `${theme}-${['passed','failed','empty','long-output'][index]}`, selector, inspect: [selector, selector + ' .screen'] };
+      if (index === 4) {
+        assert.match(await capture.evaluate(selector => document.querySelector(selector + ' .head').getAttribute('aria-label'), selector), /Exit 1, Done$/);
+        assert.match(await capture.evaluate(selector => document.querySelector(selector + ' .screen').textContent, selector), /Compiling the server/);
+      }
+      yield { name: `${theme}-${cases[index]}`, selector, inspect: [selector, selector + ' .screen'] };
     }
     await capture.viewport(1000, 760);
     await capture.reducedMotion(true);

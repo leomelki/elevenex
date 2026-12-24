@@ -17,6 +17,26 @@ function activity(prefix: string, count: number): AgentTranscriptItem[] {
 }
 
 describe('completed turn history', () => {
+  it('keeps the exit code of an optional log read without counting a failed step', () => {
+    const command = 'Get-Content mods/native-engine.log -Tail 6; Get-Content cache/build-*/log -Tail 5 -ErrorAction SilentlyContinue';
+    const history: AgentTranscriptItem[] = [
+      row('prompt', 'user'),
+      { ...row('call', 'tool_use'), toolUseId: 'logs', toolKind: 'bash', toolInput: { command } },
+      { ...row('result', 'tool_result', 'Compiling the server\r\n'), toolUseId: 'logs',
+        providerToolResult: { exitCode: 1 }, isError: true },
+      row('answer', 'assistant'),
+    ];
+    const page = chatWindow(history, []);
+    expect(page?.items[2]).toMatchObject({ error: false, execution: { exitCode: 1, expectedExit: true } });
+    const turns = new ChatCompletedTurns();
+    const turn = turns.summarize(history, 0, history.length, new Set(), undefined, true)!.completedTurn!;
+    expect(turn.failures).toBe(0);
+    const entry = turns.timeline(history, turn.revision, 0)?.timeline[0];
+    expect(entry).toMatchObject({ id: 'call', resultId: 'result', meta: 'Exit 1' });
+    expect(entry).not.toHaveProperty('error');
+    expect(history[2].isError).toBe(true);
+  });
+
   it('preserves a stop in the saved summary and in its timeline even with no reply', () => {
     const history = [
       row('prompt', 'user'),

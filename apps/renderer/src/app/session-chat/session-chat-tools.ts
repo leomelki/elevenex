@@ -488,14 +488,14 @@ export function presentSessionTool(
     if (Object.keys(data).length > MAX_ROWS) markShortened();
   };
 
-  const output = result ? decode(result.text) : undefined;
+  const output = result?.execution?.outputIsText ? result.text : result ? decode(result.text) : undefined;
   if (item.toolKind === 'mcp' && !result?.error) {
     const terminal = sessionTerminalReceipt(item.toolName, input, output);
     if (terminal) return terminal;
   }
   const heading = sessionChatToolHeading(item, decodedInput, result, output);
   const shell = item.toolKind === "bash"
-    ? sessionShellTool(item, result, decodedInput, output) : undefined;
+    ? sessionShellTool(item, result, decodedInput, output, heading) : undefined;
   const shellFailed = shell?.failed || shell?.interrupted;
   const meta = shell?.interrupted ? "Interrupted"
     : shell?.exitCode !== undefined ? `Exit ${shell.exitCode}` : heading.meta;
@@ -1032,7 +1032,7 @@ export function presentSessionToolEvidence(item: SessionChatItem, result?: Sessi
 
 /** Structured receipts have a bounded semantic view. The text reader is for actual output. */
 function plainToolOutput(call: SessionChatItem, result: SessionChatItem): string | undefined {
-  if (call.toolKind === "read") return result.id;
+  if (call.toolKind === "read" || result.execution?.outputIsText) return result.id;
   const text = result.text.trimStart();
   return /^(?:\{\s*(?:"|\}|$)|\[\s*(?:[[{"\d\]-]|true\b|false\b|null\b|$))/.test(text)
     ? undefined
