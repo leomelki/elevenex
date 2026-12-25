@@ -728,6 +728,28 @@ describe('ClaudeRuntimeService', () => {
     expect(baseOptions.env.ELEVENEX_AGENT_TOKEN).toBe('evx_claude_test');
   });
 
+  it.each(['session', 'agent'] as const)(
+    'does not request paid subagent progress summaries for %s conversations',
+    async (kind) => {
+      const options = await service['buildQueryOptions'](
+        7,
+        '/tmp/project',
+        'claude-session-1',
+        null,
+        null,
+        false,
+        'acceptEdits',
+        false,
+        jest.fn(),
+        jest.fn(),
+        kind,
+        kind === 'agent' ? 'review' : null,
+      );
+      expect(options.cwd).toBe('/tmp/project');
+      expect(options.agentProgressSummaries).toBeFalsy();
+    },
+  );
+
   it('adds the managed artefact directory to Claude without moving its cwd', async () => {
     const directory = '/tmp/elevenex-data/artefacts/1/1/42';
     const resolveDirectory = jest.spyOn(artefactTarget, 'resolveNativeArtefactDirectory').mockResolvedValue(directory);
