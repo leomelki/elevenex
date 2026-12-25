@@ -1,0 +1,121 @@
+<main>
+  <header>
+    <div class="brand">
+      <img src="/icons/icon.svg" width="28" height="28" alt="" /> Elevenex
+    </div>
+    @if (account.directory()?.provider; as provider) {
+      <button exButton variant="ghost" [disabled]="busy()" (click)="logout()">
+        {{ provider === "github" ? "GitHub" : "Google" }} &middot; Sign out
+      </button>
+    }
+  </header>
+  @if (account.failed()) {
+    <aside role="alert">
+      Can’t reach the relay.
+      <button exButton (click)="account.refresh()">Retry</button>
+    </aside>
+  }
+  @if (issue()) {
+    <aside role="alert">{{ issue() }}</aside>
+  }
+  @if (account.directory(); as info) {
+    @if (!info.provider) {
+      <section class="signin">
+        <div class="art" aria-hidden="true">
+          <span><ex-icon name="laptop" [size]="28" /></span><i></i
+          ><b><ex-icon name="lock" [size]="18" /></b><i></i
+          ><span><ex-icon name="server" [size]="28" /></span>
+        </div>
+        <h1 class="ex-text-display">Your machines, anywhere</h1>
+        <p>
+          Pick up a conversation or send your next prompt. Your agents stay on
+          your computer.
+        </p>
+        @for (provider of providers; track provider) {
+          @if (info.providers.includes(provider.toLowerCase())) {
+            <a
+              class="provider"
+              [href]="
+                'https://relay.elevenex.app/auth/' + provider.toLowerCase()
+              "
+              >Continue with {{ provider }}</a
+            >
+          } @else {
+            <button class="provider" disabled>
+              Continue with {{ provider }}
+            </button>
+          }
+        }
+        @if (!info.providers.length) {
+          <small>Sign-in is waiting for server configuration.</small>
+        } @else {
+          <small>New here? Signing in creates your account.</small>
+        }
+      </section>
+    } @else if (selected(); as current) {
+      <ex-connect-workspace
+        [link]="current.link"
+        [name]="current.machine.name"
+        (exitRequested)="selected.set(null); account.refresh()"
+      />
+    } @else {
+      <div class="heading">
+        <h1 class="ex-text-display">Machines</h1>
+        <button exButton variant="ghost" (click)="account.refresh()">
+          <ex-icon name="refresh" />Refresh
+        </button>
+      </div>
+      <div class="grid">
+        @for (m of info.machines; track m.id) {
+          <section class="device">
+            <button class="machine" [disabled]="busy()" (click)="open(m)">
+              <ex-icon name="laptop" [size]="24" /><strong>{{ m.name }}</strong>
+              <small [class.live]="m.online">{{
+                m.online ? "● Online" : "○ Offline"
+              }}</small>
+            </button>
+            @if (removing()?.id === m.id) {
+              <p>
+                Remove this machine from your account and disconnect all
+                browsers?
+              </p>
+              <button exButton (click)="removing.set(null)">Cancel</button>
+              <button
+                exButton
+                variant="danger"
+                [disabled]="busy()"
+                (click)="remove(m)"
+              >
+                Remove
+              </button>
+            } @else {
+              <button
+                exButton
+                variant="ghost"
+                size="sm"
+                [attr.aria-label]="'Remove ' + m.name"
+                class="remove"
+                (click)="removing.set(m)"
+              >
+                <ex-icon name="trash" />
+              </button>
+            }
+          </section>
+        } @empty {
+          <section class="empty">
+            <ex-icon name="peer" [size]="30" />
+            <h2>Sign in on your computer</h2>
+            <p>
+              Open Elevenex on your computer and choose Machines &rarr; Elevenex
+              account. Sign in with the same
+              {{ info.provider === "github" ? "GitHub" : "Google" }} account.
+              Your computer will appear here automatically.
+            </p>
+          </section>
+        }
+      </div>
+    }
+  } @else if (!account.failed()) {
+    <p role="status">Finding your machines…</p>
+  }
+</main>

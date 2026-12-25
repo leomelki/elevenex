@@ -23,6 +23,14 @@ const SAVED: readonly Machine[] = [
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class MachineFlowDemoComponent {
+  readonly showAccount = signal(false);
+  readonly directory = {
+    devices: [
+      {id: 'studio', kind: 'computer', name: 'Studio Mac', online: true, current: false},
+      {id: 'ubuntu', kind: 'server', name: 'Ubuntu Paris', online: false, current: false},
+    ],
+    state: 'ready', opening: null, error: '',
+  } as const;
   readonly machines = signal<readonly Machine[]>([LOCAL]);
   readonly firstRun = signal(true);
   readonly ping = signal<{ readonly id: string; readonly at: number } | null>(null);

@@ -1,0 +1,91 @@
+<nav>
+  <button exButton variant="ghost" (click)="exitRequested.emit()">
+    <ex-icon name="back" />Machines
+  </button>
+  <button exButton variant="ghost" [disabled]="busy()" (click)="navigate([])">
+    {{ name() }}
+  </button>
+  @for (item of trail(); track $index) {
+    <button
+      exButton
+      variant="ghost"
+      [disabled]="busy()"
+      (click)="navigate(trail().slice(0, $index + 1))"
+    >
+      {{ item.name }}
+    </button>
+  }
+</nav>
+<section>
+  <header>
+    <h1 class="ex-text-title">{{ labels[trail().length] }}</h1>
+    <button exButton [disabled]="busy()" (click)="read()">
+      <ex-icon name="refresh" />Refresh
+    </button>
+  </header>
+  @if (reconnecting()) {
+    <p role="status">
+      Reconnecting… Check that Elevenex is running on {{ name() }}.
+    </p>
+  }
+  @if (trail().length === 3) {
+    @if (next(); as cursor) {
+      <button exButton [disabled]="busy()" (click)="read(cursor)">
+        Older messages
+      </button>
+    }
+    @for (item of messages(); track item.id) {
+      <article [class.mine]="item.kind === 'user'">
+        <strong>{{
+          item.kind === "user"
+            ? "You"
+            : item.kind === "assistant"
+              ? "Agent"
+              : item.kind
+        }}</strong>
+        <ex-markdown [source]="item.text" [linksEnabled]="false" />
+      </article>
+    } @empty {
+      <p>
+        {{ busy() ? "Opening conversation…" : "No messages in this window." }}
+      </p>
+    }
+    <footer>
+      @if (warning()) {
+        <p role="alert">{{ warning() }}</p>
+      }
+      <textarea
+        #message
+        rows="3"
+        placeholder="Send a prompt…"
+        aria-label="Prompt"
+        maxlength="15000"
+        [value]="draft()"
+        (input)="draft.set(message.value)"
+        (keydown.control.enter)="send()"
+        [readOnly]="sending()"
+      ></textarea>
+      <button
+        exButton
+        variant="primary"
+        [disabled]="busy() || reconnecting() || !draft().trim()"
+        (click)="send()"
+      >
+        Send
+      </button>
+    </footer>
+  } @else {
+    @for (row of rows(); track row.id) {
+      <button class="row" [disabled]="busy()" (click)="enter(row)">
+        <ex-icon [name]="trail().length === 2 ? 'chat' : trail().length === 1 ? 'task' : 'folder'" /><span>{{ row.name }}</span><ex-icon name="forward" [size]="14" />
+      </button>
+    } @empty {
+      <p role="status">{{ busy() ? "Connecting…" : "No entries to show." }}</p>
+    }
+    @if (next(); as cursor) {
+      <button exButton [disabled]="busy()" (click)="read(cursor)">
+        Next page
+      </button>
+    }
+  }
+</section>

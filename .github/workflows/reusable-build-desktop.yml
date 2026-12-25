@@ -67,6 +67,13 @@ jobs:
       - run: xvfb-run -a pnpm desktop:test
         env:
           electron_config_cache: ${{ runner.environment == 'github-hosted' && format('{0}/elevenex-electron', runner.temp) || '' }}
+      - run: pnpm connect:build
+      - uses: actions/upload-artifact@v4
+        with:
+          # Keep web files outside the elevenex-* desktop release bundle.
+          name: connect-web
+          path: apps/renderer/out-tsc/connect
+          if-no-files-found: error
 
   desktop:
     name: ${{ matrix.target }}

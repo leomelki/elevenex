@@ -247,3 +247,21 @@ production machine owner supplies elapsed outage escalation and real SSH asks;
 these components do not authenticate or infer working transport capabilities.
 
 `MachineConnectionService` and `RemoteChallengeDialogComponent` are also exported for the dedicated Code window. The service owns per-window lifecycle snapshot ordering and subscriptions; the task window retains its own machine lease and modal challenge lifetime.
+
+## Web access
+
+Set MachineHome.accountLabel to show an account button beside the heading
+instead of the peer card or footer action. accountRequested supplies the button
+for modal focus restoration. Without a label the component retains pairComputer
+for the pairing demo. The desktop uses Sign in or Account on Machines and in
+the workspace title bar. DesktopAccountComponent owns browser sign-in and
+the account directory. MachineConnectionService uses the typed
+connectAccess and connectDirectory bridge. Main owns enrollment, local
+storage and the outbound connection. See the [Connect guide](../../../../../docs/elevenex-connect.md)
+for sign-in, headless servers, revocation and trust boundaries.
+
+MachineHome.directory displays a separate Elevenex account section. The
+desktop account component shares one visible directory refresh between the
+dialog and Home. Home excludes this machine, preserves row order through
+presence updates and appends new registrations. accountMachineRequested emits
+the stable ID of an online machine. The owner opens a scoped workspace in the same desktop window. Local and SSH cards keep their existing launch behavior.

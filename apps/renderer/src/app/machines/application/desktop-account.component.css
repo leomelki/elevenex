@@ -1,0 +1,51 @@
+section {
+  position: relative;
+  box-sizing: border-box;
+  width: min(384px, calc(100vw - var(--space-8)));
+  max-height: calc(100dvh - var(--space-8));
+  overflow: auto;
+  padding: var(--space-8);
+  text-align: center;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+section:focus { outline: none; }
+.close { position: absolute; top: var(--space-3); right: var(--space-3); color: var(--ink-muted); }
+.brand { display: block; margin: 0 auto var(--space-4); }
+h2 { margin: 0; }
+p { max-width: 30ch; margin: var(--space-2) auto 0; color: var(--ink-muted); font-size: var(--text-body-size); line-height: var(--text-body-line); }
+.providers, .devices { display: grid; gap: var(--space-3); margin-top: var(--space-6); }
+.providers button {
+  width: 100%;
+  height: calc(var(--space-8) + var(--space-3));
+  border-radius: var(--radius-md);
+  font-size: var(--text-body-size);
+  font-weight: var(--text-title-weight);
+}
+.providers button {
+  position: relative;
+  color: var(--ink);
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-raised);
+}
+.providers button:hover:not(:disabled) { border-color: var(--line-strong); background: var(--surface-raised); }
+.providers button:focus-visible { box-shadow: var(--focus-ring); }
+.providers svg { position: absolute; left: var(--space-4); width: 20px; height: 20px; }
+.waiting, .device { display: flex; align-items: center; gap: var(--space-3); }
+.waiting { margin-top: var(--space-4); flex-wrap: wrap; color: var(--ink-muted); justify-content: space-between; }
+.waiting ex-progress-line { flex-basis: 100%; }
+.devices { text-align: left; }
+.device { padding: var(--space-2) 0; }
+.name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: var(--text-title-weight); }
+small { display: block; font-size: var(--text-caption-size); font-weight: var(--text-caption-weight); color: var(--ink-muted); }
+.live { color: var(--accent); }
+.error { color: var(--danger); margin-top: var(--space-4); }
+
+@media (max-width: 380px) {
+  section { padding-inline: var(--space-4); }
+  .providers svg { position: static; }
+}
