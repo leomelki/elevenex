@@ -427,6 +427,13 @@ on demand. Collaborators with write access can request a signed preview of a
 same-repository PR using the `release-preview` label. Preview dispatch rejects
 a PR head that changed after the label request.
 
+If a self-hosted runner is offline, include `[hosted-release]` in the final
+commit message of a push that touches a release input. That push runs both
+desktop and runtime builds on GitHub-hosted runners and keeps the normal
+branch update channel, signing and publication checks. For a squash merge,
+put the marker in the squash commit. Subsequent pushes use the configured
+runners again.
+
 Branch releases start builds directly from the triggering commit. PR previews
 resolve and authorize the requested head before starting signed builds. Both
 paths validate the full set of assets before publishing.

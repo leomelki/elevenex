@@ -81,7 +81,7 @@ jobs:
       source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
       release-tag: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
       release-signing: true
-      allow-custom-runner: ${{ !inputs.pull_request }}
+      allow-custom-runner: ${{ !inputs.pull_request && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[hosted-release]')) }}
     secrets:
       APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
       APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
@@ -98,7 +98,7 @@ jobs:
     with:
       source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
       release-tag: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
-      allow-custom-runner: ${{ !inputs.pull_request }}
+      allow-custom-runner: ${{ !inputs.pull_request && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[hosted-release]')) }}
     secrets:
       APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
       APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
