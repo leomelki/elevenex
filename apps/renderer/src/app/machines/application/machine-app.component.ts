@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Injector, ElementRef, viewChild, afterRenderEffect, afterNextRender, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import type { RemoteChallenge, RemoteConnectionStatus } from '@elevenex/shared';
 import { ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent } from '../../ui';
 import { NO_WINDOWS_SIGN_IN, lacksWindowsSignIn } from '../machine.models';
@@ -12,6 +12,8 @@ import { MachineActionsService } from './machine-actions.service';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
 import { FRESH_PROMPT_MS, LONG_OUTAGE_MS, machineReach } from './machine-reach';
 import { WindowVisibilityService } from '../../shell/window-visibility.service';
+import { WorkspaceComponent as ConnectWorkspaceComponent } from '../../../connect/workspace.component';
+import { DesktopAccountComponent } from './desktop-account.component';
 import { DesktopUpdateComponent } from './desktop-update.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 
@@ -22,7 +24,7 @@ interface ServerChoice { readonly hostId: string; readonly name: string }
 @Component({
   selector: 'ex-machine-app',
   providers: [MachineConnectionService, MachineLauncherService, SshSetupService, MachineActionsService],
-  imports: [DesktopUpdateComponent, ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent, EditMachineComponent, MachineMenuPopupComponent, AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, RemoteChallengeDialogComponent, MachineWorkspaceComponent, MachineErrorDialogComponent],
+  imports: [ConnectWorkspaceComponent, DesktopAccountComponent, DesktopUpdateComponent, ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent, EditMachineComponent, MachineMenuPopupComponent, AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, RemoteChallengeDialogComponent, MachineWorkspaceComponent, MachineErrorDialogComponent],
   templateUrl: './machine-app.component.html',
   styleUrl: './machine-app.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -39,8 +41,8 @@ export class MachineAppComponent {
   readonly findOpen = signal(false);
   readonly backMachine = computed(() => !this.launcher.open() && this.launcher.current()?.conn === 'live' && this.launcher.selectedId() === this.launcher.currentId() ? this.launcher.current() : null);
   readonly panelOpen = signal(false);
-  readonly pairingOpen = signal(false);
-  readonly pairingFrom = signal<HTMLElement | null>(null);
+  readonly accountOpen = signal(false);
+  private readonly accountPanel = viewChild(DesktopAccountComponent);
   readonly challengeBusy = signal(false);
   readonly reviewTrust = signal(false);
   readonly backOnline = signal(false);
@@ -96,7 +98,7 @@ export class MachineAppComponent {
     computation: (challenge, previous) => challenge ?? previous?.value ?? null,
   });
   private readonly now = signal(Date.now());
-  private readonly visibility = inject(WindowVisibilityService);
+  readonly visibility = inject(WindowVisibilityService);
   readonly islandMachine = computed(() => {
     const id = this.launcher.open() ? this.launcher.currentId() : this.launcher.pendingId() ?? this.launcher.selectedId();
     return this.launcher.machines().find(machine => machine.id === id) ?? this.launcher.machines()[0] ?? null;
@@ -168,7 +170,19 @@ export class MachineAppComponent {
     return machine && lacksWindowsSignIn(machine) ? `${base} · ${NO_WINDOWS_SIGN_IN}` : base;
   });
 
+  private readonly remoteView = viewChild<ElementRef<HTMLElement>>('remoteView');
   constructor() {
+    let previous: HTMLElement | null = null;
+    afterRenderEffect(() => {
+      const view = this.remoteView()?.nativeElement;
+      if (view) {
+        previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        view.focus({ preventScroll: true });
+      } else if (previous?.isConnected && !this.accountOpen()) {
+        previous.focus({ preventScroll: true });
+        previous = null;
+      }
+    });
     const countdownEnd = computed(() => {
       const since = this.outageSince();
       return since === null ? null : Math.max(since + LONG_OUTAGE_MS, (this.askSince() ?? since) + FRESH_PROMPT_MS,
@@ -211,10 +225,9 @@ export class MachineAppComponent {
   }
   private pointAt(id: string): void { this.ping.update(previous => ({ id, at: (previous?.at ?? 0) + 1 })); }
   shortcut(event: KeyboardEvent): void {
-    if (!event.defaultPrevented && !event.isComposing && !this.launcher.open() && !this.ssh.open() && !this.challenge() && !this.waitingUpdate() && !this.pairingOpen() && !this.actions.editOpen() && !this.actions.detailsOpen() && !this.actions.menu() && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); this.find(); }
+    if (!event.defaultPrevented && !event.isComposing && !this.launcher.open() && !this.ssh.open() && !this.challenge() && !this.waitingUpdate() && !this.accountOpen() && !this.accountPanel()?.workspace() && !this.actions.editOpen() && !this.actions.detailsOpen() && !this.actions.menu() && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); this.find(); }
   }
   home(): void { this.panelOpen.set(false); this.launcher.home(); }
-  pair(from: HTMLElement): void { this.pairingFrom.set(from); this.pairingOpen.set(true); }
   cancelChallenge(): void { const challenge = this.challenge(); if (challenge) void this.answer({ id: challenge.id, answer: null }); }
   async answer(event: { readonly id: string; readonly answer: string | null }): Promise<void> {
     if (this.challengeBusy() || this.challenge()?.id !== event.id) return;

@@ -16,12 +16,10 @@ const titles: Record<DesktopUpdate['phase'], string> = {
   templateUrl: './desktop-update.component.html',
   styleUrl: './desktop-update.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { '[class.mac]': 'mac' },
 })
 export class DesktopUpdateComponent {
   private readonly bridge = inject(ELEVENEX_BRIDGE);
   private readonly destroy = inject(DestroyRef);
-  protected readonly mac = this.bridge.platform === 'darwin';
   protected readonly state = signal<DesktopUpdate | null>(null);
   protected readonly open = signal(false);
   protected readonly saving = signal(false);

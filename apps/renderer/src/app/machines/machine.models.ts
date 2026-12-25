@@ -1,3 +1,4 @@
+import type { AccountMachine } from '@elevenex/shared';
 import type { ProgressStep } from '../ui';
 
 export type MachineKind ='local' | 'ssh' | 'peer';
@@ -111,4 +112,11 @@ export function machineConnected(machine: Machine): boolean {
 export function stagedSteps(progress: number, marks: readonly number[]): ReadonlyArray<'todo' | 'active' | 'done'> {
   const value = Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0;
   return marks.map((mark, index) => value >= mark ? 'done' : value >= (marks[index - 1] ?? 0) ? 'active' : 'todo');
+}
+
+export interface AccountDirectory {
+  readonly devices: readonly AccountMachine[];
+  readonly state: 'loading' | 'ready' | 'offline';
+  readonly opening: string | null;
+  readonly error: string;
 }

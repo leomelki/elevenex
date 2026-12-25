@@ -1,5 +1,7 @@
 /** Original Elevenex line icons, on a 16px grid. */
 export const ICON_PATHS: Readonly<Record<string, string>> = {
+  cloud: 'M4.6 12.8H4a3.2 3.2 0 0 1-.7-6.3A4.6 4.6 0 0 1 12.4 7a2.9 2.9 0 0 1-.3 5.8H4.6Z',
+  account: 'M14.5 8a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM10.2 6.1a2.2 2.2 0 1 1-4.4 0 2.2 2.2 0 0 1 4.4 0ZM3.8 12.6a4.5 3.5 0 0 1 8.4 0',
   agent: 'M4.5 5.5h7A1.5 1.5 0 0 1 13 7v4a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 11V7a1.5 1.5 0 0 1 1.5-1.5zM8 5.5V3M6 9h.01M10 9h.01',
   bag: 'M3 5.5h10l.5 8h-11zM5.5 5.5V4a2.5 2.5 0 0 1 5 0v1.5',
   subtask: 'M4 3v6.5a1.5 1.5 0 0 0 1.5 1.5H12M9.5 8.5L12 11l-2.5 2.5',

@@ -1,3 +1,4 @@
+import { registerConnect } from './connect/application';
 import { registerTaskReview } from './backend-client/task-review';
 import { registerTaskApps } from './task-apps/ipc';
 import { ArtefactFrames } from './artefacts/frames';
@@ -90,6 +91,7 @@ const remote = new RemoteManager({
   release: remoteDevelopment?.release ?? (() => readBackendRelease(__dirname)),
   developmentNamespace: remoteDevelopment?.namespace,
 });
+let connect: Awaited<ReturnType<typeof registerConnect>> | undefined;
 const backendClient = createBackendClient(backend, remote,
   (windowId, snapshot) => sendToWindow(windowId, 'backend-client:changed', snapshot));
 const shellOrigin = devUrl ? new URL(devUrl).origin : APP_ORIGIN;
@@ -183,9 +185,9 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
   });
   if (!browserOnly) backendClient.client.attach(windowId);
   window.webContents.on('did-start-navigation', (_event, _url, inPlace, isMainFrame) => {
-    if (isMainFrame && !inPlace) { artefacts?.close(windowId); code.detachWindow(windowId); backendClient.client.reset(windowId); }
+    if (isMainFrame && !inPlace) { artefacts?.close(windowId); code.detachWindow(windowId); connect?.reset(windowId); backendClient.client.reset(windowId); }
   });
-  window.webContents.on('render-process-gone', () => { artefacts?.close(windowId); code.detachWindow(windowId); backendClient.client.reset(windowId); });
+  window.webContents.on('render-process-gone', () => { artefacts?.close(windowId); code.detachWindow(windowId); connect?.reset(windowId); backendClient.client.reset(windowId); });
   let editorCloseAccepted = false, editorClosePending = false;
   window.on('close', event => {
     if (editorCloseAccepted || quitting) { code.detachWindow(windowId); return; }
@@ -207,6 +209,7 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
     artefacts?.close(windowId);
     code.releaseWindow(windowId, () => {
       machines.detach(windowId);
+      connect?.reset(windowId);
       backendClient.client.detach(windowId);
       void remote.detach(windowId).catch(() => console.error('Remote window cleanup failed'));
     });
@@ -318,12 +321,13 @@ void app.whenReady().then(async () => {
     (selection, configuration) => createWindow(selection, undefined, configuration, 'review'));
   app.once('will-quit', unregisterReview);
   taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, 'browser'));
+  connect = await registerConnect(backend, trusted, join(userData, 'connect-account.key'));
   const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, {
     get owner() { return terminals.owner; },
     track: (endpoint, engine) => terminals.track(endpoint, engine),
   }, terminalPreferences, app.isPackaged ? undefined : diagnostic => console.warn('Terminal stream interrupted:', diagnostic), taskBrowser.taskFinished);
   const unregisterTerminalPorts = registerTerminalPorts(backendClient.client, remote, trusted, url => shell.openExternal(url), url => clipboard.writeText(url));
-  app.once('will-quit', () => { unregisterClient(); unregisterTerminalPorts(); });
+  app.once('will-quit', () => { connect?.dispose(); unregisterClient(); unregisterTerminalPorts(); });
   const unregisterRemote = registerRemoteIpc(remote, backend, trusted);
   const unregisterMachines = registerMachineIpc(machines, trusted, selection => { if (windowsReady) createWindow(selection); });
   app.once('will-quit', unregisterMachines);

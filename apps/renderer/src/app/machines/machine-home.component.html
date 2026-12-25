@@ -1,18 +1,61 @@
-<section class="home" tabindex="-1" (keydown)="keydown($event)" aria-label="Machines">
-  <div class="column">
+<section class="home" [class.has-account]="!!accountLabel()" tabindex="-1" (keydown)="keydown($event)" aria-label="Machines">
+  <div class="column" [class.searching]="!!query().trim()" [class.welcome]="showFirstRun() && !!accountLabel() && machines().length === 1">
     <header><img class="app-icon" src="icons/icon.svg" alt="Elevenex" width="48" height="48" /><div class="heading"><h1>{{ heading() }}</h1><p>{{ description() }}</p></div>
-      @if (!showFirstRun()) { @if (findOpen()) { <label class="search"><ex-icon name="search" [size]="13" /><input #findInput type="search" aria-label="Find a machine" placeholder="Find a machine" [value]="query()" (input)="query.set(findInput.value)" /><ex-kbd>⌘O</ex-kbd></label> } @else { <button type="button" class="search find" [attr.aria-expanded]="findOpen()" (click)="find()"><ex-icon name="search" [size]="13" /><span>Find a machine</span><ex-kbd>⌘O</ex-kbd></button> } }
+      @if (!showFirstRun() || findOpen()) { @if (findOpen()) { <label class="search"><ex-icon name="search" [size]="13" /><input #findInput type="search" aria-label="Find a machine" placeholder="Find a machine" [value]="query()" (input)="query.set(findInput.value)" /><ex-kbd>⌘O</ex-kbd></label> } @else { <button type="button" class="search find" [attr.aria-expanded]="findOpen()" (click)="find()"><ex-icon name="search" [size]="13" /><span>Find a machine</span><ex-kbd>⌘O</ex-kbd></button> } }
+      @if (showFirstRun() && directory() && !findOpen()) {
+        <button type="button" class="find compact" aria-label="Find a machine" (click)="find()"><ex-icon name="search" /></button>
+      }
+      @if (accountLabel(); as label) {
+        <button type="button" exButton class="account" aria-haspopup="dialog" (click)="add($event, 'account')">
+          <ex-icon name="account" />{{ label }}
+        </button>
+      }
     </header>
     <div class="grid" [exMachineGridMotion]="gridKeys()" [still]="held()">
       @for (machine of filtered(); track machine.id) {
         <ex-machine-card [attr.data-grid-key]="'machine:' + machine.id" [machine]="machine" [highlighted]="highlighted() === machine.id" [pressed]="pressed() === machine.id" [pending]="isPending(machine.id)" [menuEnabled]="menuRequested.observed" [leaving]="leaving(machine.id)" [menuOpen]="menuOpen() === machine.id" (menuRequested)="menuRequested.emit($event)" (opened)="opened.emit($event)" (actionRequested)="action($event)" />
       }
-      @if (showFirstRun()) {
+      @if (showFirstRun() && !query()) {
         <ex-machine-add data-grid-key="add:ssh" kind="ssh" (requested)="addServer.emit($event)" />
-        <ex-machine-add data-grid-key="add:peer" kind="peer" (requested)="pairComputer.emit($event)" />
+        @if (!accountLabel()) { <ex-machine-add data-grid-key="add:peer" kind="peer" (requested)="pairComputer.emit($event)" /> }
       }
     </div>
-    @if (!filtered().length) { <p class="empty">{{ query() ? 'No machines match your search.' : 'Choose where Elevenex runs to get started.' }}</p> }
-    @if (!showFirstRun()) { <footer><button exButton variant="ghost" size="sm" (click)="add($event, 'ssh')"><ex-icon name="plus" [size]="14" />Add a server</button><button exButton variant="ghost" size="sm" (click)="add($event, 'peer')">Pair a computer</button></footer> }
+    @if (!filtered().length && !accountMatches().length && !directory()) { <p class="empty">{{ query() ? 'No machines match your search.' : 'Choose where Elevenex runs to get started.' }}</p> }
+    @if (!showFirstRun() && !query()) { <footer><button exButton variant="ghost" size="sm" (click)="add($event, 'ssh')"><ex-icon name="plus" [size]="14" />Add a server</button>@if (!accountLabel()) { <button exButton variant="ghost" size="sm" (click)="add($event, 'peer')">Pair a computer</button> }</footer> }
+    @if (directory(); as account) {
+      <section class="directory" aria-label="Elevenex account">
+        <div class="directory-title">
+          <ex-icon name="cloud" [size]="17" /><h2>Elevenex account</h2>
+          @if (account.state === 'offline') { <span role="status">Reconnecting…</span> }
+          @else if (account.error) { <span role="alert">{{ account.error }}</span> }
+        </div>
+        <div class="rows" [attr.aria-busy]="account.state === 'loading'">
+          @for (device of accountMatches(); track device.id) {
+            <button type="button" class="device" [attr.data-account-id]="device.id"
+              [disabled]="!device.online || account.state !== 'ready'"
+              [attr.aria-disabled]="account.opening ? 'true' : null"
+              [attr.aria-label]="device.name + (device.online ? ', open workspace' : ', offline')"
+              (click)="!account.opening && accountMachineRequested.emit(device.id)">
+              <span class="device-icon"><ex-icon [name]="device.kind === 'server' ? 'server' : 'laptop'" [size]="18" /></span>
+              <span class="device-name">{{ device.name }}</span>
+              <span class="trailing">
+              <span class="presence" [class.online]="device.online && account.state === 'ready'">
+                {{ account.state === 'offline' ? 'Unknown' : account.opening === device.id ? 'Opening…' : device.online ? 'Online' : 'Offline' }}
+              </span>
+              <span class="open-label" aria-hidden="true">Open workspace</span>
+              </span>
+              <span class="go"><ex-icon name="forward" [size]="15" /></span>
+            </button>
+          } @empty {
+            <div class="placeholder" role="status">
+              @if (account.state === 'loading') { Finding your computers… }
+              @else if (account.state === 'offline') { Your machines will appear when you’re back online. }
+              @else if (query()) { No account machines match your search. }
+              @else { Sign in to Elevenex on another computer to see it here. }
+            </div>
+          }
+        </div>
+      </section>
+    }
   </div>
 </section>

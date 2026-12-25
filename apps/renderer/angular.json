@@ -37,6 +37,10 @@
             ]
           },
           "configurations": {
+            "connect": {
+              "browser": "src/connect/main.ts",
+              "outputPath": {"base":"out-tsc/connect","browser":""}
+            },
             "component-preview": {
               "browser": "preview/main.ts",
               "index": "src/index.html",

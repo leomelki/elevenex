@@ -197,6 +197,11 @@ export interface InvokeContracts {
   'backend:status': { args: []; result: BackendStatus };
   'backend:retry': { args: []; result: BackendStatus };
   'backend:restart': { args: []; result: BackendStatus };
+  'connect:open-machine': { args: [id: string]; result: string };
+  'connect:workspace': { args: [scope: string, operation: ConnectOperation]; result: ConnectReply };
+  'connect:close': { args: [scope: string, target: 'workspace' | 'observer']; result: void };
+  'connect:directory': { args: []; result: readonly AccountMachine[] | null };
+  'connect:access': { args: ['status' | 'google' | 'github' | 'cancel' | 'disable']; result: 'off' | 'waiting' | 'online' | 'cancelled' };
   'backend-client:state': { args: []; result: BackendClientState };
   'backend-client:info': { args: [scopeId: string]; result: BackendResult<BackendInfo> };
   'workspace:close-preview': { args: [scopeId: string, taskId: number]; result: BackendResult<WorkspaceClosePreview> };
@@ -293,6 +298,22 @@ export type Subscribe = <C extends keyof EventContracts>(
   channel: C,
   listener: (value: EventContracts[C]) => void,
 ) => () => void;
+
+export type ConnectOperation =
+  | { readonly op: 'projects'; readonly cursor?: string }
+  | { readonly op: 'tasks'; readonly project: number; readonly cursor?: string }
+  | { readonly op: 'sessions'; readonly task: number; readonly cursor?: string }
+  | { readonly op: 'chat'; readonly task: number; readonly session: number; readonly before?: string; readonly after?: string }
+  | { readonly op: 'send'; readonly task: number; readonly session: number; readonly text: string };
+export type ConnectReply = WorkspacePage<{ readonly id: number; readonly name: string }> | SessionChatPage | { readonly accepted: true };
+
+export interface AccountMachine {
+  readonly id: string;
+  readonly kind: 'computer' | 'server';
+  readonly name: string;
+  readonly online: boolean;
+  readonly current: boolean;
+}
 
 /** The entire public preload API; raw IPC and Electron events stay private. */
 export interface ElevenexBridge {
@@ -416,6 +437,11 @@ export interface ElevenexBridge {
   retryBackend(): Promise<BackendStatus>;
   restartBackend(): Promise<BackendStatus>;
   onBackendChanged(listener: (status: BackendStatus) => void): () => void;
+  connectOpenMachine(id: string): Promise<string>;
+  connectWorkspace(scope: string, operation: ConnectOperation): Promise<ConnectReply>;
+  connectClose(scope: string, target: "workspace" | "observer"): Promise<void>;
+  connectDirectory(): Promise<readonly AccountMachine[] | null>;
+  connectAccess(action: InvokeContracts['connect:access']['args'][0]): Promise<InvokeContracts['connect:access']['result']>;
   backendClientState(): Promise<BackendClientState>;
   backendInfo(scopeId: string): Promise<BackendResult<BackendInfo>>;
   workspaceClosePreview(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceClosePreview>>;

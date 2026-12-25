@@ -4,7 +4,7 @@ import { MachineAddComponent } from './machine-add.component';
 import { MachineCardComponent } from './machine-card.component';
 import { MachineGridMotionDirective } from './machine-grid-motion.directive';
 import { MACHINE_LAUNCH_OPEN } from './machine-launch-context';
-import { Machine, MachineOpenEvent, MachineMenuEvent } from './machine.models';
+import { AccountDirectory, Machine, MachineOpenEvent, MachineMenuEvent } from './machine.models';
 
 @Component({
   selector: 'ex-machine-home',
@@ -29,6 +29,10 @@ export class MachineHomeComponent implements OnChanges {
   @Output() readonly actionRequested = new EventEmitter<MachineOpenEvent>();
   readonly opened = output<MachineOpenEvent>();
   readonly addServer = output<HTMLElement>();
+  readonly directory = input<AccountDirectory | null>(null);
+  readonly accountMachineRequested = output<string>();
+  readonly accountLabel = input<string>();
+  readonly accountRequested = output<HTMLElement>();
   readonly pairComputer = output<HTMLElement>();
   protected readonly query = signal('');
   private readonly exits = new Map<string, ReturnType<typeof setTimeout>>();
@@ -56,6 +60,11 @@ export class MachineHomeComponent implements OnChanges {
   protected readonly filtered = computed(() => {
     const query = this.query().trim().toLocaleLowerCase();
     return this.retained().map(row => row.machine).filter(machine => !query || `${machine.name} ${machine.address ?? ''}`.toLocaleLowerCase().includes(query));
+  });
+  protected readonly accountMatches = computed(() => {
+    const query = this.query().trim().toLocaleLowerCase();
+    return (this.directory()?.devices ?? []).filter(device =>
+      !query || (device.name + ' ' + device.kind).toLocaleLowerCase().includes(query));
   });
   // Cards keep the owner's order whatever their connection state: connecting must
   // change a card's contents, never its position or its neighbours'.
@@ -113,6 +122,10 @@ export class MachineHomeComponent implements OnChanges {
   private clearPing(): void { for (const animation of this.pingAnimations) animation.cancel(); this.pingAnimations = []; this.ring?.remove(); this.ring = undefined; }
   ngOnChanges(): void {
     const focused = this.root.ownerDocument.activeElement;
+    const accountId = focused instanceof HTMLElement && this.root.contains(focused) ? focused.dataset['accountId'] : undefined;
+    if (accountId && !this.directory()?.devices.some(device => device.id === accountId && device.online)) {
+      this.root.querySelector<HTMLButtonElement>('.account')?.focus({ preventScroll: true });
+    }
     const card = focused instanceof HTMLElement && this.root.contains(focused) ? focused.closest('ex-machine-card')?.querySelector<HTMLElement>('[data-machine]') : null;
     if (!card || this.machines().some(machine => machine.id === card.dataset['machine'])) return;
     // Move focus before the departing card becomes inert; prefer its neighbour.
@@ -133,13 +146,16 @@ export class MachineHomeComponent implements OnChanges {
     return typeof pending === 'string' ? pending === id : !!pending?.includes(id);
   }
 
-  protected add(event: MouseEvent, kind: 'ssh' | 'peer'): void {
-    if (event.currentTarget instanceof HTMLElement) (kind === 'ssh' ? this.addServer : this.pairComputer).emit(event.currentTarget);
+  protected add(event: MouseEvent, kind: 'ssh' | 'peer' | 'account'): void {
+    if (!(event.currentTarget instanceof HTMLElement)) return;
+    if (kind === 'account') this.accountRequested.emit(event.currentTarget);
+    else if (kind === 'ssh') this.addServer.emit(event.currentTarget);
+    else this.pairComputer.emit(event.currentTarget);
   }
 
   protected keydown(event: KeyboardEvent): void {
     if (event.isComposing) return;
-    if (!this.showFirstRun() && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') {
+    if ((!this.showFirstRun() || this.directory()) && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') {
       event.preventDefault();
       event.stopPropagation();
       this.find();
@@ -148,6 +164,10 @@ export class MachineHomeComponent implements OnChanges {
     if (event.key === 'Enter' && event.target === this.findInput()?.nativeElement) {
       const machines = this.filtered();
       const machine = machines.find(item => item.id === this.highlighted()) ?? machines[0];
+      if (!machine && this.directory()?.state === 'ready') {
+        const match = this.accountMatches().find(device => device.online);
+        if (match) { event.preventDefault(); this.accountMachineRequested.emit(match.id); }
+      }
       if (machine) {
         event.preventDefault();
         const intent = { machine, newWindow: event.metaKey || event.ctrlKey };

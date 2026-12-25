@@ -29,6 +29,7 @@
     "desktop:dev:shared": "pnpm --dir apps/desktop dev:shared",
     "desktop:icons": "node scripts/desktop-icons.mjs",
     "desktop:preview": "node scripts/desktop-shell.mjs preview",
+    "connect:build": "pnpm --dir apps/renderer exec ng build --configuration production,connect",
     "desktop:build": "pnpm --dir apps/desktop build",
     "desktop:package": "pnpm --dir apps/desktop package",
     "desktop:backend": "pnpm backend:bundle && node scripts/desktop-backend-runtime.mjs",
