@@ -9,7 +9,7 @@ const failureAction = (action: NonNullable<RemoteConnectionStatus['failure']>['a
 const progress = (received: number, total: number | null): number | undefined => total && total > 0 ? Math.min(1, Math.max(0, received / total)) : undefined;
 
 export function localMachine(status: BackendStatus, name: string): Machine {
-  const base = { id: 'local', name, kind: 'local', color: 'pine', address: 'Agents and files stay on this computer' } as const;
+  const base = { id: 'local', name, kind: 'local', color: 'pine', address: 'Local workspace' } as const;
   switch (status.phase) {
     case 'idle': return { ...base, conn: 'idle', last: 'Open to start' };
     case 'ready': return { ...base, conn: 'live', status: 'Ready to work' };
@@ -20,7 +20,7 @@ export function localMachine(status: BackendStatus, name: string): Machine {
   }
 }
 
-export function remotePresentation(connection: RemoteConnectionStatus): Pick<Machine, 'conn' | 'status' | 'last' | 'busy' | 'error' | 'backgroundSession'> {
+export function remotePresentation(connection: RemoteConnectionStatus, connect?: Machine['connect']): Pick<Machine, 'conn' | 'status' | 'last' | 'busy' | 'error' | 'backgroundSession'> {
   // A brief stall keeps the workspace open; the connection resumes or reconnects by itself.
   if (connection.phase === 'ready' && connection.transport === 'unresponsive') return { conn: 'live', status: 'Slow connection',
     ...(connection.windowsSession === 'background' ? { backgroundSession: true } : {}) };
@@ -29,7 +29,7 @@ export function remotePresentation(connection: RemoteConnectionStatus): Pick<Mac
   if (connection.updateWaiting) return { conn: 'idle', busy: { step: 'Waiting to update the engine' } };
   if (connection.phase === 'paused' || connection.phase === 'disconnected') return { conn: connection.failure ? 'fail' : 'idle', last: connection.failure?.message ?? 'Open to connect', error: connection.failure ? { step: failureStep(connection.failure.message), tone: connection.failure.code === 'host-trust' ? 'danger' : 'warn', progress: connection.progress ? progress(connection.progress.receivedBytes, connection.progress.totalBytes) : undefined, action: failureAction(connection.failure.action) } : undefined };
   const labels: Record<RemoteConnectionStatus['stage'], string> = {
-    authentication: connection.phase === 'awaiting-input' ? 'Waiting for your sign-in' : 'Connecting over SSH',
+    authentication: connect ? 'Connecting securely' : connection.phase === 'awaiting-input' ? 'Waiting for your sign-in' : 'Connecting over SSH',
     discovery: 'Checking the server', download: connection.engineUpload ? 'Downloading to this computer' : 'Downloading the engine', upload: 'Uploading the engine', installation: 'Installing the engine', runtime: 'Starting the engine', transport: 'Connecting', application: 'Starting Elevenex',
   };
   const step = connection.slowSignIn ? 'Still signing in' : connection.phase === 'recovering' ? 'Reconnecting' : labels[connection.stage];
@@ -41,18 +41,64 @@ export function remotePresentation(connection: RemoteConnectionStatus): Pick<Mac
 
 export function presentMachines(state: MachineState, localName: string): readonly Machine[] {
   const shared = new Map(state.remoteMachines.map(machine => [machine.hostId, machine]));
-  return [{ ...localMachine(state.localBackend, state.localAppearance?.name ?? localName), ...(state.localAppearance ? { hue: state.localAppearance.hue } : {}) }, ...state.hosts.map((host): Machine => {
+  const devices = new Set(state.hosts.filter(host => host.connect).map(host => host.id));
+  const names = new Map<string, number>();
+  for (const host of state.hosts) {
+    if (!host.linkedDevice || !devices.has(host.linkedDevice)) names.set(host.name, (names.get(host.name) ?? 0) + 1);
+  }
+  const local = localMachine(state.localBackend, state.localAppearance?.name ?? localName);
+  const accountName = state.connect?.devices.find(device => device.local && !device.pending)?.name;
+  return [{
+    ...local, address: accountName && accountName !== local.name ? accountName : local.address,
+    ...(state.localAppearance ? { hue: state.localAppearance.hue } : {}),
+  }, ...state.hosts.map((host): Machine => {
     const presence = shared.get(host.id);
     const connection = state.environment.selection.kind === 'remote' && state.environment.selection.hostId === host.id
       ? state.environment.connection : presence?.connection;
+    if (host.connect) {
+      const active = connection && (connection.phase !== 'disconnected' || !!connection.failure);
+      const device = state.connect?.devices.find(item => item.id === host.id);
+      const code = (names.get(host.name) ?? 0) > 1 ? device?.code : null;
+      return {
+        id: host.id, name: code ? host.name + ' · ' + code.slice(-4) : host.name, kind: 'peer', color: 'plum', address: 'Elevenex Connect',
+        connect: device?.host === 'server' ? { online: host.connect.online, server: true } : host.connect, windows: presence?.windows || undefined,
+        ...(active ? remotePresentation(connection, host.connect) : { conn: 'idle', last: host.connect.online ? 'Online' : 'Offline' }),
+      };
+    }
+    const linkedDevice = host.linkedDevice && devices.has(host.linkedDevice) ? host.linkedDevice : undefined;
     return {
       id: host.id, name: host.name, kind: 'ssh', color: 'ocean', hue: host.hue,
+      linkedDevice, canEnroll: !linkedDevice && state.connect?.phase === 'online' && !state.connect.enrollment && connection?.phase === 'ready' && connection.connectEnrollment,
       host: host.host, user: host.user, port: host.port, key: host.identityFile ? host.identityFile.split(/[\\/]/).pop() : undefined,
       address: `${host.user ? host.user + '@' : ''}${host.host}${host.port ? ':' + host.port : ''}`,
       windows: presence?.windows || undefined,
-      ...(connection ? remotePresentation(connection) : { conn: 'idle', last: 'Open to connect' }),
+      ...(connection ? remotePresentation(connection) : { conn: 'idle', last: host.host === host.name ? 'SSH' : host.host }),
     };
   })];
+}
+
+/** Keep both transport identities launchable, but use the saved SSH card's
+ * position even when a Connect window is active. Only an explicit link counts. */
+export function machineCards(machines: readonly Machine[], preferred: string | null): readonly Machine[] {
+  const linked = new Set(machines.flatMap(machine => machine.linkedDevice ? [machine.linkedDevice] : []));
+  if (!linked.size) return machines;
+  const peers = new Map(machines.filter(machine => machine.connect && linked.has(machine.id)).map(machine => [machine.id, machine]));
+  return machines.filter(machine => !peers.has(machine.id)).map(machine => {
+    const peer = machine.linkedDevice && peers.get(machine.linkedDevice);
+    if (!peer) return machine;
+    // Two saved SSH aliases may identify the same server. Only one can
+    // substitute the account card, or the grid would repeat its tracked id.
+    peers.delete(peer.id);
+    // Prefer Connect on a linked machine. Opening a saved SSH route is an
+    // explicit choice, never an automatic fallback when presence changes.
+    const usingSsh = preferred === machine.id || !!machine.windows || machine.conn !== 'idle' || !!machine.busy;
+    if (preferred === peer.id || (preferred !== machine.id && (peer.windows || !usingSsh))) {
+      return { ...peer, alternateId: machine.id };
+    }
+    const linkedOnline = !!peer.connect?.online;
+    return { ...machine, alternateId: peer.id, linkedOnline,
+      last: machine.conn === 'idle' && !machine.busy ? (linkedOnline ? 'Online via Connect' : 'Connect offline') : machine.last };
+  });
 }
 
 export function engineSteps(status: BackendStatus): readonly ReadyStep[] {

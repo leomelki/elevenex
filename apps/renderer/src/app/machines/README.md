@@ -5,7 +5,7 @@ render supplied state and emit intents. They never read SSH configuration, conne
 to a host, copy secrets, discover peers, or open windows themselves.
 
 The [production composition](application/README.md) wires these components to the
-typed local/SSH platform. `/machine-startup` in the isolated preview exercises
+typed local, SSH and Connect platform. `/machine-startup` in the isolated preview exercises
 that production owner with controlled lifecycle replies.
 
 `MachineHome` filters its supplied machine list locally. `opened` includes the
@@ -14,6 +14,30 @@ cards show `last`, never their stale `status`. Machine colors are the named proj
 tokens, so callers cannot introduce a second palette.
 Its heading uses the generated `public/icons/icon.svg` application tile; update
 the root logo through `pnpm desktop:icons`, rather than editing that asset.
+Project the optional account trigger into `[machineAccount]` in the header.
+Use `[machineSharing]` for the local computer’s sharing action below the grid.
+The owner supplies a native button bound to the current account and local
+device ID. It remains separate from opening the local workspace.
+`MachinePanel.accountLabel` adds an Elevenex Connect action to the workspace
+island panel. Handle `accountRequested` in the owner.
+
+Supply `MachinePanel.destinations` with the other approved, shared machines
+and the local computer when working remotely. The owner resolves the typed
+`destinationRequested` event by ID against the latest directory. Each row opens
+in place. Its window button, Command/Ctrl-click or Command/Ctrl-Enter requests
+another window. Arrow keys, Home and End skip unavailable machines. For more
+than five destinations, Find filters names without a backend request. Escape
+clears a nonempty search before closing the menu.
+
+An account computer uses `kind: 'peer'` and `connect: { online }`. Headless
+servers add `server: true` to Connect data to use the server glyph while
+keeping the same Connect route and access rules. The presence
+dot shows availability. Reserve `conn: 'live'` for a ready workspace connection.
+Only a connected, eligible SSH host can set `canEnroll` to offer **Add to account**.
+Handle the panel's `enrollmentRequested(machine)` or the menu's `enroll` action
+by reviewing the lasting grant. A linked card with `alternateId` offers the
+other route via the `alternate` menu action. Account computers use account
+revocation in place of saved SSH editing and removal.
 
 `MachineLaunch` keeps `[machineHome]` and `[machineView]` projections mounted and
 makes the inactive side inert. It owns and cancels all Web Animations. Stable

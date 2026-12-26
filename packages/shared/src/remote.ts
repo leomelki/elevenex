@@ -9,7 +9,11 @@ export interface RemoteHostInput {
   readonly identityFile?: string;
   readonly configFile?: string;
 }
-export interface RemoteHost extends RemoteHostInput { readonly id: string }
+export interface RemoteHost extends RemoteHostInput {
+  readonly id: string;
+  readonly linkedDevice?: string;
+  readonly connect?: { readonly online: boolean };
+}
 export type EnvironmentSelection = { readonly kind: 'local' } | { readonly kind: 'remote'; readonly hostId: string };
 export const workspaceNavigationLimits = { collapsedTasks: 1000, openPanels: 1000, projectSessions: 500 } as const;
 export interface WorkspaceProjectSession {
@@ -63,6 +67,7 @@ export interface RemoteChallenge {
   readonly expiresAt: number;
 }
 export interface RemoteConnectionStatus {
+  readonly connectEnrollment?: true;
   readonly hostId: string;
   readonly phase: 'disconnected' | 'connecting' | 'awaiting-input' | 'setting-up' | 'ready' | 'recovering' | 'paused';
   readonly stage: RemoteStage;

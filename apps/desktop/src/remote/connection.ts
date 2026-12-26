@@ -353,13 +353,13 @@ export class RemoteConnection {
         this.log('application', 'ready', 'Remote application readiness verified.');
         this.publish({ ...this.status, phase: 'ready', stage: 'application', authenticated: true, transport: 'healthy', application: 'ready',
           generation: this.status.generation + 1, instanceId: ready.instance, failure: null, progress: null, retryAt: null, retryStoppedAt: undefined, unreachableSince: undefined, updateWaiting: undefined, engineUpload: undefined,
-          windowsSession: transport.windowsSession });
+          connectEnrollment: transport.connectEnrollment, windowsSession: transport.windowsSession });
         const connectedAt = Date.now();
         // The exit promise can stay pending for days. Register once per SSH
         // transport so completed health checks leave no reactions on it.
         const closed = new AbortController();
         void transport.exited.then(
-          () => closed.abort(failure('transport', 'unavailable', 'The SSH transport closed. Reconnecting to the existing remote work.', 'retry', true)),
+          () => closed.abort(failure('transport', 'unavailable', 'The remote connection closed. Reconnecting to the existing remote work.', 'retry', true)),
           (error: unknown) => closed.abort(error),
         );
         const connected = AbortSignal.any([signal, closed.signal]);
@@ -465,11 +465,11 @@ export class RemoteConnection {
       const response = await fetch(`${url}/api/info`, { signal: healthSignal, redirect: 'error', headers: this.backendHeaders() });
       if (!response.ok) { await response.body?.cancel(); throw new Error('Application unavailable'); }
       const info: unknown = JSON.parse((await boundedBody(response, 4096)).toString('utf8'));
-      if (!info || typeof info !== 'object' || !('backendSha' in info) || info.backendSha !== version) throw failure('application', 'compatibility', 'The remote application revision does not match this desktop. Edit the connection to resolve the runtime conflict.', 'edit');
+      if (!info || typeof info !== 'object' || !('backendSha' in info) || info.backendSha !== version) throw failure('application', 'compatibility', this.options.host.connect ? 'Update both computers to the same Elevenex release.' : 'The remote application revision does not match this desktop. Edit the connection to resolve the runtime conflict.', this.options.host.connect ? 'retry' : 'edit');
       return health;
     } catch (error) {
       if (error instanceof Error && 'failure' in error) throw error;
-      throw failure('application', deadline.aborted ? 'timeout' : 'unavailable', 'The remote application is not responding through the SSH transport. Reconnecting to check it again.', 'retry', true);
+      throw failure('application', deadline.aborted ? 'timeout' : 'unavailable', 'The remote application is not responding through the connection. Reconnecting to check it again.', 'retry', true);
     }
   }
 }

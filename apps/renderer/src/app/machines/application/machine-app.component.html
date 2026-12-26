@@ -1,4 +1,5 @@
 <div class="window" [class.ex-offline]="unreachable()" data-modal-window>
+ <ex-connect-account #account />
  <div class="window-content" data-modal-background>
   <ex-title-bar>
     <ex-desktop-update titleAction />
@@ -9,7 +10,9 @@
       @else { <span class="island-news"><ex-icon name="grid" [size]="13" />Machines</span> }
     </ex-title-island>
     <ng-template #machinePanel>
-      @if (islandMachine(); as machine) { <ex-machine-panel id="machine-panel" [machine]="machine" (changeRequested)="home()" (disconnectRequested)="panelOpen.set(false); launcher.disconnect()" (newWindow)="panelOpen.set(false); launcher.newWindow()" (desktopSessionRequested)="requestDesktopSessionFromPanel()">
+      @if (islandMachine(); as machine) { <ex-machine-panel id="machine-panel" [machine]="machine"
+        [destinations]="launcher.destinations()" (destinationRequested)="openDestination($event)"
+        [accountLabel]="account.trigger()?.label" (accountRequested)="openAccountFromPanel()" (enrollmentRequested)="openAccountFromPanel($event)" (changeRequested)="home()" (disconnectRequested)="panelOpen.set(false); launcher.disconnect()" (newWindow)="panelOpen.set(false); launcher.newWindow()" (desktopSessionRequested)="requestDesktopSessionFromPanel()">
         @if (unreachable()) {
           <div machineRecovery class="reach-panel">
             @if (!challenge()) { <p role="status">{{ reach()?.detail || 'Reconnecting…' }}</p> }
@@ -31,7 +34,25 @@
       <ex-machine-launch [open]="launcher.open()" [machineId]="launcher.currentId()">
         <div machineHome class="home">
           @if (state.settingsError) { <p class="settings-error" role="alert">{{ state.settingsError }}</p> }
-          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (addServer)="ssh.begin($event)" />
+          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (addServer)="ssh.begin($event)">
+            <div machineAccount>
+              @if (account.trigger(); as trigger) {
+                <button exButton class="connect" [variant]="trigger.primary ? 'primary' : 'secondary'" aria-haspopup="dialog"
+                  [attr.aria-label]="trigger.label + ' · Elevenex Connect'" (click)="account.show($event.currentTarget)">
+                  <ex-icon [name]="trigger.icon" [size]="16" />{{ trigger.label }}
+                </button>
+              }
+            </div>
+            @if (account.sharing(); as control) {
+              <button exButton machineSharing type="button" size="sm" variant="ghost"
+                [class.shared]="!control.action.enabled" [disabled]="control.disabled"
+                [attr.aria-haspopup]="control.action.enabled ? 'dialog' : null"
+                (click)="account.changeSharing(control.action, $event.currentTarget)">
+                <ex-icon [name]="control.action.enabled ? 'laptop' : 'peer'" [size]="15" />
+                {{ control.action.enabled ? control.label : 'Stop sharing this computer' }}
+              </button>
+            }
+          </ex-machine-home>
         </div>
         <div machineView class="machine-view">
          @defer (when launcher.workspace(); prefetch on idle) {
@@ -51,7 +72,7 @@
   </div>
   @if (launcher.error()) { <ex-toast class="error-toast" title="Machine needs attention" [detail]="launcher.error()" tone="danger" glyph="failed" (dismissed)="launcher.error.set('')" /> }
  </div>
-<ex-machine-menu-popup [request]="actions.menu()" (closed)="actions.menu.set(null)" (action)="actions.act($event)" />
+<ex-machine-menu-popup [request]="actions.menu()" (closed)="actions.menu.set(null)" (action)="menuAction($event.event, $event.action)" />
 <ex-modal-layer [open]="actions.detailsOpen()" [from]="actions.details()?.from ?? null" (closeRequested)="actions.detailsOpen.set(false)">
   @if (actions.details(); as details) { <ex-machine-error-dialog [name]="details.name" [message]="details.message" [active]="actions.detailsOpen()" [attr.inert]="actions.detailsOpen() ? null : ''" (closed)="actions.detailsOpen.set(false)" /> }
 </ex-modal-layer>

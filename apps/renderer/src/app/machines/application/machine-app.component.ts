@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, linkedSignal, signal, untracked, viewChild } from '@angular/core';
 import type { RemoteChallenge, RemoteConnectionStatus } from '@elevenex/shared';
 import { ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent } from '../../ui';
-import { NO_WINDOWS_SIGN_IN, lacksWindowsSignIn } from '../machine.models';
+import { NO_WINDOWS_SIGN_IN, lacksWindowsSignIn, type Machine, type MachineDestinationRequest, type MachineMenuEvent } from '../machine.models';
+import type { MachineMenuAction } from '../machine-menu.component';
 import { AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, machineHomeStatus, EditMachineComponent, MachineMenuPopupComponent } from '../index';
 import { MachineConnectionService } from './machine-connection.service';
 import { MachineLauncherService } from './machine-launcher.service';
@@ -14,6 +15,7 @@ import { FRESH_PROMPT_MS, LONG_OUTAGE_MS, machineReach } from './machine-reach';
 import { WindowVisibilityService } from '../../shell/window-visibility.service';
 import { DesktopUpdateComponent } from './desktop-update.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
+import { ConnectAccountComponent } from './connect-account.component';
 
 type WaitingUpdate = NonNullable<RemoteConnectionStatus['updateWaiting']> & { readonly hostId: string; readonly name: string };
 interface ServerChoice { readonly hostId: string; readonly name: string }
@@ -22,7 +24,7 @@ interface ServerChoice { readonly hostId: string; readonly name: string }
 @Component({
   selector: 'ex-machine-app',
   providers: [MachineConnectionService, MachineLauncherService, SshSetupService, MachineActionsService],
-  imports: [DesktopUpdateComponent, ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent, EditMachineComponent, MachineMenuPopupComponent, AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, RemoteChallengeDialogComponent, MachineWorkspaceComponent, MachineErrorDialogComponent],
+  imports: [ConnectAccountComponent, DesktopUpdateComponent, ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent, EditMachineComponent, MachineMenuPopupComponent, AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, RemoteChallengeDialogComponent, MachineWorkspaceComponent, MachineErrorDialogComponent],
   templateUrl: './machine-app.component.html',
   styleUrl: './machine-app.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,12 +35,14 @@ export class MachineAppComponent {
   readonly connection = inject(MachineConnectionService);
   readonly ssh = inject(SshSetupService);
   readonly actions = inject(MachineActionsService);
+  private readonly accountDialog = viewChild(ConnectAccountComponent);
   private readonly destroy = inject(DestroyRef);
   private readonly injector = inject(Injector);
   readonly ping = signal<{ readonly id: string; readonly at: number } | null>(null);
   readonly findOpen = signal(false);
   readonly backMachine = computed(() => !this.launcher.open() && this.launcher.current()?.conn === 'live' && this.launcher.selectedId() === this.launcher.currentId() ? this.launcher.current() : null);
-  readonly panelOpen = signal(false);
+  // Revocation and disconnects in other windows can also send this one Home.
+  readonly panelOpen = linkedSignal({ source: this.launcher.open, computation: (): boolean => false });
   readonly challengeBusy = signal(false);
   readonly reviewTrust = signal(false);
   readonly backOnline = signal(false);
@@ -151,9 +155,12 @@ export class MachineAppComponent {
     if (reach) return { key: reach.key, text: reach.text, icon: 'server', tone: reach.tone, progress: undefined };
     if (this.unreachable()) return null;
     if (this.backOnline()) return { key: 'back', text: 'Back online · checking your work', icon: 'check', tone: 'ok' as const, progress: undefined };
-    if (!this.launcher.open()) return machineHomeStatus(this.launcher.machines(), this.launcher.pendingId());
+    if (!this.launcher.open()) return machineHomeStatus(this.actions.machines(), this.launcher.pendingId());
     const machine = this.islandMachine();
-    if (!machine?.busy) return null;
+    if (!machine?.busy) {
+      if (machine && !lacksWindowsSignIn(machine) && this.accountDialog()?.requests()) return { key: 'connect-request', text: machine.name + ' · Review access', icon: 'shield', tone: 'warn' as const, progress: undefined };
+      return null;
+    }
     return { key: `${machine.id}:${machine.busy.step}`, text: `${machine.name} · ${machine.busy.step.toLowerCase()}`, icon: machine.kind === 'local' ? 'download' : 'server', tone: 'info' as const, progress: machine.busy.progress };
   });
 
@@ -198,7 +205,7 @@ export class MachineAppComponent {
   }
   pressIsland(): void {
     if (this.launcher.open()) { this.panelOpen.set(!this.panelOpen()); return; }
-    const status = machineHomeStatus(this.launcher.machines(), this.launcher.pendingId());
+    const status = machineHomeStatus(this.actions.machines(), this.launcher.pendingId());
     if (status) this.pointAt(status.machineId);
     else if (this.backMachine()) void this.launcher.choose(this.backMachine()!.id);
     else this.find();
@@ -209,7 +216,24 @@ export class MachineAppComponent {
   }
   private pointAt(id: string): void { this.ping.update(previous => ({ id, at: (previous?.at ?? 0) + 1 })); }
   shortcut(event: KeyboardEvent): void {
-    if (!event.defaultPrevented && !event.isComposing && !this.launcher.open() && !this.ssh.open() && !this.challenge() && !this.waitingUpdate() && !this.actions.editOpen() && !this.actions.detailsOpen() && !this.actions.menu() && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); this.find(); }
+    if (!event.defaultPrevented && !event.isComposing && !this.launcher.open() && !this.ssh.open() && !this.accountDialog()?.active() && !this.challenge() && !this.waitingUpdate() && !this.actions.editOpen() && !this.actions.detailsOpen() && !this.actions.menu() && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); this.find(); }
+  }
+  menuAction(event: MachineMenuEvent, action: MachineMenuAction): void {
+    if (action !== 'enroll') { void this.actions.act({ event, action }); return; }
+    this.actions.menu.set(null);
+    const machine = this.actions.machines().find(item => item.id === event.machine.id);
+    if (machine?.canEnroll) this.accountDialog()?.show(event.card, machine);
+  }
+  openDestination(request: MachineDestinationRequest): void {
+    this.panelOpen.set(false);
+    if (!request.newWindow) this.findOpen.set(false);
+    void this.launcher.openDestination(request);
+  }
+
+  openAccountFromPanel(machine?: Machine): void {
+    this.panelOpen.set(false);
+    // Let the island restore its trigger before the dialog captures the opener.
+    afterNextRender(() => this.accountDialog()?.show(null, machine), { injector: this.injector });
   }
   home(): void { this.panelOpen.set(false); this.launcher.home(); }
   cancelChallenge(): void { const challenge = this.challenge(); if (challenge) void this.answer({ id: challenge.id, answer: null }); }

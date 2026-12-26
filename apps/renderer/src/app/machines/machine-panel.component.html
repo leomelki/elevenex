@@ -1,23 +1,25 @@
 <section #panel class="panel" aria-label="Machine details" [attr.tabindex]="disabled() ? 0 : null">
   <header>
     <span class="machine-icon">
-      <ex-icon [name]="icons[machine().kind]" [size]="16" />
+      <ex-icon [name]="icon(machine())" [size]="16" />
       <span class="dot" [style.background]="'var(--project-' + (machine().hue ?? machine().color ?? 'ocean') + ')'"></span>
     </span>
     <span class="identity">
       <b class="name">{{ machine().name }}</b>
       <small>{{ machine().address ?? (machine().kind === 'local' ? 'Running on this computer' : '') }}</small>
     </span>
-    <button class="island-action" type="button" [class.highlighted]="highlight() === 'change'" [disabled]="disabled()" (click)="changeRequested.emit()">Change</button>
+    <button #change class="island-action" type="button" (keydown)="navigate($event)" [class.highlighted]="highlight() === 'change'" [disabled]="disabled()" (click)="changeRequested.emit()">{{ destinations().length ? 'All machines' : 'Change' }}</button>
   </header>
-  @if (machine().kind === 'ssh') {
+  @if (machine().kind === 'ssh' || machine().connect) {
     <div class="section">
-      <h3>Connection</h3>
       <div class="row">
-        <span class="avatar"><ex-icon name="server" [size]="13" /></span>
-        <span class="identity"><b>{{ machine().conn === 'live' || machine().conn === 'kept' ? 'Connected over SSH' : machine().busy?.step ?? 'Not connected' }}</b></span>
+        <ex-icon [name]="machine().connect ? 'lock' : 'server'" [size]="15" />
+        <span class="identity"><b>{{ machine().conn === 'live' || machine().conn === 'kept' ? (machine().connect ? 'Connected securely' : 'Connected over SSH') : machine().busy?.step ?? 'Not connected' }}</b></span>
         <button class="island-action quiet" type="button" [disabled]="disabled()" (click)="disconnectRequested.emit()">Disconnect</button>
       </div>
+      @if (machine().canEnroll) {
+        <button type="button" class="island-action" aria-haspopup="dialog" [disabled]="disabled()" (click)="enrollmentRequested.emit(machine())">Add to account…</button>
+      }
       @if (lacksWindowsSignIn(machine())) {
         <div class="row desktop-session">
           <span class="avatar warning"><ex-icon name="lock" [size]="13" /></span>
@@ -40,7 +42,49 @@
       }
     </div>
   }
+  @if (destinations().length) {
+    <div class="switcher">
+      @if (searchable()) {
+        <label class="filter">
+          <ex-icon name="search" [size]="14" />
+          <input #search type="search" aria-label="Find a machine" placeholder="Find a machine" autocomplete="off"
+            [disabled]="disabled()" [value]="query()" (input)="query.set(search.value)" (keydown)="searchKey($event)" />
+        </label>
+      } @else {
+        <h3>Switch machine</h3>
+      }
+      <ul aria-label="Switch machine">
+        @for (item of matches(); track item.id) {
+          <li [attr.data-destination]="item.id" [class.unavailable]="!item.available">
+            <button #choice class="choice" type="button" [disabled]="disabled() || !item.available"
+              [attr.aria-label]="'Switch to ' + item.name + (item.available ? '' : ', offline')"
+              (click)="open(item, $event.ctrlKey || $event.metaKey)"
+              (keydown)="navigate($event)"
+              (keydown.control.enter)="$event.preventDefault(); open(item, true)"
+              (keydown.meta.enter)="$event.preventDefault(); open(item, true)">
+              <ex-icon [name]="item.kind === 'server' ? 'server' : item.kind === 'local' ? 'laptop' : 'peer'" [size]="16" />
+              <bdi [exTooltip]="item.name.length > 18 ? item.name : ''" [tooltipDescribe]="false"><span>{{ item.prefix }}</span>{{ item.suffix }}</bdi>
+              <span class="availability" [class.local]="item.kind === 'local'">{{ item.kind === 'local' ? 'Local' : item.available ? 'Online' : 'Offline' }}</span>
+            </button>
+            @if (item.available) {
+              <button type="button" class="separate" [disabled]="disabled()" [attr.aria-label]="'Open ' + item.name + ' in a new window'"
+                exTooltip="Open in a new window" [tooltipDescribe]="false" (click)="open(item, true)">
+                <ex-icon name="window" [size]="15" />
+              </button>
+            }
+          </li>
+        } @empty {
+          <li class="empty" role="status">No matching machines</li>
+        }
+      </ul>
+    </div>
+  }
+  @if (accountLabel(); as label) {
+    <button class="new-window" type="button" [disabled]="disabled()" aria-haspopup="dialog" (click)="accountRequested.emit()">
+      <ex-icon name="peer" [size]="14" /><b class="account">{{ label }}</b><ex-icon name="chevron-right" [size]="14" />
+    </button>
+  }
   <button class="new-window" type="button" [class.highlighted]="highlight() === 'new'" [disabled]="disabled()" (click)="newWindow.emit()">
-    <ex-icon name="window" [size]="14" /><b>New window</b><small>on any machine</small><ex-kbd>⇧⌘N</ex-kbd>
+    <ex-icon name="window" [size]="14" /><b>New window</b><ex-kbd>⇧⌘N</ex-kbd>
   </button>
 </section>

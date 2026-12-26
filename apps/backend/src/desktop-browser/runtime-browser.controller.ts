@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
+import { hasDesktopAccess } from '../config/desktop-access.js';
 import { RuntimeBrowserService } from './runtime-browser.service.js';
 import { TasksService } from '../tasks/tasks.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
@@ -30,6 +31,22 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return result.data;
 }
 
+// SSH uses a private pipe. Connect reaches the same engine as the host's
+// desktop, so TCP must also prove the per-process desktop capability.
+export function browserViewerAccess(
+  request: Pick<Request, 'socket' | 'headers'>,
+): boolean {
+  if (
+    request.headers.origin !== undefined ||
+    request.headers['sec-fetch-site'] !== undefined
+  )
+    return false;
+  return (
+    (!request.socket.remoteAddress && !request.socket.localAddress) ||
+    hasDesktopAccess(request)
+  );
+}
+
 @Controller('desktop-browser/runtime/tasks/:taskId')
 export class RuntimeBrowserController {
   constructor(
@@ -39,15 +56,7 @@ export class RuntimeBrowserController {
     private readonly ports: TaskBrowserServers,
   ) {}
   private async task(request: Pick<Request, 'socket' | 'headers'>, value: string): Promise<number> {
-    // Display pixels require the managed private IPC transport. Originless TCP
-    // requests (including local agent processes) are not proof of UI authority.
-    if (
-      request.socket.remoteAddress ||
-      request.socket.localAddress ||
-      request.headers.origin ||
-      request.headers['sec-fetch-site']
-    )
-      throw new ForbiddenException();
+    if (!browserViewerAccess(request)) throw new ForbiddenException();
     this.browsers.reservePort(request.socket.localPort);
     const id = parse(z.coerce.number().int().positive().safe(), value);
     const task = await this.tasks.record(id);

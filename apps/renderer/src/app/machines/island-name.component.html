@@ -1,5 +1,5 @@
 <span class="dot" [style.background]="color()"></span>
-<ex-icon [name]="icons[machine().kind]" [size]="13" />
+<ex-icon [name]="icon(machine())" [size]="13" />
 <span class="name">{{ back() ? 'Back to ' : '' }}{{ machine().name }}</span>
 @if (noSignIn()) {
   <span class="sign-in-warning" data-windows-sign-in="missing"><ex-icon name="lock" [size]="12" /><span class="visually-hidden">· {{ noSignInText }}</span></span>

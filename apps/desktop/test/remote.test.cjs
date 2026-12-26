@@ -62,6 +62,39 @@ async function setup(t, overrides = {}) {
   t.after(async () => { await manager.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); });
   return { manager, remote, root, options, transports, starts: () => starts, stops: () => stops, setHealth: value => { health = value; } };
 }
+test('account presence keeps the window lease, removal invalidates access and never restores via SSH', async t => {
+  const { manager, options, starts, root, remote } = await setup(t);
+  const device = { id: 'a'.repeat(64), name: 'Peer', host: 'peer.invalid', connect: { online: true } };
+  const selection = { kind: 'remote', hostId: device.id };
+  options.connectDevice = options.connect;
+  manager.updateDevices([device]);
+  await manager.select(1, selection);
+  await ready(manager);
+  await manager.saveContext(1, { ...manager.snapshot(1).context, draft: 'in progress' }, selection);
+  manager.updateDevices([{ ...device, connect: { online: false } }]);
+  assert.equal(manager.snapshot(1).context.draft, 'in progress');
+  assert.equal(starts(), 1);
+  assert.ok(manager.backendAccess(1));
+  await assert.rejects(manager.editMachineHost(1, host, device.id));
+  const disk = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'));
+  assert.deepEqual(disk.hosts.map(host => host.id), [remote.hostId]);
+  assert.equal(disk.windows[0].connect, false);
+  manager.updateDevices([]);
+  assert.equal(manager.backendAccess(1), null);
+  await assert.rejects(manager.select(1, selection));
+  assert.equal(starts(), 1);
+  await manager.dispose();
+  const restored = new RemoteManager(options);
+  try {
+    await restored.load();
+    restored.attach(1);
+    assert.deepEqual(restored.hosts().map(host => host.id), [remote.hostId]);
+    restored.updateDevices([device]);
+    await restored.select(1, selection);
+    assert.equal(restored.snapshot(1).context.draft, 'in progress');
+  } finally { await restored.dispose(); }
+});
+
 const ready = (manager, window = 1) => until(() => manager.snapshot(window), value => value.connection?.phase === 'ready');
 
 test('only an explicit local selection starts the local engine', async t => {

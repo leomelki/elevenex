@@ -58,6 +58,17 @@ test('split releases require both verified components for all desktop targets', 
   assert.notEqual(publish(directory).status, 0);
 });
 
+test('Connect installer belongs to this release and its checksum is verified', context => {
+  const archive = `elevenex-connect-${tag}.sh`;
+  const directory = fixture(context, [archive]);
+  const result = publish(directory);
+  assert.equal(result.status, 0, result.stderr);
+  const manifest = JSON.parse(readFileSync(path.join(directory, 'manifest-new-desktop.json'), 'utf8'));
+  assert.equal(manifest.connect[0].archive, archive);
+  writeFileSync(path.join(directory, archive), 'changed');
+  assert.notEqual(publish(directory).status, 0);
+});
+
 function publish(directory, env = {}) {
   return spawnSync(process.execPath, [path.join(__dirname, 'write-release-manifest.cjs'), directory], {
     encoding: 'utf8',

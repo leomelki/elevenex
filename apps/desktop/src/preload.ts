@@ -107,6 +107,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   sessionChatDraftSave: (expected, identity, edit) => invoke('session-chat:draft-save', expected, identity, edit),
   platform: process.platform as DesktopPlatform,
   machineState: () => invoke('machines:state'),
+  connectAction: action => invoke('machines:connect', action),
   editMachine: (selection, input) => invoke('machines:edit', selection, input),
   disconnectMachine: hostId => invoke('machines:disconnect', hostId),
   removeMachine: (hostId, confirmWindows) => invoke('machines:remove', hostId, confirmWindows),

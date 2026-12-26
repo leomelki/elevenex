@@ -20,6 +20,14 @@ export interface Machine {
   /** Display label; credentials and identity file permissions belong to main. */
   readonly key?: string;
   readonly paired?: string;
+  /** Presence is independent of an open workspace or its connection. */
+  readonly connect?: { readonly online: boolean; readonly server?: boolean };
+  readonly canEnroll?: boolean;
+  /** Saved SSH destination and its verified Connect identity share one card. */
+  readonly linkedDevice?: string;
+  readonly alternateId?: string;
+  /** Availability of a linked Connect route while the card opens SSH. */
+  readonly linkedOnline?: boolean;
   readonly windows?: number;
   readonly update?: string;
   readonly error?: { readonly step: string; readonly tone?: 'warn' | 'danger'; readonly progress?: number; readonly action?: string };
@@ -48,6 +56,19 @@ export type AddMachineIntent =
 
 export interface MachineOpenEvent {
   readonly machine: Machine;
+  readonly newWindow: boolean;
+}
+
+/** A launchable route in the title island, independent of stored SSH settings. */
+export interface MachineDestination {
+  readonly id: string;
+  readonly name: string;
+  readonly kind: 'local' | 'computer' | 'server';
+  readonly available: boolean;
+}
+
+export interface MachineDestinationRequest {
+  readonly id: string;
   readonly newWindow: boolean;
 }
 
@@ -102,6 +123,11 @@ export interface PairedComputer {
 export const MACHINE_ICON: Readonly<Record<MachineKind, string>> = {
   local: 'laptop', ssh: 'server', peer: 'peer',
 };
+
+/** The displayed device type is independent of the transport used to reach it. */
+export function machineIcon(machine: Machine): string {
+  return machine.connect?.server ? 'server' : MACHINE_ICON[machine.kind];
+}
 
 export function machineConnected(machine: Machine): boolean {
   return machine.conn === 'live' || machine.conn === 'kept';

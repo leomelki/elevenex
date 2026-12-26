@@ -40,7 +40,7 @@
     "@elevenex/artefact-preview": "workspace:*",
     "@elevenex/shared": "workspace:*",
     "@elevenex/browser-network": "workspace:*",
-    "ws": "8.22.1",
+    "ws": "8.23.4",
     "@elevenex/browser-inspection": "workspace:*",
     "@elevenex/browser-agent": "workspace:*"
   }

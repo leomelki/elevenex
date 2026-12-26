@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
-import { IslandEventComponent, IslandNameComponent, Machine, MachinePanelComponent, TitleBarComponent, TitleIslandComponent } from '../src/app/machines';
+import { IslandEventComponent, IslandNameComponent, Machine, MachineDestination, MachinePanelComponent, TitleBarComponent, TitleIslandComponent } from '../src/app/machines';
 import { ButtonComponent, IconComponent, StatusGlyphComponent } from '../src/app/ui';
 
 type IslandState = 'name' | 'guest' | 'lost' | 'back' | 'update' | 'open';
@@ -15,6 +15,11 @@ type IslandState = 'name' | 'guest' | 'lost' | 'back' | 'update' | 'open';
 export class TitleIslandDemoComponent {
   readonly state = signal<IslandState>('name');
   readonly playing = signal(false);
+  readonly destinations: readonly MachineDestination[] = [
+    { id: 'build', name: 'Build server', kind: 'server', available: true },
+    { id: 'studio', name: 'Studio Mac', kind: 'computer', available: false },
+  ];
+  readonly showMachines = signal(false);
   readonly guests = signal(0);
   readonly progress = signal(.56);
   readonly machine = signal<Machine>({ id: 'local', name: 'This Mac', kind: 'local', address: 'MacBook Pro · 1.6.0', conn: 'live', color: 'pine' });

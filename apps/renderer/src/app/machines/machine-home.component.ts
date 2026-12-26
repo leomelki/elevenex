@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, EventEmitter, OnChanges, Output, afterRenderEffect, computed, ElementRef, inject, input, linkedSignal, model, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, EventEmitter, OnChanges, Output, afterRenderEffect, computed, ElementRef, inject, input, linkedSignal, model, output, viewChild } from '@angular/core';
 import { ButtonComponent, IconComponent, KbdComponent } from '../ui';
 import { MachineAddComponent } from './machine-add.component';
 import { MachineCardComponent } from './machine-card.component';
@@ -30,14 +30,23 @@ export class MachineHomeComponent implements OnChanges {
   readonly opened = output<MachineOpenEvent>();
   readonly addServer = output<HTMLElement>();
   @Output() readonly pairComputer = new EventEmitter<HTMLElement>();
-  protected readonly query = signal('');
+  // A direct switch from the title island closes Find. The destination must
+  // be visible on Home even if it did not match the previous search.
+  protected readonly query = linkedSignal({ source: this.findOpen, computation: () => '' });
+  // The saved card keeps its DOM identity when a linked machine changes
+  // transport. data-machine still names the actual workspace to open.
+  protected gridKey(machine: Machine): string {
+    return 'machine:' + (machine.connect && machine.alternateId ? machine.alternateId : machine.id);
+  }
   private readonly exits = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly retained = linkedSignal({
     source: this.machines,
     computation: (machines, previous): readonly { readonly machine: Machine; readonly leaving: boolean }[] => {
       const rows = machines.map(machine => ({ machine, leaving: false }));
+      const current = new Set(machines.map(machine => this.gridKey(machine)));
+      const identities = new Set(machines.map(machine => machine.id));
       for (const [index, row] of (previous?.value ?? []).entries()) {
-        if (!machines.some(machine => machine.id === row.machine.id)) rows.splice(index, 0, { ...row, leaving: true });
+        if (!current.has(this.gridKey(row.machine)) && !identities.has(row.machine.id)) rows.splice(index, 0, { ...row, leaving: true });
       }
       return rows;
     },
@@ -52,14 +61,16 @@ export class MachineHomeComponent implements OnChanges {
   protected readonly held = computed(() => !!this.launchOpen?.());
   protected readonly showFirstRun = linkedSignal({ source: () => ({ firstRun: this.firstRun(), held: this.held() }), computation: ({ firstRun, held }, previous): boolean => held && previous ? previous.value : firstRun });
   protected readonly heading = computed(() => this.title() ?? (this.showFirstRun() ? 'Where should your agents run?' : 'Machines'));
-  protected readonly description = computed(() => this.subtitle() ?? (this.showFirstRun() ? 'Open a machine to work on it. Add more any time: they all wait here.' : 'Pick where this window runs'));
+  // Base the layout on the directory, so Find cannot resize cards as you type.
+  protected readonly columns = computed(() => Math.min(4, this.machines().length +
+    (this.showFirstRun() ? (this.pairComputer.observed ? 2 : 1) : 0)));
   protected readonly filtered = computed(() => {
     const query = this.query().trim().toLocaleLowerCase();
     return this.retained().map(row => row.machine).filter(machine => !query || `${machine.name} ${machine.address ?? ''}`.toLocaleLowerCase().includes(query));
   });
   // Cards keep the owner's order whatever their connection state: connecting must
   // change a card's contents, never its position or its neighbours'.
-  protected readonly gridKeys = computed(() => this.filtered().map(machine => `machine:${machine.id}`), {
+  protected readonly gridKeys = computed(() => this.filtered().map(machine => this.gridKey(machine)), {
     equal: (previous, next) => previous.length === next.length && previous.every((key, index) => key === next[index]),
   });
 
@@ -114,7 +125,8 @@ export class MachineHomeComponent implements OnChanges {
   ngOnChanges(): void {
     const focused = this.root.ownerDocument.activeElement;
     const card = focused instanceof HTMLElement && this.root.contains(focused) ? focused.closest('ex-machine-card')?.querySelector<HTMLElement>('[data-machine]') : null;
-    if (!card || this.machines().some(machine => machine.id === card.dataset['machine'])) return;
+    const key = card?.closest<HTMLElement>('[data-grid-key]')?.dataset['gridKey'];
+    if (!card || this.machines().some(machine => this.gridKey(machine) === key)) return;
     // Move focus before the departing card becomes inert; prefer its neighbour.
     const cards = Array.from(this.root.querySelectorAll<HTMLElement>('[data-machine]'));
     const next = cards.slice(cards.indexOf(card) + 1).find(element => this.machines().some(machine => machine.id === element.dataset['machine']))

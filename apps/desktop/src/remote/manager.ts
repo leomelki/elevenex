@@ -32,6 +32,7 @@ interface WindowState {
 }
 export interface RemoteManagerOptions extends Omit<ConnectionOptions, 'host' | 'changed'> {
   readonly settingsPath: string;
+  readonly connectDevice?: ConnectionOptions['connect'];
   readonly startLocal?: () => void;
   readonly monitorNetwork?: (changed: () => void) => () => void;
 }
@@ -39,6 +40,7 @@ export interface RemoteManagerOptions extends Omit<ConnectionOptions, 'host' | '
 /** Application-scoped registry; connection and forwarding leases belong to windows. */
 export class RemoteManager {
   private settings: RemoteSettings = { hosts: [], windows: [] };
+  private accountHosts: readonly RemoteHost[] = [];
   private readonly windows = new Map<number, WindowState>();
   private readonly connections = new Map<string, RemoteConnection>();
   private readonly retiringConnections = new Set<Promise<void>>();
@@ -67,11 +69,11 @@ export class RemoteManager {
   async load(): Promise<void> {
     try {
       const [settings] = await Promise.all([this.store.load(), this.remoteShells.load()]);
-      await this.terminalForwards.load(settings.hosts.map(host => host.id), settings.windows.flatMap(window =>
+      await this.terminalForwards.load([...settings.hosts.map(host => host.id), ...(settings.deviceIds ?? [])], settings.windows.flatMap(window =>
         Object.entries(window.forwards).flatMap(([hostId, forwards]) => forwards.filter(forward => forward.localPort === 0)
           .map(forward => ({ id: forward.id, hostId, remotePort: forward.remotePort })))));
       this.settings = settings;
-      try { const saved = await this.waitingStore.load(this.settings.hosts.map(host => host.id)); this.settings.windows.forEach((window, index) => { window.waiting = saved[index]; }); } catch { this.waitingError = true; }
+      try { const saved = await this.waitingStore.load([...settings.hosts.map(host => host.id), ...(settings.deviceIds ?? [])]); this.settings.windows.forEach((window, index) => { window.waiting = saved[index]; }); } catch { this.waitingError = true; }
       for (const host of this.settings.hosts) {
         if (host.identityFile) this.fileGrants.identity.add(host.identityFile);
         if (host.configFile) this.fileGrants.config.add(host.configFile);
@@ -79,7 +81,39 @@ export class RemoteManager {
     }
     catch (error) { this.error = error instanceof Error ? error : new Error('Remote settings unavailable'); }
   }
-  hosts(): readonly RemoteHost[] { this.assertWritable(); return structuredClone(this.settings.hosts); }
+  private directory(): readonly RemoteHost[] { return [...this.settings.hosts, ...this.accountHosts]; }
+  hosts(): readonly RemoteHost[] { this.assertWritable(); return structuredClone(this.directory()); }
+  async linkDevice(host: RemoteHost, device: string): Promise<void> {
+    this.assertWritable();
+    const index = this.settings.hosts.findIndex(item => item.id === host.id);
+    if (JSON.stringify(this.settings.hosts[index]) !== JSON.stringify(host)) throw new Error('SSH configuration changed');
+    this.settings.hosts[index] = { ...host, linkedDevice: device };
+    await this.save();
+    this.changed();
+  }
+  /** Account peers never become editable SSH targets or persisted login instructions. */
+  updateDevices(hosts: readonly RemoteHost[]): void {
+    if (this.disposed) return;
+    const previous = this.accountHosts;
+    this.accountHosts = hosts;
+    for (const host of previous) {
+      const current = hosts.find(peer => peer.id === host.id);
+      if (current) {
+        if (current.connect?.online && !host.connect?.online) this.connections.get(host.id)?.networkChanged();
+        continue;
+      }
+      void this.retireConnection(host.id);
+      for (const window of this.windows.values()) {
+        if (window.saved.selection.kind !== 'remote' || window.saved.selection.hostId !== host.id) continue;
+        ++window.revision;
+        window.intent = 'disconnected';
+        window.saved.connect = false;
+        window.saved.selection = { kind: 'local' };
+        void this.closeForwards(window).catch(() => undefined);
+      }
+    }
+    this.changed();
+  }
   /** Called only after a main-process native file selection, never with IPC paths. */
   grantFile(kind: 'identity' | 'config', path: string): void { this.assertWritable(); this.fileGrants[kind].add(path); }
   subscribe(listener: (windowId: number, snapshot: EnvironmentSnapshot) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
@@ -92,7 +126,7 @@ export class RemoteManager {
         windowsByHost.set(id, (windowsByHost.get(id) ?? 0) + 1);
       }
     }
-    return this.settings.hosts.flatMap(host => {
+    return this.directory().flatMap(host => {
       const connection = this.connections.get(host.id);
       return connection ? [{ hostId: host.id, connection: connection.snapshot(), windows: windowsByHost.get(host.id) ?? 0 }] : [];
     });
@@ -221,7 +255,7 @@ export class RemoteManager {
 
   async disconnectMachineHost(hostId: string): Promise<void> {
     this.assertWritable(); validate.id(hostId); this.assertMachineAvailable(hostId);
-    if (!this.settings.hosts.some(host => host.id === hostId)) throw new Error('Unknown saved machine');
+    if (!this.directory().some(host => host.id === hostId)) throw new Error('Unknown saved machine');
     this.changingMachines.add(hostId);
     try {
       const windows = [...this.windows.entries()].filter(([, window]) => window.saved.selection.kind === 'remote' && window.saved.selection.hostId === hostId);
@@ -283,7 +317,7 @@ export class RemoteManager {
   async select(windowId: number, input: EnvironmentSelection): Promise<EnvironmentSnapshot> {
     this.assertWritable(); const next = validate.selection(input); const window = this.window(windowId);
     if (next.kind === 'remote') this.assertMachineAvailable(next.hostId);
-    if (next.kind === 'remote' && !this.settings.hosts.some(host => host.id === next.hostId)) throw new Error('Unknown saved host');
+    if (next.kind === 'remote' && !this.directory().some(host => host.id === next.hostId)) throw new Error('Unknown saved host');
     const revision = ++window.revision;
     window.pendingHost = next.kind === 'remote' ? next.hostId : undefined;
     try {
@@ -316,12 +350,12 @@ export class RemoteManager {
   /** Stable destination identity for main-owned resource caches, never a credential. */
   backendCacheIdentity(windowId: number): string {
     const selection = this.window(windowId).saved.selection;
-    const host = selection.kind === 'remote' ? this.settings.hosts.find(host => host.id === selection.hostId) : null;
+    const host = selection.kind === 'remote' ? this.directory().find(host => host.id === selection.hostId) : null;
     return host ? createHash('sha256').update(JSON.stringify([host.id, host.host, host.user, host.port, host.configFile])).digest('hex') : localConfigurationIdentity;
   }
   /** Stable destination identity excludes machine presentation for durable scoped state. */
   configurationIdentity(selection: EnvironmentSelection): string {
-    const host = selection.kind === 'remote' ? this.settings.hosts.find(host => host.id === selection.hostId) : null;
+    const host = selection.kind === 'remote' ? this.directory().find(host => host.id === selection.hostId) : null;
     if (selection.kind === 'remote' && !host) throw new Error('Unknown machine');
     return host ? createHash('sha256').update(JSON.stringify([host.id, host.host, host.user, host.port, host.identityFile, host.configFile])).digest('hex') : localConfigurationIdentity;
   }
@@ -558,8 +592,10 @@ export class RemoteManager {
     this.assertWritable();
     let connection = this.connections.get(hostId);
     if (!connection) {
-      const host = this.settings.hosts.find(host => host.id === hostId); if (!host) throw new Error('Unknown saved host');
-      connection = new RemoteConnection({ ...this.options, host, remoteShell: this.remoteShells.get(host),
+      const host = this.directory().find(host => host.id === hostId); if (!host) throw new Error('Unknown saved host');
+      if (host.connect && !this.options.connectDevice) throw new Error('Connect unavailable');
+      connection = new RemoteConnection({ ...this.options, host,
+        ...(host.connect ? { connect: this.options.connectDevice, retryWindow: Infinity } : {}), remoteShell: this.remoteShells.get(host),
         shellDetected: shell => { void this.remoteShells.set(host, shell); },
         release: async () => { const release = await this.options.release(); this.remoteVersion = release.version; return release; },
         changed: () => this.changed({ hostId }),

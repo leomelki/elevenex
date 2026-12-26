@@ -11,6 +11,22 @@ describe('Machine editing controls', () => {
   beforeEach(() => vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })));
   afterEach(() => { TestBed.resetTestingModule(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+  it('keeps focus and one card while a linked server switches between SSH and Connect', () => {
+    const fixture = TestBed.createComponent(MachineHomeComponent);
+    const root: HTMLElement = fixture.nativeElement;
+    const ssh = { ...server, alternateId: 'peer' };
+    const connect = { id: 'peer', name: server.name, kind: 'peer', conn: 'idle', connect: { online: true }, alternateId: server.id };
+    fixture.componentRef.setInput('machines', [ssh]); fixture.detectChanges();
+    const opener = root.querySelector<HTMLButtonElement>('[data-machine]')!;
+    opener.focus();
+    for (const route of [connect, ssh]) {
+      fixture.componentRef.setInput('machines', [route]); fixture.detectChanges();
+      expect(root.querySelectorAll('[data-machine]')).toHaveLength(1);
+      expect(document.activeElement).toBe(opener);
+      expect(opener.dataset['machine']).toBe(route.id);
+    }
+  });
+
   it('keeps menu and card actions siblings, returns the card and distinguishes context/button origins', () => {
     const fixture = TestBed.createComponent(MachineCardComponent), menu = vi.fn(), open = vi.fn();
     fixture.componentRef.setInput('machine', server);
