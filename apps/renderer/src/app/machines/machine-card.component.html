@@ -2,7 +2,26 @@
 <button type="button" class="card" [class.connected]="connected()" [class.idle]="!connected() && !machine().busy && !error()" [class.error]="!!error()" [class.danger]="error()?.tone === 'danger'" [class.busy]="!!machine().busy" [class.highlighted]="highlighted()" [class.pressed]="pressed()"
   [attr.aria-label]="error() ? machine().name + '. ' + error()!.step + '. ' + (error()!.action || 'Try again') : null" [disabled]="disabled()" [attr.aria-busy]="machine().busy ? 'true' : null" [attr.data-machine]="machine().id" [style.--machine-color]="color()" (click)="open($event)" (keydown)="keydown($event)">
   <span class="top">
-    <span class="machine-icon"><ex-icon [name]="icons[machine().kind]" [size]="15" />
+    <span class="machine-icon">
+      <svg viewBox="0 0 44 36" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        @switch (machine().kind) {
+          @case ('local') {
+            <rect x="5" y="5" width="34" height="23" rx="3" />
+            <path d="M2 28h40l-2 2q-1 1-3 1H7q-2 0-3-1zM20 8h4" />
+          }
+          @case ('ssh') {
+            <rect x="5" y="4" width="34" height="12" rx="3" />
+            <rect x="5" y="20" width="34" height="12" rx="3" />
+            <path d="M11 10h1m4 0h1m11 0h5M11 26h1m4 0h1m11 0h5" />
+          }
+          @default {
+            <rect x="3" y="4" width="30" height="21" rx="3" />
+            <path d="M16 25v5m-6 0h11" />
+            <rect class="front" x="21" y="15" width="20" height="16" rx="2" />
+            <path d="M19 31h24" />
+          }
+        }
+      </svg>
       <span class="presence" [class.live]="connected() || machine().connect?.online" [class.failed]="!!error() || (!machine().busy && machine().conn === 'fail')" [class.danger]="error()?.tone === 'danger'" [class.update]="!machine().busy && machine().update" [class.busy]="!!machine().busy" [class.settled]="settled()" aria-hidden="true"></span>
     </span>
     <span class="spacer"></span>
@@ -11,7 +30,6 @@
     @else if (machine().update) { <span class="tag update-tag">Update</span> }
     @else if (machine().windows; as count) { <span class="tag" [class.live-tag]="connected()">{{ count }} {{ count === 1 ? 'window' : 'windows' }}</span> }
     @else if (machine().conn === 'kept') { <span class="tag live-tag">until you pick</span> }
-    @else if (connected()) { <span class="tag live-tag">Connected</span> }
     @if (highlighted()) { <ex-kbd>↵</ex-kbd> }
   </span>
   <span class="name">{{ machine().name }}</span>

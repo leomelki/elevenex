@@ -26,7 +26,7 @@ describe('Production machine application', () => {
     const select = vi.spyOn(platform, 'selectEnvironment');
     platform.previewConnect({ phase: 'online', devices: [{ id: 'mac', name: 'Studio', local: false, online: true, pending: false, code: 'D82A-2331-4B61-91CD' }] });
     await flush();
-    expect(launcher.machines()[1]).toMatchObject({ conn: 'idle', kind: 'peer', last: 'Online · Connect' });
+    expect(launcher.machines()[1]).toMatchObject({ conn: 'idle', kind: 'peer', last: 'Online' });
     expect(select).not.toHaveBeenCalled();
     await launcher.choose('mac'); await flush();
     expect(select).toHaveBeenCalledExactlyOnceWith({ kind: 'remote', hostId: 'mac' });

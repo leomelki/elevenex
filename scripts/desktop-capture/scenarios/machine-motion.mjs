@@ -26,7 +26,7 @@ export default async function* (capture) {
     }));
     assert.equal(visibility.trigger, 'hidden', 'The stationary card must not paint behind the travelling face');
     assert.equal(visibility.face, 'visible'); assert.equal(visibility.copies, 1);
-    assert.equal(visibility.name, 'A server');
+    assert.equal(visibility.name, 'Add a server');
   };
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme); await capture.reducedMotion(false);

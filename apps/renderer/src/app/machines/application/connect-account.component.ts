@@ -28,6 +28,20 @@ export class ConnectAccountComponent {
   protected readonly theme = inject(ThemeService).theme;
   protected readonly provider = computed(() => this.state()?.account?.startsWith('github:') ? 'GitHub' : 'Google');
   protected readonly accountNumber = computed(() => this.state()?.account?.split(':')[1]);
+  // Keep presence updates from reordering rows. Requests stay above trusted machines.
+  protected readonly devices = computed(() => {
+    const devices = this.state()?.devices ?? [];
+    return [...devices.filter(d => d.pending), ...devices.filter(d => !d.pending)];
+  });
+  protected readonly duplicateNames = computed(() => {
+    const seen = new Set<string>();
+    const repeated = new Set<string>();
+    for (const { name } of this.devices()) {
+      if (seen.has(name)) repeated.add(name);
+      seen.add(name);
+    }
+    return repeated;
+  });
   protected readonly server = computed(() => this.connection.state()?.hosts.find(host => host.id === this.state()?.enrollment?.id)?.name);
   protected readonly enrollingDevice = computed(() => {
     const state = this.state();
@@ -129,7 +143,7 @@ export class ConnectAccountComponent {
       if (action.kind === 'sign-out' && this.state()?.phase === 'signed-out') {
         this.failure.set('Sign-out could not be verified. Revoke this computer from a trusted machine and check the system keychain.');
       } else if (state.account === this.state()?.account && state.phase === this.state()?.phase) {
-        this.failure.set('Couldn’t complete that request. Check your connection and try again.');
+        this.failure.set('Check your connection and try again.');
       }
     } finally {
       if (!this.destroy.destroyed) this.busy.set(false);

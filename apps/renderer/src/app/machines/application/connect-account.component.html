@@ -2,24 +2,44 @@
   @if (state(); as account) {
     <section #dialog role="dialog" aria-modal="true" aria-labelledby="connect-title" [attr.inert]="active() ? null : ''"
       [attr.aria-busy]="busy()" tabindex="-1" [exAutoHeight]="active()">
-      <div class="content">
+      @let welcome = account.phase === 'signed-out';
+      @let directory = !review() && !account.enrollment && (account.phase === 'online' || account.phase === 'offline');
+      <div class="content" [class.welcome]="welcome">
         <header>
-          <span class="mark"><ex-icon name="peer" [size]="22" /></span>
-          <div class="identity">
-            <h2 id="connect-title">Elevenex Connect</h2>
-            @if (account.account) { <p class="account">{{ provider() }} · <bdi>{{ accountNumber() }}</bdi></p> }
-          </div>
+          @if (welcome) {
+            <svg class="link-art" viewBox="0 0 260 84" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <g stroke="var(--ink-muted)">
+                <rect x="14" y="16" width="72" height="48" rx="6" fill="var(--surface-raised)"/>
+                <path d="M7 64h86l-4 4c-1 1-3 2-6 2H17c-3 0-5-1-6-2z" fill="var(--surface-sunken)"/>
+                <path d="M43 64h14M202 60l-2 10h24l-2-10M194 70h36"/>
+                <rect x="172" y="10" width="80" height="50" rx="6" fill="var(--surface-raised)"/>
+                <path d="M172 52h80"/>
+              </g>
+              <g stroke="var(--accent)">
+                <path d="M95 40h18m34 0h17" stroke-dasharray="1 5" stroke-width="2.4"/>
+                <circle cx="130" cy="40" r="15" fill="var(--accent-soft)" stroke="none"/>
+                <rect x="124" y="39" width="12" height="9" rx="2"/>
+                <path d="M126 39v-3a4 4 0 0 1 8 0v3M130 43v1"/>
+                <path d="m35 34 6 6-6 6m12 0h9M194 24h9m5 0h7m-21 7h5m5 0h15m-25 7h12" stroke-width="2.5"/>
+              </g>
+            </svg>
+          } @else if (directory) {
+            <img class="provider" width="22" height="22" src="icons/icon.svg" alt="" />
+          } @else {
+            <ex-icon name="peer" [size]="18" />
+          }
+          <h2 id="connect-title">{{ directory ? 'Your machines' : 'Elevenex Connect' }}</h2>
           <ex-icon-button icon="x" label="Close" (pressed)="active.set(false)" />
         </header>
 
         @if (account.enrollment; as enrollment) {
           <div role="status">
             @if (enrollingDevice(); as device) {
-              <h3>Allow <bdi>{{ device.name }}</bdi>?</h3>
-              <p>The request matches the code from <bdi>{{ server() }}</bdi> over SSH. Approving grants lasting shell access.</p>
+              <h3>Link <bdi>{{ device.name }}</bdi>?</h3>
+              <p>The code matches <bdi>{{ server() }}</bdi> over SSH. Approval grants lasting shell access.</p>
             } @else if (enrollment.code) {
               <h3>Sign in with {{ provider() }} in your browser</h3>
-              <p>Check that this code matches before signing in. Keep <bdi>{{ server() }}</bdi> connected over SSH.</p>
+              <p>Match this code in your browser. Keep SSH connected.</p>
             } @else {
               <h3>Adding <bdi>{{ server() }}</bdi>…</h3>
               <p>Keep this SSH connection open.</p>
@@ -38,7 +58,7 @@
             @if (device.pending) {
               <div>
                 <h3>Allow <bdi>{{ device.name }}</bdi>?</h3>
-                <p>Only approve if this code matches the one on the new machine. It will have full shell access to your machines.</p>
+                <p>Check the code on the new computer. Approval gives it shell access to all your machines.</p>
               </div>
               <code>{{ device.code }}</code>
               <footer>
@@ -49,9 +69,9 @@
             } @else {
               <div>
                 <h3>Revoke access for <bdi>{{ device.name }}</bdi>?</h3>
-                <p>This machine will lose access to your account. Its local projects and files will stay in place.</p>
+                <p>This disconnects the machine and blocks future access. Its files stay in place.</p>
               </div>
-              <code>{{ device.code }}</code>
+              <p class="fingerprint">Device code <bdi>{{ device.code }}</bdi></p>
               <footer>
                 <button exButton data-back [disabled]="busy()" (click)="inspect(null)">Cancel</button>
                 <button exButton variant="danger" [disabled]="busy()" (click)="run({kind:'revoke',id:device.id,code:device.code})">Revoke access</button>
@@ -60,9 +80,9 @@
           } @else if (selection.kind === 'enroll') {
             <div>
               <h3>Add <bdi>{{ selection.machine.name }}</bdi> to this account?</h3>
-              <p>Your approved machines will have full shell access as <bdi>{{ selection.machine.user || 'the SSH user' }}</bdi>, even after SSH disconnects.</p>
+              <p>Approved devices keep shell access as <bdi>{{ selection.machine.user || 'the SSH user' }}</bdi> after you disconnect.</p>
             </div>
-            <p class="notice"><ex-icon name="shield" [size]="16" />On a shared server, get permission first. Anyone using this SSH account may also gain access to your machines.</p>
+            <p class="notice"><ex-icon name="shield" [size]="16" />Only link a personal SSH account. Others using it could access your machines.</p>
             <footer>
               <button exButton cdkFocusInitial data-back [disabled]="busy()" (click)="inspect(null)">Cancel</button>
               <button exButton variant="primary" [disabled]="busy()" (click)="run({kind:'enroll',id:selection.machine.id})">Continue with {{ provider() }}</button>
@@ -70,7 +90,7 @@
           } @else {
             <div>
               <h3>Sign out on this computer?</h3>
-              <p>This ends Connect access in both directions. You can still work locally and over SSH.</p>
+              <p>Connect access ends in both directions. Local and SSH workspaces stay available.</p>
             </div>
             <footer>
               <button exButton data-back [disabled]="busy()" (click)="inspect(null)">Cancel</button>
@@ -80,7 +100,7 @@
         } @else {
           @switch (account.phase) {
             @case ('signed-out') {
-              <p>Sign in to open your computers from anywhere. Work runs on the machine you choose.</p>
+              <p>Access your computers from anywhere.</p>
               <div class="providers">
                 <button exButton class="google" cdkFocusInitial [disabled]="busy()" aria-label="Sign in with Google" (click)="run({kind:'sign-in',provider:'google'})">
                   <img width="180" height="40" alt="" [src]="'connect/google-' + theme() + '.png'" />
@@ -90,12 +110,12 @@
                   Sign in with GitHub
                 </button>
               </div>
-              <p class="notice"><ex-icon name="shield" [size]="16" />Approved machines get full shell access to this computer while Elevenex is open.</p>
+              <p class="notice"><ex-icon name="shield" [size]="16" />Approved devices have shell access to this computer while Elevenex is open.</p>
             }
             @case ('signing-in') {
               <div role="status">
                 <h3>Continue in your browser</h3>
-                <p>Check that the code in your browser matches before signing in.</p>
+                <p>Check that both codes match before you sign in.</p>
               </div>
               @if (account.code) { <code>{{ account.code }}</code> }
               <footer><button exButton cdkFocusInitial data-back [disabled]="busy()" (click)="run({kind:'sign-out'})">Cancel sign-in</button></footer>
@@ -103,7 +123,8 @@
             @case ('pending') {
               <div role="status">
                 <h3>{{ account.confirmed ? 'Waiting for approval' : 'Verify this computer' }}</h3>
-                <p>On a trusted machine, open Machines and choose Review access. Compare this new code on both machines before approving.</p>
+                <p>@if (account.confirmed) { Approve this computer on your trusted machine. }
+                  @else { Choose <strong>Machines → Review access</strong> on a trusted computer and compare codes. }</p>
               </div>
               @if (account.code; as code) { <code>{{ code }}</code> }
               <footer>
@@ -114,18 +135,20 @@
               </footer>
             }
             @default {
-              @if (account.phase === 'offline') {
-                <p role="status" class="notice"><ex-icon name="wifi" [size]="16" />Offline. Elevenex will reconnect automatically.</p>
-              }
               <div class="directory">
-                <h3>Your machines</h3>
+                <p class="account">{{ provider() }} <span aria-hidden="true">·</span> <bdi>{{ accountNumber() }}</bdi></p>
+                @if (account.phase === 'offline') {
+                  <p role="status" class="notice"><ex-icon name="wifi" [size]="16" />Offline. Reconnecting…</p>
+                }
                 <ul>
-                  @for (device of account.devices; track device.id) {
-                    <li>
-                      <span class="device" [class.request]="device.pending"><ex-icon [name]="device.pending ? 'shield' : device.local ? 'laptop' : 'peer'" [size]="16" /></span>
+                  @for (device of devices(); track device.id) {
+                    <li [class.request]="device.pending">
+                      <span class="device"><ex-icon [name]="device.pending ? 'shield' : device.local ? 'laptop' : 'peer'" [size]="16" /></span>
                       <div class="identity"><bdi>{{ device.name }}</bdi>
-                        <small>{{ device.local ? 'This computer' : device.pending ? 'Requesting access' : device.online ? 'Online' : 'Offline' }}</small>
-                        @if (!device.pending && !device.local) { <small class="fingerprint">{{ device.code }}</small> }
+                        @if (device.local || device.pending || account.phase === 'online') {
+                          <small [class.online]="device.online && !device.local && !device.pending">{{ device.local ? 'This computer' : device.pending ? 'Access request' : device.online ? 'Online' : 'Offline' }}</small>
+                        }
+                        @if (duplicateNames().has(device.name)) { <small class="fingerprint">{{ device.code }}</small> }
                       </div>
                       @if (!device.local) {
                         <button exButton size="sm" [variant]="device.pending ? 'primary' : 'ghost'" [disabled]="busy() || account.phase !== 'online'"
@@ -138,7 +161,7 @@
                   }
                 </ul>
                 @if (account.devices.length <= 1 && account.phase === 'online') {
-                  <p>Sign in with this account on another machine to see it here.</p>
+                  <p>Sign in with {{ provider() }} on another computer to link it.</p>
                 }
               </div>
               <footer>

@@ -59,7 +59,9 @@ export class MachineHomeComponent implements OnChanges {
   protected readonly held = computed(() => !!this.launchOpen?.());
   protected readonly showFirstRun = linkedSignal({ source: () => ({ firstRun: this.firstRun(), held: this.held() }), computation: ({ firstRun, held }, previous): boolean => held && previous ? previous.value : firstRun });
   protected readonly heading = computed(() => this.title() ?? (this.showFirstRun() ? 'Where should your agents run?' : 'Machines'));
-  protected readonly description = computed(() => this.subtitle() ?? (this.showFirstRun() ? 'Open a machine to work on it. Add more any time: they all wait here.' : 'Pick where this window runs'));
+  // Base the layout on the directory, so Find cannot resize cards as you type.
+  protected readonly columns = computed(() => Math.min(4, this.machines().length +
+    (this.showFirstRun() ? (this.pairComputer.observed ? 2 : 1) : 0)));
   protected readonly filtered = computed(() => {
     const query = this.query().trim().toLocaleLowerCase();
     return this.retained().map(row => row.machine).filter(machine => !query || `${machine.name} ${machine.address ?? ''}`.toLocaleLowerCase().includes(query));

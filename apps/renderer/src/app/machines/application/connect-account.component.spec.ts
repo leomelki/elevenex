@@ -30,6 +30,20 @@ describe('Connect account', () => {
   })));
   afterEach(() => { TestBed.resetTestingModule(); vi.unstubAllGlobals(); });
 
+  it('puts requests first, distinguishes duplicate names and clears stale presence offline', async () => {
+    const known = { ...pending, pending: false, id: 'existing', code: 'DEAD-BEEF-1234-0000' };
+    const devices = [known, pending];
+    const { dialog, platform, fixture } = await open({ ...state, devices });
+    expect(dialog.querySelector('li')?.textContent).toContain('Access request');
+    expect(dialog.textContent).toContain(known.code);
+    expect(dialog.textContent).toContain(pending.code);
+    platform.previewConnect({ ...state, devices: [known], phase: 'offline' });
+    fixture.detectChanges();
+    expect(dialog.textContent).not.toContain('Online');
+    expect(dialog.textContent).not.toContain(known.code);
+    expect(dialog.querySelector('li button')?.hasAttribute('disabled')).toBe(true);
+  });
+
   it('discards an approval if the fingerprint changes while reviewing, even when the name stays the same', async () => {
     const { platform, dialog, action, button, fixture } = await open(state);
     button('Review')!.click(); fixture.detectChanges();

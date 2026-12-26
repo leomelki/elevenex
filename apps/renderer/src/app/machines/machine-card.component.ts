@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, EventEmitter, Output, afterRenderEffect, computed, inject, input, linkedSignal, output } from '@angular/core';
 import { IconComponent, KbdComponent, ProgressLineComponent } from '../ui';
-import { Machine, MachineOpenEvent, MachineMenuEvent, MACHINE_ICON, machineConnected } from './machine.models';
+import { Machine, MachineOpenEvent, MachineMenuEvent, machineConnected } from './machine.models';
 
 @Component({
   selector: 'ex-machine-card',
@@ -27,7 +27,6 @@ export class MachineCardComponent {
   private nudge?: Animation;
   private menuTimer?: ReturnType<typeof setTimeout>;
   private stopMenuRelease?: () => void;
-  protected readonly icons = MACHINE_ICON;
   protected readonly error = computed(() => this.machine().busy ? undefined : this.machine().error);
   protected readonly connected = computed(() => !this.machine().busy && !this.error() && machineConnected(this.machine()));
   protected readonly color = computed(() => this.machine().hue || this.machine().color ? `var(--project-${this.machine().hue || this.machine().color})` : 'var(--ink)');

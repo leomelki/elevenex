@@ -54,7 +54,7 @@ export function presentMachines(state: MachineState, localName: string): readonl
       return {
         id: host.id, name: code ? host.name + ' · ' + code.slice(-4) : host.name, kind: 'peer', color: 'plum', address: 'Elevenex Connect',
         connect: host.connect, windows: presence?.windows || undefined,
-        ...(active ? remotePresentation(connection, host.connect) : { conn: 'idle', last: host.connect.online ? 'Online · Connect' : 'Offline · Connect' }),
+        ...(active ? remotePresentation(connection, host.connect) : { conn: 'idle', last: host.connect.online ? 'Online' : 'Offline' }),
       };
     }
     const linkedDevice = host.linkedDevice && devices.has(host.linkedDevice) ? host.linkedDevice : undefined;
@@ -64,7 +64,7 @@ export function presentMachines(state: MachineState, localName: string): readonl
       host: host.host, user: host.user, port: host.port, key: host.identityFile ? host.identityFile.split(/[\\/]/).pop() : undefined,
       address: `${host.user ? host.user + '@' : ''}${host.host}${host.port ? ':' + host.port : ''}`,
       windows: presence?.windows || undefined,
-      ...(connection ? remotePresentation(connection) : { conn: 'idle', last: 'Open to connect' }),
+      ...(connection ? remotePresentation(connection) : { conn: 'idle', last: host.host === host.name ? 'SSH' : host.host }),
     };
   })];
 }
