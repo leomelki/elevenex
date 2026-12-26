@@ -4,18 +4,53 @@ import { DesktopAccountComponent } from './desktop-account.component';
 
 describe('Desktop account', () => {
   const access = vi.fn<MachineConnectionService['access']>();
+  const copySignInLink = vi.fn<MachineConnectionService['copySignInLink']>();
   const openAccountMachine = vi.fn<MachineConnectionService['openAccountMachine']>();
   const directory = vi.fn<MachineConnectionService['directory']>();
 
   beforeEach(() => {
     openAccountMachine.mockReset().mockResolvedValue({request: vi.fn(), observer: vi.fn(), close: vi.fn()});
     access.mockReset().mockResolvedValue('off');
+    copySignInLink.mockReset().mockResolvedValue(undefined);
     directory.mockReset().mockResolvedValue([]);
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
-    TestBed.configureTestingModule({ providers: [{ provide: MachineConnectionService, useValue: { access, directory, openAccountMachine } }] });
+    TestBed.configureTestingModule({ providers: [{ provide: MachineConnectionService, useValue: { access, copySignInLink, directory, openAccountMachine } }] });
   });
 
-  afterEach(() => { TestBed.resetTestingModule(); vi.unstubAllGlobals(); });
+  afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('offers the current link after three seconds and resets on the next attempt', async () => {
+    const fixture = TestBed.createComponent(DesktopAccountComponent);
+    const account = fixture.componentInstance;
+    account.show(document.createElement('button'));
+    await fixture.whenStable();
+    vi.useFakeTimers();
+    const button = (label: string) => Array.from(document.querySelectorAll('button'))
+      .find(element => element.textContent.trim() === label);
+    for (const provider of ['google', 'github'] as const) {
+      let finish!: () => void;
+      access.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve('cancelled'); }));
+      const attempt = account.run(provider);
+      vi.advanceTimersByTime(2999);
+      fixture.detectChanges();
+      expect(button('Copy sign-in link')).toBeUndefined();
+      vi.advanceTimersByTime(1);
+      fixture.detectChanges();
+      copySignInLink.mockRejectedValueOnce(new Error('Clipboard busy'));
+      button('Copy sign-in link')!.click();
+      await Promise.resolve();
+      fixture.detectChanges();
+      button('Retry copy')!.click();
+      await Promise.resolve();
+      fixture.detectChanges();
+      expect(button('Copied')).toBeDefined();
+      finish();
+      await attempt;
+      fixture.detectChanges();
+      expect(button('Copied')).toBeUndefined();
+    }
+    expect(copySignInLink).toHaveBeenCalledTimes(4);
+  });
 
   it('cancels the pending provider when dismissed and allows a retry', async () => {
     const fixture = TestBed.createComponent(DesktopAccountComponent);

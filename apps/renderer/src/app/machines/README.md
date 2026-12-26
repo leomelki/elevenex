@@ -256,7 +256,10 @@ for modal focus restoration. Without a label the component retains pairComputer
 for the pairing demo. The desktop uses Sign in or Account on Machines and in
 the workspace title bar. DesktopAccountComponent owns browser sign-in and
 the account directory. MachineConnectionService uses the typed
-connectAccess and connectDirectory bridge. Main owns enrollment, local
+connectAccess and connectDirectory bridge. After three seconds, the sign-in
+dialog offers Copy sign-in link. Main handles connectCopySignInLink only for
+the window with the pending sign-in and keeps the URL out of the renderer.
+Main owns enrollment, local
 storage and the outbound connection. See the [Connect guide](../../../../../docs/elevenex-connect.md)
 for sign-in, headless servers, revocation and trust boundaries.
 

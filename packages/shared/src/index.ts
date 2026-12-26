@@ -202,6 +202,7 @@ export interface InvokeContracts {
   'connect:close': { args: [scope: string, target: 'workspace' | 'observer']; result: void };
   'connect:directory': { args: []; result: readonly AccountMachine[] | null };
   'connect:access': { args: ['status' | 'google' | 'github' | 'cancel' | 'disable']; result: 'off' | 'waiting' | 'online' | 'cancelled' };
+  'connect:copy-sign-in-link': { args: []; result: void };
   'backend-client:state': { args: []; result: BackendClientState };
   'backend-client:info': { args: [scopeId: string]; result: BackendResult<BackendInfo> };
   'workspace:close-preview': { args: [scopeId: string, taskId: number]; result: BackendResult<WorkspaceClosePreview> };
@@ -442,6 +443,7 @@ export interface ElevenexBridge {
   connectClose(scope: string, target: "workspace" | "observer"): Promise<void>;
   connectDirectory(): Promise<readonly AccountMachine[] | null>;
   connectAccess(action: InvokeContracts['connect:access']['args'][0]): Promise<InvokeContracts['connect:access']['result']>;
+  connectCopySignInLink(): Promise<void>;
   backendClientState(): Promise<BackendClientState>;
   backendInfo(scopeId: string): Promise<BackendResult<BackendInfo>>;
   workspaceClosePreview(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceClosePreview>>;

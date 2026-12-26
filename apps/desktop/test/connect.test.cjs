@@ -4,6 +4,50 @@ const { randomBytes } = require("node:crypto");
 const { HostChannel } = require("../dist/connect/channel");
 const { executeRemote } = require("../dist/connect/operations");
 
+test("only the enrolling window can copy a pending link after browser launch fails", async t => {
+  const { readFile } = require("node:fs/promises");
+  const { createRequire } = require("node:module");
+  const { runInNewContext } = require("node:vm");
+  const file = require.resolve("../dist/connect/application");
+  const load = createRequire(file);
+  const handlers = new Map(), writes = [];
+  const launched = Promise.withResolvers();
+  const electron = {
+    shell: { openExternal: async url => { launched.resolve(url); throw Error("No browser"); } },
+    clipboard: { writeText: async url => { writes.push(url); } },
+  };
+  const ipc = {
+    handleForWindow(channel, _trusted, handler) {
+      handlers.set(channel, handler);
+      return () => handlers.delete(channel);
+    },
+  };
+  const app = {};
+  runInNewContext(await readFile(file, "utf8"), {
+    exports: app, AbortController,
+    require: name => name === "electron" ? electron : name === "../ipc" ? ipc : load(name),
+  });
+  const id = "a".repeat(43);
+  t.mock.method(globalThis, "fetch", async () => globalThis.Response.json({ id }));
+  const connect = await app.registerConnect({}, () => true, "");
+  t.after(() => connect.dispose());
+  const access = handlers.get("connect:access");
+  const copy = handlers.get("connect:copy-sign-in-link");
+  await assert.rejects(copy(1));
+  const pending = access(1, "google");
+  const early = copy(1);
+  const url = await launched.promise;
+  assert.equal(url, "https://relay.elevenex.app/auth/google?device=" + id);
+  await early;
+  await assert.rejects(copy(2));
+  await assert.rejects(copy(1, "other"));
+  await copy(1);
+  connect.reset(1);
+  await assert.rejects(copy(1));
+  assert.equal(await pending, "cancelled");
+  assert.deepEqual(writes, [url, url]);
+});
+
 test("web and host agree on the machine and reject altered or replayed messages", async () => {
   const { channelKey, browserChannel } =
     await import("../../renderer/src/connect/link.ts");
