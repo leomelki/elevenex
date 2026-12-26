@@ -222,3 +222,51 @@ test('a later caller can retry a transient probe without replay or parallel disc
   assert.equal(a.token, b.token);
   assert.equal(probes, 2);
 });
+
+test('verified remote capability skips the duplicate info round trip and never downgrades after denial', async t => {
+  const { target, client, sessions } = setup(t);
+  target.clientSessions = 1;
+  target.environment = { kind: 'remote', hostId: 'host' };
+  target.headers = { Authorization: 'Bearer fixture' };
+  client.reset(1);
+  const scope = client.state(1).scope.id;
+  const methods = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    methods.push(init.method);
+    return json({}, 403);
+  });
+  const a = sessions.resolve(1, scope);
+  const b = sessions.resolve(1, scope);
+  await Promise.all([assert.rejects(a), assert.rejects(b)]);
+  assert.deepEqual(methods, ['POST']);
+});
+
+test('a rejected session cannot renew itself or accept a late grant in the same scope', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const { sessions, scope, client, resolve } = setup(t);
+  const renewal = Promise.withResolvers();
+  let posts = 0;
+  const revokedTokens = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    if (init.method === 'GET') return json(supported);
+    if (init.method === 'DELETE') {
+      revokedTokens.push(init.headers['X-Elevenex-Client-Token']);
+      return revoked();
+    }
+    return ++posts === 2 ? renewal.promise : json(session(String(posts)));
+  });
+  const first = await resolve();
+  t.mock.timers.tick(660_000);
+  assert.equal(posts, 2);
+  sessions.reject(1, scope, first);
+  renewal.resolve(json(session('2')));
+  await setImmediate();
+  await assert.rejects(resolve());
+  assert.equal(posts, 2);
+  assert.deepEqual(revokedTokens, [first.token, session('2').token]);
+  client.reset(1);
+  const nextScope = client.state(1).scope.id;
+  const next = await sessions.resolve(1, nextScope);
+  sessions.reject(1, scope, first);
+  assert.equal(await sessions.resolve(1, nextScope), next);
+});

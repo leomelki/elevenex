@@ -83,9 +83,8 @@ export async function forwardBackendRequest(
     // The local native credential may create sessions. It must never accompany
     // session traffic. Only the SSH forward needs its separate transport key.
     const native = lease.endpoint.headers;
-    // Keep local reads and live events free of compression overhead. Only
-    // negotiate gzip over the remote hop, never forward renderer preferences.
-    const compress = session && method === 'GET' && !streamingEvents &&
+    // Only negotiate gzip over the remote hop. The engine flushes SSE per frame.
+    const compress = session && method === 'GET' &&
       lease.endpoint.environment.kind === 'remote';
     const access = session ? {
       ...(native['Authorization'] ? { Authorization: native['Authorization'] } : {}),

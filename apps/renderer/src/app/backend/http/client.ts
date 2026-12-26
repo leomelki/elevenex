@@ -1,3 +1,4 @@
+import { ReadRetryBudget, requestDeadline } from './request-lifetime';
 import type { BackendResult, BackendScope } from '@elevenex/shared';
 import { BackendRequestError, type BackendEndpoint, type HttpTransport } from './transport';
 
@@ -14,6 +15,7 @@ const stale = (): BackendResult<never> => ({
 export class HttpClient {
   private scope: BackendScope | null = null;
   private stream?: AbortController;
+  private retries?: ReadRetryBudget;
   private readonly pending = new Map<string | symbol, Pending>();
   private disposed = false;
 
@@ -22,6 +24,7 @@ export class HttpClient {
   select(scope: BackendScope | null): void {
     if (this.disposed || scope?.id === this.scope?.id) return;
     this.scope = scope;
+    this.retries = scope?.environment.kind === 'remote' ? new ReadRetryBudget() : undefined;
     this.stream?.abort();
     this.stream = undefined;
     for (const { controller } of this.pending.values()) controller.abort();
@@ -34,7 +37,7 @@ export class HttpClient {
   }
 
   /** One live subscription per app, independent of the bounded JSON request pool. */
-  openStream(scopeId: string): BackendResult<{ transport: HttpTransport; signal: AbortSignal; close(): void }> {
+  openStream(scopeId: string): BackendResult<{ transport: HttpTransport; remote: boolean; signal: AbortSignal; close(): void }> {
     if (this.scope?.id !== scopeId) return stale();
     this.stream?.abort();
     const controller = new AbortController();
@@ -43,6 +46,7 @@ export class HttpClient {
       ok: true,
       value: {
         transport: this.transport,
+        remote: this.scope.environment.kind === 'remote',
         signal: controller.signal,
         close: () => {
           if (this.stream === controller) this.stream = undefined;
@@ -79,10 +83,14 @@ export class HttpClient {
       ok: false, error: { code: 'unavailable', message: 'Too many pending workspace requests. Try again shortly.' },
     });
     const controller = new AbortController();
-    const timer = timeoutMs === null ? undefined : setTimeout(() => controller.abort(), timeoutMs);
+    const retries = mutation ? undefined : this.retries;
+    const deadline = requestDeadline(controller, timeoutMs, !!retries);
     const run = async (): Promise<BackendResult<T>> => {
       try {
-        const value = await operation({ transport: this.transport, scopeId, requestId: crypto.randomUUID() }, controller.signal);
+        const value = await operation({
+          transport: this.transport, scopeId, requestId: crypto.randomUUID(),
+          retries, progress: deadline.progress,
+        }, controller.signal);
         if (controller.signal.aborted) throw controller.signal.reason;
         return { ok: true, value };
       } catch (error) {
@@ -95,7 +103,7 @@ export class HttpClient {
       }
     };
     const result = run().then(reply => this.scope === scope ? reply : stale()).finally(() => {
-      clearTimeout(timer);
+      deadline.dispose();
       if (this.pending.get(identity)?.controller === controller) this.pending.delete(identity);
     });
     this.pending.set(identity, { controller, result });

@@ -15,11 +15,15 @@ export function createHistoryCompression(): RequestHandler {
     filter: (req, res) => {
       if (HISTORY_PATH.test(req.originalUrl))
         return compression.filter(req, res);
-      // The client ingress strips all other encodings and excludes SSE.
+      // Streaming responses negotiate their own per-frame encoding.
       return (
         isClientRequest(req) &&
         req.headers['accept-encoding'] === 'gzip' &&
         res.statusCode === 200 &&
+        res
+          .getHeader('content-type')
+          ?.toString()
+          .startsWith('application/json') === true &&
         compression.filter(req, res)
       );
     },

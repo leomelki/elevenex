@@ -319,6 +319,9 @@ Angular feature -> BACKEND_API -> scoped HttpClient -> Fetch
 wildcards nor an additional listening server. For each ready window scope,
 main reads the native engine's `/api/info` and verifies the engine SHA.
 Managed engines advertise `clientSessions: 1` to an authenticated desktop.
+A verified remote forward reuses the positive advertisement from its existing
+readiness check, saving a round trip before the first grant. The evidence
+expires with the forward. Missing evidence still requires discovery.
 A native-only POST to `/api/desktop-client/sessions` issues a 15-minute,
 revocable session for that scope. A detached review receives only its own
 task's review and changes reads plus info. Ordinary workspace clients can
@@ -340,8 +343,10 @@ Desktop handles a confirmed task finish to retire the native browser.
 For authenticated remote GET requests the desktop negotiates gzip. The engine
 compresses eligible successful JSON responses of at least 2 KiB with fast zlib.
 The desktop and renderer enforce byte budgets on decoded data. Renderer byte
-counts measure the decoded payload. Local requests and live chat streams use
-identity encoding so partial events and heartbeats arrive without buffering.
+counts measure the decoded payload. The chat stream compresses remote events
+separately, flushing after each frame and heartbeat and resetting the compression
+dictionary. The renderer enforces the 4 MiB limit after decoding. Local desktop
+requests stay uncompressed.
 
 **Lifecycle.** Reads share an in-flight bootstrap within their scope. Renewal
 overlaps current requests and accounts for clock skew. New requests wait for
@@ -353,7 +358,10 @@ causes a retry through native credentials. Only a valid matching legacy engine
 response without the capability selects the frozen compatibility policy.
 After a transient discovery failure a later request can probe again after two
 seconds. Concurrent callers share the probe. Invalid versions and authorization
-errors stay pinned until the scope changes.
+errors stay pinned until the scope changes. A 401 for the current client session
+stops renewal, invalidates the grant and discards any concurrent renewal. An
+older response cannot invalidate a replacement session. A role-based 403
+only rejects that operation.
 
 **Compatibility.** Older engines, development backends and older Connect hosts
 can still use the desktop compatibility route. It enforces the same task restriction for
@@ -407,7 +415,20 @@ the web. Fetch omits cookies by default. Call `client.dispose()` at teardown.
 Each client admits up to 64 concurrent operations. Identical pending reads
 share work within a scope. Mutations never share a promise or replay after a
 disconnect. Scoped cancellation also guards against late replies. The default
-deadline is 30 seconds. The info probe uses 20 seconds, checks the expected
+deadline is 30 seconds. On remote connections a progressing normal JSON read
+can continue for up to 180 seconds, with a 30-second idle timeout. Short probes
+and mutation deadlines stay fixed. A remote chat opening allows 30 seconds for
+headers and 180 seconds for a complete first page. Silence after headers still
+triggers reconnection after 40 seconds.
+
+A remote JSON GET can retry once after a transport interruption or a 502, 503
+or 504. The retry shares the original deadline, uses a fresh request ID, waits
+300 to 749 ms with jitter and participates in a per-scope budget of four retries
+per five seconds. Cancellation interrupts that wait. POST previews, writes,
+invalid replies, rate limits and authorization failures are never retried by
+the HTTP client. Chat streams resume separately from the last applied cursor.
+
+The info probe uses 20 seconds, checks the expected
 engine SHA and caps the response at 16 KiB. Expected errors use
 `BackendResult<T>`. Feature stores reconcile uncertain writes against durable
 state. Use fixed, safe messages for known HTTP conflicts.

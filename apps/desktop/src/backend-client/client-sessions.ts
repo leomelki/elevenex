@@ -14,6 +14,7 @@ interface WindowSession {
   readonly windowId: number;
   readonly request: DesktopClientSessionRequest;
   readonly lease: BackendLease;
+  denied?: boolean;
   supported?: Promise<boolean>;
   probeRetryAt?: number;
   pending?: Promise<DesktopClientSession>;
@@ -120,12 +121,28 @@ export class DesktopClientSessions {
     return this.renew(entry);
   }
 
+  /** A rejected current credential ends this scope's authority. Responses
+   * arriving late for an older grant must not revoke its replacement. */
+  reject(windowId: number, scopeId: string, session: DesktopClientSession): void {
+    const entry = this.windows.get(windowId);
+    if (!entry || entry.request.scopeId !== scopeId || entry.current !== session) return;
+    entry.denied = true;
+    clearTimeout(entry.timer);
+    entry.current = undefined;
+    if (entry.previous) void revoke(entry.lease.endpoint, entry.previous);
+    entry.previous = undefined;
+    void revoke(entry.lease.endpoint, session.token);
+  }
+
   dispose(): void {
     this.disposed = true;
     for (const entry of this.windows.values()) entry.lease.release();
   }
 
-  private check({ windowId, request, lease }: WindowSession): void {
+  private check({ windowId, request, lease, denied }: WindowSession): void {
+    // Keep the denial pinned until the window rotates the scope. A renewal
+    // racing this check is discarded and its token revoked by issue().
+    if (denied) throw invalidResponse();
     try {
       lease.signal.throwIfAborted();
       if (this.client.state(windowId).scope?.id !== request.scopeId) throw invalidResponse();

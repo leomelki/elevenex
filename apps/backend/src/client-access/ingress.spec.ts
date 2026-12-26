@@ -12,6 +12,7 @@ import { Test } from '@nestjs/testing';
 import type { Request, Response } from 'express';
 import { createServer, get, type Server } from 'node:http';
 import { gunzipSync } from 'node:zlib';
+import { sendDesktopChatStream } from '../desktop-workspace/desktop-chat-stream.js';
 import { createHistoryCompression } from '../agent-runtime/history-compression.js';
 import { once } from 'node:events';
 import { DesktopWorkspaceController } from '../desktop-workspace/desktop-workspace.controller.js';
@@ -72,9 +73,57 @@ class ProbeController {
   }
   @Get(chat + '/events')
   stream(@Req() request: Request, @Res() response: Response) {
-    response
-      .type('text/event-stream')
-      .write('id: ' + request.get('last-event-id') + '\n\n');
+    const cursor = request.get('last-event-id') ?? 'first';
+    const sample = request.query['sample'];
+    return sendDesktopChatStream(response, (signal) => {
+      async function* pages() {
+        // Send the same text in one batch or many frames to expose the cost
+        // of flushing each update independently. No production query changes.
+        if (
+          sample === 'batch' ||
+          sample === 'incremental' ||
+          sample === 'tiny'
+        ) {
+          const text =
+            sample === 'tiny'
+              ? 'a'.repeat(100)
+              : history.items.map((row) => row.text + '\n').join('');
+          const count = sample === 'batch' ? 1 : 100;
+          const size = Math.ceil(text.length / count);
+          const id = (n: number) => scopeId + ':' + n + ':0';
+          for (let i = 0; i < count; i++) {
+            const delta = text.slice(i * size, (i + 1) * size);
+            yield {
+              after: i ? id(i) : null,
+              page: {
+                taskId: 7,
+                sessionId: 9,
+                cursor: id(i + 1),
+                reset: false,
+                items: [],
+                before: null,
+                events: [{ type: 'delta' as const, id: 'tool', text: delta }],
+              },
+            };
+          }
+          return;
+        }
+        yield {
+          after: null,
+          page: {
+            taskId: 7,
+            sessionId: 9,
+            cursor,
+            reset: false,
+            items: [],
+            events: [],
+            before: null,
+          },
+        };
+        if (!signal.aborted) await once(signal, 'abort');
+      }
+      return Promise.resolve(pages());
+    });
   }
 }
 
@@ -250,43 +299,90 @@ describe('client ingress through Nest', () => {
     expect(await legacy.json()).toMatchObject({ message: 'private path' });
   });
 
-  it('compresses large negotiated client reads and leaves small or plain reads alone', async () => {
-    const remote = { ...headers, 'accept-encoding': 'gzip' };
+  // Node's HTTP client preserves the encoded body, unlike Fetch. This
+  // excludes HTTP headers, chunk framing and any SSH or TCP overhead.
+  async function wireBody(path: string, encoding: 'gzip' | 'identity') {
     const response = await new Promise<import('node:http').IncomingMessage>(
       (resolve, reject) => {
-        get(base + chat, { headers: remote }, resolve).once('error', reject);
+        get(
+          base + path,
+          {
+            headers: { ...headers, 'accept-encoding': encoding },
+            signal: AbortSignal.timeout(10000),
+          },
+          resolve,
+        ).once('error', reject);
       },
+    );
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-encoding']).toBe(
+      encoding === 'gzip' ? 'gzip' : undefined,
     );
     const chunks: Buffer[] = [];
     for await (const chunk of response) {
       if (!Buffer.isBuffer(chunk)) throw new Error('Expected raw HTTP bytes');
       chunks.push(chunk);
     }
-    const bytes = Buffer.concat(chunks);
-    const expected = JSON.stringify(history);
-    expect(response.headers['content-encoding']).toBe('gzip');
-    expect(gunzipSync(bytes).toString()).toBe(expected);
-    expect(bytes.length).toBeLessThan(Buffer.byteLength(expected) / 2);
-    const local = await fetch(base + chat, {
-      headers: { ...headers, 'accept-encoding': 'identity' },
+    return Buffer.concat(chunks);
+  }
+
+  it.each(['history', 'batch', 'incremental', 'tiny'])(
+    'preserves decoded bytes for the %s transfer fixture',
+    async (sample) => {
+      const path =
+        sample === 'history' ? chat : chat + '/events?sample=' + sample;
+      const plain = await wireBody(path, 'identity');
+      const compressed = await wireBody(path, 'gzip');
+      expect(gunzipSync(compressed).equals(plain)).toBe(true);
+      if (sample === 'history') {
+        expect(plain.toString()).toBe(JSON.stringify(history));
+      } else {
+        expect(plain.toString().match(/^event: chat$/gm)).toHaveLength(
+          sample === 'batch' ? 1 : 100,
+        );
+      }
+      if (sample !== 'tiny')
+        expect(compressed.length).toBeLessThan(plain.length / 2);
+      if (process.env.ELEVENEX_TRANSFER_REPORT === '1') {
+        process.stdout.write(
+          `transfer ${sample} identity=${plain.length} gzip=${compressed.length}\n`,
+        );
+      }
+    },
+  );
+
+  it('leaves small JSON responses uncompressed', async () => {
+    const small = await fetch(base + 'info', {
+      headers: { ...headers, 'accept-encoding': 'gzip' },
     });
-    expect(local.headers.has('content-encoding')).toBe(false);
-    expect(await local.text()).toBe(expected);
-    const small = await fetch(base + 'info', { headers: remote });
     expect(small.headers.has('content-encoding')).toBe(false);
     await small.body?.cancel();
   });
 
-  it('interrupts a live SSE response on revocation', async () => {
-    const reply = await fetch(base + chat + '/events', {
-      headers: { ...headers, 'last-event-id': '42', 'accept-encoding': 'gzip' },
-    });
-    expect(reply.headers.has('content-encoding')).toBe(false);
-    const reader = reply.body!.getReader();
-    expect(new TextDecoder().decode((await reader.read()).value)).toBe(
-      'id: 42\n\n',
-    );
-    cancellation.abort();
-    await expect(reader.read()).rejects.toThrow();
-  });
+  it.each(['gzip', 'identity'])(
+    'flushes live %s events before EOF and interrupts on revocation',
+    async (encoding) => {
+      const reply = await fetch(base + chat + '/events', {
+        headers: {
+          ...headers,
+          'last-event-id': '42',
+          'accept-encoding': encoding,
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+      expect(reply.headers.get('content-encoding')).toBe(
+        encoding === 'gzip' ? 'gzip' : null,
+      );
+      const reader = reply.body!.getReader();
+      let data = '';
+      while (!data.includes('}\n\n')) {
+        const part = await reader.read();
+        if (part.done) throw new Error('Stream closed before first page');
+        data += new TextDecoder().decode(part.value);
+      }
+      expect(data).toContain(': connected\n\nid: 42\nevent: chat\ndata: ');
+      cancellation.abort();
+      await expect(reader.read()).rejects.toThrow();
+    },
+  );
 });

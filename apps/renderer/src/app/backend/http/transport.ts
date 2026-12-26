@@ -1,3 +1,4 @@
+import { waitToRetry, type ReadRetryBudget } from './request-lifetime';
 import type { BackendClientError } from '@elevenex/shared';
 import { BackendRequestError, invalidResponse } from '@elevenex/shared/backend-http';
 
@@ -26,6 +27,8 @@ export interface BackendEndpoint {
   readonly transport: HttpTransport;
   readonly scopeId: string;
   readonly requestId: string;
+  readonly retries?: ReadRetryBudget;
+  readonly progress?: () => void;
 }
 
 interface Operation {
@@ -37,7 +40,28 @@ interface Operation {
 }
 
 export async function requestBackendJson(
-  { transport, scopeId, requestId }: BackendEndpoint,
+  endpoint: BackendEndpoint,
+  operation: Operation,
+  signal: AbortSignal,
+): Promise<unknown> {
+  try {
+    return await attemptJson(endpoint, operation, signal);
+  } catch (error) {
+    // Only retry an interrupted read or temporary gateway failure. Never retry
+    // POST previews, commands, malformed replies, rejected grants or rate limits.
+    const transient = error instanceof TypeError ||
+      (error instanceof BackendRequestError && error.detail.code === 'http' &&
+        [502, 503, 504].includes(error.detail.status ?? 0));
+    if (!transient || signal.aborted || (operation.method ?? 'GET') !== 'GET' ||
+        !endpoint.retries?.take()) throw error;
+    await waitToRetry(signal);
+    signal.throwIfAborted();
+    return attemptJson({ ...endpoint, requestId: crypto.randomUUID() }, operation, signal);
+  }
+}
+
+async function attemptJson(
+  { transport, scopeId, requestId, progress }: BackendEndpoint,
   operation: Operation,
   signal: AbortSignal,
 ): Promise<unknown> {
@@ -55,7 +79,7 @@ export async function requestBackendJson(
       body: JSON.stringify(operation.body),
     });
     if (!response.ok) throw await rejection(response, operation.conflictMessages);
-    return await readJson(response, operation.limit ?? 256 * 1024, size => { bytes = size; });
+    return await readJson(response, operation.limit ?? 256 * 1024, size => { bytes = size; }, progress);
   } catch (error) {
     outcome = signal.aborted ? 'aborted' : error instanceof BackendRequestError ? error.detail.code : 'transport';
     throw error;
@@ -88,7 +112,7 @@ async function rejection(response: Response, conflicts?: Operation['conflictMess
   return new BackendRequestError({ code: 'http', status, message });
 }
 
-async function readJson(response: Response, limit: number, measured?: (size: number) => void): Promise<unknown> {
+async function readJson(response: Response, limit: number, measured?: (size: number) => void, progress?: () => void): Promise<unknown> {
   const declared = response.headers.get('content-length');
   if (!response.body || !response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase().endsWith('/json')
       || (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit))) throw invalidResponse();
@@ -102,6 +126,7 @@ async function readJson(response: Response, limit: number, measured?: (size: num
       if (done) break;
       size += value.byteLength;
       if (size > limit) throw invalidResponse();
+      if (value.byteLength > 0) progress?.();
       text += decoder.decode(value, { stream: true });
     }
   } finally {

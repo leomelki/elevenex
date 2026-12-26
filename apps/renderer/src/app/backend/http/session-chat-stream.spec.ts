@@ -120,6 +120,30 @@ describe('live chat HTTP', () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps a progressing remote opening past 45 seconds and aborts a later idle socket', async () => {
+    const { api, client, fetch, receive } = setup();
+    const remote = crypto.randomUUID();
+    client.select({ id: remote, environment: { kind: 'remote', hostId: 'host' } });
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    fetch.mockImplementationOnce(async (_, init) => new Response(new ReadableStream({
+      start(controller) {
+        body = controller;
+        init!.signal!.addEventListener('abort', () => controller.error(new Error('idle')));
+      },
+    }), { headers })).mockResolvedValueOnce(new Response(null, { status: 403 }));
+    api.sessionChatStream(remote, watch, receive);
+    await vi.advanceTimersByTimeAsync(24_000);
+    body.enqueue(encoder.encode(frame(1).slice(0, 50)));
+    await vi.advanceTimersByTimeAsync(27_000);
+    body.enqueue(encoder.encode(frame(1).slice(50)));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(receive.mock.calls.map(([event]) => event.type)).toEqual(['page']);
+    await vi.advanceTimersByTimeAsync(42_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[1]?.[1]?.headers).toMatchObject({ 'Last-Event-ID': cursor(1) });
+    expect(receive.mock.lastCall?.[0]).toMatchObject({ error: { status: 403 } });
+  });
+
   it('reconnects an idle stream and stops on revoked access', async () => {
     const { api, fetch, receive } = setup();
     fetch.mockImplementationOnce(async (_url, init) => new Response(new ReadableStream({

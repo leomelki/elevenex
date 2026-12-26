@@ -4,6 +4,7 @@ import { BACKEND_ORIGIN } from '../security';
 import type { BackendClient } from './client';
 import type { DesktopClientSessions } from './client-sessions';
 import { forwardBackendRequest, type GatewayRequest } from './gateway-fetch';
+import { BackendRequestError } from './transport';
 import { legacyRoute } from './legacy-routes';
 
 const maxUploadBytes = 2 * 1024 * 1024;
@@ -31,7 +32,7 @@ export class BackendGateway {
     private readonly shellOrigin: string,
     private readonly checkScope: (window: number, scope: string) => number | undefined,
     private readonly taskFinished: (window: number, scope: string, taskId: number) => void,
-    private readonly sessions: Pick<DesktopClientSessions, 'resolve' | 'dispose'>,
+    private readonly sessions: Pick<DesktopClientSessions, 'resolve' | 'reject' | 'dispose'>,
   ) {}
 
   admit(details: OnBeforeRequestListenerDetails, url: URL): boolean {
@@ -101,11 +102,16 @@ export class BackendGateway {
           return new Response(null, { status: 403 });
         }
       }
-      return await forwardBackendRequest(request, {
+      const response = await forwardBackendRequest(request, {
         ...entry, session, responseLimit: legacy?.responseLimit ?? maxReplyBytes,
       }, this.shellOrigin, taskId => this.taskFinished(window, scope, taskId));
-    } catch {
+      if (session && response.status === 401) this.sessions.reject(window, scope, session);
+      return response;
+    } catch (error) {
       lease.release();
+      // Protocol or credential rejection must not look like a network outage.
+      if (error instanceof BackendRequestError)
+        return new Response(null, { status: 403, headers: { 'Access-Control-Allow-Origin': this.shellOrigin } });
       return Response.error();
     }
   }

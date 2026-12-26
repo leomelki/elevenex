@@ -82,3 +82,86 @@ describe('scoped HTTP client', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('remote connection interruptions', () => {
+  function remote() {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const fixture = setup();
+    const id = crypto.randomUUID();
+    fixture.client.select({ id, environment: { kind: 'remote', hostId: 'host' } });
+    return { ...fixture, id };
+  }
+
+  it('coalesces a dropped read through one jittered retry with a new transport identity', async () => {
+    const { api, fetch, id, observe } = remote();
+    fetch.mockRejectedValueOnce(new TypeError('network lost')).mockResolvedValueOnce(Response.json({ backendSha }));
+    const first = api.backendInfo(id);
+    expect(api.backendInfo(id)).toBe(first);
+    await vi.advanceTimersByTimeAsync(299);
+    expect(fetch).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await first).toEqual({ ok: true, value: { backendSha } });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(new Set(observe.mock.calls.map(([sample]) => sample.id)).size).toBe(2);
+  });
+
+  it('bounds extra traffic across simultaneous reads and aborts retry waits on switch', async () => {
+    const { api, client, fetch, id } = remote();
+    fetch.mockImplementation(async () => new Response(null, { status: 503 }));
+    const burst = Array.from({ length: 12 }, (_, i) => api.workspaceTask(id, i + 1));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await Promise.all(burst)).every(reply => !reply.ok)).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(16);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const switching = api.backendInfo(id);
+    await vi.advanceTimersByTimeAsync(100);
+    client.select(scope);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await switching).toMatchObject({ error: { code: 'stale-scope' } });
+    expect(fetch).toHaveBeenCalledTimes(17);
+  });
+
+  it('does not retry unauthorized reads, throttling, malformed JSON or interrupted writes', async () => {
+    const { api, fetch, id } = remote();
+    for (const status of [401, 403, 429]) {
+      fetch.mockResolvedValueOnce(new Response(null, { status }));
+      expect(await api.backendInfo(id)).toMatchObject({ error: { status } });
+    }
+    fetch.mockResolvedValueOnce(new Response('{', { headers: { 'Content-Type': 'application/json' } }));
+    expect(await api.backendInfo(id)).toMatchObject({ error: { code: 'invalid-response' } });
+    fetch.mockRejectedValueOnce(new TypeError('network lost'));
+    expect(await api.workspaceKeepTaskOpen(id, 1)).toMatchObject({ error: { code: 'outcome-unknown' } });
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it('lets a slow download progress but bounds both a stalled and a trickling response', async () => {
+    const { api, fetch, id } = remote();
+    const encoder = new TextEncoder();
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    fetch.mockImplementation(async (_, init) => new Response(new ReadableStream({
+      start(controller) {
+        body = controller;
+        init!.signal!.addEventListener('abort', () => controller.error(new Error('aborted')));
+      },
+    }), { headers: { 'Content-Type': 'application/json' } }));
+    const slow = api.workspaceRevision(id);
+    await vi.advanceTimersByTimeAsync(22_000);
+    body.enqueue(encoder.encode('{"version":1,'));
+    await vi.advanceTimersByTimeAsync(22_000);
+    body.enqueue(encoder.encode('"revision":7}'));
+    body.close();
+    expect(await slow).toMatchObject({ ok: true, value: { revision: 7 } });
+    const stalled = api.workspaceRevision(id);
+    await vi.advanceTimersByTimeAsync(30_001);
+    expect(await stalled).toMatchObject({ error: { code: 'timeout' } });
+    const trickle = api.workspaceRevision(id);
+    for (let i = 1; i < 9; i++) {
+      await vi.advanceTimersByTimeAsync(20_000);
+      body.enqueue(encoder.encode(' '));
+    }
+    await vi.advanceTimersByTimeAsync(20_001);
+    expect(await trickle).toMatchObject({ error: { code: 'timeout' } });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+});

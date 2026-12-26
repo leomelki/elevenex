@@ -139,22 +139,55 @@ test('a blocked shared transport bounds queued output and resumes all data after
   assert.equal(received, bytes.length); assert.ok(remote.listenerCount('message') > 0);
 });
 
-test('latency uses a byte window instead of one round trip per frame', { timeout: 5000 }, async t => {
+async function measureTransfer(t, ackDelay) {
   const { client, remote } = await tunnel(t, socket => socket.resume());
   const timers = new Set(); t.after(() => { for (const timer of timers) clearTimeout(timer); });
   const send = remote.send.bind(remote);
   remote.send = frame => {
-    if (frame.type !== 'ack') return send(frame);
-    const timer = setTimeout(() => { timers.delete(timer); send(frame); }, 40); timers.add(timer);
+    if (frame.type !== 'ack' || !ackDelay) return send(frame);
+    const timer = setTimeout(() => { timers.delete(timer); send(frame); }, ackDelay); timers.add(timer);
   };
-  const size = 4 * 1024 * 1024; let received = 0;
+  const payload = Buffer.alloc(4 * 1024 * 1024);
+  for (let offset = 0; offset < payload.length; offset += 4096) payload.writeUInt32LE(offset, offset);
+  const chunks = [];
+  let received = 0;
   const finished = new Promise(resolve => remote.on('message', frame => {
-    if (frame.type === 'data') { received += Buffer.byteLength(frame.data, 'base64'); if (received === size) resolve(); }
+    if (frame.type !== 'data') return;
+    const chunk = Buffer.from(frame.data, 'base64');
+    chunks.push(chunk);
+    received += chunk.length;
+    if (received >= payload.length) resolve();
   }));
-  const start = performance.now(); client.write(Buffer.alloc(size)); await finished;
-  t.diagnostic(`4 MiB with 40 ms ACK delay: ${Math.round(performance.now() - start)} ms (fixture, not WAN throughput).`);
-  assert.equal(received, size);
+  const start = performance.now();
+  client.write(payload);
+  await finished;
+  const elapsed = performance.now() - start;
+  assert.ok(Buffer.concat(chunks).equals(payload), 'all bytes arrived in order');
+  return Math.round(elapsed);
+}
+
+test('latency uses a byte window instead of one round trip per frame', { timeout: 5000 }, async t => {
+  const ms = await measureTransfer(t, 40);
+  t.diagnostic(`4 MiB with 40 ms ACK delay: ${ms} ms (fixture, not WAN throughput).`);
 });
+
+// Opt in to multiple real-time trials. Never use wall-clock numbers as CI thresholds.
+if (process.env.ELEVENEX_TRANSFER_REPORT === '1') {
+  test('transfer report for delayed acknowledgements', async t => {
+    const results = new Map([0, 40, 120, 300].map(ms => [ms, []]));
+    for (let trial = 1; trial <= 3; trial++) {
+      for (const [ms, samples] of results) {
+        await t.test(`trial ${trial}, ${ms} ms ACK delay`, { timeout: 15000 }, async child => {
+          samples.push(await measureTransfer(child, ms));
+        });
+      }
+    }
+    for (const [ms, samples] of results) {
+      const median = [...samples].sort((a, b) => a - b)[1];
+      t.diagnostic(`transfer 4 MiB ack=${ms} ms samples=${samples.join(',')} median=${median} ms`);
+    }
+  });
+}
 
 test('channel saturation closes only the extra client and disposal releases every socket', { timeout: 5000 }, async t => {
   const { client, port, sockets, localChannels, remoteChannels } = await tunnel(t, socket => socket.pipe(socket));

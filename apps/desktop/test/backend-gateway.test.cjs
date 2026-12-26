@@ -209,7 +209,7 @@ test('one negotiated grant covers JSON and SSE, without a desktop endpoint regis
   const token = 'b'.repeat(64);
   const cursor = randomUUID() + ':2:9';
   const { request, scope, resolutions } = await setup(context, (req, res) => {
-    calls.push(req.url);
+    if (req.method !== 'DELETE') calls.push(req.url);
     assert.equal(req.headers.authorization, 'Bearer fixture');
     res.setHeader('content-type', 'application/json');
     if (req.url === '/api/info') return res.end(JSON.stringify({ clientSessions: 1, backendSha: 'a'.repeat(40) }));
@@ -221,7 +221,7 @@ test('one negotiated grant covers JSON and SSE, without a desktop endpoint regis
     assert.equal(req.headers['x-elevenex-client-scope'], scope);
     assert.equal(req.headers['x-elevenex-client-token'], token);
     assert.equal(req.headers.cookie, undefined);
-    assert.equal(req.headers['accept-encoding'], req.url === '/api/client/v1/next-feature' ? 'gzip' : 'identity');
+    assert.equal(req.headers['accept-encoding'], req.method === 'GET' ? 'gzip' : 'identity');
     if (req.url === '/api/client/v1/next-feature') {
       res.setHeader('content-encoding', 'gzip');
       return res.end(gzipSync('{"ok":true}'));
@@ -248,6 +248,9 @@ test('one negotiated grant covers JSON and SSE, without a desktop endpoint regis
   assert.equal(denied.allowed(), true);
   assert.equal((await denied.read()).status, 401);
   assert.equal(resolutions() - before, 2, 'validate the target at admission and again before dispatch');
+  const subsequent = request('next-feature');
+  assert.equal(subsequent.allowed(), true);
+  assert.equal((await subsequent.read()).status, 403);
   assert.equal(calls.length, 5);
   assert.equal(calls.at(-1), '/api/client/v1/desktop-workspace/projects');
 });
@@ -311,6 +314,6 @@ test('a target switch after admission invalidates a warm request before it can d
   assert.ok(write.allowed());
   target.identity = 'other';
   const reply = await write.read();
-  assert.equal(reply.type, 'error');
+  assert.equal(reply.status, 403);
   assert.equal(calls.includes('/api/client/v1/desktop-workspace/projects'), false);
 });

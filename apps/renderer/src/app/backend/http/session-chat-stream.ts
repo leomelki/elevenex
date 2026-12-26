@@ -26,9 +26,9 @@ export function sessionChatStream(
   }
   const lease = client.openStream(scope);
   if (!lease.ok) return { started: Promise.resolve(lease), close() {} };
-  const { transport, signal, close } = lease.value;
+  const { transport, remote, signal, close } = lease.value;
   const { watchId, taskId, sessionId } = watch;
-  const connection = new SessionChatConnection(scope, watch, transport, signal,
+  const connection = new SessionChatConnection(scope, watch, transport, remote, signal,
     packet => receive({ scopeId: scope, watchId, taskId, sessionId, ...packet }));
   void connection.run().then(close, close);
   return { started: Promise.resolve({ ok: true, value: { accepted: true } }), close };
@@ -73,6 +73,7 @@ class SessionChatConnection {
     private readonly scopeId: string,
     private readonly watch: SessionChatWatch,
     private readonly transport: HttpTransport,
+    private readonly remote: boolean,
     private readonly signal: AbortSignal,
     private readonly emit: (packet: ChatStreamPacket) => boolean | Promise<boolean>,
   ) {
@@ -117,13 +118,15 @@ class SessionChatConnection {
     const url = transport.baseUrl(this.scopeId, crypto.randomUUID()) + `/api/desktop-workspace/tasks/${taskId}/sessions/${sessionId}/chat/events?${query}`;
     let response: Response | undefined;
     let idle: ReturnType<typeof setTimeout> | undefined;
-    const deadline = setTimeout(() => connection.abort(), 45_000);
+    // A multi-megabyte opening can take minutes on a slow link. A silent
+    // connection still fails promptly, and heartbeats alone cannot hold it forever.
+    const deadline = setTimeout(() => connection.abort(), this.remote ? 180_000 : 45_000);
     const watchIdle = (ms = 40_000) => {
       clearTimeout(idle);
       idle = setTimeout(() => connection.abort(), ms);
     };
     try {
-      watchIdle(15_000);
+      watchIdle(this.remote ? 30_000 : 15_000);
       response = await transport.fetch(url, {
         headers: { Accept: 'text/event-stream', ...(this.after ? { 'Last-Event-ID': this.after } : {}) },
         method: 'GET', signal, referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store', credentials: 'omit',
