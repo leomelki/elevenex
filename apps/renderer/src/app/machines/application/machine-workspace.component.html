@@ -72,9 +72,11 @@
       [unreachable]="store.offline() ? machine().name : undefined" (reconnectRequested)="reconnectRequested.emit()"
       [panel]="panel()" [appsVisible]="appsVisible()" [artefactsVisible]="store.taskArtefactsAvailable()"
       [wide]="shell.panelWide()" [expandable]="!shell.compact()" (wideChange)="nav.setWide($event)" (closed)="closePanel()">
-        <ex-panel-target-picker panelTarget [targets]="nav.targets()" [taskId]="nav.taskId()" [active]="nav.open()"
-          [chatTarget]="nav.chatMatches()"
-          [pinned]="nav.pinned()" [allowPin]="nav.taskId() !== null" (pinRequested)="nav.pin($event)" (targetRequested)="access.selectTarget($event)" />
+      <ng-container panelTarget>
+        @if (panelTask() && (nav.pinned() || !nav.chatMatches())) {
+          <span class="panel-task">{{ nav.pinned() ? 'Pinned · ' : '' }}{{ panelTask()?.name }}</span>
+        }
+      </ng-container>
       <ng-container workspaceOverview>
         @if (overview()) {
           <section class="tool-placeholder">

@@ -1,6 +1,6 @@
 <header class="panel-head" [class.code-chrome]="panel() === 'code'">
   @if (externalNavigation()) {
-    <h2 class="tool-title" tabindex="-1"><ex-icon [name]="current().icon" [size]="16" />{{ current().label }}</h2>
+    <h2 class="tool-title" tabindex="-1"><ex-icon [name]="current().icon" [size]="16" />{{ current().label }}<ng-content select="[panelTarget]" /></h2>
   } @else {
     <ex-panel-tabs [tabs]="tabs()" [active]="current().id" (selectTab)="panel.set($event)" />
   }
@@ -11,7 +11,6 @@
     <ex-icon-button icon="x" label="Close side panel" (pressed)="closed.emit()" />
   </div>
 </header>
-<ng-content select="[panelTarget]" />
 <div class="panel-layout">
 <ng-content select="[panelTaskStrip]" />
 <div class="panel-viewport">

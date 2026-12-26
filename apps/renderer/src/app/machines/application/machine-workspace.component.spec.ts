@@ -42,7 +42,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     await settle(fixture);
     const terminal = () => root.querySelector('#workspace-panel-terminal ex-task-terminal');
     expect(terminal()).toBeNull();
-    component.store.selectPanel('terminal'); component.panelOpen.set(true);
+    component.store.selectPanel('terminal'); component.store.setPanelOpen(true);
     await settle(fixture);
     const mounted = terminal();
     expect(mounted).not.toBeNull();
@@ -72,17 +72,19 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     const before = fixture.debugElement.injector.get(SessionChatDrafts).entry(component.store.selected()!);
     component.askTerminal({ scopeId: component.store.scopeId()!, taskId: 12, sessionId: 101, command: 'test', code: 1, output: 'Example' });
     expect(before.text()).toBe('');
-    root.querySelector<HTMLButtonElement>('[aria-label^="Pin panel to"]')!.click();
+    expect(root.querySelector('.tool-title')?.textContent).toContain('Review settlement window');
+    nav.pin(true);
     await settle(fixture);
     component.store.selectSession({ taskId: '11', sessionId: '102' });
     await settle(fixture);
     expect(nav.open()).toBe(true);
     expect(nav.tool()).toBe('browser');
     expect(nav.taskId()).toBe(12);
-    root.querySelector<HTMLButtonElement>('[aria-label^="Unpin panel"]')!.click();
+    nav.pin(false);
     await settle(fixture);
     expect(nav.taskId()).toBe(11);
     expect(nav.tool()).toBe('code');
+    expect(root.querySelector('.tool-title')?.textContent?.trim()).toBe('Code');
   });
 
   it('reopens a closed pinned panel for a chat link without silently repinning it', async () => {
@@ -366,7 +368,10 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     let finishOtherTask!: (result: BackendResult<readonly TaskAppRun[]>) => void;
     operations.taskAppsRead.mockImplementationOnce(() => new Promise(resolve => { finishOtherTask = resolve; }));
     component.store.selectSession({ taskId: '12', sessionId: '103' });
+    expect(component.panelOpen()).toBe(false);
+    component.togglePanel();
     await settle(fixture);
+    expect(operations.taskAppsRead).toHaveBeenLastCalledWith(selected.scopeId, 12);
     expect(appsTab()).toBeNull();
     expect(component.panel()).toBe('changes');
     expect(root.querySelector('ex-task-apps .app-status')).toBeNull();
@@ -438,12 +443,43 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     expect(root.querySelector('.panel')?.hasAttribute('inert')).toBe(true);
   });
 
+  it('shares panel visibility across sessions of one task and restores other tasks independently after restart', async () => {
+    const { fixture, component, root } = setup();
+    await settle(fixture);
+    await component.store.selectProject('1');
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    component.togglePanel();
+    component.wideReview.set(true);
+    await settle(fixture);
+    expect(root.querySelector('ex-panel-target-picker')).toBeNull();
+    component.store.selectSession({ taskId: '12', sessionId: '103' });
+    expect(component.panelOpen()).toBe(false);
+    expect(component.wideReview()).toBe(false);
+    component.togglePanel();
+    component.store.selectSession({ taskId: '11', sessionId: '102' });
+    expect(component.panelOpen()).toBe(true);
+    component.closePanel();
+    component.store.selectSession({ taskId: '11', sessionId: '101' });
+    expect(component.panelOpen()).toBe(false);
+    await settle(fixture);
+    fixture.destroy();
+
+    const { fixture: reopened, component: owner } = mountWorkspace();
+    await settle(reopened);
+    expect(owner.store.selected()?.sessionId).toBe(101);
+    expect(owner.panelOpen()).toBe(false);
+    owner.store.selectSession({ taskId: '12', sessionId: '103' });
+    expect(owner.panelOpen()).toBe(true);
+    owner.store.selectSession({ taskId: '11', sessionId: '102' });
+    expect(owner.panelOpen()).toBe(false);
+  });
+
   it('resumes the project, conversation and panel after recreating the workspace, and keeps each backend separate', async () => {
     const { fixture, component, platform } = setup();
     await settle(fixture);
     await component.store.selectProject('1');
     component.store.selectSession({ taskId: '11', sessionId: '102' });
-    component.store.selectPanel('browser'); component.panelOpen.set(true);
+    component.store.selectPanel('browser'); component.store.setPanelOpen(true);
     await settle(fixture);
     fixture.destroy();
     const reopened = TestBed.createComponent(MachineWorkspaceComponent);
@@ -461,7 +497,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     await settle(reopened);
     expect(owner.store.selected()).toBeNull(); expect(owner.panelOpen()).toBe(false);
     await owner.store.selectProject('2'); owner.store.selectSession({ taskId: '13', sessionId: '104' });
-    owner.store.selectPanel('changes'); owner.panelOpen.set(true); owner.wideReview.set(true);
+    owner.store.selectPanel('changes'); owner.store.setPanelOpen(true); owner.wideReview.set(true);
     await settle(reopened);
     await platform.selectEnvironment({ kind: 'local' });
     reopened.componentRef.setInput('machine', { id: 'local', name: 'This Mac', kind: 'local', conn: 'live' });
@@ -540,7 +576,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
     const open = vi.fn<ElevenexBridge['taskTerminalOpenPort']>(() => new Promise(resolve => { finish = resolve; }));
     const { fixture, component } = setup(open); await settle(fixture);
     component.store.selectSession({ taskId: '11', sessionId: '101' }); await settle(fixture);
-    component.store.selectPanel('terminal'); component.panelOpen.set(true);
+    component.store.selectPanel('terminal'); component.store.setPanelOpen(true);
     const selected = component.store.selected()!;
     const intent = { scopeId: selected.scopeId, taskId: selected.taskId, terminalId: 1, port: 4200 };
     component.openTerminalPort(intent);
