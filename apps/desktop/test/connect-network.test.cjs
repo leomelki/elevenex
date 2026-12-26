@@ -38,10 +38,20 @@ async function fixture(t, legacy = false) {
         .end(JSON.stringify(value));
     if (url.pathname === "/devices/join") {
       state.joins++;
+      if (state.denied) return res.writeHead(403).end();
       return reply({ key, ticket });
     }
-    if (url.pathname === "/devices/redeem") return reply({ key });
+    if (url.pathname === "/devices/redeem") return reply({ key, desktop: state.desktop });
+    if (url.pathname === "/api/info") return reply({ backendSha: "b".repeat(40) });
+    if (url.pathname === "/api/code-workspaces/test") {
+      assert.equal(req.headers["x-elevenex-code-access"], "c".repeat(64));
+      assert.equal(req.headers.authorization, undefined);
+      res.writeHead(200);
+      req.pipe(res);
+      return;
+    }
     if (url.pathname === "/api/desktop-workspace/projects") {
+      assert.equal(req.headers["x-elevenex-code-access"], undefined);
       state.reads++;
       if (state.failRead) {
         state.failRead = false;
@@ -100,7 +110,7 @@ async function fixture(t, legacy = false) {
     state.sockets.push(ws);
     const drop = () => ws.terminate();
     const peer = new HostPeer(
-      () => ({ url: origin, headers: {}, version: "test" }),
+      () => ({ url: origin, headers: { "X-Elevenex-Code-Access": "c".repeat(64) }, version: "b".repeat(40) }),
       (data) =>
         new Promise((resolve, reject) => {
           state.bytes += data.length;
@@ -140,7 +150,7 @@ async function fixture(t, legacy = false) {
     server.close();
     server.closeAllConnections();
   });
-  return { state, link };
+  return { state, link, dial: () => new DesktopLink("credential", "target", origin, "ws://" + address + "/join") };
 }
 
 const projects = { op: "projects" };
@@ -361,4 +371,88 @@ test("legacy writes get a transfer window without muting a later network change"
   t.mock.timers.tick(4000);
   assert.equal(lost, 1);
   health.stop();
+});
+
+const { connectTransport } = require("../dist/connect/transport");
+const { RemoteManager } = require("../dist/remote/manager");
+
+test("a v2 header alone cannot grant browser or legacy tickets native access", async t => {
+  const { state, dial } = await fixture(t);
+  for (const desktop of [false, undefined]) {
+    state.desktop = desktop;
+    await assert.rejects(connectTransport(dial(), AbortSignal.timeout(3000)), /Update Elevenex/);
+  }
+  assert.equal(state.reads, 0);
+  state.denied = true;
+  await assert.rejects(connectTransport(dial(), AbortSignal.timeout(3000)), error => error.failure?.transient === false);
+});
+
+test("account selection shares the native workspace, recovers without replay and revokes all leases", { timeout: 15000 }, async t => {
+  const { mkdtemp, rm } = require("node:fs/promises");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const { state, dial } = await fixture(t);
+  state.desktop = true;
+  const root = await mkdtemp(join(tmpdir(), "connect-native-"));
+  const options = { root, settingsPath: join(root, "settings.json"), helper: "",
+    release: async () => assert.fail("account access must not bootstrap SSH") };
+  const manager = new RemoteManager(options);
+  t.after(async () => { await manager.dispose(); await rm(root, { force: true, recursive: true }); });
+  await manager.load();
+  manager.attach(1); manager.attach(2);
+  const device = { id: "x".repeat(43), name: "Studio", kind: "computer", current: false, online: true };
+  const connect = (id, signal) => {
+    assert.equal(id, device.id);
+    return connectTransport(dial(), signal);
+  };
+  manager.updateAccount([device], connect);
+  const target = { kind: "remote", hostId: manager.accountHosts()[0].id };
+  assert.deepEqual(manager.hosts(), []);
+  assert.equal(state.joins, 0);
+  const ready = async generation => {
+    for (let i = 0; i < 400; i++) {
+      const access = manager.backendAccess(1);
+      if (access && access.generation >= generation) return access;
+      await delay(10);
+    }
+    assert.fail(JSON.stringify(manager.snapshot(1).connection));
+  };
+  await Promise.all([manager.select(1, target), manager.select(2, target)]);
+  const first = await ready(1);
+  assert.equal(state.joins, 1);
+  assert.equal(manager.backendAccess(2).url, first.url);
+  assert.equal((await fetch(first.url + "/api/info")).status, 403);
+  const before = state.bytes;
+  const repetitive = Buffer.alloc(1048576, 65);
+  const compressed = await fetch(first.url + "/api/code-workspaces/test", { method: "POST", headers: first.headers, body: repetitive });
+  assert.deepEqual(Buffer.from(await compressed.arrayBuffer()), repetitive);
+  assert.ok(state.bytes - before < repetitive.length / 2);
+  const body = randomBytes(1048576);
+  const result = await fetch(first.url + "/api/code-workspaces/test", { method: "POST", headers: first.headers, body });
+  assert.deepEqual(Buffer.from(await result.arrayBuffer()), body);
+  manager.updateAccount([{ ...device, online: false }], connect);
+  assert.equal(manager.backendAccess(1).url, first.url);
+  state.failSend = true;
+  await assert.rejects(fetch(first.url + "/api/chat", { method: "POST", headers: first.headers, body: JSON.stringify({ text: "once" }) }));
+  const again = await ready(2);
+  assert.notEqual(first.headers.Authorization, again.headers.Authorization);
+  assert.deepEqual(state.posts, [{ text: "once" }]);
+  assert.equal(state.joins, 2);
+  await manager.disconnect(2);
+  assert.ok(manager.backendAccess(1));
+  assert.equal(manager.backendAccess(2), null);
+  await manager.saveContext(1, { projectId: 7, taskId: null, sessionId: null, draft: "", cursor: null }, target);
+  const restored = new RemoteManager(options);
+  await restored.load();
+  restored.attach(3);
+  assert.deepEqual(restored.hosts(), []);
+  await assert.rejects(restored.select(3, target));
+  restored.updateAccount([device], connect);
+  const reopened = await restored.select(3, target);
+  assert.equal(reopened.context.projectId, 7);
+  await restored.dispose();
+  manager.updateAccount([]);
+  assert.equal(manager.backendAccess(1), null);
+  assert.equal(manager.snapshot(1).connection.phase, "disconnected");
+  await assert.rejects(manager.select(1, target));
 });

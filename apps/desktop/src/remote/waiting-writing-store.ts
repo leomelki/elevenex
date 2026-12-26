@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import type { WaitingWriting } from '@elevenex/shared';
 import { AtomicJsonFile } from '../atomic-json-file';
-import { object, text } from './validation';
+import { accountHostId, object, text } from './validation';
 import { waitingWriting } from './waiting-writing';
 
 export interface SavedWaitingWriting extends WaitingWriting {
@@ -22,9 +22,9 @@ export class WaitingWritingStore {
       const allowed = new Set(['local', ...hostIds]);
       return raw['windows'].map((raw: unknown) => {
         const records = object(raw, Object.keys(typeof raw === 'object' && raw !== null ? raw : {}));
-        if (Object.keys(records).length > 101) throw new Error('Too many saved machines.');
+        if (Object.keys(records).length > 151) throw new Error('Too many saved machines.');
         // A crash between the two files can leave a removed host in the journal.
-        return Object.fromEntries(Object.entries(records).filter(([key]) => allowed.has(key)).map(([key, value]) => {
+        return Object.fromEntries(Object.entries(records).filter(([key]) => allowed.has(key) || accountHostId(key)).map(([key, value]) => {
           if (version === 1) return [key, waitingWriting(value)];
           const saved = object(value, ['identity', 'writing']);
           const identity = saved['identity'] === null ? undefined : text(saved['identity'], 64);

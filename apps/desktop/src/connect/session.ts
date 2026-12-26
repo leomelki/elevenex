@@ -1,8 +1,10 @@
 import type { ConnectOperation } from "@elevenex/shared";
+import { RelayBridge } from "./bridge";
+import { Writable } from "node:stream";
 import { ChatWatch } from "./watch";
 import WebSocket from "ws";
 import { HostChannel } from "./channel";
-import { decode, encode, Frame, maxRequest, Reply } from "./frames";
+import { decode, encode, Frame, maxRequest, Reply, unpackBridge } from "./frames";
 import { LinkHealth } from "./health";
 
 export class RemoteRejected extends Error {}
@@ -21,6 +23,8 @@ export class DesktopSession {
   private readonly pending = new Map<number, Pending>();
   private readonly health: LinkHealth;
   private closed = false;
+  private bridge?: RelayBridge;
+  private incoming?: Writable;
 
   constructor(
     private readonly ws: WebSocket,
@@ -28,6 +32,7 @@ export class DesktopSession {
     readonly multiplex: boolean,
     private readonly onClose: () => void,
     bytesRead: () => number,
+    readonly greeting?: unknown,
   ) {
     this.health = new LinkHealth(
       (id) => {
@@ -60,6 +65,29 @@ export class DesktopSession {
     if (!this.available) throw Error("Connection interrupted");
     this.ws.send(encode(this.channel, kind, id, body));
   }
+  openBridge() {
+    if (!this.available || !this.multiplex || this.bridge) throw Error("Bridge unavailable");
+    this.bridge = new RelayBridge(bytes => new Promise<void>((resolve, reject) => {
+      if (!this.available) return reject(Error("Connection closed"));
+      this.ws.send(encode(this.channel, Frame.bridge, 0, bytes), error => error ? reject(error) : resolve());
+    }), () => this.close());
+    // RemoteConnection now probes /api/info and tolerates a delayed reply
+    // while bytes are flowing. Avoid a competing idle ping timeout.
+    this.health.stop();
+    const bridge = this.bridge;
+    this.incoming = new Writable({
+      objectMode: true, highWaterMark: 8,
+      write: (packet: { compressed: boolean; body: Buffer }, _encoding, done) => {
+        if (!packet.compressed) { bridge.receive(packet.body); done(); return; }
+        void unpackBridge(packet.body).then(
+          bytes => { if (!this.closed) bridge.receive(bytes); done(); },
+          () => { this.close(); done(); },
+        );
+      },
+    });
+    this.incoming.on("drain", () => { if (this.available) this.ws.resume(); });
+    return bridge.wire;
+  }
   private message(data: Buffer, binary: boolean) {
     if (this.closed) return;
     if (!this.multiplex) {
@@ -74,6 +102,12 @@ export class DesktopSession {
     }
     if (!binary) throw Error();
     const { kind, id, body } = decode(this.channel, data);
+    if ((kind === Frame.bridge || kind === Frame.bridgeCompressed) && !id && this.incoming) {
+      // Preserve wire order through async inflation, backpressuring only
+      // this desktop's connection while the decoder catches up.
+      if (!this.incoming.write({ compressed: kind === Frame.bridgeCompressed, body })) this.ws.pause();
+      return;
+    }
     if (kind === Frame.pong) {
       this.health.received(id);
       return;
@@ -190,6 +224,8 @@ export class DesktopSession {
     if (this.closed) return;
     this.closed = true;
     this.health.stop();
+    this.incoming?.destroy();
+    this.bridge?.wire.close();
     this.stopWatching();
     for (const request of this.pending.values())
       request.finish(Error("Connection interrupted"));

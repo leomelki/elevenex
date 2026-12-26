@@ -10,12 +10,12 @@
     </span>
     <button class="island-action" type="button" [class.highlighted]="highlight() === 'change'" [disabled]="disabled()" (click)="changeRequested.emit()">Change</button>
   </header>
-  @if (machine().kind === 'ssh') {
+  @if (machine().kind !== 'local') {
     <div class="section">
       <h3>Connection</h3>
       <div class="row">
-        <span class="avatar"><ex-icon name="server" [size]="13" /></span>
-        <span class="identity"><b>{{ machine().conn === 'live' || machine().conn === 'kept' ? 'Connected over SSH' : machine().busy?.step ?? 'Not connected' }}</b></span>
+        <span class="avatar"><ex-icon [name]="machine().kind === 'peer' ? 'cloud' : 'server'" [size]="13" /></span>
+        <span class="identity"><b>{{ machine().conn === 'live' || machine().conn === 'kept' ? (machine().kind === 'peer' ? 'Connected' : 'Connected over SSH') : machine().busy?.step ?? 'Not connected' }}</b></span>
         <button class="island-action quiet" type="button" [disabled]="disabled()" (click)="disconnectRequested.emit()">Disconnect</button>
       </div>
       @if (lacksWindowsSignIn(machine())) {

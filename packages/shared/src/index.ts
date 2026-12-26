@@ -311,6 +311,8 @@ export type ConnectOperation =
 export type ConnectReply = SessionChatDelivery | WorkspacePage<{ readonly id: number; readonly name: string }> | SessionChatPage | { readonly accepted: true };
 
 export interface AccountMachine {
+  /** Main-owned destination for the native machine launcher. */
+  readonly hostId?: string;
   readonly id: string;
   readonly kind: 'computer' | 'server';
   readonly name: string;

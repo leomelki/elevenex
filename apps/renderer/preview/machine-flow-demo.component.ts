@@ -26,7 +26,7 @@ export class MachineFlowDemoComponent {
   readonly showAccount = signal(false);
   readonly directory = {
     devices: [
-      {id: 'studio', kind: 'computer', name: 'Studio Mac', online: true, current: false},
+      {id: 'studio', hostId: 'studio', kind: 'computer', name: 'Studio Mac', online: true, current: false},
       {id: 'ubuntu', kind: 'server', name: 'Ubuntu Paris', online: false, current: false},
     ],
     state: 'ready', opening: null, error: '',
@@ -102,6 +102,11 @@ export class MachineFlowDemoComponent {
       if (!machine.busy) this.machines.update(machines => machines.map(item => item.id === machine.id ? { ...item, error: undefined, busy: { step: machine.update ? 'Updating the engine' : 'Connecting', progress: .15, meta: '15%' } } : item));
       this.event.set(`Preparing ${machine.name}. It will open once ready.`);
     } else this.launch({ ...event, machine });
+  }
+
+  openAccount(id: string): void {
+    const device = this.directory.devices.find(row => row.id === id);
+    if (device?.online) this.launch({ machine: { id, name: device.name, kind: 'peer', conn: 'live', address: 'Elevenex Connect' }, newWindow: false });
   }
 
   advance(complete = false): void {

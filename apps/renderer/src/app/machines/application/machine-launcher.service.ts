@@ -87,13 +87,15 @@ export class MachineLauncherService {
     });
     effect(() => {
       const id = this.pendingId();
-      if (!id || this.selecting() || this.selectedId() !== id) return;
+      if (!id || this.selecting()) return;
       const machine = this.machines().find(machine => machine.id === id);
+      if (!machine) { untracked(() => this.pendingId.set(null)); return; }
+      if (this.selectedId() !== id) return;
       if (id !== 'local' && this.connection.state()?.environment.connection?.phase === 'disconnected') {
         untracked(() => this.pendingId.set(null)); return;
       }
       if (machine?.conn === 'fail' || (id !== 'local' && this.connection.state()?.environment.connection?.phase === 'paused')) {
-        untracked(() => { this.pendingId.set(null); if (!machine?.error) this.error.set(machine?.last ?? 'The connection paused. Open the machine to try again.'); });
+        untracked(() => { this.pendingId.set(null); if (!machine?.error || machine.kind === 'peer') this.error.set(machine?.last ?? 'The connection paused. Open the machine to try again.'); });
       }
     });
     this.destroy.onDestroy(() => this.request.update(value => value + 1));
@@ -117,7 +119,8 @@ export class MachineLauncherService {
       this.workspaceGeneration.update(value => value + 1);
     }
     this.error.set(''); this.pendingId.set(id); this.selecting.set(true);
-    this.settle = this.machines().find(machine => machine.id === id)?.conn !== 'live';
+    const target = this.machines().find(machine => machine.id === id);
+    this.settle = target?.kind !== 'peer' && target?.conn !== 'live';
     try {
       const current = this.connection.state();
       if (this.selectedId() !== id || (id === 'local' && current?.localBackend.phase === 'idle')) await this.connection.select(machineSelection(id));

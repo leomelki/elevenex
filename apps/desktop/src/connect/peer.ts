@@ -1,12 +1,13 @@
+import { HostBridge } from "./host-bridge";
 import { CreditWindow } from "./flow-control";
 import {
   setImmediate as yieldTurn,
   setTimeout as delay,
 } from "node:timers/promises";
-import type { BackendEndpoint } from "../backend-client/transport";
+import { requestBackendJson, type BackendEndpoint } from "../backend-client/transport";
 import { HostChannel } from "./channel";
 import { deviceRequest } from "./enrollment";
-import { chunkSize, decode, encode, encodeReply, Frame } from "./frames";
+import { chunkSize, decode, encode, encodeReply, Frame, packBridge } from "./frames";
 import { executeRemote } from "./operations";
 
 type Write = (data: string | Buffer) => Promise<void>;
@@ -21,6 +22,7 @@ export class HostPeer {
     { controller: AbortController; chunks: CreditWindow }
   >();
   private readonly deadline: ReturnType<typeof setTimeout>;
+  private bridge?: HostBridge;
   private key?: string;
   private version: 0 | 1 | 2 = 0;
   private latest = 0;
@@ -28,7 +30,7 @@ export class HostPeer {
   constructor(
     private readonly endpoint: () => BackendEndpoint | null,
     private readonly write: Write,
-    drop: () => void,
+    private readonly drop: () => void,
   ) {
     this.deadline = setTimeout(drop, 15000);
   }
@@ -56,8 +58,28 @@ export class HostPeer {
       this.channel.accept(hello, answer.key, 2);
       this.version = 2;
       clearTimeout(this.deadline);
+      // A relay-controlled upgrade header alone is never authorization.
+      const desktop = "desktop" in answer && answer.desktop === true;
+      const target = desktop && this.endpoint();
+      if (target) {
+        this.bridge = new HostBridge(this.endpoint, target,
+          async bytes => {
+            const packet = await packBridge(bytes);
+            this.lifetime.signal.throwIfAborted();
+            await this.write(encode(this.channel, packet.kind, 0, packet.data));
+          }, this.drop);
+      }
+      // Standalone hosts discover the installed engine once at handshake.
+      let version: unknown = target && target.version;
+      if (target && version === "local") {
+        const info = await requestBackendJson(target, { path: "/api/info", limit: 4096 },
+          AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(5000)]));
+        version = info && typeof info === "object" && "backendSha" in info ? info.backendSha : null;
+      }
+      const bridge = this.bridge && typeof version === "string" && /^[a-f0-9]{40}$/.test(version)
+        ? { instance: this.bridge.instance, version } : null;
       await this.write(
-        "2." + this.channel.hello + "." + this.channel.seal({ ready: true }),
+        "2." + this.channel.hello + "." + this.channel.seal({ ready: true, ...(desktop ? { bridge } : {}) }),
       );
     } else {
       this.key = answer.key;
@@ -67,6 +89,7 @@ export class HostPeer {
   close() {
     clearTimeout(this.deadline);
     this.lifetime.abort();
+    this.bridge?.wire.close();
     for (const job of this.jobs.values()) job.controller.abort();
     this.jobs.clear();
   }
@@ -83,6 +106,10 @@ export class HostPeer {
       throw Error("Unexpected record");
     if (!binary) return this.handle(0, this.channel.open(frame.toString()));
     const { kind, id, body } = decode(this.channel, frame);
+    if (kind === Frame.bridge && !id && this.bridge) {
+      this.bridge.receive(body);
+      return;
+    }
     if (kind === Frame.ping && !body.length)
       return this.write(encode(this.channel, Frame.pong, id));
     if (kind === Frame.cancel && !body.length) {
@@ -139,8 +166,10 @@ export class HostPeer {
           AbortSignal.timeout(20000),
         ]);
         const start = Date.now();
+        // Compatibility viewers keep the original narrow authority. The
+        // host's local desktop credential belongs only to the native bridge.
         const value = await executeRemote(
-          target,
+          { url: target.url, version: target.version, headers: {} },
           next,
           signal,
           this.version === 2,

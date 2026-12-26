@@ -16,6 +16,11 @@ remain usable independently. The legacy frontend is unchanged.
 | `MachineApp` | Window composition, retained modals, title island, update/recovery presentation |
 | `MachineWorkspace` | Connected AppShell composition, scoped feature providers, first-project flight and side-view shells |
 
+An account machine is a remote environment supplied by the live account
+directory. Its row uses the same launcher, task workspace, backend scope
+and recovery UI as an SSH card. The account component owns sign-in and
+presence only. See [Elevenex Connect](../../../../../../docs/elevenex-connect.md).
+
 Home starts passively. Selecting a machine starts the local engine or connects
 to the selected SSH server. Returning
 Home keeps this window's connection until a different machine is selected or it

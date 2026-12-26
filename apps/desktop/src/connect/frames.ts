@@ -16,6 +16,8 @@ export const Frame = {
   watch: 9,
   credit: 10,
   received: 11,
+  bridge: 12,
+  bridgeCompressed: 13,
 } as const;
 const header = 5;
 const tag = 16;
@@ -50,6 +52,21 @@ export function decode(channel: HostChannel, data: Buffer) {
 
 // Independent dictionaries: prompts, authentication and prior responses never
 // share compressor state. Incompressible and small replies stay uncompressed.
+export async function packBridge(bytes: Buffer) {
+  // Binary backend data only. Control records, forwarded ports and all
+  // client requests (including HTTP credentials) remain uncompressed.
+  if (bytes[0] === 0 && bytes.length >= 4096) {
+    const packed = await compress(bytes, { level: 1 });
+    if (packed.length < bytes.length * 0.9) return { kind: Frame.bridgeCompressed, data: packed };
+  }
+  return { kind: Frame.bridge, data: bytes };
+}
+
+export async function unpackBridge(bytes: Buffer) {
+  // One Wire data header plus its bounded binary packet.
+  return decompress(bytes, { maxOutputLength: 9 + 64 * 1024 });
+}
+
 export async function encodeReply(value: unknown) {
   const raw = Buffer.from(JSON.stringify(value));
   if (raw.length > maxReply) throw Error("Oversized response");

@@ -31,11 +31,11 @@
         </div>
         <div class="rows" [attr.aria-busy]="account.state === 'loading'">
           @for (device of accountMatches(); track device.id) {
-            <button type="button" class="device" [attr.data-account-id]="device.id"
+            <button type="button" class="device" [attr.data-account-id]="device.id" [attr.data-machine]="device.hostId"
               [disabled]="!device.online || account.state !== 'ready'"
-              [attr.aria-disabled]="account.opening ? 'true' : null"
+              [attr.aria-disabled]="account.opening === device.id ? 'true' : null"
               [attr.aria-label]="device.name + (device.online ? ', open workspace' : ', offline')"
-              (click)="!account.opening && accountMachineRequested.emit(device.id)">
+              (click)="account.opening !== device.id && accountMachineRequested.emit(device.id)">
               <span class="device-icon"><ex-icon [name]="device.kind === 'server' ? 'server' : 'laptop'" [size]="18" /></span>
               <span class="device-name">{{ device.name }}</span>
               <span class="trailing">

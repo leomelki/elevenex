@@ -25,6 +25,3 @@
 .reach-panel p { margin: 0; font-size: var(--text-caption-size); font-weight: 400; line-height: var(--text-ui-line); white-space: normal; }
 .island-news:has(small) { display: flex; flex-direction: column; align-items: flex-start; padding: var(--space-3); white-space: normal; gap: var(--space-1); }
 .island-news small { font-weight: 400; opacity: .7; }
-
-.stage > ex-machine-launch.behind-account { display: none; }
-.connected-machine { height: 100%; overflow: auto; scrollbar-gutter: stable both-edges; padding: 0 max(var(--space-4), calc((100% - 940px) / 2)) var(--space-6); }

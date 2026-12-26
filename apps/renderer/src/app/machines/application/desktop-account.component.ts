@@ -1,5 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, model, signal } from '@angular/core';
-import type { WorkspaceLink } from '../../../connect/workspace.component';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, model, output, signal } from '@angular/core';
 import type { AccountMachine } from '@elevenex/shared';
 import { ButtonComponent, IconButtonComponent, IconComponent, ModalLayerComponent, ProgressLineComponent } from '../../ui';
 import type { AccountDirectory } from '../machine.models';
@@ -17,7 +16,8 @@ type Action = 'status' | 'disable' | 'google' | 'github';
 export class DesktopAccountComponent {
   private readonly connection = inject(MachineConnectionService);
   private readonly destroy = inject(DestroyRef);
-  readonly workspace = signal<{machine: AccountMachine; link: WorkspaceLink} | null>(null);
+  readonly pendingHost = input<string | null>(null);
+  readonly machineRequested = output<string>();
   readonly homeVisible = input(false);
   readonly visible = input(true);
   readonly open = model(false);
@@ -33,13 +33,11 @@ export class DesktopAccountComponent {
   readonly error = signal('');
   readonly offline = signal(false);
   private readonly loaded = signal(false);
-  private readonly opening = signal<string | null>(null);
-  private readonly launchError = signal('');
   readonly directory = computed<AccountDirectory | null>(() => this.linked() ? {
     devices: this.devices().filter(device => !device.current),
     state: this.offline() ? 'offline' : this.loaded() ? 'ready' : 'loading',
-    opening: this.opening(),
-    error: this.launchError(),
+    opening: this.devices().find(device => device.hostId === this.pendingHost())?.id ?? null,
+    error: '',
   } : null);
 
   constructor() {
@@ -47,14 +45,12 @@ export class DesktopAccountComponent {
     const onFocus = () => void this.run('status');
     window.addEventListener('focus', onFocus);
     this.destroy.onDestroy(() => window.removeEventListener('focus', onFocus));
-    this.destroy.onDestroy(() => { this.cancelLogin(); this.leave(); });
+    this.destroy.onDestroy(() => this.cancelLogin());
     effect(onCleanup => {
       if (!this.linked()) {
-        this.leave();
         this.devices.set([]);
         this.loaded.set(false);
         this.offline.set(false);
-        this.launchError.set('');
         return;
       }
       if (!this.visible() || !(this.homeVisible() || this.open())) return;
@@ -70,8 +66,6 @@ export class DesktopAccountComponent {
           const devices = await this.connection.directory();
           if (!active) return;
           if (!devices) { this.linked.set(false); return; }
-          const selected = this.workspace();
-          if (selected && !devices.some(device => device.id === selected.machine.id)) this.leave();
           failures = 0;
           // Append new registrations; presence and server ordering never move existing rows.
           this.devices.update(previous => {
@@ -87,7 +81,7 @@ export class DesktopAccountComponent {
             return ordered.length === previous.length && ordered.every((device, index) => {
               const old = previous[index];
               return old && old.id === device.id && old.online === device.online && old.name === device.name &&
-                old.kind === device.kind && old.current === device.current;
+                old.hostId === device.hostId && old.kind === device.kind && old.current === device.current;
             }) ? previous : ordered;
           });
           this.loaded.set(true);
@@ -96,9 +90,8 @@ export class DesktopAccountComponent {
           if (active) this.offline.set(true);
           failures++;
         } finally { reading = false; }
-        // Refresh presence quickly on Home, more slowly behind an active workspace.
         const interval = failures ? Math.min(8000, 500 * 2 ** Math.min(failures - 1, 4))
-          : this.workspace() && !this.open() ? 20000 : 5000;
+          : 5000;
         if (active) timer = setTimeout(refresh, interval * (0.9 + Math.random() * 0.2));
       };
       const online = () => { failures = 0; void refresh(); };
@@ -120,25 +113,11 @@ export class DesktopAccountComponent {
     void this.run('status');
   }
 
-  async launch(id: string): Promise<void> {
+  launch(id: string): void {
     const directory = this.directory();
-    if (directory?.state !== 'ready' || directory.opening) return;
-    const machine = directory.devices.find(device=>device.id===id);
-    if(!machine?.online || this.workspace()) return;
-    this.opening.set(id);
-    this.launchError.set('');
-    try {
-      const link = await this.connection.openAccountMachine(id);
-      if(this.destroy.destroyed || !this.linked() || !this.homeVisible()){link.close();return;}
-      this.workspace.set({machine,link});
-    } catch {
-      this.launchError.set('Could not open this machine. Try again.');
-    } finally { this.opening.set(null); }
-  }
-
-  leave(): void {
-    this.workspace()?.link.close();
-    this.workspace.set(null);
+    if (directory?.state !== 'ready' || directory.opening === id || !this.homeVisible()) return;
+    const machine = directory.devices.find(device => device.id === id);
+    if (machine?.online && machine.hostId) this.machineRequested.emit(machine.hostId);
   }
 
   close(): void {

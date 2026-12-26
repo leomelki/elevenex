@@ -12,6 +12,11 @@ components under an isolated development entry. The explicit `--fixture` mode
 only verifies this tool using a synthetic Angular component and never supplies
 product visual evidence.
 
+Run `pnpm desktop:capture scripts/desktop-capture/scenarios/connect-native.mjs --url http://127.0.0.1:4310/reconnect`
+to verify account machine launch and draft retention with the production
+workspace and a controlled preview connection. This covers pointer and
+keyboard activation, both themes and narrow reduced motion.
+
 ## Quick start
 
 ```sh

@@ -11,7 +11,7 @@
         @else { <ex-icon name="grid" [size]="13" /><span>Machines</span> }
       </ex-title-island></ex-title-bar>
       <div class="stage"><ex-machine-launch [open]="opened()" [machineId]="current().id" (transitionFinished)="$event && firstRun.set(false)">
-        <ex-machine-home machineHome [accountLabel]="showAccount() ? 'Account' : undefined" [directory]="showAccount() ? directory : null" (accountMachineRequested)="event.set('Open web workspace for ' + $event)" (accountRequested)="event.set('Account requested')" [machines]="machines()" [firstRun]="firstRun()" [pending]="pending()?.machine.id ?? null" [ping]="ping()" [(findOpen)]="findOpen" highlighted="local" (opened)="openMachine($event)" (addServer)="add('ssh', $event)" (pairComputer)="add('peer', $event)" />
+        <ex-machine-home machineHome [accountLabel]="showAccount() ? 'Account' : undefined" [directory]="showAccount() ? directory : null" (accountMachineRequested)="openAccount($event)" (accountRequested)="event.set('Account requested')" [machines]="machines()" [firstRun]="firstRun()" [pending]="pending()?.machine.id ?? null" [ping]="ping()" [(findOpen)]="findOpen" highlighted="local" (opened)="openMachine($event)" (addServer)="add('ssh', $event)" (pairComputer)="add('peer', $event)" />
         <div machineView class="machine-view">
           @for (machine of [current()]; track machine.id) {
           @if (updating()) {

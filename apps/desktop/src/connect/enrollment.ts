@@ -8,6 +8,8 @@ export const accounts = "https://relay.elevenex.app";
 export type Provider = "google" | "github";
 const opaque = /^[\w-]{43}$/;
 
+export class AccessDenied extends Error {}
+
 export async function deviceRequest(
   path: "start" | "finish" | "redeem" | "logout" | "directory" | "join",
   body: object,
@@ -23,7 +25,11 @@ export async function deviceRequest(
     headers: credential ? { Authorization: "Bearer " + credential } : {},
   });
   if (path === "directory" && response.status === 401) return { revoked: true };
-  if (!response.ok) throw Error("Account unavailable");
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    if (path === "join" && (response.status === 401 || response.status === 403)) throw new AccessDenied();
+    throw Error("Account unavailable");
+  }
   const result: unknown = await response.json();
   if (!result || typeof result !== "object")
     throw Error("Invalid account response");

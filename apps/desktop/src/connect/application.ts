@@ -3,6 +3,9 @@ import { DeviceDirectory } from "./directory";
 import { clipboard, safeStorage, shell } from "electron";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { handleForWindow, sendToWindow, type TrustedSender } from "../ipc";
+import type { RemoteManager } from "../remote/manager";
+import { DesktopLink } from "./client";
+import { connectTransport } from "./transport";
 import type { BackendManager } from "../backend/manager";
 import { connectHost } from "./host";
 import { enroll, deviceRequest } from "./enrollment";
@@ -12,6 +15,7 @@ export async function registerConnect(
   trusted: TrustedSender,
   file: string,
   monitor?: (changed: () => void) => () => void,
+  remote?: RemoteManager,
 ) {
   const workspaces = new Map<number, ConnectWorkspace>();
   function reset(windowId: number) {
@@ -25,6 +29,7 @@ export async function registerConnect(
     for (const workspace of workspaces.values()) workspace.networkChanged();
   }
   function resetAll() {
+    remote?.updateAccount([]);
     unwatch?.();
     unwatch = undefined;
     for (const id of workspaces.keys()) reset(id);
@@ -56,7 +61,7 @@ export async function registerConnect(
       () => {
         const state = backend.snapshot();
         return state.phase === "ready"
-          ? { url: state.url, version: state.version, headers: {} }
+          ? { url: state.url, version: state.version, headers: { "X-Elevenex-Code-Access": backend.codeAccess() ?? "" } }
           : null;
       },
       undefined,
@@ -141,6 +146,13 @@ export async function registerConnect(
         resetAll();
         secret = "";
         await rm(file, { force: true });
+      }
+      if (machines && remote) {
+        const credential = secret;
+        remote.updateAccount(machines, (device, signal) =>
+          connectTransport(new DesktopLink(credential, device), signal));
+        const hosts = new Map(remote.accountHosts().map(host => [host.deviceId, host.id]));
+        return machines.map(machine => ({ ...machine, hostId: hosts.get(machine.id) }));
       }
       return machines;
     },

@@ -22,7 +22,7 @@ export class MachineActionsService {
   readonly identityLabel = computed(() => this.identity()?.split(/[\\/]/).pop() ?? '');
   readonly notices = signal<readonly ToastNotice[]>([]);
   private readonly hidden = signal<readonly string[]>([]);
-  readonly machines = computed(() => this.launcher.machines().filter(machine => !this.hidden().includes(machine.id)));
+  readonly machines = computed(() => this.launcher.machines().filter(machine => machine.kind !== 'peer' && !this.hidden().includes(machine.id)));
   private readonly restoring = new Set<string>();
   private nextDraft = 0;
 

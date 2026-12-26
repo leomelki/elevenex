@@ -118,6 +118,7 @@ export class DesktopLink {
           }
         },
         bytesRead,
+        v2 && "bridge" in proof ? proof.bridge : undefined,
       );
       this.modern = v2;
       this.session = session;
@@ -127,6 +128,12 @@ export class DesktopLink {
       ws.terminate();
       throw error;
     }
+  }
+  // RemoteConnection owns recovery for the native workspace. An interrupted
+  // stream must never be attached to a subsequent handshake.
+  async nativeSession(signal: AbortSignal) {
+    signal.throwIfAborted();
+    return this.connect(AbortSignal.any([signal, this.lifetime.signal]));
   }
   private publish(connected: boolean) {
     if (this.lifetime.signal.aborted || connected === this.connected) return;

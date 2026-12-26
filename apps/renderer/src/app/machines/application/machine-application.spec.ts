@@ -21,6 +21,33 @@ describe('Production machine application', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); });
 
+  it('opens the normal workspace for an account machine and retains it through recovery', async () => {
+    const { platform, launcher } = setup();
+    platform.showAccount();
+    await flush();
+    const id = 'connect-studio';
+    expect(TestBed.inject(MachineActionsService).machines().some(machine => machine.id === id)).toBe(false);
+    await launcher.choose(id);
+    await flush();
+    expect(launcher.workspace()?.kind).toBe('peer');
+    expect(launcher.selectedId()).toBe(id);
+    platform.ready();
+    await flush();
+    expect(launcher.open()).toBe(false);
+    launcher.workspacePrepared(id, launcher.workspaceGeneration());
+    await flush();
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(launcher.open()).toBe(true);
+    platform.recover();
+    await flush();
+    expect(launcher.open()).toBe(true);
+    platform.ready();
+    await flush();
+    expect(launcher.current()?.id).toBe(id);
+    expect(launcher.current()?.conn).toBe('live');
+  });
+
   it('leaves the local engine idle on Home until its card is chosen', async () => {
     const { platform, launcher } = setup();
     const select = vi.spyOn(platform, 'selectEnvironment');

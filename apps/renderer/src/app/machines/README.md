@@ -248,7 +248,7 @@ these components do not authenticate or infer working transport capabilities.
 
 `MachineConnectionService` and `RemoteChallengeDialogComponent` are also exported for the dedicated Code window. The service owns per-window lifecycle snapshot ordering and subscriptions; the task window retains its own machine lease and modal challenge lifetime.
 
-## Web access
+## Elevenex account
 
 Set MachineHome.accountLabel to show an account button beside the heading
 instead of the peer card or footer action. accountRequested supplies the button
@@ -267,4 +267,8 @@ MachineHome.directory displays a separate Elevenex account section. The
 desktop account component shares one visible directory refresh between the
 dialog and Home. Home excludes this machine, preserves row order through
 presence updates and appends new registrations. accountMachineRequested emits
-the stable ID of an online machine. The owner opens a scoped workspace in the same desktop window. Local and SSH cards keep their existing launch behavior.
+the stable ID of an online machine. DesktopAccountComponent checks presence and emits the associated main-issued
+host ID. MachineLauncherService uses the standard remote selection, readiness
+and preparation flow. Account rows have a data-machine anchor for launch
+motion and focus restoration. The active machine panel can disconnect the
+relay. Account machines are excluded from the editable SSH card list.

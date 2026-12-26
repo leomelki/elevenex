@@ -33,12 +33,18 @@ export function connectHost(
     }));
     const clients = new Map<string, HostPeer>();
     let connected = 0;
+    let bytesRead = () => 0;
+    ws.once("upgrade", response => {
+      const socket = response.socket;
+      bytesRead = () => socket.bytesRead;
+    });
     ws.once("open", () => {
       online = true;
       connected = Date.now();
       health = new LinkHealth(
         (id) => ws.ping(String(id)),
         () => ws.terminate(),
+        bytesRead,
       );
       ws.on("pong", (data) => health?.received(Number(data.toString())));
     });
@@ -80,8 +86,8 @@ export function connectHost(
       let client = clients.get(peer);
       const drop = (notify = true) => {
         if (!client || client !== clients.get(peer)) return;
-        client.close();
         clients.delete(peer);
+        client.close();
         if (notify && ws.readyState === WebSocket.OPEN) ws.send(peer + ".-");
       };
       if (!binary && body.length === 1 && body[0] === 45) {
@@ -122,7 +128,7 @@ export function connectHost(
               (error) => (error ? reject(error) : resolve()),
             );
           }),
-        () => drop(),
+        () => { if (!stopped) drop(); },
       );
       clients.set(peer, client);
       void client

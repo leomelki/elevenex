@@ -321,7 +321,7 @@ void app.whenReady().then(async () => {
     (selection, configuration) => createWindow(selection, undefined, configuration, 'review'));
   app.once('will-quit', unregisterReview);
   taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, 'browser'));
-  connect = await registerConnect(backend, trusted, join(userData, 'connect-account.key'), changed => monitorNetwork(() => net.isOnline(), changed));
+  connect = await registerConnect(backend, trusted, join(userData, 'connect-account.key'), changed => monitorNetwork(() => net.isOnline(), changed), remote);
   const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, {
     get owner() { return terminals.owner; },
     track: (endpoint, engine) => terminals.track(endpoint, engine),

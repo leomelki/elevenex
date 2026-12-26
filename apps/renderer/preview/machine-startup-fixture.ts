@@ -46,6 +46,13 @@ export class MachineStartupFixture {
     if (action === 'cancel') this.previewUpdate({ phase: 'available' });
   };
 
+  showAccount(): void {
+    this.publish({ accountHosts: [{ id: 'connect-studio', deviceId: 'studio', name: 'Studio Mac' }] });
+  }
+  connectAccess = async () => this.state.accountHosts?.length ? 'online' as const : 'off' as const;
+  connectDirectory = async () => this.state.accountHosts?.map(host => ({
+    id: host.deviceId, hostId: host.id, name: host.name, online: true, current: false, kind: 'computer' as const,
+  })) ?? [];
   machineState = async () => this.state;
   environmentStatus = async () => this.state.environment;
   saveEnvironmentContext = async (context: EnvironmentContext, expected: EnvironmentSelection) => {
@@ -117,7 +124,7 @@ export class MachineStartupFixture {
   dismissMachineRemoval = async (token: string) => { this.removed.delete(token); };
   selectEnvironment = async (selection: EnvironmentSelection) => {
     this.publish({ environment: { ...emptyEnvironment(), selection, context: this.contexts.get(selection.kind === 'local' ? 'local' : selection.hostId) ?? emptyEnvironment().context, connection: selection.kind === 'remote' ? {
-      hostId: selection.hostId, phase: 'connecting', stage: 'authentication', authenticated: false, transport: 'opening', application: 'unknown', attempt: 1, retryAt: null, failure: null, progress: null, generation: 0, instanceId: null,
+      hostId: selection.hostId, phase: 'connecting', stage: this.state.accountHosts?.some(host => host.id === selection.hostId) ? 'transport' : 'authentication', authenticated: false, transport: 'opening', application: 'unknown', attempt: 1, retryAt: null, failure: null, progress: null, generation: 0, instanceId: null,
     } : null } }); return this.state.environment;
   };
   retryBackend = async () => { this.setLocal({ phase: 'starting', version: 'a'.repeat(40) }); return this.state.localBackend; };

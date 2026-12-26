@@ -1,6 +1,5 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
 import type { EnvironmentSelection, MachineEditInput, MachineState, RemoteHostInput } from '@elevenex/shared';
-import type { WorkspaceLink } from '../../../connect/workspace.component';
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 
 /** Window-scoped platform adapter. Feature selection and drafts stay in their owners. */
@@ -40,26 +39,6 @@ export class MachineConnectionService {
     if (selection.kind === 'local') await this.bridge.retryBackend();
     else await this.bridge.retryRemote();
     await this.refresh();
-  }
-  async openAccountMachine(id: string): Promise<WorkspaceLink> {
-    const scope = await this.bridge.connectOpenMachine(id);
-    const link = (target: 'workspace' | 'observer'): WorkspaceLink => {
-      let closed = false;
-      return {
-        receipts: true,
-        onState: listener => this.bridge.onConnectState(state => {
-          if (!closed && state.scope === scope) listener(state.connected);
-        }),
-        request: operation => closed ? Promise.reject(new Error('Workspace closed')) : this.bridge.connectWorkspace(scope, operation),
-        observer: () => link('observer'),
-        close: () => {
-          if (closed) return;
-          closed = true;
-          void this.bridge.connectClose(scope, target).catch(() => undefined);
-        },
-      };
-    };
-    return link('workspace');
   }
   directory() { return this.bridge.connectDirectory(); }
   copySignInLink() { return this.bridge.connectCopySignInLink(); }

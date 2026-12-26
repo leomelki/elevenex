@@ -5,16 +5,14 @@ import { DesktopAccountComponent } from './desktop-account.component';
 describe('Desktop account', () => {
   const access = vi.fn<MachineConnectionService['access']>();
   const copySignInLink = vi.fn<MachineConnectionService['copySignInLink']>();
-  const openAccountMachine = vi.fn<MachineConnectionService['openAccountMachine']>();
   const directory = vi.fn<MachineConnectionService['directory']>();
 
   beforeEach(() => {
-    openAccountMachine.mockReset().mockResolvedValue({request: vi.fn(), observer: vi.fn(), close: vi.fn()});
     access.mockReset().mockResolvedValue('off');
     copySignInLink.mockReset().mockResolvedValue(undefined);
     directory.mockReset().mockResolvedValue([]);
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
-    TestBed.configureTestingModule({ providers: [{ provide: MachineConnectionService, useValue: { access, copySignInLink, directory, openAccountMachine } }] });
+    TestBed.configureTestingModule({ providers: [{ provide: MachineConnectionService, useValue: { access, copySignInLink, directory } }] });
   });
 
   afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -90,7 +88,7 @@ describe('Desktop account', () => {
     const computer = {name:'Studio', kind:'computer', online:true, current:false} as const;
     directory.mockResolvedValue([
       {...computer,id:'here',current:true},
-      {...computer,id:'away'},
+      {...computer,id:'away',hostId:'remote-id'},
       {...computer,id:'offline',online:false},
     ]);
     const fixture = TestBed.createComponent(DesktopAccountComponent);
@@ -98,12 +96,14 @@ describe('Desktop account', () => {
     await fixture.whenStable();
     const account=fixture.componentInstance;
     expect(account.directory()?.devices.map(device=>device.id)).toEqual(['away','offline']);
-    await account.launch('here');
-    await account.launch('offline');
-    await account.launch('away');
-    expect(openAccountMachine).toHaveBeenCalledExactlyOnceWith('away');
-    expect(account.workspace()?.machine.id).toBe('away');
-    account.leave();
+    const requested = vi.fn();
+    account.machineRequested.subscribe(requested);
+    account.launch('here');
+    account.launch('offline');
+    account.launch('away');
+    expect(requested).toHaveBeenCalledExactlyOnceWith('remote-id');
+    fixture.componentRef.setInput('pendingHost', 'remote-id');
+    expect(account.directory()?.opening).toBe('away');
     account.show(document.createElement('button'));
     await fixture.whenStable();
     expect(directory).toHaveBeenCalledTimes(1);
