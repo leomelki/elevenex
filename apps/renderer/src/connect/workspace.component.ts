@@ -195,7 +195,7 @@ export class WorkspaceComponent implements OnInit {
       this.draft.set("");
     } catch {
       this.warning.set(
-        "Delivery uncertain. Check the latest messages before sending again.",
+        "Delivery uncertain. Check the chat before resending.",
       );
     } finally {
       this.sending.set(false);

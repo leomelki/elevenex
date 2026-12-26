@@ -19,7 +19,7 @@ footer { display: flex; flex-wrap: wrap; gap: 2px; padding-top: var(--space-1); 
 .find:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
 
 .column.welcome { width: min(480px, 100%); }
-.welcome .heading { min-height: 44px; }
+.welcome .heading { min-height: 44px; display: grid; align-content: center; }
 .welcome header:has(input) .heading { display: none; }
 .compact { background: transparent; color: var(--ink-muted); display: grid; place-items: center; padding: 0; width: var(--space-6); height: var(--space-6); border-radius: var(--radius-sm); }
 .compact:hover { color: var(--ink); background: var(--surface-raised); }
@@ -42,8 +42,8 @@ button.account { flex: none; height: var(--space-8); border-radius: var(--radius
 .directory { margin-top: var(--space-3); }
 .directory-title, .device, .presence { display: flex; align-items: center; }
 .directory-title { gap: var(--space-2); margin: 0 var(--space-1) var(--space-2); height: var(--space-6); color: var(--ink-muted); }
-.directory-title h2 { font-size: var(--text-ui-size); font-weight: var(--text-title-weight); white-space: nowrap; margin: 0; }
-.directory-title span { margin-left: auto; font-size: var(--text-caption-size); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.directory-title h2 { font-size: var(--text-body-size); font-weight: var(--text-title-weight); white-space: nowrap; margin: 0; }
+.directory-title span { margin-left: auto; font-size: var(--text-ui-size); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .directory-title [role=alert] { color: var(--danger); }
 .rows { border-radius: var(--radius-lg); background: var(--glass); box-shadow: var(--shadow-glass); }
 .device, .placeholder { height: calc(var(--space-8) + var(--space-6)); padding-inline: var(--space-4); }
@@ -60,14 +60,14 @@ button.account { flex: none; height: var(--space-8); border-radius: var(--radius
 .device-icon, .go { flex: none; display: grid; place-items: center; border-radius: var(--radius-md); }
 .device-icon { width: var(--space-8); height: var(--space-8); background: color-mix(in oklab, var(--project-ocean) 12%, var(--surface)); color: var(--project-ocean); }
 .device:disabled .device-icon { background: var(--surface-sunken); color: var(--ink-muted); }
-.device-name { font-weight: var(--text-title-weight); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-name { font-size: var(--text-body-size); font-weight: var(--text-title-weight); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .presence { gap: var(--space-2); color: var(--ink-muted); font-size: var(--text-caption-size); }
 .presence::before { content: ''; width: 6px; height: 6px; background: var(--line-strong); border-radius: var(--radius-full); }
 .presence.online::before { background: var(--running); }
 .go { width: var(--space-6); height: var(--space-6); color: var(--ink-muted); }
 .device:disabled .go { visibility: hidden; }
 .device:hover .go, .device:focus-visible .go { color: var(--accent); background: var(--accent-soft); }
-.placeholder { display: flex; align-items: center; font-size: var(--text-ui-size); color: var(--ink-muted); }
+.placeholder { display: flex; align-items: center; font-size: var(--text-body-size); color: var(--ink-muted); }
 @media (max-width: 480px) {
   .has-account { padding-inline: var(--space-3); }
   .device { gap: var(--space-2); padding-inline: var(--space-3); }
@@ -89,7 +89,7 @@ button.account { flex: none; height: var(--space-8); border-radius: var(--radius
   .has-account .column:not(.welcome) .app-icon { display: none; }
 }
 @media (max-width: 560px) {
-  .welcome header:has(input) .heading { display: block; }
+  .welcome header:has(input) .heading { display: grid; }
   header:has(.compact) .compact { grid-column: 2; }
 }
 @media (max-width: 400px) {

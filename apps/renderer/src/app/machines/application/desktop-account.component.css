@@ -40,8 +40,8 @@ p { max-width: 30ch; margin: var(--space-2) auto 0; color: var(--ink-muted); fon
 .waiting ex-progress-line { flex-basis: 100%; }
 .devices { text-align: left; }
 .device { padding: var(--space-2) 0; }
-.name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: var(--text-title-weight); }
-small { display: block; font-size: var(--text-caption-size); font-weight: var(--text-caption-weight); color: var(--ink-muted); }
+.name { font-size: var(--text-body-size); flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: var(--text-title-weight); }
+small { display: block; font-size: var(--text-ui-size); font-weight: var(--text-body-weight); color: var(--ink-muted); }
 .live { color: var(--accent); }
 .error { color: var(--danger); margin-top: var(--space-4); }
 

@@ -24,9 +24,7 @@
     </button>
   </header>
   @if (reconnecting()) {
-    <p role="status">
-      Reconnecting… Check that Elevenex is running on {{ name() }}.
-    </p>
+    <p role="status">Reconnecting to {{ name() }}…</p>
   }
   @if (trail().length === 3) {
     @if (next(); as cursor) {
@@ -46,9 +44,9 @@
         <ex-markdown [source]="item.text" [linksEnabled]="false" />
       </article>
     } @empty {
-      <p>
-        {{ busy() ? "Opening conversation…" : "No messages in this window." }}
-      </p>
+      @if (!reconnecting()) {
+        <p role="status">{{ busy() ? "Loading…" : "No messages yet." }}</p>
+      }
     }
     <footer>
       @if (warning()) {
@@ -77,10 +75,37 @@
   } @else {
     @for (row of rows(); track row.id) {
       <button class="row" [disabled]="busy()" (click)="enter(row)">
-        <ex-icon [name]="trail().length === 2 ? 'chat' : trail().length === 1 ? 'task' : 'folder'" /><span>{{ row.name }}</span><ex-icon name="forward" [size]="14" />
+        <ex-icon
+          [name]="
+            trail().length === 2
+              ? 'chat'
+              : trail().length === 1
+                ? 'task'
+                : 'folder'
+          "
+        /><span>{{ row.name }}</span
+        ><ex-icon name="forward" [size]="14" />
       </button>
     } @empty {
-      <p role="status">{{ busy() ? "Connecting…" : "No entries to show." }}</p>
+      @if (!reconnecting()) {
+        <p role="status">
+          @if (busy()) {
+            Loading…
+          } @else {
+            @switch (trail().length) {
+              @case (0) {
+                No projects yet.
+              }
+              @case (1) {
+                No active tasks.
+              }
+              @case (2) {
+                No sessions yet.
+              }
+            }
+          }
+        </p>
+      }
     }
     @if (next(); as cursor) {
       <button exButton [disabled]="busy()" (click)="read(cursor)">

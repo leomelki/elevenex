@@ -39,8 +39,8 @@
 .live-tag { color: var(--running); background: var(--running-soft); }
 .update-tag { color: var(--review); background: var(--review-soft); }
 .pending-tag { color: var(--accent); background: var(--accent-soft); animation: fade var(--dur-base) var(--ease-out) both; }
-.name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; font-weight: 600; }
-.description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 32px; color: var(--ink-muted); font-size: var(--text-caption-size); line-height: var(--text-caption-line); }
+.name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-body-size); font-weight: var(--text-title-weight); }
+.description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: calc(2 * var(--text-ui-line)); color: var(--ink-muted); font-size: var(--text-ui-size); line-height: var(--text-ui-line); }
 .meta { font-variant-numeric: tabular-nums; }
 .swap { display: block; animation: blur-in var(--dur-slow) var(--ease-out) both; }
 .progress { position: absolute; left: 14px; right: 14px; bottom: 7px; animation: fade var(--dur-base) var(--ease-out) both; }

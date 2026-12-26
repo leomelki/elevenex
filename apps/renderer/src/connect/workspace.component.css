@@ -1,3 +1,8 @@
+:host,
+button[exButton] {
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+}
 nav,
 header,
 .row {
@@ -61,7 +66,18 @@ p {
   color: var(--ink-muted);
 }
 
-.row span { flex: 1; }
-.row ex-icon:last-child { color: var(--ink-muted); }
-.row + .row { border-top: 1px solid var(--line); }
-nav button { white-space: normal; overflow-wrap: anywhere; height: auto; min-height: var(--control-height); }
+.row span {
+  flex: 1;
+}
+.row ex-icon:last-child {
+  color: var(--ink-muted);
+}
+.row + .row {
+  border-top: 1px solid var(--line);
+}
+nav button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  min-height: var(--control-height);
+}
