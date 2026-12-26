@@ -1,5 +1,6 @@
 import { type Session, type WebContents, type OnBeforeRequestListenerDetails } from 'electron';
-import { isAppUrl } from '../security';
+import { BACKEND_ORIGIN, isAppUrl } from '../security';
+import type { BackendGateway } from '../backend-client/gateway';
 import type { CodeProtocol } from './protocol';
 import { isCodeWebviewOrigin, isMarkdownPreviewResource, codeWebviewAsset, HTML_PREVIEW_EXTENSION } from './webview';
 import { isHtmlPreviewOrigin } from './html-preview';
@@ -13,9 +14,10 @@ import { isArtefactFrameOrigin, type ArtefactFrames } from '../artefacts/frames'
 export class CodeFrameRouter {
   private readonly publicArtefacts = new PublicArtefactResources();
   private readonly hosts = new Set<CodeProtocol>();
-  constructor(private readonly session: Session, private readonly devUrl?: string, private readonly artefacts?: ArtefactFrames) {
+  constructor(private readonly session: Session, private readonly devUrl?: string, private readonly artefacts?: ArtefactFrames, private readonly backend?: BackendGateway) {
     session.protocol.handle('https', request => {
       const url = new URL(request.url);
+      if (url.origin === BACKEND_ORIGIN) return this.backend?.handle(request) ?? new Response(null, { status: 403 });
       if (isArtefactFrameOrigin(url)) return this.artefacts?.handle(request, url) ?? new Response(null, { status: 403 });
       if (isHtmlPreviewOrigin(url)) {
         const host = this.findHtmlPreview(url);
@@ -25,6 +27,9 @@ export class CodeFrameRouter {
       return host ? host.handle(request) : this.publicArtefacts.read(request, url);
     });
     session.webRequest.onBeforeRequest({ urls: ['https://*/*', 'http://*/*'] }, (details, callback) => callback({ cancel: !this.allowsRequest(details) }));
+    // Aborting a renderer fetch emits this event even when Electron does not
+    // propagate the abort to the protocol handler's Request.signal.
+    if (backend) session.webRequest.onErrorOccurred({ urls: [BACKEND_ORIGIN + '/*'] }, details => backend.cancel(details.id, details.url));
     session.setPermissionRequestHandler((contents, permission, callback, details) => {
       const origin = details.requestingUrl;
       const host = this.find(origin);
@@ -106,6 +111,7 @@ export class CodeFrameRouter {
   }
   allowsRequest(details: OnBeforeRequestListenerDetails): boolean {
     const url = new URL(details.url);
+    if (url.origin === BACKEND_ORIGIN) return this.backend?.admit(details, url) === true;
     const initiator = details.initiatorOrigin;
     const source = URL.parse(initiator ?? details.frame?.url ?? '');
     if (isArtefactFrameOrigin(url)) return this.artefacts?.allowsRequest(details, url, this.devUrl) === true;
@@ -147,6 +153,10 @@ export class CodeFrameRouter {
       && isAppUrl(initiator ?? details.referrer, this.devUrl) && details.frame?.parent === details.webContents?.mainFrame;
   }
   dispose(): void {
+    if (this.backend) {
+      this.session.webRequest.onErrorOccurred(null);
+      this.backend.dispose();
+    }
     this.publicArtefacts.close();
     this.hosts.clear(); this.session.protocol.unhandle('https');
     this.session.webRequest.onBeforeRequest(null);

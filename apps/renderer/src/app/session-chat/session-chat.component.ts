@@ -74,7 +74,7 @@ import { SessionPresetChangesComponent } from "./session-preset-changes.componen
 import { SessionChatClient } from "../backend/session-chat-client.service";
 import { nextUsageChange, sessionModelLimits, sessionModelPlan, sessionPlanUsage } from "./session-chat-usage";
 import { presentSessionTool } from './session-chat-tools';
-import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { sameBackendData } from '../backend/same-backend-data';
 import { SessionAgentTurnProjection } from './session-agent-turns';
 import { MAX_NATIVE_AGENTS_PER_CONVERSATION, type NativeAgentNavigation } from './native-agent-navigation';
@@ -144,6 +144,7 @@ export class SessionChatComponent {
   private readonly foreground = signal(this.document.hasFocus() && !this.document.hidden);
   private readonly visibilityRevision = signal(0);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly api = inject(BACKEND_API);
   private copyRevision = 0;
   openToolContent(request: ToolContentRequest): void {
     this.contentId.set(request.itemId);
@@ -271,7 +272,7 @@ export class SessionChatComponent {
   protected readonly slashScope = computed(() => {
     const target = this.selection();
     const provider = this.store.state()?.provider;
-    return target && provider && typeof this.bridge.sessionChatSlash === 'function' && this.active() &&
+    return target && provider && typeof this.api.sessionChatSlash === 'function' && this.active() &&
       !this.archived() && !this.store.offline() && !this.store.readOnly()
       ? `${target.scopeId}:${target.taskId}:${target.sessionId}:${provider}` : '';
   });

@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
-import { BackendClientService, ELEVENEX_BRIDGE } from '../src/app/backend/backend-client.service';
+import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../src/app/backend/backend-client.service';
 import { TaskTerminalComponent, type TerminalBrowserState } from '../src/app/task-terminal';
 import { TerminalStreamFixture } from './terminal-stream-fixture';
 
 @Component({
   selector: 'ex-terminal-stream-demo',
   imports: [TaskTerminalComponent],
-  providers: [TerminalStreamFixture, { provide: ELEVENEX_BRIDGE, useExisting: TerminalStreamFixture },
+  providers: [TerminalStreamFixture, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useExisting: TerminalStreamFixture },
     { provide: BackendClientService, useExisting: TerminalStreamFixture }],
   template: '<ex-task-terminal [selection]="selection" [visible]="visible()" [sessionId]="sessionId" sessionTitle="Fix login redirect" [browserState]="browserState()" (browserRequested)="openBrowser($event.terminalId)" (browserCopyRequested)="copyBrowser($event.terminalId)" />',
   styles: ':host { display: flex; height: 100%; min-height: 0; padding: var(--space-2); } ex-task-terminal { flex: 1; min-width: 0; }',

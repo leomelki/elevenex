@@ -17,7 +17,7 @@ See [renderer architecture and usage](../renderer/README.md) for APIs, ownership
 and the isolated interactive component preview (`pnpm desktop:preview`).
 
 Once a configured machine is ready, the connected workspace loads projects,
-tasks and sessions through scope-bound named bridge operations. It includes
+tasks and sessions through the scoped renderer HTTP client. It includes
 project creation/settings, task creation/preparation/recovery, task stages, safe
 git operations and close/reopen flows. Selected sessions render streaming chat
 with tool activity, decisions, queue controls and retained drafts. The [Changes review](../renderer/src/app/task-review/README.md) opens from the Changes panel or a completed reply. Browser uses a task-owned hardened local guest or remote Chromium stream with agent acquisition and explicit user Block agent/Allow agent controls;
@@ -518,11 +518,10 @@ configuration overrides, integration, remote-work lifetime and validation limits
 ## Backend client
 
 Read [the client architecture and extension workflow](../../docs/backend-client-architecture.md)
-before adding backend-backed frontend features. Support grows with each feature;
-the first working operation is `backendInfo(scopeId)` over the existing
-`GET /api/info`. Main selects the window's local/remote backend, applies the
-private remote capability, validates/maps responses and bounds network work.
-Renderer CSP stays restrictive and the preload exposes named operations only.
+before adding backend-backed frontend features. Angular calls the typed HTTP client for
+workspace, review, chat and info JSON. Main owns a restricted virtual HTTPS
+route, window authorization, upstream credentials and transport cleanup. Native
+lifecycle and live streams continue to use named bridge methods.
 
 `backendClientState()` and `onBackendClientChanged()` expose ordered per-window
 snapshots with opaque scope IDs. A scope is valid only while the selected backend
@@ -540,6 +539,12 @@ To trace conversation requests, launch with `NODE_DEBUG=elevenex-chat pnpm deskt
 Electron writes one dispatch and outcome line per HTTP request to stderr,
 including for an SSH backend. The logs show pagination, response size and timing
 using allowlisted metadata only.
+
+For focused native HTTP verification after building, launch the installed Electron
+with `test/electron-smoke.cjs --backend-http` from `apps/desktop` and unset
+`ELECTRON_RUN_AS_NODE`. This exercises the production shell, workspace, review,
+request measurements, scope rotation and cross-window isolation. Omit the flag
+to include the separate interactive browser suites and browser restoration.
 
 ## Agent UI captures
 

@@ -1,5 +1,5 @@
 import { signal } from '@angular/core';
-import type { ElevenexBridge, WorkspaceSession } from '@elevenex/shared';
+import type { WorkspaceApi, WorkspaceSession } from '@elevenex/shared';
 import { SessionDraft, type StartingSession } from '../session-chat/session-chat-drafts';
 
 /** Workspace-owned local drafts and create requests. Never invents durable IDs or replays writes. */
@@ -9,7 +9,7 @@ export class WorkspaceSessionCreation {
   private disposed = false;
 
   constructor(
-    private readonly bridge: Pick<ElevenexBridge, 'workspaceCreateSession'>,
+    private readonly api: Pick<WorkspaceApi, 'workspaceCreateSession'>,
     private readonly valid: (scope: string) => boolean,
     private readonly created: (starting: StartingSession, session: WorkspaceSession) => void,
     private readonly makeDraft: (taskId: number) => SessionDraft = () => new SessionDraft(),
@@ -30,7 +30,7 @@ export class WorkspaceSessionCreation {
     this.requests.add(id);
     const current = () => !this.disposed && this.items().some(entry => entry.id === id && entry.scopeId === item.scopeId && entry.status === 'creating');
     try {
-      const result = await this.bridge.workspaceCreateSession(item.scopeId, { taskId: item.taskId });
+      const result = await this.api.workspaceCreateSession(item.scopeId, { taskId: item.taskId });
       if (!current()) return;
       if (!this.valid(item.scopeId)) { this.unknown(id); return; }
       if (result.ok) {

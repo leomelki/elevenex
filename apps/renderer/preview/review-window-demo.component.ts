@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, Injectable } from '@angular/core';
 import type { BackendClientState, TaskReviewWindowContext } from '@elevenex/shared';
-import { BackendClientService, ELEVENEX_BRIDGE } from '../src/app/backend/backend-client.service';
+import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../src/app/backend/backend-client.service';
 import { SessionChatClient } from '../src/app/backend/session-chat-client.service';
 import { ReviewWindowComponent } from '../src/app/task-review/review-window.component';
 import { ConnectedWorkspaceFixture } from './connected-workspace-fixture';
@@ -17,7 +17,7 @@ class ReviewWindowFixture extends ConnectedWorkspaceFixture {
 }
 @Component({
   selector: 'ex-review-window-demo', imports: [ReviewWindowComponent],
-  providers: [BackendClientService, SessionChatClient, { provide: ELEVENEX_BRIDGE, useClass: ReviewWindowFixture }],
+  providers: [BackendClientService, SessionChatClient, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useClass: ReviewWindowFixture }],
   template: '<ex-review-window />', changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class ReviewWindowDemoComponent {}

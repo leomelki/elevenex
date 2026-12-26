@@ -3,6 +3,8 @@ import type { EnvironmentSelection } from './remote';
 /** Opaque lease for one window and one ready backend generation; never persist it. */
 export interface BackendScope {
   readonly id: string;
+  /** Expected engine identity for the scoped info probe. */
+  readonly backendSha?: string;
   readonly environment: EnvironmentSelection;
 }
 

@@ -1,7 +1,8 @@
+import type { BackendApi } from '@elevenex/shared';
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import type { BackendClientState, BackendInfo, BackendResult, ElevenexBridge } from '@elevenex/shared';
-import { BackendClientService, ELEVENEX_BRIDGE } from './backend-client.service';
+import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from './backend-client.service';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -24,8 +25,8 @@ function setup() {
     backendClientState: vi.fn(() => snapshot.promise),
     backendInfo: vi.fn(() => reply.promise),
     onBackendClientChanged: vi.fn((fn: (state: BackendClientState) => void) => { listener = fn; return stop; }),
-  } satisfies Pick<ElevenexBridge, 'backendClientState' | 'backendInfo' | 'onBackendClientChanged'>;
-  TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: bridge }] });
+  } satisfies Pick<ElevenexBridge & BackendApi, 'backendClientState' | 'backendInfo' | 'onBackendClientChanged'>;
+  TestBed.configureTestingModule({ providers: [{ provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
   const client = TestBed.inject(BackendClientService);
   return { client, bridge, snapshot, reply, stop, emit: (state: BackendClientState) => listener(state) };
 }

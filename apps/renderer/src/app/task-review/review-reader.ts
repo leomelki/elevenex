@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import type { BackendResult, CodeTarget, SessionChatChangesPage, SessionChatChangeSource, TaskReviewComparison,
   TaskReviewContextRead, TaskReviewFile, TaskReviewFilePage, TaskReviewPage } from '@elevenex/shared';
-import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionChatClient } from '../backend/session-chat-client.service';
 
 export interface ChatReviewTarget extends CodeTarget {
@@ -32,6 +32,7 @@ const disconnected = { ok: false, error: { code: 'transport', message: 'Could no
 export class ReviewReader {
   private readonly chat = inject(SessionChatClient);
   readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly api = inject(BACKEND_API);
 
   async list(source: ReviewSource, requestId: string, offset: number, query?: string, path?: string, revision?: string): Promise<BackendResult<ReviewPage>> {
     const { target, comparison, forceLoad } = source;
@@ -40,7 +41,7 @@ export class ReviewReader {
       return this.chat.changes(target.scopeId, { ...target, requestId, offset, source: source.evidence, path, query, revision });
     }
     try {
-      const result = await this.bridge.taskReviewList?.(target.scopeId, {
+      const result = await this.api.taskReviewList(target.scopeId, {
         taskId: target.taskId, comparison, requestId, offset, query, revision, forceLoad,
       });
       if (!result?.ok) return result ?? disconnected;
@@ -65,13 +66,13 @@ export class ReviewReader {
       return { ok: true, value: content };
     }
     try {
-      return await this.bridge.taskReviewFile?.(target.scopeId, { taskId: target.taskId, comparison, requestId, path,
+      return await this.api.taskReviewFile(target.scopeId, { taskId: target.taskId, comparison, requestId, path,
         offset, revision: page.revision, forceLoad, forceFileLoad, fileRevision, context }) ?? disconnected;
     } catch { return disconnected; }
   }
 
   cancel(source: ReviewSource, id: string): void {
     if (source.comparison === 'turn') this.chat.cancel(source.target.scopeId, id);
-    else void this.bridge.taskReviewCancel?.(source.target.scopeId, id).catch(() => undefined);
+    else void this.api.taskReviewCancel(source.target.scopeId, id).catch(() => undefined);
   }
 }

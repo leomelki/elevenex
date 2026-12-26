@@ -1,4 +1,5 @@
-import { parseChatCacheProof, SESSION_CHAT_CACHE_BLOCKS, SESSION_CHAT_OPENING_RECORDS, type SessionChatReuse } from '@elevenex/shared';
+import { parseChatCacheProof, SESSION_CHAT_CACHE_BLOCKS, type SessionChatReuse } from '../session-chat-cache';
+import { SESSION_CHAT_OPENING_RECORDS } from '../session-chat';
 import { chatObject, invalid, parseChatTextSource } from './session-chat-values';
 
 export function chatCacheProof(value: unknown, opening: unknown): string | undefined {

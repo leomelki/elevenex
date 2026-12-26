@@ -3,8 +3,7 @@ import { handleForWindow, sendToWindow, type TrustedSender } from '../ipc';
 import type { BackendClient } from './client';
 import { SessionChatConnection } from './session-chat-stream';
 import { chatEventId } from './session-chat-stream-reader';
-import { chatCacheProof } from './session-chat-cache';
-import { chatId, chatObject, requestId } from './session-chat-validation';
+import { chatCacheProof, chatId, chatObject, requestId } from '@elevenex/shared/backend-http';
 
 function scopeId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-f0-9-]{36}$/.test(value))

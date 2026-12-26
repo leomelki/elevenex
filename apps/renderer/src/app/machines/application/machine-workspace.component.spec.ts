@@ -2,7 +2,7 @@ import { SessionChatDrafts } from '../../session-chat/session-chat-drafts';
 import type { BackendResult, ElevenexBridge, TaskAppRun, TaskBrowserState, WorkspaceTask } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ConnectedWorkspaceFixture } from '../../../../preview/connected-workspace-fixture';
-import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
+import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
 import { WorkspacePanelNavigation } from '../../workspace/workspace-panel-navigation';
 import { WorkspacePanelHistory } from '../../workspace/workspace-panel-history';
@@ -13,7 +13,7 @@ async function settle(fixture: ComponentFixture<MachineWorkspaceComponent>): Pro
   await fixture.whenStable();
 }
 function setup(terminalOpen?: ElevenexBridge['taskTerminalOpenPort'], terminalCopy?: ElevenexBridge['taskTerminalCopyPort'], openReview?: ElevenexBridge['taskReviewOpenWindow']) {
-  TestBed.configureTestingModule({ providers: [ConnectedWorkspaceFixture, BackendClientService, {
+  TestBed.configureTestingModule({ providers: [{ provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE },ConnectedWorkspaceFixture, BackendClientService, {
     provide: ELEVENEX_BRIDGE, useFactory: (platform: ConnectedWorkspaceFixture) => Object.assign(platform,
       terminalOpen ? { taskTerminalOpenPort: terminalOpen } : {}, terminalCopy ? { taskTerminalCopyPort: terminalCopy } : {}, openReview ? { taskReviewOpenWindow: openReview } : {}),
     deps: [ConnectedWorkspaceFixture],
@@ -106,7 +106,7 @@ describe('Connected workspace composition', { timeout: 20_000 }, () => {
   it('reveals a detached tab from a different project even when the current panel is pinned', async () => {
     let reveal!: Parameters<NonNullable<ElevenexBridge['onTaskBrowserRevealTask']>>[0];
     const stop = vi.fn();
-    TestBed.configureTestingModule({ providers: [ConnectedWorkspaceFixture, BackendClientService, {
+    TestBed.configureTestingModule({ providers: [{ provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE },ConnectedWorkspaceFixture, BackendClientService, {
       provide: ELEVENEX_BRIDGE,
       useFactory: (platform: ConnectedWorkspaceFixture) => Object.assign(platform, {
         onTaskBrowserRevealTask: (fn: typeof reveal) => { reveal = fn; return stop; },

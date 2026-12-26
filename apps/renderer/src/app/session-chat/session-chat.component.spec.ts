@@ -1,9 +1,9 @@
+import type { BackendApi } from '@elevenex/shared';
 import { TestBed, type ComponentFixture } from "@angular/core/testing";
 import { signal } from "@angular/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   BackendResult,
-  ElevenexBridge,
   SessionChatItem,
   SessionChatPage,
   SessionChatRead,
@@ -15,7 +15,7 @@ import type {
 } from "@elevenex/shared";
 import {
   BackendClientService,
-  ELEVENEX_BRIDGE,
+  BACKEND_API, ELEVENEX_BRIDGE,
 } from "../backend/backend-client.service";
 import { SessionChatDrafts, SessionDraft } from "./session-chat-drafts";
 import { chatBodyRevision } from './session-chat-body-cache';
@@ -117,7 +117,7 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
         reasoningAvailable: true, fastAvailable: false, error: null,
       },
     })),
-    sessionChatSlash: vi.fn<ElevenexBridge['sessionChatSlash']>(async (_scope, { taskId, sessionId, provider }) =>
+    sessionChatSlash: vi.fn<BackendApi['sessionChatSlash']>(async (_scope, { taskId, sessionId, provider }) =>
       ({ ok: true, value: { taskId, sessionId, provider, items: [] } })),
     sessionChatMedia: vi.fn(async (_scope: string, input: { itemId: string; mediaId: string }) => ({ ok: true as const, value: { ...input, source: 'data:image/png;base64,iVBORw0KGgo=' } })),
     sessionChatRead: vi.fn<(scope: string, input: SessionChatRead) => Promise<BackendResult<SessionChatPage>>>(async () => {
@@ -140,7 +140,7 @@ function setup(items: readonly SessionChatItem[] = [], chatState = state, initia
   TestBed.configureTestingModule({
     providers: [
       SessionChatDrafts,
-      { provide: ELEVENEX_BRIDGE, useValue: bridge },
+      { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: bridge },
       {
         provide: BackendClientService,
         useValue: { state: connection },

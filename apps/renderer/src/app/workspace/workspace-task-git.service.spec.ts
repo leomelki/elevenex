@@ -1,8 +1,9 @@
+import type { BackendApi } from '@elevenex/shared';
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackendResult, ElevenexBridge, WorkspaceCommitPreview, WorkspaceGitSummary } from '@elevenex/shared';
-import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceTaskGitService } from './workspace-task-git.service';
@@ -19,8 +20,8 @@ function setup() {
   const task = signal({ state: 'ready', archivedAt: null });
   const nativeHidden = signal(false);
   const store = { taskSelection: selected, offline: signal(false), selected, selectedTask: task, selectedTaskHasActivity: signal(false), commitPanelAvailable: signal(true), reconcileTaskBranch: vi.fn() };
-  const bridge = { workspaceGit: vi.fn(async () => ok(summary)), workspaceGitAction: vi.fn(async () => ok(summary)), workspaceCommitPreview: vi.fn(async (): Promise<BackendResult<WorkspaceCommitPreview>> => ({ ok: true, value: preview })) } satisfies Pick<ElevenexBridge, 'workspaceGit' | 'workspaceGitAction' | 'workspaceCommitPreview'>;
-  TestBed.configureTestingModule({ providers: [WorkspaceTaskGitService, { provide: WorkspaceStore, useValue: store }, { provide: ELEVENEX_BRIDGE, useValue: bridge }, { provide: WindowVisibilityService, useValue: { nativeHidden } }, { provide: BackendClientService, useValue: { state: signal({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' } } }) } }] });
+  const bridge = { workspaceGit: vi.fn(async () => ok(summary)), workspaceGitAction: vi.fn(async () => ok(summary)), workspaceCommitPreview: vi.fn(async (): Promise<BackendResult<WorkspaceCommitPreview>> => ({ ok: true, value: preview })) } satisfies Pick<ElevenexBridge & BackendApi, 'workspaceGit' | 'workspaceGitAction' | 'workspaceCommitPreview'>;
+  TestBed.configureTestingModule({ providers: [WorkspaceTaskGitService, { provide: WorkspaceStore, useValue: store }, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: bridge }, { provide: WindowVisibilityService, useValue: { nativeHidden } }, { provide: BackendClientService, useValue: { state: signal({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' } } }) } }] });
   const git = TestBed.inject(WorkspaceTaskGitService); TestBed.tick();
   return { git, bridge, store, selected, task, nativeHidden };
 }

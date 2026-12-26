@@ -1,0 +1,23 @@
+import type { BackendApi } from '@elevenex/shared';
+import { HttpClient } from './client';
+import { createSessionChatApi } from './session-chat';
+import { createWorkspaceApi } from './workspace';
+import { createTaskReviewApi } from './task-review';
+import { invalidResponse, requestBackendJson } from './transport';
+
+export function createBackendApi(client: HttpClient): BackendApi {
+  return {
+    ...createWorkspaceApi(client),
+    ...createSessionChatApi(client),
+    ...createTaskReviewApi(client),
+    backendInfo(scope) {
+      return client.execute(scope, '/api/info', false, async (endpoint, signal) => {
+        const value = await requestBackendJson(endpoint, { path: '/api/info', limit: 16 * 1024 }, signal);
+        if (!value || typeof value !== 'object' || !('backendSha' in value)
+            || typeof value.backendSha !== 'string' || !/^[a-f0-9]{40}$/.test(value.backendSha))
+          throw invalidResponse();
+        return { backendSha: value.backendSha };
+      }, 20_000);
+    },
+  };
+}

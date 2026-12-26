@@ -30,6 +30,7 @@ import { desktopProfile } from './profile';
 import { RemoteArchiveCache } from './remote/archives';
 import { createBackendClient } from './backend-client/application';
 import { registerBackendClientIpc } from './backend-client/ipc';
+import { BackendGateway } from './backend-client/gateway';
 import type { CodeWindowContext, EnvironmentSelection } from '@elevenex/shared';
 import { MachineApplication } from './machines/application';
 import { MachinePreferences } from './machines/preferences';
@@ -109,6 +110,7 @@ const account = new ConnectDesktop(remote, remoteOptions, backend, join(userData
 const backendClient = createBackendClient(backend, remote,
   (windowId, snapshot) => sendToWindow(windowId, 'backend-client:changed', snapshot));
 const shellOrigin = devUrl ? new URL(devUrl).origin : APP_ORIGIN;
+let backendGateway: BackendGateway;
 const artefactFrames = new ArtefactFrames();
 let artefacts: ReturnType<typeof registerTaskArtefacts> | undefined;
 const code = new CodeSurfaces(backendClient.client, join(userData, 'code-runtimes'), join(rendererRoot, 'fonts'), (windowId, target, snapshot) => sendToWindow(windowId, 'code:changed', { target, state: snapshot }), (windowId, target) => sendToWindow(windowId, 'code:exit-requested', target), (context, configurationIdentity) => createWindow(context.selection, context, configurationIdentity), shellOrigin, artefactFrames);
@@ -185,7 +187,7 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
     }
   });
   if (!companion) state.attach(window);
-  const stopCodeFrames = code.attachWindow(window.webContents, devUrl);
+  const stopCodeFrames = code.attachWindow(window.webContents, devUrl, backendGateway);
   window.once('closed', stopCodeFrames);
   // Home is passive on launch. Restore domain context when a machine is chosen,
   // but do not open a saved SSH host merely because the app started.
@@ -330,14 +332,15 @@ void app.whenReady().then(async () => {
   app.once('will-quit', unregisterCode);
   artefacts = registerTaskArtefacts(backendClient.client, artefactFrames, trusted, shellOrigin);
   app.once('will-quit', artefacts.dispose);
-  const unregisterReview = registerTaskReview(backendClient.client, trusted,
+  const review = registerTaskReview(backendClient.client, trusted,
     (selection, configuration) => createWindow(selection, undefined, configuration, 'review'));
-  app.once('will-quit', unregisterReview);
+  app.once('will-quit', review.dispose);
   taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, 'browser'));
+  backendGateway = new BackendGateway(backendClient.client, trusted, shellOrigin, review.checkScope, taskBrowser.taskFinished);
   const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, {
     get owner() { return terminals.owner; },
     track: (endpoint, engine) => terminals.track(endpoint, engine),
-  }, terminalPreferences, app.isPackaged ? undefined : diagnostic => console.warn('Terminal stream interrupted:', diagnostic), taskBrowser.taskFinished);
+  }, terminalPreferences, app.isPackaged ? undefined : diagnostic => console.warn('Terminal stream interrupted:', diagnostic));
   const unregisterTerminalPorts = registerTerminalPorts(backendClient.client, remote, trusted, url => shell.openExternal(url), url => clipboard.writeText(url));
   app.once('will-quit', () => { unregisterClient(); unregisterTerminalPorts(); });
   const unregisterRemote = registerRemoteIpc(remote, backend, trusted);

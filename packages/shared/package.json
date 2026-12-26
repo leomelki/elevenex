@@ -3,6 +3,10 @@
   "version": "0.0.0",
   "private": true,
   "exports": {
+    "./backend-http": {
+      "types": "./dist/backend-http/index.d.ts",
+      "default": "./dist/backend-http/index.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"

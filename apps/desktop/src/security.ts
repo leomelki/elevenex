@@ -1,6 +1,8 @@
 import { resolve, relative, extname, isAbsolute } from 'node:path';
 
 export const APP_ORIGIN = 'app://elevenex';
+/** Virtual origin served by the shell session. Chromium gets no loopback access. */
+export const BACKEND_ORIGIN = 'https://backend.elevenex.invalid';
 
 export function isAppUrl(value: string, devUrl?: string): boolean {
   try {
@@ -35,7 +37,7 @@ export function contentSecurityPolicy(devUrl?: string): string {
     "font-src 'self'",
     "img-src 'self' data:",
     "media-src 'self' data:",
-    `connect-src ${connect}`,
+    `connect-src ${connect} ${BACKEND_ORIGIN}`,
     "base-uri 'self'",
     "object-src 'none'",
     "frame-src https://*.code.elevenex.invalid https://*.invalid",

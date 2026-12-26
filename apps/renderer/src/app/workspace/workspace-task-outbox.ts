@@ -1,5 +1,5 @@
 import { signal } from '@angular/core';
-import type { ElevenexBridge, SavedWaitingTask } from '@elevenex/shared';
+import type { WorkspaceApi, SavedWaitingTask } from '@elevenex/shared';
 import type { WorkspaceWritingJournal } from './workspace-writing-journal';
 import type { CreatedTask } from '../tasks';
 
@@ -21,7 +21,7 @@ export class WorkspaceTaskOutbox {
   private readonly editing = new Map<string, WaitingTask>();
   private working = false;
   private disposed = false;
-  constructor(private readonly bridge: Pick<ElevenexBridge, 'workspaceProject' | 'workspaceCreateTask' | 'workspaceSetStage'> & Partial<Pick<ElevenexBridge, 'workspaceTaskRequest'>>,
+  constructor(private readonly api: Pick<WorkspaceApi, 'workspaceProject' | 'workspaceCreateTask' | 'workspaceSetStage'> & Partial<Pick<WorkspaceApi, 'workspaceTaskRequest'>>,
     private readonly valid: (scope: string) => boolean, private readonly changed: () => Promise<void>, private readonly journal?: WorkspaceWritingJournal | null) {}
 
   enqueue(item: Omit<WaitingTask, 'status'>): boolean {
@@ -41,9 +41,9 @@ export class WorkspaceTaskOutbox {
   }
   async check(scope: string, id: string): Promise<boolean> {
     const item = this.items().find(item => item.id === id && item.status === 'unknown');
-    if (!item || !this.current(scope) || !this.bridge.workspaceTaskRequest) return false;
+    if (!item || !this.current(scope) || !this.api.workspaceTaskRequest) return false;
     try {
-      const reply = await this.bridge.workspaceTaskRequest(scope, { repoId: item.repoId, requestId: item.id });
+      const reply = await this.api.workspaceTaskRequest(scope, { repoId: item.repoId, requestId: item.id });
       if (!this.current(scope)) return false;
       if (reply.ok && reply.value.task) { this.records.update(items => items.filter(entry => entry.id !== id)); await this.persist(); await this.changed(); return true; }
       else this.update(id, { error: reply.ok ? 'No task has been recorded for this request yet. Nothing is retried automatically. Check again before creating another.' : reply.error.message });
@@ -78,7 +78,7 @@ export class WorkspaceTaskOutbox {
           if (refreshNeeded) { refreshNeeded = false; await this.changed(); continue; }
           break;
         }
-        const detail = await this.bridge.workspaceProject(scope, candidate.projectId);
+        const detail = await this.api.workspaceProject(scope, candidate.projectId);
         if (!this.current(scope)) break;
         const item = this.items().find(entry => entry.id === candidate.id && entry.status === 'waiting');
         if (!item) continue;
@@ -91,13 +91,13 @@ export class WorkspaceTaskOutbox {
         if (!await this.persist()) { this.update(item.id, { status: 'failed', error: 'Could not safely save this request. Nothing was sent.' }); break; }
         if (!this.current(scope)) { if (!this.disposed) this.update(item.id, { status: 'waiting' }); break; }
         try {
-          const result = await this.bridge.workspaceCreateTask(scope, { repoId: item.repoId, name: item.draft.title, branchName: item.draft.branch,
+          const result = await this.api.workspaceCreateTask(scope, { repoId: item.repoId, name: item.draft.title, branchName: item.draft.branch,
             mode: item.draft.existing ? 'existing' : 'new', ...(item.draft.base ? { baseRef: item.draft.base } : {}), requestId: item.id });
           if (this.disposed) break;
           if (result.ok) {
             refreshNeeded = true;
             if (item.planned && this.current(scope)) {
-              const stage = await this.bridge.workspaceSetStage(scope, { taskId: result.value.id, stage: 'planned' });
+              const stage = await this.api.workspaceSetStage(scope, { taskId: result.value.id, stage: 'planned' });
               if (!stage.ok) { this.update(item.id, { status: 'failed', error: 'The task was created. Its planned stage could not be confirmed; check the task before changing it.' }); continue; }
             }
             this.records.update(items => items.filter(entry => entry.id !== item.id)); void this.persist();

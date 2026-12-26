@@ -1,5 +1,5 @@
 import { SESSION_CHAT_STREAM_FRAME_BYTES, type SessionChatWatch } from '@elevenex/shared';
-import { chatObject, parseChatPageWindow, parseChatState } from './session-chat-validation';
+import { chatObject, parseChatPageWindow, parseChatState } from '@elevenex/shared/backend-http';
 import { invalidResponse } from './transport';
 
 export function chatEventId(value: unknown): value is string {

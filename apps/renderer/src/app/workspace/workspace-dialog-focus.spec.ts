@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NewProjectComponent } from '../projects';
 import { NewTaskComponent, TaskHeaderComponent } from '../tasks';
 import { ModalLayerComponent } from '../ui';
-import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceTaskHeaderComponent } from './workspace-task-header.component';
 import { WorkspaceTaskGitService } from './workspace-task-git.service';
@@ -46,7 +46,7 @@ describe('workspace dialog focus and native submission', () => {
       loading: () => false, busy: signal<string | null>(null), error: signal<string | null>(null), pullError: () => null,
       perform: vi.fn(async () => true),
     };
-    TestBed.configureTestingModule({ providers: [{ provide: WorkspaceStore, useValue: store }, { provide: ELEVENEX_BRIDGE, useValue: {} }] });
+    TestBed.configureTestingModule({ providers: [{ provide: WorkspaceStore, useValue: store }, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: {} }] });
     TestBed.overrideComponent(WorkspaceTaskHeaderComponent, { set: { providers: [{ provide: WorkspaceTaskGitService, useValue: git }] } });
     const fixture = TestBed.createComponent(WorkspaceTaskHeaderComponent); fixture.detectChanges(); await fixture.whenStable();
     fixture.debugElement.query(By.directive(TaskHeaderComponent)).injector.get(TaskHeaderComponent).branchRename.emit('work');
@@ -77,7 +77,7 @@ for (const uncommitted of [0, 2]) it(`checks authoritative work before ${uncommi
   };
   const bridge = { workspaceClosePreview: vi.fn(async () => ({ ok: true, value: { taskId: 1, sessions: 1, running: 0, unpushed: 0, uncommitted, terminals: 0, actions: 0 } })) };
   const git = { summary: () => undefined, commitPreview: () => null, uncertain: () => false, state: () => undefined, loading: () => false, busy: () => null, error: () => null, pullError: () => null };
-  TestBed.configureTestingModule({ providers: [{ provide: WorkspaceStore, useValue: store }, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
+  TestBed.configureTestingModule({ providers: [{ provide: WorkspaceStore, useValue: store }, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
   TestBed.overrideComponent(WorkspaceTaskHeaderComponent, { set: { providers: [{ provide: WorkspaceTaskGitService, useValue: git }] } });
   const fixture = TestBed.createComponent(WorkspaceTaskHeaderComponent); fixture.detectChanges();
   fixture.debugElement.query(By.directive(TaskHeaderComponent)).injector.get(TaskHeaderComponent).closeRequested.emit();

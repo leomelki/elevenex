@@ -4,7 +4,7 @@ import type {
   SessionChatChangeSummary,
   SessionChatChangedFile,
   SessionChatChangeLine,
-} from "@elevenex/shared";
+} from "../session-chat";
 import { chatObject, chatText, invalid } from "./session-chat-values";
 
 const count = (value: unknown): number => {

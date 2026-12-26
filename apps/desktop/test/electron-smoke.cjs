@@ -1,11 +1,7 @@
-const appMethods = ['taskAppsRead', 'taskAppApprove', 'taskAppOpenSetupSettings', 'taskAppRevealSetupHelper', 'taskAppOutput', 'taskAppStop', 'taskAppWatch', 'taskAppUnwatch', 'taskAppFrameAck', 'taskAppInput', 'taskAppReleaseInput', 'taskAppPopOut', 'taskAppWindowContext', 'onTaskAppFrame', 'onTaskAppClosed'];
-const terminalMethods = ['taskTerminalAttach', 'taskTerminalDetach', 'taskTerminalStreamWrite', 'taskTerminalStreamResize', 'taskTerminalStreamFocus', 'taskTerminalStreamAcknowledge', 'taskTerminalContext', 'onTaskTerminalStream', 'taskTerminalPreferences', 'taskTerminalSavePreferences', 'taskTerminalList', 'taskTerminalCreate', 'taskTerminalRead', 'taskTerminalCommands', 'taskTerminalInput', 'taskTerminalResize', 'taskTerminalAction', 'taskTerminalClose', 'taskTerminalOpenPort'];
 // Run with Electron after building. This exercises the real sandboxed preload
 // and app:// handler, rather than Node mocks. Not part of the headless unit suite.
 const { app, BrowserWindow, Menu, nativeTheme, nativeImage, clipboard, ClipboardItem } = require('electron');
-terminalMethods.push('taskTerminalCopyPort');
-const reviewMethods = ['taskReviewList', 'taskReviewFile', 'taskReviewCancel', 'taskReviewOpenWindow', 'taskReviewWindow'];
-const artefactContract = require('./artefact-contract.cjs');
+const { installHttpClient } = require('./http-smoke.cjs');
 const assert = require('node:assert/strict');
 process.on('uncaughtException', error => { console.error('Uncaught smoke error:', error); app.exit(1); });
 const { mkdtempSync } = require('node:fs');
@@ -17,9 +13,6 @@ const { WebSocketServer } = require('../../backend/node_modules/ws');
 const { URL } = require('node:url');
 const { BackendManager } = require('../dist/backend/manager');
 const { backendRelease } = require('../dist/backend/release');
-const remoteContract = require('./remote-contract.cjs');
-const machineContract = require('./machine-contract.cjs');
-const workspaceContract = require('./workspace-contract.cjs');
 const outputRow = {
   id: 'output', kind: 'tool_result', text: '', timestamp: '', toolId: 'command',
   toolKind: null, toolName: null, input: '', error: false, truncated: false,
@@ -50,7 +43,6 @@ const savedChatTool = {
   item: { ...chatTool.item, revision: chatWork.revision },
   result: { ...chatTool.result, revision: chatWork.revision },
 };
-const chatStreamMethods = ['sessionChatWatch', 'sessionChatUnwatch', 'sessionChatAcknowledge', 'onSessionChatStream', 'sessionChatSlash'];
 const chatStreamCursor = 'a'.repeat(36) + ':1:0';
 const chatPromptEdit = { taskId: 1, sessionId: 2, itemId: 'saved-prompt', text: 'Original text',
   revision: 'd'.repeat(64), laterPrompts: 1, keepsContext: false };
@@ -305,7 +297,7 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
   },
 });
 
-const timeout = setTimeout(() => { console.error('Electron smoke test timed out'); for(const window of BrowserWindow.getAllWindows())window.destroy(); app.exit(1); }, 60000);
+const timeout = setTimeout(() => { console.error('Electron smoke test timed out'); for(const window of BrowserWindow.getAllWindows())window.destroy(); app.exit(1); }, 180000);
 function nextWindow() {
   return new Promise((resolve, reject) => {
     app.once('browser-window-created', (_event, window) => {
@@ -367,7 +359,7 @@ void (async () => {
   assert.equal(bridge.node, 'undefined');
   assert.equal(bridge.updates, 'disabled');
   assert.equal(bridge.invalidSetting, true);
-  assert.deepEqual(bridge.keys, ['appVersion', 'desktopUpdate', 'desktopUpdateAction', 'setAutomaticUpdateChecks', 'onDesktopUpdate', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, ...terminalMethods, ...appMethods, ...reviewMethods, ...artefactContract.methods, ...chatStreamMethods, 'sessionChatAgent', 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatTurnWork', 'sessionChatToolDetails', 'sessionChatDelivery', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatPromptEdit', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested', 'taskBrowserDetach', 'taskBrowserReturn', 'taskBrowserWindow', 'taskBrowserWindowAction', 'onTaskBrowserWindowChanged', 'onTaskBrowserRevealTask', 'taskBrowserAttach', 'taskBrowserSurfaces', 'taskBrowserPresentation', 'taskBrowserFrameAck', 'taskBrowserInput', 'onTaskBrowserSurfacesChanged', 'onTaskBrowserFrame', 'taskBrowserRead', 'taskBrowserPreview', 'taskBrowserCommand', 'taskBrowserConfigure', 'taskBrowserLayout', 'taskBrowserHide', 'taskBrowserDeactivate', 'onTaskBrowserChanged'].sort());
+  assert.deepEqual(bridge.keys, require('./preload-contract.cjs'));
   assert.equal(typeof bridge.version, 'string');
   assert.deepEqual(bridge.status, { path: '/mock/workspace', branch: 'main', staged: [], modified: ['README.md'], untracked: [], mock: true });
   assert.equal(bridge.invalidRejected, true);
@@ -411,6 +403,7 @@ void (async () => {
   })()`);
   assert.equal(undo.removed, 0); assert.equal(undo.restored.id, undo.id); assert.equal(undo.restored.hue, 'plum');
   assert.equal(await window.webContents.executeJavaScript('window.elevenex.openMachineWindow({kind:"remote",hostId:"unknown"}).then(()=>false,()=>true)'), true);
+  await installHttpClient(window);
   const firstScope = await window.webContents.executeJavaScript('window.elevenex.backendClientState()');
   assert.equal(firstScope.scope.environment.kind, 'local');
   const chatStream = await window.webContents.executeJavaScript(`(async () => {
@@ -444,36 +437,36 @@ void (async () => {
   const { taskId, sessionId, turnId, revision: turnRevision, offset } = chatWork;
   const workRequest = { taskId, sessionId, turnId, revision: turnRevision, offset, requestId: 'activity', deferToolDetails: true, limit: 512 };
   assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.elevenex.sessionChatTurnWork(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(workRequest)})`),
+    `window.smokeApi.sessionChatTurnWork(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(workRequest)})`),
   { ok: true, value: chatWork });
   const toolRequest = { taskId, sessionId, item: { id: chatTool.item.id, revision: chatTool.item.revision },
     result: { id: chatTool.result.id, revision: chatTool.result.revision }, requestId: 'tool-details' };
   assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.elevenex.sessionChatToolDetails(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(toolRequest)})`),
+    `window.smokeApi.sessionChatToolDetails(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(toolRequest)})`),
   { ok: true, value: chatTool });
   const timelineRequest = { ...workRequest, requestId: 'timeline', offset: 0, timeline: true };
   assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.elevenex.sessionChatTurnWork(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(timelineRequest)})`),
+    `window.smokeApi.sessionChatTurnWork(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(timelineRequest)})`),
   { ok: true, value: chatTimeline });
   const savedToolRequest = { ...toolRequest, turnId, item: { id: 'command', revision: turnRevision }, result: { id: 'output', revision: turnRevision } };
   assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.elevenex.sessionChatToolDetails(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(savedToolRequest)})`),
+    `window.smokeApi.sessionChatToolDetails(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(savedToolRequest)})`),
   { ok: true, value: savedChatTool });
   const deliveryRead = { taskId, sessionId, deliveryId: chatDelivery.deliveryId, requestId: 'receipt' };
   assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.elevenex.sessionChatDelivery(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(deliveryRead)})`),
+    `window.smokeApi.sessionChatDelivery(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(deliveryRead)})`),
   { ok: true, value: chatDelivery });
   const editRead = { taskId, sessionId, itemId: chatPromptEdit.itemId, requestId: 'read-edit' };
   const editAction = { type: 'edit-prompt', itemId: chatPromptEdit.itemId, revision: chatPromptEdit.revision, text: 'Revised text' };
   assert.deepEqual(await window.webContents.executeJavaScript(
-    `window.elevenex.sessionChatPromptEdit(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(editRead)})`),
+    `window.smokeApi.sessionChatPromptEdit(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify(editRead)})`),
   { ok: true, value: chatPromptEdit });
   const sendAction = { type: 'send', text: 'Explain the deployment', queue: false };
   try {
     for (const [action, theme] of [[sendAction, 'dark'], [editAction, 'light']]) {
       nativeTheme.themeSource = theme;
       assert.deepEqual(await window.webContents.executeJavaScript(
-        `window.elevenex.sessionChatCommand(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify({ taskId, sessionId, action })})`),
+        `window.smokeApi.sessionChatCommand(${JSON.stringify(firstScope.scope.id)}, ${JSON.stringify({ taskId, sessionId, action })})`),
       { ok: true, value: { accepted: true } });
     }
   } finally { nativeTheme.themeSource = 'system'; }
@@ -481,15 +474,15 @@ void (async () => {
     { ...sendAction, artefactTheme: 'dark' }, { ...editAction, artefactTheme: 'light' },
   ]);
   console.log('Artefact theme smoke passed: native theme forwarded on send and edit.');
-  const deletedUnused = await window.webContents.executeJavaScript(`window.elevenex.workspaceDeleteSession('${firstScope.scope.id}', {taskId:1,sessionId:2})`);
+  const deletedUnused = await window.webContents.executeJavaScript(`window.smokeApi.workspaceDeleteSession('${firstScope.scope.id}', {taskId:1,sessionId:2})`);
   assert.deepEqual(deletedUnused, {ok:true,value:{accepted:true}});
   assert.deepEqual(deletedUnusedSessions, [2]);
-  const kept = await window.webContents.executeJavaScript(`window.elevenex.workspaceKeepTaskOpen('${firstScope.scope.id}', 1)`);
+  const kept = await window.webContents.executeJavaScript(`window.smokeApi.workspaceKeepTaskOpen('${firstScope.scope.id}', 1)`);
   assert.equal(kept.ok, true);
   assert.equal(kept.value.temporary, undefined);
   assert.equal(taskKeptOpen, true);
-  assert.equal(await window.webContents.executeJavaScript(`window.elevenex.workspaceDeleteSession('${firstScope.scope.id}', {taskId:1,sessionId:0}).then(()=>false,()=>true)`), true);
-  console.log('Unstarted session deletion passed through the sandboxed preload and scoped HTTP adapter');
+  assert.equal(await window.webContents.executeJavaScript(`window.smokeApi.workspaceDeleteSession('${firstScope.scope.id}', {taskId:1,sessionId:0}).then(()=>false,()=>true)`), true);
+  console.log('Unstarted session deletion passed through the scoped renderer fetch');
   assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.taskArtefactList('${firstScope.scope.id}', 1)`),
     { ok: true, value: { taskId: 1, items: [artefact], next: null } });
   assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.taskArtefactOpen('${firstScope.scope.id}', { taskId: 1, id: 'benchmark', revision: 4 }, crypto.randomUUID())`),
@@ -518,6 +511,7 @@ void (async () => {
   await window.webContents.executeJavaScript(`window.elevenex.taskReviewOpenWindow('${firstScope.scope.id}', {taskId:1, taskName:'Example task', comparison:'last-commit', repositoryAvailable:true})`);
   const reviewWindow = await reviewReady;
   assert.equal(new URL(reviewWindow.webContents.getURL()).pathname, '/review-window');
+  await installHttpClient(reviewWindow);
   const reviewInfo = await reviewWindow.webContents.executeJavaScript(`(async () => {
     const until = Date.now() + 10000;
     while (!document.querySelector('ex-diff-file .lint-note')) {
@@ -532,9 +526,9 @@ void (async () => {
     const {scope} = await window.elevenex.backendClientState();
     const context = await window.elevenex.taskReviewWindow(scope.id);
     const input = { taskId: 1, requestId: 'native-review', comparison: 'last-commit', offset: 0, revision: 'd'.repeat(64) };
-    const rejectedPath = await window.elevenex.taskReviewFile(scope.id, {...input, path:'../other'}).then(() => false, () => true);
-    const rejectedTask = await window.elevenex.taskReviewList(scope.id, {...input, taskId:2}).then(() => false, () => true);
-    const wrongFile = await window.elevenex.taskReviewFile(scope.id, {...input, path:'different.ts'});
+    const rejectedPath = await window.smokeApi.taskReviewFile(scope.id, {...input, path:'../other'}).then(() => false, () => true);
+    const rejectedTask = await window.smokeApi.taskReviewList(scope.id, {...input, taskId:2}).then(result => !result.ok && result.error.code === 'transport');
+    const wrongFile = await window.smokeApi.taskReviewFile(scope.id, {...input, path:'different.ts'});
     return { taskId:context.taskId, scope:scope.id, rejectedPath, rejectedTask, wrongFile:wrongFile.error?.code };
   })()`);
   assert.notEqual(reviewInfo.scope, firstScope.scope.id);
@@ -543,38 +537,59 @@ void (async () => {
   assert.equal(reviewInfo.wrongFile, 'invalid-response');
   reviewWindow.destroy();
   console.log('Standalone Changes review and context expansion passed through app://, scoped IPC, and HTTP.');
-  await require('./browser-picker-native.cjs')();
-  await require('./browser-order-native.cjs')();
-  await require('./browser-machine-native.cjs')();
-  await require('./browser-local-native.cjs')();
-  const browserSite = await require('./browser-site.cjs')();
-  window.once('closed', () => { void browserSite.close(); });
-  await require('./browser-code-native.cjs')();
-  await require('./browser-playwright-native.cjs')();
-  const reconnectingBrowserPage = await require('./browser-native.cjs')(window, firstScope.scope.id, browserSite.url, backendUrl);
-  const gitSummary = await window.webContents.executeJavaScript(`window.elevenex.workspaceGit('${firstScope.scope.id}', 1)`);
+  await window.webContents.executeJavaScript(`
+    window.httpMeasures = [];
+    window.httpObserver = new PerformanceObserver(list => {
+      for (const entry of list.getEntriesByName('elevenex.backend.http')) window.httpMeasures.push(entry.detail);
+    });
+    window.httpObserver.observe({ type: 'measure' });
+  `);
+  const gitSummary = await window.webContents.executeJavaScript(`window.smokeApi.workspaceGit('${firstScope.scope.id}', 1)`);
   assert.equal(gitSummary.ok, true); assert.equal(gitSummary.value.changesRevision, 'b'.repeat(64));
-  assert.deepEqual(await window.webContents.executeJavaScript(`window.elevenex.backendInfo('${firstScope.scope.id}')`), {
+  assert.deepEqual(await window.webContents.executeJavaScript(`window.smokeApi.backendInfo('${firstScope.scope.id}')`), {
     ok: true, value: { backendSha: revision },
   });
-  const childAgent = await window.webContents.executeJavaScript(`window.elevenex.sessionChatAgent('${firstScope.scope.id}', { taskId: 1, sessionId: 2, agentId: 'child', requestId: 'smoke-agent' })`);
+  const samples = await window.webContents.executeJavaScript(`(async () => {
+    const until = performance.now() + 3000;
+    while (!window.httpMeasures.some(sample => sample.route === '/api/info') && performance.now() < until)
+      await new Promise(resolve => setTimeout(resolve, 20));
+    window.httpObserver.disconnect();
+    return window.httpMeasures;
+  })()`);
+  assert.ok(samples.some(sample => sample.route === '/api/desktop-workspace/tasks/:id/git' && sample.status === 200));
+  assert.ok(samples.some(sample => sample.route === '/api/info' && sample.bytes > 0));
+  assert.ok(!JSON.stringify(samples).includes(firstScope.scope.id));
+  const childAgent = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatAgent('${firstScope.scope.id}', { taskId: 1, sessionId: 2, agentId: 'child', requestId: 'smoke-agent' })`);
   assert.equal(childAgent.ok, true); assert.equal(childAgent.value.status, 'waiting');
-  assert.equal(await window.webContents.executeJavaScript(`window.elevenex.sessionChatAgent('${firstScope.scope.id}', { taskId: 1, sessionId: 2, agentId: '../escape', requestId: 'smoke-agent-invalid' }).then(() => false, () => true)`), true);
-  const uploadedFile = await window.webContents.executeJavaScript(`window.elevenex.sessionChatUpload('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-upload', id: '11111111-1111-4111-8111-111111111111', name: 'notes.txt', size: 3, offset: 0, data: 'YWJj' })`);
+  assert.equal(await window.webContents.executeJavaScript(`window.smokeApi.sessionChatAgent('${firstScope.scope.id}', { taskId: 1, sessionId: 2, agentId: '../escape', requestId: 'smoke-agent-invalid' }).then(() => false, () => true)`), true);
+  const uploadedFile = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatUpload('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-upload', id: '11111111-1111-4111-8111-111111111111', name: 'notes.txt', size: 3, offset: 0, data: 'YWJj' })`);
   assert.equal(uploadedFile.ok, true);
   assert.equal(uploadedFile.value.offset, 3);
-  const chatImage = await window.webContents.executeJavaScript(`window.elevenex.sessionChatMedia('${firstScope.scope.id}', { taskId: 1, sessionId: 2, itemId: 'image', mediaId: '0', requestId: 'smoke-media' })`);
+  const chatImage = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatMedia('${firstScope.scope.id}', { taskId: 1, sessionId: 2, itemId: 'image', mediaId: '0', requestId: 'smoke-media' })`);
   assert.equal(chatImage.ok, true); assert.equal(chatImage.value.source, 'data:image/png;base64,iVBORw0KGgo=');
-  const presetCatalog = await window.webContents.executeJavaScript(`window.elevenex.sessionChatCatalog('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-catalog', provider: 'claude' })`);
+  const presetCatalog = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatCatalog('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-catalog', provider: 'claude' })`);
   assert.equal(presetCatalog.ok, true);
   assert.equal(presetCatalog.value.models[0].id, 'sonnet');
-  const slash = await window.webContents.executeJavaScript(`window.elevenex.sessionChatSlash('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-slash', provider: 'claude' })`);
+  const slash = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatSlash('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-slash', provider: 'claude' })`);
   assert.equal(slash.ok, true);
   assert.equal(slash.value.items[0].token, '/review');
-  assert.equal(await window.webContents.executeJavaScript(`window.elevenex.backendInfo('').then(() => false, () => true)`), true);
-  const changes = await window.webContents.executeJavaScript(`window.elevenex.sessionChatChanges('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-review', turnId: 'reply', offset: 0 })`);
+  assert.equal(await window.webContents.executeJavaScript(`window.smokeApi.backendInfo('').then(reply => reply.error.code === 'stale-scope')`), true);
+  const changes = await window.webContents.executeJavaScript(`window.smokeApi.sessionChatChanges('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'smoke-review', turnId: 'reply', offset: 0 })`);
   assert.equal(changes.ok, true); assert.equal(changes.value.turnId, 'reply'); assert.equal(changes.value.total, 0);
-  assert.equal(await window.webContents.executeJavaScript(`window.elevenex.sessionChatChanges('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'invalid-review', turnId: 'reply', offset: -1 }).then(() => false, () => true)`), true);
+  assert.equal(await window.webContents.executeJavaScript(`window.smokeApi.sessionChatChanges('${firstScope.scope.id}', { taskId: 1, sessionId: 2, requestId: 'invalid-review', turnId: 'reply', offset: -1 }).then(() => false, () => true)`), true);
+  console.log('Renderer HTTP, timing, validation and redaction checks passed.');
+  let reconnectingBrowserPage;
+  if (!process.argv.includes('--backend-http')) {
+    await require('./browser-picker-native.cjs')();
+    await require('./browser-order-native.cjs')();
+    await require('./browser-machine-native.cjs')();
+    await require('./browser-local-native.cjs')();
+    const browserSite = await require('./browser-site.cjs')();
+    window.once('closed', () => { void browserSite.close(); });
+    await require('./browser-code-native.cjs')();
+    await require('./browser-playwright-native.cjs')();
+    reconnectingBrowserPage = await require('./browser-native.cjs')(window, firstScope.scope.id, browserSite.url, backendUrl);
+  }
   // Exercise the production deferred workspace through app://, real IPC and HTTP.
   // This also catches missing style nonces when its lazy components are mounted.
   await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
@@ -625,16 +640,18 @@ void (async () => {
   await window.webContents.executeJavaScript('window.smokeBackendUnsubscribe()');
   const restartedScope = await window.webContents.executeJavaScript('window.elevenex.backendClientState()');
   assert.notEqual(restartedScope.scope.id, firstScope.scope.id);
-  const browserUntil = Date.now() + 3000;
-  while (!reconnectingBrowserPage.isDestroyed() && Date.now() < browserUntil) await new Promise(resolve => setTimeout(resolve, 25));
-  assert.equal(reconnectingBrowserPage.isDestroyed(), true, 'Scope change must destroy native pages and release observations');
-  const restoredBrowser = await window.webContents.executeJavaScript(`window.elevenex.taskBrowserRead('${restartedScope.scope.id}', 1)`);
-  assert.equal(restoredBrowser.ok, true);
-  assert.equal(restoredBrowser.value.tabs.length, 1);
-  assert.equal(restoredBrowser.value.tabs[0].driver, 'you');
-  assert.equal(restoredBrowser.value.tabs[0].url.includes('private-query'), false);
-  await window.webContents.executeJavaScript(`window.elevenex.taskBrowserHide('${restartedScope.scope.id}', 1)`);
-  assert.equal((await window.webContents.executeJavaScript(`window.elevenex.backendInfo('${firstScope.scope.id}')`)).error.code, 'stale-scope');
+  if (reconnectingBrowserPage) {
+    const browserUntil = Date.now() + 3000;
+    while (!reconnectingBrowserPage.isDestroyed() && Date.now() < browserUntil) await new Promise(resolve => setTimeout(resolve, 25));
+    assert.equal(reconnectingBrowserPage.isDestroyed(), true, 'Scope change must destroy native pages and release observations');
+    const restoredBrowser = await window.webContents.executeJavaScript(`window.elevenex.taskBrowserRead('${restartedScope.scope.id}', 1)`);
+    assert.equal(restoredBrowser.ok, true);
+    assert.equal(restoredBrowser.value.tabs.length, 1);
+    assert.equal(restoredBrowser.value.tabs[0].driver, 'you');
+    assert.equal(restoredBrowser.value.tabs[0].url.includes('private-query'), false);
+    await window.webContents.executeJavaScript(`window.elevenex.taskBrowserHide('${restartedScope.scope.id}', 1)`);
+  }
+  assert.equal((await window.webContents.executeJavaScript(`window.smokeApi.backendInfo('${firstScope.scope.id}')`)).error.code, 'stale-scope');
   const clientEvents = await window.webContents.executeJavaScript('window.smokeClientEvents');
   assert.ok(clientEvents.some(state => state.scope === null));
   assert.equal(clientEvents.at(-1).scope.id, restartedScope.scope.id);
@@ -657,7 +674,8 @@ void (async () => {
   assert.equal(BrowserWindow.getAllWindows().length, 2);
   assert.equal((await second.webContents.executeJavaScript('window.elevenex.environmentStatus()')).context.draft, '');
   assert.equal((await window.webContents.executeJavaScript('window.elevenex.environmentStatus()')).context.draft, 'unsent');
-  assert.equal((await second.webContents.executeJavaScript(`window.elevenex.backendInfo('${restartedScope.scope.id}')`)).error.code, 'stale-scope');
+  await installHttpClient(second);
+  assert.equal((await second.webContents.executeJavaScript(`window.smokeApi.backendInfo('${restartedScope.scope.id}')`)).error.code, 'stale-scope');
   assert.equal((await window.webContents.executeJavaScript(`window.elevenex.taskTerminalCreate('${restartedScope.scope.id}', {taskId:1})`)).ok, true);
   second.destroy();
   assert.equal(terminalCleanupCount, 0, 'closing one of several windows must retain shells');

@@ -3,6 +3,7 @@ import { BrowserWindow, nativeTheme, dialog, shell, type WebContents } from 'ele
 import { createHash } from 'node:crypto';
 import type { BackendResult, CodeAction, CodeBounds, CodePresentation, CodeOpenFile, CodeSurfaceState, CodeTarget, CodeWindowContext, EnvironmentSelection } from '@elevenex/shared';
 import type { BackendClient } from '../backend-client/client';
+import type { BackendGateway } from '../backend-client/gateway';
 import { requestBackendJson } from '../backend-client/transport';
 import { CodeArtifact } from './artifact';
 import { CodeProtocol } from './protocol';
@@ -35,8 +36,8 @@ export class CodeSurfaces {
     this.artifact = new CodeArtifact(root);
     nativeTheme.on('updated', this.themeChanged);
   }
-  attachWindow(contents: WebContents, devUrl?: string): () => void {
-    this.router ??= new CodeFrameRouter(contents.session, devUrl, this.artefactFrames);
+  attachWindow(contents: WebContents, devUrl?: string, backend?: BackendGateway): () => void {
+    this.router ??= new CodeFrameRouter(contents.session, devUrl, this.artefactFrames, backend);
     const stopRouting = this.router.attach(contents);
     const failed = () => {
       for (const surface of this.surfaces.values()) if (surface.owner === contents.id) {

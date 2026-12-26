@@ -1,7 +1,8 @@
+import type { BackendApi } from '@elevenex/shared';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BackendClientState, BackendResult, ElevenexBridge, WorkspaceCreateTask, WorkspacePage, WorkspaceProject, WorkspaceProjectDetail, WorkspaceSession, WorkspaceSessionPage, WorkspaceSessionQuery, WorkspaceTask, WorkspaceTaskRecovery, WorkspaceViewState } from '@elevenex/shared';
-import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { SessionChatDrafts } from '../session-chat/session-chat-drafts';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceDialogsComponent } from './workspace-dialogs.component';
@@ -26,14 +27,14 @@ function setup(history = false) {
     saveEnvironmentContext: vi.fn(async (context: import('@elevenex/shared').EnvironmentContext, selection: import('@elevenex/shared').EnvironmentSelection) => ({ selection, context, connection: null, challenge: null, forwards: [] })),
     backendClientState: vi.fn(async () => ({ revision: 1, scope: { id: 'scope', environment: { kind: 'local' as const } } })),
     onBackendClientChanged: vi.fn((fn: (state: BackendClientState) => void) => { listener = fn; return vi.fn(); }),
-    workspaceProjects: vi.fn<ElevenexBridge['workspaceProjects']>(async () => ok(page([project]))),
+    workspaceProjects: vi.fn<BackendApi['workspaceProjects']>(async () => ok(page([project]))),
     workspaceProjectNameAvailability: vi.fn(async (scope: string, name: string) => { void scope; void name; return ok({ available: true }); }),
     workspaceTasks: vi.fn(async (scope: string, query: import('@elevenex/shared').WorkspaceTaskQuery) => { void scope; void query; return ok(page([task])); }),
     workspaceSessions: vi.fn<(scope: string, query: WorkspaceSessionQuery) => Promise<BackendResult<WorkspaceSessionPage>>>(async (_scope, query) => ok(page(query.state === 'archived' ? [] : [session]))),
     workspaceProject: vi.fn(async () => ok(detail)),
     workspaceCreateProject: vi.fn(async () => ok(detail)),
     workspaceFolders: vi.fn(async (): Promise<BackendResult<readonly import('@elevenex/shared').WorkspaceFolder[]>> => ok([])),
-    workspaceBranches: vi.fn<ElevenexBridge['workspaceBranches']>(async () => ok([{ name: 'main', current: false, isDefault: true, defaultBase: 'main', heldTaskName: null }])),
+    workspaceBranches: vi.fn<BackendApi['workspaceBranches']>(async () => ok([{ name: 'main', current: false, isDefault: true, defaultBase: 'main', heldTaskName: null }])),
     workspaceCreateTask: vi.fn<(scope: string, input: WorkspaceCreateTask) => Promise<BackendResult<WorkspaceTask>>>(async () => ok({ ...task, state: 'preparing' })),
     workspaceTask: vi.fn(async (): Promise<BackendResult<WorkspaceTask>> => ok(task)),
     workspaceRetryTask: vi.fn<(scope: string, taskId: number, recovery?: WorkspaceTaskRecovery) => Promise<BackendResult<WorkspaceTask>>>(async () => ok(task)),
@@ -42,15 +43,15 @@ function setup(history = false) {
     workspaceRestoreSession: vi.fn(async (): Promise<BackendResult<WorkspaceSession>> => ok({...session, status:'stopped'})),
     workspaceCreateSession: vi.fn(async (): Promise<BackendResult<WorkspaceSession>> => ok({ ...session, id: 6 })),
     workspaceSetStage: vi.fn(async () => ok(task)),
-    workspaceKeepTaskOpen: vi.fn<ElevenexBridge['workspaceKeepTaskOpen']>(async () => ok(task)),
+    workspaceKeepTaskOpen: vi.fn<BackendApi['workspaceKeepTaskOpen']>(async () => ok(task)),
     workspaceFinishTask: vi.fn(async (): Promise<BackendResult<WorkspaceTask>> => ok({ ...task, state: 'finished', archivedAt: 'now' })),
     workspaceReopenTask: vi.fn(async (): Promise<BackendResult<WorkspaceTask>> => ok(task)),
     workspaceDeleteProject: vi.fn(async (): Promise<BackendResult<{readonly accepted: true}>> => ok({ accepted: true })),
-    workspaceRevision: vi.fn<ElevenexBridge['workspaceRevision']>(async () => ok({ revision: 1, version: 1, sessionArchive: true, ...(history ? { sessionArchiveHistory: true } : {}) })),
-    workspaceWait: vi.fn<ElevenexBridge['workspaceWait']>(() => new Promise(() => {})),
-    workspaceCancelWait: vi.fn<ElevenexBridge['workspaceCancelWait']>(async () => {}),
-  } satisfies Pick<ElevenexBridge, 'environmentStatus' | 'saveEnvironmentContext' | 'workspaceProjectNameAvailability' | 'backendClientState' | 'onBackendClientChanged' | 'workspaceProjects' | 'workspaceTasks' | 'workspaceSessions' | 'workspaceProject' | 'workspaceCreateProject' | 'workspaceBranches' | 'workspaceCreateTask' | 'workspaceTask' | 'workspaceCreateSession' | 'workspaceDeleteSession' | 'workspaceArchiveSession' | 'workspaceMoveSession' | 'workspaceRestoreSession' | 'workspaceSetStage' | 'workspaceRevision' | 'workspaceWait' | 'workspaceCancelWait' | 'workspaceFolders' | 'workspaceRetryTask' | 'workspaceKeepTaskOpen' | 'workspaceFinishTask' | 'workspaceReopenTask' | 'workspaceDeleteProject'>;
-  TestBed.configureTestingModule({ providers: [PanelToolIntents, WorkspaceStore, SessionChatDrafts, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
+    workspaceRevision: vi.fn<BackendApi['workspaceRevision']>(async () => ok({ revision: 1, version: 1, sessionArchive: true, ...(history ? { sessionArchiveHistory: true } : {}) })),
+    workspaceWait: vi.fn<BackendApi['workspaceWait']>(() => new Promise(() => {})),
+    workspaceCancelWait: vi.fn<BackendApi['workspaceCancelWait']>(async () => {}),
+  } satisfies Pick<ElevenexBridge & BackendApi, 'environmentStatus' | 'saveEnvironmentContext' | 'workspaceProjectNameAvailability' | 'backendClientState' | 'onBackendClientChanged' | 'workspaceProjects' | 'workspaceTasks' | 'workspaceSessions' | 'workspaceProject' | 'workspaceCreateProject' | 'workspaceBranches' | 'workspaceCreateTask' | 'workspaceTask' | 'workspaceCreateSession' | 'workspaceDeleteSession' | 'workspaceArchiveSession' | 'workspaceMoveSession' | 'workspaceRestoreSession' | 'workspaceSetStage' | 'workspaceRevision' | 'workspaceWait' | 'workspaceCancelWait' | 'workspaceFolders' | 'workspaceRetryTask' | 'workspaceKeepTaskOpen' | 'workspaceFinishTask' | 'workspaceReopenTask' | 'workspaceDeleteProject'>;
+  TestBed.configureTestingModule({ providers: [PanelToolIntents, WorkspaceStore, SessionChatDrafts, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
   const store = TestBed.inject(WorkspaceStore);
   store.connect({ id: 'local', name: 'This Mac', kind: 'local', conn: 'live' }, true);
   return { store, bridge, emit: (state: BackendClientState) => listener(state), async start() {
@@ -1173,7 +1174,7 @@ describe('WorkspaceStore', () => {
   it('clears branch search on close, rejects the old reply and retries a failed lookup', async () => {
     vi.useFakeTimers();
     const { store, bridge, start } = setup(); await start(); await store.openNewTask();
-    let finish!: (reply: Awaited<ReturnType<ElevenexBridge['workspaceBranches']>>) => void;
+    let finish!: (reply: Awaited<ReturnType<BackendApi['workspaceBranches']>>) => void;
     bridge.workspaceBranches.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const lookup = { repoId: '2', query: 'upstream', kind: 'base' as const };
     store.searchBranches(lookup);

@@ -23,13 +23,13 @@ caps the request at 48 blocks and 4 KiB. Each SHA-256 digest covers complete
 canonical JSON values, including IDs, order, tool receipts, media references
 and change metadata. An ID hash only locates candidate rows. The engine checks
 the fresh projection even after feed eviction or restart. Unmatched blocks
-travel as ordinary rows. Main validates reuse ranges against the negotiated
+travel as ordinary rows. The shared codec validates reuse ranges against the negotiated
 request. The renderer applies them atomically to the same immutable snapshot
 before acknowledging the stream. An unusable conditional opening can retry
 once with an ordinary read. Subsequent updates continue from the new live cursor.
 
 Window mode caps latest reads at 320 records / 2 MiB. Ordinary progressive
-reads and adjacent pages in both modes use 80 records / 512 KiB. Main validates
+reads and adjacent pages in both modes use 80 records / 512 KiB. The client validates
 the requested profile and the reply, with a 4 MiB transport limit. With the
 window-mode override, an uncached opening still pending after 1.75 seconds
 switches to small progressive pages for the application connection. The root
@@ -42,7 +42,7 @@ The progressive profile opts into completed-turn summaries with
 `summarizeRecent`. A summary occupies one paging entry at the prompt and
 advances past the saved turn's last source item in the forward direction.
 Its versioned `sessionChatTurnWork` read keeps hidden activity out of initial
-history, including when a single turn spans hundreds of tool records. Main
+history, including when a single turn spans hundreds of tool records. The HTTP client
 requests `complete=1` on the first compact timeline read and validates the
 turn, revision, offset and reply bounds under the same cancellable window
 lease. A complete response is bounded to 4 MiB and 32,768 source slots. The
@@ -67,7 +67,7 @@ Both history modes and turn activity reads can opt into `deferToolDetails`.
 Tool records then carry headings and versioned evidence addresses while their
 input and output strings stay empty. `sessionChatToolDetails` fetches one tool
 record and an optional related receipt under the same scoped, cancellable
-lease. Main checks the exact task, session, item IDs, evidence revisions,
+lease. The HTTP client checks the exact task, session, item IDs, evidence revisions,
 pairing and payload sizes. The backend rechecks session ownership and serves
 matching evidence from a bounded per-feed cache or from the provider history
 and live overlay. Optional call and receipt references keep the same evidence
@@ -128,7 +128,7 @@ path filter searches all files for engines that advertise task review.
 
 ### Project rail activity
 
-Main requests `activity=true` on the existing project page. Each row then
+The HTTP client requests `activity=true` on the existing project page. Each row then
 includes `activity: { running, attention }`. The page's `totalActivity` spans
 all nonhidden, unarchived projects. The engine looks up only live candidate
 session IDs from runtime and hook events, joins their task and project ownership,
@@ -146,7 +146,7 @@ outside the page. The engine selects candidates from live activity IDs and an
 index of unseen completions, then applies the same activity projection used by
 ordinary navigation, including delegation and child archive confirmation fields
 on both priority rows and their parent context. The cursor advances over candidates even when one no longer
-qualifies. Main validates statuses, scope, context and cursor progress. The
+qualifies. The client validates statuses, scope, context and cursor progress. The
 workspace reconciles priority data alongside each visible task's history, and
 existing session events invalidate both reads. Legacy history and archive
 requests keep their existing pagination and shapes.
@@ -199,7 +199,7 @@ provider-supplied scope. Older engines can omit the decision capability.
 
 ### Editing a sent message
 
-Engines mark editable saved user records with `editable: true`. Main reads
+Engines mark editable saved user records with `editable: true`. The client reads
 the bounded edit snapshot through `sessionChatPromptEdit`, checking the scope,
 task, session and item identities.
 The `edit-prompt` command sends revised text with the snapshot revision. The
@@ -222,7 +222,7 @@ local URL after either action. No listener is started just to render the row,
 and neither action accepts an arbitrary URL from the renderer.
 
 Session chat optionally advertises `sessionMentions: true`. Its existing send
-action accepts up to eight distinct positive `sessionIds`. Main validates and
+action accepts up to eight distinct positive `sessionIds`. The client validates and
 preserves only those IDs; the backend resolves them through the existing
 conversation exporter before submitting, with bounded inline snapshots and no
 renderer-supplied transcript/path. Snapshots remain in durable prompt history;
@@ -230,7 +230,7 @@ ordinary desktop message/queue projections hide the context blocks to keep the
 rendered message readable. No new transport, unrestricted read or
 automatic retry is introduced; omitted IDs preserve existing callers.
 User transcript items may also contain bounded `mentions` (session ID/title
-only) derived from saved prompt headers. Main validates these optional fields;
+only) derived from saved prompt headers. The shared codec validates these optional fields;
 older engines omit them. Snapshot contents and export paths remain outside this
 metadata. Saved history and incremental item events use the same projection.
 
@@ -252,10 +252,10 @@ Reply handoffs are stored by exact transcript item and recipient.
 outcomes alongside native work. A scalar activity cache, an indexed selection
 and the selected chat's existing stream provide updates without hydrating child
 transcripts. Decision changes wake the feed immediately. Tool activity is
-coalesced across sessions and does not invalidate navigation pages. Main
+coalesced across sessions and does not invalidate navigation pages. The client
 validates the optional records, bounds and scoped session identities.
 Recent native agent completion events can carry the runtime's reported model
-and effort. Both fields are optional and Main applies the same limits as for
+and effort. Both fields are optional and the client applies the same limits as for
 live work. The renderer uses a reported selection when available.
 
 The desktop child inspector uses bounded provider pages with opaque continuations.
@@ -295,104 +295,94 @@ background work and explicit recovery consent. They resume the latest branch
 tip or registered detached revision, and remove only the task's own confirmed
 missing registration without pruning unrelated worktrees.
 
+### Renderer HTTP and native operations
+
+The renderer owns the Nest JSON API for engine info, workspace navigation and
+changes, task review and session chat (including attachment uploads). A request
+uses the browser Fetch API. There is no preload call or IPC handler per method.
+
 ```text
-Angular feature store/controller         selection, loading, domain state
-        ↓
-Renderer named client methods            typed calls and stale reply guards
-        ↓ window.elevenex
-Typed preload / trusted window IPC       serializable requests/results/events
-        ↓
-Main domain adapters                     validation, DTO mapping, permissions
-        ↓
-Main transport / selected backend        bounded HTTP and owned event streams
-        ↓
-Existing Nest backend                    git, files, agents, durable task state
+Angular feature ? BACKEND_API ? scoped HttpClient ? fetch
+                                                     ?
+                                Electron private HTTPS route
+                                   ?                 ?
+                          local engine         SSH forward ? remote engine
 ```
 
-| Location | Ownership |
+The desktop transport uses
+`https://backend.elevenex.invalid/<scope>/<request>/api/?`. Chromium resolves
+this inside the shell session. It creates no listener, DNS request or public
+server. The document CSP admits this one additional connection origin. The
+session router checks the initiator, main frame, owning window, scope, request
+identity, HTTP verb, route, upload size and any detached review binding. A
+matching one-use admission connects Electron's request metadata with its
+protocol handler. Cancellation uses Chromium's request ID as well as the URL,
+since aborting a fetch can leave the protocol Request signal unchanged.
+
+Main selects the current local engine or private SSH forward. It discards
+caller headers, adds the owned credentials and forbids redirects. Successful
+JSON streams through a byte limit. The renderer decodes and validates the data
+once for ordinary requests. Main also inspects a successful task finish to retire
+its browser and can decode chat replies for explicit debugging. The gateway
+drops upstream headers and error bodies except for a bounded conflict code.
+Nest must authorize and validate every operation independently of the UI.
+
+| Location | Responsibility |
 | --- | --- |
-| `packages/shared/src/backend-client.ts` | Public serializable client results, errors and backend scopes |
-| `packages/shared/src/index.ts` | Invoke/event contracts and named `ElevenexBridge` methods |
-| `apps/desktop/src/backend-client/application.ts` | Local/remote target resolution and lifecycle subscriptions |
-| `apps/desktop/src/backend-client/client.ts` | Per-window leases, in-flight work and invalidation |
-| `apps/desktop/src/backend-client/transport.ts` | First HTTP adapter, limits and response validation |
-| `apps/desktop/src/backend-client/ipc.ts` | Trusted sender, runtime argument validation and handler cleanup |
-| `apps/renderer/src/app/backend/backend-client.service.ts` | Per-window Angular client state and bridge injection |
-| `apps/renderer/src/app/workspace` | Project/task selection, bounded navigation windows, setup and settings |
-| `apps/renderer/src/app/workspace/workspace-resume.ts` | Saved window/backend context and bounded save coordination |
-| `apps/renderer/src/app/workspace/workspace-restoration.ts` | Read-only saved-resource reconciliation, keyset ordering and immutable restoration windows |
-| `apps/desktop/src/backend-client/workspace.ts` | Named workspace adapters, runtime validation and DTO mapping |
+| `packages/shared/src/index.ts` | Separate `BackendApi` HTTP and `ElevenexBridge` native contracts |
+| `packages/shared/src/backend-http` | Portable chat codecs shared with desktop streams, drafts and review |
+| `apps/renderer/src/app/backend/http` | Named requests, input checks, DTO mapping, deadlines, cancellation and coalescing |
+| `apps/renderer/src/app/backend/backend-client.service.ts` | Ordered state subscription, transport selection and disposal |
+| `apps/desktop/src/backend-client/routes.ts` | Explicit allowlist and byte budgets for renderer HTTP |
+| `apps/desktop/src/backend-client/gateway*.ts` | Admission, credential isolation, response streaming and cleanup |
+| `apps/desktop/src/backend-client/application.ts` and `client.ts` | Window ownership, endpoint selection, generation and lease invalidation |
 
-Keep the preload and IPC handlers thin. As support grows, separate projects,
-tasks, sessions, repository browsing and agent streams by responsibility. Share
-transport mechanics where there is real duplication; avoid a single client or
-store containing every domain. The current info-only adapter is a small starting
-point, not a requirement to put all subsequent operations into these files.
+Lifecycle snapshots and events, SSH setup, native windows, local drafts,
+terminal ownership, editor and browser integration, app viewers and artefact
+leases use the typed preload. Live chat SSE retains its main-owned watch and
+acknowledgement protocol. These resources have native ownership or streaming
+requirements beyond a JSON operation.
 
-Main resolves the endpoint from `BackendManager` and `RemoteManager` for the
-verified sending window. A remote request uses `RemoteManager.backendAccess`,
-including its transient private capability. URLs, methods, headers, filesystem
-paths and credentials cannot be chosen through the client bridge. Keep the
-production CSP restrictive. Main owns HTTP and WebSocket traffic. Angular uses
-shared contracts and calls named domain operations through the bridge.
+### Using the HTTP client
 
-Shared contains public contracts, not Nest, Drizzle, Electron, Angular or runtime
-validation code. Main validates untrusted arguments and server responses at
-runtime and maps wire DTOs explicitly into those contracts. Accept additive
-server fields without forwarding them by accident. Normalize wire field names
-and transport details in the adapter before exposing the task/session model to
-views.
-
-## Implemented slice
-
-`backendInfo(scopeId)` calls the existing `GET /api/info` for the selected
-environment. It validates the response and its exact expected release SHA,
-returns only `backendSha`, and uses the same local/remote selection as future
-domain operations. It accepts only a main-issued scope ID.
-
-Each window has a `BackendClientState` with an increasing `revision` and either
-a ready `scope` or null. Scope IDs are opaque, bound to the window and never
-persisted. Main rotates them when the selected endpoint changes, the local
-backend leaves ready, the remote generation/instance changes, or the document
-reloads. Equal resource IDs in two environments therefore cannot collide.
-
-Main cancels pending reads when their scope is invalidated, the window closes,
-the renderer process exits, or the app quits. Concurrent info reads share a
-single request within one window/scope. There is no persistent response cache,
-background polling, automatic retry, command replay or offline mutation queue.
-Info requests have a five-second deadline and a 16 KiB response limit, including
-chunked bodies; redirects are rejected before a capability can reach another
-endpoint. These limits belong to this small operation, not every future payload.
-
-Expected failures cross IPC as `BackendResult<T>` rather than relying on
-Electron to serialize custom errors. Codes distinguish unavailable/stale scope,
-timeout, transport, HTTP status and incompatible response. Messages are fixed
-adapter text; raw response bodies, credentials and diagnostic URLs stay private.
-Domain adapters may map allowlisted conflict codes from a bounded 4 KiB JSON
-error body to fixed text. Project deletion maps cleanup failures and concurrent
-task creation to explicit retry instructions. Unknown codes and malformed
-or oversized error bodies retain the generic HTTP error.
-Malformed IPC inputs and untrusted senders are rejected before the domain client.
-
-The Angular service subscribes before requesting the initial snapshot and uses
-`revision` to reject an older bootstrap reply. It also rejects an info reply if
-the scope changed while awaiting IPC. Use it through Angular injection:
+Inject `BackendClientService` for connection state and `BACKEND_API` for
+requests. The connection service subscribes before the initial snapshot and
+ignores older revisions. A scope identifies one window and engine generation.
+Restart, reconnect, environment change and document reload rotate the scope.
+Never persist it. Capture the scope alongside the selected resource.
 
 ```ts
+private readonly api = inject(BACKEND_API);
 private readonly backend = inject(BackendClientService);
-// In the owning feature's async load operation:
-const result = await this.backend.info();
-if (result.ok) {
-  // Consume result.value.backendSha after checking this feature's own selection.
-} else {
-  // Map result.error.code into this feature's unavailable/retry state.
+
+async loadTask(scopeId: string, taskId: number) {
+  const result = await this.api.workspaceTask(scopeId, taskId);
+  if (this.backend.state().scope?.id !== scopeId) return;
+  // Check that the selected task is still current before applying the result.
 }
 ```
 
-The service is lazy: future shell/feature composition must inject it to start
-its subscription. It owns client connection state only. Download/setup progress,
-SSH challenges and recovery controls remain on the existing lifecycle bridge;
-the client does not introduce a second connection/retry coordinator.
+The portable client accepts a transport and a selected scope. A future web
+host can use `new HttpClient({ baseUrl: () => '', fetch: (url, init) => fetch(url, init) })`
+with `createBackendApi(client)` and `client.select(scope)`. Supply an authenticated
+same-origin deployment and a host-specific scope lifecycle before deploying on
+the web. Fetch omits cookies by default. Call `client.dispose()` at teardown.
+
+Each client admits up to 64 concurrent operations. Identical pending reads
+share work within a scope. Mutations never share a promise or replay after a
+disconnect. Scoped cancellation also guards against late replies. The default
+deadline is 30 seconds. The info probe uses 20 seconds, checks the expected
+engine SHA and caps the response at 16 KiB. Expected errors use
+`BackendResult<T>`. Feature stores reconcile uncertain writes against durable
+state. Use fixed, safe messages for known HTTP conflicts.
+
+Inspect individual requests in Chromium's Network panel. For timing and byte
+counts without retaining URLs, attach a `PerformanceObserver` for `measure`
+and filter by `elevenex.backend.http`. Each entry's detail contains a random
+request ID, method, route template, HTTP status, bytes read, elapsed time and
+transport outcome. Query strings, bodies and scope IDs are excluded. Entries
+are cleared immediately after recording. Treat raw Network panel exports as
+sensitive because they can include transcripts and file names.
 
 ## Connected workspace
 
@@ -445,9 +435,7 @@ optional failure flag while retaining the legacy three-value activity protocol.
 Browser uses narrow task-owned local guest and remote streaming adapters; see the
 [production browser guide](../apps/renderer/src/app/task-browser/README.md) for
 its mailbox, forwarding, ownership, bounded resources and conservative privacy
-policy. Terminal connects real user-owned task PTYs through the scoped bridge; its ownership is described below. The implementation does not
-introduce direct renderer networking, generic IPC, a second backend or a
-replacement persistence framework. Selected sessions compose the
+policy. Terminal connects real user-owned task PTYs through the scoped bridge; its ownership is described below. Selected sessions compose the
 [connected chat adapter](../apps/renderer/src/app/session-chat/README.md) with
 bounded history, streamed work, decisions and draft recovery. See the
 [workspace guide](../apps/renderer/src/app/workspace/README.md)
@@ -457,11 +445,11 @@ Failed-task DTOs may include optional bounded `setupIssue` display data.
 `workspaceRetryTask(scope, taskId, recovery?, savedCommit?)` retains existing two-argument
 calls and supports named `use-existing`, `snapshot`, `restore-branch`, `new-workspace`
 and `use-saved-ref` choices. For the last choice, if the engine supplies a
-`savedCommit` with the offer, the renderer returns that exact ID. Main checks
+`savedCommit` with the offer, the renderer returns that exact ID. The client checks
 the full Git object ID and the engine compares it with the current failed
 setup before accepting the retry. Older engines omit the field. Older clients
-may still send `exceed-worktree-limit`. Main
-validates arity, scope and reply/task identity. Backend recovery reads the saved
+may still send `exceed-worktree-limit`. The client
+validates scope and reply/task identity. Backend recovery reads the saved
 failed task and delegates to the existing consent/checkout rules; raw errors,
 configuration, caller-chosen paths and arbitrary setup patches stay outside this
 operation. Uncertain setup writes require durable reconciliation.
@@ -481,41 +469,22 @@ desktop falls back to its archive action when an older engine omits the flag.
 
 ## Adding a frontend feature
 
-1. Review the backend controller, DTOs, service behavior, tests and affected
-   supported consumers. Establish the resource ownership and performance budget.
-   Use IDs, explicit bounds and cursors to keep payloads bounded.
-2. Design the smallest named domain operation and public DTO needed by the UI.
-   Define arguments/results/events in shared and extend `ElevenexBridge` and
-   preload together. Reads and mutations must carry an expected backend scope.
-   Extend the scoped client at a cohesive boundary instead of duplicating target
-   resolution or creating parallel scope registries.
-3. Add runtime input validation and operation-specific authorization in main.
-   Derive window ownership from the trusted sender. Check the scope before
-   dispatch and after completion. Validate resource IDs, query/page sizes and
-   response shapes; enforce path confinement for any actual path operation.
-4. Add a main adapter for the existing HTTP route or event protocol. Give each
-   operation explicit time/output limits, cancellation and cleanup. Coalesce
-   duplicate reads by **scope + operation + normalized arguments**; do not share
-   mutations or pending work across windows implicitly. Only extract common
-   transport code as the second real operation needs it.
-5. Add named renderer methods and a feature-owned store/controller. Keep
-   platform calls out of templates and presentational components. Use Signals
-   and `computed` for derived state. Give async feature loads their own selection
-   revision/abort ownership so changing task/session rejects a late reply even
-   when the backend scope remains the same. Resource operations must accept the
-   scope that supplied their IDs: capture it with the selected task/session and
-   pass it through the renderer client to IPC. Do not substitute the latest scope
-   at dispatch, since the same numeric resource ID can identify unrelated work
-   in another backend. Check it before dispatch as well as after completion;
-   stale mutations must never be sent to the newly selected environment.
-   The renderer's argument-free `info()` method can capture the current scope
-   itself. The initial info operation only cancels at scope/window lifetime;
-   add per-request cancel IDs when a feature
-   needs finer-grained cancellation, without exposing `AbortSignal` over IPC.
-6. Add focused public-behavior tests: invalid inputs/replies, stale scopes and
-   selections, failure recovery, bounded results, window isolation, teardown,
-   type contracts and existing-client compatibility. Use the normal desktop
-   checks and native smoke; use the capture workflow when UI is added.
+1. Define the smallest named method on the appropriate HTTP interface and
+   reuse the existing Nest route where possible. Keep older engines compatible.
+2. Implement the method in the corresponding renderer HTTP module. Validate
+   inputs, use bounded queries and bodies, and map validated replies into
+   shared DTOs. Include all result-shaping inputs in a read key. Mark writes
+   explicitly and give long operations an appropriate deadline.
+3. Admit only the required method and path in the desktop route policy.
+   Review the Nest authorization boundary and payload limits. Add a gateway
+   test for both allowed and denied requests. Never forward a renderer-supplied
+   destination, credential or arbitrary header.
+4. Inject the API into the feature owner. Preserve selected-resource checks,
+   cancellation and bounded caches. Exercise the API with a fake transport in
+   Angular tests and the scoped route in native smoke tests.
+5. For operations requiring desktop privileges, add a typed native operation
+   instead. Follow the [desktop IPC guide](../apps/desktop/README.md#add-an-ipc-channel)
+   for sender validation, runtime permissions and cleanup.
 
 Cache domain data only with a defined owner and eviction policy. Keys include
 scope plus resource identity, query and cursor. Keep entity data separate from
@@ -615,7 +584,7 @@ unseen replies, and marker-storage failures never replay agent work.
 
 Chat state optionally supplies `unseenCompletionAt` (an ISO completion version).
 Its presence advertises support for the additive `mark-seen` chat command.
-Main validates both forms; the backend checks task/session membership and clears
+The client validates both forms; the backend checks task/session membership and clears
 only a still-unseen matching completion in one conditional database update.
 Legacy `mark-reviewed` callers retain unconditional behavior. Repeated or stale
 acknowledgments are harmless and do not emit navigation invalidations. A successful
@@ -625,7 +594,7 @@ the feed's history version so persisted final output is included.
 
 Session chat optionally includes bounded `planUsage` on its existing state
 reply. The backend projects subscription-only Codex/Claude OAuth snapshots;
-main validates the provider identity, status, dates, up to eight unique windows
+the client validates the provider identity, status, dates, up to eight unique windows
 and finite remaining percentages before forwarding them. Older engines can omit
 the field. Existing feed invalidations carry allowance changes without replaying
 prompts or reloading transcript history. This is a display capability; it does
@@ -646,7 +615,7 @@ slice above. See the
 [capture guide](../scripts/desktop-capture/README.md) when extending it.
 
 The commit-panel slice adds an optional `commitPanel: true` capability to the
-workspace revision probe, a named `workspaceCommitPreview` bridge operation and
+workspace revision probe, a named `workspaceCommitPreview` HTTP operation and
 optional selection/revision/push fields on the existing commit action. Existing
 explicit-message calls retain their defaults. Preview uses a read-only POST for
 bounded exception lists, coalesces identical requests, and returns at most 100
@@ -689,7 +658,7 @@ This token is a cache validator,
 not a replacement for commit authorization or the frozen-index revision.
 Known commit conflicts carry allowlisted codes for moved selections, unresolved
 conflicts, index contention, message-generation failure, selections that leave no
-staged changes, Git rejection and a saved commit whose push failed. Main maps
+staged changes, Git rejection and a saved commit whose push failed. The client maps
 these to fixed recovery instructions. Raw provider and hook output stays private.
 Saved-commit reconciliation failures retain the unknown-outcome policy.
 Snapshot Git operations preserve the augmented workspace environment so hooks
@@ -703,7 +672,7 @@ The optional `sessionArchiveHistory: true` revision capability adds independent
 archived-history browsing through `workspaceSessions` with `state: 'archived'`.
 `state: 'normal'` explicitly requests nonarchived sessions; omitting state retains
 existing active-task and closed-task semantics. Ordering, bounds and keyset
-cursors apply separately to each lifecycle window. Main validates the state and
+cursors apply separately to each lifecycle window. The client validates the state and
 reply lifecycle/task identity. The renderer loads archived windows lazily, keeps
 them separate from normal-session activity and pagination, and reuses the named
 restore operation without requiring an Undo notification. No additional channel,
@@ -711,9 +680,9 @@ generic transport, migration or unbounded history response is introduced.
 
 The chat media slice adds optional attachment references to transcript items and
 `sessionChatMedia(scope, { taskId, sessionId, itemId, mediaId, requestId })`.
-References, rather than filesystem paths, cross IPC. The backend rechecks session
+HTTP requests carry references instead of filesystem paths. The backend rechecks session
 membership and confines referenced raster files to the task or Codex's generated
-image directory. Main validates matching identities and bounded raster data URLs;
+image directory. The client validates matching identities and bounded raster data URLs;
 transport and cancellation use the existing window lease. Image bytes are fetched
 separately from bounded transcript pages, with no renderer networking or CSP change.
 
@@ -750,7 +719,7 @@ volatile queue. It is not durable queue execution across an engine restart.
 An acceptance always settles the receipt as accepted, even if a provider skipped
 the fence. A harness that fails before the fence, or answers a dispatched prompt
 with a definite refusal (`onRejected`), settles it as failed. Refusals carry a
-`chat_*` code that main maps to fixed text.
+`chat_*` code that the client maps to fixed text.
 
 A finished turn releases its session before its worktree changes are rendered.
 Rendering can take minutes in a large checkout. The capture freezes the turn's
@@ -781,7 +750,7 @@ never causes a send.
 Direct drafts and outbox entries retain the submitted identity separately
 from later writing. Unknown requests stay outside the dispatchable queue.
 New backend `taskRequests: true` capability adds `workspaceTaskRequest(scope,
-{repoId, requestId})`, mapped to GET `desktop-workspace/task-requests`. Main checks
+{repoId, requestId})`, mapped to GET `desktop-workspace/task-requests`. The client checks
 the trusted sender, current scope, bounded request ID, repository ID and response
 ownership. The backend uses the existing unique task-request index, returning a
 single task or null without performing setup. Older engines omit the capability.
@@ -886,7 +855,7 @@ cursors. Main validates the opt-in mode and its bounded cursor without changing
 other resource pagination. Older engines keep the group highlight and keyboard
 moves; the renderer withholds the dock's append-position promise.
 
-The optional `browserElements` chat capability advertises native-image element references. Browser state optionally supplies `elementSnapshots: 1` and `capturePending`; older engines remain usable. Explicit human captures cross the existing task-owned browser boundary as bounded raster snapshots, then the existing scoped upload/send pipeline. A versioned prompt envelope associates each stable reference with its exact attachment filename and one-based native image input. No renderer networking or generic IPC capability is added. See [the visual-element contract](browser-element-mentions.md) for lifetime, stale-document and recovery behavior.
+The optional `browserElements` chat capability advertises native-image element references. Browser state optionally supplies `elementSnapshots: 1` and `capturePending`; older engines remain usable. Explicit human captures cross the existing task-owned browser boundary as bounded raster snapshots, then the existing scoped upload/send pipeline. A versioned prompt envelope associates each stable reference with its exact attachment filename and one-based native image input. See [the visual-element contract](browser-element-mentions.md) for lifetime, stale-document and recovery behavior.
 
 ### Reply change review
 

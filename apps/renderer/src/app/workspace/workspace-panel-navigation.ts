@@ -1,7 +1,7 @@
 import { Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { WorkspaceTask } from '@elevenex/shared';
-import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BACKEND_API } from '../backend/backend-client.service';
 import type { PanelPlace, PanelTarget, PanelTool } from '../workbench/panel-navigation';
 import { WorkspaceStore } from './workspace.store';
 
@@ -11,7 +11,7 @@ interface TaskLookupKey { readonly scope: string; readonly id: number; readonly 
 @Injectable()
 export class WorkspacePanelNavigation {
   private readonly workspace = inject(WorkspaceStore);
-  private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly api = inject(BACKEND_API);
   private readonly boundary = computed(() => JSON.stringify([this.workspace.navigationEpoch(), this.workspace.activeProject()]));
   private readonly contexts = linkedSignal({ source: this.workspace.navigationEpoch, computation: () => new Map<string, PanelPlace>() });
   private readonly pinnedPlace = linkedSignal<string, PanelPlace | null>({ source: this.boundary, computation: () => null });
@@ -53,7 +53,7 @@ export class WorkspacePanelNavigation {
   });
   readonly searchTasks = computed(() => {
     const scope = this.workspace.scopeId(), project = this.workspace.activeProject(), closed = this.workspace.closed();
-    const search = this.bridge.workspaceSearchTasks;
+    const search = this.api.workspaceSearchTasks;
     if (!scope || !search || !this.workspace.taskSearchAvailable() || this.workspace.offline()) return null;
     return async (query: string, signal: AbortSignal): Promise<readonly PanelTarget[]> => {
       if (signal.aborted) return [];
@@ -106,7 +106,7 @@ export class WorkspacePanelNavigation {
         try {
           do {
             dirty = false;
-            const result = await this.bridge.workspaceTask(key.scope, key.id).catch(() => null);
+            const result = await this.api.workspaceTask(key.scope, key.id).catch(() => null);
             if (!current()) return;
             if (dirty) continue;
             if (!result?.ok) {

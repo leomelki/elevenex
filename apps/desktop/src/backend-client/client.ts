@@ -1,13 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type {
   BackendClientState,
-  BackendInfo,
   BackendResult,
   EnvironmentSelection,
 } from '@elevenex/shared';
 import {
   BackendRequestError,
-  readBackendInfo,
   type BackendEndpoint,
 } from './transport';
 
@@ -18,8 +16,15 @@ export interface BackendTarget extends BackendEndpoint {
   readonly configurationIdentity?: string;
 }
 
+export interface BackendLease {
+  readonly endpoint: BackendEndpoint;
+  readonly signal: AbortSignal;
+  release(): void;
+}
+
 interface WindowClient {
   readonly leases: Set<AbortController>;
+  readonly httpRequests: Set<AbortController>;
   state: BackendClientState;
   target: BackendTarget | null;
   operations: Map<
@@ -29,10 +34,6 @@ interface WindowClient {
       readonly result: Promise<BackendResult<unknown>>;
     }
   >;
-  pending?: {
-    readonly controller: AbortController;
-    readonly result: Promise<BackendResult<BackendInfo>>;
-  };
 }
 
 /** Window leases over the application-owned backend; owns all in-flight reads. */
@@ -55,13 +56,14 @@ export class BackendClient {
       target: null,
       operations: new Map(),
       leases: new Set(),
+      httpRequests: new Set(),
     });
     this.refresh(windowId);
   }
 
   detach(windowId: number): void {
     for (const lease of this.windows.get(windowId)?.leases ?? []) lease.abort();
-    this.windows.get(windowId)?.pending?.controller.abort();
+    for (const request of this.windows.get(windowId)?.httpRequests ?? []) request.abort();
     for (const pending of this.windows.get(windowId)?.operations.values() ?? [])
       pending.controller.abort();
     this.windows.delete(windowId);
@@ -103,65 +105,20 @@ export class BackendClient {
   }
 
   /** Domain transports share HTTP's scope invalidation. Never exposed to preload. */
-  lease(windowId: number, scopeId: string): BackendResult<{
-    readonly endpoint: BackendEndpoint; readonly signal: AbortSignal; release(): void;
-  }> {
+  lease(windowId: number, scopeId: string, kind: 'stream' | 'http' = 'stream'): BackendResult<BackendLease> {
     this.refresh(windowId);
     const window = this.windows.get(windowId);
     if (!window?.target || !window.state.scope) return unavailable();
     if (window.state.scope.id !== scopeId) return stale();
-    if (window.leases.size >= 8) return { ok: false, error: { code: 'unavailable', message: 'Too many active backend streams.' } };
-    const controller = new AbortController(); window.leases.add(controller);
-    return { ok: true, value: { endpoint: window.target, signal: controller.signal,
-      release: () => { window.leases.delete(controller); controller.abort(); },
-    } };
-  }
-
-  info(windowId: number, scopeId: string): Promise<BackendResult<BackendInfo>> {
-    this.refresh(windowId);
-    const window = this.windows.get(windowId);
-    if (!window?.target || !window.state.scope)
-      return Promise.resolve(unavailable());
-    if (window.state.scope.id !== scopeId) return Promise.resolve(stale());
-    if (window.pending) return window.pending.result;
+    // A burst of project or history reads must not crowd out terminal streams.
+    const requests = kind === 'http' ? window.httpRequests : window.leases;
+    if (requests.size >= (kind === 'http' ? 64 : 8))
+      return { ok: false, error: { code: 'unavailable', message: 'Too many active backend requests.' } };
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20000);
-    const target = window.target;
-    const result = (async (): Promise<BackendResult<BackendInfo>> => {
-      try {
-        const value = await readBackendInfo(target, controller.signal);
-        return { ok: true, value };
-      } catch (error) {
-        if (controller.signal.aborted)
-          return {
-            ok: false,
-            error: { code: 'timeout', message: 'Backend request timed out.' },
-          };
-        if (error instanceof BackendRequestError)
-          return { ok: false, error: error.detail };
-        return {
-          ok: false,
-          error: { code: 'transport', message: 'Backend connection failed.' },
-        };
-      } finally {
-        clearTimeout(timer);
-      }
-    })()
-      .then((reply) => {
-        this.refresh(windowId);
-        if (
-          this.windows.get(windowId) !== window ||
-          window.state.scope?.id !== scopeId
-        )
-          return stale();
-        return reply;
-      })
-      .finally(() => {
-        if (window.pending?.controller === controller)
-          window.pending = undefined;
-      });
-    window.pending = { controller, result };
-    return result;
+    requests.add(controller);
+    return { ok: true, value: { endpoint: window.target, signal: controller.signal,
+      release: () => { requests.delete(controller); controller.abort(); },
+    } };
   }
 
   cancel(windowId: number, scopeId: string, key: string): void {
@@ -267,16 +224,16 @@ export class BackendClient {
   ): void {
     for (const lease of window.leases) lease.abort();
     window.leases.clear();
+    for (const request of window.httpRequests) request.abort();
+    window.httpRequests.clear();
     for (const pending of window.operations.values())
       pending.controller.abort();
     window.operations.clear();
-    window.pending?.controller.abort();
-    window.pending = undefined;
     window.target = target;
     window.state = {
       revision: window.state.revision + 1,
       scope: target
-        ? { id: randomUUID(), environment: target.environment }
+        ? { id: randomUUID(), environment: target.environment, backendSha: target.version }
         : null,
     };
     this.changed(windowId, window.state);

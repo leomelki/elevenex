@@ -3,7 +3,7 @@
 Standalone Angular components, Signals, OnPush change detection and plain token CSS.
 The production renderer contains no example projects, agent output, repository
 services or synthetic activity. It starts on machine Home, then opens the
-connected workspace through the typed backend bridge. Existing
+connected workspace through the [scoped HTTP client](../../docs/backend-client-architecture.md#renderer-http-and-native-operations). Existing
 frontend/backend/Electron commands retain their original behavior.
 
 ## Try the components

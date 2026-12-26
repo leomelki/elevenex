@@ -3,7 +3,7 @@ import {
   type DelegatedSessionWork, type SessionAgentContext, type SessionAgentOperationResult, type SessionAgentReference,
   type SessionAgentSelection, type SessionAgentSender, type SessionAgentStatus, type SessionAgentTurnEntry,
   type SessionAgentUpdate, type SessionChildSummary,
-} from '@elevenex/shared';
+} from '../session-agents';
 import { parseChangeSummary } from './session-chat-changes';
 import { chatObject, chatText, invalid } from './session-chat-values';
 

@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import type { ConnectDevice, ConnectState } from '@elevenex/shared';
 import { MachineStartupFixture } from '../../../../preview/machine-startup-fixture';
-import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { MachineConnectionService } from './machine-connection.service';
 import { ConnectAccountComponent } from './connect-account.component';
 
@@ -10,7 +10,7 @@ const local: ConnectDevice = { id: 'my-computer', name: 'Studio', local: true, o
 const state: ConnectState = { phase: 'online', account: 'google:827563', devices: [pending] };
 
 async function open(account: ConnectState) {
-  TestBed.configureTestingModule({ providers: [MachineStartupFixture, MachineConnectionService, { provide: ELEVENEX_BRIDGE, useExisting: MachineStartupFixture }] });
+  TestBed.configureTestingModule({ providers: [MachineStartupFixture, MachineConnectionService, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useExisting: MachineStartupFixture }] });
   const platform = TestBed.inject(MachineStartupFixture);
   const action = vi.spyOn(platform, 'connectAction');
   const fixture = TestBed.createComponent(ConnectAccountComponent);

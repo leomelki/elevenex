@@ -1,3 +1,4 @@
+import type { BackendApi } from '@elevenex/shared';
 import { parseBrowserElements, SESSION_CHAT_RETAINED_SEND_LIMIT } from '@elevenex/shared';
 import { conditionalChatRows, parseChatCacheProof } from '@elevenex/shared';
 import { chatCacheDigest } from './session-chat-conditional';
@@ -17,7 +18,7 @@ import type {
 } from "@elevenex/shared";
 import {
   BackendClientService,
-  ELEVENEX_BRIDGE,
+  BACKEND_API, ELEVENEX_BRIDGE,
 } from "../backend/backend-client.service";
 import { SessionDraft, type StartingSession, SessionChatDrafts } from "./session-chat-drafts";
 import { SessionChatOutbox } from './session-chat-outbox';
@@ -99,11 +100,11 @@ function setup(options: { outbox?: boolean; initial?: Promise<BackendResult<Sess
       return () => { visibilityListeners.delete(listener); };
     },
     sessionChatRead: vi.fn(async (_scope, input) => ok(page(input.sessionId))),
-    sessionChatTurnWork: vi.fn<ElevenexBridge['sessionChatTurnWork']>(async () =>
+    sessionChatTurnWork: vi.fn<BackendApi['sessionChatTurnWork']>(async () =>
       ({ ok: false, error: { code: 'transport', message: 'No activity fixture.' } })),
-    sessionChatDelivery: vi.fn<ElevenexBridge['sessionChatDelivery']>(async () =>
+    sessionChatDelivery: vi.fn<BackendApi['sessionChatDelivery']>(async () =>
       ({ ok: false, error: { code: 'http', status: 404, message: 'Older engine' } })),
-    sessionChatCommand: vi.fn<NonNullable<ElevenexBridge["sessionChatCommand"]>>(async () => ok({ accepted: true as const })),
+    sessionChatCommand: vi.fn<NonNullable<BackendApi["sessionChatCommand"]>>(async () => ok({ accepted: true as const })),
     sessionChatCancel: vi.fn(async () => undefined),
     sessionChatWatch: vi.fn<ElevenexBridge['sessionChatWatch']>(async () => ok({ accepted: true })),
     sessionChatUnwatch: vi.fn<ElevenexBridge['sessionChatUnwatch']>(async () => undefined),
@@ -113,7 +114,7 @@ function setup(options: { outbox?: boolean; initial?: Promise<BackendResult<Sess
       return () => { listeners.delete(listener); };
     }),
   } satisfies Pick<
-    ElevenexBridge,
+    ElevenexBridge & BackendApi,
     "sessionChatRead" | "sessionChatTurnWork" | "sessionChatDelivery" | "sessionChatCommand" | "sessionChatCancel" |
     "sessionChatWatch" | "sessionChatUnwatch" | "sessionChatAcknowledge" | "onSessionChatStream" | "onWindowHiddenChanged"
   >;
@@ -124,7 +125,7 @@ function setup(options: { outbox?: boolean; initial?: Promise<BackendResult<Sess
       SessionChatDrafts,
       ...(options.outbox ? [SessionChatOutbox] : []),
       ...(options.progressive === undefined ? [] : [{ provide: SESSION_CHAT_PROGRESSIVE_LOADING, useValue: options.progressive }]),
-      { provide: ELEVENEX_BRIDGE, useValue: { ...bridge, ...options.localDrafts } },
+      { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: { ...bridge, ...options.localDrafts } },
       { provide: BackendClientService, useValue: { state: scope } },
     ],
   });
@@ -1291,7 +1292,7 @@ describe("session chat ownership", () => {
     const repeated = item('old-prompt', 'user', 'Repeat this');
     bridge.sessionChatRead.mockResolvedValueOnce(ok(page(2, { items: [repeated] })));
     await store.refresh();
-    const receipt = deferred<Awaited<ReturnType<ElevenexBridge['sessionChatDelivery']>>>();
+    const receipt = deferred<Awaited<ReturnType<BackendApi['sessionChatDelivery']>>>();
     bridge.sessionChatDelivery.mockReturnValueOnce(receipt.promise);
     bridge.sessionChatCommand.mockResolvedValueOnce({ ok: false, error: { code: 'timeout', message: 'Timed out' } });
     await store.submit({ text: 'Repeat this', intent: queue ? 'queue' : 'send', context: [] });
@@ -1334,7 +1335,7 @@ describe("session chat ownership", () => {
 
   it('rechecks a lost send only against the recovered scope and discards the old read', async () => {
     const { store, bridge, scope } = setup(); await settle();
-    const earlier = deferred<Awaited<ReturnType<ElevenexBridge['sessionChatDelivery']>>>();
+    const earlier = deferred<Awaited<ReturnType<BackendApi['sessionChatDelivery']>>>();
     bridge.sessionChatDelivery.mockReturnValueOnce(earlier.promise);
     bridge.sessionChatCommand.mockResolvedValueOnce({ ok: false, error: { code: 'outcome-unknown', message: 'Lost reply' } });
     await store.submit({ text: 'Sent once', intent: 'send', context: [] });
