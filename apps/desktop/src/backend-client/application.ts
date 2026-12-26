@@ -29,7 +29,7 @@ function resolveTarget(backend: BackendManager, remote: RemoteManager, windowId:
   }
   const access = remote.backendAccess(windowId);
   if (!access) return null;
-  return { url: access.url, headers: access.headers, version: access.version, environment: selection, configurationIdentity: remote.backendCacheIdentity(windowId),
+  return { url: access.url, headers: access.headers, clientSessions: access.clientSessions, version: access.version, environment: selection, configurationIdentity: remote.backendCacheIdentity(windowId),
     identity: JSON.stringify(['remote', selection.hostId, access.generation, access.instanceId, access.version, access.url]),
   };
 }

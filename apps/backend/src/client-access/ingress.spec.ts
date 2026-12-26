@@ -10,7 +10,9 @@ import { HttpAdapterHost } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import type { Request, Response } from 'express';
-import { createServer, type Server } from 'node:http';
+import { createServer, get, type Server } from 'node:http';
+import { gunzipSync } from 'node:zlib';
+import { createHistoryCompression } from '../agent-runtime/history-compression.js';
 import { once } from 'node:events';
 import { DesktopWorkspaceController } from '../desktop-workspace/desktop-workspace.controller.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
@@ -31,8 +33,20 @@ const headers = {
 };
 const chat = 'desktop-workspace/tasks/7/sessions/9/chat';
 
+const history = {
+  items: Array.from({ length: 2000 }, (_, id) => ({
+    id,
+    kind: 'tool',
+    text: 'Reading packages/shared/src/file-' + id + '.ts',
+  })),
+};
+
 @Controller()
 class ProbeController {
+  @Get(chat)
+  history() {
+    return history;
+  }
   @Get('info')
   info(@Req() request: Request) {
     return {
@@ -79,6 +93,7 @@ describe('client ingress through Nest', () => {
       .compile();
     app = module.createNestApplication<NestExpressApplication>();
     app.setGlobalPrefix('api');
+    app.use(createHistoryCompression());
     app.enableCors((request, done) =>
       done(null, { origin: isClientRequest(request) ? false : '*' }),
     );
@@ -235,10 +250,38 @@ describe('client ingress through Nest', () => {
     expect(await legacy.json()).toMatchObject({ message: 'private path' });
   });
 
+  it('compresses large negotiated client reads and leaves small or plain reads alone', async () => {
+    const remote = { ...headers, 'accept-encoding': 'gzip' };
+    const response = await new Promise<import('node:http').IncomingMessage>(
+      (resolve, reject) => {
+        get(base + chat, { headers: remote }, resolve).once('error', reject);
+      },
+    );
+    const chunks: Buffer[] = [];
+    for await (const chunk of response) {
+      if (!Buffer.isBuffer(chunk)) throw new Error('Expected raw HTTP bytes');
+      chunks.push(chunk);
+    }
+    const bytes = Buffer.concat(chunks);
+    const expected = JSON.stringify(history);
+    expect(response.headers['content-encoding']).toBe('gzip');
+    expect(gunzipSync(bytes).toString()).toBe(expected);
+    expect(bytes.length).toBeLessThan(Buffer.byteLength(expected) / 2);
+    const local = await fetch(base + chat, {
+      headers: { ...headers, 'accept-encoding': 'identity' },
+    });
+    expect(local.headers.has('content-encoding')).toBe(false);
+    expect(await local.text()).toBe(expected);
+    const small = await fetch(base + 'info', { headers: remote });
+    expect(small.headers.has('content-encoding')).toBe(false);
+    await small.body?.cancel();
+  });
+
   it('interrupts a live SSE response on revocation', async () => {
     const reply = await fetch(base + chat + '/events', {
-      headers: { ...headers, 'last-event-id': '42' },
+      headers: { ...headers, 'last-event-id': '42', 'accept-encoding': 'gzip' },
     });
+    expect(reply.headers.has('content-encoding')).toBe(false);
     const reader = reply.body!.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toBe(
       'id: 42\n\n',

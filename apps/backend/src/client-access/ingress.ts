@@ -84,6 +84,15 @@ function cleanHeaders(request: IncomingMessage, stream: boolean): void {
     const value = request.headers[name];
     if (typeof value === 'string') headers[name] = value;
   }
+  // Permit the transport's fixed compression choice only for bounded reads.
+  // SSE must deliver heartbeats immediately, even when a client asks for gzip.
+  if (
+    !stream &&
+    request.method === 'GET' &&
+    request.headers['accept-encoding'] === 'gzip'
+  ) {
+    headers['accept-encoding'] = 'gzip';
+  }
   request.headers = headers;
   request.rawHeaders = Object.entries(headers).flat();
   request.headersDistinct = Object.fromEntries(

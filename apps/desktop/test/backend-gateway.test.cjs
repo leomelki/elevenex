@@ -1,6 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const { gzipSync } = require('node:zlib');
 const { createServer } = require('node:http');
 const { once } = require('node:events');
 const { BackendClient } = require('../dist/backend-client/client');
@@ -9,15 +10,20 @@ const { BackendGateway } = require('../dist/backend-client/gateway');
 const { CodeFrameRouter } = require('../dist/code/frame-router');
 const { APP_ORIGIN, BACKEND_ORIGIN, contentSecurityPolicy } = require('../dist/security');
 
-async function setup(context, serve = () => assert.fail('Unexpected upstream request'), origin = APP_ORIGIN, sessions = { resolve: async () => null, dispose() {} }, boundTask) {
+async function setup(context, serve = () => assert.fail('Unexpected upstream request'), {
+  origin = APP_ORIGIN, sessions = { resolve: async () => null, dispose() {} }, boundTask, local = false,
+} = {}) {
   const server = createServer(serve);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const target = {
     url: 'http://127.0.0.1:' + server.address().port, version: 'a'.repeat(40),
-    identity: 'fixture', headers: { Authorization: 'Bearer fixture' }, environment: { kind: 'local' },
+    identity: 'fixture',
+    headers: local ? { 'X-Elevenex-Code-Access': 'private' } : { Authorization: 'Bearer fixture' },
+    environment: local ? { kind: 'local' } : { kind: 'remote', hostId: 'fixture' },
   };
-  const client = new BackendClient(() => target, () => {});
+  let resolutions = 0;
+  const client = new BackendClient(() => { resolutions++; return { ...target }; }, () => {});
   const webContents = { id: 1, mainFrame: {}, isDestroyed: () => false };
   client.attach(1);
   client.attach(2);
@@ -64,7 +70,7 @@ async function setup(context, serve = () => assert.fail('Unexpected upstream req
       cancel: () => fail(details),
     };
   }
-  return { client, request, scope, finished };
+  return { client, request, scope, finished, target, resolutions: () => resolutions };
 }
 
 test('only a trusted main frame can use a current per-window route once', async context => {
@@ -134,7 +140,7 @@ test('confined JSON uses the selected credential and strips untrusted headers, e
     }
     res.write('{"ok"');
     res.end(':true}');
-  }, dev);
+  }, { origin: dev });
   const change = request('desktop-workspace/projects/1', {
     method: 'PATCH', body: '{"name":"example"}',
     headers: { 'Content-Type': 'application/json', Authorization: 'forged', Cookie: 'bad', 'X-Elevenex-Code-Access': 'forged' },
@@ -202,7 +208,7 @@ test('one negotiated grant covers JSON and SSE, without a desktop endpoint regis
   const calls = [];
   const token = 'b'.repeat(64);
   const cursor = randomUUID() + ':2:9';
-  const { request, scope } = await setup(context, (req, res) => {
+  const { request, scope, resolutions } = await setup(context, (req, res) => {
     calls.push(req.url);
     assert.equal(req.headers.authorization, 'Bearer fixture');
     res.setHeader('content-type', 'application/json');
@@ -215,14 +221,18 @@ test('one negotiated grant covers JSON and SSE, without a desktop endpoint regis
     assert.equal(req.headers['x-elevenex-client-scope'], scope);
     assert.equal(req.headers['x-elevenex-client-token'], token);
     assert.equal(req.headers.cookie, undefined);
-    if (req.url === '/api/client/v1/next-feature') return res.end('{"ok":true}');
+    assert.equal(req.headers['accept-encoding'], req.url === '/api/client/v1/next-feature' ? 'gzip' : 'identity');
+    if (req.url === '/api/client/v1/next-feature') {
+      res.setHeader('content-encoding', 'gzip');
+      return res.end(gzipSync('{"ok":true}'));
+    }
     if (req.url === '/api/client/v1/desktop-workspace/tasks/1/sessions/2/chat/events') {
       assert.equal(req.headers['last-event-id'], cursor);
       res.setHeader('content-type', 'text/event-stream');
       return res.end('event: chat\n\n');
     }
     res.writeHead(401).end();
-  }, APP_ORIGIN, null);
+  }, { sessions: null });
   const json = request('next-feature', { headers: { 'x-elevenex-client-token': 'forged' } });
   const events = request('desktop-workspace/tasks/1/sessions/2/chat/events', {
     headers: { Accept: 'text/event-stream', 'Last-Event-ID': cursor },
@@ -230,20 +240,23 @@ test('one negotiated grant covers JSON and SSE, without a desktop endpoint regis
   assert.equal(json.allowed(), true);
   assert.equal(events.allowed(), true);
   const [a, b] = await Promise.all([json.read(), events.read()]);
+  assert.equal(a.headers.has('content-encoding'), false);
   assert.deepEqual(await a.json(), { ok: true });
   assert.equal(await b.text(), 'event: chat\n\n');
+  const before = resolutions();
   const denied = request('desktop-workspace/projects', { method: 'POST' });
   assert.equal(denied.allowed(), true);
   assert.equal((await denied.read()).status, 401);
+  assert.equal(resolutions() - before, 2, 'validate the target at admission and again before dispatch');
   assert.equal(calls.length, 5);
   assert.equal(calls.at(-1), '/api/client/v1/desktop-workspace/projects');
 });
 
 test('negotiation failure and cancellation before issuance never dispatch a mutation', async context => {
   let complete;
-  const { request } = await setup(context, () => assert.fail('Unexpected upstream request'), APP_ORIGIN, {
+  const { request } = await setup(context, () => assert.fail('Unexpected upstream request'), { sessions: {
     resolve: () => new Promise(resolve => { complete = resolve; }), dispose() {},
-  });
+  } });
   const write = request('desktop-workspace/projects', { method: 'POST' });
   assert.equal(write.allowed(), true);
   const pending = write.read();
@@ -257,7 +270,7 @@ test('legacy detached reviews can only read info and changes for their bound tas
   const { request } = await setup(context, (req, res) => {
     calls.push(req.url);
     res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
-  }, APP_ORIGIN, undefined, 1);
+  }, { boundTask: 1 });
   for (const [path, method, status] of [
     ['info', 'GET', 200],
     ['desktop-workspace/tasks/1/review/files', 'GET', 200],
@@ -275,4 +288,29 @@ test('legacy detached reviews can only read info and changes for their bound tas
     await reply.text();
   }
   assert.equal(calls.length, 3);
+});
+
+test('a target switch after admission invalidates a warm request before it can dispatch', async context => {
+  const calls = [];
+  const { request, target } = await setup(context, (req, res) => {
+    calls.push(req.url);
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/info') return res.end(JSON.stringify({ clientSessions: 1, backendSha: 'a'.repeat(40) }));
+    if (req.url === '/api/desktop-client/sessions') {
+      if (req.method === 'DELETE') return res.writeHead(204).end();
+      return res.end(JSON.stringify({ version: 1, token: 'b'.repeat(64), expiresAt: Date.now() + 900000 }));
+    }
+    assert.equal(req.headers['x-elevenex-code-access'], undefined);
+    assert.equal(req.headers['accept-encoding'], 'identity');
+    res.end('{}');
+  }, { sessions: null, local: true });
+  const initial = request();
+  assert.ok(initial.allowed());
+  await (await initial.read()).json();
+  const write = request('desktop-workspace/projects', { method: 'POST' });
+  assert.ok(write.allowed());
+  target.identity = 'other';
+  const reply = await write.read();
+  assert.equal(reply.type, 'error');
+  assert.equal(calls.includes('/api/client/v1/desktop-workspace/projects'), false);
 });

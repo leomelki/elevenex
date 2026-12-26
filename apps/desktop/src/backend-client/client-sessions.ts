@@ -48,6 +48,7 @@ async function exchange({ endpoint, signal }: BackendLease, request?: DesktopCli
 }
 
 async function supportsSessions(lease: BackendLease): Promise<boolean> {
+  if (lease.endpoint.clientSessions === 1) return true;
   const { value } = await exchange(lease);
   if (!('backendSha' in value) || value.backendSha !== lease.endpoint.version) throw invalidResponse();
   if (!('clientSessions' in value)) return false;
@@ -92,8 +93,11 @@ export class DesktopClientSessions {
   ) {}
 
   async resolve(windowId: number, scopeId: string): Promise<DesktopClientSession | null> {
-    if (this.disposed || this.client.state(windowId).scope?.id !== scopeId) throw invalidResponse();
+    if (this.disposed) throw invalidResponse();
     let entry = this.windows.get(windowId);
+    // A stale caller must never disturb a newer grant. lease() validates
+    // cold scopes and check() re-resolves the target after discovery.
+    if (entry && entry.request.scopeId !== scopeId) throw invalidResponse();
     if (!entry) {
       const request: DesktopClientSessionRequest = { version: 1, scopeId, ...this.role(windowId, scopeId) };
       const result = this.client.lease(windowId, scopeId, 'session');

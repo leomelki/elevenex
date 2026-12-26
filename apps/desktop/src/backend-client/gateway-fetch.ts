@@ -75,7 +75,7 @@ export async function forwardBackendRequest(
   let trace: ReturnType<typeof traceSessionChatRequest>;
   let streaming = false;
   try {
-    const url = backendOperationUrl(lease.endpoint, session ? '/api/client/v1' + path.slice(4) : path);
+    const url = backendOperationUrl(lease.endpoint, path);
     const streamingEvents = method === 'GET' && request.headers.get('accept') === 'text/event-stream';
     const cursor = streamingEvents && request.headers.get('last-event-id');
     if (cursor && !/^[a-f0-9-]{36}:\d{1,12}:\d{1,12}$/.test(cursor))
@@ -83,6 +83,10 @@ export async function forwardBackendRequest(
     // The local native credential may create sessions. It must never accompany
     // session traffic. Only the SSH forward needs its separate transport key.
     const native = lease.endpoint.headers;
+    // Keep local reads and live events free of compression overhead. Only
+    // negotiate gzip over the remote hop, never forward renderer preferences.
+    const compress = session && method === 'GET' && !streamingEvents &&
+      lease.endpoint.environment.kind === 'remote';
     const access = session ? {
       ...(native['Authorization'] ? { Authorization: native['Authorization'] } : {}),
       Origin: APP_ORIGIN,
@@ -98,11 +102,13 @@ export async function forwardBackendRequest(
       if (body.byteLength !== uploadBytes) return new Response(null, { status: 400, headers });
     }
     signal.throwIfAborted();
-    trace = traceSessionChatRequest(method, backendOperationUrl(lease.endpoint, path));
+    trace = traceSessionChatRequest(method, url);
+    if (session) url.pathname = '/api/client/v1/' + url.pathname.slice('/api/'.length);
     const response = await fetch(url, {
       method, body, signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: {
         ...access,
+        'Accept-Encoding': compress ? 'gzip' : 'identity',
         Accept: streamingEvents ? 'text/event-stream' : 'application/json',
         ...(cursor ? { 'Last-Event-ID': cursor } : {}),
         ...(body ? { 'Content-Type': 'application/json' } : {}),

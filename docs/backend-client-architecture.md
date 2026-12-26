@@ -337,6 +337,12 @@ credentials, marks the request and filters error bodies. No general proxy,
 MCP, native viewer or admin endpoint is in the client namespace.
 Desktop handles a confirmed task finish to retire the native browser.
 
+For authenticated remote GET requests the desktop negotiates gzip. The engine
+compresses eligible successful JSON responses of at least 2 KiB with fast zlib.
+The desktop and renderer enforce byte budgets on decoded data. Renderer byte
+counts measure the decoded payload. Local requests and live chat streams use
+identity encoding so partial events and heartbeats arrive without buffering.
+
 **Lifecycle.** Reads share an in-flight bootstrap within their scope. Renewal
 overlaps current requests and accounts for clock skew. New requests wait for
 renewal if the remaining lifetime falls below a full long-write budget. Scope change, document

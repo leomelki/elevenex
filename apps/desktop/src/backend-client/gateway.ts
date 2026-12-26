@@ -80,7 +80,7 @@ export class BackendGateway {
     entry.started = true;
     const { lease, window, scope } = entry;
     const origin = request.headers.get('origin');
-    if ((origin && origin !== this.shellOrigin) || this.client.state(window).scope?.id !== scope) {
+    if ((origin && origin !== this.shellOrigin) || lease.signal.aborted) {
       lease.release();
       return new Response(null, { status: 403 });
     }
