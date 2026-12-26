@@ -250,10 +250,13 @@ update, so sampling damage events can leave the final image stale indefinitely.
 Video pacing and the bounded latest-image slot handle rate control downstream.
 A viewer-owned read also runs a coalesced screencast refresh: missing input
 updates are checked at 100 ms cadence, and idle reconciliation is limited to
-once a second. Refresh stops/starts the same source to seed its current viewport.
-Do not mix scaled `Page.captureScreenshot` calls into this source: clipping uses
-document coordinates and temporarily changes compositor emulation, producing
-wrong scroll regions or white frames. Identical JPEGs do not
+once a second. A cold screencast gets 600 ms before a restart. If no usable
+frame arrives within 300 ms, a waiting reader can request an unscaled viewport
+JPEG at most once per 300 ms until the first valid screencast event. Only one
+snapshot can be pending. A change of reader, document, viewport or engine
+discards the result. The fallback respects renderer allocation limits and never
+uses clipping or scaling, which can change compositor emulation and capture the
+wrong scroll region. Identical JPEGs do not
 advance the source sequence or trigger video encoding. No watchdog runs without
 a waiting reader; hide, abort, navigation and teardown release its timers.
 

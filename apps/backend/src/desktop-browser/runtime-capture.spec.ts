@@ -48,6 +48,39 @@ const settle = async () => {
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
+it('gives a cold compositor time to paint and discards a late fallback after navigation', async () => {
+  const f = fixture();
+  const signal = new AbortController().signal;
+  let release!: () => void;
+  f.send.mockImplementation(async method => {
+    if (method === 'Page.captureScreenshot') {
+      await new Promise<void>(resolve => { release = resolve; });
+      return { data: Buffer.from('old page').toString('base64') };
+    }
+    return {};
+  });
+  try {
+    const first = f.capture.next(0, signal);
+    await jest.advanceTimersByTimeAsync(299);
+    expect(f.send.mock.calls.map(([method]) => method)).toEqual(['Page.startScreencast']);
+    await jest.advanceTimersByTimeAsync(500);
+    expect(f.send.mock.calls.filter(([method]) => method === 'Page.captureScreenshot')).toHaveLength(1);
+    f.state.displayEpoch++;
+    f.capture.invalidate();
+    expect(await first).toBeNull();
+    const next = f.capture.next(0, signal);
+    await settle();
+    release();
+    await settle();
+    f.frame('current');
+    expect(await next).toMatchObject({ displayEpoch: 2, jpeg: Buffer.from('current') });
+  } finally {
+    release?.();
+    f.capture.detach();
+    await f.capture.stop();
+  }
+});
+
 it('delivers an initial static image and recovers a missed input update without future damage', async () => {
   const f = fixture(),
     signal = new AbortController().signal;

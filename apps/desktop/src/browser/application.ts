@@ -287,7 +287,15 @@ export function registerTaskBrowser(client: BackendClient, remote: RemoteManager
     handleForWindow('task-browser:read', trusted, (id, ...args) => {
       if (args.length !== 2) throw new Error('Invalid browser read');
       const scope = browserId(args[0]), task = taskId(args[1]);
-      return result(async () => { const entry = detached.get(id, scope, task); if (entry) { detached.require(id); return detached.snapshot(entry); } const browser=await get(id, scope, task);if(browser.engine === 'machine')await browser.refresh();return { ...browser.snapshot(), placement: ownerPlacement(id, scope, task), availablePlacements: availablePlacements(id) };});
+      return result(async () => {
+        const entry = detached.get(id, scope, task);
+        if (entry) { detached.require(id); return detached.snapshot(entry); }
+        const existing = windows.get(id)?.tasks.get(scope + ':' + task);
+        const browser = await get(id, scope, task);
+        // A newly restored machine already fetched initial state over SSH.
+        if (browser === existing && browser.engine === 'machine') await browser.refresh();
+        return { ...browser.snapshot(), placement: ownerPlacement(id, scope, task), availablePlacements: availablePlacements(id) };
+      });
     }),
     handleForWindow('task-browser:preview', trusted, async (id, ...args) => {
       if (args.length !== 2 || detached.get(id)) throw new Error('Invalid browser preview');

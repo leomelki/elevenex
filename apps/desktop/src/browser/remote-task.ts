@@ -54,6 +54,8 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
   private disposed = false;
   private reconnect = true;
   private connecting?: Promise<void>;
+  private pendingCommands = 0;
+  private idleDeadline = 0;
   private disconnecting?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   private connection: NonNullable<TaskBrowserState["connection"]> = {
@@ -336,6 +338,19 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
       : this.panel.surfaces();
   }
   async command(input: TaskBrowserCommand): Promise<TaskBrowserState> {
+    // A blank tab has no layout. Its first navigation may also spend several
+    // seconds starting Chromium before there is a surface to keep us alive.
+    this.pendingCommands++;
+    try {
+      const state = await this.runCommand(input);
+      if (!this.visible() && !this.reconnect)
+        this.idleDeadline = Date.now() + (input.kind === 'new-tab' ? 5000 : 1000);
+      return state;
+    } finally {
+      this.pendingCommands--;
+    }
+  }
+  private async runCommand(input: TaskBrowserCommand): Promise<TaskBrowserState> {
     if (input.kind === 'recover' && !this.state?.canRecover)
       throw new Error('Update the task machine to force reload a page.');
     await this.ensureConnection(true);
@@ -519,7 +534,9 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     const revision = this.connectionRevision;
     let opened!: () => void, rejected!: (error: Error) => void;
     const ready = new Promise<void>((resolve, reject) => { opened = resolve; rejected = reject; });
-    void this.client.execute(this.ownerId, this.scopeId, 'browser-stream:' + this.taskId, false, async (endpoint, signal) => {
+    // ensureConnection already coalesces callers. A closing socket for an old
+    // viewer must never satisfy a new viewer's open request.
+    void this.client.execute(this.ownerId, this.scopeId, null, false, async (endpoint, signal) => {
       const stream = new RemoteBrowserStream(endpoint, this.taskId, this.token, signal, value => {
         if (!this.disposed && revision === this.connectionRevision) this.accept(value);
       });
@@ -547,7 +564,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     try {
       if (
         this.selected() &&
-        this.visible() &&
+        (this.visible() || this.pendingCommands > 0) &&
         this.connection.phase !== "blocked"
       ) {
         if (this.reconnect) void this.ensureConnection();
@@ -692,7 +709,8 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     this.panel.maintain();
     for (const view of this.detached.values()) view.maintain();
     this.webAuthn?.sync(this.state?.webAuthnRequest);
-    if (!this.visible() && !this.reconnect && !this.connecting)
+    if (this.visible()) this.idleDeadline = 0;
+    else if (!this.reconnect && !this.connecting && !this.pendingCommands && Date.now() >= this.idleDeadline)
       this.disconnect();
   }
   applicationInput(x?: number, y?: number): void {
@@ -712,6 +730,8 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
   private disconnect(): void {
     this.webAuthn?.cancel();
     if (this.reconnect) return;
+    this.connectionRevision++;
+    this.idleDeadline = 0;
     this.connection = { phase: "idle" };
     this.reconnect = true;
     this.stream?.destroy();

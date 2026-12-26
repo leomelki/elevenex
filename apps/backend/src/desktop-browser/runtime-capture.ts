@@ -49,6 +49,10 @@ export class RuntimeBrowserCapture {
   private waiter?: Waiter;
   private refreshPending?: Promise<void>;
   private lastRefresh = -Infinity;
+  private waitingForCast = true;
+  private castStarted = -Infinity;
+  private snapshotPending = false;
+  private lastSnapshot = -Infinity;
   private dirty = true;
   private outstanding = false;
   private frameSent = 0;
@@ -81,6 +85,7 @@ export class RuntimeBrowserCapture {
         !matches(event.metadata.deviceHeight, state.height)
       )
         return;
+      this.waitingForCast = false;
       this.publish(Buffer.from(event.data, 'base64'), state);
       if (this.outstanding && Date.now() - this.frameSent > 1000)
         void this.stop();
@@ -96,6 +101,7 @@ export class RuntimeBrowserCapture {
   }
   invalidate(): void {
     this.revision++;
+    this.waitingForCast = true;
     this.frame = undefined;
     this.dirty = true;
     this.outstanding = false;
@@ -122,6 +128,7 @@ export class RuntimeBrowserCapture {
         return;
       // Events may arrive before the command reply. Accept them for this start.
       this.streaming = true;
+      this.castStarted = Date.now();
       try {
         await cdp.send('Page.startScreencast', {
           format: 'jpeg',
@@ -169,6 +176,7 @@ export class RuntimeBrowserCapture {
           this.maxWidth = width;
           this.maxHeight = height;
           // Encoding resolution changes do not change the logical viewport epoch.
+          this.waitingForCast = true;
           this.frame = undefined;
           this.dirty = true;
           await this.stop();
@@ -196,12 +204,16 @@ export class RuntimeBrowserCapture {
           if (this.waiter === waiter) this.complete(null);
         };
         const timer = setTimeout(abort, waitMs);
-        // Refresh the same pixel source when damage events stop. Scaled
-        // screenshots temporarily emulate another viewport and can leak
-        // white/stale frames into a running screencast.
+        // Give a cold compositor time to deliver its first frame. Restarting it
+        // every 100 ms can prevent a slow host from ever completing startup.
         const check = () => {
           if (this.waiter !== waiter) return;
-          if (Date.now() - this.lastRefresh >= (this.dirty ? 100 : 1000))
+          const now = Date.now();
+          const age = now - this.castStarted;
+          if (this.waitingForCast && age >= 300 && now - this.lastSnapshot >= 300)
+            void this.snapshot(waiter);
+          const refreshInterval = this.dirty && !this.waitingForCast ? 100 : 1000;
+          if ((!this.waitingForCast || age >= 600) && now - this.lastRefresh >= refreshInterval)
             void this.refresh();
           fallback = setTimeout(check, 100);
         };
@@ -213,6 +225,31 @@ export class RuntimeBrowserCapture {
       });
     } finally {
       this.reading = false;
+    }
+  }
+  private async snapshot(waiter: Waiter): Promise<void> {
+    const cdp = this.cdp, state = this.state();
+    if (!cdp || this.snapshotPending || !state.visible || !state.ready) return;
+    const width = Math.ceil(state.width * state.pixelRatio);
+    const height = Math.ceil(state.height * state.pixelRatio);
+    if (width > 4096 || height > 4096 || width * height > 8_000_000) return;
+    this.snapshotPending = true;
+    this.lastSnapshot = Date.now();
+    try {
+      // No clip or scaling. Both can change Chromium's viewport and capture
+      // the document origin instead of the visible scrolled page.
+      const { data } = await cdp.send('Page.captureScreenshot', {
+        format: 'jpeg', quality: 80, captureBeyondViewport: false,
+      });
+      const current = this.state();
+      if (this.waiter !== waiter || !this.waitingForCast || cdp !== this.cdp ||
+          !current.visible || !current.ready || current.displayEpoch !== state.displayEpoch ||
+          !data || data.length > 4_000_000) return;
+      this.publish(Buffer.from(data, 'base64'), state);
+    } catch {
+      // A target can disappear during navigation. The reader owns retries.
+    } finally {
+      this.snapshotPending = false;
     }
   }
   private sent(frame: RuntimeFrame): RuntimeFrame {

@@ -3,6 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { connect } from 'node:net';
+import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
 import { RuntimeBrowserStream } from './runtime-stream.js';
 import { RuntimeVideoHost } from './runtime-video-host.js';
@@ -18,6 +20,7 @@ import type { TaskBrowserServers } from './task-browser-servers.js';
 // tabs avoid depending on a host browser installation for transport regressions.
 describe('private persistent browser channel', () => {
   let root: string,
+    socketPath: string,
     server: Server,
     tcp: Server,
     service: RuntimeBrowserService,
@@ -51,7 +54,10 @@ describe('private persistent browser channel', () => {
     tcp.on('upgrade', (req, socket, head) =>
       server.emit('upgrade', req, socket, head),
     );
-    server.listen(join(root, 'stream.sock'));
+    socketPath = process.platform === 'win32'
+      ? '\\\\.\\pipe\\elevenex-browser-' + randomUUID()
+      : join(root, 'stream.sock');
+    server.listen(socketPath);
     await once(server, 'listening');
     tcp.listen(0, '127.0.0.1');
     await once(tcp, 'listening');
@@ -73,9 +79,11 @@ describe('private persistent browser channel', () => {
     address?: string,
   ): WebSocket {
     const ws = new WebSocket(
-      address ??
-        `ws+unix://${join(root, 'stream.sock')}:/api/desktop-browser/runtime/tasks/1/stream`,
-      { headers: { 'x-elevenex-browser-view': token, ...headers } },
+      address ?? 'ws://localhost/api/desktop-browser/runtime/tasks/1/stream',
+      {
+        ...(!address && { createConnection: () => connect(socketPath) }),
+        headers: { 'x-elevenex-browser-view': token, ...headers },
+      },
     );
     sockets.push(ws);
     return ws;
@@ -203,6 +211,8 @@ describe('private persistent browser channel', () => {
     await once(first, 'close');
   });
   it('notifies a viewer when a video producer ends normally after a presentation hides', async () => {
+    // The test holds the first read, so it needs no installed encoder.
+    jest.spyOn(RuntimeVideoHost.prototype, 'select').mockResolvedValue({ kind: 'software', executable: process.execPath });
     const task = service.active(1)!;
     const tab = await task.create('you', null, '');
     await task.layout(800, 600, true, true);
@@ -218,7 +228,11 @@ describe('private persistent browser channel', () => {
     ws.send(JSON.stringify({ id: 1, method: 'video', body: {
       tabId: tab.id, subscription: '22222222-2222-4222-8222-222222222222', action: 'start', sequence: 0,
     } }));
-    while (!capture.mock.calls.length) await new Promise<void>(resolve => setImmediate(resolve));
+    const deadline = Date.now() + 3000;
+    while (!capture.mock.calls.length) {
+      if (Date.now() >= deadline) throw new Error('Video capture did not start');
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
     await task.layout(800, 600, false);
     ws.send(JSON.stringify({ id: 2, method: 'frame', body: { tabId: tab.id, after: 0 } }));
     while (!received.some(item => item.id === 2)) await once(ws, 'message');
