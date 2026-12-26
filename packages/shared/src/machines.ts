@@ -19,8 +19,6 @@ export interface MachineState {
   readonly settingsError: string | null;
   readonly localAppearance?: MachineAppearance;
   readonly hosts: readonly RemoteHost[];
-  /** Listed by the account authority. Never interpreted as SSH destinations. */
-  readonly accountHosts?: readonly { readonly id: string; readonly deviceId: string; readonly name: string }[];
   /** Shared connection presence; contains no other window's challenges or drafts. */
   readonly remoteMachines: readonly RemoteMachineSummary[];
   readonly localBackend: BackendStatus;

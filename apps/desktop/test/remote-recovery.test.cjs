@@ -267,28 +267,6 @@ test('draft bursts retain one pending snapshot and persist the latest complete s
   assert.equal((await store.load()).windows[0].contexts.local.draft, window.contexts.local.draft);
 });
 
-test('account drafts coalesce separately and never turn into saved SSH hosts', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'ex-account-burst-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const file = join(root, 'settings.json');
-  const store = new RemoteSettingsStore(file);
-  const window = emptyWindow();
-  const id = 'connect-' + 'b'.repeat(48);
-  window.selection = { kind: 'remote', hostId: id };
-  window.connect = true;
-  const saves = Array.from({ length: 100 }, (_, index) => {
-    window.contexts[id] = { ...emptyContext(), draft: String(index) };
-    return store.save({ hosts: [], windows: [window] });
-  });
-  assert.equal(new Set(saves).size, 1);
-  await Promise.all(saves);
-  assert.equal((await readFile(file, 'utf8')).includes(id), false);
-  const saved = (await store.load()).windows[0];
-  assert.deepEqual(saved.selection, { kind: 'local' });
-  assert.equal(saved.connect, false);
-  assert.equal(saved.contexts[id].draft, '99');
-});
-
 test('saved host migration discards old forwarding toggles and retains SSH settings', async t => {
   const root = await mkdtemp(join(tmpdir(), 'ex-forwarding-config-'));
   t.after(() => rm(root, { recursive: true, force: true }));

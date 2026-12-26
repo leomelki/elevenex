@@ -27,7 +27,7 @@ test('machine snapshots order events, isolate launch requests and only complete 
   const env = { selection: { kind: 'local' }, challenge: null, connection: null, forwards: [], context: {} };
   const events = [];
   const backend = { snapshot: () => local, subscribe: fn => { backendChanged = fn; return () => { backendChanged = null; }; } };
-  const remote = { snapshot: () => env, hosts: () => [{ id: 'dev', name: 'Dev', host: 'dev' }], accountHosts: () => [], hasMachine: id => remote.hosts().some(host => host.id === id), machineStatuses: () => [], backendStatus: () => local,
+  const remote = { snapshot: () => env, hosts: () => [{ id: 'dev', name: 'Dev', host: 'dev' }], machineStatuses: () => [], backendStatus: () => local,
     subscribeDirectory: fn => { remoteChanged = fn; return () => { remoteChanged = null; }; } };
   const preferences = { get hasOpenedMachine() { return opened; }, error: null, markOpened: async () => { opened = true; } };
   const machines = new MachineApplication(backend, remote, preferences, (id, state) => events.push([id, state]));
@@ -74,7 +74,7 @@ test('machine appearance persists without losing first-run completion and valida
 
 test('Undo tokens are window-owned, single-use, bounded and discarded on window disposal', async () => {
   const host = { id: 'dev', name: 'Dev', host: 'dev' }, events = []; let remoteChanged;
-  const remote = { hosts: () => [host], snapshot: () => ({ selection: { kind: 'local' } }), accountHosts: () => [], hasMachine: id => remote.hosts().some(host => host.id === id), machineStatuses: () => [],
+  const remote = { hosts: () => [host], snapshot: () => ({ selection: { kind: 'local' } }), machineStatuses: () => [],
     subscribeDirectory: fn => { remoteChanged = fn; return () => {}; },
     removeMachineHost: async () => { remoteChanged(); return { host, index: 0 }; },
     restoreMachineHost: async value => { events.push(value); remoteChanged(); },

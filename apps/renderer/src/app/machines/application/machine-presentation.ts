@@ -52,15 +52,6 @@ export function presentMachines(state: MachineState, localName: string): readonl
       windows: presence?.windows || undefined,
       ...(connection ? remotePresentation(connection) : { conn: 'idle', last: 'Open to connect' }),
     };
-  }), ...(state.accountHosts ?? []).map((host): Machine => {
-    const presence = shared.get(host.id);
-    const connection = state.environment.selection.kind === 'remote' && state.environment.selection.hostId === host.id
-      ? state.environment.connection : presence?.connection;
-    return {
-      id: host.id, name: host.name, kind: 'peer', color: 'plum', address: 'Elevenex Connect',
-      windows: presence?.windows || undefined,
-      ...(connection ? remotePresentation(connection) : { conn: 'idle' }),
-    };
   })];
 }
 

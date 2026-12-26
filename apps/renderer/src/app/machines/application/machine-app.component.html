@@ -1,14 +1,7 @@
 <div class="window" [class.ex-offline]="unreachable()" data-modal-window>
  <div class="window-content" data-modal-background>
   <ex-title-bar>
-    <div titleAction class="title-actions" [class.mac]="connection.platform === 'darwin'">
-      @if (launcher.open()) {
-        <button exButton variant="ghost" size="sm" aria-haspopup="dialog" (click)="account.show($event.currentTarget)">
-          <ex-icon name="account" [size]="15" />{{ account.label() }}
-        </button>
-      }
-      <ex-desktop-update />
-    </div>
+    <ex-desktop-update titleAction />
     <ex-title-island [contentKey]="island()?.key ?? (launcher.open() ? (islandMachine()?.id ?? 'home') : backMachine()?.id ? 'back-' + backMachine()!.id : 'home')" [tone]="island()?.tone ?? 'rest'" [tall]="!!reach()?.fresh && (!!challenge() || reach()?.tone === 'danger')" [progress]="island()?.progress" [open]="panelOpen()" [panel]="machinePanel" controls="machine-panel" [label]="islandLabel()" (pressed)="pressIsland()" (dismissed)="panelOpen.set(false)">
       @if (island(); as news) { <span class="island-news" role="status"><ex-icon [name]="news.icon" [size]="13" />{{ news.text }}@if (reach()?.fresh && (challenge() || reach()?.tone === 'danger')) { <small>{{ reach()?.detail }}</small> }</span> }
       @else if (launcher.open() && launcher.current(); as machine) { <ex-island-name [machine]="machine" /> }
@@ -38,7 +31,7 @@
       <ex-machine-launch [open]="launcher.open()" [machineId]="launcher.currentId()">
         <div machineHome class="home">
           @if (state.settingsError) { <p class="settings-error" role="alert">{{ state.settingsError }}</p> }
-          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (addServer)="ssh.begin($event)" [accountLabel]="account.label()" [directory]="account.directory()" (accountMachineRequested)="account.launch($event)" (accountRequested)="account.show($event)" subtitle="" />
+          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (addServer)="ssh.begin($event)" />
         </div>
         <div machineView class="machine-view">
          @defer (when launcher.workspace(); prefetch on idle) {
@@ -72,7 +65,6 @@
 <ex-modal-layer [open]="!!challenge() && (!launcher.open() || reviewTrust())" (closeRequested)="launcher.open() ? reviewTrust.set(false) : cancelChallenge()">
   @for (prompt of retainedChallenge() ? [retainedChallenge()!] : []; track prompt.id) { <ex-remote-challenge-dialog [challenge]="prompt" [machineName]="islandMachine()?.name ?? 'server'" [active]="!!challenge() && (!launcher.open() || reviewTrust())" [busy]="challengeBusy()" [error]="challengeError()" (answered)="answer($event)" /> }
 </ex-modal-layer>
-<ex-desktop-account #account [pendingHost]="launcher.pendingId()" (machineRequested)="launcher.choose($event)" [homeVisible]="!launcher.open()" [visible]="!visibility.hidden()" [(open)]="accountOpen" />
 <ex-modal-layer [open]="!!waitingUpdate()" (closeRequested)="respondToUpdate(false)">
   @if (retainedUpdate(); as pending) {
     <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="engine-update-title" [attr.inert]="waitingUpdate() ? null : ''">

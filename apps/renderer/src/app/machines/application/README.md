@@ -16,11 +16,6 @@ remain usable independently. The legacy frontend is unchanged.
 | `MachineApp` | Window composition, retained modals, title island, update/recovery presentation |
 | `MachineWorkspace` | Connected AppShell composition, scoped feature providers, first-project flight and side-view shells |
 
-An account machine is a remote environment supplied by the live account
-directory. Its row uses the same launcher, task workspace, backend scope
-and recovery UI as an SSH card. The account component owns sign-in and
-presence only. See [Elevenex Connect](../../../../../../docs/elevenex-connect.md).
-
 Home starts passively. Selecting a machine starts the local engine or connects
 to the selected SSH server. Returning
 Home keeps this window's connection until a different machine is selected or it
@@ -67,8 +62,7 @@ acknowledgements by candidate generation and disposes pending frames. A retained
 candidate acknowledges the new generation even if reselection preceded Angular's
 next render. The existing workspace remains mounted for a warm return from Home.
 
-This slice supports local and SSH machines. Peer transport is not implemented;
-the pairing card explains availability without collecting unusable pairing text.
+Home offers local and SSH machines.
 The ready machine opens the [connected workspace](../../workspace/README.md).
 An empty backend shows the existing NewProject card over inert shell regions.
 Its named project/folder adapters operate on the selected machine; the shell owns
@@ -145,8 +139,7 @@ An old token from a different window cannot restore a host or grant file access.
 The reference describes forgetting an application-pinned host key. This desktop
 uses native OpenSSH trust and has no separate application-pinned key to remove;
 it preserves the user's SSH config and known_hosts. The confirmation therefore
-names only the card and connection. Peer presentation includes Edit/Unpair and
-pairing metadata, but peer transport remains outside this production slice.
+names only the card and connection.
 
 ## Disconnection and recovery
 

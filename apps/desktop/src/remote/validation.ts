@@ -12,7 +12,6 @@ export function text(value: unknown, maximum: number, empty = false): string {
   if (typeof value !== 'string' || value.length > maximum || (!empty && !value.trim()) || [...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) throw new Error('Invalid text argument');
   return value;
 }
-export function accountHostId(value: string): boolean { return /^connect-[a-f0-9]{48}$/.test(value); }
 export function id(value: unknown): string {
   const result = text(value, 64);
   if (!/^[a-zA-Z0-9-]+$/.test(result)) throw new Error('Invalid resource id');

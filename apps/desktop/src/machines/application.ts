@@ -34,7 +34,7 @@ export class MachineApplication {
     catch { settingsError = 'Saved machines could not be read. Your saved settings have been preserved.'; }
     return { revision: window.revision, hasOpenedMachine: this.preferences.hasOpenedMachine, settingsError,
       localAppearance: this.preferences.localAppearance,
-      hosts, accountHosts: this.remote.accountHosts(), remoteMachines: this.remote.machineStatuses(), localBackend: this.backend.snapshot(), environment: this.remote.snapshot(windowId), launchSelection: window.launchSelection };
+      hosts, remoteMachines: this.remote.machineStatuses(), localBackend: this.backend.snapshot(), environment: this.remote.snapshot(windowId), launchSelection: window.launchSelection };
   }
 
   async edit(windowId: number, selection: EnvironmentSelection, input: MachineEditInput): Promise<MachineState> {
@@ -85,7 +85,7 @@ export class MachineApplication {
   validateSelection(input: EnvironmentSelection | null): EnvironmentSelection | null {
     if (input === null) return null;
     const selection = validateSelection(input);
-    if (selection.kind === 'remote' && !this.remote.hasMachine(selection.hostId)) throw new Error('Unknown saved machine');
+    if (selection.kind === 'remote' && !this.remote.hosts().some(host => host.id === selection.hostId)) throw new Error('Unknown saved machine');
     return selection;
   }
 

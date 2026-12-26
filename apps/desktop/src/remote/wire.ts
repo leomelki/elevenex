@@ -155,7 +155,6 @@ const ACCEPT_TIMEOUT = 10_000;
 const WINDOW_BYTES = 512 * 1024;
 interface SocketChannel {
   appBinary: boolean;
-  firstPacket?: (bytes: Buffer) => Buffer;
   socket: Socket;
   timer: ReturnType<typeof setTimeout>;
   sent: number;
@@ -179,16 +178,9 @@ export class SocketChannels {
     if (frame.type === 'data') {
       if (Buffer.isBuffer(frame.data) && !entry.appBinary) { this.closeChannel(frame.id); return; }
       const bytes = typeof frame.data === 'string' ? Buffer.from(frame.data, 'base64') : frame.data;
-      if ((!entry.opened && !(this.earlyData && entry.appBinary)) || !bytes.length || bytes.length > CHUNK_BYTES || entry.remoteEnded || entry.receiving + bytes.length > WINDOW_BYTES) { this.closeChannel(frame.id); return; }
+      if (!entry.opened || !bytes.length || bytes.length > CHUNK_BYTES || entry.remoteEnded || entry.receiving + bytes.length > WINDOW_BYTES) { this.closeChannel(frame.id); return; }
       entry.receiving += bytes.length;
-      // Only a private backend channel may attach host-local credentials.
-      let packet = bytes;
-      if (entry.firstPacket) {
-        try { packet = entry.firstPacket(bytes); }
-        catch { this.closeChannel(frame.id); return; }
-        entry.firstPacket = undefined;
-      }
-      entry.socket.write(packet, error => {
+      entry.socket.write(bytes, error => {
         entry.receiving -= bytes.length;
         if (!this.channels.has(frame.id)) return;
         if (error) { this.closeChannel(frame.id); return; }
@@ -217,9 +209,7 @@ export class SocketChannels {
       this.pump(id, entry);
     }
   };
-  // Negotiated only for Connect. Queue the HTTP request with OPEN instead
-  // of waiting another cross-network RTT for the host's loopback dial.
-  constructor(private readonly wire: Wire, private readonly earlyData = false) {
+  constructor(private readonly wire: Wire) {
     wire.on('message', this.receive); wire.once('closed', this.closed); wire.on('drain', this.drained);
   }
 
@@ -253,13 +243,11 @@ export class SocketChannels {
       } : {}) });
     }).catch(() => { if (this.channels.get(id)?.socket === socket) this.closeChannel(id); });
   }
-  accept(id: number, port: number, backendSocket: string, host = '127.0.0.1', connectPrivate?: () => Socket, appBinary = false, firstPacket?: (bytes: Buffer) => Buffer): void {
+  accept(id: number, port: number, backendSocket: string, host = '127.0.0.1', connectPrivate?: () => Socket, appBinary = false): void {
     if (this.channels.has(id)) { this.wire.close(); return; }
     const privatePipe = port === 0 && connectPrivate;
     const socket = privatePipe ? privatePipe() : new Socket({ allowHalfOpen: true });
     if (!this.attach(id, socket, undefined, appBinary)) return;
-    const attached = this.channels.get(id);
-    if (attached) attached.firstPacket = firstPacket;
     socket.once(privatePipe ? 'secureConnect' : 'connect', () => {
       const entry = this.channels.get(id); if (!entry) return;
       clearTimeout(entry.timer); entry.opened = true;
@@ -272,7 +260,7 @@ export class SocketChannels {
     try { this.wire.send(frame); } catch { this.dispose(); }
   }
   private pump(id: number, entry: SocketChannel): void {
-    while (this.channels.get(id) === entry && (entry.opened || this.earlyData && entry.appBinary) && !entry.localEnded && !entry.socketClosed && entry.sent < WINDOW_BYTES && this.wire.writable) {
+    while (this.channels.get(id) === entry && entry.opened && !entry.localEnded && !entry.socketClosed && entry.sent < WINDOW_BYTES && this.wire.writable) {
       const size = Math.min(CHUNK_BYTES, WINDOW_BYTES - entry.sent, entry.socket.readableLength);
       // read(0) also delivers EOF when all buffered bytes have been consumed.
       if (!size) { entry.socket.read(0); return; }

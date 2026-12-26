@@ -6,8 +6,8 @@ import { RemoteShellStore } from './remote-shell-store';
 import { waitingWriting } from './waiting-writing';
 import { ChatDraftStore, draftEdit, draftTarget } from './chat-draft-store';
 import type { SessionChatDraftSnapshot, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
-import type { AccountMachine, BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, RemoteForward, RemoteForwardInput, RemoteHost, RemoteHostInput, RemoteMachineSummary } from '@elevenex/shared';
-import { RemoteConnection, disconnected, type ConnectionOptions, type RelayDestination } from './connection';
+import type { BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, RemoteForward, RemoteForwardInput, RemoteHost, RemoteHostInput, RemoteMachineSummary } from '@elevenex/shared';
+import { RemoteConnection, disconnected, type ConnectionOptions } from './connection';
 import { RemoteSettingsStore, emptyContext, emptyWindow, environmentKey, type RemoteSettings, type SavedWindow } from './store';
 import type { RemoteTransport } from './bootstrap';
 import * as validate from './validation';
@@ -40,10 +40,6 @@ export interface RemoteManagerOptions extends Omit<ConnectionOptions, 'host' | '
 export class RemoteManager {
   private settings: RemoteSettings = { hosts: [], windows: [] };
   private readonly windows = new Map<number, WindowState>();
-  private readonly account = new Map<string, {
-    deviceId: string; name: string; online: boolean;
-    dial: RelayDestination['dial'];
-  }>();
   private readonly connections = new Map<string, RemoteConnection>();
   private readonly retiringConnections = new Set<Promise<void>>();
   private readonly listeners = new Set<(windowId: number, snapshot: EnvironmentSnapshot) => void>();
@@ -71,11 +67,7 @@ export class RemoteManager {
   async load(): Promise<void> {
     try {
       const [settings] = await Promise.all([this.store.load(), this.remoteShells.load()]);
-      const savedDestinations = [
-        ...settings.hosts.map(host => host.id),
-        ...settings.windows.flatMap(window => Object.keys(window.forwards).filter(validate.accountHostId)),
-      ];
-      await this.terminalForwards.load(savedDestinations, settings.windows.flatMap(window =>
+      await this.terminalForwards.load(settings.hosts.map(host => host.id), settings.windows.flatMap(window =>
         Object.entries(window.forwards).flatMap(([hostId, forwards]) => forwards.filter(forward => forward.localPort === 0)
           .map(forward => ({ id: forward.id, hostId, remotePort: forward.remotePort })))));
       this.settings = settings;
@@ -88,52 +80,6 @@ export class RemoteManager {
     catch (error) { this.error = error instanceof Error ? error : new Error('Remote settings unavailable'); }
   }
   hosts(): readonly RemoteHost[] { this.assertWritable(); return structuredClone(this.settings.hosts); }
-  accountHosts() {
-    return [...this.account].map(([id, { deviceId, name }]) => ({ id, deviceId, name }));
-  }
-  hasMachine(hostId: string): boolean {
-    return this.account.has(hostId) || this.settings.hosts.some(host => host.id === hostId);
-  }
-  /** Directory entries are capabilities owned by the current sign-in, never
-   * persisted SSH hosts. Loss of presence alone must not tear down a session. */
-  updateAccount(machines: readonly AccountMachine[], dial?: (device: string, signal: AbortSignal) => Promise<RemoteTransport & { version: string }>): void {
-    if (this.disposed) return;
-    const retained = new Set<string>();
-    let changed = false;
-    for (const device of machines) {
-      if (device.current || !dial) continue;
-      const id = 'connect-' + createHash('sha256').update(device.id).digest('hex').slice(0, 48);
-      retained.add(id);
-      const old = this.account.get(id);
-      if (!old || old.name !== device.name || old.online !== device.online) changed = true;
-      this.account.set(id, { deviceId: device.id, name: device.name, online: device.online, dial: signal => dial(device.id, signal) });
-    }
-    for (const id of this.account.keys()) {
-      if (retained.has(id)) continue;
-      this.account.delete(id);
-      changed = true;
-      for (const window of this.windows.values()) {
-        if (window.saved.selection.kind !== 'remote' || window.saved.selection.hostId !== id) continue;
-        ++window.revision;
-        window.pendingHost = undefined;
-        window.intent = 'disconnected';
-        window.saved.connect = false;
-        // Leave the selection remote until an explicit switch. Never route
-        // outstanding remote work into a local backend on sign-out.
-        void this.closeForwards(window).catch(() => undefined);
-      }
-      void this.retireConnection(id).catch(() => undefined);
-    }
-    if (!changed) return;
-    for (const window of this.settings.windows) {
-      for (const key of [...Object.keys(window.contexts), ...Object.keys(window.forwards), ...Object.keys(window.waiting ?? {})]) {
-        if (!validate.accountHostId(key) || retained.has(key)) continue;
-        delete window.contexts[key]; delete window.forwards[key];
-        if (window.waiting) delete window.waiting[key];
-      }
-    }
-    this.changed();
-  }
   /** Called only after a main-process native file selection, never with IPC paths. */
   grantFile(kind: 'identity' | 'config', path: string): void { this.assertWritable(); this.fileGrants[kind].add(path); }
   subscribe(listener: (windowId: number, snapshot: EnvironmentSnapshot) => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
@@ -146,7 +92,7 @@ export class RemoteManager {
         windowsByHost.set(id, (windowsByHost.get(id) ?? 0) + 1);
       }
     }
-    return [...this.settings.hosts, ...this.accountHosts()].flatMap(host => {
+    return this.settings.hosts.flatMap(host => {
       const connection = this.connections.get(host.id);
       return connection ? [{ hostId: host.id, connection: connection.snapshot(), windows: windowsByHost.get(host.id) ?? 0 }] : [];
     });
@@ -196,18 +142,17 @@ export class RemoteManager {
     const connection = this.connections.get(window.saved.selection.hostId);
     const url = window.intent === 'connected' ? connection?.backendUrl() : undefined;
     const status = connection?.snapshot();
-    const version = connection?.backendVersion();
-    if (url && version) return { phase: 'ready', url, version };
-    return { phase: 'failed', version: version ?? null, message: status?.failure?.message ?? 'Remote environment is not ready. Connect or retry before using its backend.' };
+    if (url && this.remoteVersion) return { phase: 'ready', url, version: this.remoteVersion };
+    return { phase: 'failed', version: this.remoteVersion ?? null, message: status?.failure?.message ?? 'Remote environment is not ready. Connect or retry before using its backend.' };
   }
+  private remoteVersion: string | undefined;
   backendSelection(windowId: number): EnvironmentSelection { return { ...this.window(windowId).saved.selection }; }
   /** Main-process domain adapters only; this capability is never registered as IPC. */
   backendAccess(windowId: number) {
     const window = this.window(windowId);
-    if (window.intent !== 'connected' || window.saved.selection.kind !== 'remote') return null;
-    const connection = this.connections.get(window.saved.selection.hostId);
-    const access = connection?.backendAccess(), version = connection?.backendVersion();
-    return access && version ? { ...access, version } : null;
+    if (window.intent !== 'connected' || window.saved.selection.kind !== 'remote' || !this.remoteVersion) return null;
+    const access = this.connections.get(window.saved.selection.hostId)?.backendAccess();
+    return access ? { ...access, version: this.remoteVersion } : null;
   }
 
   async saveHost(input: RemoteHostInput, hostId: string | null): Promise<RemoteHost> {
@@ -337,12 +282,8 @@ export class RemoteManager {
 
   async select(windowId: number, input: EnvironmentSelection): Promise<EnvironmentSnapshot> {
     this.assertWritable(); const next = validate.selection(input); const window = this.window(windowId);
-    if (next.kind === 'remote') {
-      this.assertMachineAvailable(next.hostId);
-      if (!this.hasMachine(next.hostId)) throw new Error('Unknown saved host');
-      if (this.account.get(next.hostId)?.online === false && !this.connections.get(next.hostId)?.active)
-        throw new Error('Account machine offline');
-    }
+    if (next.kind === 'remote') this.assertMachineAvailable(next.hostId);
+    if (next.kind === 'remote' && !this.settings.hosts.some(host => host.id === next.hostId)) throw new Error('Unknown saved host');
     const revision = ++window.revision;
     window.pendingHost = next.kind === 'remote' ? next.hostId : undefined;
     try {
@@ -375,15 +316,11 @@ export class RemoteManager {
   /** Stable destination identity for main-owned resource caches, never a credential. */
   backendCacheIdentity(windowId: number): string {
     const selection = this.window(windowId).saved.selection;
-    if (selection.kind === 'remote' && validate.accountHostId(selection.hostId))
-      return createHash('sha256').update(selection.hostId).digest('hex');
     const host = selection.kind === 'remote' ? this.settings.hosts.find(host => host.id === selection.hostId) : null;
     return host ? createHash('sha256').update(JSON.stringify([host.id, host.host, host.user, host.port, host.configFile])).digest('hex') : localConfigurationIdentity;
   }
   /** Stable destination identity excludes machine presentation for durable scoped state. */
   configurationIdentity(selection: EnvironmentSelection): string {
-    if (selection.kind === 'remote' && validate.accountHostId(selection.hostId))
-      return createHash('sha256').update(selection.hostId).digest('hex');
     const host = selection.kind === 'remote' ? this.settings.hosts.find(host => host.id === selection.hostId) : null;
     if (selection.kind === 'remote' && !host) throw new Error('Unknown machine');
     return host ? createHash('sha256').update(JSON.stringify([host.id, host.host, host.user, host.port, host.identityFile, host.configFile])).digest('hex') : localConfigurationIdentity;
@@ -621,19 +558,10 @@ export class RemoteManager {
     this.assertWritable();
     let connection = this.connections.get(hostId);
     if (!connection) {
-      const account = this.account.get(hostId);
-      if (account) {
-        connection = new RemoteConnection({ ...this.options,
-          host: { id: hostId, dial: account.dial },
-          backoff: 250, retryWindow: Infinity,
-          changed: () => this.changed({ hostId }),
-        });
-        this.connections.set(hostId, connection);
-        return connection;
-      }
       const host = this.settings.hosts.find(host => host.id === hostId); if (!host) throw new Error('Unknown saved host');
       connection = new RemoteConnection({ ...this.options, host, remoteShell: this.remoteShells.get(host),
         shellDetected: shell => { void this.remoteShells.set(host, shell); },
+        release: async () => { const release = await this.options.release(); this.remoteVersion = release.version; return release; },
         changed: () => this.changed({ hostId }),
       }); this.connections.set(hostId, connection);
     }

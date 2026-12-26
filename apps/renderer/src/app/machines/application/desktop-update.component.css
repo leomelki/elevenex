@@ -1,4 +1,5 @@
-:host { display: inline-flex; }
+:host { position: absolute; top: 5px; left: var(--space-3); -webkit-app-region: no-drag; }
+:host(.mac) { left: auto; right: var(--space-3); }
 .trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
   height: var(--space-6); min-width: var(--space-6); padding: 0; border: 0;
