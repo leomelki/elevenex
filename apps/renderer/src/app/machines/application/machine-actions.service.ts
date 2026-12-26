@@ -3,7 +3,7 @@ import type { ToastNotice } from '../../ui';
 import type { Machine, MachineEditPatch, MachineMenuAction, MachineMenuEvent } from '../index';
 import { MachineConnectionService } from './machine-connection.service';
 import { MachineLauncherService } from './machine-launcher.service';
-import { machineSelection } from './machine-presentation';
+import { machineCards, machineSelection } from './machine-presentation';
 
 /** Owns retained edit drafts, optimistic removal and window-scoped Undo notices. */
 @Injectable()
@@ -22,14 +22,17 @@ export class MachineActionsService {
   readonly identityLabel = computed(() => this.identity()?.split(/[\\/]/).pop() ?? '');
   readonly notices = signal<readonly ToastNotice[]>([]);
   private readonly hidden = signal<readonly string[]>([]);
-  readonly machines = computed(() => this.launcher.machines().filter(machine => !this.hidden().includes(machine.id)));
+  readonly machines = computed(() => machineCards(
+    this.launcher.machines().filter(machine => !this.hidden().includes(machine.id)),
+    this.launcher.pendingId() ?? this.launcher.selectedId(),
+  ));
   private readonly restoring = new Set<string>();
   private nextDraft = 0;
 
   async act({ event, action }: { readonly event: MachineMenuEvent; readonly action: MachineMenuAction }): Promise<void> {
     this.menu.set(null);
     const machine = this.machines().find(machine => machine.id === event.machine.id);
-    if (!machine) return;
+    if (!machine || machine.connect && (action === 'edit' || action === 'remove')) return;
     if (action === 'details') {
       if (machine.error && machine.last) {
         this.details.set({ name: machine.name, message: machine.last, from: event.card });
@@ -38,9 +41,11 @@ export class MachineActionsService {
     } else if (action === 'edit' || action === 'remove' && machine.windows) {
       this.draft.set({ machine, from: event.card, step: action === 'remove' ? 'remove' : 'edit', id: ++this.nextDraft });
       this.error.set(''); this.identity.set(undefined); this.editOpen.set(true);
+    } else if (action === 'alternate') {
+      if (machine.alternateId && machine.alternateId === event.machine.alternateId) await this.launcher.choose(machine.alternateId);
     } else if (action === 'remove') await this.remove(machine, false);
     else if (action === 'new-window') await this.launcher.openMachine({ machine, newWindow: true });
-    else {
+    else if (action === 'disconnect') {
       if (this.launcher.pendingId() === machine.id || this.launcher.currentId() === machine.id) this.launcher.home();
       try { await this.connection.disconnectMachine(machine.id); }
       catch { if (!this.destroy.destroyed) this.launcher.error.set('The machine could not be disconnected. Try again.'); }

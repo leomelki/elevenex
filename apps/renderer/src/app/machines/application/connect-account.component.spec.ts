@@ -1,0 +1,75 @@
+import { TestBed } from '@angular/core/testing';
+import type { ConnectDevice, ConnectState } from '@elevenex/shared';
+import { MachineStartupFixture } from '../../../../preview/machine-startup-fixture';
+import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
+import { MachineConnectionService } from './machine-connection.service';
+import { ConnectAccountComponent } from './connect-account.component';
+
+const pending: ConnectDevice = { id: 'travel', local: false, pending: true, name: 'Travel PC', online: true, code: '09DA-1F80-1610-445F' };
+const state: ConnectState = { phase: 'online', account: 'google:827563', devices: [pending] };
+
+async function open(account: ConnectState) {
+  TestBed.configureTestingModule({ providers: [MachineStartupFixture, MachineConnectionService, { provide: ELEVENEX_BRIDGE, useExisting: MachineStartupFixture }] });
+  const platform = TestBed.inject(MachineStartupFixture);
+  const action = vi.spyOn(platform, 'connectAction');
+  const fixture = TestBed.createComponent(ConnectAccountComponent);
+  platform.previewConnect(account);
+  fixture.detectChanges();
+  fixture.componentInstance.show();
+  fixture.detectChanges();
+  await fixture.whenStable();
+  const dialog = document.querySelector<HTMLElement>('[role=dialog]')!;
+  const button = (label: string) => Array.from(dialog.querySelectorAll('button')).find(b => b.textContent?.trim() === label);
+  return { platform, action, dialog, button, fixture };
+}
+
+describe('Connect account', () => {
+  beforeEach(() => vi.stubGlobal('matchMedia', () => ({
+    matches: true, addEventListener: () => undefined, removeEventListener: () => undefined,
+    addListener: () => undefined, removeListener: () => undefined,
+  })));
+  afterEach(() => { TestBed.resetTestingModule(); vi.unstubAllGlobals(); });
+
+  it('discards an approval if the fingerprint changes while reviewing, even when the name stays the same', async () => {
+    const { platform, dialog, action, button, fixture } = await open(state);
+    button('Review')!.click(); fixture.detectChanges();
+    expect(dialog.textContent).toContain(pending.code);
+    const stale = button('Codes match · Approve')!;
+    platform.previewConnect({ ...state, devices: [{ ...pending, code: 'AF38-12B9-8DC4-FB53' }] });
+    stale.click(); fixture.detectChanges();
+    expect(action).not.toHaveBeenCalled();
+    expect(button('Codes match · Approve')).toBeUndefined();
+  });
+
+  it('sends a single approval for the checked device and keeps the review through a presence change', async () => {
+    const { platform, action, button, fixture } = await open(state);
+    button('Review')!.click(); fixture.detectChanges();
+    platform.previewConnect({ ...state, devices: [{ ...pending, online: false }] });
+    fixture.detectChanges();
+    const approve = button('Codes match · Approve')!;
+    approve.click(); approve.click();
+    expect(action).toHaveBeenCalledExactlyOnceWith({ kind: 'approve', id: pending.id, code: pending.code });
+    await fixture.whenStable();
+    expect(button('Revoke…')).toBeDefined();
+  });
+
+  it('keeps an SSH enrollment separate from an unrelated pending device and allows cancellation', async () => {
+    const { action, button } = await open({ ...state, enrollment: { id: 'server', code: 'EEEE-EEEE-EEEE-EEEE' } });
+    expect(button('Approve server')).toBeUndefined();
+    button('Cancel')!.click();
+    expect(action).toHaveBeenCalledExactlyOnceWith({ kind: 'cancel-enrollment' });
+  });
+
+  it('reports an interrupted sign-in without exposing native errors and supports a second provider', async () => {
+    const { dialog, action, fixture } = await open({ phase: 'signed-out', devices: [] });
+    action.mockRejectedValueOnce(new Error('private data'));
+    dialog.querySelector<HTMLButtonElement>('[aria-label="Sign in with Google"]')!.click();
+    await fixture.whenStable();
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('Check your connection');
+    expect(dialog.textContent).not.toContain('private data');
+    dialog.querySelector<HTMLButtonElement>('.github')!.click();
+    await fixture.whenStable();
+    expect(action).toHaveBeenLastCalledWith({ kind: 'sign-in', provider: 'github' });
+    expect(dialog.querySelector('[role=alert]')).toBeNull();
+  });
+});

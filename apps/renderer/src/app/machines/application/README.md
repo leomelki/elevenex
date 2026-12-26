@@ -10,6 +10,7 @@ remain usable independently. The legacy frontend is unchanged.
 | Desktop `machines/MachinePreferences` | Atomic, monotonic first-run flag; flush before application shutdown |
 | Desktop `RemoteManager` / `BackendManager` | Existing SSH leases, recovery, authentication, engine installation and processes |
 | `MachineConnectionService` | Typed preload calls, subscription lifetime, ordered snapshots and stale-bootstrap rejection |
+| `ConnectAccountComponent` | Account dialog, device verification, server enrollment and revocation review |
 | `MachineLauncherService` | Selected/pending/open view, coalesced selections, last-intent guards, workspace preparation acknowledgement, ready-card settling and cancellable launch timers |
 | `SshSetupService` | One unfinished host draft, debounced/bounded suggestions, validation and save/connect intent |
 | `RemoteChallengeDialog` | Transient credential/trust UI, expiration and secret clearing |
@@ -17,7 +18,7 @@ remain usable independently. The legacy frontend is unchanged.
 | `MachineWorkspace` | Connected AppShell composition, scoped feature providers, first-project flight and side-view shells |
 
 Home starts passively. Selecting a machine starts the local engine or connects
-to the selected SSH server. Returning
+to the selected SSH or Connect machine. Returning
 Home keeps this window's connection until a different machine is selected or it
 is explicitly disconnected. Command/Ctrl-open sends a named new-window intent
 without changing this window. Existing RemoteManager callers retain their default
@@ -62,7 +63,7 @@ acknowledgements by candidate generation and disposes pending frames. A retained
 candidate acknowledges the new generation even if reselection preceded Angular's
 next render. The existing workspace remains mounted for a warm return from Home.
 
-Home offers local and SSH machines.
+Home offers local, SSH and Connect machines.
 The ready machine opens the [connected workspace](../../workspace/README.md).
 An empty backend shows the existing NewProject card over inert shell regions.
 Its named project/folder adapters operate on the selected machine; the shell owns
@@ -71,13 +72,42 @@ action receives focus; task creation starts only when requested. Selected sessio
 show the task header with an empty main region. Side views currently provide
 their tabs and frames only.
 
+### Elevenex Connect
+
+The Home header and the open machine's title island lead to the same account
+dialog. Main opens the browser and manages credentials. The renderer receives
+only public comparison codes, display data and account state through the existing
+ordered machine snapshots. Review binds a specific machine ID, name and code.
+Switching accounts or changing that identity invalidates the review. Revoking a
+machine also cancels a pending launch or returns an open window to Home.
+
+After connecting to a supported Linux server via SSH, choose **Add to account**
+from its card menu or island panel. The dialog explains persistent access before
+starting enrollment. A server approval requires a matching pending code from
+the SSH session. `machineCards` combines only explicitly linked SSH and account
+identities at the saved SSH position. The menu exposes both routes and preserves
+each route's separate workspace identity.
+
+The provider artwork in `public/connect` comes from the
+[Google sign-in assets](https://developers.google.com/identity/branding-guidelines)
+and [GitHub brand toolkit](https://brand.github.com/foundations/logo).
+The images ship locally and follow the renderer theme.
+
+### Preview
+
 `preview/machine-startup-*` supplies a deterministic platform for the **production
 composition**, outside its production import graph. `/machine-startup` exposes
 controlled readiness, trust, sign-in, errors and recovery. Native regression:
 
 ```sh
 pnpm desktop:capture scripts/desktop-capture/scenarios/machine-startup.mjs --url http://127.0.0.1:4310 --timeout 180
+pnpm desktop:capture scripts/desktop-capture/scenarios/connect.mjs --url http://127.0.0.1:4310 --timeout 180
 ```
+
+`/machine-startup?standalone` hides the gallery controls for the Connect
+scenario. It uses synthetic identities and platform events to exercise keyboard
+focus, comparison codes, revocation, stable presence, linked routes and recovery
+without requiring a production account or touching an SSH server.
 
 Use the existing machine motion/onboarding scenarios for detailed primitive
 geometry and interruption checks. Unit tests cover snapshot races, launch

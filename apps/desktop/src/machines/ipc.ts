@@ -8,6 +8,7 @@ import { sshHostSuggestions } from './ssh-hosts';
 
 export function registerMachineIpc(machines: MachineApplication, trusted: TrustedSender, openWindow: (selection: EnvironmentSelection | null) => void): () => void {
   const stops = [
+    handleForWindow('machines:connect', trusted, (id, ...args) => { arity(args, 1); return machines.connectAction(id, args[0]); }),
     handleForWindow('machines:state', trusted, (id, ...args) => { arity(args, 0); return machines.snapshot(id); }),
     handleForWindow('machines:edit', trusted, (id, ...args) => { arity(args, 2); return machines.edit(id, args[0], args[1]); }),
     handleForWindow('machines:disconnect', trusted, (id, ...args) => { arity(args, 1); return machines.disconnect(id, args[0]); }),

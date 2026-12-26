@@ -16,6 +16,9 @@ export class MachinePanelComponent {
   readonly highlight = input<'change' | 'new'>();
   readonly changeRequested = output<void>();
   readonly disconnectRequested = output<void>();
+  readonly accountLabel = input<string>();
+  readonly accountRequested = output<void>();
+  readonly enrollmentRequested = output<Machine>();
   readonly guestDisconnected = output<MachineGuest>();
   readonly newWindow = output<void>();
   /** Offered only while a connected Windows engine runs outside the desktop session. */

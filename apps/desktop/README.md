@@ -2,8 +2,10 @@
 
 Use `pnpm desktop:dev` from the repository root to develop the desktop app.
 
-The normal route now starts on machine Home and connects the local/SSH machine
-flow to the real lifecycle bridge. First-run completion is stored atomically in
+The normal route now starts on machine Home and supports local, SSH and
+[Elevenex Connect](src/connect/README.md) machines. Connect grants account-wide
+workspace and shell access to approved devices. See the [Linux enrollment
+guide](../../scripts/connect-linux/README.md) for unattended servers. First-run completion is stored atomically in
 `machine-preferences.json` under the desktop application-data directory. Ordinary
 windows start on passive Home; explicit card/new-window requests prepare and open
 their selected machine. See the [production flow boundaries and current scope](../renderer/src/app/machines/application/README.md).

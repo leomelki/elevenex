@@ -147,7 +147,38 @@ describe('private persistent browser channel', () => {
     await closed;
     expect(() => service.viewer(1, token)).toThrow('Browser viewer lease expired');
   });
-  it('rejects TCP, browser origins and invalid tokens before upgrade', async () => {
+  it('allows a Connect stream over TCP only with both the host capability and the viewer lease', async () => {
+    const address = tcp.address();
+    if (!address || typeof address === 'string')
+      throw new Error('TCP test unavailable');
+    const endpoint = `ws://127.0.0.1:${address.port}/api/desktop-browser/runtime/tasks/1/stream`;
+    const saved = process.env.ELEVENEX_CODE_ACCESS;
+    process.env.ELEVENEX_CODE_ACCESS = 'c'.repeat(64);
+    try {
+      const capability = { 'x-elevenex-code-access': 'c'.repeat(64) };
+      for (const headers of [
+        { 'x-elevenex-code-access': 'd'.repeat(64) },
+        { ...capability, origin: 'https://page.example' },
+        { ...capability, 'sec-fetch-site': 'none' },
+        { ...capability, 'x-elevenex-browser-view': 'invalid' },
+      ]) {
+        const ws = open(headers, endpoint);
+        const opened = jest.fn();
+        ws.on('open', opened);
+        ws.on('error', () => undefined);
+        await new Promise<void>((resolve) => ws.once('close', () => resolve()));
+        expect(opened).not.toHaveBeenCalled();
+      }
+      const ws = open(capability, endpoint);
+      await once(ws, 'open');
+      ws.close();
+      await once(ws, 'close');
+    } finally {
+      if (saved === undefined) delete process.env.ELEVENEX_CODE_ACCESS;
+      else process.env.ELEVENEX_CODE_ACCESS = saved;
+    }
+  });
+  it('rejects unauthenticated TCP, browser origins and invalid tokens before upgrade', async () => {
     const address = tcp.address();
     if (!address || typeof address === 'string')
       throw new Error('TCP test unavailable');

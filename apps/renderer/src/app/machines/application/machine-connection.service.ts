@@ -1,5 +1,5 @@
 import { DestroyRef, Injectable, inject, signal } from '@angular/core';
-import type { EnvironmentSelection, MachineEditInput, MachineState, RemoteHostInput } from '@elevenex/shared';
+import type { ConnectAction, EnvironmentSelection, MachineEditInput, MachineState, RemoteHostInput } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 
 /** Window-scoped platform adapter. Feature selection and drafts stay in their owners. */
@@ -41,6 +41,7 @@ export class MachineConnectionService {
     await this.refresh();
   }
   async disconnect(): Promise<void> { await this.bridge.disconnectRemote(); await this.refresh(); }
+  async connectAction(action: ConnectAction): Promise<void> { this.accept(await this.bridge.connectAction(action)); }
   /** macOS: the Local Network privacy pane; the paused connection resumes once access is allowed. */
   openLocalNetworkSettings(): Promise<void> { return this.bridge.openLocalNetworkSettings(); }
   async forceUpdate(hostId: string, instance: string): Promise<void> {

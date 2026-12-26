@@ -2,10 +2,11 @@
   <div class="column">
     <header><img class="app-icon" src="icons/icon.svg" alt="Elevenex" width="48" height="48" /><div class="heading"><h1>{{ heading() }}</h1><p>{{ description() }}</p></div>
       @if (!showFirstRun()) { @if (findOpen()) { <label class="search"><ex-icon name="search" [size]="13" /><input #findInput type="search" aria-label="Find a machine" placeholder="Find a machine" [value]="query()" (input)="query.set(findInput.value)" /><ex-kbd>⌘O</ex-kbd></label> } @else { <button type="button" class="search find" [attr.aria-expanded]="findOpen()" (click)="find()"><ex-icon name="search" [size]="13" /><span>Find a machine</span><ex-kbd>⌘O</ex-kbd></button> } }
+      <ng-content select="[machineAccount]" />
     </header>
     <div class="grid" [exMachineGridMotion]="gridKeys()" [still]="held()">
-      @for (machine of filtered(); track machine.id) {
-        <ex-machine-card [attr.data-grid-key]="'machine:' + machine.id" [machine]="machine" [highlighted]="highlighted() === machine.id" [pressed]="pressed() === machine.id" [pending]="isPending(machine.id)" [menuEnabled]="menuRequested.observed" [leaving]="leaving(machine.id)" [menuOpen]="menuOpen() === machine.id" (menuRequested)="menuRequested.emit($event)" (opened)="opened.emit($event)" (actionRequested)="action($event)" />
+      @for (machine of filtered(); track gridKey(machine)) {
+        <ex-machine-card [attr.data-grid-key]="gridKey(machine)" [machine]="machine" [highlighted]="highlighted() === machine.id" [pressed]="pressed() === machine.id" [pending]="isPending(machine.id)" [menuEnabled]="menuRequested.observed" [leaving]="leaving(machine.id)" [menuOpen]="menuOpen() === machine.id" (menuRequested)="menuRequested.emit($event)" (opened)="opened.emit($event)" (actionRequested)="action($event)" />
       }
       @if (showFirstRun()) {
         <ex-machine-add data-grid-key="add:ssh" kind="ssh" (requested)="addServer.emit($event)" />

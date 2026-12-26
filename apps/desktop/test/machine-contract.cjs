@@ -1,4 +1,5 @@
 const calls = [
+  ['connectAction', 'machines:connect', [{ kind: 'sign-out' }]],
   ['machineState', 'machines:state', []],
   ['editMachine', 'machines:edit', [{ kind: 'local' }, { name: 'My Mac', hue: 'pine' }]],
   ['disconnectMachine', 'machines:disconnect', ['dev']],

@@ -1,4 +1,4 @@
-import type { DesktopUpdate, DesktopUpdateAction, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
+import type { ConnectAction, ConnectState, DesktopUpdate, DesktopUpdateAction, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
 import { Injectable } from '@angular/core';
 import type { BackendClientState, BackendResult, BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, MachineEditInput, MachineState, RemoteChallenge, RemoteHost, RemoteHostInput, WorkspaceFolder, WorkspacePage, WorkspaceProject, WorkspaceSession, WorkspaceSessionQuery, WorkspaceTask, WorkspaceTaskQuery } from '@elevenex/shared';
 
@@ -47,6 +47,37 @@ export class MachineStartupFixture {
   };
 
   machineState = async () => this.state;
+  previewConnect(connect: ConnectState): void {
+    const hosts = this.state.hosts.filter(host => !host.connect);
+    if (connect.phase === 'online' || connect.phase === 'offline') {
+      for (const device of connect.devices) if (!device.local && !device.pending) {
+        hosts.push({ id: device.id, name: device.name, host: 'connect.invalid', connect: { online: device.online } });
+      }
+    }
+    const selected = this.state.environment.selection;
+    const revoked = selected.kind === 'remote' && !hosts.some(host => host.id === selected.hostId);
+    this.publish({ connect, hosts, ...(revoked ? { environment: emptyEnvironment() } : {}) });
+  }
+  connectAction = async (action: ConnectAction) => {
+    const current = this.state.connect;
+    if (!current) throw new Error('Enable Connect preview first');
+    switch (action.kind) {
+      case 'enroll': this.previewConnect({ ...current, enrollment: { id: action.id, code: '91DE-8382-16CC-0843' } }); break;
+      case 'cancel-enrollment': this.previewConnect({ ...current, enrollment: undefined }); break;
+      case 'sign-in': this.previewConnect({ phase: 'signing-in', code: 'A48D-815E-734A-C12F', devices: [] }); break;
+      case 'sign-out': this.previewConnect({ phase: 'signed-out', devices: [] }); break;
+      case 'confirm': this.previewConnect({ ...current, confirmed: true }); break;
+      case 'revoke': this.previewConnect({ ...current, devices: current.devices.filter(device => device.id !== action.id) }); break;
+      case 'approve':
+        if (current.enrollment?.code === action.code) {
+          this.state = { ...this.state, hosts: this.state.hosts.map(host =>
+            host.id === current.enrollment?.id ? { ...host, linkedDevice: action.id } : host) };
+        }
+        this.previewConnect({ ...current, enrollment: undefined, devices: current.devices.map(device => device.id === action.id ? { ...device, pending: false } : device) });
+        break;
+    }
+    return this.state;
+  };
   environmentStatus = async () => this.state.environment;
   saveEnvironmentContext = async (context: EnvironmentContext, expected: EnvironmentSelection) => {
     if (key(expected) !== key(this.state.environment.selection)) throw new Error('Stale environment');
@@ -167,6 +198,11 @@ export class MachineStartupFixture {
   };
 
   setLocal(status: BackendStatus): void { this.publish({ localBackend: status }); }
+  allowEnrollment(): void {
+    const { environment } = this.state;
+    if (!environment.connection || environment.connection.phase !== 'ready') throw new Error('Connect SSH first');
+    this.publish({ environment: { ...environment, connection: { ...environment.connection, connectEnrollment: true } } });
+  }
   updateConnections(connections: number | null | undefined): void {
     const environment = this.state.environment;
     if (!environment.connection) throw new Error('Select a remote server first');

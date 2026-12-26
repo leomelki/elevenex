@@ -57,7 +57,7 @@ export class SshSetupService {
     const revision = ++this.revision;
     this.saving.set(true); this.error.set('');
     try {
-      const existing = this.connection.state()?.hosts.find(host => host.host === input.host && host.user === input.user && host.port === input.port);
+      const existing = this.connection.state()?.hosts.find(host => !host.connect && host.host === input.host && host.user === input.user && host.port === input.port);
       const host = existing ?? await this.connection.addHost(input);
       if (this.destroy.destroyed || revision !== this.revision) return;
       this.open.set(false);

@@ -178,6 +178,7 @@ export interface InvokeContracts {
   'session-chat:draft-read': { args: [expected: EnvironmentSelection, target: SessionChatDraftTarget]; result: SessionChatDraftSnapshot };
   'session-chat:draft-save': { args: [expected: EnvironmentSelection, identity: string, edit: SessionChatDraftEdit]; result: void };
   'machines:state': { args: []; result: MachineState };
+  'machines:connect': { args: [action: import('./machines').ConnectAction]; result: MachineState };
   'machines:opened': { args: [selection: EnvironmentSelection]; result: MachineState };
   'machines:new-window': { args: [selection: EnvironmentSelection | null]; result: void };
   'machines:ssh-hosts': { args: [query: string]; result: readonly SshHostSuggestion[] };
@@ -392,6 +393,7 @@ export interface ElevenexBridge {
   sessionChatDraftSave(expected: EnvironmentSelection, identity: string, edit: SessionChatDraftEdit): Promise<void>;
   readonly platform: DesktopPlatform;
   machineState(): Promise<MachineState>;
+  connectAction(...args: InvokeContracts['machines:connect']['args']): Promise<MachineState>;
   editMachine(selection: EnvironmentSelection, input: MachineEditInput): Promise<MachineState>;
   disconnectMachine(hostId: string): Promise<MachineState>;
   removeMachine(hostId: string, confirmWindows: boolean): Promise<MachineRemoval>;

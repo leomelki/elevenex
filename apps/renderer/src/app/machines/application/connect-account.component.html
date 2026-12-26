@@ -1,0 +1,155 @@
+<ex-modal-layer [open]="active()" [from]="from()" (closeRequested)="dismiss()">
+  @if (state(); as account) {
+    <section #dialog role="dialog" aria-modal="true" aria-labelledby="connect-title" [attr.inert]="active() ? null : ''"
+      [attr.aria-busy]="busy()" tabindex="-1" [exAutoHeight]="active()">
+      <div class="content">
+        <header>
+          <span class="mark"><ex-icon name="peer" [size]="22" /></span>
+          <div class="identity">
+            <h2 id="connect-title">Elevenex Connect</h2>
+            @if (account.account) { <p class="account">{{ provider() }} · <bdi>{{ accountNumber() }}</bdi></p> }
+          </div>
+          <ex-icon-button icon="x" label="Close" (pressed)="active.set(false)" />
+        </header>
+
+        @if (account.enrollment; as enrollment) {
+          <div role="status">
+            @if (enrollingDevice(); as device) {
+              <h3>Allow <bdi>{{ device.name }}</bdi>?</h3>
+              <p>The request matches the code from <bdi>{{ server() }}</bdi> over SSH. Approving grants lasting shell access.</p>
+            } @else if (enrollment.code) {
+              <h3>Sign in with {{ provider() }} in your browser</h3>
+              <p>Check that this code matches before signing in. Keep <bdi>{{ server() }}</bdi> connected over SSH.</p>
+            } @else {
+              <h3>Adding <bdi>{{ server() }}</bdi>…</h3>
+              <p>Keep this SSH connection open.</p>
+            }
+          </div>
+          @if (enrollment.code) { <code>{{ enrollment.code }}</code> }
+          <footer>
+            <button exButton cdkFocusInitial data-back [disabled]="busy()" (click)="run({kind:'cancel-enrollment'})">Cancel</button>
+            @if (enrollingDevice(); as device) {
+              <button exButton variant="primary" [disabled]="busy() || account.phase !== 'online'" (click)="run({kind:'approve',id:device.id,code:device.code})">Approve server</button>
+            }
+          </footer>
+        } @else if (review(); as selection) {
+          @if (selection.kind === 'device') {
+            @let device = selection.device;
+            @if (device.pending) {
+              <div>
+                <h3>Allow <bdi>{{ device.name }}</bdi>?</h3>
+                <p>Only approve if this code matches the one on the new machine. It will have full shell access to your machines.</p>
+              </div>
+              <code>{{ device.code }}</code>
+              <footer>
+                <button exButton variant="ghost" data-back [disabled]="busy()" (click)="inspect(null)">Back</button>
+                <button exButton variant="danger" [disabled]="busy()" (click)="run({kind:'revoke',id:device.id,code:device.code})">Deny</button>
+                <button exButton variant="primary" [disabled]="busy()" (click)="run({kind:'approve',id:device.id,code:device.code})">Codes match · Approve</button>
+              </footer>
+            } @else {
+              <div>
+                <h3>Revoke access for <bdi>{{ device.name }}</bdi>?</h3>
+                <p>This machine will lose access to your account. Its local projects and files will stay in place.</p>
+              </div>
+              <code>{{ device.code }}</code>
+              <footer>
+                <button exButton data-back [disabled]="busy()" (click)="inspect(null)">Cancel</button>
+                <button exButton variant="danger" [disabled]="busy()" (click)="run({kind:'revoke',id:device.id,code:device.code})">Revoke access</button>
+              </footer>
+            }
+          } @else if (selection.kind === 'enroll') {
+            <div>
+              <h3>Add <bdi>{{ selection.machine.name }}</bdi> to this account?</h3>
+              <p>Your approved machines will have full shell access as <bdi>{{ selection.machine.user || 'the SSH user' }}</bdi>, even after SSH disconnects.</p>
+            </div>
+            <p class="notice"><ex-icon name="shield" [size]="16" />On a shared server, get permission first. Anyone using this SSH account may also gain access to your machines.</p>
+            <footer>
+              <button exButton cdkFocusInitial data-back [disabled]="busy()" (click)="inspect(null)">Cancel</button>
+              <button exButton variant="primary" [disabled]="busy()" (click)="run({kind:'enroll',id:selection.machine.id})">Continue with {{ provider() }}</button>
+            </footer>
+          } @else {
+            <div>
+              <h3>Sign out on this computer?</h3>
+              <p>This ends Connect access in both directions. You can still work locally and over SSH.</p>
+            </div>
+            <footer>
+              <button exButton data-back [disabled]="busy()" (click)="inspect(null)">Cancel</button>
+              <button exButton variant="danger" [disabled]="busy()" (click)="run({kind:'sign-out'})">Sign out</button>
+            </footer>
+          }
+        } @else {
+          @switch (account.phase) {
+            @case ('signed-out') {
+              <p>Sign in to open your computers from anywhere. Work runs on the machine you choose.</p>
+              <div class="providers">
+                <button exButton class="google" cdkFocusInitial [disabled]="busy()" aria-label="Sign in with Google" (click)="run({kind:'sign-in',provider:'google'})">
+                  <img width="180" height="40" alt="" [src]="'connect/google-' + theme() + '.png'" />
+                </button>
+                <button exButton class="github" [disabled]="busy()" (click)="run({kind:'sign-in',provider:'github'})">
+                  <img width="20" height="20" alt="" [src]="'connect/github-' + theme() + '.svg'" />
+                  Sign in with GitHub
+                </button>
+              </div>
+              <p class="notice"><ex-icon name="shield" [size]="16" />Approved machines get full shell access to this computer while Elevenex is open.</p>
+            }
+            @case ('signing-in') {
+              <div role="status">
+                <h3>Continue in your browser</h3>
+                <p>Check that the code in your browser matches before signing in.</p>
+              </div>
+              @if (account.code) { <code>{{ account.code }}</code> }
+              <footer><button exButton cdkFocusInitial data-back [disabled]="busy()" (click)="run({kind:'sign-out'})">Cancel sign-in</button></footer>
+            }
+            @case ('pending') {
+              <div role="status">
+                <h3>{{ account.confirmed ? 'Waiting for approval' : 'Verify this computer' }}</h3>
+                <p>On a trusted machine, open Machines and choose Review access. Compare this new code on both machines before approving.</p>
+              </div>
+              @if (account.code; as code) { <code>{{ code }}</code> }
+              <footer>
+                <button exButton cdkFocusInitial data-back [disabled]="busy()" (click)="run({kind:'sign-out'})">Cancel</button>
+                @if (account.code && !account.confirmed) {
+                  <button exButton variant="primary" [disabled]="busy()" (click)="run({kind:'confirm',code:account.code})">Codes match</button>
+                }
+              </footer>
+            }
+            @default {
+              @if (account.phase === 'offline') {
+                <p role="status" class="notice"><ex-icon name="wifi" [size]="16" />Offline. Elevenex will reconnect automatically.</p>
+              }
+              <div class="directory">
+                <h3>Your machines</h3>
+                <ul>
+                  @for (device of account.devices; track device.id) {
+                    <li>
+                      <span class="device" [class.request]="device.pending"><ex-icon [name]="device.pending ? 'shield' : device.local ? 'laptop' : 'peer'" [size]="16" /></span>
+                      <div class="identity"><bdi>{{ device.name }}</bdi>
+                        <small>{{ device.local ? 'This computer' : device.pending ? 'Requesting access' : device.online ? 'Online' : 'Offline' }}</small>
+                        @if (!device.pending && !device.local) { <small class="fingerprint">{{ device.code }}</small> }
+                      </div>
+                      @if (!device.local) {
+                        <button exButton size="sm" [variant]="device.pending ? 'primary' : 'ghost'" [disabled]="busy() || account.phase !== 'online'"
+                          [attr.cdkFocusInitial]="device.pending && requests() ? '' : null"
+                          [attr.aria-label]="(device.pending ? 'Review ' : 'Revoke access for ') + device.name" (click)="inspect({kind:'device',device})">
+                          {{ device.pending ? 'Review' : 'Revoke…' }}
+                        </button>
+                      }
+                    </li>
+                  }
+                </ul>
+                @if (account.devices.length <= 1 && account.phase === 'online') {
+                  <p>Sign in with this account on another machine to see it here.</p>
+                }
+              </div>
+              <footer>
+                <button exButton variant="ghost" [disabled]="busy()" (click)="inspect({kind:'sign-out'})">Sign out…</button>
+                <button exButton [attr.cdkFocusInitial]="requests() ? null : ''" [variant]="requests() ? 'secondary' : 'primary'" (click)="active.set(false)">Done</button>
+              </footer>
+            }
+          }
+        }
+        @if (failure() || account.error; as error) { <p class="error" role="alert">{{ error }}</p> }
+      </div>
+    </section>
+  }
+</ex-modal-layer>

@@ -254,6 +254,7 @@ test('machine IPC verifies main-frame ownership, bounds suggestions and validate
   });
   const frame = {}, sender = { id: 42 }, event = { senderFrame: frame, sender };
   const machines = {
+    connectAction: (...args) => calls.push(['account', ...args]),
     edit: (...args) => calls.push(['edit', ...args]), disconnect: (...args) => calls.push(['disconnect', ...args]),
     remove: (...args) => calls.push(['remove', ...args]), undoRemove: (...args) => calls.push(['undo', ...args]), dismissRemoval: (...args) => calls.push(['dismiss', ...args]),
     snapshot: id => calls.push(['state', id]), opened: (id, selection) => calls.push(['opened', id, selection]),

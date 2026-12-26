@@ -31,6 +31,8 @@ describe('IPC bridge contract', () => {
     expectTypeOf<Parameters<ElevenexBridge['backendInfo']>>().toEqualTypeOf<[scopeId: string]>();
     expectTypeOf<ReturnType<ElevenexBridge['backendInfo']>>().toEqualTypeOf<Promise<BackendResult<BackendInfo>>>();
     expectTypeOf<ReturnType<ElevenexBridge['onBackendClientChanged']>>().toEqualTypeOf<() => void>();
+    expectTypeOf<Parameters<ElevenexBridge['connectAction']>>().toEqualTypeOf<[action: import('@elevenex/shared').ConnectAction]>();
+    expectTypeOf<ReturnType<ElevenexBridge['connectAction']>>().toEqualTypeOf<Promise<MachineState>>();
     expectTypeOf<ReturnType<ElevenexBridge['machineState']>>().toEqualTypeOf<Promise<MachineState>>();
     expectTypeOf<ReturnType<ElevenexBridge['onMachineStateChanged']>>().toEqualTypeOf<() => void>();
   });
@@ -111,6 +113,10 @@ function checkContract(invoke: Invoke, subscribe: Subscribe): void {
   void invoke('workspace:task-request', { repoId: 1, requestId: 'stable' });
   // @ts-expect-error Name checks must identify the expected backend scope.
   void invoke('workspace:project-name-availability', 'Project');
+  // @ts-expect-error The renderer cannot choose a login URL.
+  void invoke('machines:connect', { kind: 'sign-in', provider: 'github', url: 'https://example.com' });
+  // @ts-expect-error Approval must identify the reviewed comparison code.
+  void invoke('machines:connect', { kind: 'approve', id: 'device' });
   // @ts-expect-error First-run completion requires an expected selected machine.
   void invoke('machines:opened');
   // @ts-expect-error New windows never accept endpoints, commands or credentials.

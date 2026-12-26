@@ -36,7 +36,7 @@ export class MachineLauncherService {
         if (machine.error) return { ...machine, error: { ...machine.error, progress: machine.error.progress ?? before?.busy?.progress ?? before?.error?.progress } };
         // Releasing a failed server's connection must not erase its actionable card.
         // A fresh busy/ready snapshot or a changed destination clears this memory.
-        if (machine.kind !== 'local' && machine.conn === 'idle' && !machine.busy && before?.error && before.address === machine.address) {
+        if (machine.kind === 'ssh' && machine.conn === 'idle' && !machine.busy && before?.error && before.address === machine.address) {
           return { ...machine, conn: 'fail', last: before.last, error: before.error };
         }
         return machine;
@@ -87,8 +87,11 @@ export class MachineLauncherService {
     });
     effect(() => {
       const id = this.pendingId();
-      if (!id || this.selecting() || this.selectedId() !== id) return;
+      if (!id) return;
       const machine = this.machines().find(machine => machine.id === id);
+      // Another window can revoke a machine while its workspace is mounting.
+      if (!machine) { untracked(() => this.home()); return; }
+      if (this.selecting() || this.selectedId() !== id) return;
       if (id !== 'local' && this.connection.state()?.environment.connection?.phase === 'disconnected') {
         untracked(() => this.pendingId.set(null)); return;
       }

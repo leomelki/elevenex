@@ -236,6 +236,22 @@ jobs:
           read -ra targets <<< "$PACKAGE_ARGS"
           "${display[@]}" pnpm desktop:package "${targets[@]}" "--$ARCH" "${args[@]}"
 
+      - name: Build the release-matched Linux Connect installer
+        if: matrix.target == 'linux-x64'
+        run: |
+          node scripts/connect-linux/package.mjs
+          cd artifacts/connect-linux
+          sha256sum -c *.sha256
+          sh -n *.sh
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'linux-x64'
+        with:
+          name: elevenex-connect-linux
+          path: artifacts/connect-linux/
+          if-no-files-found: error
+          retention-days: ${{ inputs.release-tag != '' && 30 || 7 }}
+
       - name: Launch packaged desktop
         # Smart App Control can block locally built executables on a persistent Windows host.
         if: runner.os != 'Windows' || runner.environment == 'github-hosted'

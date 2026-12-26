@@ -5,7 +5,7 @@ render supplied state and emit intents. They never read SSH configuration, conne
 to a host, copy secrets, discover peers, or open windows themselves.
 
 The [production composition](application/README.md) wires these components to the
-typed local/SSH platform. `/machine-startup` in the isolated preview exercises
+typed local, SSH and Connect platform. `/machine-startup` in the isolated preview exercises
 that production owner with controlled lifecycle replies.
 
 `MachineHome` filters its supplied machine list locally. `opened` includes the
@@ -14,6 +14,17 @@ cards show `last`, never their stale `status`. Machine colors are the named proj
 tokens, so callers cannot introduce a second palette.
 Its heading uses the generated `public/icons/icon.svg` application tile; update
 the root logo through `pnpm desktop:icons`, rather than editing that asset.
+Project the optional account trigger into `[machineAccount]` in the header.
+`MachinePanel.accountLabel` adds an Elevenex Connect action to the workspace
+island panel. Handle `accountRequested` in the owner.
+
+An account computer uses `kind: 'peer'` and `connect: { online }`. Its presence
+dot shows availability. Reserve `conn: 'live'` for a ready workspace connection.
+Only a connected, eligible SSH host can set `canEnroll` to offer **Add to account**.
+Handle the panel's `enrollmentRequested(machine)` or the menu's `enroll` action
+by reviewing the lasting grant. A linked card with `alternateId` offers the
+other route via the `alternate` menu action. Account computers use account
+revocation in place of saved SSH editing and removal.
 
 `MachineLaunch` keeps `[machineHome]` and `[machineView]` projections mounted and
 makes the inactive side inert. It owns and cancels all Web Animations. Stable

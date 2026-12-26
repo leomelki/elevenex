@@ -55,3 +55,4 @@ a.selected {
   min-height: 0;
   overflow: auto;
 }
+.preview:has(ex-machine-startup-demo.standalone) nav { display: none; }

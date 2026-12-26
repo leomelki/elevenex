@@ -20,7 +20,8 @@ import { createApplicationBackend } from './backend/application';
 import { registerBackendIpc } from './backend/ipc';
 import { notifyRecovery } from './remote/recovery-notifications';
 import { monitorNetwork } from './remote/network-monitor';
-import { RemoteManager } from './remote/manager';
+import { ConnectDesktop } from './connect/desktop';
+import { RemoteManager, type RemoteManagerOptions } from './remote/manager';
 import { SshEnvironment } from './remote/ssh-environment';
 import { registerRemoteIpc } from './remote/ipc';
 import { readBackendRelease } from './backend/release';
@@ -79,7 +80,7 @@ const remoteDevelopment = developmentRemote(app.isPackaged);
 const remoteArchives = new RemoteArchiveCache(runtimeRoot, remoteDevelopment?.archive);
 // Finder/Dock launches lack the terminal PATH that ssh_config commands rely on.
 const sshEnvironment = new SshEnvironment();
-const remote = new RemoteManager({
+const remoteOptions: RemoteManagerOptions = {
   root: runtimeRoot,
   startLocal: () => { void backend.start(); },
   monitorNetwork: changed => monitorNetwork(() => net.isOnline(), changed),
@@ -89,7 +90,9 @@ const remote = new RemoteManager({
   helper: app.isPackaged ? join(process.resourcesPath, 'app.asar.unpacked/dist/remote/askpass-helper.js') : join(__dirname, 'remote/askpass-helper.js'),
   release: remoteDevelopment?.release ?? (() => readBackendRelease(__dirname)),
   developmentNamespace: remoteDevelopment?.namespace,
-});
+};
+const remote: RemoteManager = new RemoteManager({ ...remoteOptions, connectDevice: options => account.connect(options) });
+const account = new ConnectDesktop(remote, remoteOptions, backend, join(userData, 'connect.v1'), url => shell.openExternal(url));
 const backendClient = createBackendClient(backend, remote,
   (windowId, snapshot) => sendToWindow(windowId, 'backend-client:changed', snapshot));
 const shellOrigin = devUrl ? new URL(devUrl).origin : APP_ORIGIN;
@@ -101,7 +104,7 @@ let taskBrowser: ReturnType<typeof registerTaskBrowser> | undefined;
 const terminalPreferences = new TerminalPreferences(join(userData, 'terminal-preferences.json'));
 let terminals = new TerminalLifetime();
 const machines = new MachineApplication(backend, remote, machinePreferences,
-  (windowId, snapshot) => sendToWindow(windowId, 'machines:changed', snapshot));
+  (windowId, snapshot) => sendToWindow(windowId, 'machines:changed', snapshot), account);
 
 let windowsReady = false;
 let disposeIdentity: (() => void) | undefined;
@@ -328,7 +331,7 @@ void app.whenReady().then(async () => {
   const unregisterMachines = registerMachineIpc(machines, trusted, selection => { if (windowsReady) createWindow(selection); });
   app.once('will-quit', unregisterMachines);
   const unsubscribeRemote = remote.subscribe((windowId, snapshot) => sendToWindow(windowId, 'environment:changed', snapshot));
-  const resumed = () => remote.networkChanged();
+  const resumed = () => { remote.networkChanged(); account.resume(); };
   const stopRecoveryNotifications = notifyRecovery(remote);
   powerMonitor.on('resume', resumed);
   powerMonitor.on('unlock-screen', resumed);
@@ -356,6 +359,7 @@ void app.whenReady().then(async () => {
     { role: 'windowMenu' },
   ]));
   await Promise.all([state.load(), remote.load(), machinePreferences.load()]);
+  void account.load();
   windowsReady = true;
   disposeIdentity = installApplicationIdentity(() => {
     const window = BrowserWindow.getAllWindows()[0] ?? createWindow();
@@ -372,6 +376,7 @@ void app.whenReady().then(async () => {
   disposeIdentity?.();
   disposeIdentity = undefined;
   backendClient.dispose();
+  account.dispose();
   machines.dispose();
   void terminals.close().then(() => Promise.allSettled([code.dispose(), backend.dispose(), remote.dispose(), remoteArchives.dispose(), machinePreferences.flush(), terminalPreferences.flush()])).then(() => app.exit(1));
 });
@@ -391,6 +396,7 @@ app.on('before-quit', (event) => {
     disposeIdentity?.();
     disposeIdentity = undefined;
     backendClient.dispose();
+    account.dispose();
     machines.dispose();
     taskBrowser?.dispose();
     await terminals.close();

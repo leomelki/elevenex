@@ -3,7 +3,7 @@
   [attr.aria-label]="error() ? machine().name + '. ' + error()!.step + '. ' + (error()!.action || 'Try again') : null" [disabled]="disabled()" [attr.aria-busy]="machine().busy ? 'true' : null" [attr.data-machine]="machine().id" [style.--machine-color]="color()" (click)="open($event)" (keydown)="keydown($event)">
   <span class="top">
     <span class="machine-icon"><ex-icon [name]="icons[machine().kind]" [size]="15" />
-      <span class="presence" [class.live]="connected()" [class.failed]="!!error() || (!machine().busy && machine().conn === 'fail')" [class.danger]="error()?.tone === 'danger'" [class.update]="!machine().busy && machine().update" [class.busy]="!!machine().busy" [class.settled]="settled()" aria-hidden="true"></span>
+      <span class="presence" [class.live]="connected() || machine().connect?.online" [class.failed]="!!error() || (!machine().busy && machine().conn === 'fail')" [class.danger]="error()?.tone === 'danger'" [class.update]="!machine().busy && machine().update" [class.busy]="!!machine().busy" [class.settled]="settled()" aria-hidden="true"></span>
     </span>
     <span class="spacer"></span>
     @if (error(); as failure) { <span class="action-tag">{{ failure.action || 'Try again' }}</span> }

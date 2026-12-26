@@ -1,4 +1,4 @@
-/** Shared by the local SSH adapter and the uploaded, plain-Node bridge. */
+/** Shared by the SSH bridge and authenticated Connect streams. */
 import { EventEmitter } from 'node:events';
 import type { Readable, Writable } from 'node:stream';
 import { Socket, isIP } from 'node:net';
@@ -153,6 +153,9 @@ const CHUNK_BYTES = 64 * 1024;
 const OPEN_TIMEOUT = 30_000;
 const ACCEPT_TIMEOUT = 10_000;
 const WINDOW_BYTES = 512 * 1024;
+// Keep bulk Connect transfers from filling the relay's TCP queue in front
+// of short-lived API reads. SSH retains its negotiated framing and window.
+const CONNECT_SEND_BYTES = 128 * 1024;
 interface SocketChannel {
   appBinary: boolean;
   socket: Socket;
@@ -164,6 +167,8 @@ interface SocketChannel {
   remoteEnded: boolean;
   socketClosed: boolean;
   onOpen?: (available: boolean) => void;
+  earlyRequest?: boolean;
+  authorize?: (bytes: Buffer) => Buffer;
 }
 
 /** Byte credits bound memory while allowing several frames per network round trip. */
@@ -178,11 +183,11 @@ export class SocketChannels {
     if (frame.type === 'data') {
       if (Buffer.isBuffer(frame.data) && !entry.appBinary) { this.closeChannel(frame.id); return; }
       const bytes = typeof frame.data === 'string' ? Buffer.from(frame.data, 'base64') : frame.data;
-      if (!entry.opened || !bytes.length || bytes.length > CHUNK_BYTES || entry.remoteEnded || entry.receiving + bytes.length > WINDOW_BYTES) { this.closeChannel(frame.id); return; }
+      if ((!entry.opened && !entry.authorize) || !bytes.length || bytes.length > CHUNK_BYTES || entry.remoteEnded || entry.receiving + bytes.length > WINDOW_BYTES) { this.closeChannel(frame.id); return; }
       entry.receiving += bytes.length;
-      entry.socket.write(bytes, error => {
+      entry.socket.write(entry.authorize ? entry.authorize(bytes) : bytes, error => {
         entry.receiving -= bytes.length;
-        if (!this.channels.has(frame.id)) return;
+        if (this.channels.get(frame.id) !== entry) return;
         if (error) { this.closeChannel(frame.id); return; }
         this.send({ type: 'ack', id: frame.id, bytes: bytes.length });
         this.finish(frame.id, entry);
@@ -209,13 +214,18 @@ export class SocketChannels {
       this.pump(id, entry);
     }
   };
-  constructor(private readonly wire: Wire) {
+  constructor(private readonly wire: Wire, private readonly mode: 'ssh' | 'connect' = 'ssh') {
     wire.on('message', this.receive); wire.once('closed', this.closed); wire.on('drain', this.drained);
   }
 
   open(socket: Socket, port: number, onOpen?: (available: boolean) => void, host?: string, appBinary = false): void {
     const id = ++this.sequence;
-    if (this.attach(id, socket, onOpen, appBinary, OPEN_TIMEOUT)) this.send({ type: 'open', id, port, ...(appBinary ? { appBinary: true } : {}), ...(host === undefined ? {} : { host }) });
+    const entry = this.attach(id, socket, onOpen, appBinary, OPEN_TIMEOUT);
+    if (!entry) return;
+    // On Connect the authenticated host is ready. Pipeline a bounded request
+    // with the open frame to avoid another WAN round trip on every API read.
+    entry.earlyRequest = this.mode === 'connect' && port === 0;
+    this.send({ type: 'open', id, port, ...(appBinary ? { appBinary: true } : {}), ...(host === undefined ? {} : { host }) });
   }
   openBrowser(socket: Socket, host: string, port: number, onOpen: (available: boolean) => void): void {
     const id = ++this.sequence;
@@ -243,25 +253,32 @@ export class SocketChannels {
       } : {}) });
     }).catch(() => { if (this.channels.get(id)?.socket === socket) this.closeChannel(id); });
   }
-  accept(id: number, port: number, backendSocket: string, host = '127.0.0.1', connectPrivate?: () => Socket, appBinary = false): void {
+  accept(id: number, port: number, backendSocket: string | { port: number; authorize: (bytes: Buffer) => Buffer }, host = '127.0.0.1', connectPrivate?: () => Socket, appBinary = false): void {
     if (this.channels.has(id)) { this.wire.close(); return; }
     const privatePipe = port === 0 && connectPrivate;
     const socket = privatePipe ? privatePipe() : new Socket({ allowHalfOpen: true });
-    if (!this.attach(id, socket, undefined, appBinary)) return;
+    const channel = this.attach(id, socket, undefined, appBinary);
+    if (!channel) return;
     socket.once(privatePipe ? 'secureConnect' : 'connect', () => {
       const entry = this.channels.get(id); if (!entry) return;
       clearTimeout(entry.timer); entry.opened = true;
       this.send({ type: 'opened', id }); this.pump(id, entry);
     });
     if (privatePipe) return;
-    if (port === 0) socket.connect(backendSocket); else socket.connect(port, host);
+    if (port !== 0) socket.connect(port, host);
+    else if (typeof backendSocket === 'string') socket.connect(backendSocket);
+    else {
+      channel.authorize = backendSocket.authorize;
+      socket.connect(backendSocket.port, '127.0.0.1');
+    }
   }
   private send(frame: WireMessage): void {
     try { this.wire.send(frame); } catch { this.dispose(); }
   }
   private pump(id: number, entry: SocketChannel): void {
-    while (this.channels.get(id) === entry && entry.opened && !entry.localEnded && !entry.socketClosed && entry.sent < WINDOW_BYTES && this.wire.writable) {
-      const size = Math.min(CHUNK_BYTES, WINDOW_BYTES - entry.sent, entry.socket.readableLength);
+    const window = this.mode === 'connect' ? CONNECT_SEND_BYTES : WINDOW_BYTES;
+    while (this.channels.get(id) === entry && (entry.opened || entry.earlyRequest) && !entry.localEnded && !entry.socketClosed && entry.sent < window && this.wire.writable) {
+      const size = Math.min(CHUNK_BYTES, window - entry.sent, entry.socket.readableLength);
       // read(0) also delivers EOF when all buffered bytes have been consumed.
       if (!size) { entry.socket.read(0); return; }
       const bytes: Buffer | null = entry.socket.read(size);
@@ -271,8 +288,10 @@ export class SocketChannels {
       this.send({ type: 'data', id, data: entry.appBinary ? bytes : bytes.toString('base64') });
     }
   }
-  private attach(id: number, socket: Socket, onOpen?: (available: boolean) => void, appBinary = false, timeout = ACCEPT_TIMEOUT): boolean {
-    if (this.channels.size >= 64) { socket.destroy(); onOpen?.(false); this.send({ type: 'error', id }); return false; }
+  private attach(id: number, socket: Socket, onOpen?: (available: boolean) => void, appBinary = false, timeout = ACCEPT_TIMEOUT): SocketChannel | undefined {
+    if (this.channels.size >= 64) { socket.destroy(); onOpen?.(false); this.send({ type: 'error', id }); return; }
+    // Connect peers always use binary frames. SSH negotiates them per channel.
+    appBinary ||= this.mode === 'connect';
     if (appBinary) socket.setNoDelay(true);
     socket.allowHalfOpen = true; socket.pause();
     const timer = setTimeout(() => this.closeChannel(id), timeout);
@@ -286,7 +305,7 @@ export class SocketChannels {
       if (!entry.localEnded || !entry.remoteEnded) this.closeChannel(id);
       else this.finish(id, entry);
     });
-    return true;
+    return entry;
   }
   private finish(id: number, entry: SocketChannel): void {
     // Graceful EOF can arrive before the final acknowledgements. Retain the

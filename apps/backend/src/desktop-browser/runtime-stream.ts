@@ -3,7 +3,10 @@ import type { Server, IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
 import { z } from 'zod';
-import type { RuntimeBrowserController } from './runtime-browser.controller.js';
+import {
+  browserViewerAccess,
+  type RuntimeBrowserController,
+} from './runtime-browser.controller.js';
 import { RuntimeBrowserService } from './runtime-browser.service.js';
 import { RuntimeBrowserVideo } from './runtime-video.js';
 import { RuntimeVideoHost } from './runtime-video-host.js';
@@ -75,12 +78,7 @@ export class RuntimeBrowserStream implements OnModuleDestroy {
       );
     if (!match) return;
     // Upgrades bypass Express. Never infer UI authority from an originless TCP client.
-    if (
-      request.socket.remoteAddress ||
-      request.socket.localAddress ||
-      request.headers.origin ||
-      request.headers['sec-fetch-site']
-    ) {
+    if (!browserViewerAccess(request)) {
       socket.destroy();
       return;
     }

@@ -20,6 +20,12 @@ export interface Machine {
   /** Display label; credentials and identity file permissions belong to main. */
   readonly key?: string;
   readonly paired?: string;
+  /** Presence is independent of an open workspace or its connection. */
+  readonly connect?: { readonly online: boolean };
+  readonly canEnroll?: boolean;
+  /** Saved SSH destination and its verified Connect identity share one card. */
+  readonly linkedDevice?: string;
+  readonly alternateId?: string;
   readonly windows?: number;
   readonly update?: string;
   readonly error?: { readonly step: string; readonly tone?: 'warn' | 'danger'; readonly progress?: number; readonly action?: string };

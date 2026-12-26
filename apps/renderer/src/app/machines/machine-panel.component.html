@@ -10,14 +10,17 @@
     </span>
     <button class="island-action" type="button" [class.highlighted]="highlight() === 'change'" [disabled]="disabled()" (click)="changeRequested.emit()">Change</button>
   </header>
-  @if (machine().kind === 'ssh') {
+  @if (machine().kind === 'ssh' || machine().connect) {
     <div class="section">
       <h3>Connection</h3>
       <div class="row">
-        <span class="avatar"><ex-icon name="server" [size]="13" /></span>
-        <span class="identity"><b>{{ machine().conn === 'live' || machine().conn === 'kept' ? 'Connected over SSH' : machine().busy?.step ?? 'Not connected' }}</b></span>
+        <span class="avatar"><ex-icon [name]="icons[machine().kind]" [size]="13" /></span>
+        <span class="identity"><b>{{ machine().conn === 'live' || machine().conn === 'kept' ? (machine().connect ? 'Connected securely' : 'Connected over SSH') : machine().busy?.step ?? 'Not connected' }}</b></span>
         <button class="island-action quiet" type="button" [disabled]="disabled()" (click)="disconnectRequested.emit()">Disconnect</button>
       </div>
+      @if (machine().canEnroll) {
+        <button type="button" class="island-action" aria-haspopup="dialog" [disabled]="disabled()" (click)="enrollmentRequested.emit(machine())">Add to account…</button>
+      }
       @if (lacksWindowsSignIn(machine())) {
         <div class="row desktop-session">
           <span class="avatar warning"><ex-icon name="lock" [size]="13" /></span>
@@ -39,6 +42,11 @@
         </div>
       }
     </div>
+  }
+  @if (accountLabel(); as label) {
+    <button class="new-window" type="button" [disabled]="disabled()" aria-haspopup="dialog" (click)="accountRequested.emit()">
+      <ex-icon name="peer" [size]="14" /><b>Elevenex Connect</b><small>{{ label }}</small>
+    </button>
   }
   <button class="new-window" type="button" [class.highlighted]="highlight() === 'new'" [disabled]="disabled()" (click)="newWindow.emit()">
     <ex-icon name="window" [size]="14" /><b>New window</b><small>on any machine</small><ex-kbd>⇧⌘N</ex-kbd>

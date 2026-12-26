@@ -1,5 +1,6 @@
 import type { EnvironmentSelection, MachineEditInput, MachineRemoval, MachineState, RemoteHost } from '@elevenex/shared';
 import { randomUUID } from 'node:crypto';
+import type { ConnectDesktop } from '../connect/desktop';
 import type { BackendManager } from '../backend/manager';
 import type { RemoteManager } from '../remote/manager';
 import { MachinePreferences } from './preferences';
@@ -16,6 +17,7 @@ export class MachineApplication {
     private readonly remote: RemoteManager,
     private readonly preferences: MachinePreferences,
     private readonly changed: (windowId: number, state: MachineState) => void,
+    private readonly account?: ConnectDesktop,
   ) {
     this.stops = [backend.subscribe(() => this.publish()), remote.subscribeDirectory(() => this.publish())];
   }
@@ -34,7 +36,14 @@ export class MachineApplication {
     catch { settingsError = 'Saved machines could not be read. Your saved settings have been preserved.'; }
     return { revision: window.revision, hasOpenedMachine: this.preferences.hasOpenedMachine, settingsError,
       localAppearance: this.preferences.localAppearance,
-      hosts, remoteMachines: this.remote.machineStatuses(), localBackend: this.backend.snapshot(), environment: this.remote.snapshot(windowId), launchSelection: window.launchSelection };
+      connect: this.account?.snapshot(), hosts, remoteMachines: this.remote.machineStatuses(), localBackend: this.backend.snapshot(), environment: this.remote.snapshot(windowId), launchSelection: window.launchSelection };
+  }
+
+  async connectAction(windowId: number, action: import('@elevenex/shared').ConnectAction): Promise<MachineState> {
+    this.snapshot(windowId);
+    if (!this.account) throw new Error('Connect unavailable');
+    await this.account.action(action);
+    return this.snapshot(windowId);
   }
 
   async edit(windowId: number, selection: EnvironmentSelection, input: MachineEditInput): Promise<MachineState> {

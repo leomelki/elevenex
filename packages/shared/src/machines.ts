@@ -14,6 +14,7 @@ export interface MachineRemoval { readonly state: MachineState; readonly undoTok
 
 /** One ordered snapshot per window. Directory changes never initiate connections. */
 export interface MachineState {
+  readonly connect?: ConnectState;
   readonly revision: number;
   readonly hasOpenedMachine: boolean;
   readonly settingsError: string | null;
@@ -26,6 +27,33 @@ export interface MachineState {
   /** An explicit card → new-window request; ordinary windows start on Home. */
   readonly launchSelection: EnvironmentSelection | null;
 }
+
+export interface ConnectDevice {
+  readonly id: string;
+  readonly name: string;
+  readonly online: boolean;
+  readonly pending: boolean;
+  readonly code: string;
+  readonly local: boolean;
+}
+
+export interface ConnectState {
+  readonly enrollment?: { readonly id: string; readonly code?: string };
+  readonly phase: 'signed-out' | 'signing-in' | 'pending' | 'online' | 'offline';
+  readonly account?: string;
+  readonly error?: string;
+  readonly code?: string;
+  readonly confirmed?: boolean;
+  readonly devices: readonly ConnectDevice[];
+}
+
+export type ConnectAction =
+  | { readonly kind: 'enroll'; readonly id: string }
+  | { readonly kind: 'cancel-enrollment' }
+  | { readonly kind: 'sign-in'; readonly provider: 'google' | 'github' }
+  | { readonly kind: 'sign-out' }
+  | { readonly kind: 'confirm'; readonly code: string }
+  | { readonly kind: 'approve' | 'revoke'; readonly id: string; readonly code: string };
 
 export interface RemoteMachineSummary {
   readonly hostId: string;

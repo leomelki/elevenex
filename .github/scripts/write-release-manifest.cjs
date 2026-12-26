@@ -38,7 +38,9 @@ async function main() {
       key, component, archive: `elevenex-${component}-${key}.tar.gz`,
     })))
     : [];
-  const assets = [...targets, ...desktop, ...backend, ...components];
+  const installer = `elevenex-connect-${releaseTag}.sh`;
+  const connect = files.includes(installer) ? [{ key: 'linux', archive: installer }] : [];
+  const assets = [...targets, ...desktop, ...backend, ...components, ...connect];
   const expectedFiles = new Set(assets.flatMap(({ archive }) => [archive, `${archive}.sha256`]));
   for (const file of files) {
     if (!expectedFiles.has(file)) throw new Error(`Unexpected release asset: ${file}`);
@@ -57,6 +59,7 @@ async function main() {
   if (desktopBuild !== null && (!Number.isSafeInteger(desktopBuild) || desktopBuild < 1)) throw new Error('Invalid desktop build number');
   const manifest = { version, ref, releaseTag, pullRequest, targets, desktopRuntime: [], desktop, backend,
     ...(desktopBuild ? { desktopBuild } : {}),
+    ...(connect.length ? { connect } : {}),
     ...(components.length ? { components } : {}), sourceMaps: null };
   await writeFile(join(artifactsDir, 'manifest-new-desktop.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 }
