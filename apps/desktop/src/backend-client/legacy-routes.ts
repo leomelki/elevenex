@@ -1,6 +1,6 @@
 import { isSessionChatDeliveryId, WORKSPACE_PROJECT_IMAGE_LIMIT } from '@elevenex/shared';
 
-export interface BackendRoute {
+export interface LegacyRoute {
   readonly bodyLimit: number;
   readonly responseLimit: number;
   readonly finishTaskId?: number;
@@ -12,9 +12,9 @@ const MiB = KiB * KiB;
 const workspace = { bodyLimit: 0, responseLimit: 768 * KiB };
 const change = { ...workspace, bodyLimit: 2 * MiB };
 
-// This is an allowlist for a privileged network boundary. A new Nest controller
-// (e.g. terminals, browser automation, MCP or code) must never inherit access.
-export function backendRoute(method: string, url: URL): BackendRoute | null {
+// Frozen compatibility policy for engines without authenticated client sessions.
+// New endpoints belong exclusively in the engine's client routing policy.
+export function legacyRoute(method: string, url: URL): LegacyRoute | null {
   if (url.hash || url.search.length > 64 * KiB) return null;
   if (method === 'GET' && url.pathname === '/api/info' && !url.search)
     return { bodyLimit: 0, responseLimit: 16 * KiB };
@@ -51,8 +51,10 @@ export function backendRoute(method: string, url: URL): BackendRoute | null {
   const resource = chat[1] ?? '';
   if (method === 'POST') return resource === '' || resource === 'attachments' ? change : null;
   if (method !== 'GET') return null;
+  if (resource === 'changes') return { bodyLimit: 0, responseLimit: 512 * KiB, reviewTaskId: taskId };
+  if (resource === 'events') return { bodyLimit: 0, responseLimit: 0 };
   if (resource === 'media') return { bodyLimit: 0, responseLimit: 28 * MiB };
-  if (['', 'agent', 'turn-work', 'tool-details', 'catalog', 'slash', 'changes', 'prompt-edit', 'content'].includes(resource)
+  if (['', 'agent', 'turn-work', 'tool-details', 'catalog', 'slash', 'prompt-edit', 'content'].includes(resource)
       || (resource.startsWith('delivery/') && isSessionChatDeliveryId(resource.slice('delivery/'.length))))
     return { bodyLimit: 0, responseLimit: 4 * MiB };
   return null;

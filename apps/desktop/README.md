@@ -519,9 +519,9 @@ configuration overrides, integration, remote-work lifetime and validation limits
 
 Read [the client architecture and extension workflow](../../docs/backend-client-architecture.md)
 before adding backend-backed frontend features. Angular calls the typed HTTP client for
-workspace, review, chat and info JSON. Main owns a restricted virtual HTTPS
-route, window authorization, upstream credentials and transport cleanup. Native
-lifecycle and live streams continue to use named bridge methods.
+workspace, review, chat, info and chat SSE. Nest authorizes session requests.
+Electron keeps the SSH forward, session renewal, window isolation and transport
+credentials private. Existing native resources retain typed bridge methods.
 
 `backendClientState()` and `onBackendClientChanged()` expose ordered per-window
 snapshots with opaque scope IDs. A scope is valid only while the selected backend
@@ -545,6 +545,7 @@ with `test/electron-smoke.cjs --backend-http` from `apps/desktop` and unset
 `ELECTRON_RUN_AS_NODE`. This exercises the production shell, workspace, review,
 request measurements, scope rotation and cross-window isolation. Omit the flag
 to include the separate interactive browser suites and browser restoration.
+Use `--legacy-backend` to exercise the older-engine compatibility path.
 
 ## Agent UI captures
 

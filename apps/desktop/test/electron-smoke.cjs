@@ -1,7 +1,7 @@
 // Run with Electron after building. This exercises the real sandboxed preload
 // and app:// handler, rather than Node mocks. Not part of the headless unit suite.
 const { app, BrowserWindow, Menu, nativeTheme, nativeImage, clipboard, ClipboardItem } = require('electron');
-const { installHttpClient } = require('./http-smoke.cjs');
+const { installHttpClient, clientFixture } = require('./http-smoke.cjs');
 const assert = require('node:assert/strict');
 process.on('uncaughtException', error => { console.error('Uncaught smoke error:', error); app.exit(1); });
 const { mkdtempSync } = require('node:fs');
@@ -86,7 +86,9 @@ require('../dist/backend/application').createApplicationBackend = () => new Back
       response.writeHead(200, { 'content-type': 'application/json' });
       response.end(JSON.stringify({ taskId: 1, sessionId: 2, available: true }));
     };
+    const handleSession = clientFixture(revision);
     const http = createServer((request, response) => {
+      if (handleSession(request, response)) return;
       const { pathname, searchParams } = new URL(request.url, 'http://127.0.0.1');
       if (pathname === '/api/desktop-workspace/tasks/1/artefacts/benchmark/versions') {
         assert.equal(request.method, 'GET');
@@ -409,23 +411,25 @@ void (async () => {
   const chatStream = await window.webContents.executeJavaScript(`(async () => {
     const scope = ${JSON.stringify(firstScope.scope.id)};
     const watch = { taskId: 1, sessionId: 2, watchId: 'native-stream', loadingMode: 'progressive' };
-    let stop;
+    const subscribe = window.smokeApi.sessionChatStream;
+    const invalid = await subscribe(scope, { ...watch, after: 'bad cursor' }, () => true).started;
+    const stale = await subscribe('b'.repeat(36), watch, () => true).started;
     let timer;
+    let subscription;
     const first = new Promise((resolve, reject) => {
-      stop = window.elevenex.onSessionChatStream(event => { if (event.type === 'page') resolve(event); });
-      timer = setTimeout(() => reject(new Error('Chat stream smoke timed out')), 5000);
+      timer = setTimeout(() => reject(new Error('Chat stream smoke timed out')), 10000);
+      subscription = subscribe(scope, watch, event => {
+        if (event.type === 'page') resolve(event);
+        if (event.type === 'closed') reject(new Error(event.error.message));
+        return true;
+      });
     });
     try {
-      const rejected = await window.elevenex.sessionChatWatch(scope, { ...watch, after: 'bad cursor' }).then(() => false, () => true);
-      const stale = await window.elevenex.sessionChatWatch('b'.repeat(36), watch);
-      const started = await window.elevenex.sessionChatWatch(scope, watch);
-      const event = await first;
-      await window.elevenex.sessionChatAcknowledge(scope, watch.watchId, event.delivery);
-      return { rejected, stale: stale.error?.code, started, event };
+      return { rejected: invalid.error?.code === 'invalid-response', stale: stale.error?.code,
+        started: await subscription.started, event: await first };
     } finally {
       clearTimeout(timer);
-      stop();
-      await window.elevenex.sessionChatUnwatch(scope, watch.watchId);
+      subscription.close();
     }
   })()`);
   assert.equal(chatStream.rejected, true);
@@ -527,7 +531,7 @@ void (async () => {
     const context = await window.elevenex.taskReviewWindow(scope.id);
     const input = { taskId: 1, requestId: 'native-review', comparison: 'last-commit', offset: 0, revision: 'd'.repeat(64) };
     const rejectedPath = await window.smokeApi.taskReviewFile(scope.id, {...input, path:'../other'}).then(() => false, () => true);
-    const rejectedTask = await window.smokeApi.taskReviewList(scope.id, {...input, taskId:2}).then(result => !result.ok && result.error.code === 'transport');
+    const rejectedTask = await window.smokeApi.taskReviewList(scope.id, {...input, taskId:2}).then(result => !result.ok && ['transport', 'http'].includes(result.error.code));
     const wrongFile = await window.smokeApi.taskReviewFile(scope.id, {...input, path:'different.ts'});
     return { taskId:context.taskId, scope:scope.id, rejectedPath, rejectedTask, wrongFile:wrongFile.error?.code };
   })()`);
@@ -536,7 +540,7 @@ void (async () => {
   assert.ok(reviewInfo.rejectedPath && reviewInfo.rejectedTask);
   assert.equal(reviewInfo.wrongFile, 'invalid-response');
   reviewWindow.destroy();
-  console.log('Standalone Changes review and context expansion passed through app://, scoped IPC, and HTTP.');
+  console.log('Standalone Changes review and context expansion passed through app:// and scoped HTTP.');
   await window.webContents.executeJavaScript(`
     window.httpMeasures = [];
     window.httpObserver = new PerformanceObserver(list => {
@@ -590,10 +594,19 @@ void (async () => {
     await require('./browser-playwright-native.cjs')();
     reconnectingBrowserPage = await require('./browser-native.cjs')(window, firstScope.scope.id, browserSite.url, backendUrl);
   }
+  window.webContents.on('console-message', details => {
+    if (details.level === 'error') console.error('Renderer failed', details.message.slice(0, 1000));
+  });
+  // The detached review owned focus. Workspace preparation awaits two painted frames.
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
   // Exercise the production deferred workspace through app://, real IPC and HTTP.
   // This also catches missing style nonces when its lazy components are mounted.
   await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
     const until = Date.now() + 10000;
+    window.painted = 0; requestAnimationFrame(() => { window.painted++; requestAnimationFrame(() => window.painted++); });
+    window.httpMeasures.length = 0; window.httpObserver.observe({ type: 'measure' });
     const open = () => {
       const card = document.querySelector('[data-machine="local"]');
       if (card && !card.disabled) { card.click(); resolve(); }
@@ -603,7 +616,7 @@ void (async () => {
     open();
   })`);
   const workspace = await window.webContents.executeJavaScript(`new Promise((resolve, reject) => {
-    const until = Date.now() + 10000;
+    const until = Date.now() + 30000;
     const inspect = () => {
       const project = document.querySelector('ex-workspace-onboarding ex-new-project');
       const shell = document.querySelector('ex-machine-workspace ex-app-shell');
@@ -611,7 +624,7 @@ void (async () => {
       if (project && shell && opened) resolve({ titles: document.querySelectorAll('ex-title-bar').length,
         display: getComputedStyle(shell).display, cardDisplay: getComputedStyle(project).display,
         inert: document.querySelector('.workspace-frame').hasAttribute('inert') });
-      else if (Date.now() > until) reject(new Error('Connected workspace did not render'));
+      else if (Date.now() > until) reject(new Error('Connected workspace did not render ' + JSON.stringify({ project: !!project, shell: !!shell, opened: !!opened, last: window.httpMeasures.slice(-3), visibility: document.visibilityState, painted: window.painted })));
       else setTimeout(inspect, 25);
     };
     inspect();

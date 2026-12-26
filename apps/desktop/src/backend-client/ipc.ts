@@ -1,5 +1,4 @@
 import { registerTaskTerminalIpc } from './task-terminal';
-import { registerSessionChatStreamIpc } from './session-chat-stream-ipc';
 import { handleForWindow, type TrustedSender } from '../ipc';
 import type { BackendClient } from './client';
 import type { TerminalLifetime } from './terminal-lifetime';
@@ -13,9 +12,8 @@ export function registerBackendClientIpc(client: BackendClient, trusted: Trusted
     if (args.length !== 0) throw new Error('Backend client state accepts no arguments');
     return client.state(windowId);
   });
-  const stopChatStream = registerSessionChatStreamIpc(client, trusted);
   const stopTerminals = registerTaskTerminalIpc(client, trusted, terminals);
   const stopStreams = registerTerminalStreamIpc(client, trusted, diagnoseTerminal);
   const stopPreferences = registerTerminalPreferencesIpc(client, trusted, preferences);
-  return () => { stopState(); stopChatStream(); stopTerminals(); stopStreams(); stopPreferences(); };
+  return () => { stopState(); stopTerminals(); stopStreams(); stopPreferences(); };
 }

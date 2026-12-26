@@ -1,6 +1,7 @@
 import type { BackendApi } from '@elevenex/shared';
 import { HttpClient } from './client';
 import { createSessionChatApi } from './session-chat';
+import { sessionChatStream } from './session-chat-stream';
 import { createWorkspaceApi } from './workspace';
 import { createTaskReviewApi } from './task-review';
 import { invalidResponse, requestBackendJson } from './transport';
@@ -9,6 +10,7 @@ export function createBackendApi(client: HttpClient): BackendApi {
   return {
     ...createWorkspaceApi(client),
     ...createSessionChatApi(client),
+    sessionChatStream: (scope, watch, receive) => sessionChatStream(client, scope, watch, receive),
     ...createTaskReviewApi(client),
     backendInfo(scope) {
       return client.execute(scope, '/api/info', false, async (endpoint, signal) => {

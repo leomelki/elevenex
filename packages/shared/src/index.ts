@@ -155,9 +155,6 @@ export interface InvokeContracts {
   'task-browser:deactivate': { args: [scopeId: string, taskId: number]; result: void };
   'task-review:open-window': { args: [scopeId: string, context: TaskReviewWindowContext]; result: void };
   'task-review:window': { args: [scopeId: string]; result: TaskReviewWindowContext | null };
-  'session-chat:watch': { args: [scopeId: string, input: SessionChatWatch]; result: BackendResult<{ readonly accepted: true }> };
-  'session-chat:unwatch': { args: [scopeId: string, watchId: string]; result: void };
-  'session-chat:acknowledge': { args: [scopeId: string, watchId: string, delivery: number]; result: void };
   'session-chat:draft-read': { args: [expected: EnvironmentSelection, target: SessionChatDraftTarget]; result: SessionChatDraftSnapshot };
   'session-chat:draft-save': { args: [expected: EnvironmentSelection, identity: string, edit: SessionChatDraftEdit]; result: void };
   'machines:state': { args: []; result: MachineState };
@@ -213,7 +210,6 @@ export interface InvokeContracts {
 export interface EventContracts {
   'task-app:frame': TaskAppFrame;
   'task-app:closed': TaskAppClosed;
-  'session-chat:stream': SessionChatStreamEvent;
   'task-terminal:stream': TaskTerminalStreamEvent;
   'code:exit-requested': CodeTarget;
   'code:changed': { readonly target: CodeTarget; readonly state: CodeSurfaceState };
@@ -315,10 +311,6 @@ export interface ElevenexBridge {
   onTaskBrowserChanged(listener: (state: TaskBrowserState) => void): () => void;
   taskReviewOpenWindow?(scopeId: string, context: TaskReviewWindowContext): Promise<void>;
   taskReviewWindow?(scopeId: string): Promise<TaskReviewWindowContext | null>;
-  sessionChatWatch(scopeId: string, input: SessionChatWatch): Promise<BackendResult<{ readonly accepted: true }>>;
-  sessionChatUnwatch(scopeId: string, watchId: string): Promise<void>;
-  sessionChatAcknowledge(scopeId: string, watchId: string, delivery: number): Promise<void>;
-  onSessionChatStream(listener: (event: SessionChatStreamEvent) => void): () => void;
   sessionChatDraftRead(expected: EnvironmentSelection, target: SessionChatDraftTarget): Promise<SessionChatDraftSnapshot>;
   sessionChatDraftSave(expected: EnvironmentSelection, identity: string, edit: SessionChatDraftEdit): Promise<void>;
   readonly platform: DesktopPlatform;
@@ -448,5 +440,11 @@ export interface TaskReviewApi {
 }
 
 export interface BackendApi extends WorkspaceApi, SessionChatApi, TaskReviewApi {
+  /** A page advances the resume cursor only after the receiver accepts it. */
+  sessionChatStream(
+    scopeId: string,
+    watch: SessionChatWatch,
+    receive: (event: SessionChatStreamEvent) => boolean | Promise<boolean>,
+  ): { readonly started: Promise<BackendResult<{ readonly accepted: true }>>; close(): void };
   backendInfo(scopeId: string): Promise<BackendResult<BackendInfo>>;
 }

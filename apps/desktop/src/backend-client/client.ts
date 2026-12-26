@@ -24,6 +24,7 @@ export interface BackendLease {
 
 interface WindowClient {
   readonly leases: Set<AbortController>;
+  readonly sessionLeases: Set<AbortController>;
   readonly httpRequests: Set<AbortController>;
   state: BackendClientState;
   target: BackendTarget | null;
@@ -57,12 +58,14 @@ export class BackendClient {
       operations: new Map(),
       leases: new Set(),
       httpRequests: new Set(),
+      sessionLeases: new Set(),
     });
     this.refresh(windowId);
   }
 
   detach(windowId: number): void {
     for (const lease of this.windows.get(windowId)?.leases ?? []) lease.abort();
+    for (const lease of this.windows.get(windowId)?.sessionLeases ?? []) lease.abort();
     for (const request of this.windows.get(windowId)?.httpRequests ?? []) request.abort();
     for (const pending of this.windows.get(windowId)?.operations.values() ?? [])
       pending.controller.abort();
@@ -86,7 +89,8 @@ export class BackendClient {
     const window = this.windows.get(windowId);
     if (!window) return;
     const target = this.resolve(windowId);
-    if (target?.identity === window.target?.identity) return;
+    if (target?.identity === window.target?.identity &&
+        target?.configurationIdentity === window.target?.configurationIdentity) return;
     this.replace(windowId, window, target);
   }
 
@@ -105,14 +109,14 @@ export class BackendClient {
   }
 
   /** Domain transports share HTTP's scope invalidation. Never exposed to preload. */
-  lease(windowId: number, scopeId: string, kind: 'stream' | 'http' = 'stream'): BackendResult<BackendLease> {
+  lease(windowId: number, scopeId: string, kind: 'stream' | 'http' | 'session' = 'stream'): BackendResult<BackendLease> {
     this.refresh(windowId);
     const window = this.windows.get(windowId);
     if (!window?.target || !window.state.scope) return unavailable();
     if (window.state.scope.id !== scopeId) return stale();
     // A burst of project or history reads must not crowd out terminal streams.
-    const requests = kind === 'http' ? window.httpRequests : window.leases;
-    if (requests.size >= (kind === 'http' ? 64 : 8))
+    const requests = kind === 'session' ? window.sessionLeases : kind === 'http' ? window.httpRequests : window.leases;
+    if (requests.size >= (kind === 'session' ? 1 : kind === 'http' ? 64 : 8))
       return { ok: false, error: { code: 'unavailable', message: 'Too many active backend requests.' } };
     const controller = new AbortController();
     requests.add(controller);
@@ -224,6 +228,8 @@ export class BackendClient {
   ): void {
     for (const lease of window.leases) lease.abort();
     window.leases.clear();
+    for (const lease of window.sessionLeases) lease.abort();
+    window.sessionLeases.clear();
     for (const request of window.httpRequests) request.abort();
     window.httpRequests.clear();
     for (const pending of window.operations.values())

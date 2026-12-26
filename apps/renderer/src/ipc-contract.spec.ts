@@ -97,11 +97,16 @@ function checkContract(api: BackendApi, invoke: Invoke, subscribe: Subscribe): v
   void api.sessionChatChanges('scope', { path: '/etc/passwd', offset: 0 });
   // @ts-expect-error Chat reads must identify the expected backend scope.
   void api.sessionChatRead({ taskId: 1, sessionId: 2, requestId: 'read' });
-  void invoke('session-chat:watch', 'scope', { taskId: 1, sessionId: 2, watchId: 'chat', loadingMode: 'progressive' });
+  const watch = { taskId: 1, sessionId: 2, watchId: 'chat', loadingMode: 'progressive' } as const;
+  // @ts-expect-error Live chat does not use a privileged channel.
+  void invoke('session-chat:watch', 'scope', watch);
+  api.sessionChatStream('scope', watch, async () => true).close();
   // @ts-expect-error Chat streams bind an expected backend scope.
-  void invoke('session-chat:watch', { taskId: 1, sessionId: 2, watchId: 'chat', loadingMode: 'progressive' });
-  // @ts-expect-error Renderer code cannot send an endpoint or credentials through the bridge.
-  void invoke('session-chat:watch', 'scope', { taskId: 1, sessionId: 2, watchId: 'chat', loadingMode: 'progressive', url: 'https://example.test' });
+  api.sessionChatStream(watch, () => true);
+  // @ts-expect-error The store must report whether the page was applied.
+  api.sessionChatStream('scope', watch, () => undefined);
+  // @ts-expect-error Stream callers cannot select an endpoint.
+  api.sessionChatStream('scope', { ...watch, url: 'https://example.test' }, () => true);
   // @ts-expect-error The conversation bridge never accepts generic shell actions.
   void api.sessionChatCommand('scope', { taskId: 1, sessionId: 2, action: { type: 'shell', command: 'anything' } });
   // @ts-expect-error Permission decisions are an explicit union.

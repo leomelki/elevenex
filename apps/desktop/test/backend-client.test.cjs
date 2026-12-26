@@ -2,10 +2,8 @@ const {
   parseAgentEntry, parseChangeSummary, parseChangesPage, parseChatAction, parseChatAgentPage, parseChatCatalog,
   parseChatPage, parseChatSlashReply, parseChatState, parsePresetDefault, parseTurnWorkPage,
 } = require('@elevenex/shared/backend-http');
-const { createRequire } = require('node:module');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const requireClient = createRequire(require.resolve('../dist/backend-client/client'));
 const { createServer } = require('node:http');
 const { BackendClient } = require('../dist/backend-client/client');
 const { createBackendClient } = require('../dist/backend-client/application');
@@ -55,146 +53,10 @@ const chatPacket = (sequence, overrides = {}) => ({
   taskId: 1, sessionId: 2, cursor: chatCursor(sequence), reset: sequence === 1,
   items: [], events: [], before: null, next: null, state: chatState, ...overrides,
 });
-const sseChatFrame = (after, page) => `id: ${page.cursor}\nevent: chat\ndata: ${JSON.stringify({ after, page })}\n\n`;
-
-test('chat stream gates IPC delivery on acknowledgements and resumes a broken connection', { timeout: 5000 }, async context => {
-  const { SessionChatConnection } = require('../dist/backend-client/session-chat-stream');
-  const { setTimeout: delay } = require('node:timers/promises');
-  const delivered = [];
-  let requests = 0;
-  let remoteClosed;
-  const closed = new Promise(resolve => { remoteClosed = resolve; });
-  const url = await server(context, (request, response) => {
-    assert.equal(request.url, '/api/desktop-workspace/tasks/1/sessions/2/chat/events?loadingMode=progressive' + (requests ? '' : '&opening=1&known=' + proof));
-    assert.equal(request.headers.accept, 'text/event-stream');
-    assert.equal(request.headers.authorization, 'private test credential');
-    response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-    response.write(': connected\n\n');
-    if (++requests === 1) {
-      assert.equal(request.headers['last-event-id'], undefined);
-      response.write(sseChatFrame(null, chatPacket(1)));
-      response.end(`id: ${chatCursor(2)}\nevent: chat\ndata: {"after":`);
-    } else {
-      assert.equal(request.headers['last-event-id'], chatCursor(1));
-      response.once('close', remoteClosed);
-      const frame = Buffer.from(sseChatFrame(chatCursor(1), chatPacket(2, { events: [{ type: 'delta', id: 'item', text: ' 🌍' }] })));
-      const split = frame.indexOf(Buffer.from('🌍')) + 2;
-      response.write(frame.subarray(0, split));
-      setTimeout(() => {
-        response.write(frame.subarray(split));
-        response.write(sseChatFrame(chatCursor(2), chatPacket(3, { state: undefined, events: [{ type: 'delta', id: 'item', text: ' resumed once' }] })));
-      }, 5);
-    }
-  });
-  const lifetime = new AbortController();
-  let released = 0;
-  const endpoint = { ...local(url), headers: { Authorization: 'private test credential' } };
-  const proof = '1_1.0.' + 'a'.repeat(64);
-  const stream = new SessionChatConnection('scope', { taskId: 1, sessionId: 2, watchId: 'reader', loadingMode: 'progressive', opening: true, known: proof }, {
-    endpoint, signal: lifetime.signal, release: () => { lifetime.abort(); released++; },
-  }, packet => delivered.push(packet), () => undefined);
-  context.after(() => stream.close());
-  const page = async delivery => {
-    for (;;) {
-      const packet = delivered.find(packet => packet.type === 'page' && packet.delivery === delivery);
-      if (packet) return packet.page;
-      await delay(10, undefined, { signal: testDeadline });
-    }
-  };
-  const testDeadline = AbortSignal.timeout(3500);
-  stream.start();
-  assert.equal((await page(1)).cursor, chatCursor(1));
-  stream.acknowledge(2);
-  await delay(30);
-  assert.equal(requests, 1);
-  stream.acknowledge(1);
-  assert.deepEqual((await page(2)).events, [{ type: 'delta', id: 'item', text: ' 🌍' }]);
-  assert.equal(delivered.filter(packet => packet.type === 'reconnecting').length, 1);
-  await delay(30);
-  assert.equal(delivered.filter(packet => packet.type === 'page').length, 2);
-  stream.acknowledge(2);
-  const third = await page(3);
-  assert.deepEqual(third.events, [{ type: 'delta', id: 'item', text: ' resumed once' }]);
-  assert.equal(third.state, undefined);
-  stream.close();
-  await closed;
-  assert.equal(released, 1);
-});
-
-test('chat stream rejects mismatched cursors, wrong-session replies and oversized frames', async () => {
-  const { parseChatStreamPage, readChatEventFrames } = require('../dist/backend-client/session-chat-stream-reader');
-  const watch = { taskId: 1, sessionId: 2, watchId: 'reader', loadingMode: 'progressive' };
-  const parse = (after, page, expected = after) => parseChatStreamPage({
-    id: page.cursor, json: JSON.stringify({ after, page }),
-  }, watch, expected ?? undefined);
-  const invalid = error => error.detail.code === 'invalid-response';
-  assert.equal(parse(null, chatPacket(1)).cursor, chatCursor(1));
-  assert.throws(() => parse(chatCursor(1), chatPacket(2), chatCursor(4)), invalid);
-  assert.throws(() => parse(chatCursor(4), chatPacket(2)), invalid);
-  assert.throws(() => parse(null, chatPacket(1, { sessionId: 3 })), invalid);
-  assert.throws(() => parse(chatCursor(1), chatPacket(2, { events: [
-    { type: 'delta', id: 'duplicate', text: 'one' }, { type: 'delta', id: 'duplicate', text: 'two' },
-  ] })), invalid);
-  const { SESSION_CHAT_STREAM_FRAME_BYTES } = require('@elevenex/shared');
-  const frames = readChatEventFrames(new globalThis.Response(Buffer.alloc(SESSION_CHAT_STREAM_FRAME_BYTES + 1, 65)).body, () => undefined);
-  await assert.rejects(frames.next(), invalid);
-});
-
-test('chat IPC applies receipts against the live scoped lease and closes it on scope rotation', { timeout: 5000 }, async context => {
-  const { readFile } = require('node:fs/promises');
-  const vm = require('node:vm');
-  const { setTimeout: delay } = require('node:timers/promises');
-  const handlers = new Map(), packets = [];
-  const frame = {}, sender = { id: 1 }, event = { senderFrame: frame, sender };
-  const ipc = {}, stream = {};
-  const window = { isDestroyed: () => false, webContents: {
-    id: sender.id, isDestroyed: () => false, send: (_channel, packet) => packets.push(packet),
-  } };
-  const ipcMain = { handle: (name, handler) => handlers.set(name, handler), removeHandler: name => handlers.delete(name) };
-  vm.runInNewContext(await readFile(require.resolve('../dist/ipc'), 'utf8'), {
-    exports: ipc, require: () => ({ ipcMain, BrowserWindow: { getAllWindows: () => [window] } }),
-  });
-  vm.runInNewContext(await readFile(require.resolve('../dist/backend-client/session-chat-stream-ipc'), 'utf8'), {
-    exports: stream, require: name => name === '../ipc' ? ipc : requireClient(name),
-  });
-  let didClose;
-  const closed = new Promise(resolve => { didClose = resolve; });
-  const url = await server(context, (_request, response) => {
-    response.once('close', didClose);
-    response.writeHead(200, { 'content-type': 'text/event-stream' });
-    response.write(sseChatFrame(null, chatPacket(1)));
-    response.write(sseChatFrame(chatCursor(1), chatPacket(2, { state: undefined, events: [{ type: 'delta', id: 'item', text: 'continued' }] })));
-  });
-  let resolves = 0;
-  const client = new BackendClient(() => { resolves++; return local(url); }, () => {});
-  client.attach(sender.id);
-  const stop = stream.registerSessionChatStreamIpc(client, (candidate, contents) => candidate === frame && contents === sender);
-  context.after(() => { stop(); client.dispose(); });
-  const scope = client.state(sender.id).scope.id;
-  const watchId = 'c'.repeat(36);
-  assert.equal(handlers.get('session-chat:watch')(event, scope, { taskId: 1, sessionId: 2, watchId, loadingMode: 'progressive' }).ok, true);
-  const watchResolves = resolves;
-  const ack = handlers.get('session-chat:acknowledge');
-  const deadline = AbortSignal.timeout(3500);
-  const waitFor = async count => { while (packets.length < count) await delay(5, undefined, { signal: deadline }); };
-  await waitFor(1);
-  assert.throws(() => ack({ senderFrame: {}, sender }, scope, watchId, 1), /Untrusted/);
-  ack(event, scope, watchId, 1);
-  await waitFor(2);
-  assert.equal(packets[1].page.cursor, chatCursor(2));
-  assert.equal(resolves, watchResolves, 'delivery and acknowledgement reuse the scoped lease');
-  client.reset(sender.id);
-  await closed;
-  const resetResolves = resolves;
-  ack(event, scope, watchId, 2);
-  assert.equal(resolves, resetResolves, 'a stale receipt does not re-open the old backend');
-  assert.equal(packets.length, 2);
-});
 
 test('conditional chat validates negotiated ranges, changed text and bounded, content-free proofs across the wire', async () => {
   const { createHash } = require('node:crypto');
   const { createChatCacheProof, conditionalChatRows, parseChatCacheProof } = require('@elevenex/shared');
-  const { parseChatStreamPage } = require('../dist/backend-client/session-chat-stream-reader');
   const digest = json => createHash('sha256').update(json).digest('hex');
   const record = { text: 'private chat text', id: 'private-id', kind: 'assistant', timestamp: '',
     toolId: null, toolName: null, toolKind: null, input: '', error: false, truncated: false };
@@ -216,8 +78,6 @@ test('conditional chat validates negotiated ranges, changed text and bounded, co
   const response = { ...opening, ...encoded };
   const decode = (page, known = proof) => parseChatPage(page, 1, 2, 'progressive', true, true, true, known);
   assert.deepEqual(decode(response).reuse, encoded.reuse);
-  const watch = { taskId: 1, sessionId: 2, loadingMode: 'progressive', opening: true, known: proof };
-  assert.deepEqual(parseChatStreamPage({ id: response.cursor, json: JSON.stringify({ after: null, page: response }) }, watch).reuse, encoded.reuse);
   assert.throws(() => parseChatPage(response, 1, 2, 'progressive', true, true, true));
   for (const bad of [
     { reuse: [{ at: 1, from: 0, count: 820 }] }, { reuse: [{ at: 0, from: 0, count: 821 }] },

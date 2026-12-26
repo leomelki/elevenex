@@ -4,11 +4,12 @@ const { randomUUID } = require('node:crypto');
 const { createServer } = require('node:http');
 const { once } = require('node:events');
 const { BackendClient } = require('../dist/backend-client/client');
+const { DesktopClientSessions } = require('../dist/backend-client/client-sessions');
 const { BackendGateway } = require('../dist/backend-client/gateway');
 const { CodeFrameRouter } = require('../dist/code/frame-router');
 const { APP_ORIGIN, BACKEND_ORIGIN, contentSecurityPolicy } = require('../dist/security');
 
-async function setup(context, serve = () => assert.fail('Unexpected upstream request'), origin = APP_ORIGIN) {
+async function setup(context, serve = () => assert.fail('Unexpected upstream request'), origin = APP_ORIGIN, sessions = { resolve: async () => null, dispose() {} }, boundTask) {
   const server = createServer(serve);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -24,8 +25,8 @@ async function setup(context, serve = () => assert.fail('Unexpected upstream req
   const finished = [];
   const gateway = new BackendGateway(client,
     (frame, sender) => frame === sender.mainFrame, origin,
-    (_window, _scope, reviewTask) => { if (reviewTask === 2) throw new Error('Review belongs to task 1'); },
-    (...args) => finished.push(args));
+    () => boundTask,
+    (...args) => finished.push(args), sessions ?? new DesktopClientSessions(client, () => ({ role: 'workspace' })));
   let admit, handle, fail;
   const session = {
     protocol: { handle: (_scheme, fn) => { handle = fn; }, unhandle: () => {} },
@@ -80,10 +81,17 @@ test('only a trusted main frame can use a current per-window route once', async 
   const undeclared = request('desktop-workspace/projects', { method: 'POST', body: '{}' });
   assert.equal(undeclared.allowed({ uploadData: [] }), true);
   assert.equal((await undeclared.read()).status, 400);
-  for (const path of ['info?token=forged', 'code-workspaces/1', 'desktop-workspace/tasks/2/review/files',
-    'desktop-workspace/tasks/1%2freview/files', 'desktop-workspace/tasks/0', 'mcp-auth-proxy/80'])
-    assert.equal(request(path).allowed(), false, path);
-  assert.equal(request('info', { method: 'POST' }).allowed(), false);
+  for (const path of ['info?token=forged', 'code-workspaces/1',
+    'desktop-workspace/tasks/1%2freview/files', 'desktop-workspace/tasks/0', 'mcp-auth-proxy/80']) {
+    const denied = request(path);
+    if (denied.allowed()) {
+      const result = await denied.read();
+      assert.ok(result.status === 403 || result.type === 'error', path);
+    }
+  }
+  const denied = request('info', { method: 'POST' });
+  assert.equal(denied.allowed(), true);
+  assert.equal((await denied.read()).status, 403);
   assert.equal(request('desktop-workspace/projects', { method: 'POST', body: 'x'.repeat(2 ** 21 + 1) }).allowed(), false);
   assert.equal((await read.read()).status, 403);
   assert.equal(read.allowed(), true);
@@ -188,4 +196,83 @@ test('Chromium cancellation and scope replacement interrupt live responses indep
   await assert.rejects(left);
   client.reset(1);
   await assert.rejects(right);
+});
+
+test('one negotiated grant covers JSON and SSE, without a desktop endpoint registry or auth downgrade', async context => {
+  const calls = [];
+  const token = 'b'.repeat(64);
+  const cursor = randomUUID() + ':2:9';
+  const { request, scope } = await setup(context, (req, res) => {
+    calls.push(req.url);
+    assert.equal(req.headers.authorization, 'Bearer fixture');
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/info') return res.end(JSON.stringify({ clientSessions: 1, backendSha: 'a'.repeat(40) }));
+    if (req.url === '/api/desktop-client/sessions') {
+      if (req.method === 'DELETE') return res.writeHead(204).end();
+      return res.end(JSON.stringify({ version: 1, token, expiresAt: Date.now() + 900000 }));
+    }
+    assert.equal(req.headers.origin, 'app://elevenex');
+    assert.equal(req.headers['x-elevenex-client-scope'], scope);
+    assert.equal(req.headers['x-elevenex-client-token'], token);
+    assert.equal(req.headers.cookie, undefined);
+    if (req.url === '/api/client/v1/next-feature') return res.end('{"ok":true}');
+    if (req.url === '/api/client/v1/desktop-workspace/tasks/1/sessions/2/chat/events') {
+      assert.equal(req.headers['last-event-id'], cursor);
+      res.setHeader('content-type', 'text/event-stream');
+      return res.end('event: chat\n\n');
+    }
+    res.writeHead(401).end();
+  }, APP_ORIGIN, null);
+  const json = request('next-feature', { headers: { 'x-elevenex-client-token': 'forged' } });
+  const events = request('desktop-workspace/tasks/1/sessions/2/chat/events', {
+    headers: { Accept: 'text/event-stream', 'Last-Event-ID': cursor },
+  });
+  assert.equal(json.allowed(), true);
+  assert.equal(events.allowed(), true);
+  const [a, b] = await Promise.all([json.read(), events.read()]);
+  assert.deepEqual(await a.json(), { ok: true });
+  assert.equal(await b.text(), 'event: chat\n\n');
+  const denied = request('desktop-workspace/projects', { method: 'POST' });
+  assert.equal(denied.allowed(), true);
+  assert.equal((await denied.read()).status, 401);
+  assert.equal(calls.length, 5);
+  assert.equal(calls.at(-1), '/api/client/v1/desktop-workspace/projects');
+});
+
+test('negotiation failure and cancellation before issuance never dispatch a mutation', async context => {
+  let complete;
+  const { request } = await setup(context, () => assert.fail('Unexpected upstream request'), APP_ORIGIN, {
+    resolve: () => new Promise(resolve => { complete = resolve; }), dispose() {},
+  });
+  const write = request('desktop-workspace/projects', { method: 'POST' });
+  assert.equal(write.allowed(), true);
+  const pending = write.read();
+  write.cancel();
+  complete(null);
+  assert.equal((await pending).type, 'error');
+});
+
+test('legacy detached reviews can only read info and changes for their bound task', async context => {
+  const calls = [];
+  const { request } = await setup(context, (req, res) => {
+    calls.push(req.url);
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
+  }, APP_ORIGIN, undefined, 1);
+  for (const [path, method, status] of [
+    ['info', 'GET', 200],
+    ['desktop-workspace/tasks/1/review/files', 'GET', 200],
+    ['desktop-workspace/tasks/1/sessions/3/chat/changes', 'GET', 200],
+    ['desktop-workspace/tasks/2/review/file', 'GET', 403],
+    ['desktop-workspace/tasks/2/sessions/3/chat/changes', 'GET', 403],
+    ['desktop-workspace/tasks/1/finish', 'POST', 403],
+    ['desktop-workspace/projects', 'GET', 403],
+    ['desktop-workspace/tasks/1/sessions/3/chat/events', 'GET', 403],
+  ]) {
+    const read = request(path, { method });
+    assert.equal(read.allowed(), true);
+    const reply = await read.read();
+    assert.equal(reply.status, status);
+    await reply.text();
+  }
+  assert.equal(calls.length, 3);
 });

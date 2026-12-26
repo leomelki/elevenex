@@ -4,6 +4,8 @@ import { needsDesktopViewerAccess } from '../remote/desktop-viewer-routes';
 // callbacks. Those must never receive the desktop's private capability.
 function needsLocalAccess(line: string): boolean {
   if (needsDesktopViewerAccess(line)) return true;
+  // Only hosts that can authenticate session creation should advertise it.
+  if (/^(?:GET \/api\/info|(?:POST|DELETE) \/api\/desktop-client\/sessions) HTTP\/1\.[01]$/.test(line)) return true;
   const target = /^(?:GET|POST) (\/api\/[a-zA-Z0-9/-]+)(?:\?[!-~]*)? HTTP\/1\.[01]$/.exec(line)?.[1];
   if (!target) return false;
   return /^\/api\/code-workspaces\/[1-9]\d*(?:\/[a-z-]+)?$/.test(target) ||

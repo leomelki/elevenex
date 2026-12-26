@@ -155,7 +155,7 @@ requests keep their existing pagination and shapes.
 
 Engines advertising `chatStream: true` in `workspaceRevision` serve
 `GET /api/desktop-workspace/tasks/:taskId/sessions/:sessionId/chat/events`.
-Main opens the stream against the selected backend with its private credentials.
+The renderer opens a streaming Fetch request on the selected HTTP transport.
 The request carries a bounded loading profile and the last applied cursor in
 `Last-Event-ID`. The first event supplies the current state and either a
 snapshot or the changes since that cursor. Subsequent events carry ordered
@@ -181,10 +181,9 @@ been saved, the feed carries its bounded tail through the handoff. A history
 rewrite clears that tail. Both transports verify that the window supports an
 append or update before emitting one, and snapshot when the ordering changes.
 
-The named watch, acknowledge and unwatch bridge operations allow one live chat
-per window. Main validates the cursor chain, the scoped resource and each
-frame before forwarding it. A single outstanding delivery bounds Electron
-IPC. Main waits for the renderer to apply the page before advancing the resume
+The portable HTTP client owns one live chat per app. Its incremental reader
+bounds each frame and validates resource identity and the cursor chain.
+It awaits store acceptance before reading another page and advancing the resume
 cursor. On EOF or a stalled connection it reconnects with jittered backoff and
 the applied cursor. Scope rotation, session navigation, visibility changes and
 destruction release the watch. After backend identity changes, workspace
@@ -297,51 +296,82 @@ missing registration without pruning unrelated worktrees.
 
 ### Renderer HTTP and native operations
 
-The renderer owns the Nest JSON API for engine info, workspace navigation and
-changes, task review and session chat (including attachment uploads). A request
-uses the browser Fetch API. There is no preload call or IPC handler per method.
+Angular uses a framework-independent Fetch client for engine info, workspace
+reads and writes, task review, chat and live SSE. No per-method preload calls,
+Electron IPC handlers or page acknowledgement messages are needed.
 
 ```text
-Angular feature ? BACKEND_API ? scoped HttpClient ? fetch
-                                                     ?
-                                Electron private HTTPS route
-                                   ?                 ?
-                          local engine         SSH forward ? remote engine
+Angular feature -> BACKEND_API -> scoped HttpClient -> Fetch
+                                                         |
+                                      desktop transport  |  future web transport
+                                                         |
+                         private HTTPS origin in Electron    same-origin service
+                                      |                            |
+                          local engine or SSH forward              |
+                                      +----------------------------+
+                                                |
+                                 /api/client/v1/... (Nest)
+                                 authenticate, authorize, dispatch
 ```
 
-The desktop transport uses
-`https://backend.elevenex.invalid/<scope>/<request>/api/?`. Chromium resolves
-this inside the shell session. It creates no listener, DNS request or public
-server. The document CSP admits this one additional connection origin. The
-session router checks the initiator, main frame, owning window, scope, request
-identity, HTTP verb, route, upload size and any detached review binding. A
-matching one-use admission connects Electron's request metadata with its
-protocol handler. Cancellation uses Chromium's request ID as well as the URL,
-since aborting a fetch can leave the protocol Request signal unchanged.
+**Connection setup.** The desktop session owns the exact virtual origin
+`https://backend.elevenex.invalid`. The app needs neither loopback port
+wildcards nor an additional listening server. For each ready window scope,
+main reads the native engine's `/api/info` and verifies the engine SHA.
+Managed engines advertise `clientSessions: 1` to an authenticated desktop.
+A native-only POST to `/api/desktop-client/sessions` issues a 15-minute,
+revocable session for that scope. A detached review receives only its own
+task's review and changes reads plus info. Ordinary workspace clients can
+perform privileged operations, including Git changes and prompting agents.
+Treat origin isolation and renderer content sanitization as security boundaries.
 
-Main selects the current local engine or private SSH forward. It discards
-caller headers, adds the owned credentials and forbids redirects. Successful
-JSON streams through a byte limit. The renderer decodes and validates the data
-once for ordinary requests. Main also inspects a successful task finish to retire
-its browser and can decode chat replies for explicit debugging. The gateway
-drops upstream headers and error bodies except for a bounded conflict code.
-Nest must authorize and validate every operation independently of the UI.
+**Requests.** The session router checks the initiator, main frame, owning
+window, current scope and generic transport limits. A one-use request ID
+correlates Chromium cancellation with the correct upstream stream. Electron
+drops caller headers, attaches the private client session and scope, and selects
+the local engine or authenticated SSH forward. The forward consumes its own
+transport credential. The engine's native bootstrap secret never accompanies
+client traffic. The backend checks the exact origin, credential lifetime,
+scope, role, method and canonical resource before dispatch to Nest. It strips
+credentials, marks the request and filters error bodies. No general proxy,
+MCP, native viewer or admin endpoint is in the client namespace.
+Desktop handles a confirmed task finish to retire the native browser.
+
+**Lifecycle.** Reads share an in-flight bootstrap within their scope. Renewal
+overlaps current requests and accounts for clock skew. New requests wait for
+renewal if the remaining lifetime falls below a full long-write budget. Scope change, document
+replacement, window closure and shutdown abort requests and trigger best-effort
+revocation against the original endpoint. Server expiry bounds orphaned grants.
+A failed probe, invalid version, failed grant or authorization rejection never
+causes a retry through native credentials. Only a valid matching legacy engine
+response without the capability selects the frozen compatibility policy.
+After a transient discovery failure a later request can probe again after two
+seconds. Concurrent callers share the probe. Invalid versions and authorization
+errors stay pinned until the scope changes.
+
+**Compatibility.** Older engines, development backends and older Connect hosts
+can still use the desktop compatibility route. It enforces the same task restriction for
+detached review windows. The managed edge separates
+browser traffic from legacy native calls and retains the existing callback,
+document and MCP protocols. Non-browser legacy APIs retain their existing trust
+assumptions. This is not a public Internet deployment. A future web host must
+supply an authenticated same-origin entry point, origin policy and session
+lifecycle. Never ship a native credential to JavaScript.
 
 | Location | Responsibility |
 | --- | --- |
-| `packages/shared/src/index.ts` | Separate `BackendApi` HTTP and `ElevenexBridge` native contracts |
-| `packages/shared/src/backend-http` | Portable chat codecs shared with desktop streams, drafts and review |
-| `apps/renderer/src/app/backend/http` | Named requests, input checks, DTO mapping, deadlines, cancellation and coalescing |
+| `packages/shared/src/index.ts` | Separate `BackendApi` and `ElevenexBridge` contracts |
+| `packages/shared/src/backend-http` | Portable chat codecs shared with desktop drafts and review |
+| `apps/renderer/src/app/backend/http` | Named requests, DTO mapping, retries of interrupted streams, deadlines, cancellation and coalescing |
 | `apps/renderer/src/app/backend/backend-client.service.ts` | Ordered state subscription, transport selection and disposal |
-| `apps/desktop/src/backend-client/routes.ts` | Explicit allowlist and byte budgets for renderer HTTP |
-| `apps/desktop/src/backend-client/gateway*.ts` | Admission, credential isolation, response streaming and cleanup |
-| `apps/desktop/src/backend-client/application.ts` and `client.ts` | Window ownership, endpoint selection, generation and lease invalidation |
+| `apps/backend/src/client-access` | Session authority, HTTP policy, request identity and safe errors |
+| `apps/desktop/src/backend-client/client-sessions.ts` | Bootstrap, renewal and revocation |
+| `apps/desktop/src/backend-client/gateway*.ts` | Window isolation, credential injection and byte streaming |
+| `apps/desktop/src/backend-client/legacy-routes.ts` | Frozen policy for older engines |
 
-Lifecycle snapshots and events, SSH setup, native windows, local drafts,
-terminal ownership, editor and browser integration, app viewers and artefact
-leases use the typed preload. Live chat SSE retains its main-owned watch and
-acknowledgement protocol. These resources have native ownership or streaming
-requirements beyond a JSON operation.
+Machine lifecycle, SSH setup, native windows, local drafts, terminal ownership,
+editor and browser integration, app viewers and artefact leases use the typed
+preload. These resources have native ownership beyond a browser API call.
 
 ### Using the HTTP client
 
@@ -363,7 +393,7 @@ async loadTask(scopeId: string, taskId: number) {
 ```
 
 The portable client accepts a transport and a selected scope. A future web
-host can use `new HttpClient({ baseUrl: () => '', fetch: (url, init) => fetch(url, init) })`
+host can supply a same-origin Fetch adapter
 with `createBackendApi(client)` and `client.select(scope)`. Supply an authenticated
 same-origin deployment and a host-specific scope lifecycle before deploying on
 the web. Fetch omits cookies by default. Call `client.dispose()` at teardown.
@@ -475,9 +505,9 @@ desktop falls back to its archive action when an older engine omits the flag.
    inputs, use bounded queries and bodies, and map validated replies into
    shared DTOs. Include all result-shaping inputs in a read key. Mark writes
    explicitly and give long operations an appropriate deadline.
-3. Admit only the required method and path in the desktop route policy.
-   Review the Nest authorization boundary and payload limits. Add a gateway
-   test for both allowed and denied requests. Never forward a renderer-supplied
+3. Admit the method, resource and minimum role in the Nest client policy.
+   Review the Nest authorization boundary and payload limits. Test allowed and denied requests.
+   Keep the desktop legacy policy frozen. Never forward a renderer-supplied
    destination, credential or arbitrary header.
 4. Inject the API into the feature owner. Preserve selected-resource checks,
    cancellation and bounded caches. Exercise the API with a fake transport in

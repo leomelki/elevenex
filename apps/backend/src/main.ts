@@ -7,7 +7,13 @@ interceptProcessStreams();
 // locks for commit/merge/etc. are unaffected. Inherited by all child processes.
 process.env.GIT_OPTIONAL_LOCKS = '0';
 
-import { NestFactory } from '@nestjs/core';
+import { HttpAdapterHost, NestFactory } from '@nestjs/core';
+import { ClientSessions } from './client-access/session.service.js';
+import {
+  ClientErrorFilter,
+  createClientIngress,
+  isClientRequest,
+} from './client-access/ingress.js';
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module.js';
@@ -34,6 +40,7 @@ import { AgentChannelGateway } from './mcp/human-channel/agent-channel.gateway.j
 import { DesktopPortForwardingGateway } from './mcp/port-forwarding/desktop-port-forwarding.gateway.js';
 import { CookieProxyService } from './plannotator/cookie-proxy.service.js';
 import * as http from 'http';
+import type { Request, Response } from 'express';
 import { createEdgeProxyServer } from './proxy/edge-proxy.server.js';
 import { DesktopTerminalGateway } from './user-terminal/stream/desktop-terminal.gateway.js';
 import {
@@ -42,11 +49,12 @@ import {
   getElevenexProxyPort,
 } from './config/ports.js';
 import { chmod } from 'fs/promises';
-import { claimWindowsBackend, listenWindowsDesktop } from './config/windows-desktop-pipe.js';
-import { isAbsolute } from 'path';
 import {
-  getBackendRuntimeRoot,
-} from './config/runtime-paths.js';
+  claimWindowsBackend,
+  listenWindowsDesktop,
+} from './config/windows-desktop-pipe.js';
+import { isAbsolute } from 'path';
+import { getBackendRuntimeRoot } from './config/runtime-paths.js';
 import { ShellEnvService } from './config/shell-env.service.js';
 import { AgentRuntimeRegistryService } from './agent-runtime/agent-runtime-registry.service.js';
 import { runtimeComponents } from './config/runtime-components.js';
@@ -71,7 +79,8 @@ function listenServer(
 }
 
 async function bootstrap() {
-  const windowsSocket = process.platform === 'win32' && process.env.ELEVENEX_DESKTOP_SOCKET;
+  const windowsSocket =
+    process.platform === 'win32' && process.env.ELEVENEX_DESKTOP_SOCKET;
   const windowsKey = process.env.ELEVENEX_WINDOWS_PIPE_KEY;
   const windowsOwnerPipe = process.env.ELEVENEX_WINDOWS_OWNER_PIPE;
   delete process.env.ELEVENEX_WINDOWS_OWNER_PIPE;
@@ -98,8 +107,8 @@ async function bootstrap() {
   // Register MCP auth proxy BEFORE body-parser so req stream is readable
   // Proxies localhost MCP auth servers for SSH/remote access: /api/mcp-auth-proxy/:port/*
   const claudeRuntimeService = app.get(ClaudeRuntimeService);
-  app.use('/api/mcp-auth-proxy', (req: any, res: any) => {
-    const parsedProxyUrl = parseMcpAuthProxyRequestUrl(req.url as string);
+  app.use('/api/mcp-auth-proxy', (req: Request, res: Response) => {
+    const parsedProxyUrl = parseMcpAuthProxyRequestUrl(req.url);
     if (!parsedProxyUrl) {
       res.writeHead(404);
       res.end('Invalid proxy path');
@@ -146,7 +155,7 @@ async function bootstrap() {
   // Register plannotator proxy routes BEFORE body-parser so req stream is readable
   const cookieProxy = app.get(CookieProxyService);
 
-  app.use('/api/plannotator/proxy', (req: any, res: any) => {
+  app.use('/api/plannotator/proxy', (req: Request, res: Response) => {
     const match = req.url.match(/^\/(\d+)(\/.*)?$/);
     if (!match) {
       res.writeHead(404);
@@ -165,7 +174,7 @@ async function bootstrap() {
     );
   });
 
-  app.use('/api/plannotator/___ext/cookies', (req: any, res: any) => {
+  app.use('/api/plannotator/___ext/cookies', (req: Request, res: Response) => {
     const parsedUrl = new URL(req.originalUrl, 'http://localhost');
     const upstreamPort = parseInt(
       parsedUrl.searchParams.get('upstreamPort') || '0',
@@ -179,7 +188,7 @@ async function bootstrap() {
     cookieProxy.handleSaveCookies(req, res, upstreamPort);
   });
 
-  app.use('/api/plannotator/___ext/close', (req: any, res: any) => {
+  app.use('/api/plannotator/___ext/close', (req: Request, res: Response) => {
     const parsedUrl = new URL(req.originalUrl, 'http://localhost');
     const upstreamPort = parseInt(
       parsedUrl.searchParams.get('upstreamPort') || '0',
@@ -196,7 +205,7 @@ async function bootstrap() {
   // transport can read the raw request stream itself. One server+transport per
   // Mcp-Session-Id; GET is the SSE notify channel, DELETE tears a session down.
   const elevenexMcpTransport = app.get(ElevenexMcpHttpTransport);
-  app.use('/api/mcp', (req: any, res: any) => {
+  app.use('/api/mcp', (req: Request, res: Response) => {
     void elevenexMcpTransport.handle(req, res);
   });
 
@@ -218,7 +227,14 @@ async function bootstrap() {
       transform: true,
     }),
   );
-  app.enableCors();
+  // Browser client traffic already carries exact CORS headers from the authenticated
+  // ingress. Never overwrite them with the legacy API's development defaults.
+  app.enableCors((request, done) => {
+    done(null, { origin: isClientRequest(request) ? false : '*' });
+  });
+  app.useGlobalFilters(
+    new ClientErrorFilter(app.get(HttpAdapterHost).httpAdapter),
+  );
 
   const httpServer = app.getHttpServer();
 
@@ -229,7 +245,9 @@ async function bootstrap() {
   httpServer.setMaxListeners(0);
 
   app.get(TaskAppGateway).attach(httpServer, app.get(TaskAppController));
-  app.get(RuntimeBrowserStream).attachToServer(httpServer, app.get(RuntimeBrowserController));
+  app
+    .get(RuntimeBrowserStream)
+    .attachToServer(httpServer, app.get(RuntimeBrowserController));
 
   const terminalGateway = app.get(TerminalGateway);
   terminalGateway.attachToServer(httpServer);
@@ -275,7 +293,9 @@ async function bootstrap() {
   void runtimeComponents.ensure('ffmpeg').catch(() => undefined);
   await app.init();
 
+  const sessions = app.get(ClientSessions);
   const edgeProxyServer = createEdgeProxyServer({
+    clientIngress: sessions.enabled ? createClientIngress(sessions) : undefined,
     repoRoot: runtimeRoot,
     upstreamOrigin: getEdgeProxyUpstreamOrigin(),
     localHttpServer: httpServer,
@@ -284,9 +304,17 @@ async function bootstrap() {
   // inaccessible to other remote users; legacy/local launchers retain TCP.
   const desktopSocket = process.env.ELEVENEX_DESKTOP_SOCKET;
   if (windowsSocket) {
-    await listenWindowsDesktop(edgeProxyServer, windowsSocket, windowsKey ?? '');
+    await listenWindowsDesktop(
+      edgeProxyServer,
+      windowsSocket,
+      windowsKey ?? '',
+    );
   } else if (desktopSocket) {
-    if (!isAbsolute(desktopSocket) || desktopSocket.length > 100 || process.platform === 'win32') {
+    if (
+      !isAbsolute(desktopSocket) ||
+      desktopSocket.length > 100 ||
+      process.platform === 'win32'
+    ) {
       throw new Error('Invalid desktop backend socket');
     }
     process.umask(0o077);
@@ -296,7 +324,11 @@ async function bootstrap() {
     });
     await chmod(desktopSocket, 0o600);
   } else {
-    await listenServer(edgeProxyServer, getElevenexProxyPort(), getElevenexBindHost());
+    await listenServer(
+      edgeProxyServer,
+      getElevenexProxyPort(),
+      getElevenexBindHost(),
+    );
   }
 }
 bootstrap().catch((error) => {

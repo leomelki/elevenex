@@ -20,7 +20,7 @@ async function installHttpClient(window) {
         window.smokeReady = window.elevenex.backendClientState().then(state => {
           client.select(state.scope);
           window.smokeApi = Object.fromEntries(Object.entries(createBackendApi(client))
-            .map(([key, call]) => [key, async (...args) => call(...args)]));
+            .map(([key, call]) => [key, key === 'sessionChatStream' ? call : async (...args) => call(...args)]));
         });
       `,
     },
@@ -28,4 +28,48 @@ async function installHttpClient(window) {
   await window.webContents.executeJavaScript(bundle.outputFiles[0].text + '\nwindow.smokeReady');
 }
 
-module.exports = { installHttpClient };
+// The native smoke server exercises negotiation and credential isolation.
+// Real admission and role enforcement are covered by the Nest integration tests.
+function clientFixture(revision) {
+  const tokens = new Map();
+  return (req, res) => {
+    if (process.argv.includes('--legacy-backend')) return false;
+    const token = req.headers['x-elevenex-client-token'];
+    if (req.url === '/api/desktop-client/sessions') {
+      if (req.method === 'DELETE') {
+        tokens.delete(token);
+        res.writeHead(204).end();
+      } else {
+        let body = '';
+        req.on('data', chunk => body += chunk);
+        req.once('end', () => {
+          const principal = JSON.parse(body);
+          const issued = require('node:crypto').randomBytes(32).toString('hex');
+          tokens.set(issued, principal);
+          res.writeHead(201, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ version: 1, token: issued, expiresAt: Date.now() + 900000 }));
+        });
+      }
+      return true;
+    }
+    if (req.url === '/api/info') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ backendSha: revision, clientSessions: 1 }));
+      return true;
+    }
+    if (!req.url.startsWith('/api/client/v1/')) return false;
+    const session = tokens.get(token);
+    const path = req.url.slice('/api/client/v1/'.length);
+    if (!session || session.scopeId !== req.headers['x-elevenex-client-scope'] ||
+        req.headers.origin !== 'app://elevenex' || req.headers['x-elevenex-code-access'] ||
+        (session.role === 'review' && path !== 'info' &&
+         !path.startsWith('desktop-workspace/tasks/' + session.taskId + '/review/'))) {
+      res.writeHead(403).end();
+      return true;
+    }
+    req.url = '/api/' + path;
+    return false;
+  };
+}
+
+module.exports = { installHttpClient, clientFixture };

@@ -19,33 +19,32 @@ export async function* readChatEventFrames(
 ): AsyncGenerator<ChatEventFrame> {
   const reader = body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });
-  let partial = Buffer.alloc(0);
+  let partial = new Uint8Array(0);
   let partialSize = 0;
   let frameSize = 0;
   const lines: string[] = [];
   try {
     for (;;) {
-      const { value, done } = await reader.read();
+      const { value: bytes, done } = await reader.read();
       if (done) return; // EOF in a frame cannot advance the applied cursor.
-      if (!value.byteLength) continue;
+      if (!bytes.byteLength) continue;
       received();
-      const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
       let start = 0;
       while (start < bytes.length) {
         const newline = bytes.indexOf(10, start);
         const end = newline < 0 ? bytes.length : newline + 1;
         frameSize += end - start;
         if (frameSize > SESSION_CHAT_STREAM_FRAME_BYTES) throw invalidResponse();
-        let segment = bytes.subarray(start, newline < 0 ? end : newline);
+        let segment: Uint8Array = bytes.subarray(start, newline < 0 ? end : newline);
         start = end;
         if (partialSize || newline < 0) {
           const needed = partialSize + segment.length;
           if (needed > partial.length) {
-            const grown = Buffer.alloc(Math.min(SESSION_CHAT_STREAM_FRAME_BYTES, Math.max(needed, partial.length * 2, 256)));
-            partial.copy(grown, 0, 0, partialSize);
+            const grown = new Uint8Array(Math.min(SESSION_CHAT_STREAM_FRAME_BYTES, Math.max(needed, partial.length * 2, 256)));
+            grown.set(partial.subarray(0, partialSize));
             partial = grown;
           }
-          segment.copy(partial, partialSize);
+          partial.set(segment, partialSize);
           partialSize = needed;
           segment = partial.subarray(0, needed);
         }
@@ -54,7 +53,7 @@ export async function* readChatEventFrames(
         try { line = decoder.decode(segment); }
         catch { throw invalidResponse(); }
         partialSize = 0;
-        if (partial.length > 64 * 1024) partial = Buffer.alloc(0);
+        if (partial.length > 64 * 1024) partial = new Uint8Array(0);
         if (line.endsWith('\r')) line = line.slice(0, -1);
         if (line.startsWith(':')) continue;
         if (line) {

@@ -209,16 +209,16 @@ Older engines omit the capability and retain their original send contract.
 
 - `SessionChatClient` uses `BACKEND_API` for JSON, including commands and uploads.
   The renderer HTTP client validates replies, coalesces reads and owns deadlines
-  and cancellation. Electron owns credentials, scope admission and the live SSE
-  watch with its acknowledgement protocol.
+  and cancellation. The portable client also reads SSE and awaits each applied
+  page. Electron owns credentials and window admission.
 - `SessionChatStore` owns one visible transcript window, its live cursor,
   mutation epochs and feedback. It releases the stream on navigation, hiding,
   minimization or destruction. A minimized Electron window pauses chat reads
-  even on systems that keep its document visible. Main keeps the stream open between updates and resumes from
+  even on systems that keep its document visible. The HTTP client keeps the stream open and resumes from
   the last applied cursor after an interruption. Pending writes can finish on
   their original backend, and their replies apply only to their original
   conversation. Reconnect and refresh issue reads only.
-  Heartbeats stay in main. Live updates retain unchanged conversation inputs.
+  The reader consumes heartbeats without waking the store. Live updates retain unchanged conversation inputs.
   Text appends to the latest reply or thought reuse the ordered record window
   and still apply the normal retention limits. Compact turns retain their
   rendered projection while their immutable records, disclosure and status

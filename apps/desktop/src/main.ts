@@ -30,6 +30,7 @@ import { desktopProfile } from './profile';
 import { RemoteArchiveCache } from './remote/archives';
 import { createBackendClient } from './backend-client/application';
 import { registerBackendClientIpc } from './backend-client/ipc';
+import { DesktopClientSessions } from './backend-client/client-sessions';
 import { BackendGateway } from './backend-client/gateway';
 import type { CodeWindowContext, EnvironmentSelection } from '@elevenex/shared';
 import { MachineApplication } from './machines/application';
@@ -336,7 +337,11 @@ void app.whenReady().then(async () => {
     (selection, configuration) => createWindow(selection, undefined, configuration, 'review'));
   app.once('will-quit', review.dispose);
   taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, 'browser'));
-  backendGateway = new BackendGateway(backendClient.client, trusted, shellOrigin, review.checkScope, taskBrowser.taskFinished);
+  const clientSessions = new DesktopClientSessions(backendClient.client, (window, scope) => {
+    const taskId = review.checkScope(window, scope);
+    return taskId === undefined ? { role: 'workspace' } : { role: 'review', taskId };
+  });
+  backendGateway = new BackendGateway(backendClient.client, trusted, shellOrigin, review.checkScope, taskBrowser.taskFinished, clientSessions);
   const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, {
     get owner() { return terminals.owner; },
     track: (endpoint, engine) => terminals.track(endpoint, engine),

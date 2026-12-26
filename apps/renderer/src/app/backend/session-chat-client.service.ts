@@ -32,12 +32,11 @@ import type {
 } from "@elevenex/shared";
 import {
   BackendClientService,
-  BACKEND_API, ELEVENEX_BRIDGE,
+  BACKEND_API,
 } from "./backend-client.service";
 
 @Injectable({ providedIn: "root" })
 export class SessionChatClient {
-  private readonly bridge = inject(ELEVENEX_BRIDGE);
   private readonly api = inject(BACKEND_API);
   private readonly backend = inject(BackendClientService);
   agent(scope: string, input: SessionChatAgentRead): Promise<BackendResult<SessionChatAgentPage>> {
@@ -58,38 +57,7 @@ export class SessionChatClient {
     );
   }
   watch(scope: string, input: SessionChatWatch, receive: (event: SessionChatStreamEvent) => boolean | Promise<boolean>) {
-    let active = true;
-    let delivery = 0;
-    let applying = false;
-    const unsubscribe = this.bridge.onSessionChatStream(event => {
-      if (!active || this.backend.state().scope?.id !== scope ||
-          event.scopeId !== scope || event.watchId !== input.watchId ||
-          event.taskId !== input.taskId || event.sessionId !== input.sessionId) return;
-      if (event.type === 'page' && (applying || event.delivery !== delivery + 1)) return;
-      const received = receive(event);
-      if (event.type !== 'page') return;
-      const acknowledge = (accepted: boolean) => {
-        applying = false;
-        if (!accepted || !active) return;
-        delivery = event.delivery;
-        void this.bridge.sessionChatAcknowledge(scope, input.watchId, event.delivery).catch(() => undefined);
-      };
-      if (typeof received === 'boolean') acknowledge(received);
-      else {
-        applying = true;
-        void received.then(acknowledge, () => acknowledge(false));
-      }
-    });
-    const started = this.invoke(scope, false, () => this.bridge.sessionChatWatch(scope, input));
-    return {
-      started,
-      close: () => {
-        if (!active) return;
-        active = false;
-        unsubscribe();
-        void this.bridge.sessionChatUnwatch(scope, input.watchId).catch(() => undefined);
-      },
-    };
+    return this.api.sessionChatStream(scope, input, receive);
   }
   turnWork(scope: string, input: SessionChatTurnWorkRead): Promise<BackendResult<SessionChatTurnWorkReply>> {
     return this.invoke(scope, false, () => this.api.sessionChatTurnWork(scope, input));

@@ -1,12 +1,15 @@
 import type { BackendLease } from './client';
-import type { BackendRoute } from './routes';
+import type { DesktopClientSession } from '@elevenex/shared';
+import { APP_ORIGIN } from '../security';
 import { traceSessionChatRequest } from './session-chat-request-debug';
 import { backendOperationUrl, invalidResponse, readResponseJson } from './transport';
 
 export interface GatewayRequest {
   readonly method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   readonly path: string;
-  readonly route: BackendRoute;
+  readonly scope: string;
+  readonly session: DesktopClientSession | null;
+  readonly responseLimit: number;
   readonly lease: BackendLease;
   readonly uploadBytes: number;
 }
@@ -30,7 +33,7 @@ async function rejection(response: Response, headers: Headers): Promise<Response
 
 /** Retain the lease through consumption, and cap decoded bytes even for
  * compressed and chunked responses. Let Chromium apply backpressure. */
-function boundedStream(body: ReadableStream<Uint8Array>, limit: number, lease: BackendLease) {
+function boundedStream(body: ReadableStream<Uint8Array>, limit: number | null, lease: BackendLease) {
   const reader = body.getReader();
   let bytes = 0;
   return new ReadableStream<Uint8Array>({
@@ -39,25 +42,27 @@ function boundedStream(body: ReadableStream<Uint8Array>, limit: number, lease: B
         const { value, done } = await reader.read();
         lease.signal.throwIfAborted();
         if (done) {
+          reader.releaseLock();
           controller.close();
           lease.release();
           return;
         }
         bytes += value.byteLength;
-        if (bytes > limit) throw invalidResponse();
+        if (limit !== null && bytes > limit) throw invalidResponse();
         controller.enqueue(value);
       } catch {
+        reader.releaseLock();
         controller.error(invalidResponse());
         lease.release();
       }
     },
-    cancel() { lease.release(); },
+    cancel() { lease.release(); return reader.cancel().catch(() => undefined); },
   });
 }
 
 export async function forwardBackendRequest(
   request: Request,
-  { method, path, route, lease, uploadBytes }: GatewayRequest,
+  { method, path, scope, session, responseLimit, lease, uploadBytes }: GatewayRequest,
   shellOrigin: string,
   taskFinished: (taskId: number) => void,
 ): Promise<Response> {
@@ -70,7 +75,20 @@ export async function forwardBackendRequest(
   let trace: ReturnType<typeof traceSessionChatRequest>;
   let streaming = false;
   try {
-    const url = backendOperationUrl(lease.endpoint, path);
+    const url = backendOperationUrl(lease.endpoint, session ? '/api/client/v1' + path.slice(4) : path);
+    const streamingEvents = method === 'GET' && request.headers.get('accept') === 'text/event-stream';
+    const cursor = streamingEvents && request.headers.get('last-event-id');
+    if (cursor && !/^[a-f0-9-]{36}:\d{1,12}:\d{1,12}$/.test(cursor))
+      return new Response(null, { status: 400, headers });
+    // The local native credential may create sessions. It must never accompany
+    // session traffic. Only the SSH forward needs its separate transport key.
+    const native = lease.endpoint.headers;
+    const access = session ? {
+      ...(native['Authorization'] ? { Authorization: native['Authorization'] } : {}),
+      Origin: APP_ORIGIN,
+      'X-Elevenex-Client-Scope': scope,
+      'X-Elevenex-Client-Token': session.token,
+    } : native;
     let body: ArrayBuffer | undefined;
     if (!!request.body !== (uploadBytes > 0)) return new Response(null, { status: 400, headers });
     if (request.body) {
@@ -80,12 +98,13 @@ export async function forwardBackendRequest(
       if (body.byteLength !== uploadBytes) return new Response(null, { status: 400, headers });
     }
     signal.throwIfAborted();
-    trace = traceSessionChatRequest(method, url);
+    trace = traceSessionChatRequest(method, backendOperationUrl(lease.endpoint, path));
     const response = await fetch(url, {
       method, body, signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: {
-        ...lease.endpoint.headers,
-        Accept: 'application/json',
+        ...access,
+        Accept: streamingEvents ? 'text/event-stream' : 'application/json',
+        ...(cursor ? { 'Last-Event-ID': cursor } : {}),
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
     });
@@ -94,23 +113,32 @@ export async function forwardBackendRequest(
       trace?.finish('http', status);
       return await rejection(response, headers);
     }
+    const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+    if (streamingEvents) {
+      if (!response.body || type !== 'text/event-stream') return Response.error();
+      headers.set('Content-Type', type);
+      // The portable reader caps every frame. Total stream length is unbounded.
+      const reply = new Response(boundedStream(response.body, null, lease), { status, headers });
+      streaming = true;
+      return reply;
+    }
+    const finish = method === 'POST' && /^\/api\/desktop-workspace\/tasks\/([1-9]\d{0,15})\/finish$/.exec(path);
     // Only desktop lifecycle effects and opt-in diagnostics need decoded JSON.
     // All ordinary reads and writes pass through without a second parse.
-    if (route.finishTaskId !== undefined || trace) {
-      const value = await readResponseJson(response, route.responseLimit, trace?.countBytes);
+    if (finish || trace) {
+      const value = await readResponseJson(response, finish ? 768 * 1024 : responseLimit, trace?.countBytes);
       signal.throwIfAborted();
-      if (route.finishTaskId !== undefined && value && typeof value === 'object' &&
-          'id' in value && value.id === route.finishTaskId && 'state' in value && value.state === 'finished')
-        taskFinished(route.finishTaskId);
+      if (finish && value && typeof value === 'object' &&
+          'id' in value && value.id === Number(finish[1]) && 'state' in value && value.state === 'finished')
+        taskFinished(Number(finish[1]));
       trace?.finish('ok', status, value);
       return Response.json(value, { status, headers });
     }
-    const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
     if (!response.body || type !== 'application/json' ||
-        Number(response.headers.get('content-length')) > route.responseLimit)
+        Number(response.headers.get('content-length')) > responseLimit)
       return new Response(null, { status, headers });
     headers.set('Content-Type', type);
-    const reply = new Response(boundedStream(response.body, route.responseLimit, lease), { status, headers });
+    const reply = new Response(boundedStream(response.body, responseLimit, lease), { status, headers });
     streaming = true;
     return reply;
   } catch {

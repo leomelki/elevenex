@@ -299,16 +299,16 @@ test('authenticated chat events use binary SSH frames when the remote bridge adv
     const url = `http://127.0.0.1:${forward.port}`;
     assert.equal((await fetch(url + eventPath)).status, 403);
     assert.equal(opens.length, 0);
-    for (const path of [eventPath, '/api/info']) {
+    for (const path of [eventPath, eventPath.replace('/api/', '/api/client/v1/'), '/api/info']) {
       const reply = await fetch(url + path, { headers: { Authorization: forward.authorization, 'X-Elevenex-App-Access': 'forged' } });
       assert.equal(reply.status, 200);
       assert.equal(await reply.text(), responseBody);
     }
-    assert.deepEqual(opens.map(frame => frame.appBinary), [appBinary, undefined]);
+    assert.deepEqual(opens.map(frame => frame.appBinary), [appBinary, appBinary, undefined]);
     assert.ok(forwarded.some(frame => frame.id === opens[0].id));
-    assert.ok(forwarded.every(frame => Buffer.isBuffer(frame.data) === (frame.id === opens[0].id && appBinary === true)));
+    assert.ok(forwarded.every(frame => Buffer.isBuffer(frame.data) === (frame.id !== opens[2].id && appBinary === true)));
   }
-  assert.deepEqual(credentials, Array.from({ length: 4 }, () => [undefined, undefined]));
+  assert.deepEqual(credentials, Array.from({ length: 6 }, () => [undefined, undefined]));
 });
 
 test('a blocked media channel yields the next SSH drain to another ready socket', () => {

@@ -13,6 +13,7 @@ const stale = (): BackendResult<never> => ({
 /** One per document. Only identical reads share a promise, never commands. */
 export class HttpClient {
   private scope: BackendScope | null = null;
+  private stream?: AbortController;
   private readonly pending = new Map<string | symbol, Pending>();
   private disposed = false;
 
@@ -21,6 +22,8 @@ export class HttpClient {
   select(scope: BackendScope | null): void {
     if (this.disposed || scope?.id === this.scope?.id) return;
     this.scope = scope;
+    this.stream?.abort();
+    this.stream = undefined;
     for (const { controller } of this.pending.values()) controller.abort();
     this.pending.clear();
   }
@@ -28,6 +31,25 @@ export class HttpClient {
   dispose(): void {
     this.select(null);
     this.disposed = true;
+  }
+
+  /** One live subscription per app, independent of the bounded JSON request pool. */
+  openStream(scopeId: string): BackendResult<{ transport: HttpTransport; signal: AbortSignal; close(): void }> {
+    if (this.scope?.id !== scopeId) return stale();
+    this.stream?.abort();
+    const controller = new AbortController();
+    this.stream = controller;
+    return {
+      ok: true,
+      value: {
+        transport: this.transport,
+        signal: controller.signal,
+        close: () => {
+          if (this.stream === controller) this.stream = undefined;
+          controller.abort();
+        },
+      },
+    };
   }
 
   cancel(scopeId: string, key: string): void {

@@ -5,13 +5,14 @@ import type { BackendClient } from './client';
 import { reviewWindowContext } from './task-review-values';
 
 export function registerTaskReview(client: BackendClient, trusted: TrustedSender,
-  open: (selection: EnvironmentSelection, configuration: string) => BrowserWindow): { dispose(): void; checkScope(window: number, scope: string, taskId?: number): void } {
+  open: (selection: EnvironmentSelection, configuration: string) => BrowserWindow): { dispose(): void; checkScope(window: number, scope: string): number | undefined } {
   const windows = new Map<number, { window: BrowserWindow; configuration: string; context: TaskReviewWindowContext }>();
-  function checkScope(window: number, scope: string, taskId?: number) {
+  function checkScope(window: number, scope: string): number | undefined {
     if (typeof scope !== 'string' || !/^[a-f0-9-]{36}$/.test(scope)) throw new Error('Invalid review scope.');
     const bound = windows.get(window);
-    if (bound && (client.configurationIdentity(window, scope) !== bound.configuration ||
-        (taskId !== undefined && taskId !== bound.context.taskId))) throw new Error('This review belongs to another task or machine.');
+    if (bound && client.configurationIdentity(window, scope) !== bound.configuration)
+      throw new Error('This review belongs to another machine.');
+    return bound?.context.taskId;
   }
   const cleanups = [
     handleForWindow('task-review:window', trusted, (window, scope) => {

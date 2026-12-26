@@ -156,7 +156,6 @@ test('backend lifecycle IPC validates arity, isolates window ownership and unreg
   vm.runInNewContext(await readFile(require.resolve('../dist/backend-client/ipc'), 'utf8'), {
     exports: clientExports, require: name => name === '../ipc' ? ipcExports : {
       registerTaskTerminalIpc: () => () => {},
-      registerSessionChatStreamIpc: () => () => {},
       registerTerminalStreamIpc: () => () => {}, registerTerminalPreferencesIpc: () => () => {}, TerminalPreferences: class {},
     },
   });
