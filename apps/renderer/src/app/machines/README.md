@@ -18,6 +18,14 @@ Project the optional account trigger into `[machineAccount]` in the header.
 `MachinePanel.accountLabel` adds an Elevenex Connect action to the workspace
 island panel. Handle `accountRequested` in the owner.
 
+Supply `MachinePanel.destinations` with the other approved account machines
+and the local computer when working remotely. The owner resolves the typed
+`destinationRequested` event by ID against the latest directory. Each row opens
+in place. Its window button, Command/Ctrl-click or Command/Ctrl-Enter requests
+another window. Arrow keys, Home and End skip unavailable machines. For more
+than five destinations, Find filters names without a backend request. Escape
+clears a nonempty search before closing the menu.
+
 An account computer uses `kind: 'peer'` and `connect: { online }`. Its presence
 dot shows availability. Reserve `conn: 'live'` for a ready workspace connection.
 Only a connected, eligible SSH host can set `canEnroll` to offer **Add to account**.

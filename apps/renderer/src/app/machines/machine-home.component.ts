@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, EventEmitter, OnChanges, Output, afterRenderEffect, computed, ElementRef, inject, input, linkedSignal, model, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, EventEmitter, OnChanges, Output, afterRenderEffect, computed, ElementRef, inject, input, linkedSignal, model, output, viewChild } from '@angular/core';
 import { ButtonComponent, IconComponent, KbdComponent } from '../ui';
 import { MachineAddComponent } from './machine-add.component';
 import { MachineCardComponent } from './machine-card.component';
@@ -30,7 +30,9 @@ export class MachineHomeComponent implements OnChanges {
   readonly opened = output<MachineOpenEvent>();
   readonly addServer = output<HTMLElement>();
   @Output() readonly pairComputer = new EventEmitter<HTMLElement>();
-  protected readonly query = signal('');
+  // A direct switch from the title island closes Find. The destination must
+  // be visible on Home even if it did not match the previous search.
+  protected readonly query = linkedSignal({ source: this.findOpen, computation: () => '' });
   // The saved card keeps its DOM identity when a linked machine changes
   // transport. data-machine still names the actual workspace to open.
   protected gridKey(machine: Machine): string {

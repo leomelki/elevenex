@@ -261,10 +261,14 @@ export class MachineStartupFixture {
     this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };
     const connection = this.state.environment.connection;
     this.state = { ...this.state, remoteMachines: connection ? [{ hostId: connection.hostId, connection, windows: connection.phase === 'disconnected' ? 0 : 1 }] : [] };
-    const environment = this.state.environment.selection;
-    const ready = environment.kind === 'local' ? this.state.localBackend.phase === 'ready' : this.state.environment.connection?.phase === 'ready';
-    this.scope = { revision: this.scope.revision + 1, scope: ready ? { id: `fixture-${this.scope.revision + 1}`, environment } : null };
-    for (const listener of this.clients) listener(this.scope);
+    // Presence and directory changes do not replace the active backend. A
+    // synthetic scope rotation here remounts onboarding and steals menu focus.
+    if (patch.environment || patch.localBackend) {
+      const environment = this.state.environment.selection;
+      const ready = environment.kind === 'local' ? this.state.localBackend.phase === 'ready' : this.state.environment.connection?.phase === 'ready';
+      this.scope = { revision: this.scope.revision + 1, scope: ready ? { id: `fixture-${this.scope.revision + 1}`, environment } : null };
+      for (const listener of this.clients) listener(this.scope);
+    }
     for (const listener of this.listeners) listener(this.state);
   }
 }

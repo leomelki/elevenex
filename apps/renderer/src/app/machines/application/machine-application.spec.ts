@@ -39,6 +39,52 @@ describe('Production machine application', () => {
     expect(launcher.workspace()).toBeNull();
   });
 
+  it('offers approved routes once and switches only available destinations on explicit intent', async () => {
+    const { platform, launcher } = setup();
+    const host = await platform.saveRemoteHost({ name: 'Server', host: 'dev' });
+    const pc = { id: 'pc', name: 'Studio', local: false, pending: false, online: true, code: 'D82A-2331-4B61-91CD' };
+    const server = { ...pc, id: 'server', name: 'Build server', code: 'D82A-2331-4B61-71DE' };
+    const devices = [
+      { ...pc, local: true, id: 'me' }, pc,
+      { ...pc, id: 'pending', pending: true },
+      { ...pc, id: 'sleep', online: false, code: 'ABCD-1234-EF12-9988' }, server,
+    ];
+    platform.previewConnect({ phase: 'online', devices, enrollment: { id: host.id, code: server.code } });
+    await platform.connectAction({ kind: 'approve', id: server.id, code: server.code });
+    await flush();
+    await launcher.choose('local');
+    launcher.workspacePrepared('local', launcher.workspaceGeneration());
+    platform.ready(); await flush(); await vi.advanceTimersByTimeAsync(500); await flush();
+    const select = vi.spyOn(platform, 'selectEnvironment');
+    expect(launcher.destinations()).toEqual([
+      { id: 'pc', name: 'Studio · 91CD', kind: 'computer', available: true },
+      { id: 'sleep', name: 'Studio · 9988', kind: 'computer', available: false },
+      { id: 'server', name: 'Build server', kind: 'server', available: true },
+    ]);
+    await launcher.openDestination({ id: 'sleep', newWindow: false });
+    await launcher.openDestination({ id: 'pending', newWindow: true });
+    await launcher.openDestination({ id: 'pc', newWindow: true });
+    expect(platform.windows).toEqual([{ kind: 'remote', hostId: 'pc' }]);
+    expect(launcher.open()).toBe(true);
+    expect(select).not.toHaveBeenCalled();
+    await launcher.openDestination({ id: 'server', newWindow: false });
+    expect(select).toHaveBeenCalledExactlyOnceWith({ kind: 'remote', hostId: 'server' });
+    expect(launcher.open()).toBe(false);
+    expect(launcher.pendingId()).toBe('server');
+    launcher.workspacePrepared('server', launcher.workspaceGeneration());
+    platform.ready(); await flush(); await vi.advanceTimersByTimeAsync(500); await flush();
+    expect(launcher.currentId()).toBe('server');
+    expect(launcher.destinations().map(item => item.id)).toEqual(['local', 'pc', 'sleep']);
+    platform.previewConnect({ phase: 'offline', devices });
+    await launcher.openDestination({ id: 'pc', newWindow: true });
+    platform.previewConnect({ phase: 'online', devices: [server] });
+    await launcher.openDestination({ id: 'pc', newWindow: false });
+    expect(platform.windows).toHaveLength(1);
+    expect(launcher.open()).toBe(true);
+    await launcher.openDestination({ id: 'local', newWindow: false });
+    expect(select).toHaveBeenLastCalledWith({ kind: 'local' });
+  });
+
   it('keeps one linked card in the same position while preserving both SSH and Connect routes', async () => {
     const { platform } = setup();
     const host = await platform.saveRemoteHost({ name: 'dev', host: 'dev' });
@@ -51,7 +97,7 @@ describe('Production machine application', () => {
     const machines = presentMachines({ ...state, hosts: [{ ...host, linkedDevice: peer.id }, other, peer] }, 'Local');
     const cards = machineCards(machines, null);
     expect(cards.map(machine => machine.id)).toEqual(['local', host.id, other.id]);
-    expect(cards[1]).toMatchObject({ alternateId: peer.id, canEnroll: false });
+    expect(cards[1]).toMatchObject({ alternateId: peer.id, canEnroll: false, linkedOnline: true });
     expect(machineCards(machines, peer.id)[1]).toMatchObject({ id: peer.id, alternateId: host.id });
     expect(machineCards(machines.map(machine => machine.id === peer.id ? { ...machine, windows: 1 } : machine), null)[1]?.id).toBe(peer.id);
     const separate = presentMachines({ ...state, hosts: [host, peer] }, 'Local');

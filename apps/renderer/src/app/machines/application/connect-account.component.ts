@@ -81,7 +81,7 @@ export class ConnectAccountComponent {
       case 'signed-out': return { label: 'Sign in', icon: 'peer', primary: true };
       case 'signing-in': return { label: 'Signing in…', icon: 'clock', primary: false };
       case 'pending': return { label: 'Verify access', icon: 'shield', primary: true };
-      case 'offline': return { label: 'Offline', icon: 'wifi', primary: false };
+      case 'offline': return { label: 'Account offline', icon: 'wifi', primary: false };
       case 'online': return this.requests()
         ? { label: 'Review access', icon: 'shield', primary: true }
         : { label: 'Account', icon: 'peer', primary: false };

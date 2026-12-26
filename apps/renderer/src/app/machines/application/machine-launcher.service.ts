@@ -1,6 +1,6 @@
 import { DestroyRef, Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { BackendClientService } from '../../backend/backend-client.service';
-import type { Machine, MachineOpenEvent } from '../index';
+import type { Machine, MachineDestination, MachineDestinationRequest, MachineOpenEvent } from '../index';
 import { MachineConnectionService } from './machine-connection.service';
 import { machineId, machineSelection, presentMachines } from './machine-presentation';
 
@@ -44,6 +44,29 @@ export class MachineLauncherService {
     },
   });
   readonly current = computed(() => this.machines().find(machine => machine.id === this.currentId()) ?? null);
+  /** Build from approved Connect routes, before Home collapses linked SSH aliases.
+   * Keep directory order when a peer changes presence, including during recovery. */
+  readonly destinations = computed((): readonly MachineDestination[] => {
+    const account = this.connection.state()?.connect;
+    const current = this.current();
+    if (!current || (account?.phase !== 'online' && account?.phase !== 'offline')) return [];
+    const machines = this.machines();
+    const linked = new Set(machines.flatMap(machine => machine.linkedDevice ? [machine.linkedDevice] : []));
+    const peers = new Map(machines.filter(machine => machine.connect).map(machine => [machine.id, machine]));
+    const targets: MachineDestination[] = [];
+    const local = machines.find(machine => machine.kind === 'local');
+    if (local && current.id !== local.id) targets.push({ id: local.id, name: local.name, kind: 'local', available: true });
+    for (const device of account.devices) {
+      if (device.local || device.pending || device.id === current.id || device.id === current.linkedDevice) continue;
+      const peer = peers.get(device.id);
+      if (!peer) continue;
+      targets.push({
+        id: peer.id, name: peer.name, kind: linked.has(peer.id) ? 'server' : 'computer',
+        available: account.phase === 'online' && device.online && !!peer.connect?.online,
+      });
+    }
+    return targets;
+  });
   readonly selectedId = computed(() => {
     const selection = this.connection.state()?.environment.selection;
     return selection ? machineId(selection) : null;
@@ -100,6 +123,15 @@ export class MachineLauncherService {
       }
     });
     this.destroy.onDestroy(() => this.request.update(value => value + 1));
+  }
+
+  async openDestination({ id, newWindow }: MachineDestinationRequest): Promise<void> {
+    // Recheck the latest snapshot. Removal, sign-out or sleep may have raced the click.
+    if (!this.open() || !this.destinations().some(target => target.id === id && target.available)) return;
+    const machine = this.machines().find(item => item.id === id);
+    if (!machine) return;
+    if (!newWindow) this.home();
+    await this.openMachine({ machine, newWindow });
   }
 
   async openMachine(event: MachineOpenEvent): Promise<void> {

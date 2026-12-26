@@ -3,6 +3,7 @@
   @for (item of states; track item.id) {
     <button exButton size="sm" [attr.data-island-state]="item.id" [variant]="state() === item.id ? 'primary' : 'secondary'" [attr.aria-pressed]="state() === item.id" (click)="select(item.id)">{{ item.label }}</button>
   }
+  <button exButton size="sm" variant="ghost" [attr.aria-pressed]="showMachines()" (click)="showMachines.set(!showMachines()); select('open')">Account machines</button>
   <button exButton size="sm" variant="ghost" [attr.aria-pressed]="playing()" (click)="play()">{{ playing() ? 'Pause sequence' : 'Play sequence' }}</button>
 </div>
 <div class="window">
@@ -26,5 +27,5 @@
   <div class="workspace"><span>Machine news stays above your work</span></div>
 </div>
 <ng-template #details>
-  <ex-machine-panel [machine]="machine()" [guests]="guests() ? [{ id: 'guest', name: guestName(), since: '10:42' }] : []" [disabled]="disabled()" [highlight]="highlight()" (changeRequested)="select('name')" (guestDisconnected)="guests.set(0)" />
+  <ex-machine-panel [machine]="machine()" [destinations]="showMachines() ? destinations : []" (destinationRequested)="select('name')" [guests]="guests() ? [{ id: 'guest', name: guestName(), since: '10:42' }] : []" [disabled]="disabled()" [highlight]="highlight()" (changeRequested)="select('name')" (guestDisconnected)="guests.set(0)" />
 </ng-template>

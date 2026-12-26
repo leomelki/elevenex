@@ -9,7 +9,7 @@ const failureAction = (action: NonNullable<RemoteConnectionStatus['failure']>['a
 const progress = (received: number, total: number | null): number | undefined => total && total > 0 ? Math.min(1, Math.max(0, received / total)) : undefined;
 
 export function localMachine(status: BackendStatus, name: string): Machine {
-  const base = { id: 'local', name, kind: 'local', color: 'pine', address: 'Agents and files stay on this computer' } as const;
+  const base = { id: 'local', name, kind: 'local', color: 'pine', address: 'Local workspace' } as const;
   switch (status.phase) {
     case 'idle': return { ...base, conn: 'idle', last: 'Open to start' };
     case 'ready': return { ...base, conn: 'live', status: 'Ready to work' };
@@ -43,8 +43,15 @@ export function presentMachines(state: MachineState, localName: string): readonl
   const shared = new Map(state.remoteMachines.map(machine => [machine.hostId, machine]));
   const devices = new Set(state.hosts.filter(host => host.connect).map(host => host.id));
   const names = new Map<string, number>();
-  for (const host of state.hosts) names.set(host.name, (names.get(host.name) ?? 0) + 1);
-  return [{ ...localMachine(state.localBackend, state.localAppearance?.name ?? localName), ...(state.localAppearance ? { hue: state.localAppearance.hue } : {}) }, ...state.hosts.map((host): Machine => {
+  for (const host of state.hosts) {
+    if (!host.linkedDevice || !devices.has(host.linkedDevice)) names.set(host.name, (names.get(host.name) ?? 0) + 1);
+  }
+  const local = localMachine(state.localBackend, state.localAppearance?.name ?? localName);
+  const accountName = state.connect?.devices.find(device => device.local && !device.pending)?.name;
+  return [{
+    ...local, address: accountName && accountName !== local.name ? accountName : local.address,
+    ...(state.localAppearance ? { hue: state.localAppearance.hue } : {}),
+  }, ...state.hosts.map((host): Machine => {
     const presence = shared.get(host.id);
     const connection = state.environment.selection.kind === 'remote' && state.environment.selection.hostId === host.id
       ? state.environment.connection : presence?.connection;
@@ -81,8 +88,10 @@ export function machineCards(machines: readonly Machine[], preferred: string | n
     // Two saved SSH aliases may identify the same server. Only one can
     // substitute the account card, or the grid would repeat its tracked id.
     peers.delete(peer.id);
-    return preferred === peer.id || (preferred !== machine.id && peer.windows)
-      ? { ...peer, alternateId: machine.id } : { ...machine, alternateId: peer.id };
+    if (preferred === peer.id || (preferred !== machine.id && peer.windows)) return { ...peer, alternateId: machine.id };
+    const linkedOnline = !!peer.connect?.online;
+    return { ...machine, alternateId: peer.id, linkedOnline,
+      last: machine.conn === 'idle' && !machine.busy ? (linkedOnline ? 'Online via Connect' : 'Connect offline') : machine.last };
   });
 }
 

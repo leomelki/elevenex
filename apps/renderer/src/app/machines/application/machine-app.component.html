@@ -10,7 +10,9 @@
       @else { <span class="island-news"><ex-icon name="grid" [size]="13" />Machines</span> }
     </ex-title-island>
     <ng-template #machinePanel>
-      @if (islandMachine(); as machine) { <ex-machine-panel id="machine-panel" [machine]="machine" [accountLabel]="account.trigger()?.label" (accountRequested)="openAccountFromPanel()" (enrollmentRequested)="openAccountFromPanel($event)" (changeRequested)="home()" (disconnectRequested)="panelOpen.set(false); launcher.disconnect()" (newWindow)="panelOpen.set(false); launcher.newWindow()" (desktopSessionRequested)="requestDesktopSessionFromPanel()">
+      @if (islandMachine(); as machine) { <ex-machine-panel id="machine-panel" [machine]="machine"
+        [destinations]="launcher.destinations()" (destinationRequested)="openDestination($event)"
+        [accountLabel]="account.trigger()?.label" (accountRequested)="openAccountFromPanel()" (enrollmentRequested)="openAccountFromPanel($event)" (changeRequested)="home()" (disconnectRequested)="panelOpen.set(false); launcher.disconnect()" (newWindow)="panelOpen.set(false); launcher.newWindow()" (desktopSessionRequested)="requestDesktopSessionFromPanel()">
         @if (unreachable()) {
           <div machineRecovery class="reach-panel">
             @if (!challenge()) { <p role="status">{{ reach()?.detail || 'Reconnecting…' }}</p> }

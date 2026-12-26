@@ -22,7 +22,7 @@
           }
         }
       </svg>
-      <span class="presence" [class.live]="connected() || machine().connect?.online" [class.failed]="!!error() || (!machine().busy && machine().conn === 'fail')" [class.danger]="error()?.tone === 'danger'" [class.update]="!machine().busy && machine().update" [class.busy]="!!machine().busy" [class.settled]="settled()" aria-hidden="true"></span>
+      <span class="presence" [class.live]="connected() || machine().connect?.online || machine().linkedOnline" [class.failed]="!!error() || (!machine().busy && machine().conn === 'fail')" [class.danger]="error()?.tone === 'danger'" [class.update]="!machine().busy && machine().update" [class.busy]="!!machine().busy" [class.settled]="settled()" aria-hidden="true"></span>
     </span>
     <span class="spacer"></span>
     @if (error(); as failure) { <span class="action-tag">{{ failure.action || 'Try again' }}</span> }

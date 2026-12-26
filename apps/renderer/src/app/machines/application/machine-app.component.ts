@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, linkedSignal, signal, untracked, viewChild } from '@angular/core';
 import type { RemoteChallenge, RemoteConnectionStatus } from '@elevenex/shared';
 import { ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent } from '../../ui';
-import { NO_WINDOWS_SIGN_IN, lacksWindowsSignIn, type Machine, type MachineMenuEvent } from '../machine.models';
+import { NO_WINDOWS_SIGN_IN, lacksWindowsSignIn, type Machine, type MachineDestinationRequest, type MachineMenuEvent } from '../machine.models';
 import type { MachineMenuAction } from '../machine-menu.component';
 import { AddMachineComponent, GettingReadyComponent, IslandNameComponent, MachineHomeComponent, MachineLaunchComponent, MachinePanelComponent, TitleBarComponent, TitleIslandComponent, machineHomeStatus, EditMachineComponent, MachineMenuPopupComponent } from '../index';
 import { MachineConnectionService } from './machine-connection.service';
@@ -224,6 +224,12 @@ export class MachineAppComponent {
     const machine = this.actions.machines().find(item => item.id === event.machine.id);
     if (machine?.canEnroll) this.accountDialog()?.show(event.card, machine);
   }
+  openDestination(request: MachineDestinationRequest): void {
+    this.panelOpen.set(false);
+    if (!request.newWindow) this.findOpen.set(false);
+    void this.launcher.openDestination(request);
+  }
+
   openAccountFromPanel(machine?: Machine): void {
     this.panelOpen.set(false);
     // Let the island restore its trigger before the dialog captures the opener.

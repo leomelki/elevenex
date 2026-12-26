@@ -21,7 +21,13 @@ Home starts passively. Selecting a machine starts the local engine or connects
 to the selected SSH or Connect machine. Returning
 Home keeps this window's connection until a different machine is selected or it
 is explicitly disconnected. Command/Ctrl-open sends a named new-window intent
-without changing this window. Existing RemoteManager callers retain their default
+without changing this window. In the title menu, Switch machine uses approved
+account routes directly, including those also saved as SSH hosts. The current
+machine and its linked alias stay out of the list. An offline account disables
+remote launches while the local computer remains available. Home keeps the
+saved SSH route and shows Connect availability alongside it. The
+`account-machines.mjs` desktop capture exercises both routes and long menus.
+Existing RemoteManager callers retain their default
 restoration semantics; main explicitly requests passive Home for ordinary windows.
 
 Selecting a machine keeps Home's available space fixed. Preparation and pending

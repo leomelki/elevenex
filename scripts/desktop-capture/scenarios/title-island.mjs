@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 // Run against the isolated component preview: --url http://127.0.0.1:4315.
 export default async function* (capture) {
   await capture.viewport(1240, 1000);
+  await capture.evaluate(() => document.querySelector('a[href="/machines"]').scrollIntoView({ block: 'nearest', inline: 'nearest' }));
   await capture.click('a[href="/machines"]');
   await capture.waitFor(() => document.querySelector('ex-title-island-demo'));
   await capture.evaluate(() => document.querySelector('ex-title-island-demo').scrollIntoView({ block: 'center' }));

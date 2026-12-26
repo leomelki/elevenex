@@ -35,6 +35,74 @@ describe('Machine presentation boundaries', () => {
     expect(newWindow).toHaveBeenCalledOnce();
   });
 
+  it('navigates available machines without reordering and keeps focus safe when a machine goes offline', () => {
+    const fixture = TestBed.createComponent(MachinePanelComponent);
+    const machine = { id: 'local', name: 'This PC', kind: 'local', conn: 'live' };
+    const laptop = { id: 'book', name: 'Laptop', kind: 'computer', available: true };
+    const server = { id: 'dev', name: 'Build server', kind: 'server', available: true };
+    const offline = { ...server, id: 'cold', name: 'Sleeping', available: false };
+    fixture.componentRef.setInput('machine', machine);
+    fixture.componentRef.setInput('destinations', [laptop, offline, server]);
+    const opened = vi.fn();
+    fixture.componentInstance.destinationRequested.subscribe(opened);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    const change = host.querySelector('header button') as HTMLButtonElement;
+    const choices = host.querySelectorAll<HTMLButtonElement>('.choice');
+    expect(choices[1]!.disabled).toBe(true);
+    choices[1]!.click();
+    expect(opened).not.toHaveBeenCalled();
+    const press = (key: string, ctrlKey = false) => document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true }));
+    change.focus();
+    press('ArrowDown'); expect(document.activeElement).toBe(choices[0]);
+    press('ArrowDown'); expect(document.activeElement).toBe(choices[2]);
+    press('Enter', true);
+    expect(opened).toHaveBeenCalledExactlyOnceWith({ id: 'dev', newWindow: true });
+    choices[2]!.click();
+    expect(opened).toHaveBeenLastCalledWith({ id: 'dev', newWindow: false });
+    fixture.componentRef.setInput('destinations', [laptop, offline, { ...server, available: false }]);
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.choice')[2]).toBe(choices[2]);
+    expect(document.activeElement).toBe(change);
+    choices[0]!.focus();
+    fixture.componentRef.setInput('destinations', []);
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(change);
+    expect(host.querySelector('.switcher')).toBeNull();
+  });
+
+  it('filters large menus and never substitutes another target for an exact offline match', () => {
+    const fixture = TestBed.createComponent(MachinePanelComponent);
+    fixture.componentRef.setInput('machine', { id: 'local', name: 'Local', kind: 'local', conn: 'live' });
+    const rows = Array.from({ length: 7 }, (_, index) => ({
+      id: String(index), name: index ? 'Server ' + index : 'Server', kind: 'server', available: !!index,
+    }));
+    fixture.componentRef.setInput('destinations', rows);
+    const opened = vi.fn();
+    fixture.componentInstance.destinationRequested.subscribe(opened);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    const search = host.querySelector('input')!;
+    const filter = (value: string) => {
+      search.value = value;
+      search.dispatchEvent(new Event('input'));
+      fixture.detectChanges();
+    };
+    filter('server');
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(opened).not.toHaveBeenCalled();
+    filter('server 4');
+    expect(host.querySelectorAll('.choice')).toHaveLength(1);
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true }));
+    expect(opened).toHaveBeenCalledExactlyOnceWith({ id: '4', newWindow: true });
+    filter('missing');
+    expect(host.querySelector('[role=status]')?.textContent).toContain('No matching machines');
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    fixture.detectChanges();
+    expect(host.querySelectorAll('.choice')).toHaveLength(7);
+  });
+
   it('offers the desktop-session switch only for a connected background Windows engine', () => {
     const fixture = TestBed.createComponent(MachinePanelComponent);
     const requested = vi.fn();
