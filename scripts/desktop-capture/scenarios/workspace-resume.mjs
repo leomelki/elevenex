@@ -49,7 +49,7 @@ export default async function* (capture) {
     assert.equal(await selected(), 102);
     assert.equal(await expanded(11), 'false');
     yield { name: `${theme}-reconnected`, inspect: sidebar };
-    await owner(component => { component.store.selectPanel('browser'); component.panelOpen.set(true); component.wideReview.set(false); });
+    await owner(component => { component.store.selectPanel('browser'); component.store.setPanelOpen(true); component.wideReview.set(false); });
     await reopen();
     assert.deepEqual(await owner(component => [component.store.activeProject(), component.store.selected()?.sessionId, component.panel(), component.panelOpen()]), ['1', 102, 'browser', true]);
     assert.equal(await expanded(11), 'false');

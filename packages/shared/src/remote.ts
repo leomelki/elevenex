@@ -11,7 +11,7 @@ export interface RemoteHostInput {
 }
 export interface RemoteHost extends RemoteHostInput { readonly id: string }
 export type EnvironmentSelection = { readonly kind: 'local' } | { readonly kind: 'remote'; readonly hostId: string };
-export const workspaceNavigationLimits = { collapsedTasks: 1000, projectSessions: 500 } as const;
+export const workspaceNavigationLimits = { collapsedTasks: 1000, openPanels: 1000, projectSessions: 500 } as const;
 export interface WorkspaceProjectSession {
   /** null identifies the All projects view. */
   readonly projectId: number | null;
@@ -22,6 +22,7 @@ export interface WorkspaceProjectSession {
 export interface WorkspaceViewState {
   readonly panel: 'terminal' | 'changes' | 'artefacts' | 'code' | 'browser' | 'apps';
   readonly panelOpen: boolean;
+  readonly openPanelTaskIds?: readonly number[];
   readonly wideReview: boolean;
   readonly closed: boolean;
   readonly focused: boolean;

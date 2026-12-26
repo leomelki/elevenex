@@ -539,8 +539,12 @@ readiness publishes after the update. Regression coverage reproduces the former
 stale-generation broadcast, plus an interrupted resize with a different DPR.
 
 Commands await the task's viewer handshake, including the automatic first blank
-tab. Concurrent metadata refreshes reuse an opening/live connection; blank tabs
-do not start pixel reads. Display-only interruption messages do not claim an
+tab. The first read uses the restored state directly. Concurrent refreshes reuse
+an opening/live connection. Blank tabs do not start pixel reads. Idle cleanup
+waits for pending commands, including cold navigation before the first layout.
+After a new blank tab opens, its viewer stays warm for five seconds for address
+entry. Explicit suspension still releases an unused viewer immediately.
+Display-only interruption messages do not claim an
 unknown action outcome. Dispatched commands and human input still require
 inspection after interruption and are never replayed.
 

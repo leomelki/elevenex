@@ -394,7 +394,7 @@ describe('Workspace resume', () => {
     bridge.saveEnvironmentContext.mockRejectedValueOnce(new Error('Disk unavailable'));
     store.selectPanel('code'); TestBed.tick(); await settle();
     expect(store.resumeError()).toContain('could not be saved');
-    store.panelOpen.set(true); TestBed.tick(); await settle();
+    store.setPanelOpen(true); TestBed.tick(); await settle();
     expect(store.resumeError()).toBeNull();
     expect(bridge.saveEnvironmentContext).toHaveBeenLastCalledWith(expect.objectContaining({ workspace: expect.objectContaining({ panel: 'code', panelOpen: true }) }), { kind: 'local' });
   });

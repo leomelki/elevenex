@@ -168,7 +168,7 @@ test('workspace selection, folds and panels survive relaunch per window and back
   const context = { projectId: 1, taskId: 2, sessionId: 3, draft: '', cursor: null };
   const workspace = {
     panel: 'browser', panelOpen: true, wideReview: false, closed: false, focused: true, filter: null, projectCursor: '50', taskCursor: '90',
-    collapsedTaskIds: [2, 8], projectSessions: [{ projectId: 1, taskId: 2, sessionId: 3 }, { projectId: null, taskId: 8, sessionId: 9 }],
+    openPanelTaskIds: [2, 8], collapsedTaskIds: [2, 8], projectSessions: [{ projectId: 1, taskId: 2, sessionId: 3 }, { projectId: null, taskId: 8, sessionId: 9 }],
   };
   await manager.saveContext(1, { ...context, workspace }, local);
   await manager.saveContext(2, context, local);
@@ -189,6 +189,8 @@ test('workspace selection, folds and panels survive relaunch per window and back
     { ...workspace, panel: 'unknown' }, { ...workspace, panelOpen: 1 }, { ...workspace, taskCursor: 'x'.repeat(1025) },
     { ...workspace, filter: 'unknown' }, { ...workspace, secret: 'unexpected' }, { ...workspace, collapsedTaskIds: [0] },
     { ...workspace, collapsedTaskIds: Array.from({ length: 1001 }, (_, index) => index + 1) },
+    { ...workspace, openPanelTaskIds: [0] }, { ...workspace, openPanelTaskIds: [2, 2] },
+    { ...workspace, openPanelTaskIds: Array.from({ length: 1001 }, (_, index) => index + 1) },
     { ...workspace, projectSessions: [{ projectId: 1, taskId: 2, sessionId: null }] },
     { ...workspace, projectSessions: [workspace.projectSessions[0], workspace.projectSessions[0]] },
   ]) {

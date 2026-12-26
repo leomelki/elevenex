@@ -1,4 +1,4 @@
-import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { WorkspaceSessionCreation } from './workspace-session-creation';
 import { WorkspaceSessionOutbox } from './workspace-session-outbox';
 import { WorkspaceWritingJournal } from './workspace-writing-journal';
@@ -76,7 +76,12 @@ export class WorkspaceStore {
   private readonly restoration = new WorkspaceRestoration(this.bridge);
   readonly resumeError = this.resume.error.asReadonly();
   readonly restoring = signal(false);
-  readonly panelOpen = signal(false);
+  private readonly workspacePanelOpen = signal(false);
+  private readonly openPanelTaskIds = signal<ReadonlySet<number>>(new Set());
+  readonly panelOpen = computed(() => {
+    const taskId = this.taskSelection()?.taskId;
+    return taskId === undefined ? this.workspacePanelOpen() : this.openPanelTaskIds().has(taskId);
+  });
   private readonly workspacePanel = signal<WorkspaceViewState['panel']>('changes');
   private readonly taskPanels = signal<ReadonlyMap<number, WorkspaceViewState['panel']>>(new Map());
   private readonly requestedPanel = new Subject<WorkspaceViewState['panel']>();
@@ -90,7 +95,7 @@ export class WorkspaceStore {
   /** Reuse metadata from the current navigation window before reading a panel-only target. */
   taskRecord(taskId: number): WorkspaceTask | null { return this.taskRecords().find(task => task.id === taskId) ?? null; }
   taskProvider(taskId: number): string | undefined { return this.navigationSessions().get(taskId)?.[0]?.provider; }
-  readonly wideReview = signal(false);
+  readonly wideReview = linkedSignal({ source: () => this.taskSelection()?.taskId, computation: () => false });
   private resumeContext: EnvironmentContext | null = null;
   private resumeLoaded = false;
   private resumeNavigationCancelled = false;
@@ -420,7 +425,7 @@ export class WorkspaceStore {
       selected.taskId !== link.taskId || selected.sessionId !== link.sessionId) return;
     this.terminalLink.set(link);
     this.selectPanel('terminal');
-    this.panelOpen.set(true);
+    this.setPanelOpen(true);
   }
   openApp(link: WorkspaceSelection & { readonly runId: string }): void {
     const selected = this.selected();
@@ -428,7 +433,23 @@ export class WorkspaceStore {
       selected.taskId !== link.taskId || selected.sessionId !== link.sessionId) return;
     this.appLink.set(link);
     this.selectPanel('apps');
-    this.panelOpen.set(true);
+    this.setPanelOpen(true);
+  }
+  setPanelOpen(open: boolean): void {
+    if (!open) this.wideReview.set(false);
+    const taskId = this.taskSelection()?.taskId;
+    if (taskId === undefined) {
+      this.workspacePanelOpen.set(open);
+      return;
+    }
+    this.openPanelTaskIds.update(ids => {
+      if (ids.has(taskId) === open) return ids;
+      const next = new Set(ids);
+      if (open) next.add(taskId);
+      else next.delete(taskId);
+      if (next.size > workspaceNavigationLimits.openPanels) next.delete(next.values().next().value!);
+      return next;
+    });
   }
   selectPanel(panel: string): void {
     this.restoreTerminal.set(false);
@@ -514,7 +535,9 @@ export class WorkspaceStore {
     this.projectSessions.set(view.projectSessions ?? []);
     this.restoreTerminal.set(view.panel === 'terminal' && view.panelOpen);
     this.setPanel(view.panel === 'artefacts' && !this.taskArtefactsAvailable() ? 'changes' : view.panel, context.taskId ?? undefined);
-    this.panelOpen.set(view.panelOpen); this.wideReview.set(view.panelOpen && view.wideReview);
+    this.workspacePanelOpen.set(view.panelOpen);
+    // Older layouts only recorded visibility for the selected task.
+    this.openPanelTaskIds.set(new Set(view.openPanelTaskIds ?? (view.panelOpen && context.taskId !== null ? [context.taskId] : [])));
     this.filter.set(view.closed ? null : view.filter);
     this.currentProjectCursor = view.projectCursor ?? undefined;
   }
@@ -530,6 +553,7 @@ export class WorkspaceStore {
   private viewState(): WorkspaceViewState {
     return {
       panel: this.panel(), panelOpen: this.panelOpen(), wideReview: this.panelOpen() && this.wideReview(),
+      openPanelTaskIds: [...this.openPanelTaskIds()],
       // Older clients still expect the project focus field in saved layouts.
       closed: this.closed(), focused: false, filter: this.filter(),
       projectCursor: this.currentProjectCursor ?? null, taskCursor: this.currentTaskCursor ?? null,
@@ -557,6 +581,7 @@ export class WorkspaceStore {
     }
     this.pendingTask.set(restored.pendingTask ?? null);
     this.preparationPaused.set(!!restored.pendingTask);
+    if (this.taskSelection()?.taskId === saved.taskId && this.panelOpen()) this.wideReview.set(!!saved.workspace?.wideReview);
   }
 
   private leaveResume(cancelSavedNavigation = true): void {
@@ -822,7 +847,7 @@ export class WorkspaceStore {
       if (!session) return;
       this.selectSession({ taskId: String(taskId), sessionId: String(session.id) });
     }
-    this.selectPanel('browser'); this.panelOpen.set(true);
+    this.selectPanel('browser'); this.setPanelOpen(true);
   }
 
   selectSession(selection: { readonly taskId: string; readonly sessionId: string }): void {
@@ -1738,7 +1763,8 @@ export class WorkspaceStore {
     this.uncertainTaskRequest = null; this.editingWaitingTask = null; this.editingTask.set(null); this.outageTasks = null;
     this.suspended = false; this.asOf.set(null); this.outbox?.connect(null); this.taskOutbox.connect(null); this.sessionOutbox.connect(null);
     this.resume.reset(); this.resumeLoaded = false; this.resumeContext = null; this.resumeNavigationCancelled = false; this.restoring.set(scope !== null);
-    this.panelOpen.set(false); this.workspacePanel.set('changes'); this.taskPanels.set(new Map()); this.wideReview.set(false); this.closed.set(false); this.filter.set(null);
+    this.workspacePanelOpen.set(false); this.openPanelTaskIds.set(new Set());
+    this.workspacePanel.set('changes'); this.taskPanels.set(new Map()); this.wideReview.set(false); this.closed.set(false); this.filter.set(null);
     this.projectCompletion = null; this.projectCreated.set(null); this.dialogFrom.set(null);
     this.sessionDisclosures.set(new Map());
     this.collapsedTaskIds.set(new Set()); this.projectSessions.set([]);

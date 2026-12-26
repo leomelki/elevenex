@@ -65,9 +65,12 @@ Unsent input and domain-event cursors in the existing context are preserved.
 
 ### Task tools beside a conversation
 
-The connected shell projects its persistent tool rail into `shellTools`. Its target is independent of the conversation. Use the picker to select another task without leaving the conversation. Pin keeps the selected tool and task while moving among conversations in the project. Narrow windows use the shell's drawer and restore focus on close.
+The connected shell projects its persistent tool rail into `shellTools`. Use **Find a task or tool** to select another task without leaving the conversation. **Pin panel to task** and **Unpin panel and follow chat** are available in the same palette. The tool heading names the target only when pinned or showing a different task. Narrow windows use the shell's drawer and restore focus on close.
 
 The workspace remembers the tool and panel target for each task during navigation.
+Panel visibility belongs to the conversation's task, including when a different target is pinned.
+Sessions in that task share the setting. New tasks start closed. Each window and backend
+remembers up to 1,000 open task IDs across restarts. Earlier layouts restore the selected task's setting.
 A chat link opens its panel and releases a pin on a different task. Explicit
 refreshes and changed navigation revisions recheck an open task outside the
 sidebar page, with at most one read in flight for that target. The existing window/backend resume record restores the selected conversation's layout on restart. The searchable palette includes task/tool pairs, recent places and navigation actions. Engines advertising `taskSearch` search stored task names and branches outside the visible sidebar, with at most 24 results per query. Older engines search the loaded window. The desktop saves the tool rail's order and visibility on the device.

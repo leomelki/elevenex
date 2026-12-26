@@ -60,6 +60,24 @@ it('keeps a scrolled viewport stable through idle refreshes at both pixel densit
         expect(received).toBeGreaterThan(0);
         expect(commands.mock.calls.filter(([method]) => method === 'Page.startScreencast').length).toBeGreaterThanOrEqual(2);
         expect(commands.mock.calls.some(([method]) => method === 'Page.captureScreenshot')).toBe(false);
+        // Simulate a host accepting start but never delivering first damage.
+        // Keep the actual Chromium screenshot and compositor for this check.
+        capture.invalidate();
+        await capture.stop();
+        commands.mockResolvedValueOnce({});
+        const fallback = await capture.next(0, input.signal, 2000);
+        expect(commands).toHaveBeenCalledWith('Page.captureScreenshot', expect.objectContaining({ captureBeyondViewport: false }));
+        const pixel = await page.evaluate(async jpeg => {
+          const bitmap = await createImageBitmap(new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }));
+          try {
+            const canvas = document.createElement('canvas');
+            const ctx = canvas.getContext('2d')!;
+            ctx.drawImage(bitmap, 0, 0, 1, 1);
+            return [...ctx.getImageData(0, 0, 1, 1).data];
+          } finally { bitmap.close(); }
+        }, [...fallback!.jpeg], undefined, false);
+        expect(pixel[1]).toBeGreaterThan(150);
+        expect(pixel[2]).toBeLessThan(80);
         expect(await page.evaluate(() => scrollY, undefined, undefined, false)).toBe(1800);
         expect(await page.evaluate(() => ({ width: innerWidth, height: innerHeight }), undefined, undefined, false)).toEqual({ width: 440, height: 800 });
       } finally { input.abort(); capture.detach(); await capture.stop(); commands.mockRestore(); }

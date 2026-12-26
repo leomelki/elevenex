@@ -128,7 +128,7 @@ checks must inspect the isolated child separately.
 
 ### Task panel navigation
 
-With the preview server running, use `pnpm desktop:capture scripts/desktop-capture/scenarios/task-panel-navigation.mjs --url http://127.0.0.1:4310/connected-workspace`. The scenario searches for a different task, opens Changes, pins that panel while switching conversations, then unpins it and checks keyboard access in both themes.
+With the preview server running, use `pnpm desktop:capture scripts/desktop-capture/scenarios/task-panel-navigation.mjs --url http://127.0.0.1:4310/connected-workspace`. The scenario searches for a different task, opens Changes, pins and unpins it from the keyboard, and checks panel visibility across tasks in both themes and focus in compact mode.
 
 ## Motion
 

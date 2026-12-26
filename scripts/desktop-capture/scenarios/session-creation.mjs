@@ -16,7 +16,7 @@ export default async function* (capture) {
     await capture.theme(theme); await capture.viewport(1440, 960); await capture.reducedMotion(false);
     await capture.component('ex-machine-workspace', c => c.store.selectSession({ taskId: '11', sessionId: '101' }));
     await capture.component('ex-connected-workspace-demo', c => c.fixture.holdSessionCreation(true));
-    await capture.component('ex-machine-workspace', c => { c.panelOpen.set(true); c.wideReview.set(true); });
+    await capture.component('ex-machine-workspace', c => { c.store.setPanelOpen(true); c.wideReview.set(true); });
     await finish();
     await capture.click(add);
     await capture.waitFor(() => document.querySelector('ex-session-chat .start h1'));
@@ -86,7 +86,7 @@ export default async function* (capture) {
     yield { name: `${theme}-background-completion`, inspect };
 
     await capture.viewport(680, 760); await capture.reducedMotion(true);
-    await capture.component('ex-machine-workspace', c => c.panelOpen.set(true));
+    await capture.component('ex-machine-workspace', c => c.store.setPanelOpen(true));
     await capture.click(add); await capture.fill(textarea, 'Typing remains available in a compact layout.');
     assert.equal(await capture.component('ex-machine-workspace', c => c.panelOpen()), false, 'Compact takeover closes so typing is visible');
     assert.equal(await capture.evaluate(() => document.activeElement.matches('ex-composer textarea')), true);

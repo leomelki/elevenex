@@ -22,7 +22,7 @@ export class WorkspacePanelNavigation {
   readonly contextKey = computed(() => 'task:' + (this.mainTask() ?? ''));
   private readonly memoryKey = computed(() => this.workspace.activeProject() + '/' + this.contextKey());
   private readonly context = computed(() => this.contexts().get(this.memoryKey()));
-  readonly open = this.workspace.panelOpen.asReadonly();
+  readonly open = this.workspace.panelOpen;
   readonly wide = this.workspace.wideReview;
 
   private readonly chosen = computed(() => this.pinnedPlace() ?? this.context());
@@ -136,8 +136,7 @@ export class WorkspacePanelNavigation {
   }
 
   setOpen(open: boolean): void {
-    this.workspace.panelOpen.set(open);
-    if (!open) this.workspace.wideReview.set(false);
+    this.workspace.setPanelOpen(open);
   }
   setWide(wide: boolean): void {
     this.workspace.wideReview.set(wide);

@@ -87,7 +87,7 @@ module.exports = async function machineBrowserSmoke() {
 
 async function startupSmoke() {
   const token = randomUUID(), tabId = randomUUID();
-  let tabs = [], revision = 0, connects = 0, commands = 0, frames = 0, upgrade;
+  let tabs = [], revision = 0, connects = 0, commands = 0, frames = 0, upgrade, reply;
   const state = () => ({ taskId: 1, revision: ++revision, surfaceEpoch: 0, controlsFocus: 0,
     active: tabs[0]?.id ?? null, tabs, streamVersion: 1, picked: null, picking: false,
     pickerMessage: null, feedback: false, ports: [], privacy: 'content-withheld' });
@@ -112,6 +112,10 @@ async function startupSmoke() {
           tabs = [{ id: tabId, title: 'New tab', url: '', by: 'you', driver: 'you', agentSessionId: null,
             generation: 1, loading: false, ready: false, canGoBack: false, error: null, errors: 0,
             width: 'full', theme: 'system', slowNetwork: false, waiting: false }];
+          // A blank tab has no page geometry. Hold the reply across maintenance
+          // just as a slow SSH round trip can outlast the desktop watchdog.
+          reply = () => ws.send(JSON.stringify({ id, result: state() }));
+          return;
         } else if (method === 'frame') frames++;
         ws.send(JSON.stringify({ id, result: method === 'ping' ? null : state() }));
       });
@@ -136,8 +140,13 @@ async function startupSmoke() {
     refresh = browser.refresh();
     assert.equal(commands, 0, 'No command is dispatched before the channel is ready');
     upgrade();
+    while (!reply) { assert.ok(Date.now() < deadline); await delay(10); }
+    browser.maintain();
+    assert.equal(browser.snapshot().connection.phase, 'ready');
+    reply();
     const opened = await command;
     await refresh;
+    browser.maintain();
     assert.equal(opened.active, tabId);
     assert.equal(browser.snapshot().connection.phase, 'ready');
     assert.equal(connects, 1, 'Concurrent metadata refresh does not rotate the opening viewer');

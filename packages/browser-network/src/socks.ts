@@ -1,5 +1,10 @@
 import { createServer, createConnection, isIP, type Socket } from 'node:net';
 
+// All tabs share one proxy. Reserve a whole connection before resolving its
+// destination so parallel handshakes can't consume one another's upstream slots.
+const connectionLimit = 128;
+const waitingLimit = 32;
+
 export interface BrowserSocketTarget {
   readonly host: string;
   readonly port: number;
@@ -9,17 +14,19 @@ export interface BrowserSocketTarget {
 /** Private, task-owned SOCKS5 connector. No HTTP bodies, TLS bytes or page logs are inspected.
  * Browsers cannot speak the binary handshake through fetch/WebSocket to impersonate a proxy client. */
 export async function browserSocks(resolve: (host: string, port: number) => Promise<BrowserSocketTarget>, tunnel?: (client: Socket, target: BrowserSocketTarget, opened: (available: boolean) => void) => void): Promise<{ readonly port: number; disconnect(): void; close(): Promise<void> }> {
-  const sockets = new Set<Socket>();
+  const clients = new Set<Socket>();
+  const waiting = new Map<Socket, () => void>();
   let closing = false;
   const server = createServer(client => {
-    if (closing || sockets.size >= 128) { client.destroy(); return; }
-    sockets.add(client);
+    if (closing || waiting.size >= waitingLimit) { client.destroy(); return; }
     let buffer = Buffer.alloc(0), phase: 'hello' | 'connect' | 'connecting' | 'stream' = 'hello';
     let upstream: Socket | undefined;
     const deadline = setTimeout(() => client.destroy(), 10000);
     const close = () => {
-      clearTimeout(deadline); sockets.delete(client); client.removeListener('data', data);
+      clearTimeout(deadline); client.removeListener('data', data);
       upstream?.destroy();
+      waiting.delete(client);
+      if (clients.delete(client)) waiting.values().next().value?.();
     };
     client.once('close', close); client.on('error', () => client.destroy());
     const fail = () => {
@@ -71,7 +78,6 @@ export async function browserSocks(resolve: (host: string, port: number) => Prom
           });
           return;
         }
-        if (sockets.size >= 128) { fail(); return; }
         upstream = createConnection({ host: target.host, port: target.port,
           ...(target.addresses ? {
             autoSelectFamily: true,
@@ -84,9 +90,8 @@ export async function browserSocks(resolve: (host: string, port: number) => Prom
             },
           } : {}),
         });
-        sockets.add(upstream);
         const peer = upstream;
-        peer.once('close', () => { sockets.delete(peer); client.destroy(); });
+        peer.once('close', () => client.destroy());
         peer.on('error', fail);
         peer.once('connect', () => {
           if (closing || client.destroyed) { peer.destroy(); return; }
@@ -97,18 +102,32 @@ export async function browserSocks(resolve: (host: string, port: number) => Prom
         });
       }).catch(fail);
     };
-    client.on('data', data);
+    const admit = () => {
+      waiting.delete(client);
+      clients.add(client);
+      client.on('data', data);
+    };
+    // Leave excess clients in paused mode under the same handshake deadline.
+    // Do not resolve a destination or open a socket until capacity is available.
+    if (clients.size < connectionLimit) admit();
+    else waiting.set(client, admit);
   });
-  server.on('error', () => { for (const socket of sockets) socket.destroy(); });
+  const disconnect = () => {
+    for (const client of waiting.keys()) client.destroy();
+    waiting.clear();
+    for (const client of clients) client.destroy();
+    clients.clear();
+  };
+  server.on('error', disconnect);
   await new Promise<void>((yes, no) => {
     server.once('error', no);
     server.listen(0, '127.0.0.1', () => { server.removeListener('error', no); yes(); });
   });
   const address = server.address();
   if (!address || typeof address === 'string') { server.close(); throw new Error('Could not allocate task browser transport'); }
-  return { port: address.port, disconnect: () => { for (const socket of sockets) socket.destroy(); sockets.clear(); }, close: async () => {
+  return { port: address.port, disconnect, close: async () => {
     if (closing) return;
-    closing = true; for (const socket of sockets) socket.destroy(); sockets.clear();
+    closing = true; disconnect();
     await new Promise<void>((yes, no) => server.close(error => error ? no(error) : yes()));
   } };
 }

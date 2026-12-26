@@ -6795,7 +6795,9 @@ export class ClaudeRuntimeService
       includePartialMessages: true,
       extraArgs: { 'replay-user-messages': null },
       promptSuggestions: true,
-      agentProgressSummaries: true,
+      // Each summary is an extra model call over the subagent's whole conversation,
+      // repeated every 30s per running subagent. The UI shows its last tool instead.
+      agentProgressSummaries: false,
       canUseTool,
       onElicitation,
       ...(pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable } : {}),

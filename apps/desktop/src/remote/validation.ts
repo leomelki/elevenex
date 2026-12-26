@@ -78,8 +78,15 @@ function environmentContext(value: unknown, workspace: (value: unknown) => Works
     cursor: input['cursor'] === null ? null : text(input['cursor'], 1024, true),
     ...(view === undefined ? {} : { workspace: view }) };
 }
+function taskIds(value: unknown, limit: number): number[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > limit) throw new Error('Invalid workspace navigation history');
+  const ids = Array.from(value, domainId);
+  if (new Set(ids).size !== ids.length) throw new Error('Duplicate workspace navigation entry');
+  return ids;
+}
 function workspaceView(value: unknown): WorkspaceViewState {
-  const input = object(value, ['panel', 'panelOpen', 'wideReview', 'closed', 'focused', 'filter', 'projectCursor', 'taskCursor', 'collapsedTaskIds', 'projectSessions']);
+  const input = object(value, ['panel', 'panelOpen', 'openPanelTaskIds', 'wideReview', 'closed', 'focused', 'filter', 'projectCursor', 'taskCursor', 'collapsedTaskIds', 'projectSessions']);
   const migratedActions = input['panel'] === 'actions';
   const panel = migratedActions ? 'terminal' : input['panel'], filter = input['filter'];
   if (panel !== 'terminal' && panel !== 'changes' && panel !== 'artefacts' && panel !== 'code' && panel !== 'browser' && panel !== 'apps') throw new Error('Invalid workspace panel');
@@ -89,20 +96,19 @@ function workspaceView(value: unknown): WorkspaceViewState {
     if (typeof value !== 'boolean') throw new Error('Invalid workspace flag');
     return value;
   };
-  const collapsed = input['collapsedTaskIds'], sessions = input['projectSessions'];
-  if (collapsed !== undefined && (!Array.isArray(collapsed) || collapsed.length > workspaceNavigationLimits.collapsedTasks) ||
-      sessions !== undefined && (!Array.isArray(sessions) || sessions.length > workspaceNavigationLimits.projectSessions)) throw new Error('Invalid workspace navigation history');
-  const collapsedTaskIds = collapsed && Array.from(collapsed, domainId);
+  const collapsedTaskIds = taskIds(input['collapsedTaskIds'], workspaceNavigationLimits.collapsedTasks);
+  const openPanelTaskIds = taskIds(input['openPanelTaskIds'], workspaceNavigationLimits.openPanels);
+  const sessions = input['projectSessions'];
+  if (sessions !== undefined && (!Array.isArray(sessions) || sessions.length > workspaceNavigationLimits.projectSessions)) throw new Error('Invalid workspace navigation history');
   const projectSessions = sessions && Array.from(sessions, (value: unknown) => {
     const entry = object(value, ['projectId', 'taskId', 'sessionId']);
     return { projectId: optionalDomainId(entry['projectId']), taskId: domainId(entry['taskId']), sessionId: domainId(entry['sessionId']) };
   });
-  if (collapsedTaskIds && new Set(collapsedTaskIds).size !== collapsedTaskIds.length ||
-      projectSessions && new Set(projectSessions.map(entry => entry.projectId)).size !== projectSessions.length) throw new Error('Duplicate workspace navigation entry');
+  if (projectSessions && new Set(projectSessions.map(entry => entry.projectId)).size !== projectSessions.length) throw new Error('Duplicate workspace navigation entry');
   return { panel, filter, panelOpen: flag('panelOpen'), wideReview: flag('wideReview'), closed: flag('closed'), focused: flag('focused'),
     projectCursor: input['projectCursor'] === null ? null : text(input['projectCursor'], 1024),
     taskCursor: input['taskCursor'] === null ? null : text(input['taskCursor'], 1024),
-    ...(collapsedTaskIds && { collapsedTaskIds }), ...(projectSessions && { projectSessions }) };
+    ...(openPanelTaskIds && { openPanelTaskIds }), ...(collapsedTaskIds && { collapsedTaskIds }), ...(projectSessions && { projectSessions }) };
 }
 export function forward(value: unknown): RemoteForwardInput {
   const input = object(value, ['remotePort', 'localPort', 'label']);

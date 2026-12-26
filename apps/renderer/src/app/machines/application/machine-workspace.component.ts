@@ -13,7 +13,7 @@ import { jumpHome, settleMark, type CreateProjectIntent } from '../../projects';
 import { AppShellComponent } from '../../shell/app-shell.component';
 import { AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent } from '../../ui';
 import { WorkspacePanelsComponent } from '../../workbench/workspace-panels.component';
-import { PANEL_TOOLS, PanelToolPreferences, PanelToolRailComponent, PanelTargetPickerComponent, PanelCommandPaletteComponent,
+import { PANEL_TOOLS, PanelToolPreferences, PanelToolRailComponent, PanelCommandPaletteComponent,
   type PanelCommandAction, type PanelPlace, type PanelTool, type PanelToolItem } from '../../workbench/panel-navigation';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { PanelToolIntents } from '../../workspace/panel-tool-intents';
@@ -38,7 +38,7 @@ import { SessionChatClient } from '../../backend/session-chat-client.service';
 @Component({
   selector: 'ex-machine-workspace',
   providers: [WorkspaceStore, ArtefactStore, SessionChatDrafts, SessionChatClient, SessionChatOutbox, WorkspaceWritingJournal, PanelToolIntents, WorkspacePanelNavigation, WorkspaceToolAccess, WorkspacePanelHistory, ReviewViewedFiles],
-  imports: [TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelTargetPickerComponent, PanelCommandPaletteComponent],
+  imports: [TaskAppsComponent, ArtefactsComponent, CodePanelComponent, TaskBrowserComponent, TaskTerminalComponent, OpensWhenBackComponent, SessionChatReviewComponent, SessionChatComponent, AppShellComponent, AutoHeightDirective, ButtonComponent, FoldComponent, IconComponent, SkeletonComponent, StatusGlyphComponent, WorkspacePanelsComponent, WorkspaceProjectRailComponent, WorkspaceNavigationComponent, WorkspaceTaskHeaderComponent, WorkspaceDialogsComponent, WorkspaceOnboardingComponent, WorkspaceTaskSetupComponent, PanelToolRailComponent, PanelCommandPaletteComponent],
   templateUrl: './machine-workspace.component.html',
   styleUrl: './machine-workspace.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -126,6 +126,7 @@ export class MachineWorkspaceComponent {
     ...(this.history.back() ? [{ id: 'back', label: 'Go back', detail: 'Previous place', icon: 'back', shortcut: 'Alt ←' }] : []),
     ...(this.history.forward() ? [{ id: 'forward', label: 'Go forward', detail: 'Next place', icon: 'forward', shortcut: 'Alt →' }] : []),
     ...(this.panelConversation() && !this.nav.chatMatches() ? [{ id: 'chat', label: 'Open task conversation', detail: this.panelTask()?.name, icon: 'chat' }] : []),
+    ...(this.nav.taskId() !== null ? [{ id: 'pin', label: this.nav.pinned() ? 'Unpin panel and follow chat' : 'Pin panel to task', detail: this.panelTask()?.name, icon: this.nav.pinned() ? 'link' : 'lock' }] : []),
     ...(!this.shell()?.compact() ? [{ id: 'wide', label: this.nav.wide() ? 'Return to chat' : 'Expand side panel', icon: this.nav.wide() ? 'shrink' : 'expand' }] : []),
   ]);
   protected railTool(tool: PanelTool): void {
@@ -139,6 +140,7 @@ export class MachineWorkspaceComponent {
   protected paletteAction(id: string): void {
     this.palette.set(null);
     if (id === 'chat') void this.openPanelChat();
+    else if (id === 'pin') this.nav.pin(!this.nav.pinned());
     else if (id === 'back' || id === 'forward') void this.history.go(id === 'back' ? -1 : 1);
     else if (id === 'wide') { this.nav.setOpen(true); this.nav.setWide(!this.nav.wide()); }
   }
@@ -367,7 +369,7 @@ export class MachineWorkspaceComponent {
       const compact = this.shell()?.compact() === true;
       if (!this.wideReview() && !(compact && this.panelOpen())) return;
       this.wideReview.set(false);
-      if (compact) this.panelOpen.set(false);
+      if (compact) this.closePanel();
       if (this.composerFocusFrame !== undefined) cancelAnimationFrame(this.composerFocusFrame);
       this.composerFocusFrame = requestAnimationFrame(() => {
         this.composerFocusFrame = undefined;
