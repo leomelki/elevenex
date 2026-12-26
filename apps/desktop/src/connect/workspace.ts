@@ -1,3 +1,4 @@
+import { isSessionChatDeliveryId } from "@elevenex/shared";
 import { randomUUID } from "node:crypto";
 import type { ConnectOperation, ConnectReply } from "@elevenex/shared";
 import { parseChatPage } from "../backend-client/session-chat-validation";
@@ -42,7 +43,21 @@ export function operation(input: ConnectOperation): ConnectOperation {
         before: cursor(input.before, 4096),
         after: cursor(input.after, 200),
       };
+    case "delivery":
+      if (!isSessionChatDeliveryId(input.deliveryId))
+        throw Error("Invalid receipt");
+      return {
+        op: input.op,
+        task: id(input.task),
+        session: id(input.session),
+        deliveryId: input.deliveryId,
+      };
     case "send":
+      if (
+        input.deliveryId !== undefined &&
+        !isSessionChatDeliveryId(input.deliveryId)
+      )
+        throw Error("Invalid delivery ID");
       if (
         typeof input.text !== "string" ||
         !input.text.trim() ||
@@ -54,6 +69,7 @@ export function operation(input: ConnectOperation): ConnectOperation {
         task: id(input.task),
         session: id(input.session),
         text: input.text,
+        ...(input.deliveryId ? { deliveryId: input.deliveryId } : {}),
       };
     default:
       throw Error("Unsupported operation");
@@ -64,8 +80,42 @@ export function parseReply(
   value: unknown,
 ): ConnectReply {
   if (input.op === "chat")
-    return parseChatPage(value, input.task, input.session);
+    return parseChatPage(
+      value,
+      input.task,
+      input.session,
+      undefined,
+      false,
+      true,
+    );
   if (!value || typeof value !== "object") throw Error("Invalid response");
+  if (input.op === "delivery") {
+    if (
+      !("taskId" in value) ||
+      value.taskId !== input.task ||
+      !("sessionId" in value) ||
+      value.sessionId !== input.session ||
+      !("deliveryId" in value) ||
+      value.deliveryId !== input.deliveryId ||
+      !("status" in value)
+    )
+      throw Error("Wrong receipt");
+    const { status } = value;
+    if (
+      status !== null &&
+      status !== "pending" &&
+      status !== "accepted" &&
+      status !== "unconfirmed" &&
+      status !== "failed"
+    )
+      throw Error("Invalid receipt");
+    return {
+      taskId: input.task,
+      sessionId: input.session,
+      deliveryId: input.deliveryId,
+      status,
+    };
+  }
   if (input.op === "send") {
     if (!("accepted" in value) || value.accepted !== true)
       throw Error("Unconfirmed delivery");
@@ -102,24 +152,49 @@ export function parseReply(
 export class ConnectWorkspace {
   readonly scope = randomUUID();
   private readonly foreground: DesktopLink;
-  private observer?: DesktopLink;
+  private legacyObserver?: DesktopLink;
+  private wait?: AbortController;
   constructor(
     private readonly credential: string,
     private readonly machine: string,
+    changed?: (connected: boolean) => void,
   ) {
     this.foreground = new DesktopLink(credential, machine);
+    // Overlap authorization with loading the deferred workspace view.
+    this.foreground.warm(changed);
   }
   async request(raw: ConnectOperation) {
     const input = operation(raw);
-    const link =
-      input.op === "chat" && input.after
-        ? (this.observer ??= new DesktopLink(this.credential, this.machine))
-        : this.foreground;
-    return parseReply(input, await link.request(input));
+    if (input.op === "chat" && input.after) {
+      if (this.wait) throw Error("Observation already active");
+      const wait = (this.wait = new AbortController());
+      // Only pre-v2 hosts require a second physical channel for long polls.
+      const link = this.foreground.multiplexed
+        ? this.foreground
+        : (this.legacyObserver ??= new DesktopLink(
+            this.credential,
+            this.machine,
+          ));
+      try {
+        const result = await link.request(input, wait.signal);
+        wait.signal.throwIfAborted();
+        return parseReply(input, result);
+      } finally {
+        if (this.wait === wait) this.wait = undefined;
+      }
+    }
+    return parseReply(input, await this.foreground.request(input));
+  }
+  networkChanged() {
+    this.foreground.networkChanged();
+    this.legacyObserver?.networkChanged();
   }
   cancelWait() {
-    this.observer?.close();
-    this.observer = undefined;
+    this.wait?.abort();
+    this.foreground.cancelWait();
+    this.wait = undefined;
+    this.legacyObserver?.close();
+    this.legacyObserver = undefined;
   }
   close() {
     this.cancelWait();

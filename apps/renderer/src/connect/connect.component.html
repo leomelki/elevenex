@@ -3,15 +3,15 @@
     <div class="brand">
       <img src="/icons/icon.svg" width="28" height="28" alt="" /> Elevenex
     </div>
-    @if (account.directory()?.provider; as provider) {
+    @if (account.directory()?.provider) {
       <button exButton variant="ghost" [disabled]="busy()" (click)="logout()">
-        {{ provider === "github" ? "GitHub" : "Google" }} &middot; Sign out
+        Sign out
       </button>
     }
   </header>
   @if (account.failed()) {
     <aside role="alert">
-      Can’t reach the relay.
+      Can’t reach Elevenex.
       <button exButton (click)="account.refresh()">Retry</button>
     </aside>
   }
@@ -27,10 +27,7 @@
           ><span><ex-icon name="server" [size]="28" /></span>
         </div>
         <h1 class="ex-text-display">Your machines, anywhere</h1>
-        <p>
-          Pick up a conversation or send your next prompt. Your agents stay on
-          your computer.
-        </p>
+
         @for (provider of providers; track provider) {
           @if (info.providers.includes(provider.toLowerCase())) {
             <a
@@ -47,9 +44,7 @@
           }
         }
         @if (!info.providers.length) {
-          <small>Sign-in is waiting for server configuration.</small>
-        } @else {
-          <small>New here? Signing in creates your account.</small>
+          <p role="status">Sign-in is unavailable.</p>
         }
       </section>
     } @else if (selected(); as current) {
@@ -61,38 +56,38 @@
     } @else {
       <div class="heading">
         <h1 class="ex-text-display">Machines</h1>
-        <button exButton variant="ghost" (click)="account.refresh()">
-          <ex-icon name="refresh" />Refresh
-        </button>
+        @if (info.machines.length) {
+          <button exButton variant="ghost" (click)="account.refresh()">
+            <ex-icon name="refresh" />Refresh
+          </button>
+        }
       </div>
       <div class="grid">
         @for (m of info.machines; track m.id) {
           <section class="device">
             <button class="machine" [disabled]="busy()" (click)="open(m)">
               <ex-icon name="laptop" [size]="24" /><strong>{{ m.name }}</strong>
-              <small [class.live]="m.online">{{
-                m.online ? "● Online" : "○ Offline"
-              }}</small>
+              <span class="status" [class.live]="m.online">{{
+                m.online ? "Online" : "Offline"
+              }}</span>
             </button>
             @if (removing()?.id === m.id) {
-              <p>
-                Remove this machine from your account and disconnect all
-                browsers?
-              </p>
-              <button exButton (click)="removing.set(null)">Cancel</button>
-              <button
-                exButton
-                variant="danger"
-                [disabled]="busy()"
-                (click)="remove(m)"
-              >
-                Remove
-              </button>
+              <p>Removing this machine ends all remote connections.</p>
+              <div class="actions">
+                <button exButton (click)="removing.set(null)">Cancel</button>
+                <button
+                  exButton
+                  variant="danger"
+                  [disabled]="busy()"
+                  (click)="remove(m)"
+                >
+                  Remove
+                </button>
+              </div>
             } @else {
               <button
                 exButton
                 variant="ghost"
-                size="sm"
                 [attr.aria-label]="'Remove ' + m.name"
                 class="remove"
                 (click)="removing.set(m)"
@@ -102,20 +97,18 @@
             }
           </section>
         } @empty {
-          <section class="empty">
-            <ex-icon name="peer" [size]="30" />
-            <h2>Sign in on your computer</h2>
+          <div class="empty" role="status">
+            <ex-icon name="laptop" [size]="36" />
             <p>
-              Open Elevenex on your computer and choose Machines &rarr; Elevenex
-              account. Sign in with the same
+              Sign in to the
+              <a href="https://elevenex.app/">desktop app</a> with this
               {{ info.provider === "github" ? "GitHub" : "Google" }} account.
-              Your computer will appear here automatically.
             </p>
-          </section>
+          </div>
         }
       </div>
     }
   } @else if (!account.failed()) {
-    <p role="status">Finding your machines…</p>
+    <p role="status">Loading…</p>
   }
 </main>

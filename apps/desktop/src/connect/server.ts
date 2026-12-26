@@ -1,4 +1,5 @@
 /** Headless entry point. Run beside an existing local Elevenex backend. */
+import { monitorNetwork } from "../remote/network-monitor";
 import { enroll } from "./enrollment";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -32,11 +33,17 @@ async function main() {
     undefined,
     undefined,
     () => {
+      unwatch();
       console.log("This server was signed out. Start it again to sign in.");
       void rm(file, { force: true });
     },
   );
-  process.once("SIGINT", host.stop);
-  process.once("SIGTERM", host.stop);
+  const unwatch = monitorNetwork(() => true, host.networkChanged);
+  const stop = () => {
+    unwatch();
+    host.stop();
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
 }
 void main();

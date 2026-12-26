@@ -1,3 +1,4 @@
+import { isSessionChatDeliveryId } from "@elevenex/shared";
 import {
   requestBackendJson,
   type BackendEndpoint,
@@ -14,6 +15,7 @@ export async function executeRemote(
   endpoint: BackendEndpoint,
   request: unknown,
   signal: AbortSignal,
+  compact = false,
 ): Promise<unknown> {
   if (!request || typeof request !== "object" || Array.isArray(request))
     throw Error("Invalid request");
@@ -35,11 +37,39 @@ export async function executeRemote(
     "/chat";
   const read = (path: string) =>
     requestBackendJson(endpoint, { path, limit: 4 * 1024 * 1024 }, signal);
+  const list = async (path: string) => {
+    const value = await read(path);
+    if (!compact) return value;
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !("items" in value) ||
+      !Array.isArray(value.items) ||
+      value.items.length > 40 ||
+      !("nextCursor" in value)
+    )
+      throw Error("Invalid page");
+    return {
+      nextCursor: value.nextCursor,
+      items: value.items.map((row: unknown) => {
+        if (
+          !row ||
+          typeof row !== "object" ||
+          !("id" in row) ||
+          !("name" in row) ||
+          typeof row.name !== "string" ||
+          row.name.length > 4096
+        )
+          throw Error("Invalid row");
+        return { id: id(row.id), name: row.name };
+      }),
+    };
+  };
   switch (input["op"]) {
     case "projects":
-      return read(base + "/projects?" + page);
+      return list(base + "/projects?" + page);
     case "tasks":
-      return read(
+      return list(
         base +
           "/tasks?state=active&projectId=" +
           id(input["project"]) +
@@ -47,7 +77,7 @@ export async function executeRemote(
           page,
       );
     case "sessions":
-      return read(base + "/tasks/" + id(input["task"]) + "/sessions?" + page);
+      return list(base + "/tasks/" + id(input["task"]) + "/sessions?" + page);
     case "chat": {
       const before = input["before"];
       if (
@@ -61,16 +91,26 @@ export async function executeRemote(
         (typeof after !== "string" || after.length > 200)
       )
         throw Error("Bad live cursor");
-      return read(
-        chat() +
-          (before
-            ? "?before=" + encodeURIComponent(before)
-            : after
-              ? "?after=" + encodeURIComponent(after)
-              : ""),
+      const query = new URLSearchParams();
+      if (before) query.set("before", before);
+      else if (after) query.set("after", after);
+      // The account workspace does not display full command output.
+      if (compact) query.set("deferToolDetails", "1");
+      return read(chat() + (query.size ? "?" + query : ""));
+    }
+    case "delivery": {
+      const deliveryId = input["deliveryId"];
+      if (!isSessionChatDeliveryId(deliveryId)) throw Error("Invalid receipt");
+      return requestBackendJson(
+        endpoint,
+        { path: chat() + "/delivery/" + deliveryId, limit: 1024 },
+        signal,
       );
     }
     case "send": {
+      const deliveryId = input["deliveryId"];
+      if (deliveryId !== undefined && !isSessionChatDeliveryId(deliveryId))
+        throw Error("Invalid delivery ID");
       const text = input["text"];
       if (
         typeof text !== "string" ||
@@ -83,7 +123,12 @@ export async function executeRemote(
         {
           path: chat(),
           method: "POST",
-          body: { type: "send", text, queue: false },
+          body: {
+            type: "send",
+            text,
+            queue: false,
+            ...(deliveryId ? { deliveryId } : {}),
+          },
           limit: 4096,
         },
         signal,

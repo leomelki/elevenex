@@ -269,6 +269,7 @@ export interface InvokeContracts {
 }
 
 export interface EventContracts {
+  'connect:state': { readonly scope: string; readonly connected: boolean };
   'task-app:frame': TaskAppFrame;
   'task-app:closed': TaskAppClosed;
   'session-chat:stream': SessionChatStreamEvent;
@@ -305,8 +306,9 @@ export type ConnectOperation =
   | { readonly op: 'tasks'; readonly project: number; readonly cursor?: string }
   | { readonly op: 'sessions'; readonly task: number; readonly cursor?: string }
   | { readonly op: 'chat'; readonly task: number; readonly session: number; readonly before?: string; readonly after?: string }
-  | { readonly op: 'send'; readonly task: number; readonly session: number; readonly text: string };
-export type ConnectReply = WorkspacePage<{ readonly id: number; readonly name: string }> | SessionChatPage | { readonly accepted: true };
+  | { readonly op: 'delivery'; readonly task: number; readonly session: number; readonly deliveryId: string }
+  | { readonly op: 'send'; readonly task: number; readonly session: number; readonly text: string; readonly deliveryId?: string };
+export type ConnectReply = SessionChatDelivery | WorkspacePage<{ readonly id: number; readonly name: string }> | SessionChatPage | { readonly accepted: true };
 
 export interface AccountMachine {
   readonly id: string;
@@ -438,6 +440,7 @@ export interface ElevenexBridge {
   retryBackend(): Promise<BackendStatus>;
   restartBackend(): Promise<BackendStatus>;
   onBackendChanged(listener: (status: BackendStatus) => void): () => void;
+  onConnectState(listener: (state: EventContracts['connect:state']) => void): () => void;
   connectOpenMachine(id: string): Promise<string>;
   connectWorkspace(scope: string, operation: ConnectOperation): Promise<ConnectReply>;
   connectClose(scope: string, target: "workspace" | "observer"): Promise<void>;

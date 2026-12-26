@@ -321,7 +321,7 @@ void app.whenReady().then(async () => {
     (selection, configuration) => createWindow(selection, undefined, configuration, 'review'));
   app.once('will-quit', unregisterReview);
   taskBrowser = registerTaskBrowser(backendClient.client, remote, join(userData, 'task-browsers'), trusted, () => createWindow(null, undefined, undefined, 'browser'));
-  connect = await registerConnect(backend, trusted, join(userData, 'connect-account.key'));
+  connect = await registerConnect(backend, trusted, join(userData, 'connect-account.key'), changed => monitorNetwork(() => net.isOnline(), changed));
   const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, {
     get owner() { return terminals.owner; },
     track: (endpoint, engine) => terminals.track(endpoint, engine),
@@ -332,7 +332,7 @@ void app.whenReady().then(async () => {
   const unregisterMachines = registerMachineIpc(machines, trusted, selection => { if (windowsReady) createWindow(selection); });
   app.once('will-quit', unregisterMachines);
   const unsubscribeRemote = remote.subscribe((windowId, snapshot) => sendToWindow(windowId, 'environment:changed', snapshot));
-  const resumed = () => remote.networkChanged();
+  const resumed = () => { remote.networkChanged(); connect?.networkChanged(); };
   const stopRecoveryNotifications = notifyRecovery(remote);
   powerMonitor.on('resume', resumed);
   powerMonitor.on('unlock-screen', resumed);

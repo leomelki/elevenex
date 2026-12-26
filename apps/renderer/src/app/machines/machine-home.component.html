@@ -1,6 +1,6 @@
 <section class="home" [class.has-account]="!!accountLabel()" tabindex="-1" (keydown)="keydown($event)" aria-label="Machines">
   <div class="column" [class.searching]="!!query().trim()" [class.welcome]="showFirstRun() && !!accountLabel() && machines().length === 1">
-    <header><img class="app-icon" src="icons/icon.svg" alt="Elevenex" width="48" height="48" /><div class="heading"><h1>{{ heading() }}</h1><p>{{ description() }}</p></div>
+    <header><img class="app-icon" src="icons/icon.svg" alt="Elevenex" width="48" height="48" /><div class="heading"><h1>{{ heading() }}</h1>@if (description()) { <p>{{ description() }}</p> }</div>
       @if (!showFirstRun() || findOpen()) { @if (findOpen()) { <label class="search"><ex-icon name="search" [size]="13" /><input #findInput type="search" aria-label="Find a machine" placeholder="Find a machine" [value]="query()" (input)="query.set(findInput.value)" /><ex-kbd>⌘O</ex-kbd></label> } @else { <button type="button" class="search find" [attr.aria-expanded]="findOpen()" (click)="find()"><ex-icon name="search" [size]="13" /><span>Find a machine</span><ex-kbd>⌘O</ex-kbd></button> } }
       @if (showFirstRun() && directory() && !findOpen()) {
         <button type="button" class="find compact" aria-label="Find a machine" (click)="find()"><ex-icon name="search" /></button>
@@ -20,7 +20,7 @@
         @if (!accountLabel()) { <ex-machine-add data-grid-key="add:peer" kind="peer" (requested)="pairComputer.emit($event)" /> }
       }
     </div>
-    @if (!filtered().length && !accountMatches().length && !directory()) { <p class="empty">{{ query() ? 'No machines match your search.' : 'Choose where Elevenex runs to get started.' }}</p> }
+    @if (!filtered().length && !accountMatches().length && !directory()) { <p class="empty">{{ query() ? 'No machines match your search.' : 'Choose a machine.' }}</p> }
     @if (!showFirstRun() && !query()) { <footer><button exButton variant="ghost" size="sm" (click)="add($event, 'ssh')"><ex-icon name="plus" [size]="14" />Add a server</button>@if (!accountLabel()) { <button exButton variant="ghost" size="sm" (click)="add($event, 'peer')">Pair a computer</button> }</footer> }
     @if (directory(); as account) {
       <section class="directory" aria-label="Elevenex account">
@@ -48,10 +48,10 @@
             </button>
           } @empty {
             <div class="placeholder" role="status">
-              @if (account.state === 'loading') { Finding your computers… }
-              @else if (account.state === 'offline') { Your machines will appear when you’re back online. }
-              @else if (query()) { No account machines match your search. }
-              @else { Sign in to Elevenex on another computer to see it here. }
+              @if (account.state === 'loading') { Loading… }
+              @else if (account.state === 'offline') { Can’t reach Elevenex. }
+              @else if (query()) { No matches. }
+              @else { Sign in on another computer to add it. }
             </div>
           }
         </div>

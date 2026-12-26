@@ -1,4 +1,6 @@
 main {
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
   max-width: 980px;
   margin: auto;
   padding: var(--space-6);
@@ -18,8 +20,7 @@ header,
   flex-wrap: wrap;
 }
 .brand,
-strong,
-h2 {
+strong {
   font-size: var(--text-title-size);
   font-weight: var(--text-title-weight);
 }
@@ -43,8 +44,33 @@ section {
   text-align: center;
 }
 .empty {
-  grid-column: 1/-1;
-  padding: var(--space-8);
+  grid-column: 1 / -1;
+  margin: clamp(var(--space-8), 18vh, 12rem) auto;
+  color: var(--ink-muted);
+}
+.empty p {
+  margin: var(--space-4) auto 0;
+  max-width: 32ch;
+  font-size: var(--text-title-size);
+  line-height: var(--text-title-line);
+  text-wrap: balance;
+  color: var(--ink);
+}
+.empty a {
+  text-underline-offset: 0.15em;
+}
+.actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: end;
+}
+button[exButton] {
+  font-size: var(--text-body-size);
+  min-height: var(--space-8);
+}
+.signin h1 {
+  margin-bottom: var(--space-6);
+  text-wrap: balance;
 }
 .art,
 .provider {
@@ -76,14 +102,10 @@ h1,
 p {
   margin: 0;
 }
-p,
-small {
+p {
   display: block;
   color: var(--ink-muted);
   line-height: var(--text-body-line);
-}
-p {
-  font-size: var(--text-body-size);
   margin: var(--space-3) 0 var(--space-6);
 }
 .provider {
@@ -93,8 +115,6 @@ p {
   width: 100%;
   margin-top: var(--space-2);
   border: 1px solid var(--line);
-}
-.provider {
   font-weight: 600;
   color: var(--ink);
   text-decoration: none;
@@ -104,7 +124,6 @@ p {
   color: var(--ink-muted);
   background: var(--surface-sunken);
 }
-small,
 aside {
   display: block;
   margin-top: var(--space-4);
@@ -123,9 +142,18 @@ aside {
   top: var(--space-3);
   right: var(--space-3);
 }
-.machine small {
-  margin-top: 0;
-  font-size: var(--text-ui-size);
+.status {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--ink-muted);
+}
+.status::before {
+  content: "";
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: var(--radius-full);
+  background: currentColor;
 }
 .machine {
   display: grid;

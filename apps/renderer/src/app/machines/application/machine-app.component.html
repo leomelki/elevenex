@@ -51,7 +51,7 @@
       <ex-machine-launch [class.behind-account]="!!account.workspace()" [attr.inert]="account.workspace() ? '' : null" [open]="launcher.open()" [machineId]="launcher.currentId()">
         <div machineHome class="home">
           @if (state.settingsError) { <p class="settings-error" role="alert">{{ state.settingsError }}</p> }
-          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (addServer)="ssh.begin($event)" [accountLabel]="account.label()" [directory]="account.directory()" (accountMachineRequested)="account.launch($event)" (accountRequested)="account.show($event)" [subtitle]="launcher.firstRun() ? 'Choose a machine to get started.' : undefined" />
+          <ex-machine-home [machines]="actions.machines()" [menuOpen]="actions.menu()?.machine?.id ?? null" (menuRequested)="actions.menu.set($event)" [firstRun]="launcher.firstRun()" [pending]="launcher.pendingId()" [ping]="ping()" [(findOpen)]="findOpen" (opened)="launcher.openMachine($event)" (addServer)="ssh.begin($event)" [accountLabel]="account.label()" [directory]="account.directory()" (accountMachineRequested)="account.launch($event)" (accountRequested)="account.show($event)" subtitle="" />
         </div>
         <div machineView class="machine-view">
          @defer (when launcher.workspace(); prefetch on idle) {

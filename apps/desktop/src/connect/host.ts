@@ -1,7 +1,8 @@
 import { deviceRequest, accounts } from "./enrollment";
 import WebSocket from "ws";
-import { HostChannel, hostToken } from "./channel";
-import { executeRemote } from "./operations";
+import { hostToken } from "./channel";
+import { HostPeer } from "./peer";
+import { LinkHealth, retryDelay } from "./health";
 import type { BackendEndpoint } from "../backend-client/transport";
 
 export function connectHost(
@@ -17,33 +18,29 @@ export function connectHost(
   const lifetime = new AbortController();
   let socket: WebSocket | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let health: LinkHealth | undefined;
   function dial() {
+    retry = undefined;
     if (stopped) return;
     const ws = (socket = new WebSocket(url, {
-      headers: { Authorization: "Bearer " + hostToken(secret) },
+      headers: {
+        Authorization: "Bearer " + hostToken(secret),
+        "X-Elevenex-Connect": "2",
+      },
       handshakeTimeout: 10000,
       maxPayload: 132000,
       perMessageDeflate: false,
     }));
-    const clients = new Map<
-      string,
-      {
-        channel: HostChannel;
-        abort: AbortController;
-        key?: string;
-        busy: boolean;
-      }
-    >();
-    let lastPing = Date.now();
-    const watchdog = setInterval(() => {
-      if (Date.now() - lastPing > 50000) ws.terminate();
-    }, 10000);
-    ws.on("ping", () => {
-      lastPing = Date.now();
-    });
-    ws.on("open", () => {
+    const clients = new Map<string, HostPeer>();
+    let connected = 0;
+    ws.once("open", () => {
       online = true;
-      attempts = 0;
+      connected = Date.now();
+      health = new LinkHealth(
+        (id) => ws.ping(String(id)),
+        () => ws.terminate(),
+      );
+      ws.on("pong", (data) => health?.received(Number(data.toString())));
     });
     let rejected = false;
     ws.on("unexpected-response", (_request, response) => {
@@ -52,10 +49,11 @@ export function connectHost(
       ws.terminate();
     });
     ws.on("error", () => ws.terminate());
-    ws.on("close", async () => {
+    ws.once("close", async () => {
       online = false;
-      clearInterval(watchdog);
-      for (const client of clients.values()) client.abort.abort();
+      health?.stop();
+      health = undefined;
+      for (const client of clients.values()) client.close();
       clients.clear();
       if (rejected && !stopped) {
         const result = await deviceRequest(
@@ -71,93 +69,86 @@ export function connectHost(
           return;
         }
       }
-      if (!stopped)
-        retry = setTimeout(
-          dial,
-          Math.min(15000, 800 * 2 ** attempts++) * (0.75 + Math.random() / 2),
-        );
+      if (connected && Date.now() - connected > 15000) attempts = 0;
+      if (!stopped) retry = setTimeout(dial, retryDelay(attempts++));
     });
-    ws.on("message", async (data) => {
-      if (stopped) return;
-      const frame = data.toString(),
-        peer = frame.slice(0, 36),
-        body = frame.slice(37);
-      if (!/^[a-f0-9-]{36}$/.test(peer) || frame[36] !== ".") return;
-      const send = (value: string) => {
-        if (
-          ws.readyState !== WebSocket.OPEN ||
-          ws.bufferedAmount > 6 * 1024 * 1024
-        )
-          return ws.terminate();
-        ws.send(peer + "." + value);
+    ws.on("message", (data, binary) => {
+      if (stopped || !Buffer.isBuffer(data) || data[36] !== 46) return;
+      const peer = data.subarray(0, 36).toString();
+      if (!/^[a-f0-9-]{36}$/.test(peer)) return;
+      const body = data.subarray(37);
+      let client = clients.get(peer);
+      const drop = (notify = true) => {
+        if (!client || client !== clients.get(peer)) return;
+        client.close();
+        clients.delete(peer);
+        if (notify && ws.readyState === WebSocket.OPEN) ws.send(peer + ".-");
       };
-      const client = clients.get(peer);
-      if (/^\+[\w-]{43}$/.test(body) && !client && clients.size < 8) {
-        const channel = new HostChannel(),
-          abort = new AbortController();
-        const entry = { channel, abort, busy: true };
-        clients.set(peer, entry);
-        try {
-          const answer = await deviceRequest(
-            "redeem",
-            { ticket: body.slice(1) },
-            abort.signal,
-            secret,
-            authority,
-          );
-          if (
-            !("key" in answer) ||
-            typeof answer.key !== "string" ||
-            !/^[-\w]{43}$/.test(answer.key)
-          )
-            throw Error();
-          if (!stopped && clients.get(peer) === entry) {
-            clients.set(peer, { channel, abort, busy: false, key: answer.key });
-            send(channel.hello);
-          }
-        } catch {
-          if (clients.get(peer) === entry) clients.delete(peer);
-        }
+      if (!binary && body.length === 1 && body[0] === 45) {
+        drop(false);
         return;
       }
-      if (!client) return;
-      const { channel, abort } = client;
-      try {
-        if (body === "-" || client.busy) throw Error("Closed");
-        if (client.key) {
-          channel.accept(body, client.key);
-          delete client.key;
-          send(channel.seal({ ready: true }));
-          return;
-        }
-        const request = channel.open(body);
-        client.busy = true;
-        const target = endpoint();
-        const signal = AbortSignal.any([
-          abort.signal,
-          AbortSignal.timeout(20000),
-        ]);
-        const result = target
-          ? await executeRemote(target, request, signal).then(
-              (value) => ({ value }),
-              () => ({ error: "Request failed" }),
-            )
-          : { error: "Open the local workspace on this machine first." };
-        if (!abort.signal.aborted && !stopped) send(channel.seal(result));
-        client.busy = false;
-      } catch {
-        abort.abort();
-        clients.delete(peer);
+      if (client) {
+        void client.receive(body, binary).catch(() => drop());
+        return;
       }
+      if (binary || clients.size >= 8) return;
+      const match = /^\+([\w-]{43})(?:\.(B[A-Za-z0-9+/]{86}=))?$/.exec(
+        body.toString(),
+      );
+      if (!match) return;
+      const prefix = Buffer.from(peer + ".");
+      client = new HostPeer(
+        endpoint,
+        (value) =>
+          new Promise<void>((resolve, reject) => {
+            if (
+              stopped ||
+              ws.readyState !== WebSocket.OPEN ||
+              client !== clients.get(peer) ||
+              ws.bufferedAmount > 6 * 1024 * 1024
+            ) {
+              reject(Error("Peer unavailable"));
+              return;
+            }
+            // Legacy replies are a single frame: let them drain before a
+            // heartbeat that would otherwise be queued behind the transfer.
+            if (typeof value === "string" && value.length >= 65536)
+              health?.legacyTransfer();
+            ws.send(
+              typeof value === "string"
+                ? peer + "." + value
+                : Buffer.concat([prefix, value]),
+              (error) => (error ? reject(error) : resolve()),
+            );
+          }),
+        () => drop(),
+      );
+      clients.set(peer, client);
+      void client
+        .start(secret, authority, match[1]!, match[2])
+        .catch(() => drop());
     });
   }
   dial();
   return {
     online: () => online,
+    networkChanged() {
+      if (stopped) return;
+      attempts = 0;
+      if (health) health.probe();
+      else if (socket?.readyState === WebSocket.CONNECTING) socket.terminate();
+      else if (retry) {
+        clearTimeout(retry);
+        retry = undefined;
+        dial();
+      }
+    },
     stop() {
       stopped = true;
       lifetime.abort();
       clearTimeout(retry);
+      health?.stop();
       socket?.terminate();
     },
   };

@@ -24,9 +24,7 @@ export class ConnectComponent {
   readonly account = inject(Account);
   readonly busy = signal(false);
   readonly issue = signal(
-    location.search.includes("error=login")
-      ? "Sign-in was interrupted. Try again."
-      : "",
+    location.search.includes("error=login") ? "Sign-in failed. Try again." : "",
   );
   readonly removing = signal<Machine | null>(null);
   readonly selected = linkedSignal<
@@ -41,14 +39,14 @@ export class ConnectComponent {
         : null,
   });
   readonly providers = ["Google", "GitHub"];
-  async run(operation: () => Promise<void>) {
+  async run(failure: string, operation: () => Promise<void>) {
     if (this.busy()) return;
     this.busy.set(true);
     this.issue.set("");
     try {
       await operation();
-    } catch (error) {
-      this.issue.set(error instanceof Error ? error.message : "Try again.");
+    } catch {
+      this.issue.set(failure);
     } finally {
       this.busy.set(false);
     }
@@ -63,13 +61,13 @@ export class ConnectComponent {
     });
   }
   remove(machine: Machine) {
-    void this.run(async () => {
+    void this.run("Couldn’t remove this machine. Try again.", async () => {
       await this.account.change("remove", machine.id);
       this.removing.set(null);
     });
   }
   logout() {
-    void this.run(async () => {
+    void this.run("Couldn’t sign out. Try again.", async () => {
       await this.account.change("logout");
       this.selected.set(null);
       this.removing.set(null);
