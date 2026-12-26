@@ -392,6 +392,8 @@ void (async () => {
   assert.deepEqual(backend, { phase: 'ready', version: revision, url: backendUrl });
   const machine = await window.webContents.executeJavaScript('window.elevenex.machineState()');
   assert.equal(machine.hasOpenedMachine, false);
+  assert.equal(machine.connect.phase, 'signed-out');
+  assert.equal(await window.webContents.executeJavaScript('window.elevenex.connectAction({kind:"set-sharing",id:"wrong",enabled:"yes"}).then(()=>false,()=>true)'), true);
   assert.equal(machine.localBackend.phase, 'ready');
   const opened = await window.webContents.executeJavaScript('window.elevenex.markMachineOpened({kind:"local"})');
   assert.equal(opened.hasOpenedMachine, true);

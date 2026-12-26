@@ -92,7 +92,20 @@ const remoteOptions: RemoteManagerOptions = {
   developmentNamespace: remoteDevelopment?.namespace,
 };
 const remote: RemoteManager = new RemoteManager({ ...remoteOptions, connectDevice: options => account.connect(options) });
-const account = new ConnectDesktop(remote, remoteOptions, backend, join(userData, 'connect.v1'), url => shell.openExternal(url));
+const account = new ConnectDesktop(remote, remoteOptions, backend, join(userData, 'connect.v1'), url => shell.openExternal(url),
+  async (windowId, accountId) => {
+    const window = BrowserWindow.getAllWindows().find(item => !item.isDestroyed() && item.webContents.id === windowId);
+    if (!window || !window.isFocused()) return false;
+    const frame = window.webContents.mainFrame;
+    const [provider, subject] = accountId.split(':');
+    const label = (provider === 'github' ? 'GitHub' : 'Google') + ' · ' + subject;
+    const result = await dialog.showMessageBox(window, {
+      type: 'question', title: 'Elevenex Connect', message: 'Allow remote access to this computer?',
+      detail: 'Devices approved on your account (' + label + ') can read files and run commands as you whenever Elevenex runs. Sharing stays on after restart until you stop it in Machines.',
+      buttons: ['Cancel', 'Allow remote access'], defaultId: 0, cancelId: 0,
+    });
+    return result.response === 1 && !window.isDestroyed() && !window.webContents.isDestroyed() && window.webContents.mainFrame === frame;
+  });
 const backendClient = createBackendClient(backend, remote,
   (windowId, snapshot) => sendToWindow(windowId, 'backend-client:changed', snapshot));
 const shellOrigin = devUrl ? new URL(devUrl).origin : APP_ORIGIN;
@@ -376,9 +389,9 @@ void app.whenReady().then(async () => {
   disposeIdentity?.();
   disposeIdentity = undefined;
   backendClient.dispose();
-  account.dispose();
+  const accountClosed = account.dispose();
   machines.dispose();
-  void terminals.close().then(() => Promise.allSettled([code.dispose(), backend.dispose(), remote.dispose(), remoteArchives.dispose(), machinePreferences.flush(), terminalPreferences.flush()])).then(() => app.exit(1));
+  void terminals.close().then(() => Promise.allSettled([accountClosed, code.dispose(), backend.dispose(), remote.dispose(), remoteArchives.dispose(), machinePreferences.flush(), terminalPreferences.flush()])).then(() => app.exit(1));
 });
 
 app.on('window-all-closed', () => {
@@ -396,11 +409,11 @@ app.on('before-quit', (event) => {
     disposeIdentity?.();
     disposeIdentity = undefined;
     backendClient.dispose();
-    account.dispose();
+    const accountClosed = account.dispose();
     machines.dispose();
     taskBrowser?.dispose();
     await terminals.close();
-    await Promise.allSettled([taskBrowser?.flush(), state.save(), backend.dispose(), remote.dispose(),
+    await Promise.allSettled([accountClosed, taskBrowser?.flush(), state.save(), backend.dispose(), remote.dispose(),
       remoteArchives.dispose(), machinePreferences.flush(), terminalPreferences.flush()]);
     shutdownComplete = true;
     if (updates) await updates.quit();

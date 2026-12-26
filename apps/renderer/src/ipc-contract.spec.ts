@@ -115,6 +115,8 @@ function checkContract(invoke: Invoke, subscribe: Subscribe): void {
   void invoke('workspace:project-name-availability', 'Project');
   // @ts-expect-error The renderer cannot choose a login URL.
   void invoke('machines:connect', { kind: 'sign-in', provider: 'github', url: 'https://example.com' });
+  // @ts-expect-error Consent must identify the local device and an explicit boolean.
+  void invoke('machines:connect', { kind: 'set-sharing', enabled: 'yes' });
   // @ts-expect-error Approval must identify the reviewed comparison code.
   void invoke('machines:connect', { kind: 'approve', id: 'device' });
   // @ts-expect-error First-run completion requires an expected selected machine.

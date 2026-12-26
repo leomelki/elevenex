@@ -15,6 +15,9 @@
       }
     </div>
     @if (!filtered().length) { <p class="empty">{{ query() ? 'No machines match your search.' : 'No machines available.' }}</p> }
-    @if (!showFirstRun()) { <footer><button exButton variant="ghost" size="sm" (click)="add($event, 'ssh')"><ex-icon name="plus" [size]="14" />Add a server</button>@if (pairComputer.observed) { <button exButton variant="ghost" size="sm" (click)="add($event, 'peer')">Pair a computer</button> }</footer> }
+    <div class="actions">
+      <ng-content select="[machineSharing]" />
+      @if (!showFirstRun()) { <footer><button exButton variant="ghost" size="sm" (click)="add($event, 'ssh')"><ex-icon name="plus" [size]="14" />Add a server</button>@if (pairComputer.observed) { <button exButton variant="ghost" size="sm" (click)="add($event, 'peer')">Pair a computer</button> }</footer> }
+    </div>
   </div>
 </section>

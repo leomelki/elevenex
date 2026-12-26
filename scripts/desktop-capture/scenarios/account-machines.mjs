@@ -7,10 +7,10 @@ export default async function* (capture) {
   const choose = id => panel + ' [data-destination="' + id + '"] .choice';
   const fixture = (fn, data) => capture.component('ex-machine-startup-demo', fn, data);
   const local = { id: 'studio', local: true, pending: false, online: true, name: 'Studio', code: 'AC92-4BA2-7F00-7D10' };
-  const laptop = { ...local, local: false, name: 'Travel MacBook', id: 'laptop', code: '6DE7-E21B-FBE4-FF1A' };
+  const laptop = { ...local, host: 'desktop', local: false, name: 'Travel MacBook', id: 'laptop', code: '6DE7-E21B-FBE4-FF1A' };
   const offline = { ...laptop, id: 'home', name: 'Home PC', online: false, code: '5279-424D-495A-FBCE' };
-  const linux = { ...laptop, id: 'linux', name: 'Build server', code: '82F2-1972-AEAE-9980' };
-  const state = { phase: 'online', account: 'github:104271', devices: [local, laptop, linux, offline] };
+  const linux = { ...laptop, host: 'server', id: 'linux', name: 'Build server', code: '82F2-1972-AEAE-9980' };
+  const state = { phase: 'online', account: 'github:104271', devices: [local, laptop, linux, offline, { ...laptop, id: 'viewer', name: 'Viewer', host: null }] };
   const settle = async () => {
     await capture.settle();
     await capture.motion.finish();
@@ -37,8 +37,9 @@ export default async function* (capture) {
     await c.platform.connectAction({ kind: 'approve', id: server.id, code: server.code });
   }, state);
   await settle();
-  assert.match(await capture.evaluate(() => document.querySelector('[data-machine="server-1"]').textContent), /Online via Connect/);
-  yield { name: 'home', inspect: ['ex-machine-home', '[data-machine="server-1"]'] };
+  assert.match(await capture.evaluate(() => document.querySelector('[data-machine="linux"]').textContent), /Online/);
+  assert.equal(await capture.evaluate(() => document.querySelector('[data-machine="server-1"]') === null), true);
+  yield { name: 'home', inspect: ['ex-machine-home', '[data-machine="linux"]'] };
   await capture.click('[data-machine="local"]');
   await capture.waitFor(() => document.querySelector('ex-machine-launch .launch.open'));
   await settle();

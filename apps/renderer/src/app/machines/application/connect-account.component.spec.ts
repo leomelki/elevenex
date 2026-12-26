@@ -6,6 +6,7 @@ import { MachineConnectionService } from './machine-connection.service';
 import { ConnectAccountComponent } from './connect-account.component';
 
 const pending: ConnectDevice = { id: 'travel', local: false, pending: true, name: 'Travel PC', online: true, code: '09DA-1F80-1610-445F' };
+const local: ConnectDevice = { id: 'my-computer', name: 'Studio', local: true, online: false, pending: false, code: '43BD-1213-733C-A929' };
 const state: ConnectState = { phase: 'online', account: 'google:827563', devices: [pending] };
 
 async function open(account: ConnectState) {
@@ -30,8 +31,70 @@ describe('Connect account', () => {
   })));
   afterEach(() => { TestBed.resetTestingModule(); vi.unstubAllGlobals(); });
 
+  it('starts private even when the directory claims the local device is already a host', async () => {
+    const { dialog, button, action, fixture } = await open({ ...state, devices: [{ ...local, host: 'desktop', online: true }] });
+    expect(dialog.textContent).toContain('Private');
+    expect(action).not.toHaveBeenCalled();
+    const add = button('Add this computer')!;
+    add.click();
+    add.click();
+    await fixture.whenStable();
+    expect(action).toHaveBeenCalledExactlyOnceWith({ kind: 'set-sharing', id: local.id, enabled: true });
+    expect(button('Stop sharing')).toBeDefined();
+    button('Stop sharing')!.click();
+    await fixture.whenStable();
+    expect(action).toHaveBeenLastCalledWith({ kind: 'set-sharing', id: local.id, enabled: false });
+    expect(button('Add this computer')).toBeDefined();
+    expect(button('Sign out…')).toBeDefined();
+  });
+
+  it('allows immediate stop while offline and rejects a stale request after an account switch', async () => {
+    const { platform, dialog, button, action, fixture } = await open({ ...state, phase: 'offline', sharing: 'paused', devices: [local] });
+    expect(dialog.textContent).toContain('Sharing paused');
+    expect(button('Stop sharing')!.disabled).toBe(false);
+    button('Stop sharing')!.click();
+    await fixture.whenStable();
+    expect(button('Add this computer')!.disabled).toBe(true);
+    expect(action).toHaveBeenCalledExactlyOnceWith({ kind: 'set-sharing', id: local.id, enabled: false });
+    platform.previewConnect({ ...state, devices: [local] });
+    fixture.detectChanges();
+    const previous = fixture.componentInstance.sharing()!.action;
+    platform.previewConnect({ ...state, account: 'github:12', devices: [{ ...local, id: 'new-id' }] });
+    fixture.detectChanges();
+    await fixture.componentInstance.changeSharing(previous, button('Add this computer')!);
+    expect(action).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the existing permission when enabling is canceled or rejected', async () => {
+    const first = { ...state, devices: [local] };
+    const { platform, dialog, button, action, fixture } = await open(first);
+    action.mockResolvedValueOnce(await platform.machineState());
+    button('Add this computer')!.click();
+    await fixture.whenStable();
+    expect(button('Stop sharing')).toBeUndefined();
+    expect(dialog.querySelector('[role=alert]')).toBeNull();
+    action.mockRejectedValueOnce(new Error('private data'));
+    button('Add this computer')!.click();
+    await fixture.whenStable();
+    expect(dialog.textContent).not.toContain('private data');
+    expect(dialog.querySelector('[role=alert]')?.textContent).toContain('Couldn’t update sharing');
+    expect(button('Add this computer')!.disabled).toBe(false);
+  });
+
+  it('keeps trusted viewers revocable without publishing them or exposing a sharing action during approval', async () => {
+    const viewer = { ...pending, pending: false };
+    const { platform, dialog, button, action, fixture } = await open({ ...state, devices: [local, viewer] });
+    expect(dialog.textContent).toContain('Access only');
+    expect(button('Revoke…')).toBeDefined();
+    expect((await platform.machineState()).hosts).toEqual([]);
+    platform.previewConnect({ ...state, phase: 'pending', devices: [local], code: local.code });
+    fixture.detectChanges();
+    expect(button('Add this computer')).toBeUndefined();
+    expect(action).not.toHaveBeenCalled();
+  });
+
   it('puts requests first, distinguishes duplicate names and clears stale presence offline', async () => {
-    const known = { ...pending, pending: false, id: 'existing', code: 'DEAD-BEEF-1234-0000' };
+    const known = { ...pending, host: 'desktop' as const, pending: false, id: 'existing', code: 'DEAD-BEEF-1234-0000' };
     const devices = [known, pending];
     const { dialog, platform, fixture } = await open({ ...state, devices });
     expect(dialog.querySelector('li')?.textContent).toContain('Access request');

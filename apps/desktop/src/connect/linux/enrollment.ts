@@ -26,7 +26,7 @@ export async function enroll(options: Enrollment): Promise<string> {
   let opened: string | undefined;
   const events = new EventEmitter();
   const account = new ConnectAccount({
-    name: options.name,
+    name: options.name, service: 'manage',
     store: { load: async () => previous, save: async value => { staged = value; } },
     incoming: stream => stream.destroy(),
     changed: () => events.emit('change'),

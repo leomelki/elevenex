@@ -33,6 +33,8 @@ p { margin: 0; color: var(--ink-muted); font: var(--text-ui-size)/var(--text-ui-
 .find span { flex: 1; }
 .find:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(172px, 100%), 1fr)); gap: var(--space-3); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.actions:empty { display: none; }
 footer { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-left: calc(-1 * var(--space-2)); }
 .empty { padding: var(--space-8) var(--space-4); text-align: center; }
 @media (min-width: 621px) {

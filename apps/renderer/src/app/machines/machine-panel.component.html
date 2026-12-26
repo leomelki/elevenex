@@ -1,7 +1,7 @@
 <section #panel class="panel" aria-label="Machine details" [attr.tabindex]="disabled() ? 0 : null">
   <header>
     <span class="machine-icon">
-      <ex-icon [name]="icons[machine().kind]" [size]="16" />
+      <ex-icon [name]="icon(machine())" [size]="16" />
       <span class="dot" [style.background]="'var(--project-' + (machine().hue ?? machine().color ?? 'ocean') + ')'"></span>
     </span>
     <span class="identity">

@@ -58,7 +58,7 @@
             @if (device.pending) {
               <div>
                 <h3>Allow <bdi>{{ device.name }}</bdi>?</h3>
-                <p>Check the code on the new computer. Approval gives it shell access to all your machines.</p>
+                <p>Check the code on the new computer. Approval gives it shell access to machines you share.</p>
               </div>
               <code>{{ device.code }}</code>
               <footer>
@@ -82,7 +82,7 @@
               <h3>Add <bdi>{{ selection.machine.name }}</bdi> to this account?</h3>
               <p>Approved devices keep shell access as <bdi>{{ selection.machine.user || 'the SSH user' }}</bdi> after you disconnect.</p>
             </div>
-            <p class="notice"><ex-icon name="shield" [size]="16" />Only link a personal SSH account. Others using it could access your machines.</p>
+            <p class="notice"><ex-icon name="shield" [size]="16" />Only link a personal SSH account. Others using it could access your shared machines.</p>
             <footer>
               <button exButton cdkFocusInitial data-back [disabled]="busy()" (click)="inspect(null)">Cancel</button>
               <button exButton variant="primary" [disabled]="busy()" (click)="run({kind:'enroll',id:selection.machine.id})">Continue with {{ provider() }}</button>
@@ -90,7 +90,7 @@
           } @else {
             <div>
               <h3>Sign out on this computer?</h3>
-              <p>Connect access ends in both directions. Local and SSH workspaces stay available.</p>
+              <p>This ends account access and stops any sharing on this computer.</p>
             </div>
             <footer>
               <button exButton data-back [disabled]="busy()" (click)="inspect(null)">Cancel</button>
@@ -100,7 +100,7 @@
         } @else {
           @switch (account.phase) {
             @case ('signed-out') {
-              <p>Access your computers from anywhere.</p>
+              <p>Open your shared machines from anywhere.</p>
               <div class="providers">
                 <button exButton class="google" cdkFocusInitial [disabled]="busy()" aria-label="Sign in with Google" (click)="run({kind:'sign-in',provider:'google'})">
                   <img width="180" height="40" alt="" [src]="'connect/google-' + theme() + '.png'" />
@@ -110,7 +110,7 @@
                   Sign in with GitHub
                 </button>
               </div>
-              <p class="notice"><ex-icon name="shield" [size]="16" />Approved devices have shell access to this computer while Elevenex is open.</p>
+              <p class="notice"><ex-icon name="shield" [size]="16" />This computer stays private until you choose to share it.</p>
             }
             @case ('signing-in') {
               <div role="status">
@@ -140,33 +140,60 @@
                 @if (account.phase === 'offline') {
                   <p role="status" class="notice"><ex-icon name="wifi" [size]="16" />Offline. Reconnecting…</p>
                 }
-                <ul>
-                  @for (device of devices(); track device.id) {
-                    <li [class.request]="device.pending">
-                      <span class="device"><ex-icon [name]="device.pending ? 'shield' : device.local ? 'laptop' : 'peer'" [size]="16" /></span>
-                      <div class="identity"><bdi>{{ device.name }}</bdi>
-                        @if (device.local || device.pending || account.phase === 'online') {
-                          <small [class.online]="device.online && !device.local && !device.pending">{{ device.local ? 'This computer' : device.pending ? 'Access request' : device.online ? 'Online' : 'Offline' }}</small>
-                        }
-                        @if (duplicateNames().has(device.name)) { <small class="fingerprint">{{ device.code }}</small> }
+                @if (sharing(); as control) {
+                  <div class="sharing">
+                    <div class="local">
+                      <span class="device" [class.shared]="control.mode === 'on'"><ex-icon name="laptop" [size]="18" /></span>
+                      <div class="identity">
+                        <bdi>{{ control.device.name }}</bdi>
+                        <small role="status" [class.online]="control.mode === 'on'">This computer · @switch (control.mode) {
+                          @case ('on') { Sharing }
+                          @case ('starting') { Starting… }
+                          @case ('paused') { Sharing paused }
+                          @default { Private }
+                        }</small>
+                        @if (duplicateNames().has(control.device.name)) { <small class="fingerprint">{{ control.device.code }}</small> }
                       </div>
-                      @if (!device.local) {
+                      <button exButton class="share" type="button" [variant]="control.action.enabled && !requests() ? 'primary' : 'secondary'"
+                        [disabled]="control.disabled" [attr.aria-haspopup]="control.action.enabled ? 'dialog' : null"
+                        (click)="changeSharing(control.action, $event.currentTarget)">{{ control.label }}</button>
+                    </div>
+                    <p class="notice">
+                      @switch (control.mode) {
+                        @case ('off') { Give approved devices shell access here. No SSH required. }
+                        @case ('on') { Approved devices have shell access while Elevenex is open. }
+                        @case ('paused') { Sharing will resume when you reconnect. }
+                        @case ('starting') { Waiting for Elevenex Connect… }
+                      }
+                    </p>
+                  </div>
+                }
+                @if (devices().length) {
+                  <ul>
+                    @for (device of devices(); track device.id) {
+                      <li [class.request]="device.pending">
+                        <span class="device"><ex-icon [name]="device.pending ? 'shield' : device.host === 'server' ? 'server' : 'peer'" [size]="16" /></span>
+                        <div class="identity"><bdi>{{ device.name }}</bdi>
+                          @if (device.pending) { <small>Access request</small> }
+                          @else if (!device.host) { <small>Access only</small> }
+                          @else if (account.phase === 'online') {
+                            <small [class.online]="device.online">{{ device.online ? 'Online' : 'Offline' }}</small>
+                          }
+                          @if (duplicateNames().has(device.name)) { <small class="fingerprint">{{ device.code }}</small> }
+                        </div>
                         <button exButton size="sm" [variant]="device.pending ? 'primary' : 'ghost'" [disabled]="busy() || account.phase !== 'online'"
                           [attr.cdkFocusInitial]="device.pending && requests() ? '' : null"
                           [attr.aria-label]="(device.pending ? 'Review ' : 'Revoke access for ') + device.name" (click)="inspect({kind:'device',device})">
                           {{ device.pending ? 'Review' : 'Revoke…' }}
                         </button>
-                      }
-                    </li>
-                  }
-                </ul>
-                @if (account.devices.length <= 1 && account.phase === 'online') {
-                  <p>Sign in with {{ provider() }} on another computer to link it.</p>
+                      </li>
+                    }
+                  </ul>
                 }
               </div>
               <footer>
                 <button exButton variant="ghost" [disabled]="busy()" (click)="inspect({kind:'sign-out'})">Sign out…</button>
-                <button exButton [attr.cdkFocusInitial]="requests() ? null : ''" [variant]="requests() ? 'secondary' : 'primary'" (click)="active.set(false)">Done</button>
+                <button exButton [attr.cdkFocusInitial]="requests() ? null : ''" [variant]="requests() || sharing()?.action?.enabled ? 'secondary' : 'primary'" (click)="active.set(false)">Done</button>
               </footer>
             }
           }

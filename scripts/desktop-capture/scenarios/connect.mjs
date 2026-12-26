@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 
 // All identities and comparison codes are synthetic and local to this fixture.
 const local = { id: 'my-computer', name: 'Studio', local: true, online: true, pending: false, code: 'A48D-815E-734A-C12F' };
-const laptop = { ...local, id: 'laptop', name: 'Travel MacBook', local: false, code: 'EEAA-CD40-7721-19C9' };
+const laptop = { ...local, host: 'desktop', id: 'laptop', name: 'Travel MacBook', local: false, code: 'EEAA-CD40-7721-19C9' };
 const remote = { ...laptop, id: 'pc', name: 'Home PC', online: false, code: 'EB16-3DB4-881A-A2FA' };
-const pending = { ...laptop, id: 'new', name: 'Office laptop', pending: true, code: '3D5A-E92C-0147-ED09' };
+const pending = { ...laptop, host: null, id: 'new', name: 'Office laptop', pending: true, code: '3D5A-E92C-0147-ED09' };
 const account = 'github:104271';
 const online = { phase: 'online', account, devices: [local, laptop, remote] };
 
@@ -51,10 +51,34 @@ export default async function* (capture) {
   await capture.waitFor(() => document.querySelector('h3')?.textContent === 'Waiting for approval');
   await directory({ ...online, devices: [local] });
   await settle();
+  assert.equal(await capture.evaluate(() => document.querySelector('.sharing button').textContent.trim()), 'Add this computer');
   yield modal('single-device');
+  // The preview emulates native approval without opening browsers or enabling a real listener.
+  await capture.evaluate(() => document.querySelector('.sharing button').focus());
+  await capture.press('Enter');
+  await capture.waitFor(() => document.querySelector('.sharing button')?.textContent.trim() === 'Stop sharing');
+  await settle();
+  yield modal('sharing-on');
+  await directory({ ...online, devices: [local], phase: 'offline', sharing: 'paused' });
+  await settle();
+  assert.equal(await capture.evaluate(() => document.querySelector('.sharing button').disabled), false);
+  yield modal('sharing-paused');
+  await capture.click('.sharing button');
+  await capture.waitFor(() => document.querySelector('.sharing button')?.disabled && document.querySelector('.sharing button')?.textContent.trim() === 'Add this computer');
+  await directory({ ...online, devices: [local] });
+  await settle();
   await capture.press('Escape');
   await settle();
   await capture.waitFor(() => document.activeElement?.matches('ex-machine-home .connect'));
+  const quick = 'ex-machine-home [machineSharing]';
+  assert.equal(await capture.evaluate(css => document.querySelector(css).textContent.trim(), quick), 'Add this computer');
+  yield { name: 'private-home', inspect: [quick] };
+  await capture.click(quick);
+  await capture.waitFor(css => document.querySelector(css)?.textContent.includes('Stop sharing this computer'), quick);
+  await settle();
+  yield { name: 'shared-home', inspect: [quick] };
+  await capture.click(quick);
+  await capture.waitFor(css => document.querySelector(css)?.textContent.includes('Add this computer'), quick);
   await owner(async c => {
     c.platform.reset(true);
     c.platform.ready();
@@ -79,13 +103,16 @@ export default async function* (capture) {
   assert.equal(await capture.evaluate(() => document.querySelector('code').textContent), pending.code);
   yield modal('approve-device');
   await capture.click(dialog + ' footer button:last-child');
-  await capture.waitFor(() => document.querySelector('[data-machine="new"]'));
+  await capture.waitFor(() => document.querySelector('button[aria-label^="Revoke access for Office"]'));
+  assert.equal(await capture.evaluate(() => !!document.querySelector('[data-machine="new"]')), false);
+  assert.equal(await capture.evaluate(() => document.querySelector('button[aria-label^="Revoke access for Office"]').closest('li').textContent.includes('Access only')), true);
   await settle();
+  yield modal('access-only');
   await capture.click('button[aria-label^="Revoke access for Office"]');
   await settle();
   yield modal('revoke-access');
   await capture.click(dialog + ' footer button:last-child');
-  await capture.waitFor(() => !document.querySelector('[data-machine="new"]'));
+  await capture.waitFor(() => !document.querySelector('button[aria-label^="Revoke access for Office"]'));
   await directory({ ...online, phase: 'offline' });
   await settle();
   assert.equal(await capture.evaluate(() => [...document.querySelectorAll('li button')].every(button => button.disabled)), true);

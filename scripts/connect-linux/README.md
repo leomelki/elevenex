@@ -4,7 +4,7 @@ Connect gives approved computers access to this Linux user's Elevenex engine, in
 
 ## Prerequisites
 
-- Use the same Linux account and home as SSH. The [SSH engine requirements](../../apps/desktop/README.md) apply, including x64 or ARM64, glibc and Git. The installer uses a POSIX shell, GNU coreutils, gzip, util-linux `flock` and a running systemd user manager. Check `systemctl --user status` from the login session. To keep the service running after logout or across reboots, arrange user lingering with the host administrator.
+- SSH is optional. If you also use SSH, choose the same Linux account and home to share the workspace. The [SSH engine requirements](../../apps/desktop/README.md) apply, including x64 or ARM64, glibc and Git. The installer uses a POSIX shell, GNU coreutils, gzip, util-linux `flock` and a running systemd user manager. Check `systemctl --user status` from the login session. To keep the service running after logout or across reboots, arrange user lingering with the host administrator.
 - Use a real absolute home path without symlinks. Its ancestors must belong to the user or root and deny group and other writes. The installer refuses root and unsafe permissions. Connect needs outbound HTTPS and WebSockets to `connect.elevenex.app`. No incoming network port or SSH agent forwarding is required.
 - The server uses the Node binary inside the matching installed SSH engine. A fresh terminal install also needs Node 22 or newer on PATH to fetch the published engine over HTTPS, check its SHA-256 and validate its archive with the SSH installer. A missing or mismatched release stops installation.
 
@@ -14,7 +14,7 @@ Connect gives approved computers access to this Linux user's Elevenex engine, in
 2. Start Connect enrollment on that server. The desktop uploads the service over SSH. Follow the browser link to sign in again using **the same account**. Check the sign-in code in the browser against the desktop.
 3. Compare the new device's approval code with the server code shown by the desktop and approve only if they match. The SSH session returns the matching code to the server. An unexpected first-device registration, another account, or an already enrolled server cannot complete this flow.
 
-Only a new server identity is enrolled. The desktop never sends its own token or signing key. Keep SSH available for recovery and engine updates.
+This flow grants lasting server access. The desktop itself stays private unless you separately choose **Add this computer**. Only a new server identity is enrolled. The desktop never sends its own token or signing key. Keep SSH available for recovery and engine updates.
 
 ## From a terminal
 
@@ -25,7 +25,7 @@ printf '%s  %s\n' "$digest" "$file" | sha256sum -c - &&
   sh "$file" github
 ```
 
-Choose `google` or `github`. Run interactively, for example `ssh -t my-server 'sh ~/elevenex-connect.sh google'` if you saved the verified installer under that name. Keep the terminal and link private. Open the displayed URL in a browser on any trusted computer, check the sign-in code, and finish OAuth there. No password is entered into Elevenex.
+Choose `google` or `github`. Confirm the shell-access prompt only if approved devices should be able to run commands as this Linux user. The installer asks on upgrades too. Run interactively, for example `ssh -t my-server 'sh ~/elevenex-connect.sh google'` if you saved the verified installer under that name. Keep the terminal and link private. Open the displayed URL in a browser on any trusted computer, check the sign-in code, and finish OAuth there. No password is entered into Elevenex.
 
 The first device creates the account. Otherwise, compare the **second code** with the approval request on an already approved device. Approve on that device and type the matching code into the server terminal, including the hyphens. Cancel with Ctrl+C on any mismatch. Enrollment times out after ten minutes. The systemd user service starts only after successful enrollment.
 

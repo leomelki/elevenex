@@ -11,7 +11,7 @@ export class Revoked extends Error {}
 export async function request(path: string, signal: AbortSignal, token?: string, data?: object): Promise<unknown> {
   const response = await fetch(origin + '/v1/' + path, {
     method: data ? 'POST' : 'GET', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    headers: { 'Content-Type': 'application/json', ...(path === 'devices' ? { 'X-Elevenex-Hosts': '1' } : {}), ...(token ? { Authorization: 'Bearer ' + token } : {}) },
     body: data ? JSON.stringify(data) : undefined,
   });
   if (!response.ok) {
@@ -26,7 +26,7 @@ export function relay(path: string, token: string, signal: AbortSignal): WebSock
   signal.throwIfAborted();
   const socket = new WebSocket('wss://connect.elevenex.app/v1/' + path, {
     handshakeTimeout: 15000, followRedirects: false, perMessageDeflate: false,
-    maxPayload: path === 'watch' ? 4096 : 1024 * 1024, headers: { Authorization: 'Bearer ' + token },
+    maxPayload: path === 'watch' ? 4096 : 1024 * 1024, headers: { Authorization: 'Bearer ' + token, ...(path === 'watch' ? { 'X-Elevenex-Hosts': '1' } : {}) },
   });
   const stop = () => socket.terminate();
   socket.on('error', stop);

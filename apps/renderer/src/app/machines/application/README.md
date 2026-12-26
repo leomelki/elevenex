@@ -24,8 +24,8 @@ is explicitly disconnected. Command/Ctrl-open sends a named new-window intent
 without changing this window. In the title menu, Switch machine uses approved
 account routes directly, including those also saved as SSH hosts. The current
 machine and its linked alias stay out of the list. An offline account disables
-remote launches while the local computer remains available. Home keeps the
-saved SSH route and shows Connect availability alongside it. The
+remote launches while the local computer remains available. Home defaults to Connect on linked machines and preserves an explicitly
+selected or active SSH route. The card menu still offers the other route. The
 `account-machines.mjs` desktop capture exercises both routes and long menus.
 Existing RemoteManager callers retain their default
 restoration semantics; main explicitly requests passive Home for ordinary windows.
@@ -86,6 +86,18 @@ only public comparison codes, display data and account state through the existin
 ordered machine snapshots. Review binds a specific machine ID, name and code.
 Switching accounts or changing that identity invalidates the review. Revoking a
 machine also cancels a pending launch or returns an open window to Home.
+
+Signing in lets an approved device access computers that have opted in to
+sharing. It never makes that desktop available for inbound access. Choose
+**Add this computer** on Home or in Account, then confirm the shell access
+grant in the native dialog. **Stop sharing** is available even offline. It
+keeps the account signed in. Both actions bind the current local device ID
+and wait for main’s authoritative sharing state.
+
+Only shared devices get a Connect card or switch target. Account also lists
+approved devices with **Access only** so they can be revoked. Marking a device
+approved does not itself publish it. A Linux service that publishes its server
+role uses the server icon, including on computers with no saved SSH entry.
 
 After connecting to a supported Linux server via SSH, choose **Add to account**
 from its card menu or island panel. The dialog explains persistent access before

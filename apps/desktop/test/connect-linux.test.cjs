@@ -37,6 +37,8 @@ test('SSH bootstrap binds the existing workspace, engine and account and keeps t
   assert.ok(!script.includes('Installing the matching Elevenex engine'));
   const terminal = await linuxInstaller(release);
   assert.ok(terminal.includes('Installing the matching Elevenex engine'));
+  assert.ok(terminal.includes('Allow remote shell access'));
+  assert.ok(!script.includes('Allow remote shell access'));
   assert.ok(!terminal.includes(account));
   await assert.rejects(linuxEnrollment(release, 'google', undefined, account));
   await assert.rejects(linuxEnrollment(release, 'github', '../', account));

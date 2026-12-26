@@ -19,7 +19,7 @@ export async function linuxSources() {
   const javascript = async (path: string) => (await readdir(path)).filter(name => name.endsWith('.js')).sort();
   await copy(dist, '', [
     'backend/archive.js', 'backend/download.js', 'backend/release.js', 'remote/server-install.js', 'remote/validation.js',
-    'connect/account.js', 'connect/directory.js', 'connect/identity.js', 'connect/relay.js',
+    'connect/account.js', 'connect/hosting.js', 'connect/directory.js', 'connect/identity.js', 'connect/relay.js',
     'connect/linux/cli.js', 'connect/linux/bridge.js', 'connect/linux/store.js', 'connect/linux/enrollment.js',
   ]);
   await copy(shared, 'node_modules/@elevenex/shared/', await javascript(shared));

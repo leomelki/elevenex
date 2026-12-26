@@ -17,6 +17,11 @@ function validateAction(value: ConnectAction): void {
       object(value, ['kind', 'provider']);
       if (value.provider !== 'google' && value.provider !== 'github') throw new Error('Invalid sign-in provider');
       return;
+    case 'set-sharing':
+      object(value, ['kind', 'id', 'enabled']);
+      id(value.id);
+      if (typeof value.enabled !== 'boolean') throw new Error('Invalid sharing choice');
+      return;
     case 'confirm': object(value, ['kind', 'code']); text(value.code, 19); return;
     case 'approve': case 'revoke': object(value, ['kind', 'id', 'code']); id(value.id); text(value.code, 19); return;
     case 'enroll': object(value, ['kind', 'id']); id(value.id); return;
@@ -30,9 +35,12 @@ export class ConnectDesktop {
   private enrollment?: { id: string; controller: AbortController; code?: string };
   private error?: string;
   private busy = false;
+  private consentRevision = 0;
+  private stopping?: Promise<void>;
 
   constructor(private readonly remote: RemoteManager, private readonly options: RemoteManagerOptions,
-    backend: BackendManager, path: string, private readonly open: (url: string) => Promise<void>) {
+    backend: BackendManager, path: string, private readonly open: (url: string) => Promise<void>,
+    private readonly confirmSharing: (windowId: number, account: string) => Promise<boolean>) {
     this.account = new ConnectAccount({
       store: deviceStore(path), name: hostname().slice(0, 80).trim() || 'Computer', open,
       incoming: stream => serveDesktop(stream, backend),
@@ -45,7 +53,12 @@ export class ConnectDesktop {
 
   load() { return this.account.load(); }
   resume() { this.account.resume(); }
-  dispose() { this.cancel(); this.account.dispose(); }
+  async dispose(): Promise<void> {
+    this.cancel();
+    this.account.dispose();
+    await this.stopping;
+    await this.account.flush();
+  }
 
   snapshot(): ConnectState {
     const state = this.account.snapshot();
@@ -54,7 +67,7 @@ export class ConnectDesktop {
   }
 
   private publish(): void {
-    const hosts: RemoteHost[] = this.account.snapshot().devices.filter(device => !device.local && !device.pending).map(device => ({
+    const hosts: RemoteHost[] = this.account.snapshot().devices.filter(device => !device.local && !device.pending && device.host).map(device => ({
       id: device.id, name: device.name, host: device.id + '.invalid', connect: { online: device.online },
     }));
     this.remote.updateDevices(hosts);
@@ -70,16 +83,39 @@ export class ConnectDesktop {
     }
   }
 
-  async action(input: ConnectAction): Promise<void> {
+  async action(input: ConnectAction, windowId: number): Promise<void> {
     validateAction(input);
     this.error = undefined;
     if (input.kind === 'cancel-enrollment') { this.cancel(); this.publish(); return; }
     if (input.kind === 'enroll') return this.startEnrollment(input.id);
-    if (this.busy) throw new Error('An account change is already in progress.');
+    if (input.kind === 'set-sharing' && !input.enabled) {
+      // Stopping from another window takes precedence over an approval,
+      // including a native confirmation or keychain write still in flight.
+      if (!this.snapshot().devices.some(device => device.local && device.id === input.id))
+        throw new Error('The active device changed.');
+      this.consentRevision++;
+      this.stopping ??= this.account.action(input).catch(() => {
+        this.error = 'Could not save your access settings. Revoke this computer from another trusted device before restarting.';
+        this.publish();
+      }).finally(() => { this.stopping = undefined; });
+      return this.stopping;
+    }
+    if (this.busy || this.stopping) throw new Error('An account change is already in progress.');
     this.busy = true;
-    try { await this.account.action(input); }
-    catch {
-      this.error = input.kind === 'sign-out' ? 'Check that this computer was removed on another device.' : 'The account change could not be verified. Check your connection.';
+    try {
+      if (input.kind === 'set-sharing' && input.enabled) {
+        const { account, phase, devices, sharing } = this.snapshot();
+        if (!account || phase !== 'online' || sharing !== 'off' || !devices.some(d => d.local && !d.pending && d.id === input.id))
+          throw new Error('The active device changed.');
+        // A renderer intent alone must never grant remote shell access.
+        const revision = this.consentRevision;
+        if (!await this.confirmSharing(windowId, account) || revision !== this.consentRevision) { this.publish(); return; }
+      }
+      await this.account.action(input);
+    } catch {
+      this.error = input.kind === 'sign-out' ? 'Check that this computer was removed on another device.'
+        : input.kind === 'set-sharing' ? 'Could not enable sharing. Check your connection and system keychain.'
+        : 'The account change could not be verified. Check your connection.';
       this.publish();
     } finally { this.busy = false; }
   }

@@ -29,6 +29,8 @@ export interface MachineState {
 }
 
 export interface ConnectDevice {
+  /** Account membership alone grants no inbound access. */
+  readonly host?: 'desktop' | 'server' | null;
   readonly id: string;
   readonly name: string;
   readonly online: boolean;
@@ -38,6 +40,8 @@ export interface ConnectDevice {
 }
 
 export interface ConnectState {
+  /** Local permission, separate from directory visibility. */
+  readonly sharing?: 'off' | 'starting' | 'on' | 'paused';
   readonly enrollment?: { readonly id: string; readonly code?: string };
   readonly phase: 'signed-out' | 'signing-in' | 'pending' | 'online' | 'offline';
   readonly account?: string;
@@ -48,6 +52,7 @@ export interface ConnectState {
 }
 
 export type ConnectAction =
+  | { readonly kind: 'set-sharing'; readonly id: string; readonly enabled: boolean }
   | { readonly kind: 'enroll'; readonly id: string }
   | { readonly kind: 'cancel-enrollment' }
   | { readonly kind: 'sign-in'; readonly provider: 'google' | 'github' }

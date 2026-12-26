@@ -21,7 +21,7 @@ export interface Machine {
   readonly key?: string;
   readonly paired?: string;
   /** Presence is independent of an open workspace or its connection. */
-  readonly connect?: { readonly online: boolean };
+  readonly connect?: { readonly online: boolean; readonly server?: boolean };
   readonly canEnroll?: boolean;
   /** Saved SSH destination and its verified Connect identity share one card. */
   readonly linkedDevice?: string;
@@ -123,6 +123,11 @@ export interface PairedComputer {
 export const MACHINE_ICON: Readonly<Record<MachineKind, string>> = {
   local: 'laptop', ssh: 'server', peer: 'peer',
 };
+
+/** The displayed device type is independent of the transport used to reach it. */
+export function machineIcon(machine: Machine): string {
+  return machine.connect?.server ? 'server' : MACHINE_ICON[machine.kind];
+}
 
 export function machineConnected(machine: Machine): boolean {
   return machine.conn === 'live' || machine.conn === 'kept';

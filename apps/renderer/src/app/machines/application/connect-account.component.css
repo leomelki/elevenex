@@ -66,6 +66,10 @@ code {
 .directory { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .account { margin-top: calc(-1 * var(--space-4)); padding-left: calc(22px + var(--space-2)); user-select: text; }
 .account span { margin-inline: var(--space-1); }
+.sharing { display: grid; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--line); }
+.local { display: flex; align-items: center; gap: var(--space-3); }
+.local .shared { color: var(--accent); background: var(--accent-soft); box-shadow: none; }
+.share { flex: none; }
 ul { padding: 0; }
 li { gap: var(--space-3); padding-block: var(--space-3); border-top: 1px solid var(--line); }
 li:last-child { padding-bottom: 0; }
@@ -94,4 +98,7 @@ footer button[exButton][data-variant=ghost] { margin-right: auto; }
   .link-art { width: min(75%, 180px); }
   .providers { flex-direction: column; }
   code { letter-spacing: normal; font-size: var(--text-body-size); }
+  .local { flex-wrap: wrap; }
+  .local .identity { flex-basis: 60%; }
+  .share { width: 100%; }
 }

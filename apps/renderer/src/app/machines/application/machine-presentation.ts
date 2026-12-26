@@ -57,10 +57,11 @@ export function presentMachines(state: MachineState, localName: string): readonl
       ? state.environment.connection : presence?.connection;
     if (host.connect) {
       const active = connection && (connection.phase !== 'disconnected' || !!connection.failure);
-      const code = (names.get(host.name) ?? 0) > 1 ? state.connect?.devices.find(device => device.id === host.id)?.code : null;
+      const device = state.connect?.devices.find(item => item.id === host.id);
+      const code = (names.get(host.name) ?? 0) > 1 ? device?.code : null;
       return {
         id: host.id, name: code ? host.name + ' · ' + code.slice(-4) : host.name, kind: 'peer', color: 'plum', address: 'Elevenex Connect',
-        connect: host.connect, windows: presence?.windows || undefined,
+        connect: device?.host === 'server' ? { online: host.connect.online, server: true } : host.connect, windows: presence?.windows || undefined,
         ...(active ? remotePresentation(connection, host.connect) : { conn: 'idle', last: host.connect.online ? 'Online' : 'Offline' }),
       };
     }
@@ -88,7 +89,12 @@ export function machineCards(machines: readonly Machine[], preferred: string | n
     // Two saved SSH aliases may identify the same server. Only one can
     // substitute the account card, or the grid would repeat its tracked id.
     peers.delete(peer.id);
-    if (preferred === peer.id || (preferred !== machine.id && peer.windows)) return { ...peer, alternateId: machine.id };
+    // Prefer Connect on a linked machine. Opening a saved SSH route is an
+    // explicit choice, never an automatic fallback when presence changes.
+    const usingSsh = preferred === machine.id || !!machine.windows || machine.conn !== 'idle' || !!machine.busy;
+    if (preferred === peer.id || (preferred !== machine.id && (peer.windows || !usingSsh))) {
+      return { ...peer, alternateId: machine.id };
+    }
     const linkedOnline = !!peer.connect?.online;
     return { ...machine, alternateId: peer.id, linkedOnline,
       last: machine.conn === 'idle' && !machine.busy ? (linkedOnline ? 'Online via Connect' : 'Connect offline') : machine.last };

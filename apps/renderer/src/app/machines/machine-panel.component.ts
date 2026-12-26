@@ -1,6 +1,6 @@
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, ElementRef, input, linkedSignal, OnChanges, output, viewChild, viewChildren } from '@angular/core';
 import { IconComponent, KbdComponent, TooltipDirective } from '../ui';
-import { Machine, MachineDestination, MachineDestinationRequest, MachineGuest, MACHINE_ICON, NO_WINDOWS_SIGN_IN, lacksWindowsSignIn } from './machine.models';
+import { Machine, MachineDestination, MachineDestinationRequest, MachineGuest, machineIcon, NO_WINDOWS_SIGN_IN, lacksWindowsSignIn } from './machine.models';
 
 @Component({
   selector: 'ex-machine-panel',
@@ -25,7 +25,7 @@ export class MachinePanelComponent implements OnChanges {
   readonly newWindow = output<void>();
   /** Offered only while a connected Windows engine runs outside the desktop session. */
   readonly desktopSessionRequested = output<void>();
-  protected readonly icons = MACHINE_ICON;
+  protected readonly icon = machineIcon;
   protected readonly noSignInText = NO_WINDOWS_SIGN_IN;
   protected readonly lacksWindowsSignIn = lacksWindowsSignIn;
   private readonly panel = viewChild<ElementRef<HTMLElement>>('panel');

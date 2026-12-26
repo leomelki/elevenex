@@ -102,6 +102,9 @@ KillMode=process
 [Install]
 WantedBy=default.target
 EX11_UNIT
+${ssh ? '' : `printf 'Allow remote shell access as %s from approved devices, including after logout? [y/N] ' "$(id -un)"
+IFS= read -r answer
+case "$answer" in y|Y|yes|YES) ;; *) fail 'Server sharing canceled.';; esac`}
 EX11_ACCOUNT='${ssh?.expectedAccount ?? ''}' "$node" "$app/connect/linux/cli.js" enroll ${args} "$provider" "$stage"
 mv -T "$stage/elevenex-connect" "$base/elevenex-connect"
 mv -T "$stage/${unit}" "$base/${unit}"

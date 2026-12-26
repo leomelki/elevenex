@@ -69,7 +69,7 @@ async function main(): Promise<void> {
     }
     const events = new EventEmitter();
     account = new ConnectAccount({
-      store, name, changed: () => events.emit('change'),
+      store, name, service: mode === 'serve' ? 'host' : 'manage', changed: () => events.emit('change'),
       incoming: stream => mode === 'serve' ? bridges.accept(stream) : stream.destroy(),
       open: async () => { throw new Error('Interactive sign-in required'); },
     });

@@ -43,6 +43,15 @@
                 </button>
               }
             </div>
+            @if (account.sharing(); as control) {
+              <button exButton machineSharing type="button" size="sm" variant="ghost"
+                [class.shared]="!control.action.enabled" [disabled]="control.disabled"
+                [attr.aria-haspopup]="control.action.enabled ? 'dialog' : null"
+                (click)="account.changeSharing(control.action, $event.currentTarget)">
+                <ex-icon [name]="control.action.enabled ? 'laptop' : 'peer'" [size]="15" />
+                {{ control.action.enabled ? control.label : 'Stop sharing this computer' }}
+              </button>
+            }
           </ex-machine-home>
         </div>
         <div machineView class="machine-view">

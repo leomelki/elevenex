@@ -57,11 +57,11 @@ export class MachineLauncherService {
     const local = machines.find(machine => machine.kind === 'local');
     if (local && current.id !== local.id) targets.push({ id: local.id, name: local.name, kind: 'local', available: true });
     for (const device of account.devices) {
-      if (device.local || device.pending || device.id === current.id || device.id === current.linkedDevice) continue;
+      if (device.local || device.pending || !device.host || device.id === current.id || device.id === current.linkedDevice) continue;
       const peer = peers.get(device.id);
       if (!peer) continue;
       targets.push({
-        id: peer.id, name: peer.name, kind: linked.has(peer.id) ? 'server' : 'computer',
+        id: peer.id, name: peer.name, kind: peer.connect?.server || linked.has(peer.id) ? 'server' : 'computer',
         available: account.phase === 'online' && device.online && !!peer.connect?.online,
       });
     }

@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ConnectAction, ConnectState } from '@elevenex/shared';
 import { object } from '../remote/validation';
 import { approveDevice, comparison, digest, fingerprint, management, newIdentity, validId, type Identity } from './identity';
+import { HostRegistration } from './hosting';
 import { directory, type Directory } from './directory';
 import { relay, request, Revoked, tunnel } from './relay';
 
@@ -13,6 +14,8 @@ interface AccountOptions {
   readonly incoming: (stream: Duplex) => void;
   readonly changed: (state: ConnectState) => void;
   readonly name: string;
+  /** Only the explicitly installed Linux service runs as a headless host. */
+  readonly service?: 'host' | 'manage';
 }
 
 interface Session {
@@ -21,6 +24,7 @@ interface Session {
   readonly account: string;
   readonly root: string;
   confirmed: boolean;
+  sharing?: boolean;
   revoked?: string[];
 }
 
@@ -32,10 +36,12 @@ export class ConnectAccount {
   private state: ConnectState = { phase: 'signed-out', devices: [] };
   private lifetime = new AbortController();
   private session?: Session;
+  private registration?: HostRegistration;
   private current?: Directory;
   private wake?: () => void;
-  private readonly links = new Map<AbortController, string>();
+  private readonly links = new Map<AbortController, { id: string; incoming: boolean }>();
   private saving = Promise.resolve();
+  private consentRevision = 0;
 
   constructor(private readonly options: AccountOptions) {}
   snapshot(): ConnectState { return this.state; }
@@ -47,10 +53,12 @@ export class ConnectAccount {
       const value = await this.options.store.load();
       if (!value || signal.aborted || this.state.phase !== 'signed-out') return;
       const session: Session = JSON.parse(value);
-      if (!validId(session.root) || !opaque(session.token) || typeof session.confirmed !== 'boolean' ||
+      if (!validId(session.root) || !/^(?:github|google):[0-9]+$/.test(session.account) || !opaque(session.token) || typeof session.confirmed !== 'boolean' ||
           fingerprint(new X509Certificate(session.identity.cert).raw) !== session.identity.id) throw new Error();
       this.session = session;
-      this.publish({ phase: 'offline', account: session.account, devices: [] });
+      this.publish({ phase: 'offline', account: session.account, sharing: this.hostRole(session) ? 'paused' : 'off',
+        devices: [{ id: session.identity.id, name: this.options.name, code: comparison(session.identity.id),
+          online: false, local: true, pending: !session.confirmed, host: this.hostRole(session) }] });
       void this.watch(session, signal);
     } catch {
       if (!signal.aborted) this.publish({ phase: 'signed-out', devices: [], error: 'Could not unlock Connect. Check your system keychain.' });
@@ -79,6 +87,11 @@ export class ConnectAccount {
     }
     const session = this.session;
     const current = this.current;
+    if (input.kind === 'set-sharing') {
+      if (!session || this.options.service || session.identity.id !== input.id || typeof input.enabled !== 'boolean')
+        throw new Error('This computer changed.');
+      return this.setSharing(session, input.enabled, signal);
+    }
     if (!session || !current) throw new Error('Sign in before managing access.');
     if (input.kind === 'confirm' && this.state.phase === 'pending' && input.code === this.state.code) {
       const confirmed = { ...session, confirmed: true };
@@ -103,6 +116,40 @@ export class ConnectAccount {
       await this.persist(session);
     }
     this.wake?.();
+  }
+
+  private hostRole(session: Session): 'desktop' | 'server' | null {
+    if (!session.confirmed) return null;
+    if (this.options.service) return this.options.service === 'host' ? 'server' : null;
+    return session.sharing === true ? 'desktop' : null;
+  }
+
+  private async setSharing(session: Session, enabled: boolean, signal: AbortSignal): Promise<void> {
+    if (enabled) {
+      if (this.state.phase !== 'online' || !session.confirmed || !this.current || this.current.self.pending)
+        throw new Error('Approve this computer before sharing.');
+      // Never publish before the permission is saved for this exact identity.
+      const revision = this.consentRevision;
+      await this.persist({ ...session, sharing: true });
+      signal.throwIfAborted();
+      if (revision !== this.consentRevision) return;
+      session.sharing = true;
+      if (this.state.phase === 'online') this.update(session, this.current);
+      else this.publish({ ...this.state, sharing: 'paused' });
+      return;
+    }
+    // Stop first. Neither a slow keychain nor an absent relay can keep a
+    // pending handshake or an authenticated shell alive on this computer.
+    this.consentRevision++;
+    session.sharing = false;
+    this.registration?.set(null);
+    this.publish({ ...this.state, sharing: 'off' });
+    try { await this.persist(session); }
+    catch {
+      // If the previous grant could return on restart, discard the registration.
+      if (session === this.session) await this.logout(true);
+      throw new Error('Could not save access settings.');
+    }
   }
 
   private async login(provider: string, identity: Identity, signal: AbortSignal): Promise<void> {
@@ -140,8 +187,13 @@ export class ConnectAccount {
     this.current = current;
     const pending = current.self.pending || !session.confirmed;
     const devices = current.devices.filter(device => !session.revoked?.includes(device.id));
-    for (const [link, id] of this.links) if (pending || !devices.some(d => d.id === id && !d.pending)) link.abort();
+    for (const [link, peer] of this.links) {
+      if (pending || !devices.some(d => d.id === peer.id && !d.pending && (peer.incoming || d.host))) link.abort();
+    }
+    const role = this.hostRole(session);
+    if (!pending && this.options.service !== 'manage') this.registration?.set(role);
     this.publish({ phase: pending ? 'pending' : 'online', account: session.account, confirmed: session.confirmed,
+      sharing: !pending && role ? (this.registration?.incoming ? 'on' : 'starting') : 'off',
       code: devices.find(d => d.local)?.code, devices: pending ? devices.filter(d => d.local) : devices });
   }
 
@@ -160,6 +212,9 @@ export class ConnectAccount {
         };
         await refresh();
         const socket = relay('watch', session.token, watching);
+        const registration = new HostRegistration(socket, session.identity, session.account);
+        this.registration = registration;
+        watching.addEventListener('abort', () => registration.dispose(), { once: true });
         let dirty = false;
         let wake = new AbortController();
         const changed = () => { dirty = true; wake.abort(); };
@@ -170,10 +225,23 @@ export class ConnectAccount {
         socket.on('open', () => { changed(); });
         socket.on('message', data => {
           try {
-            const { kind, id, ticket } = object(JSON.parse(data.toString()), ['kind', 'id', 'ticket']);
+            if (watching.aborted) return;
+            const { kind, id, ticket, nonce, sequence } = object(JSON.parse(data.toString()), ['kind', 'id', 'ticket', 'nonce', 'sequence']);
             if (kind === 'changed') changed();
-            else if (kind === 'incoming' && validId(id) && opaque(ticket)) {
-              void this.link(id, signal, ticket).then(stream => this.options.incoming(stream)).catch(() => undefined);
+            else if (kind === 'hosting' && typeof nonce === 'string') {
+              registration.challenge(nonce);
+              if (this.state.phase === 'online' && this.options.service !== 'manage') registration.set(this.hostRole(session));
+            } else if (kind === 'published' && typeof sequence === 'number') {
+              registration.acknowledge(sequence);
+              if (this.current) this.update(session, this.current);
+            } else if (kind === 'incoming' && validId(id) && opaque(ticket)) {
+              const permit = registration.incoming;
+              if (permit && this.hostRole(session)) {
+                void this.openLink(id, permit, ticket).then(stream => {
+                  if (permit.aborted || !this.hostRole(session)) stream.destroy();
+                  else this.options.incoming(stream);
+                }).catch(() => undefined);
+              }
             }
           } catch { cycle.abort(); }
         });
@@ -188,10 +256,13 @@ export class ConnectAccount {
         }
       } catch (error) {
         if (!signal.aborted && error instanceof Revoked) { await this.logout(false).catch(() => undefined); return; }
-      } finally { if (!signal.aborted) this.wake = undefined; cycle.abort(); }
+      } finally {
+        if (!signal.aborted) { this.wake = undefined; this.registration = undefined; }
+        cycle.abort();
+      }
       if (signal.aborted) return;
       for (const controller of this.links.keys()) controller.abort();
-      this.publish({ phase: 'offline', account: session.account, devices: this.state.devices.map(d => ({ ...d, online: false })) });
+      this.publish({ phase: 'offline', account: session.account, sharing: this.hostRole(session) ? 'paused' : 'off', devices: this.state.devices.map(d => ({ ...d, online: false })) });
       await delay(backoff * (0.75 + Math.random() / 2), undefined, { signal }).catch(() => undefined);
       backoff = Math.min(30000, backoff * 2);
     }
@@ -199,23 +270,27 @@ export class ConnectAccount {
 
   resume(): void { this.wake?.(); }
 
-  async link(id: string, signal: AbortSignal, ticket?: string): Promise<Duplex> {
+  link(id: string, signal: AbortSignal): Promise<Duplex> { return this.openLink(id, signal); }
+
+  private async openLink(id: string, signal: AbortSignal, ticket?: string): Promise<Duplex> {
     const session = this.session;
     if (!session || this.state.phase !== 'online' || this.links.size >= 16 ||
-        !this.state.devices.some(d => d.id === id && !d.pending && !d.local)) throw new Error('Device unavailable');
+        (ticket !== undefined && (!opaque(ticket) || !this.hostRole(session) || this.registration?.incoming !== signal)) ||
+        !this.state.devices.some(d => d.id === id && !d.pending && !d.local && (ticket !== undefined || d.host && d.online)))
+      throw new Error('Device unavailable');
     const controller = new AbortController();
-    this.links.set(controller, id);
+    this.links.set(controller, { id, incoming: ticket !== undefined });
     const lifetime = AbortSignal.any([signal, controller.signal, this.lifetime.signal]);
     try {
       const stream = await tunnel(session.identity, session.token, id, lifetime, ticket);
-      lifetime.throwIfAborted();
+      if (lifetime.aborted) { stream.destroy(); lifetime.throwIfAborted(); }
       stream.once('close', () => this.links.delete(controller));
       return stream;
     } catch (error) { this.links.delete(controller); throw error; }
   }
 
   private drop(id: string): void {
-    for (const [controller, peer] of this.links) if (peer === id) controller.abort();
+    for (const [controller, peer] of this.links) if (peer.id === id) controller.abort();
   }
 
   private async logout(revoke: boolean): Promise<void> {
@@ -238,5 +313,12 @@ export class ConnectAccount {
     if (results[1].status === 'rejected') throw new Error('Signed out here. Remove this computer from another device when online.');
   }
 
-  dispose(): void { this.lifetime.abort(); this.wake = undefined; }
+  flush(): Promise<void> { return this.saving; }
+
+  dispose(): void {
+    this.registration?.dispose();
+    this.registration = undefined;
+    this.lifetime.abort();
+    this.wake = undefined;
+  }
 }

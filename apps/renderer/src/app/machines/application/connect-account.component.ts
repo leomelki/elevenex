@@ -28,15 +28,28 @@ export class ConnectAccountComponent {
   protected readonly theme = inject(ThemeService).theme;
   protected readonly provider = computed(() => this.state()?.account?.startsWith('github:') ? 'GitHub' : 'Google');
   protected readonly accountNumber = computed(() => this.state()?.account?.split(':')[1]);
+  readonly sharing = computed(() => {
+    const state = this.state();
+    if (!state || (state.phase !== 'online' && state.phase !== 'offline')) return null;
+    const device = state.devices.find(d => d.local && !d.pending);
+    if (!device) return null;
+    const mode = state.sharing ?? 'off';
+    return {
+      device, mode,
+      action: { kind: 'set-sharing', id: device.id, enabled: mode === 'off' } as const,
+      label: mode === 'off' ? 'Add this computer' : 'Stop sharing',
+      disabled: this.busy() || (mode === 'off' && state.phase !== 'online'),
+    };
+  });
   // Keep presence updates from reordering rows. Requests stay above trusted machines.
   protected readonly devices = computed(() => {
-    const devices = this.state()?.devices ?? [];
+    const devices = this.state()?.devices.filter(d => !d.local) ?? [];
     return [...devices.filter(d => d.pending), ...devices.filter(d => !d.pending)];
   });
   protected readonly duplicateNames = computed(() => {
     const seen = new Set<string>();
     const repeated = new Set<string>();
-    for (const { name } of this.devices()) {
+    for (const { name } of this.state()?.devices ?? []) {
       if (seen.has(name)) repeated.add(name);
       seen.add(name);
     }
@@ -120,8 +133,24 @@ export class ConnectAccountComponent {
     else this.active.set(false);
   }
 
+  async changeSharing(action: Extract<ConnectAction, { kind: 'set-sharing' }>, origin: EventTarget | null): Promise<void> {
+    if (!(origin instanceof HTMLElement)) return;
+    const control = this.sharing();
+    if (!control || control.disabled || action.id !== control.action.id || action.enabled !== control.action.enabled) return;
+    const fromHome = !this.active();
+    await this.run(action);
+    if (!fromHome || this.destroy.destroyed || this.active()) return;
+    // Failed keychain writes may sign this computer out, removing the Home
+    // action itself. Still show the recovery message in the Account dialog.
+    const failure = this.failure();
+    if (failure || this.state()?.error) {
+      this.show(origin.isConnected && !origin.closest('[inert]') ? origin : null);
+      this.failure.set(failure);
+    }
+  }
+
   protected async run(action: ConnectAction): Promise<void> {
-    if (!this.active() || this.busy()) return;
+    if ((!this.active() && action.kind !== 'set-sharing') || this.busy()) return;
     const state = this.state();
     if (!state) return;
     if (action.kind === 'approve' || action.kind === 'revoke') {
@@ -140,7 +169,9 @@ export class ConnectAccountComponent {
       await this.connection.connectAction(action);
     } catch {
       if (this.destroy.destroyed) return;
-      if (action.kind === 'sign-out' && this.state()?.phase === 'signed-out') {
+      if (action.kind === 'set-sharing') {
+        if (action.id === this.sharing()?.device.id) this.failure.set('Couldn’t update sharing. Check your connection and try again.');
+      } else if (action.kind === 'sign-out' && this.state()?.phase === 'signed-out') {
         this.failure.set('Sign-out could not be verified. Revoke this computer from a trusted machine and check the system keychain.');
       } else if (state.account === this.state()?.account && state.phase === this.state()?.phase) {
         this.failure.set('Check your connection and try again.');

@@ -5,6 +5,7 @@ import { grantRoot, pairingCode, validId } from './identity';
 interface Entry {
   readonly id: string;
   readonly name: string;
+  readonly host: ConnectDevice['host'];
   readonly grant: string | null;
   readonly pending: boolean;
   readonly online: boolean;
@@ -23,12 +24,13 @@ export function directory(input: unknown, local: string, pin?: { account: string
   const items = value['devices'];
   if (!/^(google|github):[0-9]+$/.test(account) || !Array.isArray(items) || !items.length || items.length > 32) throw new Error('Invalid directory');
   const entries = items.map((item: unknown): Entry => {
-    const { id, name, grant, pending, online } = object(item, ['id', 'name', 'grant', 'pending', 'online']);
+    const { id, name, grant, pending, online, host } = object(item, ['id', 'name', 'grant', 'pending', 'online', 'host']);
+    if (host != null && (pending || host !== 'desktop' && host !== 'server')) throw new Error('Invalid host role');
     if (!validId(id) || typeof pending !== 'boolean' || typeof online !== 'boolean' ||
         (grant !== null && (typeof grant !== 'string' || pending))) throw new Error('Invalid device');
     const label = text(name, 160);
     if (/[\p{Cc}\p{Cf}]/u.test(label)) throw new Error('Invalid device name');
-    return { id, name: label, grant, pending, online };
+    return { id, name: label, grant, pending, host: host ?? null, online: !!host && online };
   });
   const self = entries.find(entry => entry.id === local);
   if (!self || new Set(entries.map(entry => entry.id)).size !== entries.length) throw new Error('Unexpected directory');
@@ -40,7 +42,7 @@ export function directory(input: unknown, local: string, pin?: { account: string
     root = signer;
   }
   if (!root || (pin && (account !== pin.account || root !== pin.root))) throw new Error('Account identity changed');
-  const devices = entries.map(({ id, name, pending, online }) =>
-    ({ id, name, pending, online, local: id === local, code: pairingCode(account, root, id) }));
+  const devices = entries.map(({ id, name, pending, host, online }) =>
+    ({ id, name, pending, host, online, local: id === local, code: pairingCode(account, root, id) }));
   return { account, root, self, devices };
 }

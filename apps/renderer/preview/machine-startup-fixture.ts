@@ -50,7 +50,7 @@ export class MachineStartupFixture {
   previewConnect(connect: ConnectState): void {
     const hosts = this.state.hosts.filter(host => !host.connect);
     if (connect.phase === 'online' || connect.phase === 'offline') {
-      for (const device of connect.devices) if (!device.local && !device.pending) {
+      for (const device of connect.devices) if (!device.local && !device.pending && device.host) {
         hosts.push({ id: device.id, name: device.name, host: 'connect.invalid', connect: { online: device.online } });
       }
     }
@@ -62,6 +62,15 @@ export class MachineStartupFixture {
     const current = this.state.connect;
     if (!current) throw new Error('Enable Connect preview first');
     switch (action.kind) {
+      case 'set-sharing': {
+        const self = current.devices.find(device => device.local && !device.pending);
+        if (!self || action.id !== self.id || (action.enabled && current.phase !== 'online')) throw new Error('Invalid sharing request');
+        this.previewConnect({
+          ...current, sharing: action.enabled ? 'on' : 'off', error: undefined,
+          devices: current.devices.map(device => device.local ? { ...device, host: action.enabled ? 'desktop' : null, online: action.enabled } : device),
+        });
+        break;
+      }
       case 'enroll': this.previewConnect({ ...current, enrollment: { id: action.id, code: '91DE-8382-16CC-0843' } }); break;
       case 'cancel-enrollment': this.previewConnect({ ...current, enrollment: undefined }); break;
       case 'sign-in': this.previewConnect({ phase: 'signing-in', code: 'A48D-815E-734A-C12F', devices: [] }); break;
@@ -73,7 +82,8 @@ export class MachineStartupFixture {
           this.state = { ...this.state, hosts: this.state.hosts.map(host =>
             host.id === current.enrollment?.id ? { ...host, linkedDevice: action.id } : host) };
         }
-        this.previewConnect({ ...current, enrollment: undefined, devices: current.devices.map(device => device.id === action.id ? { ...device, pending: false } : device) });
+        this.previewConnect({ ...current, enrollment: undefined, devices: current.devices.map(device => device.id === action.id
+          ? { ...device, pending: false, host: current.enrollment?.code === action.code ? 'server' : null } : device) });
         break;
     }
     return this.state;

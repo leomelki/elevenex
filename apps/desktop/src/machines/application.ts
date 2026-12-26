@@ -42,7 +42,7 @@ export class MachineApplication {
   async connectAction(windowId: number, action: import('@elevenex/shared').ConnectAction): Promise<MachineState> {
     this.snapshot(windowId);
     if (!this.account) throw new Error('Connect unavailable');
-    await this.account.action(action);
+    await this.account.action(action, windowId);
     return this.snapshot(windowId);
   }
 
