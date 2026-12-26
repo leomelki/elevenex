@@ -1,6 +1,6 @@
 import { ConnectWorkspace } from "./workspace";
 import { DeviceDirectory } from "./directory";
-import { safeStorage, shell } from "electron";
+import { clipboard, safeStorage, shell } from "electron";
 import { readFile, writeFile, rm } from "node:fs/promises";
 import { handleForWindow, type TrustedSender } from "../ipc";
 import type { BackendManager } from "../backend/manager";
@@ -14,6 +14,7 @@ export async function registerConnect(
 ) {
   const workspaces = new Map<number, ConnectWorkspace>();
   function reset(windowId: number) {
+    if (login?.windowId === windowId) login.controller.abort();
     workspaces.get(windowId)?.close();
     workspaces.delete(windowId);
   }
@@ -23,7 +24,11 @@ export async function registerConnect(
   let directory: DeviceDirectory | undefined;
   let host: ReturnType<typeof connectHost> | undefined;
   let secret = "";
-  let login: AbortController | undefined;
+  let login: {
+    windowId: number;
+    controller: AbortController;
+    link?: Promise<string | null>;
+  } | undefined;
   let busy = false;
   const lifetime = new AbortController();
   const secure = async () =>
@@ -122,10 +127,23 @@ export async function registerConnect(
       return machines;
     },
   );
+  const stopCopy = handleForWindow(
+    "connect:copy-sign-in-link",
+    trusted,
+    async (windowId, ...args) => {
+      const current = login;
+      if (args.length || current?.windowId !== windowId || !current.link)
+        throw Error("No pending sign-in");
+      const url = await current.link;
+      if (!url || current.controller.signal.aborted || !current.link)
+        throw Error("Sign-in expired");
+      await clipboard.writeText(url);
+    },
+  );
   const stop = handleForWindow(
     "connect:access",
     trusted,
-    async (_window, ...args) => {
+    async (windowId, ...args) => {
       const [action] = args;
       if (
         args.length !== 1 ||
@@ -133,7 +151,7 @@ export async function registerConnect(
       )
         throw Error("Invalid access request");
       if (action === "cancel") {
-        login?.abort();
+        if (login?.windowId === windowId) login.controller.abort();
         return "cancelled";
       }
       if (busy) throw Error("Sign-in in progress");
@@ -154,15 +172,23 @@ export async function registerConnect(
         }
         if (action === "google" || action === "github") {
           if (host) throw Error("Already signed in");
-          login = new AbortController();
-          const key = await enroll(action, login.signal, (url) =>
-            shell.openExternal(url),
-          );
-          if (!login.signal.aborted && (await secure()))
+          const controller = new AbortController();
+          // A copy request can arrive before the account service returns the URL.
+          let ready!: (url: string | null) => void;
+          login = { windowId, controller, link: new Promise(resolve => { ready = resolve; }) };
+          const key = await enroll(action, controller.signal, async (url) => {
+            ready(url);
+            // A failed or stalled browser launch must leave the callback alive.
+            void shell.openExternal(url).catch(() => undefined);
+          }).finally(() => {
+            ready(null);
+            if (login) login.link = undefined;
+          });
+          if (!controller.signal.aborted && (await secure()))
             await writeFile(file, await safeStorage.encryptStringAsync(key), {
               mode: 0o600,
             });
-          if (login.signal.aborted) {
+          if (controller.signal.aborted) {
             await rm(file, { force: true });
             await deviceRequest("logout", {}, lifetime.signal, key).catch(
               () => undefined,
@@ -173,7 +199,7 @@ export async function registerConnect(
         }
         return host ? (host.online() ? "online" : "waiting") : "off";
       } catch (error) {
-        if (login?.signal.aborted) return "cancelled";
+        if (login?.controller.signal.aborted) return "cancelled";
         throw error;
       } finally {
         login = undefined;
@@ -186,11 +212,12 @@ export async function registerConnect(
     dispose() {
       resetAll();
       stopClose();
+      stopCopy();
       stopWorkspace();
       stop();
       stopOpen();
       stopDirectory();
-      login?.abort();
+      login?.controller.abort();
       lifetime.abort();
       host?.stop();
     },

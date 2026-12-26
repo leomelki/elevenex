@@ -17,7 +17,20 @@
       @if (signingIn()) {
         <div class="waiting" role="status">
           <ex-progress-line label="Waiting for sign-in" />
-          <span>Continue in your browser</span>
+          @if (copyState() === 'hidden') {
+            <span>Continue in your browser</span>
+          } @else {
+            <button exButton size="sm" (click)="copyLink()"
+              [attr.aria-disabled]="copyState() === 'copying' || copyState() === 'copied'">
+              <ex-icon [name]="copyState() === 'copied' ? 'check' : 'copy'" />
+              @switch (copyState()) {
+                @case ('copying') { Copying… }
+                @case ('copied') { Copied }
+                @case ('failed') { Retry copy }
+                @default { Copy sign-in link }
+              }
+            </button>
+          }
           <button exButton size="sm" variant="ghost" (click)="close()">Cancel</button>
         </div>
       }

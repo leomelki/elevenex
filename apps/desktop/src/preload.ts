@@ -136,6 +136,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   connectOpenMachine: id => invoke('connect:open-machine', id),
   connectDirectory: () => invoke('connect:directory'),
   connectAccess: action => invoke('connect:access', action),
+  connectCopySignInLink: () => invoke('connect:copy-sign-in-link'),
   backendClientState: () => invoke('backend-client:state'),
   backendInfo: (scopeId) => invoke('backend-client:info', scopeId),
   workspaceClosePreview: (scopeId, taskId) => invoke('workspace:close-preview', scopeId, taskId),

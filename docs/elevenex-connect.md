@@ -4,6 +4,8 @@
 
 Select **Sign in** on Machines or in the workspace title bar on the computer that runs your agents. Continue with Google or GitHub in your system browser. Elevenex uses your computer's name and adds it to Machines automatically. Leave the app running and the computer awake.
 
+If the browser doesn’t open, select **Copy sign-in link** after three seconds and paste it into a browser on the same computer. Keep this one-time link private.
+
 On Machines, **Elevenex account** lists your other computers and servers. Choose an online row to open the remote workspace inside the desktop app. The title bar and Machines button take you back. Local and SSH cards keep their existing launch behavior.
 
 Select a project, active task and existing session. You can read conversations and send text prompts with the agent's existing permissions. If delivery is uncertain, check the latest messages before sending again.

@@ -58,6 +58,7 @@ export class MachineConnectionService {
     return link('workspace');
   }
   directory() { return this.bridge.connectDirectory(); }
+  copySignInLink() { return this.bridge.connectCopySignInLink(); }
   access(action: 'status' | 'disable' | 'google' | 'github' | 'cancel') { return this.bridge.connectAccess(action); }
   async disconnect(): Promise<void> { await this.bridge.disconnectRemote(); await this.refresh(); }
   /** macOS: the Local Network privacy pane; the paused connection resumes once access is allowed. */

@@ -27,6 +27,9 @@ export class DesktopAccountComponent {
   readonly devices = signal<readonly AccountMachine[]>([]);
   readonly pending = signal<Action | null>(null);
   readonly signingIn = computed(() => this.pending() === 'google' || this.pending() === 'github');
+  protected readonly copyState = signal<'hidden' | 'ready' | 'copying' | 'copied' | 'failed'>('hidden');
+  private copyTimer?: ReturnType<typeof setTimeout>;
+  private copyRequest?: Promise<void>;
   readonly error = signal('');
   readonly offline = signal(false);
   private readonly loaded = signal(false);
@@ -123,19 +126,44 @@ export class DesktopAccountComponent {
   }
 
   private cancelLogin(): void {
+    this.resetCopy();
     if (this.signingIn()) void this.connection.access('cancel').catch(() => undefined);
+  }
+
+  private resetCopy(): void {
+    clearTimeout(this.copyTimer);
+    this.copyRequest = undefined;
+    this.copyState.set('hidden');
+  }
+
+  protected async copyLink(): Promise<void> {
+    if (this.copyState() !== 'ready' && this.copyState() !== 'failed') return;
+    this.copyState.set('copying');
+    const request = this.copyRequest = this.connection.copySignInLink();
+    try {
+      await request;
+      if (this.copyRequest !== request) return;
+      this.copyState.set('copied');
+      this.copyTimer = setTimeout(() => this.copyState.set('ready'), 2000);
+    } catch {
+      if (this.copyRequest === request) this.copyState.set('failed');
+    }
   }
 
   async run(action: Action): Promise<void> {
     if (this.pending()) return;
     this.pending.set(action);
     this.error.set('');
+    if (this.signingIn()) {
+      this.copyTimer = setTimeout(() => this.copyState.set('ready'), 3000);
+    }
     try {
       const state = await this.connection.access(action);
       if (state !== 'cancelled') this.linked.set(state !== 'off');
     } catch {
       this.error.set(this.signingIn() ? 'Couldn’t sign in. Try again.' : 'Account unavailable. Try again.');
     } finally {
+      this.resetCopy();
       this.pending.set(null);
     }
   }
