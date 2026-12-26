@@ -4,8 +4,6 @@ import type { BackendClientState, BackendInfo, BackendResult, MachineState } fro
 
 describe('IPC bridge contract', () => {
   it('keeps the public API arguments and replies typed', () => {
-    expectTypeOf<ReturnType<ElevenexBridge['onConnectState']>>().toEqualTypeOf<() => void>();
-    expectTypeOf<ElevenexBridge['connectCopySignInLink']>().toEqualTypeOf<() => Promise<void>>();
     expectTypeOf<Parameters<NonNullable<ElevenexBridge['taskBrowserPreview']>>>().toEqualTypeOf<[scopeId: string, taskId: number]>();
     expectTypeOf<ReturnType<NonNullable<ElevenexBridge['taskBrowserPreview']>>>().toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').TaskBrowserPreview>>>();
     expectTypeOf<Parameters<ElevenexBridge['codePresent']>>().toEqualTypeOf<[target: import('@elevenex/shared').CodeTarget, presentation: import('@elevenex/shared').CodePresentation]>();

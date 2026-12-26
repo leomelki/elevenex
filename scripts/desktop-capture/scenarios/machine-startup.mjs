@@ -122,12 +122,7 @@ export default async function* (capture) {
   await capture.press('Escape');
   await capture.waitFor(() => !document.querySelector('.ex-modal-layer:not([inert]) ex-add-machine'));
   assert.equal(await capture.evaluate(() => document.activeElement?.textContent?.trim()), 'Add a server');
-  await capture.click('ex-machine-home footer button:last-child');
-  await capture.waitFor(() => document.querySelector('.ex-modal-layer:not([inert]) .pairing'));
-  yield { name: 'startup-pairing-capability-narrow', inspect: ['.pairing'] };
-  await capture.press('Escape');
-  await capture.waitFor(() => !document.querySelector('.ex-modal-layer:not([inert]) .pairing'));
-  assert.equal(await capture.evaluate(() => document.activeElement?.textContent?.trim()), 'Pair a computer');
+  assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-machine-home footer button').length), 1);
   yield { name: 'startup-machines-dark-narrow', inspect: ['ex-machine-home', 'ex-title-bar'] };
   const narrowHome = await homeGeometry(capture);
   await capture.click('[data-machine="server-1"]');
