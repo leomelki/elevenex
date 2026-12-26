@@ -153,28 +153,8 @@ export interface InvokeContracts {
   'task-browser:layout': { args: [scopeId: string, taskId: number, input: TaskBrowserLayout]; result: void };
   'task-browser:hide': { args: [scopeId: string, taskId: number]; result: void };
   'task-browser:deactivate': { args: [scopeId: string, taskId: number]; result: void };
-  'session-chat:agent': { args: [scopeId: string, input: SessionChatAgentRead]; result: BackendResult<SessionChatAgentPage> };
-  'session-chat:upload': { args: [scopeId: string, input: ChatAttachmentUpload]; result: BackendResult<ChatAttachmentReceipt> };
-  'session-chat:catalog': { args: [scopeId: string, input: SessionChatCatalogRead]; result: BackendResult<SessionChatCatalog> };
-  'session-chat:slash': { args: [scopeId: string, input: SessionChatSlashRead]; result: BackendResult<SessionChatSlashReply> };
-  'session-chat:changes': { args: [scopeId: string, input: SessionChatChangesRead]; result: BackendResult<SessionChatChangesPage> };
-  'task-review:list': { args: [scopeId: string, input: TaskReviewRead]; result: BackendResult<TaskReviewPage> };
-  'task-review:file': { args: [scopeId: string, input: TaskReviewFileRead]; result: BackendResult<TaskReviewFilePage> };
-  'task-review:cancel': { args: [scopeId: string, requestId: string]; result: void };
   'task-review:open-window': { args: [scopeId: string, context: TaskReviewWindowContext]; result: void };
   'task-review:window': { args: [scopeId: string]; result: TaskReviewWindowContext | null };
-  'session-chat:read': { args: [scopeId: string, input: SessionChatRead]; result: BackendResult<SessionChatPage> };
-  'session-chat:watch': { args: [scopeId: string, input: SessionChatWatch]; result: BackendResult<{ readonly accepted: true }> };
-  'session-chat:unwatch': { args: [scopeId: string, watchId: string]; result: void };
-  'session-chat:acknowledge': { args: [scopeId: string, watchId: string, delivery: number]; result: void };
-  'session-chat:turn-work': { args: [scopeId: string, input: SessionChatTurnWorkRead]; result: BackendResult<SessionChatTurnWorkReply> };
-  'session-chat:tool-details': { args: [scopeId: string, input: SessionChatToolDetailsRead]; result: BackendResult<SessionChatToolDetailsReply> };
-  'session-chat:delivery': { args: [scopeId: string, input: SessionChatDeliveryRead]; result: BackendResult<SessionChatDelivery> };
-  'session-chat:command': { args: [scopeId: string, input: SessionChatCommand]; result: BackendResult<SessionChatCommandReply> };
-  'session-chat:cancel': { args: [scopeId: string, requestId: string]; result: void };
-  'session-chat:media': { args: [scopeId: string, input: SessionChatMediaRead]; result: BackendResult<SessionChatMedia> };
-  'session-chat:content': { args: [scopeId: string, input: SessionChatContentRead]; result: BackendResult<SessionChatContent> };
-  'session-chat:prompt-edit': { args: [scopeId: string, input: SessionChatPromptEditRead]; result: BackendResult<SessionChatPromptEdit> };
   'session-chat:draft-read': { args: [expected: EnvironmentSelection, target: SessionChatDraftTarget]; result: SessionChatDraftSnapshot };
   'session-chat:draft-save': { args: [expected: EnvironmentSelection, identity: string, edit: SessionChatDraftEdit]; result: void };
   'machines:state': { args: []; result: MachineState };
@@ -199,44 +179,8 @@ export interface InvokeContracts {
   'backend:retry': { args: []; result: BackendStatus };
   'backend:restart': { args: []; result: BackendStatus };
   'backend-client:state': { args: []; result: BackendClientState };
-  'backend-client:info': { args: [scopeId: string]; result: BackendResult<BackendInfo> };
-  'workspace:close-preview': { args: [scopeId: string, taskId: number]; result: BackendResult<WorkspaceClosePreview> };
-  'workspace:commit-preview': { args: [scopeId: string, query: WorkspaceCommitQuery]; result: BackendResult<WorkspaceCommitPreview> };
-  'workspace:git': { args: [scopeId: string, taskId: number]; result: BackendResult<WorkspaceGitSummary> };
-  'workspace:git-action': { args: [scopeId: string, input: WorkspaceGitAction]; result: BackendResult<WorkspaceGitSummary> };
-  'workspace:restore-project': { args: [scopeId: string, projectId: number]; result: BackendResult<{ readonly accepted: true }> };
-  'workspace:delete-project': { args: [scopeId: string, projectId: number]; result: BackendResult<{ readonly accepted: true }> };
   'workspace:waiting-read': { args: [expected: EnvironmentSelection]; result: WaitingWritingSnapshot };
   'workspace:waiting-save': { args: [expected: EnvironmentSelection, identity: string, input: WaitingWriting]; result: void };
-  'workspace:wait': { args: [scopeId: string, input: WorkspaceRevisionWait]; result: BackendResult<WorkspaceRevision> };
-  'workspace:cancel-wait': { args: [scopeId: string, requestId: string]; result: void };
-  'workspace:revision': { args: [scopeId: string]; result: BackendResult<WorkspaceRevision> };
-  'workspace:projects': { args: [scopeId: string, input: WorkspacePageQuery]; result: BackendResult<WorkspaceProjectPage> };
-  'workspace:project-name-availability': { args: [scopeId: string, name: string]; result: BackendResult<{ readonly available: boolean }> };
-  'workspace:project': { args: [scopeId: string, input: number]; result: BackendResult<WorkspaceProjectDetail> };
-  'workspace:tasks': { args: [scopeId: string, input: WorkspaceTaskQuery]; result: BackendResult<WorkspacePage<WorkspaceTask>> };
-  'workspace:search-tasks': { args: [scopeId: string, input: WorkspaceTaskSearch]; result: BackendResult<readonly WorkspaceTaskMatch[]> };
-  'workspace:task-request': { args: [scopeId: string, input: { readonly repoId: number; readonly requestId: string }]; result: BackendResult<{ readonly task: WorkspaceTask | null }> };
-  'workspace:task': { args: [scopeId: string, input: number]; result: BackendResult<WorkspaceTask> };
-  'workspace:sessions': { args: [scopeId: string, input: WorkspaceSessionQuery]; result: BackendResult<WorkspaceSessionPage> };
-  'workspace:create-project': { args: [scopeId: string, input: WorkspaceCreateProject]; result: BackendResult<WorkspaceProjectDetail> };
-  'workspace:create-task': { args: [scopeId: string, input: WorkspaceCreateTask]; result: BackendResult<WorkspaceTask> };
-  'workspace:delete-session': { args: [scopeId: string, input: WorkspaceDeleteSession]; result: BackendResult<{ readonly accepted: true }> };
-  'workspace:archive-session': { args: [scopeId: string, input: WorkspaceArchiveSession]; result: BackendResult<{ readonly accepted: true }> };
-  'workspace:move-session': { args: [scopeId: string, input: WorkspaceMoveSession]; result: BackendResult<WorkspaceSession> };
-  'workspace:restore-session': { args: [scopeId: string, input: WorkspaceRestoreSession]; result: BackendResult<WorkspaceSession> };
-  'workspace:create-session': { args: [scopeId: string, input: WorkspaceCreateSession]; result: BackendResult<WorkspaceSession> };
-  'workspace:rename-task': { args: [scopeId: string, input: WorkspaceRenameTask]; result: BackendResult<WorkspaceTask> };
-  'workspace:keep-task-open': { args: [scopeId: string, taskId: number]; result: BackendResult<WorkspaceTask> };
-  'workspace:finish-task': { args: [scopeId: string, input: WorkspaceFinishTask]; result: BackendResult<WorkspaceTask> };
-  'workspace:retry-task': { args: [scopeId: string, taskId: number, recovery?: WorkspaceTaskRecovery, savedCommit?: string]; result: BackendResult<WorkspaceTask> };
-  'workspace:reopen-task': { args: [scopeId: string, input: number]; result: BackendResult<WorkspaceTask> };
-  'workspace:update-project': { args: [scopeId: string, input: WorkspaceUpdateProject]; result: BackendResult<WorkspaceProjectDetail> };
-  'workspace:archive-project': { args: [scopeId: string, input: number]; result: BackendResult<{ readonly accepted: true }> };
-  'workspace:set-stage': { args: [scopeId: string, input: WorkspaceSetStage]; result: BackendResult<WorkspaceTask> };
-  'workspace:branches': { args: [scopeId: string, input: WorkspaceBranchQuery]; result: BackendResult<readonly WorkspaceBranch[]> };
-  'workspace:add-repository': { args: [scopeId: string, input: WorkspaceAddRepository]; result: BackendResult<WorkspaceProjectDetail> };
-  'workspace:folders': { args: [scopeId: string, input: WorkspaceFolderQuery]; result: BackendResult<readonly WorkspaceFolder[]> };
   'remote:hosts': { args: []; result: readonly RemoteHost[] };
   'remote:choose-file': { args: [kind: 'identity' | 'config']; result: string | null };
   'remote:save-host': { args: [host: RemoteHostInput, id: string | null]; result: RemoteHost };
@@ -266,7 +210,6 @@ export interface InvokeContracts {
 export interface EventContracts {
   'task-app:frame': TaskAppFrame;
   'task-app:closed': TaskAppClosed;
-  'session-chat:stream': SessionChatStreamEvent;
   'task-terminal:stream': TaskTerminalStreamEvent;
   'code:exit-requested': CodeTarget;
   'code:changed': { readonly target: CodeTarget; readonly state: CodeSurfaceState };
@@ -366,29 +309,8 @@ export interface ElevenexBridge {
   taskBrowserHide(scopeId: string, taskId: number): Promise<void>;
   taskBrowserDeactivate(scopeId: string, taskId: number): Promise<void>;
   onTaskBrowserChanged(listener: (state: TaskBrowserState) => void): () => void;
-  sessionChatUpload(scopeId: string, input: ChatAttachmentUpload): Promise<BackendResult<ChatAttachmentReceipt>>;
-  sessionChatCatalog(scopeId: string, input: SessionChatCatalogRead): Promise<BackendResult<SessionChatCatalog>>;
-  sessionChatSlash(scopeId: string, input: SessionChatSlashRead): Promise<BackendResult<SessionChatSlashReply>>;
-  sessionChatChanges(scopeId: string, input: SessionChatChangesRead): Promise<BackendResult<SessionChatChangesPage>>;
-  taskReviewList?(scopeId: string, input: TaskReviewRead): Promise<BackendResult<TaskReviewPage>>;
-  taskReviewFile?(scopeId: string, input: TaskReviewFileRead): Promise<BackendResult<TaskReviewFilePage>>;
-  taskReviewCancel?(scopeId: string, requestId: string): Promise<void>;
   taskReviewOpenWindow?(scopeId: string, context: TaskReviewWindowContext): Promise<void>;
   taskReviewWindow?(scopeId: string): Promise<TaskReviewWindowContext | null>;
-  sessionChatRead(scopeId: string, input: SessionChatRead): Promise<BackendResult<SessionChatPage>>;
-  sessionChatWatch(scopeId: string, input: SessionChatWatch): Promise<BackendResult<{ readonly accepted: true }>>;
-  sessionChatUnwatch(scopeId: string, watchId: string): Promise<void>;
-  sessionChatAcknowledge(scopeId: string, watchId: string, delivery: number): Promise<void>;
-  onSessionChatStream(listener: (event: SessionChatStreamEvent) => void): () => void;
-  sessionChatTurnWork(scopeId: string, input: SessionChatTurnWorkRead): Promise<BackendResult<SessionChatTurnWorkReply>>;
-  sessionChatToolDetails(scopeId: string, input: SessionChatToolDetailsRead): Promise<BackendResult<SessionChatToolDetailsReply>>;
-  sessionChatDelivery(scopeId: string, input: SessionChatDeliveryRead): Promise<BackendResult<SessionChatDelivery>>;
-  sessionChatCommand(scopeId: string, input: SessionChatCommand): Promise<BackendResult<SessionChatCommandReply>>;
-  sessionChatCancel(scopeId: string, requestId: string): Promise<void>;
-  sessionChatMedia(scopeId: string, input: SessionChatMediaRead): Promise<BackendResult<SessionChatMedia>>;
-  sessionChatAgent(scopeId: string, input: SessionChatAgentRead): Promise<BackendResult<SessionChatAgentPage>>;
-  sessionChatContent(scopeId: string, input: SessionChatContentRead): Promise<BackendResult<SessionChatContent>>;
-  sessionChatPromptEdit(scopeId: string, input: SessionChatPromptEditRead): Promise<BackendResult<SessionChatPromptEdit>>;
   sessionChatDraftRead(expected: EnvironmentSelection, target: SessionChatDraftTarget): Promise<SessionChatDraftSnapshot>;
   sessionChatDraftSave(expected: EnvironmentSelection, identity: string, edit: SessionChatDraftEdit): Promise<void>;
   readonly platform: DesktopPlatform;
@@ -419,48 +341,12 @@ export interface ElevenexBridge {
   restartBackend(): Promise<BackendStatus>;
   onBackendChanged(listener: (status: BackendStatus) => void): () => void;
   backendClientState(): Promise<BackendClientState>;
-  backendInfo(scopeId: string): Promise<BackendResult<BackendInfo>>;
-  workspaceClosePreview(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceClosePreview>>;
-  workspaceCommitPreview(scopeId: string, query: WorkspaceCommitQuery): Promise<BackendResult<WorkspaceCommitPreview>>;
-  workspaceGit(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceGitSummary>>;
-  workspaceGitAction(scopeId: string, input: WorkspaceGitAction): Promise<BackendResult<WorkspaceGitSummary>>;
-  workspaceRestoreProject(scopeId: string, projectId: number): Promise<BackendResult<{ readonly accepted: true }>>;
-  workspaceDeleteProject(scopeId: string, projectId: number): Promise<BackendResult<{ readonly accepted: true }>>;
   workspaceWaitingRead(expected: EnvironmentSelection): Promise<WaitingWritingSnapshot>;
   workspaceWaitingSave(expected: EnvironmentSelection, identity: string, input: WaitingWriting): Promise<void>;
-  workspaceWait(scopeId: string, input: WorkspaceRevisionWait): Promise<BackendResult<WorkspaceRevision>>;
-  workspaceCancelWait(scopeId: string, requestId: string): Promise<void>;
   taskArtefactList(scopeId: string, taskId: number, after?: number): Promise<BackendResult<TaskArtefactPage>>;
   taskArtefactVersions(scopeId: string, taskId: number, id: string, after?: number): Promise<BackendResult<TaskArtefactPage>>;
   taskArtefactOpen(scopeId: string, address: TaskArtefactAddress, requestId: string): Promise<BackendResult<TaskArtefactView>>;
   taskArtefactRelease(scopeId: string, requestId: string): Promise<void>;
-  workspaceRevision(scopeId: string): Promise<BackendResult<WorkspaceRevision>>;
-  workspaceProjects(scopeId: string, input: WorkspacePageQuery): Promise<BackendResult<WorkspaceProjectPage>>;
-  workspaceProjectNameAvailability(scopeId: string, name: string): Promise<BackendResult<{ readonly available: boolean }>>;
-  workspaceProject(scopeId: string, input: number): Promise<BackendResult<WorkspaceProjectDetail>>;
-  workspaceTasks(scopeId: string, input: WorkspaceTaskQuery): Promise<BackendResult<WorkspacePage<WorkspaceTask>>>;
-  workspaceSearchTasks?(scopeId: string, input: WorkspaceTaskSearch): Promise<BackendResult<readonly WorkspaceTaskMatch[]>>;
-  workspaceTaskRequest(scopeId: string, input: { readonly repoId: number; readonly requestId: string }): Promise<BackendResult<{ readonly task: WorkspaceTask | null }>>;
-  workspaceTask(scopeId: string, input: number): Promise<BackendResult<WorkspaceTask>>;
-  workspaceSessions(scopeId: string, input: WorkspaceSessionQuery): Promise<BackendResult<WorkspaceSessionPage>>;
-  workspaceCreateProject(scopeId: string, input: WorkspaceCreateProject): Promise<BackendResult<WorkspaceProjectDetail>>;
-  workspaceCreateTask(scopeId: string, input: WorkspaceCreateTask): Promise<BackendResult<WorkspaceTask>>;
-  workspaceDeleteSession(scopeId: string, input: WorkspaceDeleteSession): Promise<BackendResult<{ readonly accepted: true }>>;
-  workspaceArchiveSession(scopeId: string, input: WorkspaceArchiveSession): Promise<BackendResult<{ readonly accepted: true }>>;
-  workspaceMoveSession(scopeId: string, input: WorkspaceMoveSession): Promise<BackendResult<WorkspaceSession>>;
-  workspaceRestoreSession(scopeId: string, input: WorkspaceRestoreSession): Promise<BackendResult<WorkspaceSession>>;
-  workspaceCreateSession(scopeId: string, input: WorkspaceCreateSession): Promise<BackendResult<WorkspaceSession>>;
-  workspaceRenameTask(scopeId: string, input: WorkspaceRenameTask): Promise<BackendResult<WorkspaceTask>>;
-  workspaceKeepTaskOpen(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceTask>>;
-  workspaceFinishTask(scopeId: string, input: WorkspaceFinishTask): Promise<BackendResult<WorkspaceTask>>;
-  workspaceRetryTask(scopeId: string, taskId: number, recovery?: WorkspaceTaskRecovery, savedCommit?: string): Promise<BackendResult<WorkspaceTask>>;
-  workspaceReopenTask(scopeId: string, input: number): Promise<BackendResult<WorkspaceTask>>;
-  workspaceUpdateProject(scopeId: string, input: WorkspaceUpdateProject): Promise<BackendResult<WorkspaceProjectDetail>>;
-  workspaceArchiveProject(scopeId: string, input: number): Promise<BackendResult<{ readonly accepted: true }>>;
-  workspaceSetStage(scopeId: string, input: WorkspaceSetStage): Promise<BackendResult<WorkspaceTask>>;
-  workspaceBranches(scopeId: string, input: WorkspaceBranchQuery): Promise<BackendResult<readonly WorkspaceBranch[]>>;
-  workspaceAddRepository(scopeId: string, input: WorkspaceAddRepository): Promise<BackendResult<WorkspaceProjectDetail>>;
-  workspaceFolders(scopeId: string, input: WorkspaceFolderQuery): Promise<BackendResult<readonly WorkspaceFolder[]>>;
   onBackendClientChanged(listener: (state: BackendClientState) => void): () => void;
   remoteHosts(): Promise<readonly RemoteHost[]>;
   chooseRemoteSshFile(kind: 'identity' | 'config'): Promise<string | null>;
@@ -491,3 +377,74 @@ export type { BrowserHumanCommand, BrowserHumanRequest, BrowserHumanElement } fr
 export * from './browser-element-reference.js';
 export * from './browser-presentation.js';
 export * from "./session-agents";
+
+export interface WorkspaceApi {
+  workspaceClosePreview(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceClosePreview>>;
+  workspaceCommitPreview(scopeId: string, query: WorkspaceCommitQuery): Promise<BackendResult<WorkspaceCommitPreview>>;
+  workspaceGit(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceGitSummary>>;
+  workspaceGitAction(scopeId: string, input: WorkspaceGitAction): Promise<BackendResult<WorkspaceGitSummary>>;
+  workspaceRestoreProject(scopeId: string, projectId: number): Promise<BackendResult<{ readonly accepted: true }>>;
+  workspaceDeleteProject(scopeId: string, projectId: number): Promise<BackendResult<{ readonly accepted: true }>>;
+  workspaceWait(scopeId: string, input: WorkspaceRevisionWait): Promise<BackendResult<WorkspaceRevision>>;
+  workspaceCancelWait(scopeId: string, requestId: string): Promise<void>;
+  workspaceRevision(scopeId: string): Promise<BackendResult<WorkspaceRevision>>;
+  workspaceProjects(scopeId: string, input: WorkspacePageQuery): Promise<BackendResult<WorkspaceProjectPage>>;
+  workspaceProjectNameAvailability(scopeId: string, name: string): Promise<BackendResult<{ readonly available: boolean }>>;
+  workspaceProject(scopeId: string, input: number): Promise<BackendResult<WorkspaceProjectDetail>>;
+  workspaceTasks(scopeId: string, input: WorkspaceTaskQuery): Promise<BackendResult<WorkspacePage<WorkspaceTask>>>;
+  workspaceSearchTasks(scopeId: string, input: WorkspaceTaskSearch): Promise<BackendResult<readonly WorkspaceTaskMatch[]>>;
+  workspaceTaskRequest(scopeId: string, input: { readonly repoId: number; readonly requestId: string }): Promise<BackendResult<{ readonly task: WorkspaceTask | null }>>;
+  workspaceTask(scopeId: string, input: number): Promise<BackendResult<WorkspaceTask>>;
+  workspaceSessions(scopeId: string, input: WorkspaceSessionQuery): Promise<BackendResult<WorkspaceSessionPage>>;
+  workspaceCreateProject(scopeId: string, input: WorkspaceCreateProject): Promise<BackendResult<WorkspaceProjectDetail>>;
+  workspaceCreateTask(scopeId: string, input: WorkspaceCreateTask): Promise<BackendResult<WorkspaceTask>>;
+  workspaceDeleteSession(scopeId: string, input: WorkspaceDeleteSession): Promise<BackendResult<{ readonly accepted: true }>>;
+  workspaceArchiveSession(scopeId: string, input: WorkspaceArchiveSession): Promise<BackendResult<{ readonly accepted: true }>>;
+  workspaceMoveSession(scopeId: string, input: WorkspaceMoveSession): Promise<BackendResult<WorkspaceSession>>;
+  workspaceRestoreSession(scopeId: string, input: WorkspaceRestoreSession): Promise<BackendResult<WorkspaceSession>>;
+  workspaceCreateSession(scopeId: string, input: WorkspaceCreateSession): Promise<BackendResult<WorkspaceSession>>;
+  workspaceRenameTask(scopeId: string, input: WorkspaceRenameTask): Promise<BackendResult<WorkspaceTask>>;
+  workspaceKeepTaskOpen(scopeId: string, taskId: number): Promise<BackendResult<WorkspaceTask>>;
+  workspaceFinishTask(scopeId: string, input: WorkspaceFinishTask): Promise<BackendResult<WorkspaceTask>>;
+  workspaceRetryTask(scopeId: string, taskId: number, recovery?: WorkspaceTaskRecovery, savedCommit?: string): Promise<BackendResult<WorkspaceTask>>;
+  workspaceReopenTask(scopeId: string, input: number): Promise<BackendResult<WorkspaceTask>>;
+  workspaceUpdateProject(scopeId: string, input: WorkspaceUpdateProject): Promise<BackendResult<WorkspaceProjectDetail>>;
+  workspaceArchiveProject(scopeId: string, input: number): Promise<BackendResult<{ readonly accepted: true }>>;
+  workspaceSetStage(scopeId: string, input: WorkspaceSetStage): Promise<BackendResult<WorkspaceTask>>;
+  workspaceBranches(scopeId: string, input: WorkspaceBranchQuery): Promise<BackendResult<readonly WorkspaceBranch[]>>;
+  workspaceAddRepository(scopeId: string, input: WorkspaceAddRepository): Promise<BackendResult<WorkspaceProjectDetail>>;
+  workspaceFolders(scopeId: string, input: WorkspaceFolderQuery): Promise<BackendResult<readonly WorkspaceFolder[]>>;
+}
+
+export interface SessionChatApi {
+  sessionChatUpload(scopeId: string, input: ChatAttachmentUpload): Promise<BackendResult<ChatAttachmentReceipt>>;
+  sessionChatCatalog(scopeId: string, input: SessionChatCatalogRead): Promise<BackendResult<SessionChatCatalog>>;
+  sessionChatSlash(scopeId: string, input: SessionChatSlashRead): Promise<BackendResult<SessionChatSlashReply>>;
+  sessionChatChanges(scopeId: string, input: SessionChatChangesRead): Promise<BackendResult<SessionChatChangesPage>>;
+  sessionChatRead(scopeId: string, input: SessionChatRead): Promise<BackendResult<SessionChatPage>>;
+  sessionChatTurnWork(scopeId: string, input: SessionChatTurnWorkRead): Promise<BackendResult<SessionChatTurnWorkReply>>;
+  sessionChatToolDetails(scopeId: string, input: SessionChatToolDetailsRead): Promise<BackendResult<SessionChatToolDetailsReply>>;
+  sessionChatDelivery(scopeId: string, input: SessionChatDeliveryRead): Promise<BackendResult<SessionChatDelivery>>;
+  sessionChatCommand(scopeId: string, input: SessionChatCommand): Promise<BackendResult<SessionChatCommandReply>>;
+  sessionChatCancel(scopeId: string, requestId: string): Promise<void>;
+  sessionChatMedia(scopeId: string, input: SessionChatMediaRead): Promise<BackendResult<SessionChatMedia>>;
+  sessionChatAgent(scopeId: string, input: SessionChatAgentRead): Promise<BackendResult<SessionChatAgentPage>>;
+  sessionChatContent(scopeId: string, input: SessionChatContentRead): Promise<BackendResult<SessionChatContent>>;
+  sessionChatPromptEdit(scopeId: string, input: SessionChatPromptEditRead): Promise<BackendResult<SessionChatPromptEdit>>;
+}
+
+export interface TaskReviewApi {
+  taskReviewList(scopeId: string, input: TaskReviewRead): Promise<BackendResult<TaskReviewPage>>;
+  taskReviewFile(scopeId: string, input: TaskReviewFileRead): Promise<BackendResult<TaskReviewFilePage>>;
+  taskReviewCancel(scopeId: string, requestId: string): Promise<void>;
+}
+
+export interface BackendApi extends WorkspaceApi, SessionChatApi, TaskReviewApi {
+  /** A page advances the resume cursor only after the receiver accepts it. */
+  sessionChatStream(
+    scopeId: string,
+    watch: SessionChatWatch,
+    receive: (event: SessionChatStreamEvent) => boolean | Promise<boolean>,
+  ): { readonly started: Promise<BackendResult<{ readonly accepted: true }>>; close(): void };
+  backendInfo(scopeId: string): Promise<BackendResult<BackendInfo>>;
+}

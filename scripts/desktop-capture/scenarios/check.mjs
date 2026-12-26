@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import remoteContract from '../../../apps/desktop/test/remote-contract.cjs';
-import machineContract from '../../../apps/desktop/test/machine-contract.cjs';
-import workspaceContract from '../../../apps/desktop/test/workspace-contract.cjs';
+import preloadKeys from '../../../apps/desktop/test/preload-contract.cjs';
 
 /** Run with --fixture. Exercises real Angular signals, input, IPC and motion. */
 export default async function* (capture) {
@@ -17,7 +15,7 @@ export default async function* (capture) {
     status: await window.elevenex.gitStatus('/capture/fixture'),
   }));
   assert.equal(bridge.node, 'undefined');
-  assert.deepEqual(bridge.keys, ['appVersion', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'platform', 'restartBackend', 'retryBackend', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remoteContract.methods, ...machineContract.methods, ...workspaceContract.methods, 'sessionChatCatalog', 'sessionChatChanges', 'sessionChatRead', 'sessionChatCommand', 'sessionChatCancel', 'sessionChatContent', 'sessionChatMedia', 'sessionChatUpload', 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codeFocus', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested'].sort());
+  assert.deepEqual(bridge.keys, preloadKeys);
   assert.equal(bridge.status.mock, true);
   yield { name: 'ready-light', inspect: ['#panel', '#increment'] };
 

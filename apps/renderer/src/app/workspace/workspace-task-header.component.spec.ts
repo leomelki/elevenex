@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { WorkspaceTaskHeaderComponent } from './workspace-task-header.component';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceTaskGitService } from './workspace-task-git.service';
-import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import type { WorkspaceGitAction, WorkspaceGitSummary } from '@elevenex/shared';
 import type { GitState } from '../tasks';
 
@@ -38,7 +38,7 @@ describe('Workspace task header status', () => {
       workspaceClosePreview: vi.fn(async () => ({ ok: true, value: { running: 0, unpushed: 0, uncommitted: 0, terminals: 0, actions: 0 } })),
     };
     TestBed.configureTestingModule({ providers: [
-      { provide: WorkspaceStore, useValue: store }, { provide: ELEVENEX_BRIDGE, useValue: bridge },
+      { provide: WorkspaceStore, useValue: store }, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: bridge },
     ] });
     TestBed.overrideComponent(WorkspaceTaskHeaderComponent, { set: { providers: [{ provide: WorkspaceTaskGitService, useValue: git }] } });
     const fixture = TestBed.createComponent(WorkspaceTaskHeaderComponent);

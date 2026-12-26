@@ -87,7 +87,7 @@ export function bridgeTransport(
         // channels. Chat can skip base64 and a second JSON layer on each SSE chunk.
         const binaryStream = hello.appBinary === true && (upgrade
           ? /^GET \/api\/(?:task-apps\/[1-9]\d*\/[a-f0-9-]{36}|desktop-browser\/runtime\/tasks\/[1-9]\d*)\/stream HTTP\/1\.[01]$/.test(requestLine)
-          : /^GET \/api\/desktop-workspace\/tasks\/[1-9]\d*\/sessions\/[1-9]\d*\/chat\/events(?:\?[^ ]*)? HTTP\/1\.[01]$/.test(requestLine));
+          : /^GET \/api\/(?:client\/v1\/)?desktop-workspace\/tasks\/[1-9]\d*\/sessions\/[1-9]\d*\/chat\/events(?:\?[^ ]*)? HTTP\/1\.[01]$/.test(requestLine));
         socket.unshift(request); channels.open(socket, remotePort, undefined, undefined, binaryStream);
       };
       socket.on('data', authenticate);

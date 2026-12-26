@@ -78,7 +78,7 @@ test('Connect authenticates the local API and applies host authority only to tru
   assert.ok(transport.receivedAt() > 0);
   assert.equal((await fetch(url + '/api/code-workspaces/1')).status, 403);
   assert.equal(observed.length, 0);
-  for (const [path, authorized] of [
+  for (const [path, authorized, method = 'GET'] of [
     ['/api/code-workspaces/1', true],
     ['/api/task-apps/2', true],
     ['/api/desktop-workspace/tasks/3/artefacts/item/versions?after=1', true],
@@ -86,9 +86,16 @@ test('Connect authenticates the local API and applies host authority only to tru
     ['/api/desktop-workspace/revision?after=0', true],
     ['/api/mcp-auth-proxy/9999/', false],
     ['/api/plannotator/proxy/9999/', false],
-    ['/api/info', false],
+    ['/api/info', true],
+    ['/api/info?redirect=other', false],
+    ['/api/info', false, 'POST'],
+    ['/api/desktop-client/sessions', true, 'POST'],
+    ['/api/desktop-client/sessions', true, 'DELETE'],
+    ['/api/desktop-client/sessions', false],
+    ['/api/desktop-client/sessions?redirect=other', false, 'POST'],
+    ['/api/desktop-client/sessions/proxy', false, 'DELETE'],
   ]) {
-    const response = await fetch(url + path, { headers: { ...headers, 'x-elevenex-app-access': 'spoof', 'x-elevenex-code-access': 'spoof' } });
+    const response = await fetch(url + path, { method, headers: { ...headers, 'x-elevenex-app-access': 'spoof', 'x-elevenex-code-access': 'spoof' } });
     assert.equal(await response.text(), 'ok');
     const actual = observed.at(-1);
     assert.equal(actual.authorization, undefined);

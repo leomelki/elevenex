@@ -47,8 +47,9 @@ bounded reads for the selected candidate behind inert Home; interaction remains
 controlled by `active`. Returning Home or cancelling preparation releases the
 scope as before. The store owns backend-scoped
 project/task/session selection, bounded navigation windows, creation drafts and
-durable navigation operations. It calls only named methods on the typed preload
-bridge. The backend connection service continues to own connection state alone.
+durable navigation operations. It uses the scoped `BACKEND_API` HTTP client for Nest
+requests and the typed preload for local preferences and saved writing.
+The connection service owns scope selection and lifetime.
 
 The workspace saves its selected project/task/session, Closed view, focus/status
 filter, bounded project/task cursors and side-panel tab/open/wider-review state
@@ -100,7 +101,7 @@ The context retains up to 1,000 collapsed tasks and 500 project selections.
 
 Restoration has three owners. `WorkspaceResume` handles context persistence and
 save coordination. `WorkspaceRestoration` is a read-only coordinator with a narrow
-bridge dependency: it reconciles saved identities and returns immutable bounded
+HTTP client dependency. It reconciles saved identities and returns immutable bounded
 project/task/session windows. It has no Angular state, UI callbacks, watchers or
 mutation methods. Its caller supplies the scope/navigation lifetime predicate;
 each read checks it before dispatch and after completion, including failures.
@@ -325,7 +326,7 @@ removing history. A cleanup failure keeps the project for an explicit retry.
 Progress and cleanup errors retain keyboard focus inside the confirmation.
 
 New project lists one directory level through an abortable provider, debouncing
-superseded queries before IPC dispatch. `folderProvider()` captures the current
+superseded queries before HTTP dispatch. `folderProvider()` captures the current
 backend scope and rotates identity on replacement, clearing the picker's bounded
 cache. Folder errors remain local to the picker.
 Existing repositories show their current branch from bounded Git metadata reads.
@@ -334,7 +335,7 @@ lists only its immediate children. Plain folders can be selected for Git setup.
 The picker can also offer an HTTPS /
 SSH Git URL and its destination under `~/code`. The store sends explicit,
 validated setup intents alongside the legacy-compatible path fields. Setup is
-request-owned and bounded to two minutes; the bridge allows a short margin for
+request-owned and bounded to two minutes; the HTTP client allows a short margin for
 the response. The backend never overwrites an existing clone destination.
 Plain-folder setup creates an empty root commit to support task workspaces,
 leaving the person's files uncommitted. A failed clone removes only its newly
@@ -398,7 +399,7 @@ session is discoverable on the selected task and through ⌥⌘N.
 
 Session rows expose archive only when the backend advertises `sessionArchive`.
 The owner removes a row from the normal list only after confirmed success, selects its next normal
-neighbour when necessary, and retains a scoped Toast/Undo. Main validates IDs,
+neighbour when necessary, and retains a scoped Toast/Undo. The client validates IDs,
 confirmation and response identity; backend checks task ownership/readiness and
 live activity before strict process cleanup.
 
@@ -450,7 +451,7 @@ whether each task has any archives. Tasks without archived sessions omit the ico
 First opening loads the full bounded history page, and refresh reconciles requested
 windows without enumerating all archives. Restoring the last archived conversation
 removes the icon. Empty older pages reconcile against the newest window before
-deciding whether any history remains. Main validates the optional lifecycle
+deciding whether any history remains. The client validates the optional lifecycle
 filter and rejects replies from the wrong task or lifecycle. Older runtimes keep
 their existing behavior and do not receive archive-history reads.
 
@@ -465,7 +466,7 @@ retryable inside the section; interrupted writes retain the existing uncertain
 outcome flow rather than being replayed.
 
 Project creation supplies a scope-bound `ProjectNameProvider` to both onboarding
-and the later-project dialog. The named `workspaceProjectNameAvailability` bridge
+and the later-project dialog. The `workspaceProjectNameAvailability` client method
 reads `GET /desktop-workspace/projects/name-availability?name=…`, using the exact
 database name lookup across active, archived and hidden projects. It does not
 enumerate project pages. Pending/failed checks block progression and editing the

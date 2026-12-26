@@ -101,6 +101,61 @@ describe('createEdgeProxyServer', () => {
     }
   });
 
+  it('reserves the client namespace and never passes credentials to an upstream', async () => {
+    upstreamServer = createServer((_request, reply) =>
+      reply.writeHead(500).end(),
+    );
+    const base = await startProxy();
+    const headers = { 'x-elevenex-client-token': 'test' };
+    expect(
+      (await fetch(base + '/api/client/v1/info', { headers })).status,
+    ).toBe(404);
+    for (const route of [
+      '/api/info',
+      '/api/desktop-client/sessions',
+      '/api/mcp-auth-proxy/80',
+    ]) {
+      expect((await fetch(base + route, { headers })).status).toBe(403);
+    }
+  });
+
+  it('separates managed browser requests from legacy native calls and upgrades', async () => {
+    repoRoot = createProxyFixture(1);
+    const localHttpServer = createServer((request, reply) =>
+      reply.end(request.url),
+    );
+    proxyServer = createEdgeProxyServer({
+      repoRoot,
+      localHttpServer,
+      clientIngress(request, _reply, dispatch) {
+        request.url = '/api/checked';
+        dispatch();
+      },
+    });
+    const port = await listen(proxyServer);
+    const base = 'http://127.0.0.1:' + port;
+    const headers = { origin: 'app://elevenex' };
+    const legacy = '/api/desktop-workspace/revision';
+    expect(await (await fetch(base + legacy)).text()).toBe(legacy);
+    expect((await fetch(base + legacy, { headers })).status).toBe(403);
+    expect(
+      (
+        await fetch(base + '/api/desktop-client/sessions', {
+          headers,
+          method: 'POST',
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      await (await fetch(base + '/api/client/v1/info', { headers })).text(),
+    ).toBe('/api/checked');
+    expect((await fetch(base + '/api/mcp', { headers })).status).toBe(200);
+    const socket = new WebSocket('ws://127.0.0.1:' + port + '/user-terminal', {
+      origin: headers.origin,
+    });
+    await expect(once(socket, 'open')).rejects.toThrow();
+  });
+
   it('proxies configured HTTP requests to the upstream backend', async () => {
     upstreamServer = createServer((request, response) => {
       if (request.url === '/api/ping?value=1') {
@@ -151,6 +206,7 @@ describe('createEdgeProxyServer', () => {
 
     upstreamWss.on('connection', (ws) => {
       ws.on('message', (data) => {
+        if (!Buffer.isBuffer(data)) throw new Error('Expected a byte buffer');
         ws.send(`echo:${data.toString()}`);
       });
     });
@@ -164,7 +220,7 @@ describe('createEdgeProxyServer', () => {
     await once(client, 'open');
     client.send('hello');
 
-    const [message] = await once(client, 'message');
+    const [message] = (await once(client, 'message')) as [Buffer];
     expect(message.toString()).toBe('echo:hello');
 
     const closed = once(client, 'close');
@@ -267,7 +323,7 @@ describe('createEdgeProxyServer', () => {
     const uploadEnded = new Promise<string>((resolve) => {
       upstreamServer = createServer((request, response) => {
         let body = '';
-        request.on('data', (chunk) => {
+        request.on('data', (chunk: Buffer) => {
           body += chunk.toString();
         });
         request.on('end', () => {
@@ -409,7 +465,7 @@ describe('createEdgeProxyServer', () => {
     const [peer] = (await connected) as [WebSocket];
     const closed = once(client, 'close');
     peer.close(4000, 'Terminal process exited');
-    const [code, reason] = await closed;
+    const [code, reason] = (await closed) as [number, Buffer];
     expect(code).toBe(4000);
     expect(reason.toString()).toBe('Terminal process exited');
   });

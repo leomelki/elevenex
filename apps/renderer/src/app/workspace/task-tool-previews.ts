@@ -1,5 +1,5 @@
 import { DestroyRef, computed, linkedSignal } from '@angular/core';
-import type { ElevenexBridge } from '@elevenex/shared';
+import type { TaskReviewApi, ElevenexBridge } from '@elevenex/shared';
 import type { TaskPeek, TaskPeekProvider } from '../tasks/navigation/task-tools';
 import type { WorkspaceStore } from './workspace.store';
 
@@ -13,7 +13,7 @@ const cacheSize = 12;
 
 /** Visible cards and deliberate peeks share two read slots and one cache per workspace. */
 export class TaskToolPreviews {
-  constructor(private readonly workspace: WorkspaceStore, private readonly bridge: ElevenexBridge, destroy: DestroyRef) {
+  constructor(private readonly workspace: WorkspaceStore, private readonly bridge: ElevenexBridge, private readonly api: TaskReviewApi, destroy: DestroyRef) {
     const stop = bridge.onTaskBrowserChanged?.(state => {
       if (state.scopeId !== workspace.scopeId()) return;
       const tab = state.tabs.find(item => item.id === state.active), id = String(state.taskId);
@@ -112,10 +112,10 @@ export class TaskToolPreviews {
 
   private async changes(scope: string, taskId: number, signal: AbortSignal): Promise<TaskPeek['changes']> {
     const requestId = crypto.randomUUID();
-    const cancel = () => { void this.bridge.taskReviewCancel?.(scope, requestId).catch(() => undefined); };
+    const cancel = () => { void this.api.taskReviewCancel?.(scope, requestId).catch(() => undefined); };
     signal.addEventListener('abort', cancel, { once: true });
     try {
-      const result = await this.bridge.taskReviewList?.(scope, { taskId, requestId, comparison: 'branch', offset: 0 }).catch(() => undefined);
+      const result = await this.api.taskReviewList?.(scope, { taskId, requestId, comparison: 'branch', offset: 0 }).catch(() => undefined);
       if (!result?.ok || result.value.taskId !== taskId || result.value.comparison !== 'branch') return undefined;
       const page = result.value;
       return { ...page.lineTotals, total: page.guard?.count ?? page.total, guarded: !!page.guard, paths: page.files.slice(0, 3).map(file => file.path) };

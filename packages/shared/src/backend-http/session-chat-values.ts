@@ -1,4 +1,4 @@
-import { BackendRequestError } from "./transport";
+import { BackendRequestError } from "./errors";
 export const invalid = () =>
   new BackendRequestError({
     code: "invalid-response",

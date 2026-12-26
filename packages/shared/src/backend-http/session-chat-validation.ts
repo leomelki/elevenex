@@ -1,8 +1,9 @@
-import { isSessionChatDeliveryId, startsSessionTurn } from '@elevenex/shared';
+import { startsSessionTurn } from '../session-agents';
 import { parseChangeSummary } from "./session-chat-changes";
 import { parseChatReuse } from './session-chat-cache';
 import { parseAgentContext, parseAgentEntry, parseAgentSender, parseDelegatedWork } from './session-agent-values';
 import {
+  isSessionChatDeliveryId,
   SESSION_CHAT_FULL_TIMELINE_SLOTS,
   SESSION_CHAT_INBOUND_DELIVERIES,
   SESSION_CHAT_NOTICE_KINDS,
@@ -19,7 +20,7 @@ import {
   SESSION_CHAT_TURN_TOOL_META_LIMIT,
   SESSION_CHAT_TURN_WORK_LIMIT,
   SESSION_CHAT_TURN_WORK_MAX_LIMIT,
-} from "@elevenex/shared";
+} from "../session-chat";
 import type {
   SessionChatAgentPage,
   SessionChatModelQuota,
@@ -48,7 +49,7 @@ import type {
   SessionChatBackgroundWork,
   SessionChatWork,
   SessionChatWorkEvent,
-} from "@elevenex/shared";
+} from "../session-chat";
 import { chatObject, chatText, invalid, parseChatTextSource } from "./session-chat-values";
 export { chatObject, chatText, parseChatTextSource } from "./session-chat-values";
 function bool(value: unknown): boolean {

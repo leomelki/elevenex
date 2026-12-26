@@ -1,4 +1,4 @@
-import type { BackendClientError, BackendInfo } from '@elevenex/shared';
+import { BackendRequestError, invalidResponse } from '@elevenex/shared/backend-http';
 import { traceSessionChatRequest } from './session-chat-request-debug';
 
 export interface BackendEndpoint {
@@ -6,11 +6,7 @@ export interface BackendEndpoint {
   readonly version: string;
   readonly headers: Readonly<Record<string, string>>;
 }
-export class BackendRequestError extends Error {
-  constructor(readonly detail: BackendClientError) {
-    super(detail.message);
-  }
-}
+export { BackendRequestError, invalidResponse };
 
 /** Main-owned operation paths only. Renderer requests never choose transport details. */
 export function backendOperationUrl(endpoint: BackendEndpoint, path: string): URL {
@@ -111,7 +107,7 @@ export async function requestBackendJson(
   }
 }
 
-async function readResponseJson(
+export async function readResponseJson(
   response: Response,
   limit: number,
   countBytes?: (bytes: number) => void,
@@ -153,30 +149,4 @@ async function readResponseJson(
   } catch {
     throw invalidResponse();
   }
-}
-export async function readBackendInfo(
-  endpoint: BackendEndpoint,
-  signal: AbortSignal,
-): Promise<BackendInfo> {
-  const value = await requestBackendJson(
-    endpoint,
-    { path: '/api/info', limit: 16 * 1024 },
-    signal,
-  );
-  if (
-    typeof value !== 'object' ||
-    value === null ||
-    !('backendSha' in value) ||
-    typeof value.backendSha !== 'string' ||
-    !/^[a-f0-9]{40}$/.test(value.backendSha) ||
-    value.backendSha !== endpoint.version
-  )
-    throw invalidResponse();
-  return { backendSha: value.backendSha };
-}
-export function invalidResponse(): BackendRequestError {
-  return new BackendRequestError({
-    code: 'invalid-response',
-    message: 'Backend returned an incompatible response.',
-  });
 }

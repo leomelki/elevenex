@@ -1,7 +1,7 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import type { WorkspaceCommitPreview, WorkspaceCommitQuery, WorkspaceGitAction, WorkspaceGitSummary } from '@elevenex/shared';
-import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BackendClientService, BACKEND_API } from '../backend/backend-client.service';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
 import type { GitState } from '../tasks';
 import { WorkspaceStore } from './workspace.store';
@@ -21,7 +21,7 @@ function sameLocalStatus(previous: WorkspaceGitSummary | null, next: WorkspaceGi
 @Injectable()
 export class WorkspaceTaskGitService {
   private readonly store = inject(WorkspaceStore);
-  private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly api = inject(BACKEND_API);
   private readonly backend = inject(BackendClientService);
   private readonly document = inject(DOCUMENT);
   private readonly visibility = inject(WindowVisibilityService);
@@ -122,7 +122,7 @@ export class WorkspaceTaskGitService {
     this.reading = true;
     if (!background) { this.loading.set(true); this.error.set(null); }
     try {
-      const result = await this.bridge.workspaceGit(selected.scopeId, selected.taskId);
+      const result = await this.api.workspaceGit(selected.scopeId, selected.taskId);
       if (!this.current(selected.scopeId, selected.taskId) || revision !== this.revision) return;
       if (result.ok) {
         // Incoming upstream commits should update the header without keeping
@@ -167,7 +167,7 @@ export class WorkspaceTaskGitService {
     if (input.type === 'sync') this.pullError.set(null);
     if (input.type === 'commit') { this.phase.set(input.message ? 'committing' : 'writing'); this.watchPhase(selected.scopeId, selected.taskId, epoch); }
     try {
-      const result = await this.bridge.workspaceGitAction(selected.scopeId, { ...input, taskId: selected.taskId });
+      const result = await this.api.workspaceGitAction(selected.scopeId, { ...input, taskId: selected.taskId });
       if (!this.current(selected.scopeId, selected.taskId) || epoch !== this.selectionEpoch) return false;
       if (result.ok) { this.acceptSummary(result.value); this.store.reconcileTaskBranch(selected.scopeId, selected.taskId, result.value.branch); void this.preloadCommitPreview(selected.scopeId, selected.taskId); return true; }
       failure.set(result.error.message);
@@ -187,7 +187,7 @@ export class WorkspaceTaskGitService {
     if (defaults && this.previewRequest) return this.previewRequest;
     const generation = this.previewGeneration;
     const read = async () => {
-      const result = await this.bridge.workspaceCommitPreview(scope, input);
+      const result = await this.api.workspaceCommitPreview(scope, input);
       if (!this.current(scope, input.taskId) || generation !== this.previewGeneration) throw new Error('The task changes moved on. Refresh the files.');
       if (!result.ok) throw new Error(result.error.message);
       if (defaults && this.summary()?.changesRevision === revision) {
@@ -239,7 +239,7 @@ export class WorkspaceTaskGitService {
       if (!current() || this.hidden()) return;
       reading = true;
       try {
-        const result = await this.bridge.workspaceGit(scope, taskId);
+        const result = await this.api.workspaceGit(scope, taskId);
         if (current() && result.ok && result.value.commitPhase) this.phase.set(result.value.commitPhase);
       } catch {
         // A transient phase read does not change the outcome of the pending commit.

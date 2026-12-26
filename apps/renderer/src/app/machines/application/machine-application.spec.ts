@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import type { MachineState } from '@elevenex/shared';
-import { BackendClientService, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
+import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../../backend/backend-client.service';
 import { MachineStartupFixture } from '../../../../preview/machine-startup-fixture';
 import { MachineConnectionService } from './machine-connection.service';
 import { MachineLauncherService } from './machine-launcher.service';
@@ -13,7 +13,7 @@ import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 
 async function flush(): Promise<void> { await Promise.resolve(); await Promise.resolve(); TestBed.tick(); }
 function setup() {
-  TestBed.configureTestingModule({ providers: [MachineStartupFixture, MachineConnectionService, MachineLauncherService, MachineActionsService, SshSetupService, BackendClientService, { provide: ELEVENEX_BRIDGE, useExisting: MachineStartupFixture }] });
+  TestBed.configureTestingModule({ providers: [MachineStartupFixture, MachineConnectionService, MachineLauncherService, MachineActionsService, SshSetupService, BackendClientService, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useExisting: MachineStartupFixture }] });
   return { platform: TestBed.inject(MachineStartupFixture), connection: TestBed.inject(MachineConnectionService), launcher: TestBed.inject(MachineLauncherService) };
 }
 
@@ -222,7 +222,7 @@ describe('Production machine application', () => {
   });
 
   it('does not let a bootstrap read replace a newer lifecycle event, and unsubscribes on disposal', async () => {
-    TestBed.configureTestingModule({ providers: [MachineStartupFixture, MachineConnectionService, { provide: ELEVENEX_BRIDGE, useExisting: MachineStartupFixture }] });
+    TestBed.configureTestingModule({ providers: [MachineStartupFixture, MachineConnectionService, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useExisting: MachineStartupFixture }] });
     const platform = TestBed.inject(MachineStartupFixture);
     const initial = await platform.machineState();
     let resolve!: (state: MachineState) => void;

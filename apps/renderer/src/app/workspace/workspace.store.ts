@@ -9,7 +9,7 @@ import { DOCUMENT } from '@angular/common';
 import { Subject } from 'rxjs';
 import { isWorkspacePriorityStatus, workspaceNavigationLimits } from '@elevenex/shared';
 import type { BackendResult, EnvironmentContext, EnvironmentSelection, WorkspacePage, WorkspaceViewState, WorkspaceCreateProject, WorkspaceBranch, WorkspaceProject, WorkspaceProjectDetail, WorkspaceProjectPage, WorkspaceProjectSession, WorkspaceRepository, WorkspaceRevision, WorkspaceSession, WorkspaceTask, WorkspaceTaskRecovery } from '@elevenex/shared';
-import { BackendClientService, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { sameBackendData } from '../backend/same-backend-data';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
 import type { Machine } from '../machines';
@@ -43,6 +43,7 @@ const rememberedPanelLimit = 64;
 export class WorkspaceStore {
   private readonly backend = inject(BackendClientService);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly api = inject(BACKEND_API);
   private readonly document = inject(DOCUMENT);
   private readonly visibility = inject(WindowVisibilityService);
   private readonly machineState = signal<Machine | null>(null);
@@ -73,7 +74,7 @@ export class WorkspaceStore {
   private readonly collapsedTaskIds = signal<ReadonlySet<string>>(new Set());
   readonly collapsedTasks = this.collapsedTaskIds.asReadonly();
   private readonly resume = new WorkspaceResume(this.bridge);
-  private readonly restoration = new WorkspaceRestoration(this.bridge);
+  private readonly restoration = new WorkspaceRestoration(this.api);
   readonly resumeError = this.resume.error.asReadonly();
   readonly restoring = signal(false);
   private readonly workspacePanelOpen = signal(false);
@@ -127,7 +128,7 @@ export class WorkspaceStore {
   readonly sessionArchiveAvailable = signal(false);
   private readonly sessionArchiveChildrenAvailable = signal(false);
   readonly sessionArchiveHistoryAvailable = signal(false);
-  private readonly archives = new WorkspaceSessionArchives(this.bridge, scope => this.valid(scope));
+  private readonly archives = new WorkspaceSessionArchives(this.api, scope => this.valid(scope));
   readonly sessionDisclosures = signal<ReadonlyMap<string, TaskSessionDisclosure>>(new Map());
   readonly sessionArchiveUndo = signal<{ readonly scopeId: string; readonly session: WorkspaceSession; readonly group?: boolean } | null>(null);
   readonly scopeId = signal<string | null>(null);
@@ -135,9 +136,9 @@ export class WorkspaceStore {
   readonly asOf = signal<number | null>(null);
   readonly asOfLabel = computed(() => { const at = this.asOf(); return at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''; });
   private readonly journal = inject(WorkspaceWritingJournal, { optional: true });
-  private readonly taskOutbox = new WorkspaceTaskOutbox(this.bridge, scope => this.valid(scope), () => this.busy() ? Promise.resolve() : this.loadTasks(this.currentTaskCursor), this.journal);
+  private readonly taskOutbox = new WorkspaceTaskOutbox(this.api, scope => this.valid(scope), () => this.busy() ? Promise.resolve() : this.loadTasks(this.currentTaskCursor), this.journal);
   readonly waitingTasks = this.taskOutbox.items;
-  private readonly sessionOutbox = new WorkspaceSessionOutbox(this.bridge, scope => this.valid(scope), () => this.busy() ? Promise.resolve() : this.loadTasks(this.currentTaskCursor), this.journal);
+  private readonly sessionOutbox = new WorkspaceSessionOutbox(this.api, scope => this.valid(scope), () => this.busy() ? Promise.resolve() : this.loadTasks(this.currentTaskCursor), this.journal);
   readonly waitingSessions = this.sessionOutbox.items;
   removeWaitingSession(id: string): void { this.sessionOutbox.remove(id); }
   readonly editingTask = signal<CreatedTask | null>(null);
@@ -181,7 +182,7 @@ export class WorkspaceStore {
   readonly selected = this.chosen.asReadonly();
   private readonly localSessionId = signal<string | null>(null);
   private readonly sessionRenderIds = signal<ReadonlyMap<number, string>>(new Map());
-  private readonly sessionCreation = new WorkspaceSessionCreation(this.bridge, scope => this.valid(scope), (starting, session) => {
+  private readonly sessionCreation = new WorkspaceSessionCreation(this.api, scope => this.valid(scope), (starting, session) => {
     this.drafts?.adopt({ scopeId: starting.scopeId, taskId: starting.taskId, sessionId: session.id }, starting.draft);
     this.sessionRenderIds.update(ids => new Map([...ids, [session.id, starting.id] as const].slice(-400)));
     if (!this.taskRecords().some(task => task.id === starting.taskId)) return;
@@ -339,15 +340,15 @@ export class WorkspaceStore {
         if (next) {
           this.loading.set(true);
           const observer = new WorkspaceNavigationObserver(this.document, async () => {
-            const result = await this.bridge.workspaceRevision(next);
+            const result = await this.api.workspaceRevision(next);
             if (result.ok && this.observer === observer) this.applyCapabilities(next, result.value);
             return result;
           }, () => this.valid(next) && this.navigationReady(), () => { this.capable = true; return this.refreshVisible(); }, message => { if (this.valid(next)) { this.loading.set(false); this.error.set(message); } }, { wait: async (after, requestId) => {
-            const wait = () => this.bridge.workspaceWait(next, { after, requestId });
-            const result = await (this.canRevealRun() ? this.appReveal.wait(next, after, () => this.bridge.workspaceRevision(next), wait) : wait());
+            const wait = () => this.api.workspaceWait(next, { after, requestId });
+            const result = await (this.canRevealRun() ? this.appReveal.wait(next, after, () => this.api.workspaceRevision(next), wait) : wait());
             if (result.ok && this.observer === observer) this.applyCapabilities(next, result.value);
             return result;
-          }, cancel: requestId => this.bridge.workspaceCancelWait(next, requestId) }, this.visibility.nativeHidden);
+          }, cancel: requestId => this.api.workspaceCancelWait(next, requestId) }, this.visibility.nativeHidden);
           this.observer = observer;
         }
       });
@@ -490,7 +491,7 @@ export class WorkspaceStore {
       }
     }
     if (!this.capable) {
-      const capability = await this.read(scope, () => this.bridge.workspaceRevision(scope));
+      const capability = await this.read(scope, () => this.api.workspaceRevision(scope));
       if (!this.current(scope, revision)) return;
       if (!capability || capability.version !== 1) { this.loading.set(false); this.error.set(this.error() ?? 'This backend needs an update before it can open the workspace.'); return; }
       this.applyCapabilities(scope, capability);
@@ -505,7 +506,7 @@ export class WorkspaceStore {
       projects = window?.page ?? null;
       this.currentProjectCursor = window?.cursor;
     } else {
-      projects = await this.read(scope, () => this.bridge.workspaceProjects(scope, { limit: 50 }));
+      projects = await this.read(scope, () => this.api.workspaceProjects(scope, { limit: 50 }));
       if (!this.current(scope, revision)) return;
       this.currentProjectCursor = undefined;
     }
@@ -607,7 +608,7 @@ export class WorkspaceStore {
     const current = () => this.current(scope, revision) && this.listRevision === listRevision && !this.visibility.hidden();
     // Revalidate in place. Polling must not enter navigation's loading/error UI
     // or replace the visible page after the user has navigated elsewhere.
-    const projects = await this.read(scope, () => this.bridge.workspaceProjects(scope, { limit: 50, ...(this.currentProjectCursor ? { cursor: this.currentProjectCursor } : {}) }), current, true);
+    const projects = await this.read(scope, () => this.api.workspaceProjects(scope, { limit: 50, ...(this.currentProjectCursor ? { cursor: this.currentProjectCursor } : {}) }), current, true);
     if (!projects || !current()) return false;
     this.projectWindow.set(projects);
     if (!this.projectPage() && this.activeProject() !== 'all' && !projects.items.some(project => String(project.id) === this.activeProject())) this.activeProject.set('all');
@@ -620,7 +621,7 @@ export class WorkspaceStore {
     const scope = this.scopeId(), cursor = this.projectsCursor();
     if (!scope || !cursor || this.loading()) return;
     this.loading.set(true);
-    const result = await this.read(scope, () => this.bridge.workspaceProjects(scope, { limit: 50, cursor }));
+    const result = await this.read(scope, () => this.api.workspaceProjects(scope, { limit: 50, cursor }));
     if (result) { this.currentProjectCursor = cursor; this.projectWindow.set(result); this.projectPage.set(true); this.activeProject.set('all'); await this.loadTasks(); }
     if (this.scopeId() === scope) this.loading.set(false);
   }
@@ -693,7 +694,7 @@ export class WorkspaceStore {
         // page without replacing that pick with the remembered conversation.
         this.currentTaskCursor = cursor;
       }
-      const result = await this.read(scope, () => this.bridge.workspaceTasks(scope, { projectId, state: this.closed() ? 'finished' : 'active', limit: 20, ...(cursor ? { cursor } : {}) }), current, background);
+      const result = await this.read(scope, () => this.api.workspaceTasks(scope, { projectId, state: this.closed() ? 'finished' : 'active', limit: 20, ...(cursor ? { cursor } : {}) }), current, background);
       if (!result || !current()) return false;
       return await this.hydrateTasks(scope, revision, result, { cursor, background });
     } finally {
@@ -743,7 +744,7 @@ export class WorkspaceStore {
         if (page) {
           if (this.sessionPriorityAvailable() && !this.closed() && task.state === 'ready') {
             const snapshot = await readPrioritySessions(
-              cursor => this.read(scope, () => this.bridge.workspaceSessions(scope, {
+              cursor => this.read(scope, () => this.api.workspaceSessions(scope, {
                 taskId: task.id, state: 'priority', limit: 100, ...(cursor ? { cursor } : {}),
               }), current, background),
               current,
@@ -760,7 +761,7 @@ export class WorkspaceStore {
           if ((background || this.sessionPriorityAvailable() || task.setupIssue?.closeFailed) &&
             pinned?.taskId === task.id && pinned.status !== 'archived' &&
             !rows.some(row => row.id === pinned.id) && !priority.get(task.id)?.items.some(row => row.id === pinned.id)) {
-            const focused = await this.read(scope, () => this.bridge.workspaceSessions(scope, {
+            const focused = await this.read(scope, () => this.api.workspaceSessions(scope, {
               taskId: task.id, ...(pinned.id > 1 ? { cursor: String(pinned.id - 1) } : {}), limit: 1,
             }), current, background);
             const updated = focused?.items.find(row => row.id === pinned.id);
@@ -772,7 +773,7 @@ export class WorkspaceStore {
           if (this.sessionNestingAvailable() && !this.closed() && selectedChild?.parentSessionId && !rows.some(row => row.id === selectedChild.parentSessionId)) {
             // Restored and live pinned children need their parent in the bounded root window.
             const parentId = selectedChild.parentSessionId;
-            const context = await this.read(scope, () => this.bridge.workspaceSessions(scope, { taskId: task.id, ...(parentId > 1 ? { cursor: String(parentId - 1) } : {}), limit: 1, state: 'normal' }), current, background);
+            const context = await this.read(scope, () => this.api.workspaceSessions(scope, { taskId: task.id, ...(parentId > 1 ? { cursor: String(parentId - 1) } : {}), limit: 1, state: 'normal' }), current, background);
             const parent = context?.items.find(row => row.id === parentId);
             if (parent) rows = [...rows, parent].sort((a, b) => a.id - b.id);
           }
@@ -970,7 +971,7 @@ export class WorkspaceStore {
     } else if (!this.navigationSessions().get(taskId)?.some(row => row.id === sessionId) &&
         !this.archives.pages().get(taskId)?.sessions.some(row => row.id === sessionId)) {
       const exact = async (id: number, state?: 'normal' | 'archived') => this.read(scopeId, () =>
-        this.bridge.workspaceSessions(scopeId, { taskId, limit: 1, ...(id > 1 ? { cursor: String(id - 1) } : {}), state }), current);
+        this.api.workspaceSessions(scopeId, { taskId, limit: 1, ...(id > 1 ? { cursor: String(id - 1) } : {}), state }), current);
       const normal = await exact(sessionId);
       if (!normal || !current()) return null;
       let row = normal.items.find(item => item.id === sessionId);
@@ -1068,8 +1069,8 @@ export class WorkspaceStore {
       (includeChildren && (!!childStopRequired || !!activeChildAgents?.length));
     this.busy.set(true);
     const result = await this.mutate(scope, () => deleting
-      ? this.bridge.workspaceDeleteSession(scope, { taskId, sessionId })
-      : this.bridge.workspaceArchiveSession(scope, { taskId, sessionId, confirmStop,
+      ? this.api.workspaceDeleteSession(scope, { taskId, sessionId })
+      : this.api.workspaceArchiveSession(scope, { taskId, sessionId, confirmStop,
         ...(includeChildren ? { includeChildren: true } : {}),
         ...(activeChildAgents?.length ? { stopAgents: activeChildAgents } : {}) }));
     if (result) {
@@ -1138,7 +1139,7 @@ export class WorkspaceStore {
   private async restoreArchivedSession(scope: string, taskId: number, sessionId: number): Promise<void> {
     this.busy.set(true);
     const revision = this.listRevision;
-    const restored = await this.mutate(scope, () => this.bridge.workspaceRestoreSession(scope, { taskId, sessionId }));
+    const restored = await this.mutate(scope, () => this.api.workspaceRestoreSession(scope, { taskId, sessionId }));
     if (restored) {
       if (this.sessionArchiveUndo()?.session.id === sessionId) this.sessionArchiveUndo.set(null);
       if (revision === this.listRevision && this.taskRecords().some(task => task.id === taskId) && !this.closed()) {
@@ -1160,7 +1161,7 @@ export class WorkspaceStore {
       !!this.navigationSessions().get(taskId)?.some(row => row.id === parentId && row.parentSessionId == null);
     if (!scope || !current()) return;
     await this.hierarchy.load(taskId, parentId, page,
-      cursor => this.bridge.workspaceSessions(scope, { taskId, parentSessionId: parentId, limit: 20, order: 'latest', ...(this.sessionNestingOrderAvailable() ? { childOrder: 'nested' } : {}), ...(cursor ? { cursor } : {}) }),
+      cursor => this.api.workspaceSessions(scope, { taskId, parentSessionId: parentId, limit: 20, order: 'latest', ...(this.sessionNestingOrderAvailable() ? { childOrder: 'nested' } : {}), ...(cursor ? { cursor } : {}) }),
       () => this.valid(scope) && current());
   }
   async moveSession(intent: { readonly taskId: string; readonly sessionId: string; readonly parentSessionId: string | null }): Promise<void> {
@@ -1170,7 +1171,7 @@ export class WorkspaceStore {
     const parentSessionId = intent.parentSessionId === null ? null : Number(intent.parentSessionId);
     if (!source || (parentSessionId !== null && !sessions.some(row => row.id === parentSessionId))) return;
     this.busy.set(true);
-    const moved = await this.mutate(scope, () => this.bridge.workspaceMoveSession(scope, { taskId, sessionId, parentSessionId }));
+    const moved = await this.mutate(scope, () => this.api.workspaceMoveSession(scope, { taskId, sessionId, parentSessionId }));
     if (moved && this.valid(scope)) {
       // Update confirmed data only. An uncertain mutation must be reconciled, never replayed.
       this.sessionRecords.update(records => new Map(records).set(taskId, [...(records.get(taskId) ?? []).filter(row => row.id !== sessionId), moved].sort((a,b) => a.id - b.id)));
@@ -1200,7 +1201,7 @@ export class WorkspaceStore {
     scope: string, taskId: number, current: () => boolean, background: boolean,
   ): Promise<WorkspacePage<WorkspaceSession> | null> {
     const root = this.sessionNestingAvailable() && !this.closed() ? { parentSessionId: null } : {};
-    let page = await this.read(scope, () => this.bridge.workspaceSessions(scope, {
+    let page = await this.read(scope, () => this.api.workspaceSessions(scope, {
       taskId, limit: 20, order: 'latest', ...root,
     }), current, background);
     if (!page) return null;
@@ -1209,7 +1210,7 @@ export class WorkspaceStore {
     while (remaining > 0 && page.nextCursor) {
       const cursor: string = page.nextCursor;
       const limit = Math.min(100, remaining);
-      page = await this.read(scope, () => this.bridge.workspaceSessions(scope, {
+      page = await this.read(scope, () => this.api.workspaceSessions(scope, {
         taskId, cursor, limit, order: 'latest', ...root,
       }), current, background);
       if (!page) return null;
@@ -1238,7 +1239,7 @@ export class WorkspaceStore {
         this.closed() !== closed || this.currentTaskCursor !== taskCursor ||
         !this.taskRecords().some(task => task.id === taskId)) return;
       const current = () => revision === this.listRevision && this.valid(scope);
-      const page = await this.read(scope, () => this.bridge.workspaceSessions(scope, {
+      const page = await this.read(scope, () => this.api.workspaceSessions(scope, {
         taskId, cursor, limit, order: 'latest',
         ...(this.sessionNestingAvailable() && !this.closed() ? { parentSessionId: null } : {}),
       }), current);
@@ -1294,11 +1295,11 @@ export class WorkspaceStore {
     }
     this.busy.set(true);
     const accept = () => this.valid(scope) && selectionRevision === this.listRevision;
-    const detail = await this.read(scope, () => this.bridge.workspaceProject(scope, project.id), accept);
+    const detail = await this.read(scope, () => this.api.workspaceProject(scope, project.id), accept);
     if (detail && accept()) {
       const repoId = this.initialTaskRepository(detail.repositories.items);
       const page = repoId
-        ? await this.read(scope, () => this.bridge.workspaceBranches(scope, { repoId: Number(repoId), limit: 50, includeRemote: true }), accept, true).catch(() => null)
+        ? await this.read(scope, () => this.api.workspaceBranches(scope, { repoId: Number(repoId), limit: 50, includeRemote: true }), accept, true).catch(() => null)
         : null;
       if (accept()) {
         const branches = new Map<string, readonly BranchInfo[]>();
@@ -1327,7 +1328,7 @@ export class WorkspaceStore {
     this.branchLoading.set(true);
     this.branchTimer = setTimeout(() => {
       this.branchTimer = undefined;
-      void this.read(scope, () => this.bridge.workspaceBranches(scope, { repoId: Number(query.repoId), query: query.query.trim(), limit: 50, includeRemote: true }), accept, true).then(result => {
+      void this.read(scope, () => this.api.workspaceBranches(scope, { repoId: Number(query.repoId), query: query.query.trim(), limit: 50, includeRemote: true }), accept, true).then(result => {
         if (!result || !accept()) return;
         const target = query.kind === 'base' ? this.baseBranches : this.branches;
         target.update(choices => new Map(choices).set(query.repoId, result.map(branchView)));
@@ -1361,7 +1362,7 @@ export class WorkspaceStore {
     const scope = this.scopeId();
     return async (name, signal) => {
       if (!scope || !this.valid(scope) || signal.aborted) throw new Error('Project name check interrupted.');
-      const result = await this.bridge.workspaceProjectNameAvailability(scope, name);
+      const result = await this.api.workspaceProjectNameAvailability(scope, name);
       if (!this.valid(scope) || signal.aborted) throw new Error('Project name check interrupted.');
       if (!result.ok) throw new Error(result.error.message);
       return result.value.available;
@@ -1376,7 +1377,7 @@ export class WorkspaceStore {
       signal.addEventListener('abort', finish, { once: true });
     });
     if (signal.aborted || !this.valid(scope)) return [];
-    const result = await this.bridge.workspaceFolders(scope, { query, limit: 50 });
+    const result = await this.api.workspaceFolders(scope, { query, limit: 50 });
     if (signal.aborted || !this.valid(scope)) return [];
     if (!result.ok) throw new Error(result.error.message);
     return result.value;
@@ -1429,14 +1430,14 @@ export class WorkspaceStore {
     let dispatched = false;
     const task = await this.mutate(scope, () => {
       dispatched = true;
-      return this.bridge.workspaceCreateTask(scope, { repoId: repo.id, name: draft.title, branchName: draft.branch, mode: draft.existing ? 'existing' : 'new', ...(draft.base ? { baseRef: draft.base } : {}), requestId });
+      return this.api.workspaceCreateTask(scope, { repoId: repo.id, name: draft.title, branchName: draft.branch, mode: draft.existing ? 'existing' : 'new', ...(draft.base ? { baseRef: draft.base } : {}), requestId });
     });
     if (!task && dispatched && !this.disposed && machineIdentity === this.machineIdentity && (this.mutationUncertain() || !this.valid(scope))) {
       this.uncertainTaskRequest = requestId;
       this.taskOutbox.rememberUnknown({ id: requestId, draft, repoId: repo.id, projectId: repo.projectId, planned });
     }
     if (task && selectionRevision === this.listRevision) {
-      if (planned) await this.mutate(scope, () => this.bridge.workspaceSetStage(scope, { taskId: task.id, stage: 'planned' }));
+      if (planned) await this.mutate(scope, () => this.api.workspaceSetStage(scope, { taskId: task.id, stage: 'planned' }));
       this.dialogOpen.set(false); this.activeProject.set(String(task.projectId)); this.closed.set(false);
       this.stopPreparation(); this.localSessionId.set(null); this.chosen.set(null); this.pendingTask.set(task);
       this.taskRecords.update(tasks => [task, ...tasks.filter(item => item.id !== task.id)].slice(0, 20));
@@ -1459,7 +1460,7 @@ export class WorkspaceStore {
     const scope = this.scopeId(), task = this.selectedTask();
     if (!scope || !task || this.busy()) return;
     this.busy.set(true);
-    const changed = await this.mutate(scope, () => this.bridge.workspaceSetStage(scope, { taskId: task.id, stage }));
+    const changed = await this.mutate(scope, () => this.api.workspaceSetStage(scope, { taskId: task.id, stage }));
     if (changed) this.taskRecords.update(tasks => tasks.map(item => item.id === task.id ? changed : item));
     if (this.scopeId() === scope) this.busy.set(false);
   }
@@ -1488,14 +1489,14 @@ export class WorkspaceStore {
         ...(draft.image && this.projectImagesAvailable() ? { image: draft.image } : {}),
       },
     };
-    const project = await this.mutate(scope, () => this.bridge.workspaceCreateProject(scope, request));
+    const project = await this.mutate(scope, () => this.api.workspaceCreateProject(scope, request));
     if (project) {
       await this.refresh();
       if (!this.valid(scope)) return;
       if (!this.projectRecords().some(item => item.id === project.project.id)) {
         // Open a bounded window around the new resource; keep its cursor for revision refreshes.
         const cursor = projectWindowCursor(project.project.id);
-        const page = await this.read(scope, () => this.bridge.workspaceProjects(scope, { limit: 50, cursor }));
+        const page = await this.read(scope, () => this.api.workspaceProjects(scope, { limit: 50, cursor }));
         if (!this.valid(scope)) return;
         this.projectWindow.set(page?.items.some(item => item.id === project.project.id) ? page : { items: [project.project], nextCursor: null });
         this.currentProjectCursor = cursor; this.projectPage.set(true);
@@ -1542,9 +1543,9 @@ export class WorkspaceStore {
     this.busy.set(true);
     const savedCommit = recovery === 'use-saved-ref' ? task.setupIssue?.savedCommit : undefined;
     const result = await this.mutate(scope, () => {
-      if (savedCommit) return this.bridge.workspaceRetryTask(scope, task.id, recovery, savedCommit);
-      return recovery === undefined ? this.bridge.workspaceRetryTask(scope, task.id)
-        : this.bridge.workspaceRetryTask(scope, task.id, recovery);
+      if (savedCommit) return this.api.workspaceRetryTask(scope, task.id, recovery, savedCommit);
+      return recovery === undefined ? this.api.workspaceRetryTask(scope, task.id)
+        : this.api.workspaceRetryTask(scope, task.id, recovery);
     });
     if (!result && this.valid(scope) && this.mutationUncertain()) this.uncertainSetup = { scope, taskId: task.id };
     if (result && revision === this.preparationRevision && this.pendingTask()?.id === task.id) { this.stopPreparation(); this.pendingTask.set(result); void this.prepareTask(scope, result.id, this.preparationRevision, Date.now(), 0); }
@@ -1553,7 +1554,7 @@ export class WorkspaceStore {
   async openSettings(adding = false): Promise<void> {
     const project = this.selectedProject(), scope = this.scopeId();
     if (!scope || !project || this.busy()) return;
-    const detail = await this.read(scope, () => this.bridge.workspaceProject(scope, project.id));
+    const detail = await this.read(scope, () => this.api.workspaceProject(scope, project.id));
     if (detail && this.activeProject() === String(project.id)) { this.detail.set(detail); this.settingsAdding.set(adding); this.dialog.set('settings'); this.dialogOpen.set(true); }
   }
   async updateProject(patch: { readonly name?: string; readonly agentInstructions?: string; readonly appearance?: ProjectAppearance }): Promise<void> {
@@ -1561,7 +1562,7 @@ export class WorkspaceStore {
     if (!scope || !project || this.busy()) return;
     this.busy.set(true);
     const appearance = patch.appearance;
-    const result = await this.mutate(scope, () => this.bridge.workspaceUpdateProject(scope, {
+    const result = await this.mutate(scope, () => this.api.workspaceUpdateProject(scope, {
       projectId: project.id,
       ...(patch.name ? { name: patch.name } : {}),
       ...(patch.agentInstructions !== undefined ? { agentInstructions: patch.agentInstructions } : {}),
@@ -1581,7 +1582,7 @@ export class WorkspaceStore {
     const project = this.selectedProject(), scope = this.scopeId();
     if (!project || !scope || this.busy()) return;
     this.busy.set(true);
-    const result = await this.mutate(scope, () => this.bridge.workspaceArchiveProject(scope, project.id));
+    const result = await this.mutate(scope, () => this.api.workspaceArchiveProject(scope, project.id));
     if (result) { this.sessionArchiveUndo.set(null); this.archiveUndo.set({ scopeId: scope, project }); this.activeProject.set('all'); this.dialogOpen.set(false); await this.refresh(); }
     if (this.scopeId() === scope) this.busy.set(false);
   }
@@ -1589,7 +1590,7 @@ export class WorkspaceStore {
     const undo = this.archiveUndo();
     if (!undo || !this.valid(undo.scopeId) || this.busy()) return;
     this.busy.set(true);
-    const result = await this.mutate(undo.scopeId, () => this.bridge.workspaceRestoreProject(undo.scopeId, undo.project.id));
+    const result = await this.mutate(undo.scopeId, () => this.api.workspaceRestoreProject(undo.scopeId, undo.project.id));
     if (result) { this.archiveUndo.set(null); await this.refresh(); await this.selectProject(String(undo.project.id)); }
     if (this.scopeId() === undo.scopeId) this.busy.set(false);
   }
@@ -1598,7 +1599,7 @@ export class WorkspaceStore {
     const scope = this.scopeId(), project = this.draftProject();
     if (!scope || !project || this.busy()) return;
     this.busy.set(true);
-    const result = await this.mutate(scope, () => this.bridge.workspaceDeleteProject(scope, project.id));
+    const result = await this.mutate(scope, () => this.api.workspaceDeleteProject(scope, project.id));
     if (result) { this.activeProject.set('all'); this.dialogOpen.set(false); await this.refresh(); }
     if (this.scopeId() === scope) this.busy.set(false);
   }
@@ -1606,7 +1607,7 @@ export class WorkspaceStore {
     const scope = this.scopeId(), project = this.draftProject();
     if (!scope || !project || this.busy()) return;
     this.busy.set(true);
-    const result = await this.mutate(scope, () => this.bridge.workspaceAddRepository(scope, { projectId: project.id, path }));
+    const result = await this.mutate(scope, () => this.api.workspaceAddRepository(scope, { projectId: project.id, path }));
     if (result) this.detail.set(result);
     if (this.scopeId() === scope) this.busy.set(false);
   }
@@ -1615,7 +1616,7 @@ export class WorkspaceStore {
     if (!task?.temporary || !scope || this.busy() || this.offline()) return;
     this.busy.set(true);
     try {
-      const result = await this.mutate(scope, () => this.bridge.workspaceKeepTaskOpen(scope, task.id));
+      const result = await this.mutate(scope, () => this.api.workspaceKeepTaskOpen(scope, task.id));
       if (result) this.taskRecords.update(tasks => tasks.map(item => item.id === task.id ? result : item));
     } finally {
       if (this.scopeId() === scope) this.busy.set(false);
@@ -1627,7 +1628,7 @@ export class WorkspaceStore {
     const scope = this.scopeId(), selection = this.chosen();
     if (!task || !scope || this.busy()) return;
     this.busy.set(true);
-    const result = await this.mutate(scope, () => this.bridge.workspaceFinishTask(scope, { taskId: task.id, confirmStop, ...(confirmedApps ? { confirmedApps } : {}) }));
+    const result = await this.mutate(scope, () => this.api.workspaceFinishTask(scope, { taskId: task.id, confirmStop, ...(confirmedApps ? { confirmedApps } : {}) }));
     if (result) {
       this.sessionArchiveUndo.set(null);
       this.closeUndo.set({ scopeId: scope, task });
@@ -1646,7 +1647,7 @@ export class WorkspaceStore {
     const undo = this.closeUndo();
     if (!undo || !this.valid(undo.scopeId) || this.busy()) return;
     this.busy.set(true);
-    const result = await this.mutate(undo.scopeId, () => this.bridge.workspaceReopenTask(undo.scopeId, undo.task.id));
+    const result = await this.mutate(undo.scopeId, () => this.api.workspaceReopenTask(undo.scopeId, undo.task.id));
     if (result) { this.closeUndo.set(null); this.closed.set(false); await this.loadTasks(); }
     if (this.scopeId() === undo.scopeId) this.busy.set(false);
   }
@@ -1654,7 +1655,7 @@ export class WorkspaceStore {
     const scope = this.scopeId(), revision = this.listRevision;
     if (!scope || this.busy() || !this.taskRecords().some(task => task.id === id)) return;
     this.busy.set(true);
-    const result = await this.mutate(scope, () => this.bridge.workspaceReopenTask(scope, id));
+    const result = await this.mutate(scope, () => this.api.workspaceReopenTask(scope, id));
     if (result && revision === this.listRevision) { this.closed.set(false); await this.loadTasks(); }
     if (this.scopeId() === scope) this.busy.set(false);
   }
@@ -1662,7 +1663,7 @@ export class WorkspaceStore {
   private async prepareTask(scope: string, taskId: number, revision: number, started: number, attempt: number): Promise<void> {
     const current = () => this.valid(scope) && revision === this.preparationRevision && this.pendingTask()?.id === taskId;
     if (!current()) return;
-    const task = await this.read(scope, () => this.bridge.workspaceTask(scope, taskId));
+    const task = await this.read(scope, () => this.api.workspaceTask(scope, taskId));
     if (!current()) return;
     if (!task) { this.preparationPaused.set(true); return; }
     this.pendingTask.set(task); this.taskRecords.update(tasks => tasks.map(item => item.id === taskId ? task : item));
@@ -1670,7 +1671,7 @@ export class WorkspaceStore {
     if (task.state === 'released') return;
     if (task.state === 'failed') { this.error.set(task.setupIssue?.message ?? 'The task workspace could not be prepared. Check the task before creating another.'); return; }
     if (task.state === 'ready') {
-      const sessions = await this.read(scope, () => this.bridge.workspaceSessions(scope, { taskId, limit: 20, order: 'latest', ...(this.sessionNestingAvailable() && !this.closed() ? { parentSessionId: null } : {}) }));
+      const sessions = await this.read(scope, () => this.api.workspaceSessions(scope, { taskId, limit: 20, order: 'latest', ...(this.sessionNestingAvailable() && !this.closed() ? { parentSessionId: null } : {}) }));
       if (!current()) return;
       if (sessions?.items[0]) {
         this.sessionRecords.update(records => new Map(records).set(taskId, sessions.items));

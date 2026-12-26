@@ -25,7 +25,12 @@ async function until(check) {
 }
 
 test('transport loss reports recovery, wake and Retry now bypass backoff, and daemon changes advance generation', async t => {
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
+  let advertised = true;
+  const server = createServer((req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer fixture');
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ backendSha: version, ...(advertised && { clientSessions: 1 }) }));
+  });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const events = []; let attempts = 0; let active = 0; let maximumActive = 0;
   let lose; let instance = 'original-daemon';
@@ -38,13 +43,16 @@ test('transport loss reports recovery, wake and Retry now bypass backoff, and da
       const exit = deferred(); lose = exit.resolve;
       options.progress('runtime');
       return { instance, exited: exit.promise, health: async () => ({ ready: true, instance }),
-        forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }),
+        forward: async () => ({ port: server.address().port, reachable: true, authorization: 'Bearer fixture', close: async () => undefined }),
         close: async () => { active--; exit.resolve(); } };
     },
   });
   t.after(async () => { await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
   connection.acquire(1, true); await until(() => connection.snapshot().phase === 'ready');
   assert.equal(connection.snapshot().generation, 1);
+  assert.equal(connection.backendAccess().clientSessions, 1);
+  assert.equal(connection.snapshot().clientSessions, undefined);
+  advertised = false;
   lose(); await until(() => connection.snapshot().retryAt !== null);
   const lost = connection.snapshot();
   assert.equal(lost.phase, 'recovering'); assert.equal(lost.application, 'unavailable');
@@ -55,6 +63,7 @@ test('transport loss reports recovery, wake and Retry now bypass backoff, and da
   assert.equal(connection.snapshot().failure.message, 'The network is still unavailable.');
   connection.retry(1); connection.retry(1); await until(() => connection.snapshot().phase === 'ready');
   assert.equal(attempts, 3); assert.equal(maximumActive, 1);
+  assert.equal(connection.backendAccess().clientSessions, undefined);
   assert.equal(connection.snapshot().generation, 2); assert.equal(connection.snapshot().instanceId, 'original-daemon');
   assert.equal(connection.snapshot().retryAt, null); assert.equal(connection.snapshot().failure, null);
   instance = 'replacement-daemon'; connection.networkChanged();

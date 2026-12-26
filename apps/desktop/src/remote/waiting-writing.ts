@@ -1,5 +1,5 @@
 import type { SavedWaitingChat, SavedWaitingSession, SavedWaitingTask, WaitingWriting, WaitingWritingStatus } from '@elevenex/shared';
-import { parseChatAction } from '../backend-client/session-chat-validation';
+import { parseChatAction } from '@elevenex/shared/backend-http';
 import { object, text } from './validation';
 
 function id(value: unknown): number {

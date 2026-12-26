@@ -109,6 +109,7 @@ export class RemoteConnection {
   private challenge: { value: RemoteChallenge; owner: number; resolve: (value: string | null) => void } | undefined;
   private remoteShell?: 'posix' | 'windows';
   private transport: RemoteTransport | undefined;
+  private clientSessions?: 1;
   private backendForward: Awaited<ReturnType<RemoteTransport['forward']>> | undefined;
   private forcePendingUpdate: (() => void) | undefined;
   private forcedInstance: string | undefined;
@@ -127,7 +128,7 @@ export class RemoteConnection {
   backendHeaders(): Readonly<Record<string, string>> { return this.backendForward?.authorization ? { Authorization: this.backendForward.authorization } : {}; }
   backendAccess() {
     const url = this.backendUrl();
-    return url ? { url, headers: this.backendHeaders(), generation: this.status.generation, instanceId: this.status.instanceId } : null;
+    return url ? { url, headers: this.backendHeaders(), ...(this.clientSessions && { clientSessions: this.clientSessions }), generation: this.status.generation, instanceId: this.status.instanceId } : null;
   }
   challengeFor(windowId: number): RemoteChallenge | null { return this.challenge?.owner === windowId ? { ...this.challenge.value } : null; }
 
@@ -344,6 +345,9 @@ export class RemoteConnection {
         // Prove the entire path and exact application revision, independently
         // of SSH, a daemon greeting, or a successfully bound forwarding socket.
         const ready = await this.check(transport, url, release.version, setupSignal);
+        // Pin only positive support from the exact authenticated forward.
+        // Never carry it over to another transport or infer legacy support here.
+        this.clientSessions = ready.clientSessions;
         if (timer) { clearTimeout(timer); timer = undefined; }
         this.interactiveOwner = undefined;
         this.requestedInteractiveOwner = undefined;
@@ -436,7 +440,7 @@ export class RemoteConnection {
         deadline.abort();
         this.challenge?.resolve(null); this.challenge = undefined;
         const transport = this.transport; this.transport = undefined;
-        const forward = this.backendForward; this.backendForward = undefined;
+        const forward = this.backendForward; this.backendForward = undefined; this.clientSessions = undefined;
         await transport?.close(); await forward?.close();
       }
       if (signal.aborted || this.paused || !this.active) break;
@@ -456,7 +460,7 @@ export class RemoteConnection {
     }
   }
 
-  private async check(transport: RemoteTransport, url: string, version: string, signal: AbortSignal, timeout = HEALTH_TIMEOUT): Promise<{ ready: boolean; instance: string }> {
+  private async check(transport: RemoteTransport, url: string, version: string, signal: AbortSignal, timeout = HEALTH_TIMEOUT): Promise<{ ready: boolean; instance: string; clientSessions?: 1 }> {
     const deadline = AbortSignal.timeout(timeout);
     const healthSignal = AbortSignal.any([signal, deadline]);
     try {
@@ -466,7 +470,11 @@ export class RemoteConnection {
       if (!response.ok) { await response.body?.cancel(); throw new Error('Application unavailable'); }
       const info: unknown = JSON.parse((await boundedBody(response, 4096)).toString('utf8'));
       if (!info || typeof info !== 'object' || !('backendSha' in info) || info.backendSha !== version) throw failure('application', 'compatibility', this.options.host.connect ? 'Update both computers to the same Elevenex release.' : 'The remote application revision does not match this desktop. Edit the connection to resolve the runtime conflict.', this.options.host.connect ? 'retry' : 'edit');
-      return health;
+      if (response.status === 200 && this.backendForward?.authorization &&
+          'clientSessions' in info && info.clientSessions === 1 &&
+          response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() === 'application/json')
+        return { ...health, clientSessions: 1 };
+      return { ready: health.ready, instance: health.instance };
     } catch (error) {
       if (error instanceof Error && 'failure' in error) throw error;
       throw failure('application', deadline.aborted ? 'timeout' : 'unavailable', 'The remote application is not responding through the connection. Reconnecting to check it again.', 'retry', true);

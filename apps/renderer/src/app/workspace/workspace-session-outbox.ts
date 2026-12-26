@@ -1,5 +1,5 @@
 import { signal } from '@angular/core';
-import type { ElevenexBridge, SavedWaitingSession } from '@elevenex/shared';
+import type { WorkspaceApi, SavedWaitingSession } from '@elevenex/shared';
 import type { WorkspaceWritingJournal } from './workspace-writing-journal';
 
 /** A new conversation waits for its existing task; it has no invented backend session ID. */
@@ -9,7 +9,7 @@ export class WorkspaceSessionOutbox {
   private scope: string | null = null;
   private working = false;
   private disposed = false;
-  constructor(private readonly bridge: Pick<ElevenexBridge, 'workspaceTask' | 'workspaceCreateSession'>,
+  constructor(private readonly api: Pick<WorkspaceApi, 'workspaceTask' | 'workspaceCreateSession'>,
     private readonly valid: (scope: string) => boolean, private readonly changed: () => Promise<void>, private readonly journal?: WorkspaceWritingJournal | null) {}
   enqueue(taskId: number, taskName: string): boolean {
     if (this.items().length >= 10) return false;
@@ -34,14 +34,14 @@ export class WorkspaceSessionOutbox {
           if (refreshNeeded) { refreshNeeded = false; await this.changed(); continue; }
           break;
         }
-        const task = await this.bridge.workspaceTask(scope, item.taskId);
+        const task = await this.api.workspaceTask(scope, item.taskId);
         if (!this.current(scope)) break;
         if (!this.items().some(entry => entry.id === item.id)) continue;
         if (!task.ok || task.value.state !== 'ready' || task.value.archivedAt) { this.update(item.id, { status: 'failed', error: 'The task is no longer ready. Nothing was sent.' }); continue; }
         this.records.update(items => items.map(entry => entry.id === item.id ? { ...entry, status: 'sending' } : entry));
         if (!await this.persist()) { this.update(item.id, { status: 'failed', error: 'Could not save this request safely. Nothing was sent.' }); break; }
         if (!this.current(scope)) { if (!this.disposed) this.update(item.id, { status: 'waiting' }); break; }
-        const reply = await this.bridge.workspaceCreateSession(scope, { taskId: item.taskId });
+        const reply = await this.api.workspaceCreateSession(scope, { taskId: item.taskId });
         if (this.disposed) break;
         if (reply.ok) { refreshNeeded = true; this.records.update(items => items.filter(entry => entry.id !== item.id)); void this.persist(); }
         else this.update(item.id, { status: reply.error.code === 'outcome-unknown' || reply.error.code === 'stale-scope' ? 'unknown' : 'failed', error: 'Session creation is unconfirmed. Inspect this task before creating another. Nothing will be retried automatically.' });

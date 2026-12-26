@@ -24,6 +24,11 @@ interface EdgeProxyServerOptions {
   repoRoot: string;
   upstreamOrigin?: string;
   localHttpServer?: HttpServer;
+  clientIngress?: (
+    request: IncomingMessage,
+    response: ServerResponse,
+    dispatch: () => void,
+  ) => void;
 }
 
 function loadFrontendProxyConfig(repoRoot: string): FrontendProxyConfig {
@@ -350,14 +355,66 @@ function proxyWebSocketUpgrade(
   if (socket.destroyed) stop();
 }
 
+// Managed engines also serve trusted native APIs. A browser must use the
+// session ingress. Keep existing OAuth callbacks, MCP and document integrations
+// on their own protocols. Ordinary native/CLI clients send neither header.
+function browserRequest(request: IncomingMessage): boolean {
+  return (
+    request.headers.origin !== undefined ||
+    request.headers['sec-fetch-site'] !== undefined
+  );
+}
+
+function requestPath(request: IncomingMessage): string | undefined {
+  try {
+    return new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createEdgeProxyServer(
   options: EdgeProxyServerOptions,
 ): HttpServer {
   const proxyConfig = loadFrontendProxyConfig(options.repoRoot);
-  const { upstreamOrigin, localHttpServer } = options;
+  const { upstreamOrigin, localHttpServer, clientIngress } = options;
 
   const server = createServer((request, response) => {
-    const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+    const pathname = requestPath(request);
+    if (!pathname) {
+      response.writeHead(400).end();
+      return;
+    }
+    // Client credentials are for this engine alone. Dispatch directly to Nest
+    // after authorization, never through an upstream or development proxy.
+    if (pathname.startsWith('/api/client/')) {
+      if (!clientIngress || !localHttpServer || upstreamOrigin) {
+        response.writeHead(404).end();
+        return;
+      }
+      clientIngress(request, response, () => {
+        localHttpServer.emit('request', request, response);
+      });
+      return;
+    }
+    if (
+      clientIngress &&
+      browserRequest(request) &&
+      !/^\/api\/(?:mcp-auth-proxy|mcp|plannotator)(?:\/|$)/.test(pathname)
+    ) {
+      response.writeHead(403).end();
+      return;
+    }
+    const control = pathname === '/api/desktop-client/sessions';
+    if (
+      request.headers['x-elevenex-client-scope'] !== undefined ||
+      (request.headers['x-elevenex-client-token'] !== undefined &&
+        !(control && request.method === 'DELETE')) ||
+      (control && (!clientIngress || upstreamOrigin || !localHttpServer))
+    ) {
+      response.writeHead(403).end();
+      return;
+    }
     const matchedRule = matchProxyRule(pathname, proxyConfig);
 
     if (!matchedRule) {
@@ -378,12 +435,31 @@ export function createEdgeProxyServer(
   });
 
   server.on('upgrade', (request, socket, head) => {
-    const pathname = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+    const pathname = requestPath(request);
+    if (!pathname || (clientIngress && browserRequest(request))) {
+      socket.destroy();
+      return;
+    }
     const matchedRule = matchProxyRule(pathname, proxyConfig);
 
-    const privateBrowserStream = /^\/api\/desktop-browser\/runtime\/tasks\/[1-9][0-9]*\/stream$/.test(pathname);
-    const privateAppStream = /^\/api\/task-apps\/[1-9]\d*\/[a-f0-9-]{36}\/stream$/.test(pathname);
-    if (!matchedRule || (!matchedRule.ws && !privateBrowserStream && !privateAppStream)) {
+    if (
+      pathname.startsWith('/api/client/') ||
+      request.headers['x-elevenex-client-token'] !== undefined ||
+      request.headers['x-elevenex-client-scope'] !== undefined
+    ) {
+      socket.destroy();
+      return;
+    }
+    const privateBrowserStream =
+      /^\/api\/desktop-browser\/runtime\/tasks\/[1-9][0-9]*\/stream$/.test(
+        pathname,
+      );
+    const privateAppStream =
+      /^\/api\/task-apps\/[1-9]\d*\/[a-f0-9-]{36}\/stream$/.test(pathname);
+    if (
+      !matchedRule ||
+      (!matchedRule.ws && !privateBrowserStream && !privateAppStream)
+    ) {
       socket.destroy();
       return;
     }

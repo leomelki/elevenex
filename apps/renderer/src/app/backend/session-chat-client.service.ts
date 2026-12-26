@@ -32,103 +32,72 @@ import type {
 } from "@elevenex/shared";
 import {
   BackendClientService,
-  ELEVENEX_BRIDGE,
+  BACKEND_API,
 } from "./backend-client.service";
 
 @Injectable({ providedIn: "root" })
 export class SessionChatClient {
-  private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly api = inject(BACKEND_API);
   private readonly backend = inject(BackendClientService);
   agent(scope: string, input: SessionChatAgentRead): Promise<BackendResult<SessionChatAgentPage>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatAgent(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatAgent(scope, input));
   }
   upload(scope: string, input: ChatAttachmentUpload): Promise<BackendResult<ChatAttachmentReceipt>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatUpload(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatUpload(scope, input));
   }
   changes(scope: string, input: SessionChatChangesRead): Promise<BackendResult<SessionChatChangesPage>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatChanges(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatChanges(scope, input));
   }
   read(
     scope: string,
     input: SessionChatRead,
   ): Promise<BackendResult<SessionChatPage>> {
     return this.invoke(scope, false, () =>
-      this.bridge.sessionChatRead(scope, input),
+      this.api.sessionChatRead(scope, input),
     );
   }
   watch(scope: string, input: SessionChatWatch, receive: (event: SessionChatStreamEvent) => boolean | Promise<boolean>) {
-    let active = true;
-    let delivery = 0;
-    let applying = false;
-    const unsubscribe = this.bridge.onSessionChatStream(event => {
-      if (!active || this.backend.state().scope?.id !== scope ||
-          event.scopeId !== scope || event.watchId !== input.watchId ||
-          event.taskId !== input.taskId || event.sessionId !== input.sessionId) return;
-      if (event.type === 'page' && (applying || event.delivery !== delivery + 1)) return;
-      const received = receive(event);
-      if (event.type !== 'page') return;
-      const acknowledge = (accepted: boolean) => {
-        applying = false;
-        if (!accepted || !active) return;
-        delivery = event.delivery;
-        void this.bridge.sessionChatAcknowledge(scope, input.watchId, event.delivery).catch(() => undefined);
-      };
-      if (typeof received === 'boolean') acknowledge(received);
-      else {
-        applying = true;
-        void received.then(acknowledge, () => acknowledge(false));
-      }
-    });
-    const started = this.invoke(scope, false, () => this.bridge.sessionChatWatch(scope, input));
-    return {
-      started,
-      close: () => {
-        if (!active) return;
-        active = false;
-        unsubscribe();
-        void this.bridge.sessionChatUnwatch(scope, input.watchId).catch(() => undefined);
-      },
-    };
+    return this.api.sessionChatStream(scope, input, receive);
   }
   turnWork(scope: string, input: SessionChatTurnWorkRead): Promise<BackendResult<SessionChatTurnWorkReply>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatTurnWork(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatTurnWork(scope, input));
   }
   toolDetails(scope: string, input: SessionChatToolDetailsRead): Promise<BackendResult<SessionChatToolDetailsReply>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatToolDetails(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatToolDetails(scope, input));
   }
   catalog(scope: string, input: SessionChatCatalogRead): Promise<BackendResult<SessionChatCatalog>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatCatalog(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatCatalog(scope, input));
   }
   slash(scope: string, input: SessionChatSlashRead): Promise<BackendResult<SessionChatSlashReply>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatSlash(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatSlash(scope, input));
   }
   delivery(scope: string, input: SessionChatDeliveryRead): Promise<BackendResult<SessionChatDelivery>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatDelivery(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatDelivery(scope, input));
   }
   command(
     scope: string,
     input: SessionChatCommand,
   ): Promise<BackendResult<SessionChatCommandReply>> {
     return this.invoke(scope, true, () =>
-      this.bridge.sessionChatCommand(scope, input),
+      this.api.sessionChatCommand(scope, input),
     );
   }
   media(scope: string, input: SessionChatMediaRead): Promise<BackendResult<SessionChatMedia>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatMedia(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatMedia(scope, input));
   }
   content(
     scope: string,
     input: SessionChatContentRead,
   ): Promise<BackendResult<SessionChatContent>> {
     return this.invoke(scope, false, () =>
-      this.bridge.sessionChatContent(scope, input),
+      this.api.sessionChatContent(scope, input),
     );
   }
   promptEdit(scope: string, input: SessionChatPromptEditRead): Promise<BackendResult<SessionChatPromptEdit>> {
-    return this.invoke(scope, false, () => this.bridge.sessionChatPromptEdit(scope, input));
+    return this.invoke(scope, false, () => this.api.sessionChatPromptEdit(scope, input));
   }
   cancel(scope: string, requestId: string): void {
-    void this.bridge
+    void this.api
       .sessionChatCancel?.(scope, requestId)
       .catch(() => undefined);
   }

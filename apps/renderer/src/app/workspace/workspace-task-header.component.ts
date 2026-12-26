@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal } from '@angular/core';
 import { CommitPanelComponent, CloseTaskComponent, TaskHeaderComponent, type CommitIntent, type CommitFileProvider, type CloseTaskIntent, type GitAction } from '../tasks';
-import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { ButtonComponent, IconComponent, ModalLayerComponent, SetFieldComponent, StatusGlyphComponent, TooltipDirective } from '../ui';
 import { WorkspaceStore } from './workspace.store';
 import { WorkspaceTaskGitService } from './workspace-task-git.service';
@@ -18,6 +18,7 @@ export class WorkspaceTaskHeaderComponent {
   protected readonly store = inject(WorkspaceStore);
   protected readonly git = inject(WorkspaceTaskGitService);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly api = inject(BACKEND_API);
   readonly panelOpen = input(false);
   readonly panelToggle = output<void>();
   readonly changesRequested = output<void>();
@@ -130,7 +131,7 @@ export class WorkspaceTaskHeaderComponent {
     if (!task || !scopeId || this.store.busy() || this.store.mutationUncertain() || this.closeLoading()) return;
     this.closeLoading.set(true); this.closeError.set(null);
     try {
-      const preview = await this.bridge.workspaceClosePreview(scopeId, task.id);
+      const preview = await this.api.workspaceClosePreview(scopeId, task.id);
       if (epoch !== this.epoch || this.taskKey() !== key) return;
       if (preview.ok) {
         const value = preview.value;

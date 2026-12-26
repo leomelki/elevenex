@@ -1,4 +1,8 @@
-import { hasAppViewerAccess, hasDesktopAccess } from '../config/desktop-access.js';
+import {
+  hasAppViewerAccess,
+  hasDesktopAccess,
+} from '../config/desktop-access.js';
+import { isWorkspaceClient } from '../client-access/principal.js';
 import { NavigationEventsService } from '../navigation/navigation-events.service.js';
 import type { Response } from 'express';
 import { listWorkspaceFolders } from './desktop-workspace-folders.js';
@@ -58,12 +62,23 @@ export class DesktopWorkspaceController {
         response.off('close', abort);
       }
     }
-    const appOpens = after !== undefined && response.req && hasAppViewerAccess(response.req)
-      ? this.navigation.appOpensSince(Number(after)) : [];
-    const terminalOpens = after !== undefined && response.req && hasAppViewerAccess(response.req)
-      ? this.navigation.terminalOpensSince(Number(after)) : [];
-    const artefactChanges = response.req && hasDesktopAccess(response.req)
-      ? this.navigation.artefactChangesSince(after === undefined ? 0 : Number(after)) : [];
+    const workspaceClient = isWorkspaceClient(response.req);
+    const canOpen =
+      after !== undefined &&
+      response.req &&
+      (workspaceClient || hasAppViewerAccess(response.req));
+    const appOpens = canOpen
+      ? this.navigation.appOpensSince(Number(after))
+      : [];
+    const terminalOpens = canOpen
+      ? this.navigation.terminalOpensSince(Number(after))
+      : [];
+    const artefactChanges =
+      response.req && (workspaceClient || hasDesktopAccess(response.req))
+        ? this.navigation.artefactChangesSince(
+            after === undefined ? 0 : Number(after),
+          )
+        : [];
     return {
       ...(terminalOpens.length ? { terminalOpens } : {}),
       ...(appOpens.length ? { appOpens } : {}),
@@ -170,7 +185,9 @@ export class DesktopWorkspaceController {
   ) {
     return this.workspace.listTasks(query);
   }
-  @Get('task-search') searchTasks(@Query() query: { query?: string; projectId?: string; state?: string }) {
+  @Get('task-search') searchTasks(
+    @Query() query: { query?: string; projectId?: string; state?: string },
+  ) {
     return this.workspace.searchTasks(query);
   }
   @Get('task-requests') taskRequest(
@@ -209,9 +226,15 @@ export class DesktopWorkspaceController {
     if (typeof body.confirmStop !== 'boolean')
       throw new BadRequestException('A stop confirmation is required.');
     const confirmedApps = body.confirmedApps ?? 0;
-    if (typeof confirmedApps !== 'number' || !Number.isSafeInteger(confirmedApps) || confirmedApps < 0)
+    if (
+      typeof confirmedApps !== 'number' ||
+      !Number.isSafeInteger(confirmedApps) ||
+      confirmedApps < 0
+    )
       throw new BadRequestException('Invalid app count.');
-    await this.tasks.finish(resourceId(id), body.confirmStop, undefined, { confirmedApps });
+    await this.tasks.finish(resourceId(id), body.confirmStop, undefined, {
+      confirmedApps,
+    });
     return this.workspace.task(resourceId(id));
   }
   @Post('tasks/:id/keep-open') async keepTaskOpen(@Param('id') id: string) {
@@ -231,20 +254,36 @@ export class DesktopWorkspaceController {
   }
   @Get('tasks/:id/sessions') listSessions(
     @Param('id') id: string,
-    @Query() query: PageQuery & { order?: string; state?: string; parentSessionId?: string; childOrder?: string },
+    @Query()
+    query: PageQuery & {
+      order?: string;
+      state?: string;
+      parentSessionId?: string;
+      childOrder?: string;
+    },
   ) {
     return this.workspace.listSessions(resourceId(id), query);
   }
   @Post('tasks/:taskId/sessions/:sessionId/parent') moveSession(
-    @Param('taskId') taskId: string, @Param('sessionId') sessionId: string, @Body() input: unknown,
+    @Param('taskId') taskId: string,
+    @Param('sessionId') sessionId: string,
+    @Body() input: unknown,
   ) {
-    return this.changed(this.workspace.moveSession(resourceId(taskId), resourceId(sessionId), workspaceBody(input).parentSessionId));
+    return this.changed(
+      this.workspace.moveSession(
+        resourceId(taskId),
+        resourceId(sessionId),
+        workspaceBody(input).parentSessionId,
+      ),
+    );
   }
   @Post('tasks/:taskId/sessions/:sessionId/delete') deleteSession(
     @Param('taskId') taskId: string,
     @Param('sessionId') sessionId: string,
   ) {
-    return this.changed(this.workspace.deleteSession(resourceId(taskId), resourceId(sessionId)));
+    return this.changed(
+      this.workspace.deleteSession(resourceId(taskId), resourceId(sessionId)),
+    );
   }
   @Post('tasks/:taskId/sessions/:sessionId/archive') archiveSession(
     @Param('taskId') taskId: string,

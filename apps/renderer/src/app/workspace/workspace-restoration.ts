@@ -1,10 +1,10 @@
 import type {
-  BackendResult, ElevenexBridge, EnvironmentContext, WorkspacePage,
+  BackendResult, WorkspaceApi, EnvironmentContext, WorkspacePage,
   WorkspaceProjectPage, WorkspaceSession, WorkspaceTask,
 } from '@elevenex/shared';
 import { workspaceTaskStage } from './workspace.models';
 
-type RestorationReads = Pick<ElevenexBridge, 'workspaceProjects' | 'workspaceTasks' | 'workspaceTask' | 'workspaceSessions'>;
+type RestorationReads = Pick<WorkspaceApi, 'workspaceProjects' | 'workspaceTasks' | 'workspaceTask' | 'workspaceSessions'>;
 
 export interface RestoredProjectWindow {
   readonly page: WorkspaceProjectPage;
@@ -48,21 +48,21 @@ function historyWindowCursor(resourceId: number): string | undefined {
  * The caller owns cancellation through its scope/navigation lifetime predicate.
  */
 export class WorkspaceRestoration {
-  constructor(private readonly bridge: RestorationReads) {}
+  constructor(private readonly api: RestorationReads) {}
 
   async projects(scope: string, saved: EnvironmentContext, current: () => boolean): Promise<BackendResult<RestoredProjectWindow>> {
     let cursor = saved.workspace?.projectCursor ?? undefined;
-    let result = await this.read(current, () => this.bridge.workspaceProjects(scope, { limit: 50, ...(cursor ? { cursor } : {}) }));
+    let result = await this.read(current, () => this.api.workspaceProjects(scope, { limit: 50, ...(cursor ? { cursor } : {}) }));
     if (!result.ok) return result;
     const containsProject = (page: WorkspaceProjectPage) => saved.projectId === null || page.items.some(project => project.id === saved.projectId);
     if (!containsProject(result.value) && saved.projectId !== null) {
       cursor = projectWindowCursor(saved.projectId);
-      result = await this.read(current, () => this.bridge.workspaceProjects(scope, { limit: 50, ...(cursor ? { cursor } : {}) }));
+      result = await this.read(current, () => this.api.workspaceProjects(scope, { limit: 50, ...(cursor ? { cursor } : {}) }));
       if (!result.ok) return result;
     }
     if (cursor && (!result.value.items.length || !containsProject(result.value))) {
       cursor = undefined;
-      result = await this.read(current, () => this.bridge.workspaceProjects(scope, { limit: 50 }));
+      result = await this.read(current, () => this.api.workspaceProjects(scope, { limit: 50 }));
       if (!result.ok) return result;
     }
     return { ok: true, value: { page: result.value, cursor } };
@@ -74,7 +74,7 @@ export class WorkspaceRestoration {
     // A saved task cursor belongs to its original project and list.
     let cursor = saved.projectId === projectId && (saved.workspace?.closed ?? false) === closed
       ? saved.workspace?.taskCursor ?? undefined : undefined;
-    const readWindow = (cursor?: string) => this.read(current, () => this.bridge.workspaceTasks(scope, {
+    const readWindow = (cursor?: string) => this.read(current, () => this.api.workspaceTasks(scope, {
       projectId, state: closed ? 'finished' : 'active', limit: 20, ...(cursor ? { cursor } : {}),
     }));
     let tasks = await readWindow(cursor);
@@ -87,7 +87,7 @@ export class WorkspaceRestoration {
     const findTask = (page: WorkspacePage<WorkspaceTask>) => page.items.find(task => task.id === taskId && (workspaceTaskStage(task) === 'closed') === closed);
     let task = findTask(tasks.value);
     if (taskId !== null && !task) {
-      const result = await this.read(current, () => this.bridge.workspaceTask(scope, taskId));
+      const result = await this.read(current, () => this.api.workspaceTask(scope, taskId));
       if (!result.ok) {
         if (result.error.code === 'http' && result.error.status === 404) return defaultWindow();
         return result.error.code === 'stale-scope' ? result : {
@@ -114,24 +114,24 @@ export class WorkspaceRestoration {
   }
 
   private async session(scope: string, window: RestoredTaskWindow, taskId: number, sessionId: number, archiveHistory: boolean, current: () => boolean): Promise<BackendResult<RestoredTaskWindow>> {
-    const latest = await this.read(current, () => this.bridge.workspaceSessions(scope, { taskId, order: 'latest', limit: 20 }));
+    const latest = await this.read(current, () => this.api.workspaceSessions(scope, { taskId, order: 'latest', limit: 20 }));
     if (!latest.ok) return latest;
     const selection = { taskId, sessionId };
     const containsSession = (page: WorkspacePage<WorkspaceSession>) => page.items.some(session => session.id === sessionId);
     if (containsSession(latest.value)) return { ok: true, value: { ...window, sessions: { taskId, page: latest.value }, selection } };
     const cursor = historyWindowCursor(sessionId);
-    const earlier = await this.read(current, () => this.bridge.workspaceSessions(scope, { taskId, order: 'latest', limit: 20, ...(cursor ? { cursor } : {}) }));
+    const earlier = await this.read(current, () => this.api.workspaceSessions(scope, { taskId, order: 'latest', limit: 20, ...(cursor ? { cursor } : {}) }));
     if (!earlier.ok) return earlier;
     if (containsSession(earlier.value)) return { ok: true, value: { ...window, sessions: { taskId, page: earlier.value }, selection } };
     const unselected: RestoredTaskWindow = { ...window, sessions: { taskId, page: latest.value } };
     if (!archiveHistory || window.closed) return { ok: true, value: unselected };
     let archiveCursor = cursor;
-    let archives = await this.read(current, () => this.bridge.workspaceSessions(scope, { taskId, state: 'archived', order: 'latest', limit: 20, ...(archiveCursor ? { cursor: archiveCursor } : {}) }));
+    let archives = await this.read(current, () => this.api.workspaceSessions(scope, { taskId, state: 'archived', order: 'latest', limit: 20, ...(archiveCursor ? { cursor: archiveCursor } : {}) }));
     if (!archives.ok) return archives;
     // An empty older window does not establish whether any archives remain.
     if (archiveCursor && !archives.value.items.length) {
       archiveCursor = undefined;
-      archives = await this.read(current, () => this.bridge.workspaceSessions(scope, { taskId, state: 'archived', order: 'latest', limit: 20 }));
+      archives = await this.read(current, () => this.api.workspaceSessions(scope, { taskId, state: 'archived', order: 'latest', limit: 20 }));
       if (!archives.ok) return archives;
     }
     return { ok: true, value: { ...unselected, archive: { taskId, page: archives.value, cursor: archiveCursor }, ...(containsSession(archives.value) ? { selection } : {}) } };

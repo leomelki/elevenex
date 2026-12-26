@@ -792,7 +792,7 @@ export class SessionChatStore {
           return false;
         }
         if (!this.needsTurnStart(page, firstPage && reset)) return apply(page);
-        // Main holds later stream events until this snapshot has been applied.
+        // The stream reader waits until this snapshot has been applied.
         return this.loadTurnStart(selection, page, readEpoch).then(hydrated => {
           if (!current() || !hydrated) return false;
           if (hydrated === 'rewritten') {

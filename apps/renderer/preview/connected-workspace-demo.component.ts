@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { ARTEFACT_CLIENT } from '../src/app/artefacts';
-import { BackendClientService, ELEVENEX_BRIDGE } from '../src/app/backend/backend-client.service';
+import { BackendClientService, BACKEND_API, ELEVENEX_BRIDGE } from '../src/app/backend/backend-client.service';
 import { SessionChatLoadingPolicy, SESSION_CHAT_PROGRESSIVE_LOADING } from '../src/app/session-chat/session-chat-loading';
 import { MachineWorkspaceComponent } from '../src/app/machines/application/machine-workspace.component';
 import { IslandNameComponent, TitleBarComponent, TitleIslandComponent, type Machine } from '../src/app/machines';
@@ -15,7 +15,7 @@ import { ConnectedWorkspaceFixture } from './connected-workspace-fixture';
     ConnectedWorkspaceFixture,
     BackendClientService,
     SessionChatLoadingPolicy,
-    { provide: ELEVENEX_BRIDGE, useExisting: ConnectedWorkspaceFixture },
+    { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useExisting: ConnectedWorkspaceFixture },
     { provide: ARTEFACT_CLIENT, useExisting: ConnectedWorkspaceFixture },
     {
       provide: SESSION_CHAT_PROGRESSIVE_LOADING,

@@ -1,8 +1,9 @@
+import type { BackendApi } from '@elevenex/shared';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import type { ElevenexBridge } from '@elevenex/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { PanelToolIntents } from './panel-tool-intents';
 import { WorkspaceStore } from './workspace.store';
 
@@ -10,10 +11,10 @@ function setup() {
   const workspace = { scopeId: signal<string | null>('scope-a'), activeProject: signal('all'), offline: signal(false), taskReviewAvailable: signal(true) };
   const bridge = {
     taskBrowserPreview: vi.fn<NonNullable<ElevenexBridge['taskBrowserPreview']>>(),
-    taskReviewList: vi.fn<NonNullable<ElevenexBridge['taskReviewList']>>(),
-    taskReviewCancel: vi.fn<NonNullable<ElevenexBridge['taskReviewCancel']>>().mockResolvedValue(),
+    taskReviewList: vi.fn<NonNullable<BackendApi['taskReviewList']>>(),
+    taskReviewCancel: vi.fn<NonNullable<BackendApi['taskReviewCancel']>>().mockResolvedValue(),
   };
-  TestBed.configureTestingModule({ providers: [PanelToolIntents, { provide: WorkspaceStore, useValue: workspace }, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
+  TestBed.configureTestingModule({ providers: [PanelToolIntents, { provide: WorkspaceStore, useValue: workspace }, { provide: BACKEND_API, useExisting: ELEVENEX_BRIDGE }, { provide: ELEVENEX_BRIDGE, useValue: bridge }] });
   return { tools: TestBed.inject(PanelToolIntents), workspace, bridge };
 }
 

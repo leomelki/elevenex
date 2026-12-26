@@ -27,8 +27,8 @@ OpenCode uses its native command list and attaches V2 skills to prompts with
 arguments or files. During an active turn OpenCode slash invocations stay queued
 so the native command or skill can run on the next turn. Ordinary text remains
 steerable. Antigravity uses the ACP command announcements, which
-present skills and commands in the same list. No skill paths cross the
-desktop bridge. Engines that predate discovery can still send typed invocations.
+present skills and commands in the same list. The engine omits skill paths from
+discovery responses. Engines that predate discovery can still send typed invocations.
 
 ## Agent work
 
@@ -164,7 +164,7 @@ conflict recovery, with reduced motion honored throughout.
 
 Unseen completions use the optional `state.unseenCompletionAt` version. After
 latest content renders at the end of the conversation in a focused, visible,
-active window, the owner sends `mark-seen` through the existing command bridge.
+active window, the owner sends `mark-seen` through the chat command API.
 Inert/hidden chat ancestors, older history and background windows keep the marker.
 The component releases its focus/visibility listeners and ancestor observer on
 destruction. No notification, approval or file-review action is required.
@@ -195,28 +195,30 @@ representation and never add an editable @title copy. The store owns deduplicate
 eight sessions), retained drafts and delivery recovery. Mentions clear with an
 accepted send and return to their original draft after rejection or an explicit draft restore,
 including when navigation overtakes the reply. Send carries optional numeric
-`sessionIds`; main and backend validate the bound. The backend resolves those
+`sessionIds`; the client and backend validate the bound. The backend resolves those
 identities through its existing conversation exporter only on explicit send,
 adds at most 4,000 snapshot characters per reference and retains the full export
 for agent lookup. Unresolvable references prevent submission. Ordinary message
 and queue projections omit snapshot blocks, preserving receipt reconciliation.
 User transcript items also carry up to eight `mentions` with only a session ID
-and title, recovered from saved snapshot headers. Main validates these optional
+and title, recovered from saved snapshot headers. The shared codec validates these optional
 fields and strips extras. The store includes them in optimistic prompts; both
 pending and saved references become read-only chips inside the sent message.
 History reload reconstructs them without re-exporting referenced sessions.
 Older engines omit the capability and retain their original send contract.
 
-- `SessionChatClient` calls only named, scope-bound bridge operations. Main owns
-  HTTP, credentials, validation, coalescing, deadlines and cancellation.
+- `SessionChatClient` uses `BACKEND_API` for JSON, including commands and uploads.
+  The renderer HTTP client validates replies, coalesces reads and owns deadlines
+  and cancellation. The portable client also reads SSE and awaits each applied
+  page. Electron owns credentials and window admission.
 - `SessionChatStore` owns one visible transcript window, its live cursor,
   mutation epochs and feedback. It releases the stream on navigation, hiding,
   minimization or destruction. A minimized Electron window pauses chat reads
-  even on systems that keep its document visible. Main keeps the stream open between updates and resumes from
+  even on systems that keep its document visible. The HTTP client keeps the stream open and resumes from
   the last applied cursor after an interruption. Pending writes can finish on
   their original backend, and their replies apply only to their original
   conversation. Reconnect and refresh issue reads only.
-  Heartbeats stay in main. Live updates retain unchanged conversation inputs.
+  The reader consumes heartbeats without waking the store. Live updates retain unchanged conversation inputs.
   Text appends to the latest reply or thought reuse the ordered record window
   and still apply the normal retention limits. Compact turns retain their
   rendered projection while their immutable records, disclosure and status
@@ -442,7 +444,7 @@ or question; it closes the panel and then focuses that decision, so the CDK focu
 trap's restoration cannot win. Failure output keeps its lines in a code block
 clamped to four lines, with a local Show more/less toggle.
 
-Stop sends `{ type: 'stop-background', id }`. Main accepts only `task:`/`subagent:`
+Stop sends `{ type: 'stop-background', id }`. The client accepts only `task:`/`subagent:`
 keys; the backend rechecks that the runtime still lists the item before calling
 `stopBackgroundTask`/`stopSubagent`, so a stale row cannot stop reused work. The
 turn itself is never interrupted, and the command is never replayed. The legacy
@@ -502,7 +504,7 @@ The optional `loadingMode: 'window' | 'progressive'` request selects these bound
 for latest/live reads. Adjacent history pages remain at most 80 / 512 KiB in both
 modes so paging retains overlapping raw records and an inspected tool's anchor.
 Omission retains legacy 80-item pages; older engines may
-ignore the new option and continue returning those pages. Main validates the
+ignore the new option and continue returning those pages. The shared codec validates the
 option and the corresponding reply bound. Active-session fallback hydration shares
 the backend's in-flight source/runtime reads; cancelled responses skip projection.
 If the entire latest snapshot falls inside a single turn, the renderer reads
@@ -770,7 +772,7 @@ toggles mode, Cmd/Ctrl J opens agent settings and Cmd/Ctrl . stops a running age
 
 Optional `controls`, `fast` and model capability fields are additive for older
 engines. Thinking and fast changes use validated actions on the existing named,
-scoped command bridge. The backend checks the selected model before delegating,
+scoped command API. The backend checks the selected model before delegating,
 and advertises only installed provider operations. Catalog discovery probes only
 the selected provider, without starting its conversation or reading repositories.
 Missing capability metadata hides the
@@ -787,10 +789,10 @@ in both themes, including a narrow layout with reduced motion.
 
 The agent menu follows the standalone ZIP’s fixed-column form and usage block.
 Live context/token values come from the selected session. Optional `planUsage`
-now crosses the existing scoped chat feed and runtime-validated desktop bridge.
+now crosses the existing scoped chat feed and shared validation codec.
 Only matching Codex/Claude OAuth subscription data is projected; API-key sessions,
 older engines and unknown usage omit the quota UI. At most eight provider windows
-cross the bridge. Their remaining percentages drive the clock ring, delayed
+reach the UI. Their remaining percentages drive the clock ring, delayed
 hover/focus card, menu bars and low/exhausted notices above the composer.
 Reset times use the user's locale and refresh while mounted. Passing a reset
 does not invent replenished allowance: the display waits for a provider update.
@@ -988,7 +990,7 @@ content stay distinct; display normalizes CRLF and removes one terminal split
 sentinel without stripping meaningful spaces or blank lines.
 
 Chat images use optional, bounded `SessionChatItem.media` references and the named
-`sessionChatMedia` bridge operation. Inline Codex/native/MCP previews stay at the
+`sessionChatMedia` HTTP operation. Inline Codex/native/MCP previews stay at the
 tool receipt's position in the work timeline, including results that arrive
 after later messages. Authored Markdown images remain in their original message.
 Both resolve through the selected-session media owner. Binary image data never
@@ -1009,8 +1011,8 @@ attachment ID rather than accepting arbitrary renderer paths. Referenced file
 images must resolve inside the session workspace or, for Codex, its configured
 `CODEX_HOME/generated_images` directory (`~/.codex/generated_images` by default).
 Real paths, regular-file checks, signature validation and an 8 MiB byte limit
-confine reads. Remote image bytes travel through the main-owned backend client;
-renderer CSP and credentials remain unchanged. Per-feed weak projection caches
+confine reads. Remote images use the scoped renderer HTTP client.
+The desktop gateway adds credentials. Per-feed weak projection caches
 avoid reparsing unchanged binary tool results during streaming polls.
 
 
@@ -1032,7 +1034,7 @@ references and mention chips for draft recovery during the window lifetime.
 Reopening the app can recover submitted text. File and mention chips remain
 window-local. Delivery checks never replay the prompt.
 
-The named `sessionChatUpload` bridge carries at most 512 KiB per chunk through the
+The `sessionChatUpload` HTTP method carries at most 512 KiB per chunk through the
 existing per-window backend scope. The backend revalidates task/session membership
 and active workspace ownership for each chunk. Exclusive private directories,
 ordered offsets, non-following file opens, bounded writes and atomic publication

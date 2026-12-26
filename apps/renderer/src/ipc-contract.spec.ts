@@ -1,5 +1,5 @@
 import { describe, expectTypeOf, it } from 'vitest';
-import type { BackendStatus, ElevenexBridge, EnvironmentSnapshot, RemoteHost, GitStatus, Invoke, Subscribe, Theme } from '@elevenex/shared';
+import type { BackendApi, BackendStatus, ElevenexBridge, EnvironmentSnapshot, RemoteHost, GitStatus, Invoke, Subscribe, Theme } from '@elevenex/shared';
 import type { BackendClientState, BackendInfo, BackendResult, MachineState } from '@elevenex/shared';
 
 describe('IPC bridge contract', () => {
@@ -7,18 +7,18 @@ describe('IPC bridge contract', () => {
     expectTypeOf<Parameters<NonNullable<ElevenexBridge['taskBrowserPreview']>>>().toEqualTypeOf<[scopeId: string, taskId: number]>();
     expectTypeOf<ReturnType<NonNullable<ElevenexBridge['taskBrowserPreview']>>>().toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').TaskBrowserPreview>>>();
     expectTypeOf<Parameters<ElevenexBridge['codePresent']>>().toEqualTypeOf<[target: import('@elevenex/shared').CodeTarget, presentation: import('@elevenex/shared').CodePresentation]>();
-    expectTypeOf<Parameters<ElevenexBridge['sessionChatCatalog']>>().toEqualTypeOf<[scopeId: string, input: import('@elevenex/shared').SessionChatCatalogRead]>();
-    expectTypeOf<ReturnType<ElevenexBridge['sessionChatCatalog']>>().toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').SessionChatCatalog>>>();
-    expectTypeOf<Parameters<ElevenexBridge['sessionChatSlash']>>().toEqualTypeOf<[scopeId: string, input: import('@elevenex/shared').SessionChatSlashRead]>();
-    expectTypeOf<ReturnType<ElevenexBridge['sessionChatSlash']>>().toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').SessionChatSlashReply>>>();
+    expectTypeOf<Parameters<BackendApi['sessionChatCatalog']>>().toEqualTypeOf<[scopeId: string, input: import('@elevenex/shared').SessionChatCatalogRead]>();
+    expectTypeOf<ReturnType<BackendApi['sessionChatCatalog']>>().toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').SessionChatCatalog>>>();
+    expectTypeOf<Parameters<BackendApi['sessionChatSlash']>>().toEqualTypeOf<[scopeId: string, input: import('@elevenex/shared').SessionChatSlashRead]>();
+    expectTypeOf<ReturnType<BackendApi['sessionChatSlash']>>().toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').SessionChatSlashReply>>>();
     expectTypeOf<Parameters<ElevenexBridge['gitStatus']>>().toEqualTypeOf<[path: string]>();
     expectTypeOf<ReturnType<ElevenexBridge['gitStatus']>>().toEqualTypeOf<Promise<GitStatus>>();
     expectTypeOf<ReturnType<ElevenexBridge['appVersion']>>().toEqualTypeOf<Promise<string>>();
     expectTypeOf<Parameters<Parameters<ElevenexBridge['onThemeChanged']>[0]>>().toEqualTypeOf<[theme: Theme]>();
     expectTypeOf<ReturnType<ElevenexBridge['onThemeChanged']>>().toEqualTypeOf<() => void>();
     expectTypeOf<Window['elevenex']>().toEqualTypeOf<ElevenexBridge>();
-    expectTypeOf<Parameters<ElevenexBridge['workspaceProjectNameAvailability']>>().toEqualTypeOf<[scopeId: string, name: string]>();
-    expectTypeOf<ReturnType<ElevenexBridge['workspaceProjectNameAvailability']>>().toEqualTypeOf<Promise<BackendResult<{ readonly available: boolean }>>>();
+    expectTypeOf<Parameters<BackendApi['workspaceProjectNameAvailability']>>().toEqualTypeOf<[scopeId: string, name: string]>();
+    expectTypeOf<ReturnType<BackendApi['workspaceProjectNameAvailability']>>().toEqualTypeOf<Promise<BackendResult<{ readonly available: boolean }>>>();
     expectTypeOf<ReturnType<ElevenexBridge['backendStatus']>>().toEqualTypeOf<Promise<BackendStatus>>();
     expectTypeOf<ReturnType<ElevenexBridge['retryBackend']>>().toEqualTypeOf<Promise<BackendStatus>>();
     expectTypeOf<ReturnType<ElevenexBridge['restartBackend']>>().toEqualTypeOf<Promise<BackendStatus>>();
@@ -28,8 +28,8 @@ describe('IPC bridge contract', () => {
     expectTypeOf<ReturnType<ElevenexBridge['environmentStatus']>>().toEqualTypeOf<Promise<EnvironmentSnapshot>>();
     expectTypeOf<ReturnType<ElevenexBridge['onEnvironmentChanged']>>().toEqualTypeOf<() => void>();
     expectTypeOf<ReturnType<ElevenexBridge['backendClientState']>>().toEqualTypeOf<Promise<BackendClientState>>();
-    expectTypeOf<Parameters<ElevenexBridge['backendInfo']>>().toEqualTypeOf<[scopeId: string]>();
-    expectTypeOf<ReturnType<ElevenexBridge['backendInfo']>>().toEqualTypeOf<Promise<BackendResult<BackendInfo>>>();
+    expectTypeOf<Parameters<BackendApi['backendInfo']>>().toEqualTypeOf<[scopeId: string]>();
+    expectTypeOf<ReturnType<BackendApi['backendInfo']>>().toEqualTypeOf<Promise<BackendResult<BackendInfo>>>();
     expectTypeOf<ReturnType<ElevenexBridge['onBackendClientChanged']>>().toEqualTypeOf<() => void>();
     expectTypeOf<Parameters<ElevenexBridge['connectAction']>>().toEqualTypeOf<[action: import('@elevenex/shared').ConnectAction]>();
     expectTypeOf<ReturnType<ElevenexBridge['connectAction']>>().toEqualTypeOf<Promise<MachineState>>();
@@ -40,21 +40,23 @@ describe('IPC bridge contract', () => {
 
 // These negative assertions are checked by tsc in pnpm test. Vitest alone only
 // transpiles tests, which would silently miss an accidentally weakened contract.
-function checkContract(invoke: Invoke, subscribe: Subscribe): void {
+function checkContract(api: BackendApi, invoke: Invoke, subscribe: Subscribe): void {
   expectTypeOf(invoke('task-artefact:open', 'scope', { taskId: 1, id: 'report', revision: 2 }, 'request')).toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').TaskArtefactView>>>();
   // @ts-expect-error The artifact address never accepts a renderer-provided resource URL or path.
   void invoke('task-artefact:open', 'scope', { taskId: 1, id: 'report', url: 'file:///report.html' }, 'request');
   // @ts-expect-error Releasing an artefact lease names the expected scope and request.
   void invoke('task-artefact:release', 'request');
-  void invoke('session-chat:read', 'scope', { taskId: 1, sessionId: 2, requestId: 'read', loadingMode: 'window' });
+  // @ts-expect-error HTTP requests are absent from the privileged bridge.
+  void invoke('session-chat:read', 'scope', { taskId: 1, sessionId: 2, requestId: 'read' });
+  void api.sessionChatRead('scope', { taskId: 1, sessionId: 2, requestId: 'read', loadingMode: 'window' });
   // @ts-expect-error Loading modes do not permit unbounded history requests.
-  void invoke('session-chat:read', 'scope', { taskId: 1, sessionId: 2, requestId: 'read', loadingMode: 'all' });
-  expectTypeOf(invoke('workspace:wait', 'scope', { after: 1, requestId: 'request' })).toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').WorkspaceRevision>>>();
+  void api.sessionChatRead('scope', { taskId: 1, sessionId: 2, requestId: 'read', loadingMode: 'all' });
+  expectTypeOf(api.workspaceWait('scope', { after: 1, requestId: 'request' })).toEqualTypeOf<Promise<BackendResult<import('@elevenex/shared').WorkspaceRevision>>>();
   // @ts-expect-error Navigation waits require a scalar cursor and cancellable request identity.
-  void invoke('workspace:wait', 'scope', { after: '1' });
-  void invoke('session-chat:command', 'scope', { taskId: 1, sessionId: 2, action: { type: 'mark-seen', completionAt: '2026-11-14T12:00:00.000Z' } });
+  void api.workspaceWait('scope', { after: '1' });
+  void api.sessionChatCommand('scope', { taskId: 1, sessionId: 2, action: { type: 'mark-seen', completionAt: '2026-11-14T12:00:00.000Z' } });
   // @ts-expect-error Seen acknowledgments must identify the observed completion.
-  void invoke('session-chat:command', 'scope', { taskId: 1, sessionId: 2, action: { type: 'mark-seen' } });
+  void api.sessionChatCommand('scope', { taskId: 1, sessionId: 2, action: { type: 'mark-seen' } });
   expectTypeOf(invoke('clipboard:write-text', 'copy')).toEqualTypeOf<Promise<void>>();
   expectTypeOf<ElevenexBridge['writeClipboardText']>().toEqualTypeOf<(text: string) => Promise<void>>();
   // @ts-expect-error Clipboard writes accept text only.
@@ -90,29 +92,34 @@ function checkContract(invoke: Invoke, subscribe: Subscribe): void {
   void invoke('task-terminal:commands', 'scope', { taskId: 1, terminalId: 2 });
   // @ts-expect-error Command reads cannot execute arbitrary command text.
   void invoke('task-terminal:commands', 'scope', { taskId: 1, terminalId: 2, generation: null, after: 0, command: 'echo injected' });
-  void invoke('session-chat:changes', 'scope', { taskId: 1, sessionId: 2, requestId: 'review', turnId: 'reply', offset: 0 });
+  void api.sessionChatChanges('scope', { taskId: 1, sessionId: 2, requestId: 'review', turnId: 'reply', offset: 0 });
   // @ts-expect-error Review reads require the selected task and session, never an arbitrary filesystem path.
-  void invoke('session-chat:changes', 'scope', { path: '/etc/passwd', offset: 0 });
+  void api.sessionChatChanges('scope', { path: '/etc/passwd', offset: 0 });
   // @ts-expect-error Chat reads must identify the expected backend scope.
-  void invoke('session-chat:read', { taskId: 1, sessionId: 2, requestId: 'read' });
-  void invoke('session-chat:watch', 'scope', { taskId: 1, sessionId: 2, watchId: 'chat', loadingMode: 'progressive' });
+  void api.sessionChatRead({ taskId: 1, sessionId: 2, requestId: 'read' });
+  const watch = { taskId: 1, sessionId: 2, watchId: 'chat', loadingMode: 'progressive' } as const;
+  // @ts-expect-error Live chat does not use a privileged channel.
+  void invoke('session-chat:watch', 'scope', watch);
+  api.sessionChatStream('scope', watch, async () => true).close();
   // @ts-expect-error Chat streams bind an expected backend scope.
-  void invoke('session-chat:watch', { taskId: 1, sessionId: 2, watchId: 'chat', loadingMode: 'progressive' });
-  // @ts-expect-error Renderer code cannot send an endpoint or credentials through the bridge.
-  void invoke('session-chat:watch', 'scope', { taskId: 1, sessionId: 2, watchId: 'chat', loadingMode: 'progressive', url: 'https://example.test' });
+  api.sessionChatStream(watch, () => true);
+  // @ts-expect-error The store must report whether the page was applied.
+  api.sessionChatStream('scope', watch, () => undefined);
+  // @ts-expect-error Stream callers cannot select an endpoint.
+  api.sessionChatStream('scope', { ...watch, url: 'https://example.test' }, () => true);
   // @ts-expect-error The conversation bridge never accepts generic shell actions.
-  void invoke('session-chat:command', 'scope', { taskId: 1, sessionId: 2, action: { type: 'shell', command: 'anything' } });
+  void api.sessionChatCommand('scope', { taskId: 1, sessionId: 2, action: { type: 'shell', command: 'anything' } });
   // @ts-expect-error Permission decisions are an explicit union.
-  void invoke('session-chat:command', 'scope', { taskId: 1, sessionId: 2, action: { type: 'permission', id: 'request', decision: 'yes' } });
+  void api.sessionChatCommand('scope', { taskId: 1, sessionId: 2, action: { type: 'permission', id: 'request', decision: 'yes' } });
   // @ts-expect-error Original content is a bounded named read, never an arbitrary path.
-  void invoke('session-chat:content', 'scope', { path: '/private/file' });
-  void invoke('workspace:task-request', 'scope', { repoId: 1, requestId: 'stable' });
+  void api.sessionChatContent('scope', { path: '/private/file' });
+  void api.workspaceTaskRequest('scope', { repoId: 1, requestId: 'stable' });
   // @ts-expect-error Creation reconciliation requires a repository identity, never an arbitrary path.
-  void invoke('workspace:task-request', 'scope', { path: '/repo', requestId: 'stable' });
+  void api.workspaceTaskRequest('scope', { path: '/repo', requestId: 'stable' });
   // @ts-expect-error Creation reconciliation must identify the expected backend scope.
-  void invoke('workspace:task-request', { repoId: 1, requestId: 'stable' });
+  void api.workspaceTaskRequest({ repoId: 1, requestId: 'stable' });
   // @ts-expect-error Name checks must identify the expected backend scope.
-  void invoke('workspace:project-name-availability', 'Project');
+  void api.workspaceProjectNameAvailability('Project');
   // @ts-expect-error The renderer cannot choose a login URL.
   void invoke('machines:connect', { kind: 'sign-in', provider: 'github', url: 'https://example.com' });
   // @ts-expect-error Consent must identify the local device and an explicit boolean.
@@ -137,31 +144,31 @@ function checkContract(invoke: Invoke, subscribe: Subscribe): void {
   // @ts-expect-error The renderer cannot select an installer or feed.
   void invoke('update:action', 'install', '/tmp/installer');
   expectTypeOf(invoke('backend:status')).toEqualTypeOf<Promise<BackendStatus>>();
-  expectTypeOf(invoke('backend-client:info', 'scope-id')).toEqualTypeOf<Promise<BackendResult<BackendInfo>>>();
+  expectTypeOf(api.backendInfo('scope-id')).toEqualTypeOf<Promise<BackendResult<BackendInfo>>>();
   // @ts-expect-error Workspace reads require the scope that supplied the selected resource.
-  void invoke('workspace:tasks', { projectId: 1 });
+  void api.workspaceTasks({ projectId: 1 });
   // @ts-expect-error Resource mutations cannot choose endpoints or HTTP methods.
-  void invoke('workspace:create-task', 'scope', { repoId: 1, name: 'Task', requestId: 'create', url: 'http://evil' });
-  void invoke('workspace:retry-task', 'scope', 1);
-  void invoke('workspace:retry-task', 'scope', 1, 'use-existing');
-  void invoke('workspace:retry-task', 'scope', 1, 'snapshot');
-  void invoke('workspace:retry-task', 'scope', 1, 'exceed-worktree-limit');
+  void api.workspaceCreateTask('scope', { repoId: 1, name: 'Task', requestId: 'create', url: 'http://evil' });
+  void api.workspaceRetryTask('scope', 1);
+  void api.workspaceRetryTask('scope', 1, 'use-existing');
+  void api.workspaceRetryTask('scope', 1, 'snapshot');
+  void api.workspaceRetryTask('scope', 1, 'exceed-worktree-limit');
   // @ts-expect-error Recovery is a named domain choice, never an arbitrary setup patch.
-  void invoke('workspace:retry-task', 'scope', 1, { confirmExternal: true });
+  void api.workspaceRetryTask('scope', 1, { confirmExternal: true });
   // @ts-expect-error Recovery cannot choose a path or executable.
-  void invoke('workspace:retry-task', 'scope', 1, 'arbitrary');
+  void api.workspaceRetryTask('scope', 1, 'arbitrary');
   // @ts-expect-error Stages use the supported domain vocabulary.
-  void invoke('workspace:set-stage', 'scope', { taskId: 1, stage: 'unknown' });
+  void api.workspaceSetStage('scope', { taskId: 1, stage: 'unknown' });
   // @ts-expect-error Backend reads require an explicit current window scope.
   void invoke('backend-client:info');
-  void invoke('workspace:archive-session', 'scope', {taskId:1,sessionId:2,confirmStop:false});
-  void invoke('workspace:restore-session', 'scope', {taskId:1,sessionId:2});
+  void api.workspaceArchiveSession('scope', {taskId:1,sessionId:2,confirmStop:false});
+  void api.workspaceRestoreSession('scope', {taskId:1,sessionId:2});
   // @ts-expect-error Session archive must carry an explicit stop confirmation.
-  void invoke('workspace:archive-session', 'scope', {taskId:1,sessionId:2});
+  void api.workspaceArchiveSession('scope', {taskId:1,sessionId:2});
   // @ts-expect-error Session restoration is scoped to its owning task.
-  void invoke('workspace:restore-session', 'scope', {sessionId:2});
+  void api.workspaceRestoreSession('scope', {sessionId:2});
   // @ts-expect-error Endpoints, headers and methods cannot be chosen by the renderer.
-  void invoke('backend-client:info', { url: 'http://evil', headers: {} });
+  void api.backendInfo({ url: 'http://evil', headers: {} });
   // @ts-expect-error The public bridge has no generic HTTP operation.
   void ({} as ElevenexBridge).request('/api/projects');
   expectTypeOf(invoke('environment:select', { kind: 'remote', hostId: 'host-id' })).toEqualTypeOf<Promise<EnvironmentSnapshot>>();
@@ -195,9 +202,9 @@ function checkContract(invoke: Invoke, subscribe: Subscribe): void {
   subscribe('theme:changed', (event: { sender: unknown }) => void event);
 }
 void checkContract;
-function checkUpload(invoke: <K extends keyof import('@elevenex/shared').InvokeContracts>(channel: K, ...args: import('@elevenex/shared').InvokeContracts[K]['args']) => unknown) {
+function checkUpload(api: BackendApi) {
   // @ts-expect-error File system paths are not accepted as an upload payload.
-  invoke('session-chat:upload', 'scope', '/Users/private/file.png');
+  api.sessionChatUpload('scope', '/Users/private/file.png');
 }
 void checkUpload;
 
@@ -227,11 +234,11 @@ function checkTerminals(invoke: import('@elevenex/shared').Invoke) {
 }
 void checkTerminals;
 
-function checkReview(invoke: import('@elevenex/shared').Invoke) {
-  void invoke('task-review:list', 'scope', { taskId: 1, comparison: 'last-commit', offset: 0, requestId: 'list' });
+function checkReview(api: BackendApi) {
+  void api.taskReviewList('scope', { taskId: 1, comparison: 'last-commit', offset: 0, requestId: 'list' });
   // @ts-expect-error File windows require the summary revision.
-  void invoke('task-review:file', 'scope', { taskId: 1, comparison: 'branch', path: 'src/main.ts', offset: 0, requestId: 'file' });
+  void api.taskReviewFile('scope', { taskId: 1, comparison: 'branch', path: 'src/main.ts', offset: 0, requestId: 'file' });
   // @ts-expect-error The backend resolves a task's checkout. The renderer cannot supply a worktree.
-  void invoke('task-review:list', 'scope', { worktreePath: '/tmp', comparison: 'branch', offset: 0, requestId: 'list' });
+  void api.taskReviewList('scope', { worktreePath: '/tmp', comparison: 'branch', offset: 0, requestId: 'list' });
 }
 void checkReview;

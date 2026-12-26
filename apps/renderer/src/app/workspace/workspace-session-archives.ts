@@ -1,5 +1,5 @@
 import { signal } from '@angular/core';
-import type { ElevenexBridge, WorkspacePage, WorkspaceSession } from '@elevenex/shared';
+import type { WorkspaceApi, WorkspacePage, WorkspaceSession } from '@elevenex/shared';
 import { sameNavigationWindows } from './workspace-navigation-windows';
 
 interface ArchivePage {
@@ -19,7 +19,7 @@ export class WorkspaceSessionArchives {
   private generation = 0;
 
   constructor(
-    private readonly bridge: Pick<ElevenexBridge, 'workspaceSessions'>,
+    private readonly api: Pick<WorkspaceApi, 'workspaceSessions'>,
     private readonly valid: (scope: string) => boolean,
   ) {}
 
@@ -51,7 +51,7 @@ export class WorkspaceSessionArchives {
     if (!background) this.set(taskId, loading);
     let emptyEarlierPage = false;
     try {
-      const result = await this.bridge.workspaceSessions(scope, { taskId, state: 'archived', order: 'latest', limit: page === 'probe' ? 1 : 20, ...(cursor ? { cursor } : {}) });
+      const result = await this.api.workspaceSessions(scope, { taskId, state: 'archived', order: 'latest', limit: page === 'probe' ? 1 : 20, ...(cursor ? { cursor } : {}) });
       if (!current()) return;
       if (result.ok) {
         this.set(taskId, { sessions: result.value.items, loaded: page !== 'probe' || !result.value.items.length, loading: false, error: null, cursor: cursor ?? null, nextCursor: result.value.nextCursor });

@@ -1,7 +1,7 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { Subject } from 'rxjs';
 import type { TaskToolRequest } from '../tasks/navigation/task-tools';
-import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
+import { BACKEND_API, ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { WorkspaceStore } from './workspace.store';
 import { TaskToolPreviews } from './task-tool-previews';
 
@@ -18,7 +18,7 @@ export interface PanelToolIntent {
 @Injectable()
 export class PanelToolIntents {
   private readonly workspace = inject(WorkspaceStore);
-  private readonly previews = new TaskToolPreviews(this.workspace, inject(ELEVENEX_BRIDGE), inject(DestroyRef));
+  private readonly previews = new TaskToolPreviews(this.workspace, inject(ELEVENEX_BRIDGE), inject(BACKEND_API), inject(DestroyRef));
   readonly browserTasks = this.previews.browserTasks;
   readonly peek = this.previews.peek;
   private readonly bus = new Subject<PanelToolIntent>();
