@@ -81,6 +81,44 @@ it('gives a cold compositor time to paint and discards a late fallback after nav
   }
 });
 
+it('recovers when a valid initial frame is followed by mismatched compositor dimensions', async () => {
+  const f = fixture();
+  const signal = new AbortController().signal;
+  try {
+    const first = await f.capture.next(0, signal);
+    f.send.mockImplementation((method) =>
+      Promise.resolve(
+        method === 'Page.captureScreenshot'
+          ? { data: Buffer.from('loaded').toString('base64') }
+          : {},
+      ),
+    );
+    f.events.emit('Page.screencastFrame', {
+      sessionId: 2,
+      data: Buffer.from('wrong size').toString('base64'),
+      metadata: { deviceWidth: 860, deviceHeight: 600 },
+    });
+    const next = f.capture.next(first!.sequence, signal, 1500);
+    await jest.advanceTimersByTimeAsync(1500);
+    const recovered = await next;
+    expect(recovered?.jpeg.toString()).toBe('loaded');
+    f.frame('live');
+    const live = await f.capture.next(recovered!.sequence, signal);
+    expect(live?.jpeg.toString()).toBe('live');
+    const idle = f.capture.next(live!.sequence, signal, 1000);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(await idle).toBeNull();
+    expect(
+      f.send.mock.calls.filter(
+        ([method]) => method === 'Page.captureScreenshot',
+      ),
+    ).toHaveLength(1);
+  } finally {
+    f.capture.detach();
+    await f.capture.stop();
+  }
+});
+
 it('delivers an initial static image and recovers a missed input update without future damage', async () => {
   const f = fixture(),
     signal = new AbortController().signal;

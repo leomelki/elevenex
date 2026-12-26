@@ -2,6 +2,7 @@ import type { TaskBrowserTab } from '@elevenex/shared';
 import { chromium, type BrowserContext } from 'patchright-core';
 import { RuntimeBrowserPersistence } from './runtime-persistence.js';
 import { createServer, request as httpRequest, type Server, type ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -147,7 +148,10 @@ describe('Remote browser public HTTP behavior', () => {
       ],
     }).compile();
     app = module.createNestApplication();
-    base = join(root, 'browser.sock');
+    base =
+      process.platform === 'win32'
+        ? '\\\\.\\pipe\\elevenex-browser-' + randomUUID()
+        : join(root, 'browser.sock');
     await app.listen(base);
     runtime = module.get(RuntimeBrowserService);
     pool = module.get(RuntimeBrowserPool);

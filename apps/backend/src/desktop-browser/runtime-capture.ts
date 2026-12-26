@@ -83,8 +83,13 @@ export class RuntimeBrowserCapture {
       if (
         !matches(event.metadata.deviceWidth, state.width) ||
         !matches(event.metadata.deviceHeight, state.height)
-      )
+      ) {
+        // A narrow window can revert to Chromium's minimum backing width
+        // after a valid first paint. Re-arm the viewport fallback or that
+        // first (often empty) image can remain on screen indefinitely.
+        this.waitingForCast = true;
         return;
+      }
       this.waitingForCast = false;
       this.publish(Buffer.from(event.data, 'base64'), state);
       if (this.outstanding && Date.now() - this.frameSent > 1000)

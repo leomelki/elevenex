@@ -252,7 +252,9 @@ A viewer-owned read also runs a coalesced screencast refresh: missing input
 updates are checked at 100 ms cadence, and idle reconciliation is limited to
 once a second. A cold screencast gets 600 ms before a restart. If no usable
 frame arrives within 300 ms, a waiting reader can request an unscaled viewport
-JPEG at most once per 300 ms until the first valid screencast event. Only one
+JPEG at most once per 300 ms until a valid screencast event. A later frame
+with mismatched dimensions re-enables this fallback, since Chromium can switch
+to its minimum window width after a narrow viewport's first paint. Only one
 snapshot can be pending. A change of reader, document, viewport or engine
 discards the result. The fallback respects renderer allocation limits and never
 uses clipping or scaling, which can change compositor emulation and capture the

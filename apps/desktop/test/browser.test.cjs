@@ -250,6 +250,59 @@ test('task SOCKS transport bounds handshakes, preserves streams and closes owned
   const closed = once(client, 'close'); proxy.disconnect(); await closed; assert.equal(resolutions, 1);
 });
 
+test('busy task tabs leave room for page resources and queue bursts until a connection closes', { timeout: 10000 }, async () => {
+  const { createServer, createConnection } = require('node:net');
+  const { once } = require('node:events');
+  const { browserSocks } = require('@elevenex/browser-network');
+  const site = createServer(socket => { socket.on('error', () => socket.destroy()); socket.pipe(socket); });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  const clients = [];
+  let resolutions = 0;
+  const proxy = await browserSocks(async () => {
+    resolutions++;
+    return { host: '127.0.0.1', port: site.address().port };
+  });
+  async function connect() {
+    const client = createConnection(proxy.port, '127.0.0.1');
+    clients.push(client);
+    const reply = async command => {
+      const received = once(client, 'data');
+      client.write(Buffer.from(command));
+      assert.equal((await received)[0][1], 0);
+    };
+    await reply([5, 1, 0]);
+    await reply([5, 1, 0, 1, 127, 0, 0, 1, 0, 80]);
+    return client;
+  }
+  try {
+    // Keep existing tabs open while the new document requests its dependencies.
+    for (let batch = 0; batch < 8; batch++)
+      await Promise.all(Array.from({ length: 16 }, connect));
+    const resource = connect();
+    await once(clients.at(-1), 'connect');
+    assert.equal(resolutions, 128);
+    clients[0].destroy();
+    const script = await resource;
+    const response = once(script, 'data');
+    script.write('sign-in script');
+    assert.equal((await response)[0].toString(), 'sign-in script');
+    assert.equal(resolutions, 129);
+    const queued = createConnection(proxy.port, '127.0.0.1');
+    clients.push(queued);
+    queued.on('error', () => undefined);
+    await once(queued, 'connect');
+    const closed = new Promise(resolve => queued.once('close', resolve));
+    proxy.disconnect();
+    await closed;
+    assert.equal(resolutions, 129, 'disconnect must not admit queued requests');
+  } finally {
+    for (const client of clients) client.destroy();
+    await proxy.close();
+    await new Promise(resolve => site.close(resolve));
+  }
+});
+
 test('stream input rejects unrestricted commands, unbounded text, invalid pointers and clipboard verbs', () => {
   const { streamInput } = require('../dist/browser/validation');
   for (const value of [{kind:'eval',code:'secret'}, {kind:'text',text:'x'.repeat(65537)}, {kind:'clipboard',operation:'readAll'}, {kind:'pointer',type:'down',x:-1,y:1,button:'left',buttons:1,clicks:1,modifiers:0}]) assert.throws(()=>streamInput(value));
