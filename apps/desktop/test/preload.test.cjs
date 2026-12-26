@@ -37,7 +37,7 @@ test('preload exposes only the typed bridge and strips event objects', async () 
       };
     },
   });
-  assert.deepEqual(Object.keys(bridge).sort(), ['appVersion', 'desktopUpdate', 'desktopUpdateAction', 'setAutomaticUpdateChecks', 'onDesktopUpdate', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'connectWorkspace', 'connectClose', 'connectOpenMachine', 'connectDirectory', 'connectAccess', 'connectCopySignInLink', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remote.methods, ...machines.methods, ...workspace.methods, ...artefacts.methods, ...terminalMethods, ...appMethods, ...chatMethods, 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested'].sort());
+  assert.deepEqual(Object.keys(bridge).sort(), ['appVersion', 'desktopUpdate', 'desktopUpdateAction', 'setAutomaticUpdateChecks', 'onDesktopUpdate', 'writeClipboardText', 'backendStatus', 'gitStatus', 'onBackendChanged', 'onThemeChanged', 'onTitleBarPressed', 'windowHidden', 'onWindowHiddenChanged', 'platform', 'restartBackend', 'retryBackend', 'connectWorkspace', 'connectClose', 'onConnectState', 'connectOpenMachine', 'connectDirectory', 'connectAccess', 'connectCopySignInLink', 'backendClientState', 'backendInfo', 'onBackendClientChanged', ...remote.methods, ...machines.methods, ...workspace.methods, ...artefacts.methods, ...terminalMethods, ...appMethods, ...chatMethods, 'codeWindowContext', 'codeOpen', 'codeRecover', 'codeLayout', 'codePresent', 'codeFocus', 'codeAction', 'codeDetach', 'codeOpenFile', 'codeRelease', 'onCodeChanged', 'onCodeExitRequested'].sort());
   assert.equal(Object.isFrozen(bridge), true);
   await bridge.connectCopySignInLink();
   assert.deepEqual(calls.splice(0), [['connect:copy-sign-in-link']]);
@@ -150,6 +150,12 @@ test('preload exposes only the typed bridge and strips event objects', async () 
   const snapshot = { selection: { kind: 'local' } };
   listeners.get('environment:changed')({ sender: 'private object' }, snapshot);
   assert.deepEqual(received.at(-1), [snapshot]); stopRemote();
+  const connection = {scope:'workspace',connected:false};
+  const stopConnection = bridge.onConnectState((...args) => received.push(args));
+  listeners.get('connect:state')({sender:'private'}, connection);
+  assert.deepEqual(received.at(-1), [connection]);
+  stopConnection();
+  assert.equal(listeners.has('connect:state'), false);
   const clientState = { revision: 1, scope: null };
   const stopClient = bridge.onBackendClientChanged((...args) => received.push(args));
   listeners.get('backend-client:changed')({ sender: 'private object' }, clientState);

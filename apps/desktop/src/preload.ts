@@ -133,6 +133,7 @@ const bridge = Object.freeze<ElevenexBridge>({
   onBackendChanged: (listener) => subscribe('backend:changed', listener),
   connectWorkspace: (scope,operation) => invoke('connect:workspace', scope, operation),
   connectClose: (scope,target) => invoke('connect:close', scope, target),
+  onConnectState: listener => subscribe('connect:state', listener),
   connectOpenMachine: id => invoke('connect:open-machine', id),
   connectDirectory: () => invoke('connect:directory'),
   connectAccess: action => invoke('connect:access', action),

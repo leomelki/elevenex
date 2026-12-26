@@ -59,14 +59,20 @@ export class DesktopAccountComponent {
       }
       if (!this.visible() || !(this.homeVisible() || this.open())) return;
       let active = true;
+      let reading = false;
+      let failures = 0;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const refresh = async () => {
+        if (reading || !active) return;
+        clearTimeout(timer);
+        reading = true;
         try {
           const devices = await this.connection.directory();
           if (!active) return;
           if (!devices) { this.linked.set(false); return; }
           const selected = this.workspace();
           if (selected && !devices.some(device => device.id === selected.machine.id)) this.leave();
+          failures = 0;
           // Append new registrations; presence and server ordering never move existing rows.
           this.devices.update(previous => {
             const remaining = new Map(devices.map(device => [device.id, device]));
@@ -77,17 +83,32 @@ export class DesktopAccountComponent {
               retained.push(next);
               remaining.delete(old.id);
             }
-            return retained.concat([...remaining.values()]);
+            const ordered = retained.concat([...remaining.values()]);
+            return ordered.length === previous.length && ordered.every((device, index) => {
+              const old = previous[index];
+              return old && old.id === device.id && old.online === device.online && old.name === device.name &&
+                old.kind === device.kind && old.current === device.current;
+            }) ? previous : ordered;
           });
           this.loaded.set(true);
           this.offline.set(false);
         } catch {
           if (active) this.offline.set(true);
-        }
-        if (active) timer = setTimeout(refresh, 10000);
+          failures++;
+        } finally { reading = false; }
+        // Refresh presence quickly on Home, more slowly behind an active workspace.
+        const interval = failures ? Math.min(8000, 500 * 2 ** Math.min(failures - 1, 4))
+          : this.workspace() && !this.open() ? 20000 : 5000;
+        if (active) timer = setTimeout(refresh, interval * (0.9 + Math.random() * 0.2));
       };
+      const online = () => { failures = 0; void refresh(); };
+      window.addEventListener('online', online);
       void refresh();
-      onCleanup(() => { active = false; clearTimeout(timer); });
+      onCleanup(() => {
+        active = false;
+        clearTimeout(timer);
+        window.removeEventListener('online', online);
+      });
     });
   }
 

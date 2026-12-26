@@ -28,7 +28,7 @@ export class HostChannel {
   private incoming = 0;
   private outgoing = 0;
 
-  accept(peer: string, secret: string): void {
+  accept(peer: string, secret: string, version: 1 | 2 = 1): void {
     if (this.reader || !/^B[A-Za-z0-9+/]{86}=$/.test(peer))
       throw Error("Bad handshake");
     const shared = this.exchange.computeSecret(peer, "base64");
@@ -39,7 +39,7 @@ export class HostChannel {
         "sha256",
         secret,
         shared,
-        "11x-v1:" + host + ":" + peerKey + ":" + role,
+        "11x-v" + version + ":" + host + ":" + peerKey + ":" + role,
         32,
       );
     this.reader = key(this.role === "host" ? "browser" : "host");
@@ -51,21 +51,26 @@ export class HostChannel {
       frame.length > (this.role === "host" ? 131072 : 6291456)
     )
       throw Error("Bad frame");
-    const data = Buffer.from(frame, "base64");
+    return JSON.parse(this.decrypt(Buffer.from(frame, "base64")).toString());
+  }
+  decrypt(data: Buffer): Buffer {
+    if (!this.reader || data.length < 16)
+      throw Error("Invalid encrypted record");
     const decipher = createDecipheriv(
       "aes-256-gcm",
       this.reader,
       nonce(this.incoming++),
     );
     decipher.setAuthTag(data.subarray(-16));
-    return JSON.parse(
-      Buffer.concat([
-        decipher.update(data.subarray(0, -16)),
-        decipher.final(),
-      ]).toString(),
-    );
+    return Buffer.concat([
+      decipher.update(data.subarray(0, -16)),
+      decipher.final(),
+    ]);
   }
   seal(value: unknown): string {
+    return this.encrypt(Buffer.from(JSON.stringify(value))).toString("base64");
+  }
+  encrypt(bytes: Buffer): Buffer {
     if (!this.writer) throw Error("No handshake");
     const cipher = createCipheriv(
       "aes-256-gcm",
@@ -73,9 +78,9 @@ export class HostChannel {
       nonce(this.outgoing++),
     );
     return Buffer.concat([
-      cipher.update(JSON.stringify(value)),
+      cipher.update(bytes),
       cipher.final(),
       cipher.getAuthTag(),
-    ]).toString("base64");
+    ]);
   }
 }

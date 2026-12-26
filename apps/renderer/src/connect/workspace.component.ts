@@ -18,9 +18,17 @@ import { IconComponent, ButtonComponent } from "../app/ui";
 import type { ConnectOperation } from "@elevenex/shared";
 
 export interface WorkspaceLink {
+  readonly receipts?: boolean;
+  onState?(listener: (connected: boolean) => void): () => void;
   request(input: ConnectOperation): Promise<unknown>;
   observer(): WorkspaceLink;
   close(): void;
+}
+
+interface UncertainDelivery {
+  id: string;
+  text: string;
+  checks: number;
 }
 
 interface Row {
@@ -53,17 +61,46 @@ export class WorkspaceComponent implements OnInit {
   private after?: string;
   private older = false;
   private attempts = 0;
+  private scheduled?: () => void;
+  private uncertain?: UncertainDelivery;
+  private readonly drafts = new Map<
+    string,
+    { text: string; uncertain?: UncertainDelivery; warning: string }
+  >();
+  private schedule(run: () => void, delay: number) {
+    clearTimeout(this.timer);
+    this.scheduled = run;
+    this.timer = setTimeout(run, delay);
+  }
   // The backend holds an unchanged cursor for eight seconds. Keep that read
   // independent so navigation and prompt delivery never queue behind it.
   private observer?: WorkspaceLink;
   private cancelObservation() {
     clearTimeout(this.timer);
+    this.scheduled = undefined;
     this.observer?.close();
     this.observer = undefined;
   }
 
   ngOnInit() {
+    const resume = () => {
+      if (document.hidden || this.busy()) return;
+      this.attempts = 0;
+      this.scheduled?.();
+    };
+    const stop = this.link().onState?.((connected) => {
+      this.reconnecting.set(!connected);
+      // The native dialer has authenticated a fresh connection. Resume only
+      // scheduled reads, without waiting for the retry backoff to expire.
+      if (connected) resume();
+    });
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
     this.destroy.onDestroy(() => {
+      stop?.();
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
+      this.drafts.clear();
       this.cancelObservation();
       this.link().close();
     });
@@ -71,11 +108,29 @@ export class WorkspaceComponent implements OnInit {
   }
   navigate(path: Row[]) {
     if (this.busy()) return;
+    // Drafts belong to this window and machine only. No persistence or
+    // automatic dispatch of prompts when the transport comes back.
+    const key = this.trail()
+      .map((row) => row.id)
+      .join("/");
+    if (this.trail().length === 3) {
+      this.drafts.delete(key);
+      if (this.draft() || this.uncertain)
+        this.drafts.set(key, {
+          text: this.draft(),
+          uncertain: this.uncertain,
+          warning: this.warning(),
+        });
+      if (this.drafts.size > 8)
+        this.drafts.delete(this.drafts.keys().next().value!);
+    }
+    const saved = this.drafts.get(path.map((row) => row.id).join("/"));
     this.trail.set(path);
     this.rows.set([]);
     this.messages.set([]);
-    this.draft.set("");
-    this.warning.set("");
+    this.draft.set(saved?.text ?? "");
+    this.uncertain = saved?.uncertain;
+    this.warning.set(saved?.warning ?? "");
     this.next.set(null);
     this.attempts = 0;
     void this.read();
@@ -90,6 +145,7 @@ export class WorkspaceComponent implements OnInit {
   async read(cursor?: string, incremental = false) {
     if (this.busy() || this.destroy.destroyed) return;
     clearTimeout(this.timer);
+    this.scheduled = undefined;
     if (!incremental) {
       this.cancelObservation();
       this.busy.set(true);
@@ -122,11 +178,16 @@ export class WorkspaceComponent implements OnInit {
       const value = await connection.request(operation);
       if (!current()) return;
       if (operation.op === "chat") {
-        this.update(value as SessionChatPage);
+        const page = value as SessionChatPage;
+        const changed = page.cursor !== this.after;
+        if (changed || page.reset || page.events.length) this.update(page);
+        if (this.uncertain)
+          await this.reconcile(operation.task, operation.session);
+        if (!current()) return;
         if (!this.older)
-          this.timer = setTimeout(
+          this.schedule(
             () => void this.read(undefined, true),
-            document.hidden ? 15000 : 250,
+            document.hidden ? 12000 : changed ? 32 : 250,
           );
       } else {
         const page = value as WorkspacePage<Row>;
@@ -139,9 +200,9 @@ export class WorkspaceComponent implements OnInit {
     } catch {
       if (!current()) return;
       this.reconnecting.set(true);
-      this.timer = setTimeout(
+      this.schedule(
         () => void this.read(cursor, incremental),
-        Math.min(20000, 1000 * 2 ** this.attempts++) *
+        Math.min(5000, 400 * 2 ** Math.min(this.attempts++, 5)) *
           (0.8 + Math.random() / 2),
       );
     } finally {
@@ -177,11 +238,56 @@ export class WorkspaceComponent implements OnInit {
         ),
     );
   }
+  private async reconcile(task: number, session: number) {
+    const attempt = this.uncertain;
+    if (!attempt || attempt.checks >= 12) return;
+    attempt.checks++;
+    try {
+      const reply = await this.link().request({
+        op: "delivery",
+        task,
+        session,
+        deliveryId: attempt.id,
+      });
+      if (
+        this.destroy.destroyed ||
+        this.uncertain !== attempt ||
+        !reply ||
+        typeof reply !== "object" ||
+        !("deliveryId" in reply) ||
+        reply.deliveryId !== attempt.id ||
+        !("taskId" in reply) ||
+        reply.taskId !== task ||
+        !("sessionId" in reply) ||
+        reply.sessionId !== session ||
+        !("status" in reply)
+      )
+        return;
+      if (reply.status === "accepted") {
+        if (this.draft() === attempt.text) this.draft.set("");
+        this.warning.set("");
+        this.uncertain = undefined;
+      } else if (reply.status === "failed") {
+        this.warning.set("Not sent. Try again.");
+        this.uncertain = undefined;
+      }
+    } catch {
+      /* Absence of a receipt is never proof the prompt failed. */
+    }
+  }
+
   async send() {
     if (this.busy() || this.reconnecting() || !this.draft().trim()) return;
     const { task, session } = this.target();
     if (!task || !session) return;
     this.cancelObservation();
+    const text = this.draft();
+    const deliveryId = this.link().receipts
+      ? this.uncertain?.text === text
+        ? this.uncertain.id
+        : crypto.randomUUID()
+      : undefined;
+    this.uncertain = undefined;
     this.sending.set(true);
     this.busy.set(true);
     this.warning.set("");
@@ -190,17 +296,23 @@ export class WorkspaceComponent implements OnInit {
         op: "send",
         task,
         session,
-        text: this.draft(),
+        text,
+        ...(deliveryId ? { deliveryId } : {}),
       });
       this.draft.set("");
     } catch {
-      this.warning.set(
-        "Delivery uncertain. Check the chat before resending.",
-      );
+      if (deliveryId) this.uncertain = { id: deliveryId, text, checks: 0 };
+      this.warning.set("Delivery uncertain. Check the chat before resending.");
+      if (this.uncertain && !this.destroy.destroyed)
+        await this.reconcile(task, session);
     } finally {
       this.sending.set(false);
       this.busy.set(false);
     }
-    await this.read();
+    if (this.destroy.destroyed) return;
+    if (this.after && !this.older && this.link().receipts) {
+      // Continue from the applied tail, including after a lost acknowledgement.
+      this.schedule(() => void this.read(undefined, true), 0);
+    } else await this.read();
   }
 }

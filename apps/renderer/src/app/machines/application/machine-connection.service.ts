@@ -46,6 +46,10 @@ export class MachineConnectionService {
     const link = (target: 'workspace' | 'observer'): WorkspaceLink => {
       let closed = false;
       return {
+        receipts: true,
+        onState: listener => this.bridge.onConnectState(state => {
+          if (!closed && state.scope === scope) listener(state.connected);
+        }),
         request: operation => closed ? Promise.reject(new Error('Workspace closed')) : this.bridge.connectWorkspace(scope, operation),
         observer: () => link('observer'),
         close: () => {

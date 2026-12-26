@@ -2,7 +2,7 @@ import { ConnectWorkspace } from "./workspace";
 import { DeviceDirectory } from "./directory";
 import { clipboard, safeStorage, shell } from "electron";
 import { readFile, writeFile, rm } from "node:fs/promises";
-import { handleForWindow, type TrustedSender } from "../ipc";
+import { handleForWindow, sendToWindow, type TrustedSender } from "../ipc";
 import type { BackendManager } from "../backend/manager";
 import { connectHost } from "./host";
 import { enroll, deviceRequest } from "./enrollment";
@@ -11,6 +11,7 @@ export async function registerConnect(
   backend: BackendManager,
   trusted: TrustedSender,
   file: string,
+  monitor?: (changed: () => void) => () => void,
 ) {
   const workspaces = new Map<number, ConnectWorkspace>();
   function reset(windowId: number) {
@@ -18,17 +19,26 @@ export async function registerConnect(
     workspaces.get(windowId)?.close();
     workspaces.delete(windowId);
   }
+  let unwatch: (() => void) | undefined;
+  function networkChanged() {
+    host?.networkChanged();
+    for (const workspace of workspaces.values()) workspace.networkChanged();
+  }
   function resetAll() {
+    unwatch?.();
+    unwatch = undefined;
     for (const id of workspaces.keys()) reset(id);
   }
   let directory: DeviceDirectory | undefined;
   let host: ReturnType<typeof connectHost> | undefined;
   let secret = "";
-  let login: {
-    windowId: number;
-    controller: AbortController;
-    link?: Promise<string | null>;
-  } | undefined;
+  let login:
+    | {
+        windowId: number;
+        controller: AbortController;
+        link?: Promise<string | null>;
+      }
+    | undefined;
   let busy = false;
   const lifetime = new AbortController();
   const secure = async () =>
@@ -39,6 +49,7 @@ export async function registerConnect(
     if (lifetime.signal.aborted || !/^[-\w]{43}$/.test(key)) return;
     secret = key;
     directory = new DeviceDirectory(key, lifetime.signal);
+    unwatch = monitor?.(networkChanged);
     void backend.start();
     host = connectHost(
       key,
@@ -73,9 +84,16 @@ export async function registerConnect(
     (windowId, ...args) => {
       if (args.length !== 1 || !host || !directory)
         throw Error("Invalid machine request");
-      const workspace = new ConnectWorkspace(
+      const workspace: ConnectWorkspace = new ConnectWorkspace(
         secret,
         directory.requireOnline(args[0]),
+        (connected) => {
+          if (workspaces.get(windowId) === workspace)
+            sendToWindow(windowId, "connect:state", {
+              scope: workspace.scope,
+              connected,
+            });
+        },
       );
       reset(windowId);
       workspaces.set(windowId, workspace);
@@ -175,7 +193,13 @@ export async function registerConnect(
           const controller = new AbortController();
           // A copy request can arrive before the account service returns the URL.
           let ready!: (url: string | null) => void;
-          login = { windowId, controller, link: new Promise(resolve => { ready = resolve; }) };
+          login = {
+            windowId,
+            controller,
+            link: new Promise((resolve) => {
+              ready = resolve;
+            }),
+          };
           const key = await enroll(action, controller.signal, async (url) => {
             ready(url);
             // A failed or stalled browser launch must leave the callback alive.
@@ -209,6 +233,7 @@ export async function registerConnect(
   );
   return {
     reset,
+    networkChanged,
     dispose() {
       resetAll();
       stopClose();
