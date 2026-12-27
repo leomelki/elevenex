@@ -1,4 +1,4 @@
-:host { position: absolute; top: 5px; left: var(--space-3); -webkit-app-region: no-drag; }
+:host { position: absolute; top: calc((100% - var(--space-6)) / 2); left: var(--space-3); -webkit-app-region: no-drag; }
 :host(.mac) { left: auto; right: var(--space-3); }
 .trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);

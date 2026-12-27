@@ -4,7 +4,7 @@ import { ArtefactFrames } from './artefacts/frames';
 import { registerTaskArtefacts } from './artefacts/ipc';
 import { CodeSurfaces } from './code/surfaces';
 import { registerCodeIpc } from './code/ipc';
-import { app, BrowserWindow, Menu, clipboard, dialog, net, nativeTheme, powerMonitor, protocol, session, shell, type WebContents, type WebFrameMain } from 'electron';
+import { app, BrowserWindow, Menu, clipboard, dialog, net, nativeTheme, powerMonitor, protocol, session, shell, systemPreferences, type WebContents, type WebFrameMain } from 'electron';
 import { registerTerminalPorts } from './backend-client/terminal-ports';
 import { TerminalLifetime } from './backend-client/terminal-lifetime';
 import { TerminalPreferences } from './backend-client/terminal-preferences';
@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto';
 import { broadcast, handle, handleForWindow, sendToWindow } from './ipc';
 import { APP_ORIGIN, contentSecurityPolicy, isAppUrl, isExternalUrl, rendererPath } from './security';
 import { WindowStateStore } from './window-state';
+import { WindowChrome } from './window-chrome';
 import { observeTitleBarPress } from './title-bar-press';
 import { createApplicationBackend } from './backend/application';
 import { registerBackendIpc } from './backend/ipc';
@@ -122,6 +123,8 @@ let terminals = new TerminalLifetime();
 const machines = new MachineApplication(backend, remote, machinePreferences,
   (windowId, snapshot) => sendToWindow(windowId, 'machines:changed', snapshot), account);
 
+const windowChrome = new WindowChrome(nativeTheme, systemPreferences);
+
 let windowsReady = false;
 let disposeIdentity: (() => void) | undefined;
 app.on('second-instance', () => {
@@ -147,16 +150,13 @@ function windowHidden(window: BrowserWindow): boolean {
 
 function createWindow(launchSelection?: EnvironmentSelection | null, editorContext?: CodeWindowContext, editorConfiguration?: string, companion?: 'apps' | 'browser' | 'review'): BrowserWindow {
   const browserOnly = companion === 'browser';
+  const chromeKind = companion ?? 'shell';
   const window = new BrowserWindow({
     ...(companion ? { width: 1120, height: 800, minWidth: 400, minHeight: 320 } : state.options()),
     title: editorContext ? 'Code · ' + (editorContext.state.taskName ?? 'Task') : companion === 'apps' ? 'Apps · Elevenex' : companion === 'review' ? 'Changes · Elevenex' : 'Elevenex',
     icon: applicationIcon,
     show: false,
-    frame: false,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
-    ...(process.platform === 'darwin'
-      ? { trafficLightPosition: { x: 12, y: 10 } }
-      : { titleBarOverlay: { height: 48 } }),
+    ...windowChrome.options(chromeKind),
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -168,6 +168,7 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
       devTools: !app.isPackaged,
     },
   });
+  windowChrome.attach(window, chromeKind);
   const contents = window.webContents;
   // Author scripts in artefact frames share this WebContents. They must not have a direct UDP path.
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
@@ -364,7 +365,10 @@ void app.whenReady().then(async () => {
     return { path, branch: 'main', staged: [], modified: ['README.md'], untracked: [], mock: true };
   });
   nativeTheme.themeSource = 'system';
-  nativeTheme.on('updated', () => broadcast('theme:changed', nativeTheme.shouldUseDarkColors ? 'dark' : 'light'));
+  nativeTheme.on('updated', () => {
+    windowChrome.themeChanged();
+    broadcast('theme:changed', nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+  });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' as const }] : []),
     { label: 'File', submenu: [

@@ -304,6 +304,7 @@ are generated locally.
 | --- | --- |
 | `apps/renderer` | Angular standalone renderer; no Node, filesystem, git or agents |
 | `apps/desktop/src/main.ts` | Windows, trusted IPC, native theme and `app://` |
+| `apps/desktop/src/window-chrome.ts` | Native window controls: size, colors, focus and theme updates |
 | `apps/desktop/src/preload.ts` | Sandboxed `window.elevenex` bridge |
 | `packages/shared/src/index.ts` | Serializable IPC contracts and bridge types |
 | `scripts/desktop-shell.mjs` | Build, development and validation orchestration |
@@ -330,6 +331,25 @@ and retry feedback. Run it with the component preview URL as described in the
 Window state is saved asynchronously in `window-state.json` in the Electron
 profile described under [data locations](#data-locations).
 Shift+Cmd+N on macOS, or Shift+Ctrl+N elsewhere, opens another window.
+
+### Window controls
+
+Windows are frameless and each route draws its own title strip. The buttons stay
+native: macOS traffic lights, and Electron's Window Controls Overlay on Windows
+and Linux. This keeps Snap Layouts, the system menu, display scaling and
+accessible names. `window-chrome.ts` owns their height, colors and the window
+background shown before the first frame.
+
+- Add a window kind to `STRIP_HEIGHT` when a route uses a different strip height.
+- On Windows the overlay is transparent, so the strip behind the buttons shows
+  through and dims with the rest of the window under a modal. Linux uses a solid
+  `--canvas` strip.
+- Symbols use `--ink`, or `--ink-muted` while the window is inactive. Contrast
+  themes use the system's window colors.
+- The palette repeats token values because main needs them before CSS loads. A
+  test compares it with `tokens.css`.
+- Renderer strips use `env(titlebar-area-*)` to stay as tall as the controls and
+  clear of them at any zoom level.
 
 ## Local backend
 

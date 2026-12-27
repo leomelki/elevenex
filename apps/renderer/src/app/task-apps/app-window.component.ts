@@ -9,7 +9,7 @@ import { TaskAppsComponent } from './task-apps.component';
     @if (context(); as run) {
       <ex-task-apps [standalone]="true" [scopeId]="scope()" [remote]="backend.state().scope?.environment?.kind === 'remote'" [taskId]="run.taskId" [link]="link()" />
     } @else { <p role="status">{{ message() }}</p> }`,
-  styles: ':host { display: flex; flex-direction: column; height: 100dvh; background: var(--surface); } ex-title-bar { flex: none; color: var(--ink-muted); font-size: var(--text-caption-size); } p { margin: auto; }',
+  styles: ':host { display: flex; flex-direction: column; height: 100dvh; background: var(--surface); } ex-title-bar { flex: none; background: var(--canvas); color: var(--ink-muted); font-size: var(--text-caption-size); } p { margin: auto; }',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class AppWindowComponent {

@@ -54,8 +54,11 @@ Use `/machine-startup` and `scripts/desktop-capture/scenarios/desktop-updates.mj
 for controlled update states, progress, keyboard dismissal and focus restoration.
 
 `TitleBar` reserves native window controls; it does not draw imitation traffic
-lights. Its reference height is 34px; the shared app shell uses it too. The island
-is anchored 5px from its top and centered independently of its width. TitleBar is
+lights. Its reference height is 34px; the shared app shell uses it too. A route
+with a taller strip sets `--title-bar-height` and gives its window the same height
+in the desktop's `window-chrome.ts`. The strip never gets shorter than the native
+controls, and it paints the surface behind them. The compact island is centered
+in the strip on both axes, independently of its width. TitleBar is
 an inline-size container, so the island and panel use `cqw` to fit their actual
 region, including embedded previews. Long event titles truncate before the action.
 Lasting preparation/update status projects a
