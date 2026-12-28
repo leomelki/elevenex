@@ -9,9 +9,8 @@ the capture below were written for, and adds the messages the
 The macOS 14+ engine is delivered with **Elevenex Agent.app** in `app-host/`.
 The app bundle contains both the setup UI and the capture executable. Public
 Developer ID builds retain the bundle identifier `com.elevenex.task-app-display`
-and display name **Elevenex Agent**. Runtime archives contain only regular files and
-directories, so callers launch `Contents/MacOS/Elevenex Agent` inside the bundle;
-there is no `bin/task-app-macos` alias.
+and display name **Elevenex Agent**. Callers launch `Contents/MacOS/Elevenex Agent`
+inside the bundle.
 
 Apps opens setup with LaunchServices, so the floating card can appear in the
 host's desktop even when SSH cannot join its audit session directly. The card
@@ -139,10 +138,10 @@ shows a picture preparation error rather than reporting a network disconnect.
 An intentional ScreenCaptureKit stop has close code 4005. The active viewer
 waits for **Reconnect** before requesting another stream.
 
-Both development and release archives include the app's complete resources,
-icon and executable. Public runtime CI imports the configured Developer ID
+The desktop includes the helper's resources, icon and executable beside the
+engine. Public desktop CI imports the configured Developer ID
 certificate, signs with hardened runtime, notarizes and staples the app,
-then verifies the extracted archive through Gatekeeper. Missing release
+then verifies the bundle through Gatekeeper. Missing release
 signing credentials fail the build. Verification checks that the plist and signed
 identifiers agree; public builds additionally require an Apple Developer ID
 certificate and reject a hash-pinned designated requirement. Keep the same
@@ -160,12 +159,11 @@ After approval, generate a Developer ID provisioning profile for that App ID
 and the release signing certificate with the entitlement enabled. For local
 release builds, set `ELEVENEX_APP_DISPLAY_PERSISTENT_CAPTURE_PROFILE` to the
 profile's path alongside the existing signing and notarization settings.
-For public runtime CI, add its base64-encoded contents as the optional
+For public desktop CI, add its base64-encoded contents as the optional
 `APPLE_APP_DISPLAY_PROFILE_BASE64` repository secret. An absent secret keeps
 the current capture and signing behavior; do not set it before approval.
-CI then requires the signed capture entitlement and embedded profile to survive
-archive extraction, using `scripts/verify-task-app-macos.cjs` with
-`--require-persistent-capture` alongside the existing notarization check.
+When a profile is supplied, `scripts/verify-task-app-macos.cjs` checks the
+embedded profile and signed capture entitlement before notarization.
 
 `scripts/task-app-macos-signing.cjs` checks that the supplied profile authorizes
 capture for the agent, allows distribution and has not expired. The build embeds
@@ -207,23 +205,16 @@ The capture helper accepts only the group it created. ScreenCaptureKit filters o
 
 Desktop main obtains a short-lived ticket before attaching to the scope-bound App stream. A close or reconnect creates a fresh viewer identity. The process-level input lease releases held keys and buttons when a controlling viewer disconnects.
 
-Run `node scripts/test-task-app-macos.cjs` from a checkout on a Mac with Xcode Command Line Tools. It compiles and signs the native helper, verifies the code signature, checks a synthetic VideoToolbox keyframe and exercises process-group cleanup. After building the backend TypeScript and granting the installed helper its permissions, run the interactive check from the checkout. It opens disposable AppKit windows on the task Mac and receives real ScreenCaptureKit frames. It checks clicks, drags, scrolling, keys, Unicode text, dialog blocking, and click-to-focus recovery after the second app takes focus. Leave focus switching to the fixtures during the check.
+Run `node scripts/test-task-app-macos.cjs` from a checkout on a Mac with Xcode
+Command Line Tools. It compiles and signs the native helper, verifies the code
+signature, checks a synthetic VideoToolbox keyframe and exercises process-group
+cleanup.
 
 On a signed-in, unlocked Mac, `node scripts/test-task-app-macos.cjs --window-geometry`
 also checks real WindowServer selection with a simulated picture inset, window
 movement, resizing, title-bar control geometry, separate and covering windows,
 and ownership rejection. The fixture reads its own Accessibility focus without
-a capture or input grant. The interactive check requires the actual
-stream to keep delivering frames across several window-monitor ticks before
-testing input; receiving just its first keyframe does not establish stability.
-
-```sh
-node scripts/test-task-app-macos.cjs --interactive "/path/to/installed/backend/bin/Elevenex Agent.app/Contents/MacOS/Elevenex Agent"
-```
-
-Use `--capture-only` with the same installed helper path to verify sustained
-real ScreenCaptureKit video without an Accessibility grant or input injection.
-It still requires Screen Recording and a signed-in, unlocked graphical session.
+a capture or input grant.
 
 Keyboard layout, system dialogs, and multiple displays need separate graphical testing. For local release validation, set `ELEVENEX_APP_DISPLAY_SIGN_IDENTITY`, `ELEVENEX_APP_DISPLAY_KEYCHAIN` and `ELEVENEX_APP_DISPLAY_NOTARY_PROFILE`. Set `ELEVENEX_APP_DISPLAY_REQUIRE_SIGNING=1` to enforce both signing and notarization, as public CI does.
 
@@ -239,8 +230,8 @@ uses a separately identified fixture app without granting any permissions.
 It exercises real LaunchServices, the preflight result, the durable launch gate,
 rejection of an unrelated peer and arbitrary capture groups, bidirectional
 display receipts, cwd/environment/argv/stdio preservation, exit codes and group
-cleanup. Actual authorized ScreenCaptureKit frames and input still require the
-interactive test with the installed, granted agent.
+cleanup. To check real ScreenCaptureKit frames and input, open a task app in the
+desktop with the installed helper and grant it Screen Recording and Accessibility.
 
 For isolated native UI previews (with fixture permission states and no grants),
 run `node scripts/test-task-app-macos.cjs --setup-preview artifacts/task-app-agent/native-preview`.

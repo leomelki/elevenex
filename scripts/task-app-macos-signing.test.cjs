@@ -1,11 +1,11 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
+const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 const { test } = require('node:test');
 const { prepareMacAppCaptureSigning } = require('./task-app-macos-signing.cjs');
-const { verifyMacAgentArchive } = require('./verify-task-app-macos.cjs');
+const { verifyMacAgentBundle } = require('./verify-task-app-macos.cjs');
 
 const capture = 'com.apple.developer.persistent-content-capture';
 const app = 'com.apple.application-identifier';
@@ -72,19 +72,13 @@ test('profile contributes only capture and identity claims to the signed bundle'
   const signedClaims = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'], { input: signed, encoding: 'utf8' }));
   assert.deepEqual(signedClaims, claims);
 
-  mkdirSync(join(options.directory, 'backend/bin'), { recursive: true });
-  cpSync(options.bundle, join(options.directory, 'backend/bin/Elevenex Agent.app'), { recursive: true });
-  const archive = join(options.directory, 'backend.tar.gz');
-  execFileSync('/usr/bin/tar', ['-czf', archive, '-C', options.directory, 'backend']);
-  verifyMacAgentArchive(archive, { persistentCapture: true });
+  verifyMacAgentBundle(options.bundle, { persistentCapture: true });
 
   // A signed bundle alone is insufficient if its capture claim was dropped.
   const dropped = join(options.directory, 'dropped-entitlements.plist');
   writeFileSync(dropped, execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', '-'], { input: JSON.stringify({ [team]: 'TESTTEAM' }) }));
   execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--entitlements', dropped, options.bundle], { stdio: 'pipe' });
-  cpSync(options.bundle, join(options.directory, 'backend/bin/Elevenex Agent.app'), { recursive: true });
-  execFileSync('/usr/bin/tar', ['-czf', archive, '-C', options.directory, 'backend']);
-  assert.throws(() => verifyMacAgentArchive(archive, { persistentCapture: true }), /persistent capture entitlement is missing/);
+  assert.throws(() => verifyMacAgentBundle(options.bundle, { persistentCapture: true }), /persistent capture entitlement is missing/);
 });
 
 test('missing and malformed profiles fail instead of silently dropping capture', mac, t => {

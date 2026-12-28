@@ -1,5 +1,5 @@
 const { createServer } = require('node:http');
-const { WebSocketServer } = require('../../backend/node_modules/ws');
+const { WebSocketServer } = require('ws');
 
 module.exports = async () => {
   const held = new Set();

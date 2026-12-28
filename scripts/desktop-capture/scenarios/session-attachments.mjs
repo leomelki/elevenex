@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-const ffmpeg = createRequire(new URL('../../../apps/backend/package.json', import.meta.url))('ffmpeg-static');
+const ffmpeg = createRequire(new URL('../../../apps/browser-host/package.json', import.meta.url))('ffmpeg-static');
 
 /** Real selected files through the production composer; backend replies are preview-only. */
 export default async function* (capture) {

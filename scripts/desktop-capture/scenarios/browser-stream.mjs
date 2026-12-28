@@ -4,8 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { BrowserWindow } from 'electron';
 
-const backendRequire = createRequire(new URL('../../../apps/backend/package.json', import.meta.url));
-const ffmpeg = backendRequire('ffmpeg-static');
+const ffmpeg = createRequire(new URL('../../../apps/browser-host/package.json', import.meta.url))('ffmpeg-static');
 
 async function encode(jpeg) {
   const child = spawn(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'image2pipe', '-i', 'pipe:0',

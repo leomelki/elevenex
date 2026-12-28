@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os');
 const { prepareMacAppCaptureSigning } = require('./task-app-macos-signing.cjs');
 const { verifyMacAgentBundle } = require('./verify-task-app-macos.cjs');
 
-// Hash the actual built helper and resources, not the backend revision. Ad hoc
+// Hash the built helper and resources independently of the engine revision. Ad hoc
 // signatures cannot carry privacy grants across changed code. Giving different
 // code the same bundle ID lets Quit and Reopen launch an older, granted copy.
 function developmentAgentFingerprint(bundle) {
@@ -24,8 +24,7 @@ function developmentAgentFingerprint(bundle) {
 }
 
 /** Build-time only. Never compile or change host permissions during viewer attachment.
- * Writes `Elevenex Agent.app` into `binDirectory`. Runtime archives contain only
- * regular files and directories, so the bundle executable is the sole entry point. */
+ * Writes `Elevenex Agent.app` into `binDirectory`. Launch the executable inside the bundle. */
 async function buildMacAppDisplay({ binDirectory, arch = process.arch,
   source = resolve(__dirname, '../apps/engine/crates/apps/native/macos') }) {
   if (process.platform !== 'darwin') throw new Error('The macOS task app helper requires the Apple SDK');
@@ -96,7 +95,10 @@ async function buildMacAppDisplay({ binDirectory, arch = process.arch,
   // A different certificate class (e.g. Apple Development) cannot share the
   // public privacy identity with Developer ID either. Only ad hoc development
   // or the supported Developer ID distribution identity is accepted here.
-  verifyMacAgentBundle(bundle, { release: identity !== '-' });
+  verifyMacAgentBundle(bundle, {
+    release: identity !== '-',
+    persistentCapture: Boolean(process.env.ELEVENEX_APP_DISPLAY_PERSISTENT_CAPTURE_PROFILE),
+  });
   const profile = process.env.ELEVENEX_APP_DISPLAY_NOTARY_PROFILE;
   if (process.env.ELEVENEX_APP_DISPLAY_REQUIRE_SIGNING === '1' && !profile)
     throw new Error('Public macOS runtimes require a notary profile for Elevenex Agent.');

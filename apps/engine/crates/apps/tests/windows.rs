@@ -1,7 +1,10 @@
 //! A real app with the real helper. Needs a desktop that is not locked, and for
 //! some seconds shows a small window there:
-//! `node scripts/build-task-app-windows.cjs <folder>/app-host.exe`, then
-//! `ELEVENEX_APP_HOST=<folder> cargo test -p apps --test windows -- --ignored`
+//! From the repository root in PowerShell, build the helper and run the test:
+//! ```powershell
+//! $env:ELEVENEX_APP_HOST = node --input-type=module -e "import { buildAppHost } from './scripts/app-host.mjs'; console.log(await buildAppHost(process.cwd()))"
+//! cargo test --manifest-path apps/engine/Cargo.toml -p apps --test windows -- --ignored
+//! ```
 #![cfg(windows)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
