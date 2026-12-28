@@ -187,9 +187,14 @@ impl Worktree {
             input.push(0);
         }
         let args = ["update-index", "-z", "--add", "--remove", "--replace", "--stdin"];
-        self.privately(self.read(args), index)
-            .await?
-            .input(input)
+        let mut call = self.privately(self.read(args), index).await?;
+        if paths.len() >= PACKED {
+            // Git writes files above this size straight into a pack. One pack
+            // instead of thousands of small files is about five times faster.
+            // Files that need conversion are still written one by one.
+            call = call.config("core.bigFileThreshold=1");
+        }
+        call.input(input)
             .deadline(Duration::from_secs(600))
             .bytes("The state of the worktree could not be saved.")
             .await
@@ -308,8 +313,11 @@ pub(crate) struct Store {
     swept: parking_lot::Mutex<Option<Instant>>,
 }
 
+/// From this many files on, a snapshot is written as a pack.
+const PACKED: usize = 200;
+
 /// Delete objects no snapshot has used for longer than promised. Git renews
-/// the time of an object it would write again.
+/// the time of an object it would write again, and of the pack that has it.
 fn sweep(store: &Path) {
     // Neither a relocated object store nor a junction in a fan-out directory
     // grants permission to delete the files it leads to.
@@ -322,8 +330,27 @@ fn sweep(store: &Path) {
         let bytes = name.as_encoded_bytes();
         lengths.contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_hexdigit)
     };
+    let unused = |entry: &std::fs::DirEntry| {
+        let Ok(file) = entry.metadata() else { return false };
+        let age = file.modified().ok().and_then(|at| at.elapsed().ok());
+        file.is_file() && age.is_some_and(|age| age > Snapshot::KEPT)
+    };
     for folder in list(store) {
-        if !hex(&folder, &[2]) || !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
+        if !folder.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        if folder.file_name() == "pack" {
+            for pack in list(&folder.path()).filter(|entry| is_pack(&entry.path())) {
+                if unused(&pack) {
+                    // Without its index Git does not look into a pack.
+                    for part in ["idx", "rev", "pack"] {
+                        let _ = std::fs::remove_file(pack.path().with_extension(part));
+                    }
+                }
+            }
+            continue;
+        }
+        if !hex(&folder, &[2]) {
             continue;
         }
         for object in list(&folder.path()) {
@@ -331,13 +358,18 @@ fn sweep(store: &Path) {
             if !hex(&object, &[38, 62]) {
                 continue;
             }
-            let Ok(file) = object.metadata() else { continue };
-            let age = file.modified().ok().and_then(|at| at.elapsed().ok());
-            if file.is_file() && age.is_some_and(|age| age > Snapshot::KEPT) {
+            if unused(&object) {
                 let _ = std::fs::remove_file(object.path());
             }
         }
     }
+}
+
+/// `pack-<object id>.pack`, as Git names them.
+fn is_pack(path: &Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str());
+    let id = name.and_then(|name| name.strip_prefix("pack-")?.strip_suffix(".pack"));
+    id.is_some_and(|id| [40, 64].contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 impl Worktree {

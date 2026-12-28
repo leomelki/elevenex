@@ -343,3 +343,75 @@ async fn snapshots_of_linked_worktrees_do_not_mix() {
     assert_eq!(a.unwrap().tree.to_string(), expected(&sandbox, &one));
     assert_eq!(b.unwrap().tree.to_string(), expected(&sandbox, &two));
 }
+
+#[tokio::test]
+async fn many_edits_are_kept_as_one_pack_until_nobody_needs_them() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    for n in 0..260 {
+        write(&root, &format!("file-{n}.txt"), format!("before {n}\n"));
+    }
+    // One that Git has to convert, which it cannot stream into a pack.
+    write(&root, ".gitattributes", "crlf.txt text eol=crlf\n");
+    write(&root, "crlf.txt", "a\r\nb\r\n");
+    sandbox.commit_all(&root, "files");
+    for n in 0..260 {
+        write(&root, &format!("file-{n}.txt"), format!("after {n}\n"));
+    }
+    write(&root, "crlf.txt", "a\r\nc\r\n");
+    write(&root, "empty.txt", "");
+    write(&root, "binary.bin", [0u8, 1, 2, 255]);
+    // What an earlier engine left and nobody has used since.
+    let folder = root.join(".git/elevenex/objects/pack");
+    std::fs::create_dir_all(&folder).unwrap();
+    let old = folder.join(format!("pack-{}.pack", "a".repeat(40)));
+    let past = std::time::SystemTime::now() - git::Snapshot::KEPT * 2;
+    for end in ["pack", "idx", "rev"] {
+        let file = std::fs::File::create(old.with_extension(end)).unwrap();
+        file.set_modified(past).unwrap();
+    }
+
+    let first = sandbox.worktree(&root).await;
+    let snapshot = first.snapshot().await.unwrap();
+    assert_eq!(snapshot.tree.to_string(), expected(&sandbox, &root));
+    let packs = || {
+        let all = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path());
+        all.filter(|path| path.extension().is_some_and(|end| end == "pack")).collect::<Vec<_>>()
+    };
+    let head = first.head().await.unwrap().commit.unwrap();
+    assert_eq!(compare(&first, head, snapshot.tree).await.files.len(), 263);
+
+    for _ in 0..100 {
+        if !old.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(!old.exists() && !old.with_extension("idx").exists());
+    assert_eq!(packs().len(), 1, "the one in use stays");
+}
+
+#[tokio::test]
+#[ignore = "a measurement"]
+async fn timings_of_many_edits() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    for n in 0..5000 {
+        write(&root, &format!("src/{}/file-{n}.txt", n % 50), format!("line {n}\n").repeat(60));
+    }
+    sandbox.commit_all(&root, "files");
+    let worktree = sandbox.worktree(&root).await;
+    for round in 1..=2 {
+        for n in 0..5000 {
+            let text = format!("line {n}\n").repeat(60) + &format!("round {round}\n");
+            write(&root, &format!("src/{}/file-{n}.txt", n % 50), text);
+        }
+        let started = std::time::Instant::now();
+        let snapshot = worktree.snapshot().await.unwrap();
+        let taken = started.elapsed();
+        let head = worktree.head().await.unwrap().commit.unwrap();
+        let changes = compare(&worktree, head, snapshot.tree).await;
+        println!("5000 edits: snapshot {taken:?}, with the comparison {:?}", started.elapsed());
+        assert_eq!(changes.files.len(), 5000);
+    }
+}
