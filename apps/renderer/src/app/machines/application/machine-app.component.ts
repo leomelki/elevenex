@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, linkedSignal, signal, untracked, viewChild } from '@angular/core';
-import type { RemoteChallenge, RemoteConnectionStatus } from '@elevenex/shared';
+import type { RemoteChallenge } from '@elevenex/shared';
 import { ButtonComponent, IconComponent, ModalLayerComponent, ToastComponent, ToastStackComponent } from '../../ui';
 import { NO_WINDOWS_SIGN_IN, lacksWindowsSignIn, type Machine, type MachineDestinationRequest, type MachineMenuEvent } from '../machine.models';
 import type { MachineMenuAction } from '../machine-menu.component';
@@ -7,7 +7,7 @@ import { AddMachineComponent, GettingReadyComponent, IslandNameComponent, Machin
 import { MachineConnectionService } from './machine-connection.service';
 import { MachineLauncherService } from './machine-launcher.service';
 import { SshSetupService } from './ssh-setup.service';
-import { remoteEngineSteps } from './machine-presentation';
+import { describeUsage, remoteEngineSteps } from './machine-presentation';
 import { RemoteChallengeDialogComponent } from './remote-challenge-dialog.component';
 import { MachineActionsService } from './machine-actions.service';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
@@ -17,7 +17,7 @@ import { DesktopUpdateComponent } from './desktop-update.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 import { ConnectAccountComponent } from './connect-account.component';
 
-type WaitingUpdate = NonNullable<RemoteConnectionStatus['updateWaiting']> & { readonly hostId: string; readonly name: string };
+interface WaitingUpdate { readonly hostId: string; readonly name: string; readonly usage: string }
 interface ServerChoice { readonly hostId: string; readonly name: string }
 
 /** Production composition. Presentational families remain supplied-data APIs. */
@@ -55,35 +55,11 @@ export class MachineAppComponent {
     const update = environment.connection?.updateWaiting;
     if (!update) return null;
     const hostId = environment.selection.hostId;
-    return { ...update, hostId, name: this.launcher.machines().find(machine => machine.id === hostId)?.name ?? 'this server' };
+    return { usage: describeUsage(update), hostId, name: this.launcher.machines().find(machine => machine.id === hostId)?.name ?? 'this server' };
   });
   readonly retainedUpdate = linkedSignal<WaitingUpdate | null, WaitingUpdate | null>({
     source: this.waitingUpdate, computation: (update, previous) => update ?? previous?.value ?? null,
   });
-  /** A Windows connect paused because nobody is signed in to the desktop. */
-  readonly sessionChoice = computed<ServerChoice | null>(() => {
-    const environment = this.connection.state()?.environment;
-    if (!environment || environment.selection.kind !== 'remote') return null;
-    const connection = environment.connection;
-    return connection?.phase === 'paused' && connection.failure?.action === 'choose-session' ? this.serverChoice(environment.selection.hostId) : null;
-  });
-  readonly retainedSessionChoice = linkedSignal<ServerChoice | null, ServerChoice | null>({
-    source: this.sessionChoice, computation: (choice, previous) => choice ?? previous?.value ?? null,
-  });
-  readonly sessionChoiceBusy = signal(false);
-  readonly sessionChoiceError = signal('');
-  /** The server could not download the engine; uploading it from here is the person's choice. */
-  readonly uploadChoice = computed<ServerChoice | null>(() => {
-    const environment = this.connection.state()?.environment;
-    if (!environment || environment.selection.kind !== 'remote') return null;
-    const connection = environment.connection;
-    return connection?.phase === 'paused' && connection.failure?.action === 'choose-upload' ? this.serverChoice(environment.selection.hostId) : null;
-  });
-  readonly retainedUploadChoice = linkedSignal<ServerChoice | null, ServerChoice | null>({
-    source: this.uploadChoice, computation: (choice, previous) => choice ?? previous?.value ?? null,
-  });
-  readonly uploadChoiceBusy = signal(false);
-  readonly uploadChoiceError = signal('');
   /** Confirmation for moving a background Windows engine to the desktop session. */
   readonly desktopSwitch = signal<ServerChoice | null>(null);
   readonly retainedDesktopSwitch = linkedSignal<ServerChoice | null, ServerChoice | null>({
@@ -257,30 +233,6 @@ export class MachineAppComponent {
     try { await this.connection.retry(); }
     catch { if (!this.destroy.destroyed) this.launcher.error.set('The connection could not be retried. Try opening the machine again.'); }
   }
-  async chooseSession(choice: 'without-apps' | 'retry' | 'cancel'): Promise<void> {
-    const pending = this.sessionChoice();
-    if (!pending || this.sessionChoiceBusy()) return;
-    this.sessionChoiceBusy.set(true); this.sessionChoiceError.set('');
-    try {
-      if (choice === 'without-apps') await this.connection.startWithoutApps(pending.hostId);
-      else if (choice === 'retry') await this.connection.retry();
-      else { this.launcher.pendingId.set(null); await this.connection.disconnect(); }
-    } catch {
-      if (!this.destroy.destroyed && this.sessionChoice()?.hostId === pending.hostId) this.sessionChoiceError.set('The request could not be sent. Try again.');
-    } finally { if (!this.destroy.destroyed) this.sessionChoiceBusy.set(false); }
-  }
-  async chooseUpload(choice: 'upload' | 'retry' | 'cancel'): Promise<void> {
-    const pending = this.uploadChoice();
-    if (!pending || this.uploadChoiceBusy()) return;
-    this.uploadChoiceBusy.set(true); this.uploadChoiceError.set('');
-    try {
-      if (choice === 'upload') await this.connection.uploadEngine(pending.hostId);
-      else if (choice === 'retry') await this.connection.retry();
-      else { this.launcher.pendingId.set(null); await this.connection.disconnect(); }
-    } catch {
-      if (!this.destroy.destroyed && this.uploadChoice()?.hostId === pending.hostId) this.uploadChoiceError.set('The request could not be sent. Try again.');
-    } finally { if (!this.destroy.destroyed) this.uploadChoiceBusy.set(false); }
-  }
   requestDesktopSession(): void {
     const selection = this.connection.state()?.environment.selection;
     if (selection?.kind !== 'remote' || this.desktopSwitch()) return;
@@ -316,10 +268,10 @@ export class MachineAppComponent {
     this.updateActionBusy.set(true);
     this.updateActionError.set('');
     try {
-      if (force) await this.connection.forceUpdate(update.hostId, update.instance);
+      if (force) await this.connection.forceUpdate(update.hostId);
       else await this.connection.disconnect();
     } catch {
-      if (!this.destroy.destroyed && this.waitingUpdate()?.instance === update.instance) this.updateActionError.set('The request could not be sent. Try again.');
+      if (!this.destroy.destroyed && this.waitingUpdate()?.hostId === update.hostId) this.updateActionError.set('The request could not be sent. Try again.');
     } finally {
       if (!this.destroy.destroyed) this.updateActionBusy.set(false);
     }

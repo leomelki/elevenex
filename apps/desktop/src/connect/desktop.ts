@@ -39,11 +39,11 @@ export class ConnectDesktop {
   private stopping?: Promise<void>;
 
   constructor(private readonly remote: RemoteManager, private readonly options: RemoteManagerOptions,
-    backend: BackendManager, path: string, private readonly open: (url: string) => Promise<void>,
+    backend: BackendManager, engine: () => readonly [string, ...string[]], path: string, private readonly open: (url: string) => Promise<void>,
     private readonly confirmSharing: (windowId: number, account: string) => Promise<boolean>) {
     this.account = new ConnectAccount({
       store: deviceStore(path), name: hostname().slice(0, 80).trim() || 'Computer', open,
-      incoming: stream => serveDesktop(stream, backend),
+      incoming: stream => serveDesktop(stream, backend, engine),
       changed: state => {
         if (state.phase === 'signed-out') this.cancel();
         this.publish();

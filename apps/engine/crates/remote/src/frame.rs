@@ -10,7 +10,7 @@
 
 use base::{Error, Result};
 use bytes::{BufMut, Bytes, BytesMut};
-use std::io;
+use std::{io, time::Duration};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 /// Nothing is longer than this, in either direction.
@@ -34,9 +34,10 @@ pub enum Kind {
     Close = 6,
     /// `u32`: so many bytes of the channel were used, and as many may follow.
     Credit = 7,
-    /// `u32`: so many bytes of data, of any channel, have arrived.
+    /// `u32`: so many bytes of data, of any channel, have arrived. `u32`: so many
+    /// microseconds passed before this was said.
     Arrived = 8,
-    /// Answered with the same body.
+    /// Answered with the same body, and with everything that is owed.
     Ping = 9,
     Pong = 10,
 }
@@ -62,8 +63,11 @@ impl Frame {
         Self { kind, channel, body }
     }
     pub fn number(kind: Kind, channel: u32, number: usize) -> Self {
-        let number = u32::try_from(number).unwrap_or(u32::MAX);
-        Self::new(kind, channel, Bytes::copy_from_slice(&number.to_be_bytes()))
+        Self::new(kind, channel, Bytes::copy_from_slice(&four(number)))
+    }
+    pub fn arrived(bytes: usize, late: Duration) -> Self {
+        let body = [four(bytes), four(late.as_micros() as usize)].concat();
+        Self::new(Kind::Arrived, 0, body.into())
     }
 
     pub fn write(&self, into: &mut BytesMut) {
@@ -95,10 +99,18 @@ impl Frame {
         Ok(Some(Self { kind, channel, body: body.freeze() }))
     }
 
-    pub fn as_number(&self) -> Result<usize> {
-        let number = <[u8; 4]>::try_from(&*self.body).map_err(|_| malformed())?;
-        Ok(u32::from_be_bytes(number) as usize)
+    /// The number at the beginning of the body, and the one behind it.
+    pub fn numbers(&self) -> Result<(usize, usize)> {
+        let number = |at: usize| {
+            let bytes = self.body.get(at..at + 4)?;
+            Some(u32::from_be_bytes(bytes.try_into().ok()?) as usize)
+        };
+        Ok((number(0).ok_or_else(malformed)?, number(4).unwrap_or(0)))
     }
+}
+
+fn four(number: usize) -> [u8; 4] {
+    u32::try_from(number).unwrap_or(u32::MAX).to_be_bytes()
 }
 
 pub fn malformed() -> Error {

@@ -3,14 +3,11 @@ const assert = require('node:assert/strict');
 const { mkdir, mkdtemp, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { createServer } = require('node:http');
 const { createServer: tcpServer } = require('node:net');
 const { setTimeout: delay } = require('node:timers/promises');
 const { RemoteManager } = require('../dist/remote/manager');
-const { backendRelease } = require('../dist/backend/release');
 
 const version = 'a'.repeat(40);
-const release = backendRelease({ version, tag: `runtime-${version}` }, process.platform, process.arch);
 const host = { name: 'Development', host: 'dev-alias' };
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 async function until(work, predicate, timeout = 5000) {
@@ -18,24 +15,18 @@ async function until(work, predicate, timeout = 5000) {
   while (Date.now() < end) { const value = work(); if (predicate(value)) return value; await delay(10); }
   assert.fail('Remote condition did not become true');
 }
-async function listen(server) {
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  return server.address().port;
-}
 async function setup(t, overrides = {}) {
   const root = await mkdtemp(join(tmpdir(), 'ex-remote-'));
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  const port = await listen(server);
   let starts = 0; let stops = 0; let health = true;
   const transports = [];
   const connector = async options => {
     starts++;
     options.progress('discovery'); options.progress('runtime');
     const exited = deferred();
-    const transport = { instance: 'instance-1', exited: exited.promise,
-      health: async () => ({ ready: health, instance: 'instance-1' }),
-      forward: async (remotePort, localPort) => {
-        if (remotePort === 0) return { port, reachable: true, close: async () => undefined };
+    const transport = { version, exited: exited.promise,
+      ping: async () => { if (!health) throw new Error('No answer'); },
+      engine: async () => ({ port: 1, headers: { Authorization: 'Bearer fixture' }, close: async () => undefined }),
+      forward: async (_remotePort, localPort) => {
         const listener = tcpServer(socket => socket.end());
         const bound = await new Promise((resolve, reject) => { listener.once('error', reject); listener.listen(localPort, '127.0.0.1', () => resolve(listener.address().port)); });
         return { port: bound, reachable: true, close: async () => new Promise(resolve => listener.close(resolve)) };
@@ -44,12 +35,12 @@ async function setup(t, overrides = {}) {
     };
     transports.push(transport); return transport;
   };
-  const options = { root, settingsPath: join(root, 'settings.json'), helper: '', release: async () => release,
+  const options = { settingsPath: join(root, 'settings.json'), helper: '',
     connect: connector, healthInterval: 20, backoff: 5, random: () => 0.5, ...overrides };
   const manager = new RemoteManager(options); await manager.load(); manager.attach(1); manager.attach(2);
   const savedHost = await manager.saveHost(host, null);
   const remote = { kind: 'remote', hostId: savedHost.id };
-  t.after(async () => { await manager.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { await manager.dispose(); await rm(root, { recursive: true, force: true }); });
   return { manager, remote, root, options, transports, starts: () => starts, stops: () => stops, setHealth: value => { health = value; } };
 }
 const ready = (manager, window = 1) => until(() => manager.snapshot(window), value => value.connection?.phase === 'ready');

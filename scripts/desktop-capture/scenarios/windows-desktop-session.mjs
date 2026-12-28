@@ -40,12 +40,7 @@ export default async function* (capture) {
     await component.launcher.choose(host.id);
     return host.id;
   });
-  await capture.component('ex-machine-startup-demo', component => component.platform.needsWindowsSignIn());
-  await capture.waitFor(() => document.querySelector('.ex-modal-layer:not([inert]) #windows-sign-in-title'));
-  await settleMotion(capture);
-  assert.match(await capture.evaluate(() => document.querySelector('#windows-sign-in-title').closest('section').textContent), /Agents, terminals and files still work/);
-  await capture.click('.ex-modal-layer:not([inert]) .update-actions button:last-child');
-  await capture.waitFor(() => !document.querySelector('.ex-modal-layer #windows-sign-in-title'));
+  await capture.component('ex-machine-startup-demo', component => component.platform.ready('background'));
   await settleMotion(capture);
   // The paused connect may leave Home showing; open the now-ready server as a person would.
   if (!await capture.evaluate(() => !!document.querySelector('ex-machine-launch .launch.open'))) {

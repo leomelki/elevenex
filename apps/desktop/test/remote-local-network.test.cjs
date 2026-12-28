@@ -1,18 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createServer } = require('node:http');
 const { createServer: createSocketServer } = require('node:net');
-const { tmpdir } = require('node:os');
 const { PassThrough } = require('node:stream');
 const { setTimeout: delay } = require('node:timers/promises');
 const { isLocalNetworkAddress, localNetworkBlocked, probeLocalNetwork, unreachableTarget, waitForLocalNetwork } = require('../dist/remote/local-network');
 const { LocalNetworkBlocked, failure, sshFailure } = require('../dist/remote/failure');
 const { connectRemote } = require('../dist/remote/bootstrap');
 const { RemoteConnection } = require('../dist/remote/connection');
-const { backendRelease } = require('../dist/backend/release');
 
-const version = 'b'.repeat(40);
-const release = backendRelease({ version, tag: `runtime-${version}` }, process.platform, process.arch);
 const lan = { en0: [{ address: '10.20.30.40', netmask: '255.255.255.0', family: 'IPv4', internal: false },
   { address: 'fe80::1', netmask: 'ffff:ffff:ffff:ffff::', family: 'IPv6', internal: false },
   { address: '2001:db8:1:2::5', netmask: 'ffff:ffff:ffff:ffff::', family: 'IPv6', internal: false }],
@@ -95,8 +90,8 @@ test('waiting for access polls until the probe succeeds and stops on cancellatio
 
 test('bootstrap reports a macOS Local Network block instead of an outage', async () => {
   const seen = [];
-  const error = await connectRemote({ host: { id: 'lan', name: 'LAN', host: '192.168.0.10' }, root: tmpdir(), helper: '', interactive: true,
-    signal: AbortSignal.timeout(3000), ask: async () => null, progress() {}, release,
+  const error = await connectRemote({ host: { id: 'lan', name: 'LAN', host: '192.168.0.10' }, helper: '', interactive: true, engines: async () => undefined, files: { path: async () => '' },
+    signal: AbortSignal.timeout(3000), ask: async () => null, progress() {},
     localNetworkBlocked: async stderr => { seen.push(stderr); return { host: '192.168.0.10', port: 22 }; },
     spawn: async () => {
       const child = { stdin: new PassThrough(), stdout: new PassThrough(), exitCode: 255 };
@@ -109,20 +104,18 @@ test('bootstrap reports a macOS Local Network block instead of an outage', async
 });
 
 test('a blocked connection pauses for the person, then resumes by itself once access is allowed', async t => {
-  const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   let attempts = 0; let allow; const waits = [];
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'lan', name: 'lan', host: '192.168.0.10' }, release: async () => release,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'lan', name: 'lan', host: '192.168.0.10' },
     changed: () => undefined, healthInterval: 60000, backoff: 60000,
     localNetwork: (target, signal) => new Promise((resolve, reject) => { waits.push(target); allow = resolve; signal.addEventListener('abort', () => reject(signal.reason), { once: true }); }),
     connect: async options => {
       if (++attempts === 1) throw new LocalNetworkBlocked({ host: '192.168.0.10', port: 22 }, 'authentication');
       options.progress('runtime');
-      return { instance: 'daemon', exited: new Promise(() => undefined), health: async () => ({ ready: true, instance: 'daemon' }),
-        forward: async () => ({ port: server.address().port, reachable: true, authorization: null, close: async () => undefined }), close: async () => undefined };
+      return { version: 'x', exited: new Promise(() => undefined), ping: async () => undefined,
+        engine: async () => ({ port: 1, headers: {}, close: async () => undefined }), close: async () => undefined };
     },
   });
-  t.after(async () => { await connection.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  t.after(async () => { await connection.dispose(); });
   connection.acquire(1, false);
   await until(() => waits.length === 1);
   const paused = connection.snapshot();
@@ -136,7 +129,7 @@ test('a blocked connection pauses for the person, then resumes by itself once ac
 
 test('Try again while blocked retries at once', async t => {
   let attempts = 0;
-  const connection = new RemoteConnection({ root: '', helper: '', host: { id: 'lan', name: 'lan', host: 'lan' }, release: async () => release,
+  const connection = new RemoteConnection({ helper: '', host: { id: 'lan', name: 'lan', host: 'lan' },
     changed: () => undefined, backoff: 60000,
     localNetwork: (_target, signal) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true })),
     connect: async () => { attempts++; throw attempts === 1 ? new LocalNetworkBlocked({ host: '10.0.0.2', port: 22 }, 'authentication') : failure('authentication', 'authentication', 'Denied.', 'authenticate'); },

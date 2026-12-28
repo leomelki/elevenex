@@ -12,13 +12,13 @@ export default async function* (capture) {
       return (await component.platform.saveRemoteHost({ name: 'Build server', host: 'build' })).id;
     });
     await capture.component('ex-machine-app', (component, id) => component.launcher.choose(id), hostId);
-    await capture.component('ex-machine-startup-demo', component => component.platform.updateConnections(3));
-    await capture.waitFor(() => document.querySelector('[aria-labelledby="engine-update-title"] [role="status"]')?.textContent.includes('3 connections are active'));
+    await capture.component('ex-machine-startup-demo', component => component.platform.waitForOthers({ desktops: 1, agents: 2, terminals: 1, apps: 0 }));
+    await capture.waitFor(() => document.querySelector('[aria-labelledby="engine-update-title"] [role="status"]')?.textContent.includes('Another computer is connected, and 2 agents and one terminal are running'));
     await capture.waitFor(() => document.activeElement?.closest('[aria-labelledby="engine-update-title"]'));
-    yield { name: `${theme}-active-connections`, inspect: ['[aria-labelledby="engine-update-title"]', '.update-actions button'] };
+    yield { name: `${theme}-in-use`, inspect: ['[aria-labelledby="engine-update-title"]', '.update-actions button'] };
 
-    await capture.component('ex-machine-startup-demo', component => component.platform.updateConnections(1));
-    await capture.waitFor(() => document.querySelector('[aria-labelledby="engine-update-title"] [role="status"]')?.textContent.includes('One connection is active'));
+    await capture.component('ex-machine-startup-demo', component => component.platform.waitForOthers({ desktops: 0, agents: 0, terminals: 1, apps: 0 }));
+    await capture.waitFor(() => document.querySelector('[aria-labelledby="engine-update-title"] [role="status"]')?.textContent.includes('One terminal is running'));
     if (theme === 'light') await capture.press('Escape');
     else await capture.click('[aria-labelledby="engine-update-title"] button[data-variant="danger"]');
     await capture.waitFor(() => !document.querySelector('[aria-labelledby="engine-update-title"]:not([inert])'));

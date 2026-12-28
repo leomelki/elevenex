@@ -1,5 +1,6 @@
 import { stageCodeAssets } from './desktop-code-assets.mjs';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { watch } from 'node:fs';
 import { access, copyFile, mkdir } from 'node:fs/promises';
@@ -7,8 +8,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { stageBackendRelease } from './desktop-backend-release.mjs';
-import { developmentLaunchOptions, prepareDevelopmentBackend } from './desktop-backend-development.mjs';
+import { stageRelease } from './desktop-release.mjs';
 import { buildDevelopmentEngine, developmentBrowserHost, stageBrowserHost, stagePackagedEngine } from './desktop-engine.mjs';
 import { generateDesktopIcons } from './desktop-icons.mjs';
 
@@ -62,7 +62,7 @@ async function compileMain(buildShared = true) {
   await run(tsc, ['-p', join(root, 'packages/browser-agent/tsconfig.json')]);
   await run(join(root, 'packages/browser-agent/build-worker.mjs'), []);
   await run(tsc, ['-p', join(desktop, 'tsconfig.json')]);
-  await stageBackendRelease(root);
+  await stageRelease(root);
   await stageCodeAssets(root);
   // The WebAuthn sheet is a main-owned document styled with the design tokens.
   await copyFile(join(root, 'docs/design-system/project/tokens.css'), join(desktop, 'dist/browser/tokens.css'));
@@ -93,23 +93,26 @@ async function stopChildren() {
   await Promise.allSettled([...children].map((child) => completed(child)));
 }
 
-async function dev(args, sharedWorkspace = false) {
-  const { linuxArchitecture, workspace } = developmentLaunchOptions(args, sharedWorkspace);
+/**
+ * Servers keep what development does apart from the app that people use, and one
+ * checkout apart from the others. `--workspace` names a folder that several of
+ * them share.
+ */
+function serverNamespace(args) {
+  const at = args.indexOf('--workspace'), name = at < 0 ? root : args[at + 1];
+  if (!name || args.length > (at < 0 ? 0 : 2)) throw new Error('Use: pnpm desktop:dev [--workspace <name>]');
+  return createHash('sha256').update(name).digest('hex').slice(0, 32);
+}
+
+async function dev(args) {
+  const namespace = serverNamespace(args);
   const compile = async () => { await compileMain(); await stageBrowserHost(root, developmentBrowserHost(root)); };
   let [engine] = await Promise.all([buildDevelopmentEngine(root), compile(), syncTokens()]);
-  // Only an SSH target asked for explicitly needs a runtime to upload.
-  const remoteEnvironment = linuxArchitecture || workspace ? await prepareDevelopmentBackend(root, run, {
-    linuxArchitecture, workspace, runCommand: (command, args, cwd) => completed(launchCommand(command, args, cwd)),
-  }) : {};
   const nested = Boolean(process.env['ELEVENEX_TASK_APP_RUNTIME_DIR']);
   const port = nested ? 0 : Number(process.env['ELEVENEX_DESKTOP_PORT'] ?? 4300);
   if (!nested && (!Number.isInteger(port) || port < 1024 || port > 65535)) throw new Error('Invalid ELEVENEX_DESKTOP_PORT');
   let url = nested ? undefined : `http://127.0.0.1:${port}`;
   const serveArgs = ['serve', '--host', '127.0.0.1', '--port', String(port)];
-  if (sharedWorkspace) {
-    console.log(`Shared SSH development workspace ${workspace}`);
-    serveArgs.push('--watch=false', '--live-reload=false', '--hmr=false');
-  }
   const server = launchCommand(process.execPath, [ng, ...serveArgs], renderer, {}, nested);
   // Angular reports its actual bound URL for port zero. Probing the usual dev
   // port could attach a nested Electron instance to an unrelated checkout.
@@ -145,10 +148,9 @@ async function dev(args, sharedWorkspace = false) {
   const dirty = new Set();
   let timer;
   const startElectron = () => {
-    const env = { ...process.env, ...remoteEnvironment, ELEVENEX_DESKTOP_DEV_ENGINE: engine, ELEVENEX_RENDERER_URL: url };
+    const env = { ...process.env, ELEVENEX_DESKTOP_DEV_ENGINE: engine, ELEVENEX_RENDERER_URL: url,
+      ELEVENEX_DESKTOP_DEV_ENGINES: join(root, 'scripts/server-engine.mjs'), ELEVENEX_DESKTOP_DEV_NAMESPACE: namespace };
     delete env['ELECTRON_RUN_AS_NODE'];
-    if (workspace) env['ELEVENEX_DESKTOP_DEV_REMOTE_WORKSPACE'] = workspace;
-    else delete env['ELEVENEX_DESKTOP_DEV_REMOTE_WORKSPACE'];
     electron = spawn(electronPath, [desktop], { cwd: root, stdio: 'inherit', env });
     children.add(electron);
     const child = electron;
@@ -193,23 +195,21 @@ async function dev(args, sharedWorkspace = false) {
   startElectron();
   const watchers = [];
   try {
-    if (!sharedWorkspace) {
-      const changed = (what, wait) => {
-        dirty.add(what);
-        clearTimeout(timer);
-        timer = setTimeout(() => void rebuild(), wait);
-      };
-      watchers.push(watch(join(root, 'apps/engine/crates'), { recursive: true }, (_event, file) => {
-        // Cargo decides what to compile; tests and documents are none of it.
-        if (file && !/[\\/](?:tests|benches)(?:[\\/.]|$)|\.md$/.test(file)) changed('engine', 500);
-      }));
-      for (const path of [join(desktop, 'src'), join(shared, 'src'), join(root, 'packages/artefact-preview/src'), join(root, 'packages/browser-network/src'), join(root, 'packages/browser-inspection/src'), join(root, 'packages/browser-agent/src'), join(root, 'apps/browser-host/src')]) {
-        watchers.push(watch(path, { recursive: true }, () => changed('main', 150)));
-      }
-      watchers.push(watch(join(root, 'docs/design-system/project/tokens.css'), () => {
-        void syncTokens().catch(console.error);
-      }));
+    const changed = (what, wait) => {
+      dirty.add(what);
+      clearTimeout(timer);
+      timer = setTimeout(() => void rebuild(), wait);
+    };
+    watchers.push(watch(join(root, 'apps/engine/crates'), { recursive: true }, (_event, file) => {
+      // Cargo decides what to compile; tests and documents are none of it.
+      if (file && !/[\\/](?:tests|benches)(?:[\\/.]|$)|\.md$/.test(file)) changed('engine', 500);
+    }));
+    for (const path of [join(desktop, 'src'), join(shared, 'src'), join(root, 'packages/artefact-preview/src'), join(root, 'packages/browser-network/src'), join(root, 'packages/browser-inspection/src'), join(root, 'packages/browser-agent/src'), join(root, 'apps/browser-host/src')]) {
+      watchers.push(watch(path, { recursive: true }, () => changed('main', 150)));
     }
+    watchers.push(watch(join(root, 'docs/design-system/project/tokens.css'), () => {
+      void syncTokens().catch(console.error);
+    }));
     await serverCompleted.catch(error => { if (!stopping) throw error; });
   } finally {
     clearTimeout(timer);
@@ -224,7 +224,6 @@ try {
   const [mode, ...args] = process.argv.slice(2);
   switch (mode) {
     case 'dev': await dev(args); break;
-    case 'dev:shared': await dev(args, true); break;
     case 'build': await build(); break;
     case 'preview':
       await compileMain();
@@ -239,14 +238,9 @@ try {
       await compileMain();
       await syncTokens();
       await run(null, ['--test', 'test/application-identity.test.cjs', 'test/desktop-updates.test.cjs', 'test/task-artefacts.test.cjs'], desktop);
-      await run(null, ['--test', 'test/connect-linux.test.cjs'], desktop);
-      await run(null, ['--test', 'test/preload.test.cjs', 'test/browser.test.cjs', 'test/native-pointer-input.test.cjs', 'test/browser-element-reference.test.cjs', 'test/browser-source.test.cjs', 'test/browser-framework-source.test.cjs', 'test/browser-files.test.cjs', 'test/browser-webauthn.test.cjs', 'test/browser-presentation.test.cjs', 'test/browser-stream.test.cjs', 'test/code-security.test.cjs', 'test/code-transfers.test.cjs', 'test/code-frame-router.test.cjs', 'test/code-html-preview.test.cjs', 'test/code-artifact.test.cjs', 'test/code-save-recovery.test.cjs', 'test/code-compact-layout.test.cjs', 'test/code-files-focus.test.cjs', 'test/security.test.cjs', 'test/window-chrome.test.cjs', 'test/machines.test.cjs', 'test/connect.test.cjs', 'test/connect-transport.test.cjs', 'test/backend-download.test.cjs', 'test/backend-manager.test.cjs', 'test/engine-process.test.cjs', 'test/backend-client.test.cjs', 'test/backend-gateway.test.cjs', 'test/client-sessions.test.cjs', 'test/terminals.test.cjs', 'test/terminal-forwards.test.cjs', 'test/ipc.test.cjs', 'test/remote.test.cjs', 'test/remote-wire.test.cjs', 'test/remote-audit.test.cjs', 'test/remote-recovery.test.cjs', 'test/remote-install.test.cjs', 'test/remote-development.test.cjs', 'test/remote-update.test.cjs', 'test/remote-supervisor.test.cjs', 'test/remote-windows-session.test.cjs', 'test/task-app-view.test.cjs', 'test/ssh-native.test.cjs', 'test/ssh-environment.test.cjs', 'test/remote-local-network.test.cjs', 'test/ssh-agent-native.test.cjs'], desktop);
+      await run(null, ['--test', 'test/preload.test.cjs', 'test/browser.test.cjs', 'test/native-pointer-input.test.cjs', 'test/browser-element-reference.test.cjs', 'test/browser-source.test.cjs', 'test/browser-framework-source.test.cjs', 'test/browser-files.test.cjs', 'test/browser-webauthn.test.cjs', 'test/browser-presentation.test.cjs', 'test/browser-stream.test.cjs', 'test/code-security.test.cjs', 'test/code-transfers.test.cjs', 'test/code-frame-router.test.cjs', 'test/code-html-preview.test.cjs', 'test/code-artifact.test.cjs', 'test/code-save-recovery.test.cjs', 'test/code-compact-layout.test.cjs', 'test/code-files-focus.test.cjs', 'test/security.test.cjs', 'test/window-chrome.test.cjs', 'test/machines.test.cjs', 'test/connect.test.cjs', 'test/connect-transport.test.cjs', 'test/backend-download.test.cjs', 'test/backend-manager.test.cjs', 'test/engine-process.test.cjs', 'test/backend-client.test.cjs', 'test/backend-gateway.test.cjs', 'test/client-sessions.test.cjs', 'test/terminals.test.cjs', 'test/terminal-forwards.test.cjs', 'test/ipc.test.cjs', 'test/remote.test.cjs', 'test/remote-link.test.cjs', 'test/remote-audit.test.cjs', 'test/remote-recovery.test.cjs', 'test/remote-install.test.cjs', 'test/task-app-view.test.cjs', 'test/ssh-native.test.cjs', 'test/ssh-environment.test.cjs', 'test/remote-local-network.test.cjs', 'test/ssh-agent-native.test.cjs'], desktop);
       await run(null, ['--test', 'scripts/desktop-capture/test/options.test.mjs', 'scripts/desktop-capture/test/lifecycle.test.mjs']);
       await run(null, ['--test', 'scripts/desktop-icons.test.mjs']);
-      await run(null, ['--test', 'scripts/desktop-backend-linux.test.mjs', 'scripts/install-runtime-ffmpeg.test.cjs']);
-      await run(null, ['--test', 'scripts/desktop-backend-smoke.test.mjs']);
-      await run(null, ['--test', 'scripts/desktop-backend-compatibility.test.mjs']);
-      await run(null, ['--test', 'test/backend-archive.test.cjs', 'test/runtime-component.test.cjs'], desktop);
       // ng test transpiles TypeScript; tsc also checks the negative IPC type cases.
       await run(tsc, ['-p', join(renderer, 'tsconfig.spec.json'), '--noEmit']);
       await run(ng, ['test', '--watch=false'], renderer);
@@ -254,10 +248,10 @@ try {
     case 'lint':
       await run(join(dirname(desktopRequire.resolve('eslint/package.json')), 'bin/eslint.js'), [
         '--config', 'apps/desktop/eslint.config.mjs', 'apps/desktop/src', 'apps/renderer/src', 'packages/shared/src', 'packages/artefact-preview/src', 'packages/browser-network/src', 'packages/browser-inspection/src', 'packages/browser-agent/src', 'apps/browser-host/src', '--max-warnings', '0',
-        'scripts/desktop-shell.mjs', 'scripts/desktop-engine.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-backend-development.mjs', 'scripts/desktop-backend-release.mjs', 'scripts/desktop-backend-runtime.mjs', 'scripts/desktop-backend-linux.mjs', 'scripts/desktop-backend-linux.test.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
+        'scripts/desktop-shell.mjs', 'scripts/desktop-engine.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-release.mjs', 'scripts/server-engine.mjs', 'scripts/musl.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
       ]);
       break;
-    default: throw new Error('Use dev, dev:shared, preview, build, package, test or lint');
+    default: throw new Error('Use dev, preview, build, package, test or lint');
   }
 } catch (error) {
   console.error(error);

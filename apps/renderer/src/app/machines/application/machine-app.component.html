@@ -89,48 +89,13 @@
 <ex-modal-layer [open]="!!waitingUpdate()" (closeRequested)="respondToUpdate(false)">
   @if (retainedUpdate(); as pending) {
     <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="engine-update-title" [attr.inert]="waitingUpdate() ? null : ''">
-      <h2 id="engine-update-title">Engine update on {{ pending.name }}</h2>
-      <p role="status">
-        @if (pending.connections === null) { This engine cannot report active connections. }
-        @else if (pending.connections === 1) { One connection is active. The update will start when it closes. }
-        @else if (pending.connections === 257) { At least 257 connections are active. The update will start when they close. }
-        @else { {{ pending.connections }} connections are active. The update will start when they close. }
-      </p>
-      <p>Forcing the update disconnects everyone using this engine and stops running agents, terminals and apps.</p>
+      <h2 id="engine-update-title">{{ pending.name }} is still used by an older version</h2>
+      <p role="status">{{ pending.usage }} The update starts by itself when nobody uses it any more.</p>
+      <p>Updating now stops what is running there and disconnects the others.</p>
       @if (updateActionError()) { <p role="alert">{{ updateActionError() }}</p> }
       <div class="update-actions">
         <button exButton [disabled]="updateActionBusy()" (click)="respondToUpdate(false)">Cancel connection</button>
-        <button exButton variant="danger" [disabled]="updateActionBusy()" (click)="respondToUpdate(true)">Force update</button>
-      </div>
-    </section>
-  }
-</ex-modal-layer>
-<ex-modal-layer [open]="!!sessionChoice()" (closeRequested)="chooseSession('cancel')">
-  @if (retainedSessionChoice(); as pending) {
-    <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="windows-sign-in-title" [attr.inert]="sessionChoice() ? null : ''">
-      <h2 id="windows-sign-in-title">Nobody is signed in to Windows on {{ pending.name }}</h2>
-      <p>Sign in on that PC, then try again.</p>
-      <p>Or start now. Agents, terminals and files still work.</p>
-      @if (sessionChoiceError()) { <p role="alert">{{ sessionChoiceError() }}</p> }
-      <div class="update-actions">
-        <button exButton [disabled]="sessionChoiceBusy()" (click)="chooseSession('cancel')">Cancel</button>
-        <button exButton [disabled]="sessionChoiceBusy()" (click)="chooseSession('retry')">Try again</button>
-        <button exButton variant="primary" [disabled]="sessionChoiceBusy()" (click)="chooseSession('without-apps')">Start without sign-in</button>
-      </div>
-    </section>
-  }
-</ex-modal-layer>
-<ex-modal-layer [open]="!!uploadChoice()" (closeRequested)="chooseUpload('cancel')">
-  @if (retainedUploadChoice(); as pending) {
-    <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="engine-upload-title" [attr.inert]="uploadChoice() ? null : ''">
-      <h2 id="engine-upload-title">{{ pending.name }} couldn’t download the engine</h2>
-      <p>Check that it can reach GitHub, then try again.</p>
-      <p>Or download it on this computer and upload it over SSH. This can take several minutes on a slow connection.</p>
-      @if (uploadChoiceError()) { <p role="alert">{{ uploadChoiceError() }}</p> }
-      <div class="update-actions">
-        <button exButton [disabled]="uploadChoiceBusy()" (click)="chooseUpload('cancel')">Cancel</button>
-        <button exButton [disabled]="uploadChoiceBusy()" (click)="chooseUpload('retry')">Try again</button>
-        <button exButton variant="primary" [disabled]="uploadChoiceBusy()" (click)="chooseUpload('upload')">Upload from this computer</button>
+        <button exButton variant="danger" [disabled]="updateActionBusy()" (click)="respondToUpdate(true)">Update now</button>
       </div>
     </section>
   }

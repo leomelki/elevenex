@@ -40,9 +40,17 @@ impl Pace {
         (self.sent - self.confirmed) as usize
     }
 
-    /// How much more may leave now. Asks for a new measurement if it is time.
-    pub fn room(&mut self, now: Instant) -> usize {
-        self.emptying |= self.way.is_some_and(|(_, seen)| now - seen > REMEASURE);
+    /// Whether it is time to let the way run empty. True once: the other side has
+    /// to be asked for what it did not confirm yet.
+    pub fn runs_out(&mut self, now: Instant) -> bool {
+        let old = self.way.is_some_and(|(_, seen)| now - seen > REMEASURE);
+        let begins = old && !self.emptying && self.flying() > 0;
+        self.emptying |= old;
+        begins
+    }
+
+    /// How much more may leave now.
+    pub fn room(&self, now: Instant) -> usize {
         if self.emptying && self.flying() > 0 {
             return 0;
         }
@@ -67,9 +75,10 @@ impl Pace {
         self.flying.push_back((self.sent, now, self.confirmed));
     }
 
-    /// The other side has this many more bytes. False if they were never sent.
+    /// The other side has this many more bytes, and said so `late`. False if they
+    /// were never sent.
     #[must_use]
-    pub fn confirmed(&mut self, bytes: usize, now: Instant) -> bool {
+    pub fn confirmed(&mut self, bytes: usize, late: Duration, now: Instant) -> bool {
         self.confirmed += bytes as u64;
         if self.confirmed > self.sent {
             return false;
@@ -82,7 +91,7 @@ impl Pace {
             self.flying.pop_front();
         }
         let Some((_, left, before)) = last else { return true };
-        let took = (now - left).max(Duration::from_micros(50));
+        let took = (now - left).saturating_sub(late).max(Duration::from_micros(50));
         match self.way {
             Some((way, _)) if way < took && !self.outdated => {}
             _ => (self.way, self.outdated) = (Some((took, now)), false),
@@ -114,9 +123,10 @@ mod tests {
         while now - start < for_ {
             while arriving.front().is_some_and(|(at, _)| *at <= now) {
                 let (at, bytes) = arriving.pop_front().unwrap();
-                assert!(pace.confirmed(bytes, at));
+                assert!(pace.confirmed(bytes, Duration::ZERO, at));
                 delivered += bytes;
             }
+            pace.runs_out(now);
             while pace.room(now) > 0 {
                 let packet = 16 * 1024;
                 pace.sent(packet, now);
@@ -149,6 +159,6 @@ mod tests {
     fn refuses_confirmations_of_nothing() {
         let mut pace = Pace::default();
         pace.sent(10, Instant::now());
-        assert!(!pace.confirmed(11, Instant::now()));
+        assert!(!pace.confirmed(11, Duration::ZERO, Instant::now()));
     }
 }

@@ -1,0 +1,67 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises';
+import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import { committedAt, compileEngine, triples } from './desktop-engine.mjs';
+import { muslEnvironment } from './musl.mjs';
+
+/** Kinds of machines that a desktop can bring an engine to, and what Node and Rust call them. */
+export const serverTargets = {
+  'linux-x64': ['linux', 'x64'], 'linux-arm64': ['linux', 'arm64'],
+  'macos-x64': ['darwin', 'x64'], 'macos-arm64': ['darwin', 'arm64'],
+  'windows-x64': ['win32', 'x64'], 'windows-arm64': ['win32', 'arm64'],
+};
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+
+/**
+ * Build the engine for a kind of machine and pack it. Engines for Linux are built
+ * on every system, the others only on their own. Returns what the desktop has to
+ * know, `EngineFile` in `apps/desktop/src/remote/release.ts`.
+ */
+export async function buildServerEngine(root, target, { release = false, directory = join(root, 'apps/desktop/.stage/server-engines') } = {}) {
+  const [platform, arch] = serverTargets[target] ?? [];
+  if (!platform) throw new Error(`There are no engines for ${target}. Use ${Object.keys(serverTargets).join(', ')}.`);
+  let options = {};
+  if (platform === 'linux') {
+    options = await muslEnvironment(join(root, 'apps/engine/target/musl'), arch);
+    // It travels, and it waits more than it computes.
+    Object.assign(options.env, release ? { CARGO_PROFILE_RELEASE_OPT_LEVEL: 's' } : { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_DEV_STRIP: 'symbols' });
+  } else if (platform !== process.platform) throw new Error(`The engine for ${target} can only be built on that system.`);
+  else if (arch !== process.arch) options = { triple: triples[platform][arch] };
+  const program = await compileEngine(root, { release, ...options });
+  const bytes = await readFile(program), packed = await promisify(gzip)(bytes, { level: release ? 9 : 1 });
+  const path = join(resolve(directory), `elevenex-engine-${target}.gz`);
+  await mkdir(directory, { recursive: true });
+  await writeFile(path + '.new', packed);
+  await rename(path + '.new', path);
+  return {
+    digest: digest(bytes), packed: digest(packed), bytes: packed.length, path,
+    built: release ? await committedAt(root) : Math.round((await stat(program)).mtimeMs / 1000),
+  };
+}
+
+/** For the app: every engine that was built for this release, without the paths of the machine that did it. */
+export async function releasedEngines(directory, tag) {
+  const engines = {};
+  for (const name of await readdir(directory).catch(() => [])) {
+    if (!name.endsWith('.json')) continue;
+    const { path, ...file } = JSON.parse(await readFile(join(directory, name), 'utf8'));
+    engines[basename(name, '.json')] = { ...file, url: `https://github.com/leomelki/elevenex/releases/download/${tag}/${basename(path)}` };
+  }
+  return engines;
+}
+
+// `node scripts/server-engine.mjs <target> [--release <folder>]`. The last line of
+// the output describes the engine; the folder also gets it as `<target>.json`.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const root = fileURLToPath(new URL('../', import.meta.url)), [target, option, directory] = process.argv.slice(2);
+  if (option !== undefined && (option !== '--release' || !directory)) throw new Error('Use: server-engine.mjs <target> [--release <folder>]');
+  const file = await buildServerEngine(root, target, option ? { release: true, directory } : {});
+  if (option) {
+    await writeFile(join(directory, `${target}.json`), JSON.stringify(file));
+    await writeFile(file.path + '.sha256', `${file.packed}  ${basename(file.path)}\n`);
+  }
+  console.log(JSON.stringify(file));
+}

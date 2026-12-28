@@ -35,7 +35,6 @@ const CONNECT: Duration = Duration::from_secs(10);
 /// A desktop says something every few seconds. One that is silent for so long is
 /// gone, and must not look as if it still used the engine.
 const SILENCE: Duration = Duration::from_secs(75);
-const CONFIRM: usize = 32 * 1024;
 
 /// Opens what a desktop names.
 pub trait Connect: Send + Sync + 'static {
@@ -70,13 +69,30 @@ impl Link {
     pub async fn write(&self, mut output: impl AsyncWrite + Unpin) -> io::Result<()> {
         let mut packet = BytesMut::new();
         loop {
-            while packet.len() < LONGEST
-                && let Some(frame) = self.0.out.lock().next(Instant::now())
-            {
-                frame.write(&mut packet);
-            }
+            let due = {
+                let (mut out, now) = (self.0.out.lock(), Instant::now());
+                while packet.len() < LONGEST
+                    && let Some(frame) = out.next(now)
+                {
+                    frame.write(&mut packet);
+                }
+                let due = out.due();
+                if !packet.is_empty() || due.is_some_and(|due| due <= now) {
+                    out.settle(now).for_each(|frame| frame.write(&mut packet));
+                }
+                due
+            };
             if packet.is_empty() {
-                self.0.wake.notified().await;
+                let late = async {
+                    match due {
+                        Some(due) => tokio::time::sleep_until(due).await,
+                        None => std::future::pending().await,
+                    }
+                };
+                tokio::select! {
+                    () = self.0.wake.notified() => {}
+                    () = late => {}
+                }
                 continue;
             }
             output.write_all_buf(&mut packet).await?;
@@ -108,7 +124,7 @@ pub async fn read(
     let channels: Channels = Arc::default();
     let over = CancellationToken::new();
     let _all = over.clone().drop_guard();
-    let (mut last, mut arrived) = (0, 0);
+    let mut last = 0;
     loop {
         let frame = tokio::time::timeout(SILENCE, Frame::read(&mut input)).await;
         let Some(frame) = frame.map_err(|_| Error::timeout("The desktop is silent."))?? else {
@@ -152,11 +168,7 @@ pub async fn read(
                 });
             }
             Kind::Data => {
-                arrived += frame.body.len();
-                if arrived >= CONFIRM || input.buffer().is_empty() {
-                    link.say(Frame::number(Kind::Arrived, 0, arrived));
-                    arrived = 0;
-                }
+                link.with(|out| out.arrived(frame.body.len(), Instant::now()));
                 // It may have closed a moment ago.
                 if let Some(channel) = channels.lock().get(&id) {
                     let held = channel.held.fetch_add(frame.body.len(), Ordering::Relaxed);
@@ -177,10 +189,11 @@ pub async fn read(
                 }
             }
             Kind::Credit | Kind::Arrived => {
-                let bytes = frame.as_number()?;
+                let (bytes, late) = frame.numbers()?;
+                let late = Duration::from_micros(late as u64);
                 let known = link.with(|out| match frame.kind {
                     Kind::Credit => out.credit(id, bytes),
-                    _ => out.confirmed(bytes, Instant::now()),
+                    _ => out.confirmed(bytes, late, Instant::now()),
                 });
                 if !known {
                     return Err(malformed());
@@ -190,12 +203,9 @@ pub async fn read(
             Kind::Order => {
                 let _ = orders.send(frame.body);
             }
-            Kind::News | Kind::Opened | Kind::Pong => return Err(malformed()),
-        }
-        // What was counted has to be said before waiting for more.
-        if arrived > 0 && input.buffer().is_empty() {
-            link.say(Frame::number(Kind::Arrived, 0, arrived));
-            arrived = 0;
+            // It brought a confirmation with it.
+            Kind::Pong => {}
+            Kind::News | Kind::Opened => return Err(malformed()),
         }
     }
 }
@@ -222,7 +232,7 @@ impl Carried {
             while let Some(Inbound::Data(bytes)) = self.received.recv().await {
                 to.write_all(&bytes).await?;
                 self.held.fetch_sub(bytes.len(), Ordering::Relaxed);
-                link.say(Frame::number(Kind::Credit, id, bytes.len()));
+                link.with(|out| out.used(id, bytes.len(), Instant::now()));
             }
             to.shutdown().await
         };

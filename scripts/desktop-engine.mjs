@@ -9,7 +9,7 @@ import { buildAppHost } from './app-host.mjs';
 
 const execute = promisify(execFile);
 const name = process.platform === 'win32' ? 'elevenex-engine.exe' : 'elevenex-engine';
-const triples = {
+export const triples = {
   darwin: { arm64: 'aarch64-apple-darwin', x64: 'x86_64-apple-darwin' },
   linux: { arm64: 'aarch64-unknown-linux-gnu', x64: 'x86_64-unknown-linux-gnu' },
   win32: { arm64: 'aarch64-pc-windows-msvc', x64: 'x86_64-pc-windows-msvc' },
@@ -25,14 +25,20 @@ async function findCargo() {
   throw new Error('Elevenex needs Rust to build its engine. Install it from https://rustup.rs and run this again.');
 }
 
+/** When the source was committed, in seconds. It says which of two engines is newer. */
+export async function committedAt(root) {
+  return Number((await execute('git', ['show', '-s', '--format=%ct', 'HEAD'], { cwd: root, windowsHide: true })).stdout.trim());
+}
+
 /** Compile the engine and return the path Cargo gave it. */
-async function compileEngine(root, { release = false, triple } = {}) {
+export async function compileEngine(root, { release = false, triple, env = {} } = {}) {
   const cargo = await findCargo();
   const sha = process.env['ELEVENEX_BACKEND_VERSION']
     ?? (await execute('git', ['rev-parse', 'HEAD'], { cwd: root, windowsHide: true })).stdout.trim();
+  const name = triple?.includes('windows') ?? process.platform === 'win32' ? 'elevenex-engine.exe' : 'elevenex-engine';
   const child = spawn(cargo, ['build', '-p', 'server', '--message-format=json-render-diagnostics',
     ...(release ? ['--release'] : []), ...(triple ? ['--target', triple] : [])], {
-    cwd: join(root, 'apps/engine'), stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, ELEVENEX_ENGINE_SHA: sha },
+    cwd: join(root, 'apps/engine'), stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, ...env, ELEVENEX_ENGINE_SHA: sha, ELEVENEX_ENGINE_BUILT: String(await committedAt(root)) },
   });
   const ended = new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
   let executable;

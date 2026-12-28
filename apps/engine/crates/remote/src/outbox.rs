@@ -22,6 +22,12 @@ const AHEAD: usize = 4 * CHUNK;
 /// A channel that sent less than this in the last moment is a quick one.
 const QUICK: f64 = 64.0 * 1024.0;
 const MOMENT: Duration = Duration::from_millis(500);
+/// What the other side has to be told about its own data waits for something to go
+/// along with, up to this time and this many bytes. SSH does not send a second
+/// small packet before the first was confirmed, which can take 40 ms, and the
+/// second one would be a key or its echo.
+const LINGER: Duration = Duration::from_millis(500);
+const MUCH: usize = 32 * 1024;
 /// Quick channels may exceed what the pace allows by this much.
 const EXTRA: usize = 32 * 1024;
 
@@ -54,6 +60,19 @@ pub struct Outbox {
     /// Channels with something to send, in the order of their turns.
     turns: VecDeque<u32>,
     pace: Pace,
+    owed: Owed,
+}
+
+/// What the other side does not know yet.
+#[derive(Default)]
+struct Owed {
+    /// Bytes that arrived, and when the first and the last of them did.
+    arrived: usize,
+    since: Option<Instant>,
+    last: Option<Instant>,
+    /// Bytes of each channel that were used.
+    used: FxHashMap<u32, usize>,
+    most: usize,
 }
 
 impl Outbox {
@@ -109,6 +128,30 @@ impl Outbox {
         }
     }
 
+    pub fn arrived(&mut self, bytes: usize, now: Instant) {
+        self.owed.arrived += bytes;
+        self.owed.most = self.owed.most.max(self.owed.arrived);
+        self.owed.since.get_or_insert(now);
+        self.owed.last = Some(now);
+    }
+    pub fn used(&mut self, channel: u32, bytes: usize, now: Instant) {
+        let used = self.owed.used.entry(channel).or_default();
+        *used += bytes;
+        self.owed.most = self.owed.most.max(*used);
+        self.owed.since.get_or_insert(now);
+    }
+    /// When the other side has to be told, if nothing else is sent before.
+    pub fn due(&self) -> Option<Instant> {
+        self.owed.since.map(|since| if self.owed.most >= MUCH { since } else { since + LINGER })
+    }
+    pub fn settle(&mut self, now: Instant) -> impl Iterator<Item = Frame> {
+        let Owed { arrived, last, used, .. } = std::mem::take(&mut self.owed);
+        let late = last.map_or(Duration::ZERO, |last| now - last);
+        let arrived = (arrived > 0).then(|| Frame::arrived(arrived, late));
+        let used = used.into_iter().map(|(id, bytes)| Frame::number(Kind::Credit, id, bytes));
+        arrived.into_iter().chain(used)
+    }
+
     /// Everything was sent, and that it was everything.
     pub fn is_done(&self, channel: u32) -> bool {
         self.queues.get(&channel).is_none_or(|queue| queue.ended == Some(true))
@@ -124,8 +167,8 @@ impl Outbox {
         queue.credit + queue.waiting <= WINDOW
     }
     #[must_use]
-    pub fn confirmed(&mut self, bytes: usize, now: Instant) -> bool {
-        self.pace.confirmed(bytes, now)
+    pub fn confirmed(&mut self, bytes: usize, late: Duration, now: Instant) -> bool {
+        self.pace.confirmed(bytes, late, now)
     }
 
     /// What to send now.
@@ -135,6 +178,10 @@ impl Outbox {
         }
         if self.turns.is_empty() {
             return None;
+        }
+        if self.pace.runs_out(now) {
+            // The answer brings everything that is owed.
+            return Some(Frame::new(Kind::Ping, 0, Bytes::new()));
         }
         let room = self.pace.room(now);
         let hurried = (room > 0 || self.pace.flying() < self.pace.window(now) + EXTRA).then(|| {
@@ -197,7 +244,7 @@ mod tests {
 
         // Those with much to say take turns.
         out.open(3, Instant::now());
-        assert!(out.confirmed(sent + 1, Instant::now()));
+        assert!(out.confirmed(sent + 1, Duration::ZERO, Instant::now()));
         let mut turns = Vec::new();
         for _ in 0..60 {
             for id in [1, 3] {
@@ -206,10 +253,28 @@ mod tests {
                 out.data(id, bulk(room));
             }
             let frame = out.next(Instant::now()).unwrap();
-            assert!(out.confirmed(frame.body.len(), Instant::now()));
+            assert!(out.confirmed(frame.body.len(), Duration::ZERO, Instant::now()));
             turns.push(frame.channel);
         }
         assert!(turns[50..].windows(2).all(|pair| pair[0] != pair[1]), "{turns:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn news_of_small_things_wait_for_company() {
+        let mut out = Outbox::default();
+        let start = Instant::now();
+        assert!(out.due().is_none());
+        out.arrived(10, start);
+        out.used(1, 10, start);
+        assert_eq!(out.due(), Some(start + LINGER));
+        tokio::time::advance(LINGER / 2).await;
+        out.arrived(5, Instant::now());
+        tokio::time::advance(LINGER / 2).await;
+        let told: Vec<_> = out.settle(Instant::now()).collect();
+        assert_eq!(told, [Frame::arrived(15, LINGER / 2), Frame::number(Kind::Credit, 1, 10)]);
+        assert!(out.due().is_none());
+        out.used(1, MUCH, start);
+        assert_eq!(out.due(), Some(start));
     }
 
     #[tokio::test(start_paused = true)]

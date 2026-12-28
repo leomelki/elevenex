@@ -9,7 +9,6 @@ const { authenticate } = require('../dist/connect/relay');
 const { createWebSocketStream, WebSocketServer, WebSocket } = require('ws');
 const account = 'github:123';
 const { ConnectDesktop } = require('../dist/connect/desktop');
-const { ConnectAccount } = require('../dist/connect/account');
 const relay = require('../dist/connect/relay');
 const vault = require('../dist/connect/vault');
 
@@ -42,7 +41,7 @@ async function desktopFixture(t, { sharing, confirm = async () => true, save, of
     throw Error('No live shell in this test');
   });
   const remote = { updateDevices: rows => assert.deepEqual(rows, [], 'viewer must stay out of machine cards') };
-  const app = new ConnectDesktop(remote, {}, {}, 'unused', async () => {}, confirm);
+  const app = new ConnectDesktop(remote, {}, {}, () => ['unused'], 'unused', async () => {}, confirm);
   t.after(() => app.dispose());
   await app.load();
   const action = (enabled, id = local.id) => app.action({kind:'set-sharing', enabled, id}, 42);
@@ -129,17 +128,6 @@ test('failed opt-out storage during shutdown discards the old credential before 
   await app.dispose();
   await stopping;
   assert.equal(saved(), null);
-});
-
-test('only the installed headless service publishes as a server', async t => {
-  const { app, store, socket, sent } = await desktopFixture(t);
-  await app.dispose();
-  const linux = new ConnectAccount({ service: 'host', store, name: 'Linux', open: async () => {}, changed: () => {}, incoming: () => {} });
-  t.after(() => linux.dispose());
-  await linux.load();
-  await nextTurn();
-  socket.emit('message', JSON.stringify({kind:'hosting',nonce:'f'.repeat(43)}));
-  assert.deepEqual(sent.map(row => row.host), [null,'server']);
 });
 
 test('device approval binds the chain, account and destination even after root sign-out', () => {

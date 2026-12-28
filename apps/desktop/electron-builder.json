@@ -12,6 +12,7 @@
   "files": [
     "dist/**/*.js",
     "dist/backend-release.json",
+    "dist/engines.json",
     "dist/code/*.css",
     "dist/browser/tokens.css",
     "dist/code/LICENSE.txt",

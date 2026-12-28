@@ -1,26 +1,30 @@
 import { randomBytes } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import type { RemoteConnectionStatus, RemoteHost, RemoteStage } from '@elevenex/shared';
-import type { BackendRelease } from '../backend/release';
-import { backendRelease } from '../backend/release';
+import type { EngineUsage, RemoteHost, RemoteStage } from '@elevenex/shared';
 import type { DownloadProgress } from '../backend/download';
+import type { Ask } from './askpass';
+import { followBridge } from './bridge';
+import type { EngineFiles } from './engine-files';
 import { LocalNetworkBlocked, RemoteError, failure, sshFailure } from './failure';
+import { posixInstaller, windowsInstaller } from './install';
+import { Link } from './link';
 import { localNetworkBlocked, type LocalNetworkTarget } from './local-network';
+import type { FindEngine } from './release';
+import { Setup } from './setup';
 import { spawnSsh } from './ssh';
 import type { SshAuthentication } from './ssh-authentication';
-import { bootstrapWindowsScript } from './runtime-install-windows';
-import { bootstrapScript } from './runtime-install';
-import { archiveFor, type PrepareRemoteArchive } from './archives';
-import type { Ask } from './askpass';
-import { Wire, type WireMessage } from './wire';
-import { bridgeTransport, type RemoteTransport } from './bridge-transport';
+import { remoteTransport, type RemoteTransport } from './transport';
 
-export type { RemoteTransport } from './bridge-transport';
+export type { RemoteTransport } from './transport';
+export type RemoteShell = 'posix' | 'windows';
+
 export interface ConnectOptions {
-  readonly remoteShell?: 'posix' | 'windows';
+  /** What this machine turned out to have last time. */
+  readonly remoteShell?: RemoteShell;
   readonly host: RemoteHost;
-  readonly root: string;
-  readonly release: BackendRelease;
+  readonly engines: FindEngine;
+  readonly files: Pick<EngineFiles, 'path'>;
+  /** Development only: a home of its own on every machine, and always the engine that was built last. */
+  readonly namespace?: string;
   readonly helper: string;
   readonly signal: AbortSignal;
   readonly interactive: boolean;
@@ -28,15 +32,8 @@ export interface ConnectOptions {
   readonly progress: (stage: RemoteStage, progress?: DownloadProgress) => void;
   /** OpenSSH login progress before the remote shell reports its platform. */
   readonly authentication?: (state: SshAuthentication) => void;
-  readonly waitingForUpdate?: (update: NonNullable<RemoteConnectionStatus['updateWaiting']>, force: () => void) => void;
-  readonly updateStarting?: (instance: string) => void;
-  readonly prepareArchive?: PrepareRemoteArchive;
-  /** Unpackaged launcher only; isolates custom runtimes and their mutable data. */
-  readonly developmentNamespace?: string;
-  /** Windows: start a runtime without a desktop session (apps unavailable) when nobody is signed in. */
-  readonly allowBackgroundSession?: boolean;
-  /** Supply the engine from this device instead of downloading it on the server. */
-  readonly uploadEngine?: boolean;
+  /** Somebody uses an engine this app cannot talk to. `update` does not wait for them. */
+  readonly waiting?: (usage: EngineUsage, update: () => void) => void;
   /** The local environment for OpenSSH and the config commands it runs; defaults to process.env. */
   readonly environment?: (signal: AbortSignal) => Promise<NodeJS.ProcessEnv>;
   /** Bypass shared SSH masters for this attempt. */
@@ -47,175 +44,75 @@ export interface ConnectOptions {
   readonly localNetworkBlocked?: (stderr: string) => Promise<LocalNetworkTarget | undefined>;
 }
 
-class RemoteShellUnavailable extends Error {}
+class OtherShell extends Error {}
 
-/** OpenSSH reserves 255 for transport/authentication failures. Remote shell
- * diagnostics may be localized, so use command-not-found status or the failed
- * command itself, and never fall back after an installer progress marker. */
-function missingShell(shell: 'posix' | 'windows', code: number | null, diagnostics: string): boolean {
-  if (code === 255 || code === null) return false;
-  if (shell === 'posix' && /EX11_COMPATIBILITY: Windows host needs PowerShell/.test(diagnostics)) return true;
-  if (/EX11_[A-Z]+:/.test(diagnostics)) return false;
+/** OpenSSH itself exits with 255. Anything else before our script said a word
+ * means that the account has another kind of shell. Its message is in the
+ * language of that machine. */
+function hasOtherShell(shell: RemoteShell, code: number | null, stderr: string): boolean {
   if (code === 127 || code === 9009 || code === 49) return true;
   if (code !== 1) return false;
   return shell === 'posix'
-    ? /(?:^|\n)\s*(?:['"‘’“”«]\s*sh\s*['"‘’“”»]|sh\s*:)/i.test(diagnostics)
-    : /(?:^|\n)\s*(?:['"‘’“”«]\s*powershell\.exe\s*['"‘’“”»]|powershell\.exe\s*:)/i.test(diagnostics);
+    ? /(?:^|\n)\s*(?:['"‘’“”«]\s*sh\s*['"‘’“”»]|sh\s*:)/i.test(stderr)
+    : /(?:^|\n)\s*(?:['"‘’“”«]\s*powershell\.exe\s*['"‘’“”»]|powershell\.exe\s*:)/i.test(stderr);
 }
 
 export async function connectRemote(options: ConnectOptions): Promise<RemoteTransport> {
   const first = options.remoteShell ?? 'posix';
-  try { return await connectShell(options, first); }
-  catch (error) {
-    if (!(error instanceof RemoteShellUnavailable)) throw error;
+  for (const shell of [first, first === 'posix' ? 'windows' : 'posix'] as const) {
     options.signal.throwIfAborted();
-    try { return await connectShell(options, first === 'posix' ? 'windows' : 'posix'); }
-    catch (fallback) {
-      if (!(fallback instanceof RemoteShellUnavailable)) throw fallback;
-      throw failure('discovery', 'compatibility', 'The SSH account needs a POSIX shell on Linux or macOS, or Windows PowerShell 5.1 on Windows.', 'install-prerequisites');
-    }
+    try { return await connectShell(options, shell); }
+    catch (error) { if (!(error instanceof OtherShell)) throw error; }
   }
+  throw failure('discovery', 'compatibility', 'This server needs a POSIX shell on Linux or macOS, or PowerShell 5.1 on Windows.', 'install-prerequisites');
 }
 
-async function connectShell(options: ConnectOptions, remoteShell: 'posix' | 'windows'): Promise<RemoteTransport> {
+async function connectShell(options: ConnectOptions, remoteShell: RemoteShell): Promise<RemoteTransport> {
   const cancellation = new AbortController();
   const signal = AbortSignal.any([options.signal, cancellation.signal]);
-  const { progress } = options;
   const nonce = randomBytes(16).toString('hex');
-  // Development runtimes exist only on this device.
-  const serverDownload = !options.uploadEngine && !options.developmentNamespace;
-  const { command, payload } = remoteShell === 'windows'
-    ? await bootstrapWindowsScript(options.release, nonce, options.developmentNamespace, options.interactive, options.allowBackgroundSession, serverDownload)
-    : await bootstrapScript(options.release, nonce, serverDownload, options.developmentNamespace, options.interactive);
-  const ssh = await Promise.resolve(options.environment?.(signal)).then(environment =>
-    (options.spawn ?? spawnSsh)(options.host, command, options.ask, options.interactive, signal, options.helper, options.authentication, environment, options.independent)).catch((error: unknown) => {
-    if (error instanceof RemoteError) throw error;
-    throw sshFailure(error instanceof Error ? error.message : '', 'authentication');
-  });
-  let stage: RemoteStage = 'authentication';
-  ssh.child.stdin.on('error', () => undefined);
-  ssh.child.stdin.write(payload);
-  const transportEnded = ssh.exited.then(async () => {
+  const { command, payload } = (remoteShell === 'windows' ? windowsInstaller : posixInstaller)(nonce, 'bridge', options.namespace);
+  const environment = await options.environment?.(signal);
+  const ssh = await (options.spawn ?? spawnSsh)(options.host, command, options.ask, options.interactive, signal, options.helper, options.authentication, environment, options.independent)
+    .catch((error: unknown) => {
+      if (error instanceof RemoteError) throw error;
+      throw sshFailure(error instanceof Error ? error.message : '', 'authentication');
+    });
+  const { stdin, stdout } = ssh.child;
+  stdin.on('error', () => undefined);
+  stdin.write(payload);
+
+  const setup = new Setup(options, stdin, signal);
+  const ended = ssh.exited.then(async () => {
     const stderr = ssh.diagnostics();
-    if (stage === 'authentication' && missingShell(remoteShell, ssh.child.exitCode, stderr)) throw new RemoteShellUnavailable();
-    if (/EX11_DOWNLOAD/.test(stderr)) throw failure('download', 'unavailable', 'This server couldn’t download the engine from GitHub. Check its internet access and try again, or download it on this computer and upload it.', 'choose-upload');
-    if (/EX11_SIGNIN/.test(stderr)) throw failure('runtime', 'compatibility', 'Nobody is signed in to Windows on this server. Sign in there to use apps, or start without apps.', 'choose-session');
-    if (/Windows interactive runtime unavailable|EX11_WINDOWS_LOGIN/.test(stderr)) throw failure('runtime', 'compatibility', 'Sign in to Windows with the SSH account so that its interactive app host can start, then retry.', 'retry');
-    if (/EX11_UPDATE: legacy daemon/.test(stderr)) throw failure('runtime', 'compatibility', 'The running remote daemon predates automatic updates. Stop that verified daemon once using the remote development guide, then Retry. Later updates stop and replace it automatically.', 'retry');
-    if (/EX11_UPDATE: explicit connection required/.test(stderr)) throw failure('runtime', 'compatibility', 'Another backend revision is running on this server. Choose Retry to replace it with this desktop’s version. Updating interrupts remote agents, terminals and apps.', 'retry');
-    if (/EX11_UPDATE: competing revision/.test(stderr)) throw failure('runtime', 'compatibility', 'Another desktop is updating this server to a different revision. Use matching desktop versions, then Retry.', 'retry');
-    if (/EX11_UPDATE: task apps are running/.test(stderr)) throw failure('runtime', 'compatibility', 'Apps on this machine did not stop for the engine update. The previous engine is still running. Retry; if an app keeps running, stop it on the server, then Retry.', 'retry');
-    if (/EX11_UPDATE: handoff rejected/.test(stderr)) throw failure('runtime', 'configuration', 'The remote daemon could not accept the prepared runtime. Check its installation and permissions on the server, then Retry. The previous backend was left running.', 'retry');
-    if (/EX11_UPDATE: handoff timed out/.test(stderr)) throw failure('runtime', 'configuration', 'The remote update did not become ready at the requested revision. Check the daemon on the server, then Retry. The desktop has not fallen back to an older revision.', 'retry');
-    if (/EX11_COMPATIBILITY/.test(stderr)) throw failure(stage, 'compatibility', remoteShell === 'windows'
-      ? 'Verify Windows PowerShell 5.1, Git, Windows tar.exe, and a matching x64 or ARM64 backend archive.'
-      : 'Remote prerequisites or runtime compatibility need attention. Verify Git, tar, head, sha256sum/shasum, and a supported Linux glibc or macOS host.', 'install-prerequisites');
-    if (/EX11_CONFIGURATION/.test(stderr)) throw failure(stage, 'configuration', 'Remote setup could not safely continue. Check disk space, permissions, runtime cache integrity, and the daemon control-port conflict described in the remote development guide.', 'edit');
-    if (/EX11_RUNTIME/.test(stderr)) throw failure('runtime', 'compatibility', 'The remote backend did not become ready. Check OS/libc compatibility and the backend prerequisites.', 'install-prerequisites');
-    // Before the remote shell answered, a macOS privacy block looks like an ordinary outage.
-    const blocked = stage === 'authentication' ? await (options.localNetworkBlocked ?? localNetworkBlocked)(stderr) : undefined;
-    if (blocked) throw new LocalNetworkBlocked(blocked, stage);
-    throw sshFailure(stderr, stage);
+    if (setup.stage === 'authentication') {
+      if (hasOtherShell(remoteShell, ssh.child.exitCode, stderr) || setup.isWindows) throw new OtherShell();
+      // Before the remote shell answered, a macOS privacy block looks like an ordinary outage.
+      const blocked = await (options.localNetworkBlocked ?? localNetworkBlocked)(stderr);
+      if (blocked) throw new LocalNetworkBlocked(blocked, setup.stage);
+    }
+    throw sshFailure(stderr, setup.stage);
   });
-  // The rejection also participates in every setup wait below.
-  void transportEnded.catch(() => undefined);
-  let wire: Wire | undefined;
-  const setup = (async () => {
-    let remoteRelease: BackendRelease | undefined;
-    let buffer = '';
-    let archiveBytes: number | null = null;
-    let work: Promise<void> = Promise.resolve();
-    let receive: (bytes: Buffer) => void;
-    await new Promise<void>((resolve, reject) => {
-      receive = (bytes: Buffer) => {
-        try {
-        buffer += bytes.toString('utf8');
-        if (buffer.length > 64 * 1024) { reject(failure(stage, 'configuration', 'Remote startup output exceeds its limit. Remove output from noninteractive shell startup files.', 'edit')); return; }
-        while (true) {
-          const end = buffer.indexOf('\n'); if (end < 0) break;
-          const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
-          const fields = line.split(':');
-          if (fields[0] !== 'EX11' || fields[1] !== nonce) continue;
-          if (fields[2] === 'platform') {
-            stage = 'discovery'; progress(stage);
-            try { remoteRelease = backendRelease(options.release, fields[3] ?? '', fields[4] ?? ''); }
-            catch { reject(failure('discovery', 'compatibility', 'The SSH host reported an unsupported runtime target.', 'install-prerequisites')); return; }
-          } else if (fields[2] === 'download') {
-            stage = 'download'; progress(stage);
-          } else if (fields[2] === 'download-progress') {
-            const receivedBytes = Number(fields[3]);
-            const totalBytes = fields[4] ? Number(fields[4]) : null;
-            if (Number.isSafeInteger(receivedBytes) && receivedBytes >= 0 && receivedBytes <= 1073741824
-              && (totalBytes === null || (Number.isSafeInteger(totalBytes) && totalBytes >= receivedBytes && totalBytes <= 1073741824))) {
-              progress('download', { receivedBytes, totalBytes });
-            }
-          } else if (fields[2] === 'upload-progress') {
-            const receivedBytes = Number(fields[3]);
-            if (stage === 'upload' && archiveBytes !== null && Number.isSafeInteger(receivedBytes) && receivedBytes >= 0 && receivedBytes <= archiveBytes)
-              progress('upload', { receivedBytes, totalBytes: archiveBytes });
-          } else if (fields[2] === 'installation') {
-            stage = 'installation'; progress(stage);
-          } else if (fields[2] === 'cache' && fields[3] === 'no') {
-            if (!remoteRelease) { reject(new Error('Missing remote platform')); return; }
-            const release = remoteRelease;
-            work = (async () => {
-              const preparationStage = options.developmentNamespace ? 'upload' : 'download';
-              stage = preparationStage; progress(stage);
-              const downloadProgress = (value: DownloadProgress) => progress(preparationStage, value);
-              const archive = options.prepareArchive ? await options.prepareArchive(release, signal, downloadProgress) : await archiveFor(options.root, release, signal, downloadProgress);
-              signal.throwIfAborted(); stage = 'upload'; archiveBytes = archive.bytes;
-              // The server reports what it received; bytes written here only fill SSH's buffers.
-              progress(stage, { receivedBytes: 0, totalBytes: archive.bytes });
-              ssh.child.stdin.write(`${archive.bytes} ${archive.digest}\n`);
-              const input = createReadStream(archive.path, { signal });
-              // Do not end stdin: it becomes the persistent bridge channel.
-              await new Promise<void>((done, failed) => { input.once('error', failed); input.once('end', done); input.pipe(ssh.child.stdin, { end: false }); });
-            })();
-            void work.catch(reject);
-          } else if (fields[2] === 'runtime') {
-            stage = 'runtime'; progress(stage);
-            ssh.child.stdout.pause();
-            ssh.child.stdout.removeListener('data', receive);
-            wire = new Wire(ssh.child.stdout, ssh.child.stdin);
-            // Runtime hello cannot precede this marker (the shell writes it
-            // before exec); preserve any frames coalesced into this chunk.
-            if (buffer) ssh.child.stdout.unshift(Buffer.from(buffer));
-            resolve(); return;
-          }
-        }
-        } catch (error) { reject(error); }
-      };
-      ssh.child.stdout.on('data', receive);
-    });
-    await work;
-    if (!wire) throw new Error('Bridge did not start');
-    const channel = wire;
-    const greeting = new Promise<Extract<WireMessage, { type: 'hello' }>>((resolve, reject) => {
-      const receive = (message: WireMessage) => {
-        if (message.type === 'update-waiting') {
-          options.waitingForUpdate?.({ instance: message.instance, connections: message.connections }, () => channel.send({ type: 'force-update', instance: message.instance }));
-          return;
-        }
-        if (message.type === 'update-starting') { options.updateStarting?.(message.instance); return; }
-        if (message.type !== 'hello') return;
-        channel.removeListener('message', receive); channel.removeListener('closed', closed);
-        if (message.version !== options.release.version || !message.ready) reject(failure('application', 'compatibility', 'The remote backend is not ready at the expected revision.', 'edit'));
-        else resolve(message);
-      };
-      const closed = () => { void transportEnded.catch(reject); };
-      channel.on('message', receive); channel.once('closed', closed);
-    });
-    ssh.child.stdout.resume();
-    const hello = await greeting;
-    return { connectEnrollment: remoteRelease?.target.startsWith('linux-') ? true as const : undefined, ...bridgeTransport(channel, hello, {
-      mode: 'ssh', remoteShell, exited: ssh.exited,
-      stop: () => { cancellation.abort(); return ssh.stop(); },
-    }) };
-  })();
-  const aborted = new Promise<never>((_resolve, reject) => {
+  ended.catch(() => undefined);
+  try {
+    return await Promise.race([ended, aborted(signal), (async () => {
+      await setup.follow(stdout, nonce);
+      const bridge = followBridge(news => new Link(stdout, stdin, news), {
+        waiting: options.waiting, gone: () => ended,
+      });
+      const { background, version, signedOut } = await bridge.ready;
+      return remoteTransport({
+        link: bridge.link, version, background, signedOut, remoteShell,
+        ...(setup.target?.startsWith('linux-') ? { connectEnrollment: true as const } : {}),
+        stop: () => { cancellation.abort(); return ssh.stop(); },
+      });
+    })()]);
+  } catch (error) { cancellation.abort(); await ssh.stop(); throw error; }
+}
+
+function aborted(signal: AbortSignal): Promise<never> {
+  return new Promise((_resolve, reject) => {
     if (signal.aborted) reject(signal.reason);
-    else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
   });
-  try { return await Promise.race([setup, transportEnded, aborted]); }
-  catch (error) { cancellation.abort(); wire?.close(); await ssh.stop(); throw error; }
 }

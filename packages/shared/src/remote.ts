@@ -49,12 +49,10 @@ export interface RemoteFailure {
   readonly code: 'authentication' | 'host-trust' | 'configuration' | 'compatibility' | 'timeout' | 'unavailable';
   readonly message: string;
   /**
-   * choose-session: nobody is signed in to a Windows host; retry after signing in, or start without apps.
-   * choose-upload: the server could not download the engine; try again, or download it here and upload it over SSH.
    * allow-local-network: macOS Local Network privacy blocks this app from the server's address;
    * the connection resumes by itself once the person allows it in System Settings.
    */
-  readonly action: 'retry' | 'authenticate' | 'verify-host' | 'edit' | 'install-prerequisites' | 'choose-session' | 'choose-upload' | 'allow-local-network';
+  readonly action: 'retry' | 'authenticate' | 'verify-host' | 'edit' | 'install-prerequisites' | 'allow-local-network';
   readonly transient: boolean;
 }
 export interface RemoteChallenge {
@@ -62,6 +60,14 @@ export interface RemoteChallenge {
   readonly kind: 'credential' | 'trust' | 'confirmation' | 'notification';
   readonly prompt: string;
   readonly expiresAt: number;
+}
+/** What would be interrupted if the engine of another machine stopped now. */
+export interface EngineUsage {
+  /** Connected computers. */
+  readonly desktops: number;
+  readonly agents: number;
+  readonly terminals: number;
+  readonly apps: number;
 }
 export interface RemoteConnectionStatus {
   readonly connectEnrollment?: true;
@@ -83,20 +89,16 @@ export interface RemoteConnectionStatus {
    * also be a slow server check, so present it as a possibility, not a request.
    */
   readonly slowSignIn?: true;
-  /** An explicit launch is waiting for an authenticated daemon to become idle. */
-  readonly updateWaiting?: { readonly instance: string; readonly connections: number | null };
+  /** This app cannot talk to the engine there, and waits until nobody uses that. */
+  readonly updateWaiting?: EngineUsage;
   /**
-   * Windows hosts only. A background runtime started while nobody was signed in
-   * to Windows; it cannot run apps until it moves to the desktop session.
+   * Windows hosts only. The engine was started while nobody was signed in to
+   * Windows; it cannot run apps until it is started again on a desktop.
    */
-  readonly windowsSession?: 'desktop' | 'background';
-  /** The person chose to download the engine on this device and upload it to the server. */
-  readonly engineUpload?: true;
+  readonly windowsSession?: 'background';
   readonly progress: { readonly receivedBytes: number; readonly totalBytes: number | null } | null;
   /** Changes after every successful reconnection. Reject work from older generations. */
   readonly generation: number;
-  /** Changes when the remote daemon restarts; remote work may then need reconciliation. */
-  readonly instanceId: string | null;
 }
 export interface RemoteForwardInput { readonly remotePort: number; readonly localPort: number; readonly label: string }
 export interface RemoteForward extends RemoteForwardInput {

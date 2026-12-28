@@ -7,7 +7,7 @@ import { MachineLauncherService } from './machine-launcher.service';
 import { MachineActionsService } from './machine-actions.service';
 import { SshSetupService } from './ssh-setup.service';
 import { machineHomeStatus } from '../machine-home-status';
-import { machineCards, presentMachines, remoteEngineSteps, remotePresentation, parseSshDestination } from './machine-presentation';
+import { describeUsage, machineCards, presentMachines, remoteEngineSteps, remotePresentation, parseSshDestination } from './machine-presentation';
 import { RemoteChallengeDialogComponent } from './remote-challenge-dialog.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 
@@ -357,16 +357,12 @@ describe('Production machine application', () => {
     expect(machine?.error).toBeUndefined(); expect(machine?.busy).toBeDefined();
   });
 
-  it('asks how to start a Windows server nobody is signed in to, and switches it to the desktop only once signed in', async () => {
+  it('says when a Windows server has no screen for apps, and restarts it only once somebody is signed in', async () => {
     const { platform, launcher, connection } = setup(); await flush();
     const host = await connection.addHost({ name: 'Gaming PC', host: 'pc' });
-    await launcher.choose(host.id); platform.needsWindowsSignIn(); await flush();
-    const paused = launcher.machines().find(machine => machine.id === host.id)!;
-    expect(paused.error?.action).toBe('Choose how to start');
-    await connection.startWithoutApps(host.id); await flush();
+    await launcher.choose(host.id); platform.ready('background'); await flush();
     const background = launcher.machines().find(machine => machine.id === host.id)!;
     expect(background.backgroundSession).toBe(true); expect(background.status).toContain('Windows sign-in');
-    await expect(connection.startWithoutApps(host.id)).rejects.toThrow(/Stale/);
     const signedOut = connection.useDesktopSession(host.id); await vi.advanceTimersByTimeAsync(600);
     expect(await signedOut).toBe('signed-out');
     platform.desktopSignedIn = true;
@@ -375,21 +371,24 @@ describe('Production machine application', () => {
     expect(launcher.machines().find(machine => machine.id === host.id)!.backgroundSession).toBeUndefined();
   });
 
-  it('uploads the engine only after the person chooses it, and shows the upload as its own step', async () => {
+  it('shows the upload of the engine as its own step', async () => {
     const { platform, launcher, connection } = setup(); await flush();
     const host = await connection.addHost({ name: 'Offline box', host: 'offline' });
     const remote = () => connection.state()!.environment.connection!;
     await launcher.choose(host.id); platform.transferEngine('download', 0.5); await flush();
     expect(remoteEngineSteps(remote()).map(step => step.id)).toEqual(['download', 'installation', 'runtime', 'application']);
-    platform.needsEngineUpload(); await flush();
-    expect(launcher.machines().find(machine => machine.id === host.id)!.error?.action).toBe('Choose how to install');
-    await connection.uploadEngine(host.id); await flush();
-    expect(launcher.machines().find(machine => machine.id === host.id)!.busy?.step).toBe('Downloading to this computer');
-    platform.transferEngine('upload', 0.25, true); await flush();
+    platform.transferEngine('upload', 0.25); await flush();
     expect(launcher.machines().find(machine => machine.id === host.id)!.busy).toMatchObject({ step: 'Uploading the engine', progress: 0.25 });
     expect(remoteEngineSteps(remote()).map(step => [step.id, step.state, step.progress])).toEqual([
       ['download', 'done', undefined], ['upload', 'active', 0.25], ['installation', 'todo', undefined], ['runtime', 'todo', undefined], ['application', 'todo', undefined]]);
-    await expect(connection.uploadEngine(host.id)).rejects.toThrow(/Stale/);
+  });
+
+  it('says what an update of the engine would interrupt', () => {
+    const usage = { desktops: 0, agents: 0, terminals: 0, apps: 0 };
+    expect(describeUsage({ ...usage, desktops: 1 })).toBe('Another computer is connected.');
+    expect(describeUsage({ ...usage, terminals: 1 })).toBe('One terminal is running.');
+    expect(describeUsage({ ...usage, desktops: 2, agents: 2, terminals: 1 })).toBe('2 other computers are connected, and 2 agents and one terminal are running.');
+    expect(describeUsage(usage)).toBe('It is about to be free.');
   });
 
   it('accepts explicit SSH destinations and rejects command syntax and invalid ports', () => {

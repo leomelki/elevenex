@@ -106,11 +106,6 @@ function paxAttributes(body: Buffer): Record<string, string> {
   return attributes;
 }
 
-/** Accept regular files/directories plus PAX/GNU names; never extract links or devices. */
-export async function extractBackend(archive: string, destination: string, signal: AbortSignal): Promise<void> {
-  return extractArchive(archive, destination, signal, 'backend');
-}
-
 /** Shared confined archive reader. Callers select a fixed trusted archive root. */
 export async function extractArchive(archive: string, destination: string, signal: AbortSignal, rootName: string, omit: (name: string) => boolean = () => false): Promise<void> {
   await pipeline(createReadStream(archive), createGunzip({ chunkSize: GUNZIP_CHUNK }), async (source: AsyncIterable<Buffer>) => {

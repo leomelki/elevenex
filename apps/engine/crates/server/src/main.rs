@@ -16,6 +16,8 @@
 //!   engine, and starts it if necessary. With `--exact` no other version will
 //!   do. `bridge --shared` connects it to the engine that the first line names:
 //!   a desktop shares its own with other computers.
+//!
+//! `version` says what it is, which also shows that it runs on this machine.
 
 use base::Error;
 use remote::{Home, Key, Place, Wanted};
@@ -40,6 +42,10 @@ fn main() -> ExitCode {
             log::start(&config.data, true);
             run(config, true)
         }),
+        ["version"] => {
+            println!("{}", remote::describe(&server::built_from()));
+            Ok(())
+        }
         ["serve"] => serve(false),
         ["serve", "--background"] => serve(true),
         ["bridge"] => bridge(false),

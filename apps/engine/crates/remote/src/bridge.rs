@@ -299,7 +299,7 @@ impl Connect for Doors {
     }
 }
 
-/// What this program would say if it were asked, for whoever installs it.
+/// What this program says about itself to whoever installs it.
 pub fn describe(version: &str) -> String {
     serde_json::json!({ "version": version, "protocol": PROTOCOL }).to_string()
 }

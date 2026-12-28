@@ -171,10 +171,7 @@ export interface InvokeContracts {
   'environment:select': { args: [selection: EnvironmentSelection]; result: EnvironmentSnapshot };
   'environment:context': { args: [context: EnvironmentContext, expectedEnvironment: EnvironmentSelection]; result: EnvironmentSnapshot };
   'remote:retry': { args: []; result: EnvironmentSnapshot };
-  'remote:force-update': { args: [hostId: string, instance: string]; result: void };
-  'remote:start-without-apps': { args: [hostId: string]; result: EnvironmentSnapshot };
-  /** Downloads the engine on this device and uploads it to a server that could not download it. */
-  'remote:upload-engine': { args: [hostId: string]; result: EnvironmentSnapshot };
+  'remote:force-update': { args: [hostId: string]; result: void };
   /** Restarts a background Windows runtime in the signed-in desktop session, interrupting its work. */
   'remote:use-desktop-session': { args: [hostId: string]; result: 'switching' | 'signed-out' };
   'remote:pause': { args: []; result: EnvironmentSnapshot };
@@ -328,9 +325,7 @@ export interface ElevenexBridge {
   selectEnvironment(selection: EnvironmentSelection): Promise<EnvironmentSnapshot>;
   saveEnvironmentContext(context: EnvironmentContext, expectedEnvironment: EnvironmentSelection): Promise<EnvironmentSnapshot>;
   retryRemote(): Promise<EnvironmentSnapshot>;
-  forceRemoteUpdate(hostId: string, instance: string): Promise<void>;
-  startRemoteWithoutApps(hostId: string): Promise<EnvironmentSnapshot>;
-  uploadRemoteEngine(hostId: string): Promise<EnvironmentSnapshot>;
+  forceRemoteUpdate(hostId: string): Promise<void>;
   useRemoteDesktopSession(hostId: string): Promise<'switching' | 'signed-out'>;
   pauseRemoteRecovery(): Promise<EnvironmentSnapshot>;
   disconnectRemote(): Promise<EnvironmentSnapshot>;
