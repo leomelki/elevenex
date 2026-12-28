@@ -316,6 +316,10 @@ async fn conversations_arrive_with_all_that_belongs_to_them() {
     let outside = column(&store, outside.into()).await;
     assert_eq!(outside, format!("Conversations outside of tasks finished {}", ms(29)));
 
+    // 33 stayed behind, and no new one is mistaken for it.
+    let next = "SELECT seq FROM sqlite_sequence WHERE name = 'session'";
+    assert_eq!(column(&store, next.into()).await, 33);
+
     let presets: store::Setting<session::Presets> = store.setting("session.presets").await.unwrap();
     let names: Vec<_> = presets.value.presets.iter().map(|preset| &*preset.name).collect();
     assert_eq!(names, ["Best", "best 2", "pi default"]);

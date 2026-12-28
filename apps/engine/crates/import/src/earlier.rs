@@ -60,6 +60,8 @@ pub struct Earlier {
     pub settings: Settings,
     /// What there is no place for any more, as people knew it.
     pub dropped: Vec<(&'static str, usize)>,
+    /// The highest id each table ever gave out, by the name it has now.
+    pub last_ids: Vec<(&'static str, i64)>,
 }
 
 pub struct Project {
@@ -364,7 +366,21 @@ impl Earlier {
         let dropped = dropped
             .into_iter()
             .map(|(what, table, which)| count(db, table, which).map(|count| (what, count)));
+        let last_ids = [
+            ("project", "projects"),
+            ("repo", "repos"),
+            ("worktree", "repo_worktrees"),
+            ("task", "workspaces"),
+            ("session", "sessions"),
+        ];
+        let last_ids = last_ids.into_iter().map(|(now, table)| {
+            let last = rows(db, "sqlite_sequence", |row| {
+                Ok((text(row, "name")?, read(row, "seq")?.unwrap_or(0)))
+            })?;
+            Ok((now, last.into_iter().find(|(name, _)| name == table).map_or(0, |(_, id)| id)))
+        });
         Ok(Self {
+            last_ids: last_ids.collect::<rusqlite::Result<_>>()?,
             projects,
             repos,
             checkouts,

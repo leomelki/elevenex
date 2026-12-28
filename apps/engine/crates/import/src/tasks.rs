@@ -355,6 +355,23 @@ fn start(task: &Task, branch: Option<&str>, chosen: Option<&Value>) -> Value {
     json!({ "start": start })
 }
 
+/// New rows do not get the id of something that stayed behind or was deleted:
+/// refs, folders and what windows remember may still carry it.
+pub fn go_on_counting(db: &Transaction<'_>, earlier: &Earlier) -> Outcome<()> {
+    for (table, last) in &earlier.last_ids {
+        db.execute(
+            "INSERT INTO sqlite_sequence (name, seq) SELECT ?1, 0
+             WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?1)",
+            [table],
+        )?;
+        db.execute(
+            "UPDATE sqlite_sequence SET seq = max(seq, ?2) WHERE name = ?1",
+            params![table, last],
+        )?;
+    }
+    Ok(())
+}
+
 /// What only one task can have. The earlier database did not always insist.
 #[derive(Default)]
 struct Taken {

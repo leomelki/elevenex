@@ -50,6 +50,7 @@ at start-up (`work::TaskResource` is the main example).
 | `review` | Task comparison, commit preview, per-turn change capture |
 | `term`, `files`, `apps`, `browser` | Terminals, editor file access and artefacts, native task apps, browser host |
 | `mcp` | The tools agents call. Thin: each tool calls the same service the desktop does |
+| `import` | The first start on the data of the earlier, Node-based version. Can be deleted at the end of 2027 |
 | `server` | HTTP surface, authentication, composition root, the `elevenex-engine` binary |
 
 ## Rules every crate follows
@@ -95,6 +96,11 @@ SQLite in WAL mode, one file, `engine.db`. A single writer thread owns the only
 write connection, so `SQLITE_BUSY` cannot happen inside the engine and writes
 queued together share one commit. A small pool serves reads. Times are integer
 milliseconds in UTC and become ISO strings at the HTTP edge.
+
+At its first start on a machine that has the `elevenex.db` of the earlier version, the engine takes
+over what it holds, before anything else reads the new database. It only reads the old files, waits
+for an earlier engine that is still closing and refuses to start beside one that goes on. `/api/info`
+says what came over.
 
 Transcripts are **not** copied into the database. Each agent's own files stay
 the source of truth, so a conversation continued from a terminal still shows up

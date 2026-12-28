@@ -181,6 +181,7 @@ async fn bring(
         report.conversations =
             talks::insert(new, &sorted.kept, &all, &tasks.closed, &defaults, &claude)?;
         report.presets = defaults.insert(new, &earlier.settings)?;
+        tasks::go_on_counting(new, &earlier)?;
         let damaged = papers.damaged;
         report.artefacts = papers::insert(new, papers.saved, &all)?;
 
