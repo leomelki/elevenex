@@ -10,7 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc},
+    sync::Arc,
     time::Duration,
 };
 use store::{Store, params};

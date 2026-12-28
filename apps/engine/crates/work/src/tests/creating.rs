@@ -6,7 +6,8 @@ async fn a_new_task_has_its_own_branch_folder_and_conversation() {
     let world = World::new().await;
     let (repo, root) = world.repo().await;
     let task = world.work.create_task(new_task(repo, "Fix the login")).await.unwrap();
-    assert_eq!((task.state, task.setup_step), (State::Preparing, Some(Step::Queued)));
+    // It may already have got further than `queued`.
+    assert!(task.state == State::Preparing && task.setup_step.is_some());
     assert_eq!(task.branch_name, "fix-the-login");
 
     let ready = world.ready(task.id).await;

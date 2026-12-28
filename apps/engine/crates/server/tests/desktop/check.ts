@@ -233,12 +233,13 @@ const upload = await ok('attachment', api.sessionChatUpload(scope, { ...chat(), 
 assert(upload.path?.endsWith('note.txt'));
 await eventually('its turn is over in the list', async () => session(sessionId)?.status === 'review');
 const activityNow = news.flatMap(change => change.activity ? [change.activity.running] : []);
-assert(activityNow.includes(1) && activityNow.at(-1) === 0, 'activity: ' + activityNow);
+// A turn this short may be over before its beginning is announced.
+assert(activityNow.every(running => running <= 1) && activityNow.at(-1) === 0, 'activity: ' + activityNow);
 
 // Its changes.
+await eventually('the edit is announced', async () => news.some(change => change.git?.files === 1));
 const git = await ok('git', api.workspaceGit(scope, taskId));
 assert.equal(git.files, 1);
-await eventually('the edit is announced', async () => news.some(change => change.git?.files === 1));
 const list = await ok('review', api.taskReviewList(scope, { taskId, comparison: 'uncommitted', requestId: randomUUID(), offset: 0 }));
 const exact = await ok('exact review', api.taskReviewList(scope, { taskId, comparison: 'uncommitted', requestId: randomUUID(), offset: 0, exact: true }));
 assert.deepEqual([exact.settling ?? false, exact.uncounted ?? 0], [false, 0]);

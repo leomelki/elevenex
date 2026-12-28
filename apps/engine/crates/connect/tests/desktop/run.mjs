@@ -15,6 +15,8 @@ const output = join(process.env.FOLDER, 'desktop.mjs');
 await build({
   entryPoints: [join(here, 'desktop.ts')], outfile: output, bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'warning',
   nodePaths: [join(repository, 'apps/desktop/node_modules')],
+  // Its sources, so that nothing has to be built first and nothing is out of date.
+  alias: { '@elevenex/shared': join(repository, 'packages/shared/src/index.ts') },
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
 });
 if (!process.argv.includes('--only-bundle')) await import(pathToFileURL(output));
