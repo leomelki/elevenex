@@ -272,6 +272,11 @@ impl Search<'_> {
                     .await;
                     return Ok(None);
                 }
+                if about.usage.is_none() {
+                    // Somebody came. Gone again by now, they are no change that
+                    // anybody is told of.
+                    return Ok(None);
+                }
             }
             link.news(&News::Waiting { usage: about.usage, earlier: false })?;
             tokio::select! {
@@ -378,5 +383,64 @@ mod tests {
         let best = version(2, 40, 'd');
         assert_eq!(judge(&own, false, &best, &about(&own)), Verdict::Join);
         assert_eq!(judge(&own, false, &best, &about(&version(2, 30, 'c'))), Verdict::Refresh);
+    }
+
+    /// Answers each connection with the next of these: an engine that says what
+    /// it is, or the status of a refusal.
+    async fn scripted(answers: Vec<std::result::Result<About, u16>>) -> Place {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut open = Vec::new();
+            for answer in answers {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut read = [0; 4096];
+                // First it becomes a connection of the desktop, then it is asked.
+                assert!(stream.read(&mut read).await.unwrap() > 0);
+                stream.write_all(b"HTTP/1.1 101 Switching Protocols\r\n\r\n").await.unwrap();
+                assert!(stream.read(&mut read).await.unwrap() > 0);
+                let reply = match answer {
+                    Ok(about) => {
+                        let about = serde_json::to_string(&about).unwrap();
+                        format!("HTTP/1.1 200 OK\r\n\r\ndata: {about}\n\n")
+                    }
+                    Err(status) => format!("HTTP/1.1 {status} No\r\ncontent-length: 0\r\n\r\n"),
+                };
+                stream.write_all(reply.as_bytes()).await.unwrap();
+                open.push(stream);
+            }
+            std::future::pending::<()>().await;
+        });
+        Place::Port(port)
+    }
+
+    #[tokio::test]
+    async fn somebody_who_came_and_went_does_not_hold_up_an_update() {
+        let version = |built: u64, digit: char| Version {
+            protocol: 1,
+            built,
+            digest: digit.to_string().repeat(16),
+        };
+        let about = |version: &Version| About {
+            version: String::new(),
+            protocol: version.protocol,
+            engine: Some(version.to_string()),
+            background: false,
+            usage: Usage::default(),
+        };
+        let (old, own) = (version(10, 'a'), version(20, 'b'));
+        // Nobody used the old one, somebody did when it was to stop, and by then
+        // nobody did again: there is no change to be told of.
+        let place =
+            scripted(vec![Ok(about(&old)), Err(409), Ok(about(&own)), Ok(about(&own))]).await;
+        let folder = testkit::folder().unwrap();
+        let (home, key) = (Home::at(folder.path().to_owned()), Key::random());
+        let search = Search { home: &home, own: &own, exact: true, place: &place, key: &key };
+        let (_told, mut orders) = mpsc::unbounded_channel();
+        let link = Link::default();
+        let found = timeout(Duration::from_secs(5), search.find(&link, &mut orders)).await;
+        let (_, found) = found.expect("it waits for news that never come").unwrap();
+        assert_eq!(found.engine, Some(own.to_string()));
     }
 }

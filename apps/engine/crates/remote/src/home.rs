@@ -107,7 +107,7 @@ impl Home {
         Ok(Self(base.join(folder)))
     }
 
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn at(path: PathBuf) -> Self {
         Self(path)
     }

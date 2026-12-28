@@ -27,23 +27,25 @@ impl Earlier {
     }
 
     /// The process that keeps it running, known by its whole command line:
-    /// `<node> <script> daemon <root> <installation> <version>`.
+    /// `<node> <script> daemon <root> <installation> <version>`. One of another
+    /// user can say the same, and could not be stopped.
     pub async fn running(&self) -> Option<u32> {
         let root = self.root.to_str()?;
         #[cfg(target_os = "linux")]
         {
+            use std::os::unix::fs::MetadataExt;
+            let user = std::fs::metadata("/proc/self").ok()?.uid();
             let processes = std::fs::read_dir("/proc").ok()?.flatten();
-            processes.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).find(
-                |id: &u32| {
-                    let line = std::fs::read(format!("/proc/{id}/cmdline")).unwrap_or_default();
-                    let mut arguments = line.split(|byte| *byte == 0).skip(2);
-                    arguments.next() == Some(b"daemon") && arguments.next() == Some(root.as_bytes())
-                },
-            )
+            let own = processes.filter(|entry| entry.metadata().is_ok_and(|of| of.uid() == user));
+            own.filter_map(|entry| entry.file_name().to_str()?.parse().ok()).find(|id: &u32| {
+                let line = std::fs::read(format!("/proc/{id}/cmdline")).unwrap_or_default();
+                let mut arguments = line.split(|byte| *byte == 0).skip(2);
+                arguments.next() == Some(b"daemon") && arguments.next() == Some(root.as_bytes())
+            })
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let list = Command::new("ps").args(["-axww", "-o", "pid=,command="]).output().await;
+            let list = Command::new("ps").args(["-xww", "-o", "pid=,command="]).output().await;
             let list = String::from_utf8_lossy(&list.ok()?.stdout).into_owned();
             let ours = format!(" daemon {root} ");
             let line = list.lines().find(|line| line.contains(&ours))?;
