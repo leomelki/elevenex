@@ -25,7 +25,13 @@ use proc::Environments;
 use remote::Place;
 use review::{Reviews, Turns};
 use session::{Sessions, Workplace};
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    pin::pin,
+    sync::Arc,
+    time::Duration,
+};
 use store::{Setting, Store};
 use term::Terminals;
 use work::{Hooks, Work};
@@ -34,6 +40,7 @@ use work::{Hooks, Work};
 const AGENTS: Duration = Duration::from_millis(3000);
 const CHANGES: Duration = Duration::from_millis(1000);
 const REST: Duration = Duration::from_millis(500);
+const SIGN_OF_LIFE: Duration = Duration::from_secs(5);
 /// Starting again takes a moment, so there is little reason to stay. It is
 /// longer than a connection that is about to come back needs.
 const UNUSED: Duration = Duration::from_secs(10 * 60);
@@ -143,7 +150,7 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
         None => Environments::new(),
     };
     let git = Git::new(environments.clone(), life.child());
-    import::take_over(&store, &git, data).await?;
+    take_over(&store, &git, data).await?;
     let harnesses = match &config.agents {
         Some(agents) => agents.clone(),
         None => installed(life, &environments),
@@ -299,6 +306,20 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
         attachments,
         artefacts,
     })
+}
+
+/// Copying what an earlier version kept can take minutes, and whoever started this
+/// engine gives up on one that says nothing.
+async fn take_over(store: &Store, git: &Git, data: &Path) -> Result<()> {
+    let mut work = pin!(import::take_over(store, git, data));
+    loop {
+        tokio::select! {
+            done = &mut work => return done,
+            () = tokio::time::sleep(SIGN_OF_LIFE) => {
+                tracing::info!("still taking over the data of the earlier version");
+            }
+        }
+    }
 }
 
 /// In the order menus show them.

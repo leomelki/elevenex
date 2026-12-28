@@ -88,6 +88,16 @@ test('a start that is called off leaves nothing behind', async t => {
   assert(!alive(pid));
 });
 
+test('an engine that says what it is doing may take its time to start', async t => {
+  const busy = await setup(t, wellBehaved.replace("process.stdout.write('{", `const saying = setInterval(() => console.error('still at it'), 100);
+  setTimeout(() => { clearInterval(saying); process.stdout.write('{`).replace("nobody reads this\\n');", "nobody reads this\\n'); }, 2500);"));
+  const engine = await startEngine(busy.command, busy.data, signal(), 1000);
+  assert.equal(engine.version, version);
+  await engine.stop();
+  const silent = await setup(t, "process.stdin.resume().on('end', () => process.exit(0))");
+  await assert.rejects(startEngine(silent.command, silent.data, signal(), 1000), { message: 'The Elevenex engine did not start in time.' });
+});
+
 test('an engine that does not stop is killed', { timeout: 20_000 }, async t => {
   const { command, data } = await setup(t, wellBehaved.replace("process.exit(0)", "setInterval(() => {}, 1000)"));
   const engine = await startEngine(command, data, signal());

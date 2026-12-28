@@ -6,6 +6,8 @@ import { stripVTControlCharacters } from 'node:util';
 
 /** The engine names every request that is not an agent's by this header. */
 export const ENGINE_KEY_HEADER = 'X-Elevenex-Key';
+/** So long it may be silent. While it takes over the data of an earlier version
+ * it says every few seconds that it is still at it. */
 const START = 30_000;
 /** The engine gives agents and terminals five seconds to save and end. */
 const CLOSE = 8_000;
@@ -52,7 +54,7 @@ function explanation(diagnostics: string): string {
  * the engine to stop. The key goes there because arguments and environment of
  * a process can be read by every program of the same user, agents included.
  */
-export async function startEngine([executable, ...args]: readonly [string, ...string[]], data: string, signal: AbortSignal): Promise<RunningEngine> {
+export async function startEngine([executable, ...args]: readonly [string, ...string[]], data: string, signal: AbortSignal, patience = START): Promise<RunningEngine> {
   await mkdir(data, { recursive: true, mode: 0o700 });
   signal.throwIfAborted();
   const key = randomBytes(32).toString('hex');
@@ -95,18 +97,27 @@ export async function startEngine([executable, ...args]: readonly [string, ...st
     if (!child.stderr.readableEnded) await Promise.race([new Promise(resolve => child.stderr.once('close', resolve)), delay(500)]);
     throw new Error(explanation(diagnostics));
   });
-  const cancelled = new AbortController();
-  const timeout = delay(START, undefined, { signal: AbortSignal.any([signal, cancelled.signal]) })
-    .then(() => { throw new Error('The Elevenex engine did not start within 30 seconds.'); });
-  for (const outcome of [announced, ended, timeout]) outcome.catch(() => undefined);
+  let giveUp: () => void = () => undefined, silence: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    giveUp = () => reject(new Error('The Elevenex engine did not start in time.'));
+  });
+  const heard = () => { clearTimeout(silence); silence = setTimeout(giveUp, patience); };
+  heard();
+  child.stderr.on('data', heard);
+  signal.addEventListener('abort', giveUp);
+  for (const outcome of [announced, ended, late]) outcome.catch(() => undefined);
   child.stdin.write(JSON.stringify({ data, key, listen: { port: 0 }, node: process.execPath }) + '\n');
   try {
-    const { port, version } = ready(await Promise.race([announced, ended, timeout]));
+    const { port, version } = ready(await Promise.race([announced, ended, late]));
     signal.throwIfAborted();
     return { url: `http://127.0.0.1:${port}`, version, key, exited, stop };
   } catch (error) {
     await stop();
     signal.throwIfAborted();
     throw error;
-  } finally { cancelled.abort(); }
+  } finally {
+    child.stderr.off('data', heard);
+    signal.removeEventListener('abort', giveUp);
+    clearTimeout(silence);
+  }
 }
