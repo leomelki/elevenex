@@ -6,10 +6,12 @@
 //! repository. A patch is smaller than the versions it was made from, and the
 //! conversation can show it for as long as the conversation exists.
 
+use super::Captured;
 use crate::changes::{ChangedFile, Changes, Details, Patch};
 use base::{Error, Millis, Result, SessionId};
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use git::Oid;
+use harness::ItemId;
 use serde::{Deserialize, Serialize};
 use std::{
     io::{Read, Write},
@@ -28,9 +30,9 @@ const LARGEST_PART: u64 = 256 * 1024 * 1024;
 pub struct Before {
     pub root: PathBuf,
     /// `None` when the state was not saved before the agent started.
-    #[serde(with = "id")]
+    #[serde(deserialize_with = "id")]
     pub tree: Option<Oid>,
-    #[serde(with = "id")]
+    #[serde(deserialize_with = "id")]
     pub head: Option<Oid>,
     /// A merge was going on, so what it brought in was there already.
     pub merging: bool,
@@ -38,17 +40,9 @@ pub struct Before {
     pub skipped: Vec<String>,
 }
 
-mod id {
-    use super::Oid;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
-
-    pub fn serialize<S: Serializer>(id: &Option<Oid>, ser: S) -> Result<S::Ok, S::Error> {
-        id.map(|id| id.to_string()).serialize(ser)
-    }
-    pub fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<Option<Oid>, D::Error> {
-        let text = Option::<String>::deserialize(de)?;
-        text.map(|text| text.parse().map_err(D::Error::custom)).transpose()
-    }
+fn id<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<Oid>, D::Error> {
+    let text = Option::<String>::deserialize(de)?;
+    text.map(|text| text.parse().map_err(serde::de::Error::custom)).transpose()
 }
 
 /// What came out of a turn.
@@ -102,15 +96,6 @@ pub struct PatchAt {
     row: i64,
     start: usize,
     length: usize,
-}
-
-/// A finished turn as read back.
-#[derive(Clone, Debug)]
-pub struct Net {
-    /// Tells this capture from any other.
-    pub version: [i64; 2],
-    pub changes: Option<Changes>,
-    pub notice: Option<String>,
 }
 
 /// Says nothing if the turn is over already: a slow scan can end after it.
@@ -218,7 +203,7 @@ pub fn any_running(db: &Connection, sessions: &[SessionId]) -> Outcome<bool> {
 
 /// A finished turn by the item it began with, or by its own id. After a
 /// conversation was rewound an item id can come again; the newest one counts.
-pub fn find(db: &Connection, session: SessionId, turn: &str) -> Outcome<Option<Net>> {
+pub fn find(db: &Connection, session: SessionId, turn: &str) -> Outcome<Option<Captured>> {
     let mut query = db.prepare_cached(
         "SELECT id, at, shared, notice, files FROM turn_change
          WHERE session_id = ?1 AND (item_id = ?2 OR turn_id = ?2) AND before IS NULL
@@ -229,26 +214,26 @@ pub fn find(db: &Connection, session: SessionId, turn: &str) -> Outcome<Option<N
 }
 
 /// Every finished turn of which it is known what it began with, oldest first.
-pub fn all(db: &Connection, session: SessionId) -> Outcome<Vec<(String, Net)>> {
+pub fn all(db: &Connection, session: SessionId) -> Outcome<Vec<(ItemId, Captured)>> {
     let mut query = db.prepare_cached(
         "SELECT id, at, shared, notice, files, item_id FROM turn_change
          WHERE session_id = ?1 AND item_id IS NOT NULL AND before IS NULL ORDER BY id",
     )?;
-    let rows = query.query_map([session.get()], |row| Ok((row.get(5)?, net(row))))?;
-    rows.map(|row| {
-        let (item, net) = row?;
-        Ok((item, net?))
-    })
-    .collect()
+    let mut rows = query.query([session.get()])?;
+    let mut all = Vec::new();
+    while let Some(row) = rows.next()? {
+        all.push((row.get::<_, String>(5)?.into(), net(row)?));
+    }
+    Ok(all)
 }
 
-fn net(row: &Row<'_>) -> Outcome<Net> {
-    let version = [row.get(0)?, row.get(1)?];
+fn net(row: &Row<'_>) -> Outcome<Captured> {
+    let version: [i64; 2] = [row.get(0)?, row.get(1)?];
     let (shared, notice): (bool, Option<String>) = (row.get(2)?, row.get(3)?);
     let files: Option<Vec<u8>> = row.get(4)?;
     let changes = files.map(|files| list(version[0], &files)).transpose()?;
     let changes = changes.map(|files| Changes { files, shared, notice: notice.clone() });
-    Ok(Net { version, changes, notice })
+    Ok(Captured { version: version.map(i64::to_le_bytes).concat(), changes, notice })
 }
 
 fn list(row: i64, packed: &[u8]) -> Result<Vec<(ChangedFile, Details)>> {

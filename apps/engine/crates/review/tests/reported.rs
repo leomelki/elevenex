@@ -120,6 +120,11 @@ fn adds_up_the_calls_of_a_turn() {
     let remove = json!({ "changes": [{ "path": "t", "kind": "delete", "diff": "x\n" }] });
     let calls = [call("1", "patch", add, Value::Null), call("2", "patch", remove, Value::Null)];
     assert!(reported(&calls).is_empty());
+
+    // A recreation is a new change, after the intervening edits.
+    let [add, remove] = calls;
+    let calls = [add.clone(), remove, edit("3", "x", "y"), add];
+    assert_eq!(files(&reported(&calls).summary()), ["M a.rs +1 -1", "A t +1 -0"]);
 }
 
 #[tokio::test]

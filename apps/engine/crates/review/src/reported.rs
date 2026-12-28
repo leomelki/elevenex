@@ -29,8 +29,8 @@ const LARGEST_CALL: usize = 1024 * 1024;
 /// The changes reported by one or more tool calls.
 #[derive(Clone, Debug, Default)]
 pub struct Reported {
-    changes: Changes,
-    digest: String,
+    pub(crate) changes: Changes,
+    pub(crate) digest: String,
 }
 
 impl Reported {
@@ -41,37 +41,28 @@ impl Reported {
         calls: impl IntoIterator<Item = (&'a ToolCall, &'a ToolResult)>,
         root: &Path,
     ) -> Self {
-        let mut all = Self::default();
-        for (call, result) in calls {
-            if result.failed || !writes_files(call.kind) {
-                continue;
-            }
-            let files = files_of(call, result);
+        let mut digest = String::new();
+        let edits =
+            calls.into_iter().filter(|(call, result)| !result.failed && writes_files(call.kind));
+        let files = edits.flat_map(|(call, result)| {
             let input = call.input.as_str();
             let detail = result.detail.as_ref().map_or("", Json::as_str);
-            let parts = [all.digest.as_str(), &call.call_id, input, detail];
-            all.digest = digest_hex(parts.map(str::as_bytes));
-            for file in files {
-                let one = Changes { files: file.into_files(root), ..Changes::default() };
-                all.changes = all.changes.then(one);
-            }
-        }
-        all
+            let parts = [digest.as_str(), &call.call_id, input, detail];
+            digest = digest_hex(parts.map(str::as_bytes));
+            files_of(call, result)
+        });
+        let mut changes = Changes::default();
+        changes.extend(files.flat_map(|file| file.into_files(root)));
+        Self { changes, digest }
     }
 
     pub fn is_empty(&self) -> bool {
         self.changes.files.is_empty()
     }
     pub fn summary(&self) -> Summary {
-        self.changes.summary()
+        self.changes.summary(0)
     }
 
-    pub(crate) fn changes(&self) -> &Changes {
-        &self.changes
-    }
-    pub(crate) fn digest(&self) -> &str {
-        &self.digest
-    }
     pub(crate) fn sources(&self) -> Vec<Source> {
         if self.is_empty() { Vec::new() } else { vec![Source::Provider] }
     }

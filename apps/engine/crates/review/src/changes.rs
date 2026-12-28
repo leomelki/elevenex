@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// Files listed with a turn in the conversation.
-const LISTED: usize = 100;
 const PAGE_FILES: usize = 100;
 const PAGE_LINES: usize = 400;
 const PAGE_BYTES: usize = 256 * 1024;
@@ -148,27 +147,31 @@ impl Changes {
     /// both changes below each other. The counts are then those of both
     /// changes, because only the contents could tell what cancels out.
     pub fn then(mut self, later: Self) -> Self {
-        let index = |changes: &Self| -> FxHashMap<String, usize> {
-            changes
-                .files
-                .iter()
-                .enumerate()
-                .map(|(at, (file, _))| (file.path.clone(), at))
-                .collect()
-        };
-        let mut known = index(&self);
-        let mut undone = Vec::new();
-        for (file, details) in later.files {
-            let Some(at) = known.get(&file.path) else {
+        if !later.files.is_empty() {
+            self.extend(later.files);
+        }
+        self.shared |= later.shared;
+        self.notice = join(self.notice, later.notice);
+        self
+    }
+
+    /// Build the path index once for a whole sequence of tool calls.
+    pub fn extend(&mut self, files: impl IntoIterator<Item = (ChangedFile, Details)>) {
+        let mut known: FxHashMap<_, _> =
+            self.files.iter().enumerate().map(|(at, (file, _))| (file.path.clone(), at)).collect();
+        for (file, details) in files {
+            let Some(&at) = known.get(&file.path) else {
                 known.insert(file.path.clone(), self.files.len());
                 self.files.push((file, details));
                 continue;
             };
-            let (before, kept) = &mut self.files[*at];
+            let (before, kept) = &mut self.files[at];
             use FileStatus as S;
             before.status = match (before.status, file.status) {
                 (S::Added, S::Deleted) => {
-                    undone.push(*at);
+                    // A later recreation takes a new place in the order.
+                    known.remove(&file.path);
+                    kept.patches.clear();
                     continue;
                 }
                 (S::Added, _) => S::Added,
@@ -181,23 +184,22 @@ impl Changes {
             kept.patches.extend(details.patches);
             kept.note = details.note.or(kept.note.take());
         }
-        undone.sort_unstable();
-        for at in undone.into_iter().rev() {
-            self.files.remove(at);
+        if known.len() != self.files.len() {
+            let mut at = 0;
+            self.files.retain(|(file, _)| {
+                let current = known.get(&file.path) == Some(&at);
+                at += 1;
+                current
+            });
         }
-        self.shared |= later.shared;
-        self.notice = join(self.notice, later.notice);
-        self
     }
 
-    pub fn totals(&self) -> LineTotals {
-        totals(self.files.iter().map(|(file, _)| file))
-    }
-
-    pub fn summary(&self) -> Summary {
-        let files: Vec<_> = self.files.iter().take(LISTED).map(|(file, _)| shown(file)).collect();
+    pub fn summary(&self, offset: usize) -> Summary {
+        let page = self.files.iter().skip(offset).take(PAGE_FILES);
+        let files: Vec<_> = page.map(|(file, _)| shown(file)).collect();
+        let all = || totals(self.files.iter().map(|(file, _)| file));
         Summary {
-            line_totals: (files.len() < self.files.len()).then(|| self.totals()),
+            line_totals: (files.len() < self.files.len()).then(all),
             files,
             total: self.files.len(),
             shared: self.shared,
@@ -207,46 +209,38 @@ impl Changes {
     }
 
     /// The page with the wanted files, and which file's patch it needs.
-    pub fn page(&self, turn: &str, revision: String, read: &ChangesRead) -> Result<PagePlan> {
+    pub fn page(mut self, turn: &str, revision: String, read: &ChangesRead) -> Result<PagePlan> {
         if read.revision.as_ref().is_some_and(|expected| *expected != revision) {
             return Err(Error::conflict("These changes were updated. Open them again.")
                 .code("changes-moved"));
         }
         let wanted = read.query.as_deref().unwrap_or_default().trim().to_lowercase();
-        let matches: Vec<_> = self
-            .files
-            .iter()
-            .filter(|(file, _)| wanted.is_empty() || file.path.to_lowercase().contains(&wanted))
-            .collect();
+        if !wanted.is_empty() {
+            self.files.retain(|(file, _)| file.path.to_lowercase().contains(&wanted));
+        }
         let mut offset = read.offset;
         let mut chosen = None;
         if let Some(path) = &read.path {
-            let at = matches.iter().position(|(file, _)| shown(file).path == *path);
+            let at = self
+                .files
+                .iter()
+                .position(|(file, _)| clip_utf16(&file.path, LONGEST_PATH).text == path);
             let at =
                 at.ok_or_else(|| Error::not_found("This file is not part of these changes."))?;
             offset = at / PAGE_FILES * PAGE_FILES;
-            chosen = Some((path.clone(), matches[at].1.clone()));
+            chosen = Some((path.clone(), std::mem::take(&mut self.files[at].1)));
         }
-        if offset > matches.len() {
+        if offset > self.files.len() {
             return Err(Error::invalid("There are not that many changed files."));
         }
-        let end = matches.len().min(offset + PAGE_FILES);
-        let files: Vec<_> = matches[offset..end].iter().map(|(file, _)| shown(file)).collect();
-        let part = files.len() < matches.len();
+        let end = offset + PAGE_FILES;
         let page = ChangesPage {
             turn_id: turn.to_owned(),
             revision,
             offset,
-            next_offset: (end < matches.len()).then_some(end),
+            next_offset: (end < self.files.len()).then_some(end),
             source: read.source,
-            summary: Summary {
-                line_totals: part.then(|| totals(matches.iter().map(|(file, _)| file))),
-                files,
-                total: matches.len(),
-                shared: self.shared,
-                sources: Vec::new(),
-                notice: self.notice.clone(),
-            },
+            summary: self.summary(offset),
             content: None,
         };
         Ok(PagePlan { page, chosen })
@@ -299,6 +293,7 @@ fn totals<'a>(files: impl Iterator<Item = &'a ChangedFile>) -> LineTotals {
 
 /// As sent. A path nobody could read in full is cut.
 fn shown(file: &ChangedFile) -> ChangedFile {
-    let path = clip_utf16(&file.path, LONGEST_PATH).text.to_owned();
-    ChangedFile { path, ..file.clone() }
+    let mut shown = file.clone();
+    shown.path.truncate(clip_utf16(&file.path, LONGEST_PATH).text.len());
+    shown
 }
