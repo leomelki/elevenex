@@ -60,7 +60,7 @@ const SHORT: Duration = Duration::from_secs(120);
 
 impl Repository {
     /// Create a worktree at `path`, which must not exist yet or be empty. If
-    /// it fails or the caller goes away, everything it created is removed.
+    /// it fails or the caller goes away, clean up only an untouched checkout.
     pub async fn add_worktree(
         &self,
         turn: &Exclusive,
@@ -68,7 +68,7 @@ impl Repository {
         target: Target,
     ) -> Result<Worktree> {
         self.repo.turn.check(turn)?;
-        self.check_target(&target, None).await?;
+        let start = self.check_target(&target, None).await?;
         let folder = path.to_path_buf();
         let path = blocking(move || {
             let empty = match std::fs::read_dir(&folder) {
@@ -90,10 +90,10 @@ impl Repository {
         let work = |cancel| async move {
             let _turn = turn;
             let added = repository.add_now(&path, &target, &cancel).await;
-            if let Err(error) = &added {
-                // A branch of that name appeared in the meantime. It is not ours.
-                let foreign_branch = error.has_code("branch-exists");
-                repository.undo_add(&path, (!foreign_branch).then_some(&target)).await;
+            if let Err(error) = &added
+                && !error.has_code("branch-exists")
+            {
+                repository.undo_add(&path, &target, start).await;
             }
             added
         };
@@ -133,50 +133,65 @@ impl Repository {
         Ok(worktree)
     }
 
-    /// Remove what an unfinished `add_now` left. The path was free before, so
-    /// all of it is ours.
-    async fn undo_add(&self, path: &Path, target: Option<&Target>) {
-        let listed = self.worktrees().await.unwrap_or_default();
-        let created = listed.iter().find(|entry| entry.root == path);
-        let (path, git_dir) = (path.to_path_buf(), created.map(|entry| entry.git_dir.clone()));
-        let removed = blocking(move || {
-            remove_folder(&path)?;
-            Ok(git_dir.map_or(Ok(()), |git_dir| remove_folder(&git_dir))?)
+    /// A post-checkout hook can make commits and edit files before failing.
+    /// Let Git refuse dirty or locked checkouts and never force-delete a ref.
+    async fn undo_add(&self, path: &Path, target: &Target, start: Oid) {
+        let Ok(listed) = self.worktrees().await else { return };
+        let branch = match target {
+            Target::Commit(_) => None,
+            Target::NewBranch { name, .. }
+            | Target::Tracking { name, .. }
+            | Target::Branch(name) => Some(name),
+        };
+        let ours = listed.iter().any(|entry| {
+            !entry.is_main
+                && entry.root == path
+                && entry.head.commit == Some(start)
+                && entry.head.branch.as_ref() == branch
         });
-        if let Err(error) = removed.await {
-            tracing::warn!(?error, "a worktree that could not be created left files behind");
+        if !ours {
+            return;
         }
-        // Git creates the branch first. Nothing can have been committed on it.
-        if let Some(Target::NewBranch { name, .. } | Target::Tracking { name, .. }) = target {
-            let delete = self.change(["branch", "-D", "--", name], SHORT);
+        let remove = self.change(["worktree", "remove"], SHORT).arg(path);
+        if let Err(error) = remove.bytes("The unfinished checkout could not be removed.").await {
+            tracing::warn!(?error, "a worktree that could not be created left files behind");
+            return;
+        }
+        if let Target::NewBranch { name, .. } | Target::Tracking { name, .. } = target {
+            let delete = self.change(
+                ["update-ref", "--no-deref", "-d", &format!("{HEADS}{name}"), &start.to_string()],
+                SHORT,
+            );
             let _ = delete.bytes("The unused branch could not be deleted.").await;
         }
     }
 
     /// Fail early, with a better explanation than Git has.
-    async fn check_target(&self, target: &Target, here: Option<&Worktree>) -> Result<()> {
+    async fn check_target(&self, target: &Target, here: Option<&Worktree>) -> Result<Oid> {
         match target {
-            Target::NewBranch { name, .. } => self.check_new_branch(name).await,
+            Target::NewBranch { name, start } => self.check_new_branch(name).await.map(|()| *start),
             Target::Tracking { name, remote } => {
-                if !remote.starts_with(REMOTES) || self.find_ref(remote).await?.is_none() {
-                    return Err(
+                let tip = self
+                    .find_ref(remote)
+                    .await?
+                    .filter(|_| remote.starts_with(REMOTES))
+                    .ok_or_else(|| {
                         Error::not_found(format!("“{remote}” does not exist.")).code("missing-ref")
-                    );
-                }
-                self.check_new_branch(name).await
+                    })?;
+                self.check_new_branch(name).await.map(|()| tip)
             }
             Target::Branch(name) => {
-                if self.find_ref(&format!("{HEADS}{name}")).await?.is_none() {
+                let Some(tip) = self.find_ref(&format!("{HEADS}{name}")).await? else {
                     return Err(Error::not_found(format!("The branch “{name}” does not exist."))
                         .code("missing-ref"));
-                }
+                };
                 let listed = self.worktrees().await?;
                 let elsewhere = |entry: &&Registered| {
                     entry.holds.as_ref() == Some(name)
                         && here.is_none_or(|here| here.root != entry.root)
                 };
                 match listed.iter().find(elsewhere) {
-                    None => Ok(()),
+                    None => Ok(tip),
                     Some(entry) => Err(Error::conflict(format!(
                         "“{name}” is checked out in {}.",
                         entry.root.display()
@@ -184,7 +199,7 @@ impl Repository {
                     .code("branch-in-use")),
                 }
             }
-            Target::Commit(_) => Ok(()),
+            Target::Commit(id) => Ok(*id),
         }
     }
 

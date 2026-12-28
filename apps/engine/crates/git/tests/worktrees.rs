@@ -260,15 +260,34 @@ async fn forgets_only_the_named_missing_worktree() {
     repository.add_worktree(&turn, &sandbox.path("one"), target).await.unwrap();
 }
 
-/// A hook that runs while files are being checked out, and waits.
-fn slow_checkout(root: &Path) {
-    write(root, ".git/hooks/post-checkout", "#!/bin/sh\ntouch \"$GIT_DIR/started\"\nsleep 60\n");
+fn checkout_hook(root: &Path, script: &str) {
+    write(root, ".git/hooks/post-checkout", format!("#!/bin/sh\n{script}\n"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let hook = root.join(".git/hooks/post-checkout");
         std::fs::set_permissions(hook, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_failed_checkout_hook_cannot_lose_new_commits_or_edits() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    let first = sandbox.id(&root, "HEAD");
+    let repository = sandbox.git.open(&root).await.unwrap().repository;
+    let turn = turn(&repository).await;
+    let task = sandbox.path("task");
+    checkout_hook(
+        &root,
+        "echo mine > notes\ngit add notes && git commit -qm saved\necho later > edits\nexit 1",
+    );
+    let target = Target::NewBranch { name: "task".into(), start: first };
+    assert!(repository.add_worktree(&turn, &task, target).await.is_err());
+    let tip = repository.find_ref("refs/heads/task").await.unwrap().unwrap();
+    assert_ne!(tip, first);
+    assert_eq!(sandbox.run(&root, &["show", "task:notes"]), "mine");
+    assert_eq!(read(&task, "edits"), "later\n");
 }
 
 #[tokio::test]
@@ -285,7 +304,7 @@ async fn a_cancelled_or_failed_creation_leaves_nothing() {
         assert_eq!(repository.find_ref("refs/heads/task").await.unwrap(), None);
     };
 
-    slow_checkout(&root);
+    checkout_hook(&root, "touch \"$GIT_DIR/started\"\nsleep 60");
     {
         let turn = turn(&repository).await;
         let adding = repository.add_worktree(&turn, &path, target.clone());
