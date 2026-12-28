@@ -254,7 +254,9 @@ impl Repository {
             // Git deletes only the registration of a worktree that is missing.
             let forget = ["worktree", "remove", "--force"];
             let call = repository.change(forget, SHORT).arg(&worktree.root);
-            if let Err(error) = call.settle_ok(&cancel, lead).await {
+            if let Err(error) = call.settle_ok(&cancel, lead).await
+                && !finish_forgetting(&worktree.git_dir, &error).await
+            {
                 let (root, aside) = (worktree.root.clone(), aside.clone());
                 blocking(move || Ok(move_to(&aside, &root)?)).await?;
                 return Err(error);
@@ -290,7 +292,11 @@ impl Repository {
         let (repository, turn) = (self.clone(), turn.clone());
         let work = |cancel| async move {
             let _turn = turn;
-            call.settle_ok(&cancel, lead).await?;
+            if let Err(error) = call.settle_ok(&cancel, lead).await
+                && !finish_forgetting(&entry.git_dir, &error).await
+            {
+                return Err(error);
+            }
             repository.forget_worktree(&entry.git_dir);
             Ok(())
         };
@@ -469,6 +475,19 @@ fn remove_folder(path: &Path) -> std::io::Result<()> {
         Err(error) if missing(&error) => Ok(()),
         outcome => outcome,
     }
+}
+
+/// Git deletes the registration of a worktree file by file, and another program
+/// can make Windows refuse one of them. Once a part is gone there is no way back:
+/// a checkout returned to it would be broken. True if it was finished here.
+async fn finish_forgetting(registration: &Path, error: &Error) -> bool {
+    let intact = ["HEAD", "commondir", "gitdir"].map(|file| registration.join(file).is_file());
+    if intact == [true; 3] {
+        return false;
+    }
+    tracing::warn!(?error, "finishing what Git left of a worktree");
+    discard_folder(registration.to_owned()).await;
+    true
 }
 
 /// Shared with `clone`, which also owns the folder it creates.

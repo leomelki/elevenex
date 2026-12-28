@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use support::{SOON, Sandbox, read, short, turn, write};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const MAIN: &str = "refs/remotes/origin/main";
 
@@ -118,6 +118,8 @@ async fn says_why_a_fetch_failed() {
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let answer = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            // Closing with the request unread would reset the connection.
+            let _ = socket.read(&mut [0; 4096]).await;
             let _ = socket.write_all(answer.as_bytes()).await;
             let _ = socket.shutdown().await;
         }

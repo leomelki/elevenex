@@ -255,6 +255,32 @@ async fn removal_stays_inside_the_worktree_and_is_all_or_nothing() {
     assert_eq!(read(&outside, "keep.txt"), "keep\n");
 }
 
+/// An antivirus that looks at a file for a moment is enough for this.
+#[cfg(windows)]
+#[tokio::test]
+async fn finishes_what_git_could_only_delete_in_part() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    let path = sandbox.path("one");
+    sandbox.run(&root, &["worktree", "add", "-q", "-b", "one", path.to_str().unwrap()]);
+    let worktree = sandbox.worktree(&path).await;
+    let repository = worktree.repository();
+    let turn = turn(repository).await;
+    let registration = root.join(".git/worktrees/one");
+    let held = registration.join("index");
+    let held = std::fs::File::options().read(true).share_mode(1).open(held).unwrap();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(800));
+        drop(held);
+    });
+    repository.remove_worktree(&turn, &worktree, false).await.unwrap();
+    assert!(!path.exists() && !registration.exists());
+    assert_eq!(repository.worktrees().await.unwrap().len(), 1);
+    // Its branch is free again.
+    sandbox.run(&root, &["branch", "-D", "one"]);
+}
+
 #[tokio::test]
 async fn forgets_only_the_named_missing_worktree() {
     let sandbox = Sandbox::new();
