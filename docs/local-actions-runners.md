@@ -11,8 +11,9 @@ CI runs on our own machines wherever they can do the job, and on GitHub's where 
 What stays on GitHub's runners, and why:
 
 - **Testing the engine on Windows**, and the Windows package of a pull request. Smart App Control stops the programs that Rust compiles and runs while it builds, and it cannot make exceptions. For a release, Linux compiles the engine for Windows, our own Windows makes the installer with it, and GitHub's Windows launches the result.
-- **Engines inside the Linux desktops.** They use the C library of the system they are built on, so they are built on Ubuntu 22.04 to run on every newer distribution. The Linux package of a pull request is only for checking and needs the distribution of the runner or a newer one.
 - **Linux ARM64 packages**, for which there is no machine, trying the engines on clean systems, and publishing.
+
+A pull request compiles its engine quickly and only for the package it belongs to. On Linux that one uses the C library of the runner, so such a package needs the same distribution or a newer one. Releases have the static engine that servers get, which runs everywhere.
 
 ## Who gets to use them
 

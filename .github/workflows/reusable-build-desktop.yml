@@ -44,7 +44,7 @@ env:
 jobs:
   desktop:
     name: ${{ matrix.target }}
-    # A release gets an engine that was compiled before. Otherwise it is compiled
+    # A release gets the engine that servers get too. Otherwise it is compiled
     # here, which Smart App Control does not allow on our own Windows.
     runs-on: >-
       ${{ inputs.allow-custom-runner && (matrix.target != 'windows-x64' || inputs.release-tag != '')
@@ -60,7 +60,6 @@ jobs:
       matrix:
         include:
           - target: macos-arm64
-            engine: elevenex-engine-macos-arm64
             runner: macos-15
             local-runner: ${{ vars.MACOS_BUILD_RUNNER_LABEL }}
             arch: arm64
@@ -68,7 +67,6 @@ jobs:
             installers: elevenex-new-desktop-macos-arm64.dmg elevenex-new-desktop-macos-arm64.zip
             executable: mac-arm64/Elevenex Desktop.app/Contents/MacOS/Elevenex Desktop
           - target: linux-x64
-            engine: desktop-engine-linux-x64
             runner: ubuntu-22.04
             local-runner: ${{ vars.BUILD_RUNNER_LABEL }}
             arch: x64
@@ -76,14 +74,12 @@ jobs:
             installers: elevenex-new-desktop-linux-x86_64.AppImage elevenex-new-desktop-linux-amd64.deb
             executable: linux-unpacked/elevenex-desktop
           - target: linux-arm64
-            engine: desktop-engine-linux-arm64
             runner: ubuntu-22.04-arm
             arch: arm64
             package-args: --linux AppImage deb
             installers: elevenex-new-desktop-linux-arm64.AppImage elevenex-new-desktop-linux-arm64.deb
             executable: linux-arm64-unpacked/elevenex-desktop
           - target: windows-x64
-            engine: elevenex-engine-windows-x64
             runner: windows-2022
             local-runner: ${{ vars.WINDOWS_INSTALLER_RUNNER_LABEL }}
             arch: x64
@@ -244,7 +240,7 @@ jobs:
       - uses: actions/download-artifact@v4
         if: inputs.release-tag != ''
         with:
-          name: ${{ matrix.engine }}
+          name: elevenex-engine-${{ matrix.target }}
           path: packaged-engine
 
       - name: Package desktop

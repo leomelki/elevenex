@@ -1,7 +1,8 @@
 name: Reusable server engine build
 
 # What desktops bring to other machines: the engine as one file, and the parts
-# that an engine fetches there when they are needed.
+# that an engine fetches there when they are needed. The same files go into the
+# desktops themselves.
 
 on:
   workflow_call:
@@ -98,36 +99,4 @@ jobs:
           name: server-engine-${{ matrix.target }}
           path: engines/${{ matrix.target }}.json
           if-no-files-found: error
-          retention-days: 7
-
-  # The desktop's own engine on Linux uses the C library of the system. Built on an
-  # old one, it runs on every newer one.
-  desktop-engine:
-    name: Desktop engine for ${{ matrix.target }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: linux-x64, runner: ubuntu-22.04 }
-          - { target: linux-arm64, runner: ubuntu-22.04-arm }
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source-sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.3
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache: desktop-${{ matrix.target }}
-      - run: node scripts/desktop-engine.mjs desktop-engine/engine.gz
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-engine-${{ matrix.target }}
-          path: desktop-engine/
-          if-no-files-found: error
-          compression-level: 0
           retention-days: 7

@@ -2,11 +2,10 @@ import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, copyFile, cp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { gunzip, gzip } from 'node:zlib';
+import { gunzip } from 'node:zlib';
 import { buildAppHost } from './app-host.mjs';
 
 const execute = promisify(execFile);
@@ -114,12 +113,4 @@ export async function stagePackagedEngine(root, args) {
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, name), program, { mode: 0o755 });
   await cp(await buildAppHost(root, arch), join(directory, 'app-host'), { recursive: true });
-}
-
-// `node scripts/desktop-engine.mjs <file.gz>` compiles the engine of a release for this system.
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const file = resolve(process.argv[2] ?? 'elevenex-engine.gz');
-  const program = await readFile(await compileEngine(fileURLToPath(new URL('../', import.meta.url)), { release: true }));
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, await promisify(gzip)(program));
 }
