@@ -129,25 +129,38 @@ impl Worktree {
         let worktree = self.clone();
         let read = self.own.statuses.read(move || async move {
             let _reading = worktree.own.in_use.read().await;
-            worktree.read_status().await.map(Arc::new)
+            worktree.read_status(false).await.map(Arc::new)
         });
         // The scan is large enough to matter on the caller's stack.
         Box::pin(read).await
     }
 
-    async fn read_status(&self) -> Result<Status> {
+    /// Before releasing or reusing the checkout, edits in a submodule matter
+    /// just as much as edits to the files tracked by the parent repository.
+    pub async fn status_including_submodules(&self) -> Result<Status> {
+        let _reading = self.own.in_use.read().await;
+        self.read_status(true).await
+    }
+
+    async fn read_status(&self, submodule_edits: bool) -> Result<Status> {
         let args = vec![
             "status",
             "--porcelain=v2",
             "--branch",
             "-z",
             "--untracked-files=all",
-            "--ignore-submodules=dirty",
+            if submodule_edits { "--ignore-submodules=none" } else { "--ignore-submodules=dirty" },
             "--find-renames",
             // Counting walks history. We do it once per pair of commits.
             "--no-ahead-behind",
         ];
-        let (call, copied) = self.scan(args.clone()).await?;
+        // The private index is owned by the coalesced UI scans. A safety
+        // check can run alongside one and must use the real index.
+        let (call, copied) = if submodule_edits {
+            (self.without_new_monitor(whole_folders(self.read(args.clone()))).await?, false)
+        } else {
+            self.scan(args.clone()).await?
+        };
         let lead = "The changes in this worktree could not be read.";
         let mut parser = Parser::default();
         let mut outcome = call.records(lead, |record| parser.record(record)).await;
@@ -199,7 +212,7 @@ impl Worktree {
             "status",
             "--porcelain",
             "--untracked-files=normal",
-            "--ignore-submodules=dirty",
+            "--ignore-submodules=none",
             "--no-ahead-behind",
         ];
         whole_folders(self.read(args))

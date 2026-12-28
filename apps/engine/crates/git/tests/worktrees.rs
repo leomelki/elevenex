@@ -138,6 +138,29 @@ async fn follows_a_remote_branch() {
 }
 
 #[tokio::test]
+async fn dirty_submodule_files_prevent_reuse_and_removal() {
+    let sandbox = Sandbox::new();
+    sandbox.repo("lib");
+    let root = sandbox.repo("repo");
+    sandbox.run(&root, &["submodule", "--quiet", "add", "../lib", "sub"]);
+    let tip = sandbox.commit_all(&root, "with submodule");
+    sandbox.run(&root, &["worktree", "add", "--quiet", "../task"]);
+    let path = sandbox.path("task");
+    sandbox.run(&path, &["submodule", "update", "--init", "--quiet"]);
+    write(&path, "sub/a.txt", "valuable");
+    let worktree = sandbox.worktree(&path).await;
+    let repository = worktree.repository();
+    let turn = turn(repository).await;
+    let safety = worktree.safety().await.unwrap();
+    let switched = worktree.switch(&turn, Target::Commit(tip)).await;
+    let removed = repository.remove_worktree(&turn, &worktree, false).await;
+    assert!(removed.unwrap_err().has_code("local-changes"));
+    assert!(!safety.is_disposable());
+    assert!(switched.unwrap_err().has_code("local-changes"));
+    assert_eq!(read(&path, "sub/a.txt"), "valuable");
+}
+
+#[tokio::test]
 async fn never_loses_uncommitted_work() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo("repo");

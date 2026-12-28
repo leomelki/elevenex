@@ -160,7 +160,7 @@ impl Work {
             return Err(needs_person());
         }
         let worktree = self.0.git.worktree(&checkout.path).await?;
-        let status = worktree.status().await?;
+        let status = worktree.status_including_submodules().await?;
         if !status.is_clean() || status.operation.is_some() {
             return Err(Error::conflict(
                 "The task has uncommitted changes. Leave it open for a person to look at.",

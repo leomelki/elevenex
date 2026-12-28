@@ -81,7 +81,7 @@ impl<'a> Attempt<'a> {
             && let Found::Ours(worktree) =
                 self.work.find_checkout(&slot.path, &self.row.common_dir).await
         {
-            if worktree.status().await?.is_clean() {
+            if worktree.status_including_submodules().await?.is_clean() {
                 return Ok(Some(slot.path));
             }
             // After a restart no timestamp distinguishes a restored file from

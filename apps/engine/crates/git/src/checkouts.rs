@@ -321,7 +321,7 @@ fn pinned(name: &str) -> String {
 impl Worktree {
     /// What would be lost or interrupted by removing or reusing this checkout.
     pub async fn safety(&self) -> Result<Safety> {
-        let (status, git_dir) = (self.status().await?, self.git_dir.clone());
+        let (status, git_dir) = (self.status_including_submodules().await?, self.git_dir.clone());
         let unpushed = match status.head.commit {
             Some(commit) => self.repository().unpushed(commit, Safety::MOST_UNPUSHED).await?,
             None => 0,
@@ -350,7 +350,7 @@ impl Worktree {
     pub async fn switch(&self, turn: &Exclusive, target: Target) -> Result<Head> {
         self.repo().turn.check(turn)?;
         self.repository().check_target(&target, Some(self)).await?;
-        let status = self.status().await?;
+        let status = self.status_including_submodules().await?;
         if let Some(operation) = status.operation {
             return Err(Error::conflict(format!(
                 "The worktree is in the middle of a {}.",
