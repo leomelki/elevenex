@@ -49,8 +49,11 @@ where
                     let (sender, receiver) = watch::channel(None);
                     let generation = next_generation();
                     running.insert(key.clone(), Slot { generation, result: sender.clone() });
-                    let (work, listed) =
-                        (work(), Listed { map: self.running.clone(), key, generation });
+                    let listed = Listed { map: self.running.clone(), key, generation };
+                    // The factory can panic or call back into this Flight.
+                    // Its entry must already have an unlocked cleanup guard.
+                    drop(running);
+                    let work = work();
                     tokio::spawn(async move {
                         let outcome = tokio::select! {
                             biased;
@@ -165,6 +168,18 @@ mod tests {
         let outcome = tokio::time::timeout(Duration::from_secs(5), call).await.unwrap();
         assert_eq!(outcome.unwrap_err().kind(), crate::Kind::Internal);
         flight.run(1, || async { Ok(()) }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_panic_before_the_future_exists_does_not_strand_the_key() {
+        let flight = Arc::new(Flight::<u8, ()>::new());
+        let first = flight.clone();
+        let panic = tokio::spawn(async move {
+            first.run(1, || -> std::future::Ready<Result<()>> { panic!("factory failed") }).await
+        });
+        assert!(panic.await.is_err());
+        let retry = flight.run(1, || async { Ok(()) });
+        tokio::time::timeout(Duration::from_secs(1), retry).await.unwrap().unwrap();
     }
 
     #[tokio::test]
