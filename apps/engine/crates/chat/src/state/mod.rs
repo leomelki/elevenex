@@ -20,7 +20,7 @@ use base::Millis;
 use harness::{Ask, AskKind, Catalog, Harness, Info, QuotaStatus};
 use serde::Serialize;
 use session::{CompletionKind, Phase, Presets, PromptState, Queued, Snapshot};
-use std::{path::Path, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 /// Everything the state is worked out from.
 pub struct Inputs<'a> {
@@ -39,7 +39,7 @@ pub struct Inputs<'a> {
     pub history: Option<&'a str>,
     /// The prompt whose delivery was settled last.
     pub settled: Option<&'a str>,
-    pub uploads: &'a Path,
+    pub uploads: &'a [PathBuf],
 }
 
 #[derive(Debug, Serialize)]
@@ -397,7 +397,7 @@ fn waiting(prompt: &Queued, room: &mut usize) -> Waiting {
     Waiting { id: prompt.id.to_string(), text, sender: read.sender }
 }
 
-fn dispatching(prompt: &Queued, uploads: &Path) -> Dispatching {
+fn dispatching(prompt: &Queued, uploads: &[PathBuf]) -> Dispatching {
     let read = Prompt::read(&prompt.text, false);
     // Pictures without a file are read from the transcript once it is there.
     let shown = Shown::named(&read.envelope.text, &read.envelope.attachments, uploads);

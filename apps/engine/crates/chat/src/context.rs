@@ -17,7 +17,7 @@ pub struct Context {
     pub workplace: Arc<dyn Workplace>,
     pub changes: Arc<dyn Changes>,
     pub media: Arc<dyn MediaFiles>,
-    pub uploads: PathBuf,
+    pub uploads: Vec<PathBuf>,
     pub limits: Limits,
     pub catalogs: Catalogs,
 }

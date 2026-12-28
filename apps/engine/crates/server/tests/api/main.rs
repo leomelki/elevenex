@@ -8,6 +8,7 @@ mod bridge;
 mod browser;
 mod chat;
 mod desktop;
+mod earlier;
 mod live;
 mod private;
 mod process;

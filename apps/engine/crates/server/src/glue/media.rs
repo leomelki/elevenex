@@ -7,7 +7,11 @@ use files::{Attachments, MediaSources, Root};
 use futures_util::StreamExt;
 use harness::Later;
 use session::{Sessions, Workplace};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// What one reply can carry.
 const LARGEST: u64 = 20 << 20;
@@ -18,6 +22,8 @@ pub struct MediaIn {
     pub attachments: Attachments,
     /// Folders in which agents leave pictures they made.
     pub pictures: Vec<PathBuf>,
+    /// Where messages say that their attachments are, and where those are now.
+    pub moved: Option<(PathBuf, PathBuf)>,
 }
 
 impl MediaIn {
@@ -32,8 +38,18 @@ impl MediaIn {
         Ok(MediaSources { checkout, attachments: self.attachments.root(session).await?, pictures })
     }
 
+    /// The attachments of an earlier version were copied. What was said about
+    /// them was not changed.
+    fn now<'a>(&self, reference: &'a str) -> Cow<'a, str> {
+        let now = self.moved.as_ref().and_then(|(before, now)| {
+            let below = Path::new(reference).strip_prefix(before).ok()?;
+            now.join(below).into_os_string().into_string().ok()
+        });
+        now.map_or(Cow::Borrowed(reference), Cow::Owned)
+    }
+
     async fn read(&self, session: SessionId, reference: &str) -> Result<MediaFile> {
-        let media = self.sources(session).await?.open(reference).await?;
+        let media = self.sources(session).await?.open(&self.now(reference)).await?;
         let size = media.file.size;
         if size > LARGEST {
             return Err(Error::too_large("This file is too large to show here.").code("too-large"));

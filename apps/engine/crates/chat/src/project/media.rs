@@ -8,7 +8,7 @@ use crate::{
 use base::utf16_len;
 use harness::{Image, Item};
 use session::Attachment;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 const MOST: usize = 12;
 const PATH: usize = 4000;
@@ -40,7 +40,7 @@ impl Shown {
     }
 
     /// Files a message names, without the images that came with it.
-    pub fn named(text: &str, attachments: &[Attachment], uploads: &Path) -> Self {
+    pub fn named(text: &str, attachments: &[Attachment], uploads: &[PathBuf]) -> Self {
         let mut files = Self::default();
         let named = text.lines().filter_map(file_link).filter(|(_, path)| is_upload(uploads, path));
         let attached = attachments.iter().map(|file| (&*file.name, &*file.path));
@@ -85,7 +85,7 @@ pub fn of_answer(text: &str) -> Shown {
     shown
 }
 
-/// What a person sent along. `uploads` is the folder their files are kept in. A
+/// What a person sent along. `uploads` are the folders their files are kept in. A
 /// message that names uploaded files shows those: the images the agent got are
 /// the same ones.
 pub fn of_message(
@@ -93,7 +93,7 @@ pub fn of_message(
     text: &str,
     images: &[Image],
     attachments: &[Attachment],
-    uploads: &Path,
+    uploads: &[PathBuf],
 ) -> Shown {
     let files = Shown::named(text, attachments, uploads);
     if !files.0.is_empty() {
@@ -134,8 +134,9 @@ pub fn file_link(line: &str) -> Option<(&str, &str)> {
 }
 
 /// Whether the path is a file a person uploaded: `<uploads>/<session>/<id>/<name>`.
-pub fn is_upload(uploads: &Path, path: &str) -> bool {
-    let Ok(below) = Path::new(path).strip_prefix(uploads) else { return false };
+pub fn is_upload(uploads: &[PathBuf], path: &str) -> bool {
+    let below = uploads.iter().find_map(|folder| Path::new(path).strip_prefix(folder).ok());
+    let Some(below) = below else { return false };
     let names: Option<Vec<&str>> = below
         .components()
         .map(|part| match part {
@@ -204,11 +205,13 @@ mod tests {
         let file = uploads.join("12").join("0b0e3f4e-0000-4000-8000-000000000001").join("a.png");
         let text = format!("See\n\n[a.png](<{}>)\n\n[doc](<C:/other/x.md>)", file.display());
         let images = [Image::Saved { mime: "image/png".into(), index: 0 }];
-        let refs = of_message(&item(), &text, &images, &[], &uploads).refs();
+        let elsewhere = std::env::temp_dir().join("elsewhere");
+        let folders = [elsewhere, uploads.clone()];
+        let refs = of_message(&item(), &text, &images, &[], &folders).refs();
         assert_eq!(refs.len(), 1);
         assert!(!refs[0].inline && refs[0].caption == "a.png");
-        let pasted = of_message(&item(), "no link", &images, &[], &uploads);
+        let pasted = of_message(&item(), "no link", &images, &[], &folders);
         assert_eq!(pasted.source(0), Some(Source::Image(0)));
-        assert!(!is_upload(&uploads, &uploads.join("12/../../x").to_string_lossy()));
+        assert!(!is_upload(&folders, &uploads.join("12/../../x").to_string_lossy()));
     }
 }

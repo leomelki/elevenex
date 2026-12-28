@@ -96,6 +96,6 @@ pub fn on_record(id: &str, path: &str) -> TurnChanges {
 }
 
 pub fn projector() -> Projector<'static> {
-    let (uploads, root) = (Path::new("/uploads"), Path::new("/checkout"));
-    Projector { harness: "fake", can_edit: true, uploads, changes: &Edits, root }
+    let root = Path::new("/checkout");
+    Projector { harness: "fake", can_edit: true, uploads: &[], changes: &Edits, root }
 }

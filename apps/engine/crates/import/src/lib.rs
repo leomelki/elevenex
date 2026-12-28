@@ -106,10 +106,16 @@ pub async fn take_over(store: &Store, git: &Git, data: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Beside the data of this engine, or in the same folder.
+/// In the same folder, beside it, or where a computer that others work on kept
+/// it: `~/.elevenex/desktop-remote`, now `~/.elevenex/server`.
 fn earlier_data(data: &Path) -> Option<PathBuf> {
-    let beside = data.parent().map(|parent| parent.join("data"));
-    let folders = [Some(data.to_owned()), beside];
+    let home = data.parent();
+    let shared = home.filter(|home| home.ends_with(".elevenex/server")).and_then(Path::parent);
+    let folders = [
+        Some(data.to_owned()),
+        home.map(|home| home.join("data")),
+        shared.map(|all| all.join("desktop-remote").join("data")),
+    ];
     folders.into_iter().flatten().find(|folder| folder.join(FILE).is_file())
 }
 
@@ -202,4 +208,24 @@ async fn bring(
     })
     .await?;
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_what_belongs_to_the_same_kind_of_engine() {
+        let folder = testkit::folder().unwrap();
+        let all = folder.path().join(".elevenex");
+        let put = |of: &str| {
+            std::fs::create_dir_all(all.join(of)).unwrap();
+            std::fs::write(all.join(of).join(FILE), "").unwrap();
+        };
+        put("desktop-remote/data");
+        assert_eq!(earlier_data(&all.join("desktop/engine")), None, "that is another engine's");
+        assert_eq!(earlier_data(&all.join("server/data")), Some(all.join("desktop-remote/data")));
+        put("desktop/data");
+        assert_eq!(earlier_data(&all.join("desktop/engine")), Some(all.join("desktop/data")));
+    }
 }

@@ -166,7 +166,7 @@ impl World {
             workplace,
             changes: changes.clone(),
             media: Arc::new(Pictures),
-            uploads,
+            uploads: vec![uploads],
             limits,
         });
         Self { dir, bus, life, fake, other, changes, sessions, chat }

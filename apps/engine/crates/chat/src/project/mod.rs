@@ -27,7 +27,11 @@ use crate::{
 use base::{clip_utf16, digest_hex};
 use harness::{Body, Delivery, Item, NoticeKind, Phase, Tone, ToolCall, ToolResult};
 use rustc_hash::FxHasher;
-use std::{borrow::Cow, hash::Hasher, path::Path};
+use std::{
+    borrow::Cow,
+    hash::Hasher,
+    path::{Path, PathBuf},
+};
 
 /// What a row depends on besides its item.
 #[derive(Clone, Copy)]
@@ -36,7 +40,7 @@ pub struct Projector<'a> {
     /// The harness can go back to before a prompt.
     pub can_edit: bool,
     /// Where files of people are kept.
-    pub uploads: &'a Path,
+    pub uploads: &'a [PathBuf],
     pub changes: &'a dyn Changes,
     /// See [`Changes::reported`].
     pub root: &'a Path,

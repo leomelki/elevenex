@@ -85,6 +85,14 @@ impl World {
     pub async fn with_apps(program: apps::Program) -> Self {
         Self::start(|config| config.apps = Some(program)).await
     }
+    /// On a data folder in which `earlier` has left something.
+    pub async fn after(earlier: impl FnOnce(&Path)) -> Self {
+        Self::start(|config| {
+            std::fs::create_dir_all(&config.data).unwrap();
+            earlier(&config.data);
+        })
+        .await
+    }
     async fn start(change: impl FnOnce(&mut Config)) -> Self {
         let folder = testkit::folder().unwrap();
         let agent = Echo::new();

@@ -12,7 +12,7 @@ use base::{Error, Result, SessionId, TaskId, digest_hex};
 use harness::{Body, Harness, Item, PromptImage, Saved};
 use serde::Serialize;
 use session::{Draft, Envelope, Mode};
-use std::{path::Path, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
 const ELEMENTS: (&str, &str) =
     ("<elevenex_browser_elements_v1>", "</elevenex_browser_elements_v1>");
@@ -158,7 +158,7 @@ fn revision(saved: Option<&Saved>, view: &Transcript, item: &Item) -> String {
 
 /// The composer adds browser elements and links to uploads below the text. They
 /// stay with the message and are not for editing.
-fn take_apart(text: &str, uploads: &Path) -> (String, Vec<String>) {
+fn take_apart(text: &str, uploads: &[PathBuf]) -> (String, Vec<String>) {
     let mut added = Vec::new();
     let mut text = text.to_owned();
     if let (Some(start), Some(end)) = (text.find(ELEMENTS.0), text.rfind(ELEMENTS.1))
@@ -185,6 +185,7 @@ mod tests {
         let link = format!("[a.png](<{}>)", path.display());
         let elements = format!("{}[{{\"id\":1}}]{}", ELEMENTS.0, ELEMENTS.1);
         let sent = format!("Look at ❶\nand [this](<other>)\n\n{elements}\n\n{link}");
+        let uploads = [uploads];
         let (text, added) = take_apart(&sent, &uploads);
         assert_eq!(text, "Look at ❶\nand [this](<other>)");
         assert_eq!([text.clone()].into_iter().chain(added).collect::<Vec<_>>().join("\n\n"), sent);

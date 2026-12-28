@@ -25,8 +25,9 @@ pub struct Options {
     pub changes: Arc<dyn Changes>,
     pub media: Arc<dyn MediaFiles>,
     /// Where files that people attach are kept, as `files::Attachments` names
-    /// them in prompts: absolute and without links.
-    pub uploads: PathBuf,
+    /// them in prompts: absolute and without links. More than one if messages
+    /// were written while they were kept somewhere else.
+    pub uploads: Vec<PathBuf>,
     pub limits: Limits,
 }
 

@@ -222,6 +222,8 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
     });
     tell_when_idle(life, &bus, sessions.clone(), work.clone());
 
+    let imported = import::Report::read(&store).await?;
+    let earlier_uploads = imported.and_then(|report| report.earlier_uploads());
     let chat = Chat::new(chat::Options {
         sessions: sessions.clone(),
         bus: bus.clone(),
@@ -234,8 +236,9 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
             workplace,
             attachments: attachments.clone(),
             pictures: pictures(),
+            moved: earlier_uploads.clone().map(|before| (before, uploads.clone())),
         }),
-        uploads,
+        uploads: [Some(uploads), earlier_uploads].into_iter().flatten().collect(),
         limits: chat::Limits::default(),
     });
     let artefacts = Artefacts::new(data.join("artefacts"), store.clone(), bus.clone());
