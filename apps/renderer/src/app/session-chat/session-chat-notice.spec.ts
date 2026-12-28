@@ -1,14 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { SessionChatItem, SessionChatNotice, SessionChatState } from '@elevenex/shared';
+import type { SessionChatItem, SessionChatNotice } from '@elevenex/shared';
 import { chatExchanges } from './session-chat-transcript';
 import { hasNotice, noticeStep, noticeView } from './session-chat-notice';
+import { chatState } from '../testing/samples';
 
-const state: SessionChatState = {
-  provider: 'claude', phase: 'idle', canInterrupt: false, error: null,
-  model: null, models: [], reasoning: null, plan: false, permissionMode: null,
-  permissionModes: [], context: null, queue: [], queuePaused: false,
-  permission: null, question: null, activity: [],
-};
+const state = chatState({ provider: 'claude' });
 const item = (id: string, kind: SessionChatItem['kind'], text = '', extra: Partial<SessionChatItem> = {}): SessionChatItem => ({
   id, kind, text, timestamp: '2026-11-18T12:00:00Z', toolId: null,
   toolName: null, toolKind: null, input: '', error: false, truncated: false, ...extra,

@@ -4,7 +4,7 @@ const { chmod, mkdtemp, mkdir, readdir, readFile, rm, writeFile } = require('nod
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { componentKey, installRuntimeComponent } = require('../dist/backend/component-installer');
+const { componentKey, installRuntimeComponent } = require('../dist/remote/component-installer');
 const { tar } = require('./backend-fixtures.cjs');
 
 const url = 'https://github.com/leomelki/elevenex/releases/download/runtime-fixture/component.tar.gz';

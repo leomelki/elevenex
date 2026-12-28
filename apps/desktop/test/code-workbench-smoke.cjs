@@ -1,11 +1,12 @@
-// Real Code OSS + sandboxed cross-origin iframe + new backend file/search modules.
-// Run after backend/desktop builds with the installed Electron. No product test hooks.
+// The real Code OSS in its own origin on a real engine, without the rest of the app.
+//   ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> electron test/code-workbench-smoke.cjs
+//     [--large] [--uploads | --html-preview | --chat-links] [--cold-install]
+// ELEVENEX_CODE_SMOKE_CACHE names a folder with an installed editor.
 const { app, BrowserWindow, Menu, protocol } = require('electron');
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
-const { mkdtemp, mkdir, writeFile, readFile, realpath, rm } = require('node:fs/promises');
-const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { mkdir, writeFile, readFile, realpath } = require('node:fs/promises');
+const { dirname, join } = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { randomBytes } = require('node:crypto');
@@ -13,18 +14,19 @@ const { gzipSync } = require('node:zlib');
 const { BackendClient } = require('../dist/backend-client/client');
 const { CodeSurfaces } = require('../dist/code/surfaces');
 const { CodeArtifact } = require('../dist/code/artifact');
-const files = require('../../backend/dist/code-workspace/code-files');
-const { CodeSearch } = require('../../backend/dist/code-workspace/code-search.service');
-const { readCodeLink, resolveCodeLink } = require('../../backend/dist/code-workspace/code-links');
-const { CodeWatch } = require('../../backend/dist/code-workspace/code-watch.service');
-const { CodeTransfers } = require('../../backend/dist/code-workspace/code-transfers.service');
+const { startEngine } = require('../dist/backend/engine');
 const execute = promisify(execFile);
+// Another window in front must not stop this one from painting.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 protocol.registerSchemesAsPrivileged([{scheme:'app',privileges:{standard:true,secure:true,supportFetchAPI:true}}]);
 // The test owns shutdown, including asynchronous profile cleanup after its
 // window is destroyed. Do not let Electron quit before that cleanup completes.
 app.on('window-all-closed', () => {});
 const deadline = setTimeout(() => { console.error('Code workbench smoke deadline'); app.exit(1); }, 180_000);
-let root, server, code, search, watches, transfers, currentView, window, stopRouting;
+const executable = process.env.ELEVENEX_DESKTOP_DEV_ENGINE ?? join(dirname(require.resolve('../package.json')), '../engine/target/debug', process.platform === 'win32' ? 'elevenex-engine.exe' : 'elevenex-engine');
+const root = require('./disposable-folder.cjs')('code-workbench');
+let server, code, engine, currentView, window, stopRouting;
 let rejectWrites = false;
 async function wait(predicate, message, timeout = 30_000) {
   const start = Date.now();
@@ -32,21 +34,15 @@ async function wait(predicate, message, timeout = 30_000) {
   throw new Error(message);
 }
 app.whenReady().then(async () => {
-  root = await mkdtemp(join(tmpdir(), 'elevenex-new-code-'));
   const links = process.argv.includes('--chat-links');
   const htmlPreview = process.argv.includes('--html-preview');
-  let profile = join(root, 'profile');
-  if (links && process.platform === 'win32') {
-    // Chromium keeps its profile locked until Electron exits on Windows.
-    // Keep it outside the disposable Git fixture so teardown can remove the fixture.
-    const artifacts = join(process.cwd(), 'artifacts');
-    await mkdir(artifacts, { recursive: true });
-    profile = await mkdtemp(join(artifacts, 'code-links-smoke-profile-'));
-  } else await mkdir(profile);
+  const profile = join(root, 'profile');
+  await mkdir(profile);
   app.setPath('userData', profile);
-  const repository = join(root, 'repository'), worktree = join(root, 'task');
+  const repository = join(root, 'repository');
   await mkdir(repository); await execute('git', ['init', repository]);
   await execute('git', ['-C', repository, 'symbolic-ref', 'HEAD', 'refs/heads/main']);
+  await execute('git', ['-C', repository, 'config', 'core.autocrlf', 'false']);
   const large = process.argv.includes('--large');
   const linkedFolder = join(root, 'linked-notes'), linkedFile = join(linkedFolder, 'outside.md');
   const linkedHtml = join(root, 'Outside %20.HTML');
@@ -78,49 +74,36 @@ app.whenReady().then(async () => {
   }
   await execute('git', ['-C', repository, 'add', '.']);
   await execute('git', ['-C', repository, '-c', 'user.name=Code test', '-c', 'user.email=code@example.invalid', 'commit', '-m', 'fixture']);
-  await execute('git', ['-C', repository, 'worktree', 'add', '-b', 'code-smoke', worktree]);
-  const workspace = { taskId: 1, identity: 'a'.repeat(64), storageIdentity: 'c'.repeat(64), root: await realpath(worktree), name: 'Code workbench smoke', branch: 'code-smoke' };
+  engine = await startEngine([executable], join(root, 'data'), new AbortController().signal);
+  const ask = async (path, body) => {
+    const response = await fetch(engine.url + path, {
+      method: body ? 'POST' : 'GET', headers: { 'X-Elevenex-Key': engine.key, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body),
+    });
+    const value = await response.json();
+    assert.equal(response.ok, true, path + ': ' + JSON.stringify(value));
+    return value;
+  };
+  const project = await ask('/api/desktop-workspace/projects', { name: 'Code', path: repository, additionalPaths: [] });
+  const { id: taskId } = await ask('/api/desktop-workspace/tasks', { repoId: project.repositories.items[0].id, name: 'Code workbench smoke', branchName: 'code-smoke', requestId: 'code-smoke', mode: 'new' });
+  await wait(async () => (await ask('/api/desktop-workspace/tasks/' + taskId)).state === 'ready', 'The task was not prepared');
+  const { stdout: worktrees } = await execute('git', ['-C', repository, 'worktree', 'list', '--porcelain']);
+  const worktree = await realpath(/^worktree (.+)\nHEAD .+\nbranch refs\/heads\/code-smoke$/m.exec(worktrees)[1]);
+  const codePath = '/api/code-workspaces/' + taskId, { identity } = await ask(codePath);
   let literalResolutionBarrier;
-  search = new CodeSearch(); watches = new CodeWatch(search); transfers = new CodeTransfers();
+  // Everything goes to the engine, except for what this test wants to fail or wait.
   server = createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json');
     try {
-      if (request.method === 'GET') { response.end(JSON.stringify({ version: 1, ...workspace, root: undefined, fileLinks: links || htmlPreview, literalFileLinks: links })); return; }
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
-      const input = JSON.parse(Buffer.concat(chunks).toString());
-      assert.equal(input.identity, workspace.identity);
       const op = request.url.split('/').at(-1);
-      let value;
-      if (op === 'link-resolve') value = await resolveCodeLink(workspace, input.path);
-      else if (op === 'link-resolve-file') {
-        await literalResolutionBarrier?.();
-        value = await resolveCodeLink(workspace, input.path, 'literal-file');
-      }
-      else if (op === 'link-directory' || op === 'link-stat' || op === 'link-read') value = await readCodeLink(op, input, new AbortController().signal);
-      else if (op === 'read') value = await files.codeRead(workspace, input.path);
-      else if (op === 'stat') value = await files.codeStat(workspace, input.path);
-      else if (op === 'directory') value = await files.codeDirectory(workspace, input.path, input.after);
-      else if (op === 'upload-begin') value = await transfers.begin(workspace, input);
-      else if (op === 'upload-chunk') value = await transfers.append(workspace, input, new AbortController().signal);
-      else if (op === 'upload-commit') value = await transfers.commit(workspace, input, async () => {}, new AbortController().signal);
-      else if (op === 'upload-abort') value = await transfers.abort(workspace, input);
-      else if (op === 'write') {
-        if (rejectWrites) { response.statusCode = 403; response.end(JSON.stringify({ error: 'read-only' })); return; }
-        value = await files.codeWrite(workspace, input, async () => {});
-      }
-      else if (op === 'mkdir') value = await files.codeMkdir(workspace, input.path);
-      else if (op === 'rename') value = await files.codeRename(workspace, input);
-      else if (op === 'delete') value = await files.codeDelete(workspace, input);
-      else if (op === 'filenames') value = await search.filenames(workspace, input);
-      else if (op === 'search') value = await search.start(workspace, input);
-      else if (op === 'search-page') value = await search.page(workspace, input.id);
-      else if (op === 'search-cancel') { search.cancel(workspace, input.id); value = { accepted: true }; }
-      else if (op === 'changes') value = watches.changes(workspace, input.after);
-      else throw new Error('Unsupported operation ' + op);
-      if (op === 'read' && input.path === '/hello.ts') console.log('FILE_READ_CONFIRMED', value.revision);
-      if (op === 'write') console.log('FILE_WRITE', input.path, value);
-      response.end(JSON.stringify(value));
-    } catch (error) { response.statusCode = error.getStatus?.() ?? (error.code === 'ENOENT' ? 404 : 500); response.end(JSON.stringify(error.getResponse?.() ?? { error: error.message })); }
+      if (op === 'link-resolve-file') await literalResolutionBarrier?.();
+      if (op === 'write' && rejectWrites) { response.statusCode = 403; response.end(JSON.stringify({ code: 'read-only', message: 'This file cannot be changed.' })); return; }
+      const reply = await fetch(engine.url + request.url, {
+        method: request.method, headers: { 'X-Elevenex-Key': engine.key, ...(chunks.length ? { 'Content-Type': 'application/json' } : {}) }, ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
+      });
+      response.statusCode = reply.status;
+      response.end(Buffer.from(await reply.arrayBuffer()));
+    } catch { response.destroy(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   window = new BrowserWindow({ width: 1250, height: 900, webPreferences: {
@@ -131,7 +114,7 @@ app.whenReady().then(async () => {
   await window.loadURL('app://elevenex/'); window.show();
   const client = new BackendClient(() => ({ url: `http://127.0.0.1:${server.address().port}`, version: 'b'.repeat(40), headers: {}, identity: 'smoke', environment: { kind: 'local' } }), () => {});
   client.attach(window.webContents.id);
-  const target = { scopeId: client.state(window.webContents.id).scope.id, taskId: 1 };
+  const target = { scopeId: client.state(window.webContents.id).scope.id, taskId };
   const runtimeRoot = process.argv.includes('--cold-install') ? join(root, 'runtimes') : process.env.ELEVENEX_CODE_SMOKE_CACHE || join(root, 'runtimes');
   const metrics = { environment: { platform: process.platform, arch: process.arch, versions: process.versions, cpu: require('node:os').cpus()[0].model }, files: large ? 12003 : 3 };
   const started = performance.now();
@@ -143,7 +126,7 @@ app.whenReady().then(async () => {
   window.webContents.on('did-fail-load', (_event,...args)=>console.log('FRAME_LOAD',...args));
   stopRouting = code.attachWindow(window.webContents);
   const opened = await code.open(window.webContents.id, target); assert.equal(opened.ok, true, JSON.stringify(opened));
-  code.layout(window.webContents.id, target, { x: 60, y: 60, width: 1100, height: 780 });
+  await code.present(window.webContents.id, target, { visible: true, compact: false });
   await window.webContents.executeJavaScript(`{const f=document.createElement('iframe');f.src=${JSON.stringify(opened.value.frameUrl)};f.sandbox='allow-scripts allow-same-origin';f.style='width:1100px;height:780px;border:0';document.querySelector('#editor').append(f);}`);
   const frame = await wait(()=>window.webContents.mainFrame.frames.find(frame=>frame.url===opened.value.frameUrl), 'Iframe did not navigate');
   const view = {webContents:{executeJavaScript:code=>frame.executeJavaScript(code),on:()=>{},session:window.webContents.session,focus:()=>{},debugger:window.webContents.debugger,capturePage:()=>window.webContents.capturePage(),isDestroyed:()=>window.isDestroyed()},getVisible:()=>true}; currentView=view;
@@ -162,9 +145,8 @@ app.whenReady().then(async () => {
     const session = window.webContents.session;
     window.destroy();
     if (session.isPersistent()) await session.clearStorageData();
-    watches.onModuleDestroy(); search.onModuleDestroy(); await transfers.onModuleDestroy();
     await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
-    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await engine.stop();
     console.log(message); clearTimeout(deadline); app.exit(0);
   };
   if (process.argv.includes('--uploads')) {
@@ -423,24 +405,29 @@ app.whenReady().then(async () => {
   assert.equal((await code.openFile(window.webContents.id, target, { path: 'hello.ts', line: 1 })).ok, true);
   await wait(() => view.webContents.executeJavaScript('!!document.querySelector(".monaco-editor") && !!document.querySelector(".tab[aria-label*=hello], .tab[title*=hello]")'), 'File did not open', 45_000);
   metrics.usableFileMs = Math.round(performance.now() - started); console.log('Usable file ms:', metrics.usableFileMs);
-  // Real keyboard commands into the VS Code iframe.
+  // Keys reach a frame only in the window in front of all others. A command does not depend on that.
+  const replaceText = text => view.webContents.executeJavaScript(`import('/assets/out/vs/workbench/workbench.web.main.internal.js').then(async ({commands}) => {
+    await commands.executeCommand('workbench.action.focusActiveEditorGroup');
+    await commands.executeCommand('editor.action.selectAll');
+    await commands.executeCommand('editor.action.insertSnippet', { snippet: ${JSON.stringify(text)} });
+  })`);
   await code.focus(window.webContents.id, target);
   await view.webContents.executeJavaScript("import('/assets/out/vs/workbench/workbench.web.main.internal.js').then(({commands}) => commands.executeCommand('workbench.action.focusActiveEditorGroup'))");
   console.log('EDITOR_LAYOUT', await view.webContents.executeJavaScript('JSON.stringify({size:[innerWidth,innerHeight],editor:document.querySelector(".monaco-editor")?.getBoundingClientRect().toJSON(),inputs:[...document.querySelectorAll("textarea,[contenteditable=true]")].map(e=>e.outerHTML.slice(0,180))})'));
   await view.webContents.executeJavaScript('document.querySelector(".monaco-editor textarea.inputarea").focus()');
   view.webContents.debugger.attach('1.3');
   await view.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', {enabled:true});
-  await view.webContents.executeJavaScript("import('/assets/out/vs/workbench/workbench.web.main.internal.js').then(({commands}) => commands.executeCommand('editor.action.selectAll'))"); await view.webContents.debugger.sendCommand('Input.insertText', { text: 'export const message = "saved through Code OSS";\n' });
+  await replaceText('export const message = "saved through Code OSS";\n');
   console.log('AFTER_INPUT', await view.webContents.executeJavaScript('JSON.stringify({active:document.activeElement?.className,dirty:!!document.querySelector(".tab.dirty"),text:document.querySelector(".monaco-editor")?.innerText})'));
   await wait(async () => (await readFile(join(worktree, 'hello.ts'), 'utf8')) === 'export const message = "saved through Code OSS";\n', 'Auto-save did not reach task files without a save action');
   const reopenStarted = performance.now();
   code.release(window.webContents.id, target); await code.open(window.webContents.id, target);
-  code.layout(window.webContents.id, target, { x: 60, y: 60, width: 1100, height: 780 });
+  await code.present(window.webContents.id, target, { visible: true, compact: false });
   metrics.reopenMs = Math.round(performance.now() - reopenStarted);
   assert.equal(window.webContents.mainFrame.frames.find(f=>f.url===opened.value.frameUrl), frame, 'Reopen duplicated the workbench');
   // Compact side-panel mode uses the same workbench, with direct overlay search.
   await window.webContents.executeJavaScript("document.querySelector('iframe').style.width='432px'");
-  await code.layout(window.webContents.id, target, { x: 750, y: 100, width: 432, height: 700 });
+  await code.present(window.webContents.id, target, { visible: true, compact: true });
   assert.equal(view.getVisible(), true);
   assert.equal(await view.webContents.executeJavaScript('document.querySelector(".part.sidebar")?.getBoundingClientRect().width ?? 0'), 0);
   await code.action(window.webContents.id, target, 'find-file');
@@ -469,13 +456,16 @@ app.whenReady().then(async () => {
     await wait(() => !markdownFrame(), `Markdown preview did not close for ${mode}`, 12_000);
   }
   assert.equal((await code.openFile(window.webContents.id, target, { path: 'hello.ts' })).ok, true);
-  await code.layout(window.webContents.id, target, { x: 60, y: 60, width: 1100, height: 780 });
+  await wait(() => view.webContents.executeJavaScript('document.querySelector(".monaco-editor .view-lines")?.textContent.includes("Code")'), 'The file did not come back after the previews');
+  await code.focus(window.webContents.id, target);
+  await view.webContents.executeJavaScript('document.querySelector(".monaco-editor textarea.inputarea").focus()');
+  await code.present(window.webContents.id, target, { visible: true, compact: false });
   await window.webContents.executeJavaScript("document.querySelector('iframe').style.width='1100px'");
   assert.equal(window.webContents.mainFrame.frames.find(f=>f.url===opened.value.frameUrl), frame, 'Expansion duplicated the compact editor');
   // Force a renderer crash after upstream hot-exit backups have settled.
   // Deliberately disable auto-save only for this unsaved-buffer recovery case.
   await view.webContents.executeJavaScript("import('/assets/out/vs/workbench/workbench.web.main.internal.js').then(({commands}) => commands.executeCommand('workbench.action.toggleAutoSave'))");
-  await view.webContents.executeJavaScript("import('/assets/out/vs/workbench/workbench.web.main.internal.js').then(({commands}) => commands.executeCommand('editor.action.selectAll'))"); await view.webContents.debugger.sendCommand('Input.insertText', { text: 'export const recoveredFromCrash = true;\n' });
+  await replaceText('export const recoveredFromCrash = true;\n');
   await wait(() => view.webContents.executeJavaScript('!!document.querySelector(".tab.dirty")'), 'Dirty editor state missing');
   // VS Code debounces browser backups; allow its supported hot-exit mechanism to settle.
   await new Promise(resolve => setTimeout(resolve, 2500));
@@ -487,7 +477,10 @@ app.whenReady().then(async () => {
   const restored = await code.open(window.webContents.id, target); assert.equal(restored.ok, true);
   await window.webContents.executeJavaScript(`{const f=document.createElement('iframe');f.src=${JSON.stringify(opened.value.frameUrl)};f.sandbox='allow-scripts allow-same-origin';f.style='width:1100px;height:780px;border:0';document.querySelector('#editor').append(f);}`);
   view.webContents.executeJavaScript = async code => (await wait(()=>window.webContents.mainFrame.frames.find(f=>f.url===opened.value.frameUrl),'Restored frame missing')).executeJavaScript(code);
-  code.layout(window.webContents.id, target, { x: 60, y: 60, width: 1100, height: 780 });
+  await code.present(window.webContents.id, target, { visible: true, compact: false });
+  // The editor remembers its tabs only now and then. What was not saved is there in any case.
+  await wait(() => codeState?.phase === 'ready', 'The editor did not come back');
+  assert.equal((await code.openFile(window.webContents.id, target, { path: 'hello.ts' })).ok, true);
   await wait(() => view.webContents.executeJavaScript('document.querySelector(".monaco-editor")?.textContent.includes("recoveredFromCrash")'), 'Unsaved hot-exit buffer was not restored', 45_000);
   metrics.crashRecoveryMs = Math.round(performance.now() - restartAt);
   assert.equal(window.webContents.mainFrame.frames.filter(f=>f.url===opened.value.frameUrl).length, 1);
@@ -499,19 +492,19 @@ app.whenReady().then(async () => {
   await new Promise(resolve => setTimeout(resolve, 250));
   await view.webContents.capturePage().then(image => writeFile(join(process.cwd(), 'artifacts/code-workbench-smoke.png'), image.toPNG()));
   console.log('EDITOR_DOM', await view.webContents.executeJavaScript('document.body.innerText.slice(-2000)'));
-  const benchmarkSearch = new CodeSearch();
-  let at = performance.now(); await benchmarkSearch.filenames(workspace, { query: large ? 'module-11999' : 'hello' }); metrics.filenameColdMs = Math.round(performance.now() - at);
-  at = performance.now(); await benchmarkSearch.filenames(workspace, { query: large ? 'module-11998' : 'hello' }); metrics.filenameWarmMs = Math.round(performance.now() - at);
-  at = performance.now(); const firstPage = await benchmarkSearch.start(workspace, { query: 'export', limit: 2000 }); metrics.textFirstPageMs = Math.round(performance.now() - at); metrics.textFirstPageResults = firstPage.rows.length;
-  benchmarkSearch.cancel(workspace, firstPage.id); benchmarkSearch.onModuleDestroy();
+  const find = async (name, operation, body) => { const at = performance.now(), value = await ask(`${codePath}/${operation}`, { identity, ...body }); metrics[name] = Math.round(performance.now() - at); return value; };
+  assert.equal((await find('filenameColdMs', 'filenames', { query: large ? 'module-11999' : 'hello' })).paths?.length, 1);
+  await find('filenameWarmMs', 'filenames', { query: large ? 'module-11998' : 'hello' });
+  const firstPage = await find('textFirstPageMs', 'search', { query: 'export', limit: 2000 });
+  metrics.textFirstPageResults = firstPage.rows.length;
+  if (!firstPage.done) await ask(`${codePath}/search-cancel`, { identity, id: firstPage.id });
   metrics.processes = app.getAppMetrics().map(({ type, memory }) => ({ type, memory }));
   await writeFile(join(process.cwd(), 'artifacts/code-workbench-metrics.json'), JSON.stringify(metrics, null, 2));
   console.log('METRICS', JSON.stringify(metrics));
   await view.webContents.executeJavaScript("import('/assets/out/vs/workbench/workbench.web.main.internal.js').then(({commands}) => commands.executeCommand('workbench.action.toggleAutoSave'))");
   // Native save errors must stay visible inside VS Code and retain the buffer.
   rejectWrites = true;
-  await view.webContents.executeJavaScript("import('/assets/out/vs/workbench/workbench.web.main.internal.js').then(({commands}) => commands.executeCommand('editor.action.selectAll'))");
-  await view.webContents.debugger.sendCommand('Input.insertText', { text: 'export const retainedAfterSaveFailure = true;\n' });
+  await replaceText('export const retainedAfterSaveFailure = true;\n');
   await wait(() => view.webContents.executeJavaScript('document.querySelector(".notifications-toasts")?.textContent.includes("Failed to save")'), 'Auto-save failure did not show a native VS Code notification');
   await wait(() => view.webContents.executeJavaScript('(()=>{const toasts=document.querySelector(".notifications-toasts");return toasts?.classList.contains("visible") && toasts.getAnimations({subtree:true}).every(animation=>animation.playState!=="running");})()'), 'Save error toast did not become visible');
   assert.equal(await readFile(join(worktree, 'hello.ts'), 'utf8'), 'export const recoveredFromCrash = true;\n');
@@ -529,8 +522,7 @@ app.whenReady().then(async () => {
   }
   try { await code?.dispose(); } catch (cleanupError) { console.error('Editor cleanup failed', cleanupError.message); }
   stopRouting?.(); if (window && !window.isDestroyed()) window.destroy();
-  watches?.onModuleDestroy(); search?.onModuleDestroy(); server?.close(); server?.closeAllConnections();
-  await transfers?.onModuleDestroy().catch(() => undefined);
-  if (root) await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {});
+  server?.close(); server?.closeAllConnections();
+  await engine?.stop();
   clearTimeout(deadline); app.exit(1);
 });

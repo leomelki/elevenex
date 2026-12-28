@@ -1,7 +1,7 @@
 import { RemoteBrowserFiles } from './remote-files';
 import { RemoteWebAuthn } from './remote-webauthn';
 import type { WebAuthnBroker } from './webauthn-broker';
-import { RemoteBrowserStream } from './remote-stream';
+import { RemoteBrowserStream, RemoteBrowserTaken } from './remote-stream';
 import type { MachineBrowserHost } from "./host";
 import { remoteBrowserState } from "./remote-state";
 import {
@@ -10,7 +10,6 @@ import {
 } from "./remote-presentation";
 import { TaskBrowserNetwork } from "./network";
 import type { RemoteManager } from "../remote/manager";
-import { randomUUID } from "node:crypto";
 import {
   clipboard,
   screen,
@@ -27,11 +26,9 @@ import type {
   TaskBrowserSurface,
 } from "@elevenex/shared";
 import type { BackendClient } from "../backend-client/client";
-import type { BackendEndpoint } from "../backend-client/transport";
 import { requestBackendJson } from "../backend-client/transport";
-import { browserId, browserUrl, record } from "./validation";
+import { browserUrl, record } from "./validation";
 
-class RemoteBrowserConflict extends Error {}
 /** One task connection and state owner; displays never own another task or viewer lease. */
 export class RemoteTaskBrowser implements MachineBrowserHost {
   readonly engine = "machine";
@@ -43,11 +40,8 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
   private readonly ownerId: number;
   private readonly ownerWindow: BrowserWindow;
   private readonly network: TaskBrowserNetwork;
-  private readonly clientId = randomUUID();
   private state?: TaskBrowserState;
-  private token = "";
   private stream?: RemoteBrowserStream;
-  private lastHeartbeat = 0;
   private revision = 0;
   private serverRevision = -1;
   private connectionRevision = 0;
@@ -56,7 +50,6 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
   private connecting?: Promise<void>;
   private pendingCommands = 0;
   private idleDeadline = 0;
-  private disconnecting?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   private connection: NonNullable<TaskBrowserState["connection"]> = {
     phase: "idle",
@@ -109,7 +102,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
       changed: () => this.emit(),
       layout: async (tab, box) => {
         const revision = this.connectionRevision;
-        const key = this.state?.layoutLanes ? (tab ?? "panel") : "legacy",
+        const key = tab ?? "panel",
           sequence = (this.layoutSequences.get(key) ?? 0) + 1;
         this.layoutSequences.set(key, sequence);
         try {
@@ -161,10 +154,8 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     return this.detached.size > 0;
   }
   detachTab(tabId: string, window: BrowserWindow): void {
-    if (!this.state?.canDetach)
-      throw new Error("Update this machine to open browser tabs in windows.");
     if (
-      !this.state.tabs.some((tab) => tab.id === tabId) ||
+      !this.state?.tabs.some((tab) => tab.id === tabId) ||
       this.detached.has(tabId)
     )
       throw new Error("Browser tab changed");
@@ -181,9 +172,8 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     if (!view) return;
     view.destroy();
     this.detached.delete(tabId);
-    const key = this.state?.layoutLanes ? tabId : "legacy",
-      sequence = (this.layoutSequences.get(key) ?? 0) + 1;
-    this.layoutSequences.set(key, sequence);
+    const sequence = (this.layoutSequences.get(tabId) ?? 0) + 1;
+    this.layoutSequences.set(tabId, sequence);
     if (!this.reconnect && !this.disposed)
       void this.request("layout", {
         tabId,
@@ -221,64 +211,30 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
       surfaceEpoch: this.detached.get(tabId)?.epoch ?? state.surfaceEpoch,
     };
   }
-  private endpoint(endpoint: BackendEndpoint): BackendEndpoint {
-    return {
-      ...endpoint,
-      headers: { ...endpoint.headers, "x-elevenex-browser-view": this.token },
-    };
-  }
+  /** Everything goes over the one connection that also makes the browser ours. */
   private async request(
-    path: string,
+    method: Parameters<RemoteBrowserStream["request"]>[0],
     body?: unknown,
     timeout = 20000,
   ): Promise<unknown> {
     if (this.disposed) throw new Error("Remote browser closed");
+    if (!this.stream) throw new Error("Browser is not connected");
     const revision = this.connectionRevision;
-    if (this.stream && (path === 'command' || path === 'layout' || path === 'input')) {
-      const value = await this.stream.request(path, body, timeout);
-      if (revision !== this.connectionRevision) throw new Error('Browser connection changed');
-      return value;
-    }
-    const result = await this.client.execute(
-      this.ownerId,
-      this.scopeId,
-      null,
-      body !== undefined,
-      (endpoint, signal) =>
-        requestBackendJson(
-          this.endpoint(endpoint),
-          {
-            path:
-              "/api/desktop-browser/runtime/tasks/" + this.taskId + "/" + path,
-            ...(body === undefined ? {} : { method: "POST", body }),
-            limit: path === 'transfer' ? 100000 : 6 * 1024 * 1024,
-            conflictMessages: {
-              "browser-viewer-in-use":
-                "This task browser is active in another window. Close its browser panel, then reconnect here.",
-            },
-          },
-          signal,
-        ),
-      timeout,
-    );
+    const value = await this.stream.request(method, body, timeout);
     if (revision !== this.connectionRevision)
       throw new Error("Browser connection changed; reconcile before retrying");
-    if (
-      !result.ok &&
-      result.error.code === "http" &&
-      result.error.status === 409
-    )
-      throw new RemoteBrowserConflict(result.error.message);
+    return value;
+  }
+  /** The tabs, without starting a browser or taking it from whoever shows it. */
+  private async initial(): Promise<unknown> {
+    const result = await this.client.execute(this.ownerId, this.scopeId, null, false, (endpoint, signal) =>
+      requestBackendJson(endpoint, { path: `/api/desktop-browser/runtime/tasks/${this.taskId}/initial`, limit: 6 * 1024 * 1024 }, signal));
     if (!result.ok)
-      throw new Error(
-        result.error.code === "http" && result.error.status === 404
-          ? "This host needs a browser runtime update."
-          : "Browser connection interrupted. Inspect its state before retrying.",
-      );
+      throw new Error(result.error.code === "http" ? result.error.message : "Browser connection interrupted. Reconnecting…");
     return result.value;
   }
   async restore(): Promise<void> {
-    this.accept(await this.request("initial"));
+    this.accept(await this.initial());
     this.schedule();
   }
   async refresh(): Promise<void> {
@@ -291,7 +247,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     }
     this.connection = { phase: "idle" };
     this.reconnect = true;
-    this.accept(await this.request("initial"));
+    this.accept(await this.initial());
   }
   snapshot(): TaskBrowserState {
     if (!this.state) throw new Error("Browser is connecting");
@@ -314,7 +270,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     };
   }
   private accept(value: unknown): void {
-    if (this.disposed || record(value)["unchanged"] === true) return;
+    if (this.disposed) return;
     const state = remoteBrowserState(value, this.scopeId, this.taskId);
     if (state.revision < this.serverRevision) return;
     if (this.serverRevision >= 0 && state.revision === this.state?.revision) return;
@@ -323,7 +279,6 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     this.webAuthn?.sync(state.webAuthnRequest);
     for (const key of this.layoutSequences.keys())
       if (
-        key !== "legacy" &&
         key !== "panel" &&
         !state.tabs.some((tab) => tab.id === key)
       )
@@ -351,22 +306,17 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     }
   }
   private async runCommand(input: TaskBrowserCommand): Promise<TaskBrowserState> {
-    if (input.kind === 'recover' && !this.state?.canRecover)
-      throw new Error('Update the task machine to force reload a page.');
     await this.ensureConnection(true);
     if (this.disposed || this.reconnect || !this.selected())
       throw new Error(this.connection.message ?? 'Browser is not connected. Reconnect before trying again.');
     if (input.kind === 'choose-files' || input.kind === 'save-download') {
-      if (!this.state?.workflows) throw new Error('Update the task machine to transfer browser files.');
-      const workflow = this.state.tabs.find(tab => tab.id === input.tabId)?.workflows?.find(item => item.id === input.requestId);
+      const workflow = this.state?.tabs.find(tab => tab.id === input.tabId)?.workflows?.find(item => item.id === input.requestId);
       if (!workflow || (input.kind === 'choose-files' ? workflow.kind !== 'upload' : workflow.kind !== 'download')) throw new Error('Site request changed');
       await this.files.run(input.tabId, workflow);
       this.accept(await this.request('state'));
       return this.snapshot();
     }
-    if ((input.kind === 'dialog-response' || input.kind === 'cancel-workflow') && !this.state?.workflows) throw new Error('Update the task machine to answer site requests.');
     if (input.kind === 'move-tab') {
-      if (!this.state?.canReorder) throw new Error('Update the task machine to reorder browser tabs.');
       // Ordering does not change any document, viewport or driver generation.
       this.accept(await this.request('command', input, 200000));
       return this.snapshot();
@@ -384,12 +334,6 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
         throw new Error("Task changed");
       await shell.openExternal(actual);
       return this.snapshot();
-    }
-    // New hosts tag documents and restart their encoder only when needed.
-    // Strict older hosts retain the conservative presentation reset.
-    if (!this.state?.tabs.every(tab => tab.displayEpoch !== undefined)) {
-      this.panel.reset();
-      for (const view of this.detached.values()) view.reset();
     }
     this.accept(await this.request("command", input, 200000));
     this.pump();
@@ -507,22 +451,20 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     return this.connecting;
   }
   private async establish(): Promise<void> {
-    await this.disconnecting;
     if (this.disposed || !this.selected()) return;
     this.connection = { phase: "connecting", message: "Connecting browser…" };
-    const reply = record(
-      await this.request("connect", { clientId: this.clientId, ...(this.authenticator && this.state?.webAuthn ? { webAuthn: { platform: await this.authenticator.platformAvailable(this.ownerWindow) } } : {}) }),
-    );
-    if (this.disposed) return;
     this.connectionRevision++;
     this.serverRevision = -1;
-    this.token = browserId(reply["token"]);
+    this.layoutSequences.clear();
     this.panel.reset();
     for (const view of this.detached.values()) view.reset();
-    this.connection = { phase: "connecting", message: "Connecting browser…" };
     this.reconnect = true;
-    this.accept(reply["state"]);
-    if (this.state?.streamVersion === 1) await this.openStream();
+    await this.openStream();
+    // The engine says what the browser shows as soon as it is ours.
+    this.accept(await this.request("state"));
+    if (this.authenticator)
+      await this.request("authenticators", { platform: await this.authenticator.platformAvailable(this.ownerWindow) });
+    if (this.disposed) return;
     this.reconnect = false;
     this.connection = { phase: 'ready' };
     this.emit();
@@ -537,49 +479,28 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     // ensureConnection already coalesces callers. A closing socket for an old
     // viewer must never satisfy a new viewer's open request.
     void this.client.execute(this.ownerId, this.scopeId, null, false, async (endpoint, signal) => {
-      const stream = new RemoteBrowserStream(endpoint, this.taskId, this.token, signal, value => {
+      const stream = new RemoteBrowserStream(endpoint, this.taskId, signal, value => {
         if (!this.disposed && revision === this.connectionRevision) this.accept(value);
       });
       this.stream = stream;
       await stream.opened;
       opened();
       await stream.closed;
-    }, null).then(() => {
-      rejected(new Error('Browser stream interrupted'));
-      if (!this.disposed && revision === this.connectionRevision && !this.reconnect) this.fail();
+      return stream.taken;
+    }, null).then(ended => {
+      const error = ended.ok && ended.value ? new RemoteBrowserTaken('This browser is shown in another window or on another device now. Open it here again to continue.') : undefined;
+      rejected(error ?? new Error('Browser stream interrupted'));
+      if (!this.disposed && revision === this.connectionRevision && !this.reconnect) this.fail(error);
     });
     await ready;
   }
+  /** Tries again while somebody wants to see the browser. */
   private schedule(): void {
     if (!this.disposed)
-      this.timer = setTimeout(
-        () => {
-          void this.poll();
-        },
-        this.stream ? 3000 : this.state?.tabs.some((tab) => tab.driver === "agent") ? 300 : 1200,
-      );
-  }
-  private async poll(): Promise<void> {
-    const revision = this.connectionRevision;
-    try {
-      if (
-        this.selected() &&
-        (this.visible() || this.pendingCommands > 0) &&
-        this.connection.phase !== "blocked"
-      ) {
-        if (this.reconnect) void this.ensureConnection();
-        else if (this.stream) {
-          if (Date.now() - this.lastHeartbeat >= 3000) {
-            this.lastHeartbeat = Date.now();
-            await this.stream.request('ping');
-          }
-        } else this.accept(await this.request("state?after=" + this.serverRevision));
-      }
-    } catch (error) {
-      if (revision === this.connectionRevision) this.fail(error);
-    } finally {
-      this.schedule();
-    }
+      this.timer = setTimeout(() => {
+        void this.ensureConnection(this.pendingCommands > 0);
+        this.schedule();
+      }, 1200);
   }
   private fail(error?: unknown): void {
     this.webAuthn?.cancel();
@@ -588,7 +509,7 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     this.stream?.destroy();
     this.stream = undefined;
     this.connection =
-      error instanceof RemoteBrowserConflict
+      error instanceof RemoteBrowserTaken
         ? { phase: "blocked", message: error.message }
         : {
             phase: "connecting",
@@ -620,86 +541,8 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     "scopeId" | "taskId" | "tabId" | "streamId"
   > | null> {
     const revision = this.connectionRevision;
-    if (this.stream) {
-      const frame = await this.stream.frames.next(tabId, after, requestId,
-        this.state?.videoStream === 'h264' ? this.state.videoWindow ?? 3 : undefined);
-      return revision === this.connectionRevision ? frame : null;
-    }
-    const result = await this.client.execute(
-      this.ownerId,
-      this.scopeId,
-      requestId,
-      false,
-      async (endpoint, signal) => {
-        const response = await fetch(
-          new URL(
-            "/api/desktop-browser/runtime/tasks/" +
-              this.taskId +
-              "/frame?tabId=" +
-              encodeURIComponent(tabId) +
-              "&after=" +
-              after,
-            endpoint.url,
-          ),
-          {
-            headers: this.endpoint(endpoint).headers,
-            signal,
-            redirect: "error",
-            cache: "no-store",
-          },
-        );
-        if (response.status === 204) return null;
-        if (!response.ok || !response.body)
-          throw new Error("Remote page frame unavailable");
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        const reader = response.body.getReader();
-        try {
-          for (;;) {
-            const part = await reader.read();
-            if (part.done) break;
-            size += part.value.byteLength;
-            if (size > 3001024) throw new Error("Remote frame too large");
-            chunks.push(part.value);
-          }
-        } finally {
-          await reader.cancel().catch(() => undefined);
-        }
-        const body = Buffer.concat(chunks);
-        if (body.length < 5) throw new Error("Invalid remote frame");
-        const length = body.readUInt32BE(0);
-        if (length > 1024 || length + 4 >= body.length)
-          throw new Error("Invalid remote frame");
-        const metadata = record(
-          JSON.parse(body.subarray(4, 4 + length).toString("utf8")),
-        );
-        if (metadata['displayEpoch'] !== undefined && (!Number.isSafeInteger(metadata['displayEpoch']) || Number(metadata['displayEpoch']) < 1)) throw new Error('Invalid remote frame epoch');
-        if (
-          !Number.isSafeInteger(metadata["sequence"]) ||
-          Number(metadata["sequence"]) <= after ||
-          typeof metadata["width"] !== "number" ||
-          !Number.isFinite(metadata["width"]) ||
-          typeof metadata["height"] !== "number" ||
-          !Number.isFinite(metadata["height"]) ||
-          Number(metadata["width"]) < 1 ||
-          Number(metadata["height"]) < 1 ||
-          Number(metadata["width"]) > 16384 ||
-          Number(metadata["height"]) > 16384
-        )
-          throw new Error("Invalid remote frame dimensions");
-        return {
-          sequence: Number(metadata["sequence"]),
-          width: Number(metadata["width"]),
-          height: Number(metadata["height"]),
-          ...(metadata['displayEpoch'] === undefined ? {} : { displayEpoch: Number(metadata['displayEpoch']) }),
-          jpeg: new Uint8Array(body.subarray(4 + length)),
-        };
-      },
-      25000,
-    );
-    if (revision !== this.connectionRevision || this.disposed) return null;
-    if (!result.ok) throw new Error("Browser frame interrupted");
-    return result.value;
+    const frame = await this.stream?.frames.next(tabId, after, requestId, this.state?.videoWindow);
+    return frame && revision === this.connectionRevision ? frame : null;
   }
   maintain(): void {
     if (this.client.state(this.ownerId).scope?.id !== this.scopeId) {
@@ -736,10 +579,6 @@ export class RemoteTaskBrowser implements MachineBrowserHost {
     this.reconnect = true;
     this.stream?.destroy();
     this.stream = undefined;
-    this.disconnecting = this.request("disconnect", {}).then(
-      () => undefined,
-      () => undefined,
-    );
   }
   destroy(): void {
     if (this.disposed) return;

@@ -26,14 +26,14 @@ export function serveDesktop(stream: Duplex, backend: BackendManager): void {
   stream.resume();
   void backend.start().then(status => {
     if (stream.destroyed) return;
-    const access = backend.codeAccess();
+    const access = backend.key();
     if (status.phase !== 'ready' || !access || !/^[a-f0-9]{64}$/.test(access)) return wire.close();
     const endpoint = new URL(status.url);
     if (endpoint.protocol !== 'http:' || endpoint.hostname !== '127.0.0.1' || !endpoint.port) return wire.close();
     const port = Number(endpoint.port);
     const current = () => {
       const state = backend.snapshot();
-      return state.phase === 'ready' && state.url === status.url && backend.codeAccess() === access;
+      return state.phase === 'ready' && state.url === status.url && backend.key() === access;
     };
     if (!current()) return wire.close();
     wire.off('message', premature);

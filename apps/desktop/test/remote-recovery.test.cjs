@@ -294,7 +294,7 @@ test('a layout saved by another desktop build resets that layout without hiding 
   t.after(() => rm(root, { recursive: true, force: true }));
   const path = join(root, 'settings.json');
   const host = { id: 'host-1', name: 'Build box', host: 'build-box' };
-  const workspace = { panel: 'changes', panelOpen: true, wideReview: false, closed: false, focused: false, filter: null, projectCursor: null, taskCursor: null };
+  const workspace = { panel: 'changes', panelOpen: true, wideReview: false, closed: false, filter: null };
   const context = { ...emptyContext(), projectId: 4 };
   const window = { selection: { kind: 'remote', hostId: host.id }, connect: false, forwards: {}, contexts: {
     local: { ...context, workspace },

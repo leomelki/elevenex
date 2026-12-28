@@ -171,10 +171,12 @@
         [files]="files()"
         [filesTotal]="filesTotal()"
         [diff]="filesDiff()"
+        [note]="changesNote()"
+        [action]="files().length || reviewAvailable() ? 'Review' : ''"
         (openFile)="openFile.emit($event); reviewFile.emit($event)"
         (review)="review.emit()"
       /><ex-turn-acts [actions]="actions()" (action)="action.emit($event)" />
-      @if (!files().length && reviewAvailable()) {
+      @if (!files().length && !changesNote() && reviewAvailable()) {
         <button exButton variant="secondary" size="sm" (click)="review.emit()">
           Review
         </button>

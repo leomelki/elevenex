@@ -5,7 +5,6 @@ import type { BackendClient } from './client';
 import type { DesktopClientSessions } from './client-sessions';
 import { forwardBackendRequest, type GatewayRequest } from './gateway-fetch';
 import { BackendRequestError } from './transport';
-import { legacyRoute } from './legacy-routes';
 
 const maxUploadBytes = 2 * 1024 * 1024;
 const maxReplyBytes = 28 * 1024 * 1024;
@@ -30,7 +29,6 @@ export class BackendGateway {
     private readonly client: BackendClient,
     private readonly trusted: TrustedSender,
     private readonly shellOrigin: string,
-    private readonly checkScope: (window: number, scope: string) => number | undefined,
     private readonly taskFinished: (window: number, scope: string, taskId: number) => void,
     private readonly sessions: Pick<DesktopClientSessions, 'resolve' | 'reject' | 'dispose'>,
   ) {}
@@ -47,7 +45,7 @@ export class BackendGateway {
     if (!scope || !pathname) return false;
     const path = pathname + url.search;
     // Only canonical relative API addresses can enter the client namespace.
-    // The engine owns method, resource and role policy on supported versions.
+    // The engine decides which of them this window's credential may use.
     if (!/^\/api\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(pathname) ||
         path.length > 64 * 1024) return false;
     // The browser client sends JSON strings only. Never accept file, blob or
@@ -58,7 +56,7 @@ export class BackendGateway {
       bytes += part.bytes.byteLength;
       if (method === 'GET' || bytes > maxUploadBytes) return false;
     }
-    const stream = method === 'GET' && pathname.endsWith('/chat/events');
+    const stream = method === 'GET' && pathname.endsWith('/events');
     const result = this.client.lease(webContentsId, scope, stream ? 'stream' : 'http');
     if (!result.ok) return false;
     const lease = result.value;
@@ -88,24 +86,9 @@ export class BackendGateway {
     try {
       const session = await this.sessions.resolve(window, scope);
       if (lease.signal.aborted) return Response.error();
-      // Only a positively identified older engine may use native credentials.
-      const legacy = session ? undefined : legacyRoute(entry.method, new URL(entry.path, BACKEND_ORIGIN));
-      if (!session && (!legacy || entry.uploadBytes > legacy.bodyLimit)) {
-        lease.release();
-        return new Response(null, { status: 403 });
-      }
-      // Legacy engines cannot enforce the read-only, task-bound review role.
-      if (legacy) {
-        const boundTask = this.checkScope(window, scope);
-        if (boundTask !== undefined && entry.path !== '/api/info' && legacy.reviewTaskId !== boundTask) {
-          lease.release();
-          return new Response(null, { status: 403 });
-        }
-      }
-      const response = await forwardBackendRequest(request, {
-        ...entry, session, responseLimit: legacy?.responseLimit ?? maxReplyBytes,
-      }, this.shellOrigin, taskId => this.taskFinished(window, scope, taskId));
-      if (session && response.status === 401) this.sessions.reject(window, scope, session);
+      const response = await forwardBackendRequest(request, { ...entry, session, responseLimit: maxReplyBytes },
+        this.shellOrigin, taskId => this.taskFinished(window, scope, taskId));
+      if (response.status === 401) this.sessions.reject(window, scope, session);
       return response;
     } catch (error) {
       lease.release();

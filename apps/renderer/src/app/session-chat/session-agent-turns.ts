@@ -31,7 +31,7 @@ interface TurnEntries {
   readonly entries: readonly SessionAgentTurnEntry[];
 }
 
-function indexRuntime(work: AgentState['work'], turns: readonly TurnEntries[]): Runtime {
+function indexRuntime(work: AgentState['work'] | undefined, turns: readonly TurnEntries[]): Runtime {
   const native = new Map<string, SessionChatBackgroundWork>(), recent = new Map<string, SessionChatWorkEvent>();
   for (const item of work?.running ?? []) {
     if (item.agentId) native.set(item.agentId, item);
@@ -39,7 +39,6 @@ function indexRuntime(work: AgentState['work'], turns: readonly TurnEntries[]): 
   }
   for (const item of work?.recent ?? []) {
     if (item.agentId) recent.set(item.agentId, item);
-    if (item.parentToolUseId) recent.set(item.parentToolUseId, item);
   }
   const references = new Map<number, SessionAgentReference>();
   const nativeOutcomes = new Map<string, NativeOutcome>();
@@ -198,7 +197,7 @@ function cardFor(launch: Launch, operations: readonly SessionAgentTurnEntry[], q
     const status = work?.status ?? (recentFirst ? recent?.agentStatus : received?.status) ?? recent?.agentStatus ??
       (failed ? 'error' : reported ?? (live ? 'pending' : 'unavailable'));
     return {
-      id: key, title: work?.title || operation.title || work?.label || 'Agent',
+      id: key, title: work?.title || operation.title || 'Agent',
       source: 'native',
       status, selection: operation.identity || state?.provider ? {
         provider: operation.identity?.provider ?? state?.provider ?? 'agent',
@@ -401,9 +400,9 @@ function project(source: ChatExchange, runtime: Runtime, state: AgentState | nul
 export class SessionAgentTurnProjection {
   private readonly cache = new WeakMap<ChatExchange, { signature?: string; exchange: ChatExchange; context: object }>();
   private readonly stepEntries = new WeakMap<readonly WorkStep[], readonly SessionAgentTurnEntry[]>();
-  private indexed?: { work: AgentState['work']; turns: readonly TurnEntries[]; runtime: Runtime };
+  private indexed?: { work: AgentState['work'] | undefined; turns: readonly TurnEntries[]; runtime: Runtime };
   private context?: { runtime: Runtime; provider: AgentState['provider'] | undefined; delegation: AgentState['delegation'];
-    inspection: AgentState['nativeAgentInspection']; taskId?: number };
+    inspection: boolean; taskId?: number };
 
   project(exchanges: readonly ChatExchange[], state: AgentState | null, taskId?: number): readonly ChatExchange[] {
     const turns: TurnEntries[] = [];
@@ -428,7 +427,7 @@ export class SessionAgentTurnProjection {
       }) ? previous : { work, turns, runtime: indexRuntime(work, turns) };
     this.indexed = indexed;
     const runtime = indexed.runtime, current = this.context;
-    const provider = state?.provider, delegation = state?.delegation, inspection = state?.nativeAgentInspection;
+    const provider = state?.provider, delegation = state?.delegation, inspection = state?.nativeAgentInspection ?? false;
     const context = current && current.runtime === runtime && current.provider === provider &&
       current.delegation === delegation && current.inspection === inspection && current.taskId === taskId
       ? current : { runtime, provider, delegation, inspection, taskId };

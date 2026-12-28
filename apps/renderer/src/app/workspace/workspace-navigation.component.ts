@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, input, linkedSignal, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { CdkMenuTrigger } from '@angular/cdk/menu';
 import { ProjectMenuComponent, type ProjectMenuAction } from '../projects';
+import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 import { StatusSummaryComponent, TaskGroupComponent, TaskListComponent, type TaskSession } from '../tasks';
 import { ButtonComponent, IconButtonComponent, IconComponent, KbdComponent, TooltipDirective } from '../ui';
 import { SidebarPreferencesService } from './sidebar-preferences.service';
@@ -24,7 +25,7 @@ export class WorkspaceNavigationComponent {
   private readonly destroy = inject(DestroyRef);
   private restoreFocusFrame?: number;
   constructor() {
-    this.destroy.onDestroy(() => { if (this.restoreFocusFrame !== undefined) cancelAnimationFrame(this.restoreFocusFrame); });
+    this.destroy.onDestroy(() => { if (this.restoreFocusFrame !== undefined) cancelAnimationFrame(this.restoreFocusFrame); clearTimeout(this.copyTimer); });
   }
   protected readonly preferences = inject(SidebarPreferencesService);
   protected readonly store = inject(WorkspaceStore);
@@ -52,6 +53,18 @@ export class WorkspaceNavigationComponent {
       const row = selected?.taskId === taskId ? this.root.querySelector<HTMLButtonElement>(`[data-task-id="${taskId}"] [data-session-id="${selected.sessionId}"] .select`) : null;
       (row ?? this.root.querySelector<HTMLButtonElement>(`[data-task-id="${taskId}"] header .toggle`))?.focus({ preventScroll: true });
     }, { injector: this.injector });
+  }
+  /** The folder that was copied last, for as long as that is said. */
+  protected readonly copiedPath = signal<string | null>(null);
+  private copyTimer?: ReturnType<typeof setTimeout>;
+  private readonly bridge = inject(ELEVENEX_BRIDGE);
+  protected async copyPath(path: string): Promise<void> {
+    try { await this.bridge.writeClipboardText(path); }
+    catch { this.store.error.set('The folder path could not be copied.'); return; }
+    if (this.destroy.destroyed) return;
+    this.copiedPath.set(path);
+    clearTimeout(this.copyTimer);
+    this.copyTimer = setTimeout(() => this.copiedPath.set(null), 1800);
   }
   protected async restoreSession(intent: { readonly taskId: string; readonly session: TaskSession }): Promise<void> {
     const scope = this.store.scopeId(), origin = this.root.ownerDocument.activeElement;

@@ -11,7 +11,11 @@ import { terminalFontFamily } from './terminal-metrics';
 
 export { prepareTerminalFonts } from './terminal-metrics';
 
-/** DOM/ANSI ownership only. No transport, process or Angular output subscriptions. */
+/**
+ * What a terminal looks like: xterm.js, its element and its theme. The engine
+ * answers the questions that programs ask a terminal, and decides on the size:
+ * a view only says what would fit.
+ */
 export class TerminalSurface {
   readonly terminal: Terminal;
   readonly localEcho: TerminalLocalEcho;
@@ -25,18 +29,19 @@ export class TerminalSurface {
   private cellRenderer?: TerminalCellRenderer;
   private disposed = false;
   private readonly writes = new Set<() => void>();
-  private replaying = false;
-  private fitting = false;
+  /** Its program has ended, so the last screen may be arranged to fit. */
+  private ended = false;
   private searchPosition = -1;
   private query = "";
   private commandMarkers: IMarker[] = [];
   private navigationMarker?: IMarker;
   private navigationViewport?: number;
-  sequence = 0;
+  /** What is on screen: the output of which program, up to which byte. */
+  at = 0;
   generation: string | null = null;
   constructor(
     input: (data: string) => boolean | void,
-    private readonly resized: (cols: number, rows: number) => void,
+    private readonly fits: (size: TaskTerminalSize) => void,
     private readonly retainStyles: () => TerminalStyleLease,
     private readonly interaction: { readonly binary?: (data: string) => void; readonly focused?: () => void } = {},
   ) {
@@ -68,27 +73,22 @@ export class TerminalSurface {
         if (viewport !== this.terminal.buffer.active.baseY) this.localEcho.suspend();
         if (viewport !== this.navigationViewport) this.navigationMarker = undefined;
       }),
-      this.terminal.onResize((size) => {
-        this.localEcho.suspend();
-        if (!this.replaying) resized(size.cols, size.rows);
-      }),
+      this.terminal.onResize(() => this.localEcho.suspend()),
       this.terminal.parser.registerOscHandler(52, () => true),
     );
-    // Stream terminals have one server-side protocol responder, including when
-    // hidden. Public parser hooks consume queries in views without duplicating
-    // CPR/DA/DECRQSS responses or leaking a speculative cursor to the PTY.
+    // The engine answers, also when nobody looks. An answer from here would be
+    // a second one, and could give away a cursor that is only predicted.
     for (const id of [
       { final: 'n' }, { prefix: '?', final: 'n' }, { final: 'c' },
       { prefix: '>', final: 'c' }, { prefix: '=', final: 'c' },
       { intermediates: '$', final: 'p' }, { prefix: '?', intermediates: '$', final: 'p' },
       { final: 't' },
-    ]) this.disposers.push(this.terminal.parser.registerCsiHandler(id, () => this.serverProtocol));
-    this.disposers.push(this.terminal.parser.registerDcsHandler({ intermediates: '$', final: 'q' }, () => this.serverProtocol));
-    // Headless xterm has no theme and ignores OSC color queries. Its CPR lets
-    // termenv fall back immediately; a later view color reply would reach gh's
-    // prompt as keyboard input. Consume query sequences, retaining color sets.
+    ]) this.disposers.push(this.terminal.parser.registerCsiHandler(id, () => true));
+    this.disposers.push(this.terminal.parser.registerDcsHandler({ intermediates: '$', final: 'q' }, () => true));
+    // Colours may be set but not asked for: nobody waits for the answer any
+    // more, and it would arrive as something typed.
     for (const id of [4, 10, 11, 12]) {
-      this.disposers.push(this.terminal.parser.registerOscHandler(id, data => this.serverProtocol && data.split(';').includes('?')));
+      this.disposers.push(this.terminal.parser.registerOscHandler(id, data => data.split(';').includes('?')));
     }
     this.terminal.attachCustomKeyEventHandler((event) => {
       if (event.type === 'keydown' && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey &&
@@ -111,11 +111,8 @@ export class TerminalSurface {
       return true;
     });
   }
-  private serverProtocol = false;
-  setServerProtocol(enabled: boolean): void { this.serverProtocol = enabled; }
-  attach(container: HTMLElement, enabled: boolean, replay = false): void {
+  attach(container: HTMLElement): void {
     if (this.disposed) return;
-    this.replaying = replay;
     if (!this.mounted) {
       const lease = this.retainStyles();
       try {
@@ -137,7 +134,6 @@ export class TerminalSurface {
       }
     } else if (this.terminal.element) container.append(this.terminal.element);
     this.detachObservers();
-    this.terminal.options.disableStdin = !enabled;
     this.applyTheme();
     this.cellRenderer?.attach();
     this.themeObserver = new MutationObserver(() => this.applyTheme());
@@ -163,83 +159,60 @@ export class TerminalSurface {
   focus(): void {
     this.terminal.focus();
   }
+  setEnded(ended: boolean): void {
+    if (this.ended === ended) return;
+    this.ended = ended;
+    this.fit();
+  }
   fit(): void {
     if (this.resizeFrame !== undefined) return;
     this.resizeFrame = requestAnimationFrame(() => {
       this.resizeFrame = undefined;
-      void this.fitVisible();
+      if (this.disposed || !this.terminal.element?.isConnected || !this.terminal.element.offsetWidth) return;
+      const room = this.fitAddon.proposeDimensions();
+      if (!room) return;
+      const size = { cols: Math.max(2, Math.min(500, room.cols)), rows: Math.max(1, Math.min(300, room.rows)) };
+      if (this.ended) void this.arrange(size);
+      else this.fits(size);
     });
   }
-  private async fitVisible(): Promise<void> {
-    if (this.fitting) return;
-    this.fitting = true;
-    try {
-      if (
-        this.disposed ||
-        this.replaying ||
-        !this.terminal.element?.isConnected ||
-        !this.terminal.element.offsetWidth
-      )
-        return;
-      let size = this.fitAddon.proposeDimensions();
-      if (size) {
-        let cols = Math.max(2, Math.min(500, size.cols)),
-          rows = Math.max(1, Math.min(300, size.rows));
-        if (this.terminal.cols !== cols || this.terminal.rows !== rows) {
-          // Rollback must finish before reflow; onResize would be too late.
-          // A no-op fit must leave the prediction epoch intact.
-          this.localEcho.suspend(); await this.writeChunk('');
-          if (this.disposed || this.replaying || !this.terminal.element?.isConnected) return;
-          size = this.fitAddon.proposeDimensions();
-          if (!size) return;
-          cols = Math.max(2, Math.min(500, size.cols)); rows = Math.max(1, Math.min(300, size.rows));
-          this.terminal.resize(cols, rows);
-        }
-        else this.resized(cols, rows);
-      }
-    } finally { this.fitting = false; }
+  private async arrange({ cols, rows }: TaskTerminalSize): Promise<void> {
+    if (this.terminal.cols === cols && this.terminal.rows === rows) return;
+    // What was predicted has to be gone before lines are wrapped anew.
+    this.localEcho.suspend();
+    await this.write(new Uint8Array());
+    if (!this.disposed) this.terminal.resize(cols, rows);
   }
-  async write(data: string, size?: TaskTerminalSize, more = false,
-    starts: readonly { readonly id: number; readonly at: number }[] = [], from = this.sequence): Promise<void> {
+  /** Draw output that was printed at `size` and follows what is on screen. */
+  async draw(data: Uint8Array, size: TaskTerminalSize, commands: readonly (readonly [id: number, at: number])[] = []): Promise<void> {
     if (this.disposed) return;
-    if (size) {
-      // Replay with the producer's grid, including across output pages. Local
-      // fitting resumes after catch-up; historical resizes must never reach the PTY.
-      this.replaying = true;
-      if (this.terminal.cols !== size.cols || this.terminal.rows !== size.rows) {
-        this.localEcho.suspend(); await this.writeChunk('');
-        if (this.disposed) return;
-        this.terminal.resize(size.cols, size.rows);
-      }
-    }
+    await this.arrange(size);
     let written = 0;
-    for (const start of starts) {
-      const end = start.at - from;
+    for (const [, start] of commands) {
+      const end = start - this.at;
       if (end <= written || end > data.length) continue;
-      await this.writeChunk(data.slice(written, end));
+      await this.write(data.subarray(written, end));
       if (this.disposed) return;
       const marker = this.terminal.registerMarker();
       if (marker) this.commandMarkers.push(marker);
       written = end;
     }
-    await this.writeChunk(data.slice(written));
+    // Also when there is nothing new: what is on screen has to be real when this returns.
+    await this.write(data.subarray(written));
     this.commandMarkers = this.commandMarkers.filter(marker => !marker.isDisposed);
     while (this.commandMarkers.length > 200) this.commandMarkers.shift()!.dispose();
-    if (!this.disposed && this.replaying && !more) {
-      this.replaying = false;
-      this.fit();
-    }
   }
-  private async writeChunk(data: string): Promise<void> {
+  private async write(data: Uint8Array): Promise<void> {
     if (this.disposed) return;
-    const output = this.localEcho.beforeOutput() + data;
+    const predicted = this.localEcho.beforeOutput();
+    if (predicted) this.terminal.write(predicted);
     await new Promise<void>(resolve => {
       const complete = () => { this.writes.delete(complete); resolve(); };
       this.writes.add(complete);
-      this.terminal.write(output, complete);
+      this.terminal.write(data, complete);
     });
   }
-  /** Navigate server-authenticated command starts; xterm markers follow reflow. */
+  /** To the start of another command's output, as the shell reported it. */
   navigateCommand(backwards: boolean): boolean {
     const markers = this.commandMarkers.filter(marker => !marker.isDisposed);
     if (!markers.length || this.terminal.buffer.active.type !== 'normal') return false;
@@ -266,15 +239,8 @@ export class TerminalSurface {
     // Queue RIS behind any in-flight drawing; a synchronous reset would allow
     // already queued speculative writes to paint into the replacement buffer.
     this.terminal.write('\x1bc');
-    this.sequence = 0;
+    this.at = 0;
     this.searchPosition = -1;
-  }
-  context(): string {
-    const buffer = this.terminal.buffer.active;
-    const lines: string[] = [];
-    for (let row = Math.max(0, buffer.length - 80); row < buffer.length; row++)
-      lines.push(buffer.getLine(row)?.translateToString(true) ?? "");
-    return lines.join("\n").trim().slice(-8000);
   }
   search(
     query: string,

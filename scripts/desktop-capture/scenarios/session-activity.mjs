@@ -9,8 +9,8 @@ export default async function* (capture) {
   const ago = ms => new Date(Date.now() - ms).toISOString();
   const work = () => ({
     running: [
-      { id: 'task:reviewer', kind: 'agent', label: 'Review concurrency boundary · Explore', detail: 'Reading src/payments/retry-claims.ts', startedAt: ago(4 * 60_000 + 12_000), stoppable: true, orphaned: false, tokens: 18_400, toolUses: 9 },
-      { id: 'task:watch', kind: 'task', label: 'pnpm test --watch payments', detail: 'Last used Bash', startedAt: ago(41 * 60_000), stoppable: true, orphaned: true },
+      { id: 'task:reviewer', kind: 'agent', status: 'running', background: true, title: 'Review concurrency boundary · Explore', detail: 'Reading src/payments/retry-claims.ts', startedAt: ago(4 * 60_000 + 12_000), stoppable: true, tokens: 18_400, toolUses: 9 },
+      { id: 'task:watch', kind: 'task', status: 'running', background: true, title: 'pnpm test --watch payments', detail: 'Last used Bash', startedAt: ago(41 * 60_000), stoppable: true },
     ],
     recent: [
       { id: 'hook:fmt', kind: 'hook', tone: 'danger', title: 'PostToolUse:Edit hook failed', detail: 'exit 2\nprettier: src/payments/client.ts: SyntaxError: Unexpected token (42:7)', at: ago(90_000) },
@@ -75,7 +75,7 @@ export default async function* (capture) {
     assert.equal(panel.role, 'dialog');
     assert.deepEqual(panel.sections, ['Running 2', 'Recent']);
     assert.deepEqual(panel.stops, ['Stop Review concurrency boundary · Explore', 'Stop pnpm test --watch payments']);
-    assert.equal(panel.orphan, true);
+    assert.equal(panel.orphan, false);
     assert.deepEqual(panel.events, ['PostToolUse:Edit hook failed', 'Update API notes finished', 'Context compacted']);
     yield { name: theme + '-activity-panel', inspect: ['.cdk-overlay-container .panel', 'ex-composer'] };
 

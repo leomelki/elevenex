@@ -16,6 +16,8 @@ import { taskPath, TRANSFER_MAX_FILE, TransferError, type TransferDialogs } from
 import { uploadFile } from './upload';
 import { externalLinkUrl, HtmlPreview } from './html-preview';
 
+/** Why the engine may say that this task has no checkout to work in, or another one. */
+const workspaceGone = new Set(['workspace-changed', 'task-preparing', 'task-closing', 'task-closed', 'task-needs-attention', 'folder-missing', 'root-changed']);
 const MIME: Readonly<Record<string, string>> = { '.js': 'text/javascript', '.json': 'application/json', '.css': 'text/css', '.html': 'text/html', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.txt': 'text/plain' };
 /** A private session-local HTTPS handler, not an Internet or loopback listener. */
 export class CodeProtocol {
@@ -257,14 +259,19 @@ export class CodeProtocol {
     const mutation = ['write', 'mkdir', 'rename', 'delete'].includes(op);
     if (mutation && (reset || input['transportRevision'] !== transportRevision)) return Response.json({ error: 'workspace-changed' }, { status: 409, headers });
     const result = await this.client.execute(this.windowId, scopeId, mutation || ['filenames', 'search', 'search-page'].includes(op) ? null : `code:${this.workspace.identity}:${op}:${JSON.stringify(input)}`, mutation, async (endpoint, signal) => {
-      const value = await requestBackendJson(endpoint, { path: `/api/code-workspaces/${this.target.taskId}/${op}`, method: 'POST', body: { ...input, identity: generation, ...(op === 'changes' && reset ? { after: 0 } : {}) }, limit: op === 'read' ? 12 * 1024 * 1024 : 256 * 1024, conflictMessages: { 'file-conflict': 'File changed on disk.', 'file-changing': 'File is changing.', 'target-exists': 'Destination already exists.', 'workspace-changed': 'Task workspace changed.', 'workspace-unavailable': 'Task workspace is unavailable.' } }, signal);
+      const value = await requestBackendJson(endpoint, { path: `/api/code-workspaces/${this.target.taskId}/${op}`, method: 'POST', body: { ...input, identity: generation, ...(op === 'changes' && reset ? { after: 0 } : {}) }, limit: op === 'read' ? 12 * 1024 * 1024 : 256 * 1024 }, signal);
       return reply(op, value);
     }, 30_000, ['filenames', 'search', 'search-page'].includes(op) ? AbortSignal.any([this.lifetime.signal, request.signal]) : this.lifetime.signal);
     if (this.workspace.identity !== generation || this.transportRevision !== transportRevision) return Response.json({ error: 'workspace-changed' }, { status: 409, headers });
     if (!result.ok) {
-      if (result.error.status === 409 && ['Task workspace changed.', 'Task workspace is unavailable.'].includes(result.error.message)) this.changed('disconnected', 'Workspace changed · saves blocked');
-      if (result.error.status === undefined || result.error.status >= 500) this.changed('disconnected', result.error.code === 'outcome-unknown' ? 'Save unconfirmed · edits retained' : 'Disconnected · edits retained');
-      return Response.json({ error: result.error.status === 409 ? result.error.message === 'File changed on disk.' ? 'file-conflict' : result.error.message === 'File is changing.' ? 'file-changing' : result.error.message === 'Destination already exists.' ? 'target-exists' : 'workspace-changed' : result.error.code }, { status: result.error.status ?? (result.error.code === 'stale-scope' ? 409 : 503), headers });
+      const { code, reason, message, status } = result.error;
+      if (reason && workspaceGone.has(reason) || code === 'stale-scope') {
+        this.changed('disconnected', reason ? 'Workspace changed · saves blocked' : 'Disconnected · edits retained');
+        return Response.json({ error: 'workspace-changed' }, { status: 409, headers });
+      }
+      if (status === undefined || status >= 500) this.changed('disconnected', code === 'outcome-unknown' ? 'Save unconfirmed · edits retained' : 'Disconnected · edits retained');
+      // Only the engine's own refusals are told in its words.
+      return Response.json({ error: reason ?? code, ...(reason ? { message } : {}) }, { status: status ?? 503, headers });
     }
     if (op === 'changes') { const metadata = object(result.value); if (typeof metadata['taskName'] === 'string' && typeof metadata['branch'] === 'string') this.workspace = { ...this.workspace, name: metadata['taskName'], branch: metadata['branch'] }; }
     return Response.json({ ...object(result.value), generation, transportRevision, dark: this.dark(), embedded: this.embedded, ...(op === 'changes' && reset ? { reset: true, paths: ['/'] } : {}) }, { headers });

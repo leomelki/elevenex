@@ -1,5 +1,5 @@
 import { WebSocket } from "ws";
-import type { BackendEndpoint } from "../backend-client/transport";
+import { backendOperationUrl, type BackendEndpoint } from "../backend-client/transport";
 import { record } from "./validation";
 import { RemoteBrowserVideo } from './remote-video';
 import { RemoteBrowserFrames } from './remote-frames';
@@ -11,12 +11,23 @@ interface Pending {
   readonly timer: ReturnType<typeof setTimeout>;
   readonly key?: string;
 }
-/** One private socket per task, owned by the window/backend scope. No replay queue. */
+/** The engine closed it because another desktop or window shows this browser now. */
+const TAKEN = 4001;
+/** The engine gives a sign of life every ten seconds. */
+const SILENCE_MS = 30_000;
+
+export class RemoteBrowserTaken extends Error {}
+
+/** One private socket per task, owned by the window/backend scope. Whoever has it
+ * has the browser. No replay queue. */
 export class RemoteBrowserStream {
   private readonly socket: WebSocket;
   private readonly pending = new Map<number, Pending>();
   private sequence = 0;
   private stopped = false;
+  /** Set once it has ended because somebody else took the browser. */
+  taken = false;
+  private silence?: ReturnType<typeof setTimeout>;
   readonly opened: Promise<void>;
   readonly closed: Promise<void>;
   readonly video = new RemoteBrowserVideo(body => this.request('video', body), body => this.notifyVideo(body));
@@ -32,26 +43,13 @@ export class RemoteBrowserStream {
   constructor(
     endpoint: BackendEndpoint,
     taskId: number,
-    token: string,
     signal: AbortSignal,
     state: (value: unknown) => void,
   ) {
-    const origin = new URL(endpoint.url);
-    if (
-      origin.protocol !== "http:" ||
-      origin.hostname !== "127.0.0.1" ||
-      !origin.port ||
-      origin.username ||
-      origin.password ||
-      origin.pathname !== "/" ||
-      origin.search ||
-      origin.hash
-    )
-      throw new Error("Browser endpoint unavailable");
-    origin.protocol = "ws:";
-    origin.pathname = `/api/desktop-browser/runtime/tasks/${taskId}/stream`;
-    this.socket = new WebSocket(origin, {
-      headers: { ...endpoint.headers, "x-elevenex-browser-view": token },
+    const url = backendOperationUrl(endpoint, `/api/desktop-browser/runtime/tasks/${taskId}/stream`);
+    url.protocol = "ws:";
+    this.socket = new WebSocket(url, {
+      headers: endpoint.headers,
       followRedirects: false,
       perMessageDeflate: false,
       maxPayload: 3100000,
@@ -66,10 +64,18 @@ export class RemoteBrowserStream {
         reject(new Error("Browser stream closed")),
       );
     });
+    const heard = () => {
+      clearTimeout(this.silence);
+      this.silence = setTimeout(() => this.destroy(), SILENCE_MS);
+    };
+    this.socket.on("open", heard);
+    this.socket.on("ping", heard);
     const abort = () => this.destroy();
     this.closed = new Promise((resolve) => {
-      this.socket.once("close", () => {
+      this.socket.once("close", (code) => {
         this.stopped = true;
+        this.taken = code === TAKEN;
+        clearTimeout(this.silence);
         signal.removeEventListener("abort", abort);
         for (const entry of this.pending.values()) {
           clearTimeout(entry.timer);
@@ -88,6 +94,7 @@ export class RemoteBrowserStream {
     });
     this.socket.on("error", () => this.destroy());
     this.socket.on("message", (data, binary) => {
+      heard();
       try {
         const bytes = Array.isArray(data)
           ? Buffer.concat(data)
@@ -174,7 +181,7 @@ export class RemoteBrowserStream {
     this.socket.send(data, error => { if (error) this.destroy(); });
   }
   request(
-    method: "command" | "layout" | "input" | "frame" | "ping" | 'video',
+    method: "state" | "command" | "layout" | "input" | "frame" | "video" | "transfer" | "authenticators" | "webauthn",
     body?: unknown,
     timeout = 20000,
     key?: string,
@@ -203,7 +210,7 @@ export class RemoteBrowserStream {
         }
         this.destroy();
       }, timeout);
-      this.pending.set(id, { resolve, reject, timer, mutation: method === 'command' || method === 'input', ...(key ? { key } : {}) });
+      this.pending.set(id, { resolve, reject, timer, mutation: method === 'command' || method === 'input' || method === 'transfer', ...(key ? { key } : {}) });
       this.socket.send(data);
     });
   }

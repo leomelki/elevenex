@@ -16,7 +16,7 @@ export default async function* (capture) {
       const agent = {
         id: 'subagent:live-reviewer', agentId: 'live-reviewer', kind: 'agent',
         label: 'agent', detail: '', status: 'running', startedAt,
-        stoppable: true, orphaned: false, inspectable: true, background: true,
+        stoppable: true, inspectable: true, background: true,
       };
       await publish({ running: [agent], recent: [], totalRunning: 1 });
       await capture.waitFor(() => !!document.querySelector('ex-session-activity .trigger'));

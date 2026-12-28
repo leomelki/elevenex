@@ -156,6 +156,12 @@ function tab(value: unknown): TaskBrowserTab {
     ...(raw["target"] === undefined ? {} : { target: element(raw["target"]) }),
   };
 }
+/** What the engine's browser can do. Windows ask, because the desktop's own differs. */
+const FEATURES = {
+  agentCode: 1, elementSnapshots: 1, webAuthn: true, workflows: true, canRecover: true, canDetach: true, canReorder: true,
+  streamVersion: 1, videoStream: 'h264', videoWindow: 8, layoutLanes: true, keyText: true, pointerExit: true, inputWindow: 4,
+} as const;
+
 /** Runtime replies are allowlisted before entering the trusted window's UI state. */
 export function remoteBrowserState(
   value: unknown,
@@ -187,23 +193,9 @@ export function remoteBrowserState(
   const picked = raw['picked'] === null ? null : element(raw['picked']);
   if (picked?.snapshot && (picked.snapshot.reference.tabId !== active || ['x', 'y', 'width', 'height'].some(key => record(picked)[key] !== record(picked.snapshot?.reference.target)[key]))) invalid();
   return {
-    ...(raw['canRecover'] === true ? { canRecover: true } : {}),
-    ...(raw['webAuthn'] === true ? { webAuthn: true as const } : {}),
-    ...(raw['elementSnapshots'] === 1 ? { elementSnapshots: 1 } : {}),
-    ...(raw['agentCode'] === 1 ? { agentCode: 1 } : {}),
+    ...FEATURES,
     ...(raw['agentRequests'] === undefined ? {} : { agentRequests: browserHumanRequests(raw['agentRequests']) }),
     ...(raw['webAuthnRequest'] === undefined ? {} : { webAuthnRequest: webAuthnRequest(raw['webAuthnRequest']) }),
-    ...(raw['pointerLock'] === true ? { pointerLock: true } : {}),
-    ...(raw['workflows'] === true ? { workflows: true } : {}),
-    canDetach: raw['canDetach'] === true,
-    canReorder: raw['canReorder'] === true,
-    ...(raw['streamVersion'] === 1 ? { streamVersion: 1 as const } : {}),
-    ...(raw['videoStream'] === 'h264' ? { videoStream: 'h264' as const } : {}),
-    ...(raw['videoWindow'] === 8 ? { videoWindow: 8 as const } : {}),
-    ...(raw['layoutLanes'] === true ? { layoutLanes: true } : {}),
-    ...(raw['pointerExit'] === true ? { pointerExit: true } : {}),
-    ...(raw['keyText'] === true ? { keyText: true } : {}),
-    ...(raw['inputWindow'] === 4 ? { inputWindow: 4 } : {}),
     scopeId,
     taskId,
     revision: integer(raw["revision"]),

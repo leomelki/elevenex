@@ -1,22 +1,19 @@
-import { SESSION_CHAT_STREAM_FRAME_BYTES, type SessionChatStreamEvent, type SessionChatWatch } from '@elevenex/shared';
+import { type SessionChatStreamEvent, type SessionChatWatch } from '@elevenex/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createBackendApi } from './api';
 import { HttpClient } from './client';
-import { parseChatStreamPage, readChatEventFrames } from './session-chat-stream-reader';
+import { chatState } from '../../testing/samples';
+import { parseChatStreamPage } from './session-chat-stream-reader';
 
 const scope = crypto.randomUUID();
-const watch: SessionChatWatch = { taskId: 1, sessionId: 2, watchId: 'reader', loadingMode: 'progressive' };
+const watch: SessionChatWatch = { taskId: 1, sessionId: 2, watchId: 'reader' };
 const proof = '1_1.0.' + 'a'.repeat(64);
-const path = '/api/desktop-workspace/tasks/1/sessions/2/chat/events?loadingMode=progressive';
+const path = '/api/desktop-workspace/tasks/1/sessions/2/chat/events';
 const cursor = (sequence: number) => 'a'.repeat(36) + `:${sequence}:0`;
 const packet = (sequence: number, patch: object = {}) => ({
   taskId: 1, sessionId: 2, cursor: cursor(sequence), reset: sequence === 1,
   items: [], events: [], before: null, next: null,
-  state: {
-    provider: 'codex', phase: 'running', canInterrupt: true, error: null, model: null, models: [],
-    reasoning: null, plan: false, permissionMode: null, permissionModes: [], context: null,
-    queue: [], queuePaused: false, permission: null, question: null, activity: [],
-  },
+  state: chatState({ phase: 'running', canInterrupt: true }),
   ...patch,
 });
 const frame = (sequence: number, patch?: object) => {
@@ -55,10 +52,10 @@ describe('live chat HTTP', () => {
     let accept!: (accepted: boolean) => void;
     const pending = () => new Promise<boolean>(resolve => { accept = resolve; });
     receive.mockImplementationOnce(pending).mockReturnValueOnce(true).mockImplementationOnce(pending);
-    const stream = api.sessionChatStream(scope, { ...watch, opening: true, known: proof }, receive);
+    const stream = api.sessionChatStream(scope, { ...watch, known: proof }, receive);
     expect(await stream.started).toEqual({ ok: true, value: { accepted: true } });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(fetch).toHaveBeenCalledExactlyOnceWith(path + '&opening=1&known=' + proof, expect.objectContaining({
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(path + '?known=' + proof, expect.objectContaining({
       method: 'GET', headers: { Accept: 'text/event-stream' }, redirect: 'error', credentials: 'omit', cache: 'no-store',
     }));
     expect(receive).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -152,27 +149,27 @@ describe('live chat HTTP', () => {
         init!.signal!.addEventListener('abort', () => controller.error(new Error('idle')));
       },
     }), { headers }));
-    fetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    fetch.mockResolvedValueOnce(new Response(null, { status: 403 }));
     api.sessionChatStream(scope, watch, receive);
     await vi.advanceTimersByTimeAsync(39_999);
     expect(fetch).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(receive.mock.calls.map(([event]) => event.type)).toEqual(['page', 'reconnecting', 'closed']);
-    expect(receive.mock.lastCall?.[0]).toMatchObject({ error: { code: 'http', status: 401 } });
+    expect(receive.mock.lastCall?.[0]).toMatchObject({ error: { code: 'http', status: 403 } });
   });
 
   it('rejects invalid watches before fetching', async () => {
     const { api, fetch, receive } = setup();
-    for (const patch of [{ after: 'bad' }, { after: cursor(1), opening: true as const }, { known: proof }]) {
+    for (const patch of [{ after: 'bad' }, { after: cursor(1), known: proof }, { known: 'x' }]) {
       expect(await api.sessionChatStream(scope, { ...watch, ...patch }, receive).started).toMatchObject({ ok: false });
     }
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('rejects oversized partial frames and inconsistent pages', async () => {
+  it('rejects inconsistent pages', () => {
     const parse = (after: string | null, page: ReturnType<typeof packet>, expected = after) => parseChatStreamPage({
-      id: page.cursor, json: JSON.stringify({ after, page }),
+      id: page.cursor, event: 'chat', data: JSON.stringify({ after, page }),
     }, watch, expected ?? undefined);
     expect(() => parse(cursor(1), packet(2), cursor(4))).toThrow();
     expect(() => parse(cursor(4), packet(2))).toThrow();
@@ -181,15 +178,12 @@ describe('live chat HTTP', () => {
     expect(() => parse(cursor(1), packet(2, { events: [
       { type: 'delta', id: 'duplicate', text: 'one' }, { type: 'delta', id: 'duplicate', text: 'two' },
     ] }))).toThrow();
-    const body = response(new Uint8Array(SESSION_CHAT_STREAM_FRAME_BYTES).fill(65), encoder.encode('x')).body!;
-    await expect(readChatEventFrames(body, () => undefined).next()).rejects.toMatchObject({ detail: { code: 'invalid-response' } });
-    expect(body.locked).toBe(false);
   });
 
-  it('accepts negotiated conditional opening ranges only with a proof', () => {
+  it('accepts rows it was said to know only if it said so', () => {
     const page = packet(1, { cacheVersion: 1, reuse: [{ at: 0, from: 0, count: 1 }] });
-    const data = { id: page.cursor, json: JSON.stringify({ after: null, page }) };
-    expect(parseChatStreamPage(data, { ...watch, opening: true, known: proof }).reuse).toEqual([{ at: 0, from: 0, count: 1 }]);
+    const data = { id: page.cursor, event: 'chat', data: JSON.stringify({ after: null, page }) };
+    expect(parseChatStreamPage(data, { ...watch, known: proof }).reuse).toEqual([{ at: 0, from: 0, count: 1 }]);
     expect(() => parseChatStreamPage(data, watch)).toThrow();
   });
 });

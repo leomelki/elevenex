@@ -33,7 +33,7 @@ export default async function* (capture) {
   for (const theme of ['light', 'dark']) {
     for (const narrow of [false, true]) {
       const prefix = `${theme}-${narrow ? 'narrow-reduced' : 'wide'}`;
-      const captureQuery = `?chatLoading=window&capture=${prefix}`;
+      const captureQuery = `?capture=${prefix}`;
       await capture.evaluate(query => { location.href = '/connected-workspace' + query; }, captureQuery);
       await capture.waitFor(query => location.search === query &&
         document.querySelector('ex-machine-workspace ex-task-list'), captureQuery);

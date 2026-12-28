@@ -75,7 +75,7 @@ async function fixture() {
   await once(server, 'listening');
   const controller = new AbortController(), states = [];
   const connecting = once(server, 'connection');
-  const stream = new RemoteBrowserStream({ url: `http://127.0.0.1:${server.address().port}`, headers: { Authorization: 'Bearer private' } }, 1, 'viewer-token', controller.signal, value => states.push(value));
+  const stream = new RemoteBrowserStream({ url: `http://127.0.0.1:${server.address().port}`, headers: { Authorization: 'Bearer private' } }, 1, controller.signal, value => states.push(value));
   const [socket, request] = await connecting;
   await stream.opened;
   const cleanup = async () => { stream.destroy(); await stream.closed; socket.terminate(); await new Promise(resolve => server.close(resolve)); };
@@ -85,7 +85,7 @@ test('private browser socket carries binary frames, pushed state and ordered inp
   const f = await fixture();
   try {
     assert.equal(f.request.headers.authorization, 'Bearer private');
-    assert.equal(f.request.headers['x-elevenex-browser-view'], 'viewer-token');
+    assert.equal(f.request.url, '/api/desktop-browser/runtime/tasks/1/stream');
     assert.equal(f.request.headers.origin, undefined);
     f.socket.send(JSON.stringify({ event: 'state', state: { revision: 1 } }));
     const credit = once(f.socket, 'message');
@@ -101,6 +101,14 @@ test('private browser socket carries binary frames, pushed state and ordered inp
     const [body] = await received;
     f.socket.send(JSON.stringify({ id: JSON.parse(body).id, result: { generation: 2 } }));
     assert.deepEqual(await input, { generation: 2 });
+  } finally { await f.cleanup(); }
+});
+test('a browser that somebody else shows now is not a lost connection', async () => {
+  const f = await fixture();
+  try {
+    f.socket.close(4001, 'taken');
+    await f.stream.closed;
+    assert.equal(f.stream.taken, true);
   } finally { await f.cleanup(); }
 });
 test('frame cancellation releases only its display and scope abort rejects mutations without replay', async () => {

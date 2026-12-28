@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-/** The default progressive page starts at the tail and follows live output. */
+/** The first page starts at the tail and follows live output. */
 export default async function* (capture) {
   await capture.evaluate(() => { location.href = '/connected-workspace'; });
   await capture.waitFor(() => document.querySelector('ex-workspace-navigation ex-task-list'));
@@ -10,7 +10,6 @@ export default async function* (capture) {
   });
   // Session 101 may already be cached. Verify the untouched session's first
   // page separately from later openings of windows expanded during browsing.
-  let coldOpen = true;
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme);
     for (const narrow of [false, true]) {
@@ -38,7 +37,7 @@ export default async function* (capture) {
                   !owner.store.loading() && owner.store.items().length && viewport) {
                 resolve({ gap: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
                   height: viewport.scrollHeight, viewport: viewport.clientHeight, frames,
-                  progressive: owner.store.progressiveLoading(), records: owner.store.items().length });
+                  records: owner.store.items().length });
               } else if (++frames > 180) reject(new Error('Session history did not render'));
               else requestAnimationFrame(check);
             };
@@ -47,10 +46,7 @@ export default async function* (capture) {
         }, sessionId);
         assert.ok(probe.height > probe.viewport, 'History must overflow for a meaningful scroll check');
         assert.ok(Math.abs(probe.gap) <= 1, JSON.stringify(probe));
-        assert.equal(probe.progressive, true);
-        assert.ok(probe.records <= 320);
-        if (coldOpen) assert.equal(probe.records, 80);
-        coldOpen = false;
+        assert.ok(probe.records >= 80 && probe.records <= 320);
       }
       yield { name: `${theme}-${narrow ? 'narrow-reduced' : 'full'}-opened-at-end`,
         inspect: ['ex-chat-scroll .viewport', 'ex-turn:last-of-type', 'ex-composer'] };
@@ -83,7 +79,8 @@ export default async function* (capture) {
         owner.fixture.chat.holdReads(true);
       });
       await capture.component('ex-machine-workspace', owner => owner.store.selectSession({ taskId: '11', sessionId: '102' }));
-      assert.equal(await capture.evaluate(() => !!document.querySelector('ex-session-chat ex-tool-step')), false);
+      // What was known is shown as it was, still at work, until the engine has answered.
+      assert.equal(await capture.evaluate(() => !!document.querySelector('ex-session-chat ex-tool-step')), true);
       const firstPaint = await capture.component('ex-connected-workspace-demo', async owner => {
         owner.fixture.chat.holdReads(false);
         for (let frame = 0; frame < 180; frame++) {

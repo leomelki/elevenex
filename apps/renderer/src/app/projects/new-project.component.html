@@ -47,7 +47,7 @@
                   @else if (namePending()) { <ex-status-glyph status="running" [size]="12" aria-hidden="true" /><span>Checking availability…</span> }
                 </div>
               }
-              @case ('look') { <ex-project-appearance [appearance]="appearance()" [active]="active() && step() === 'look'" [allowImage]="allowImage()" [disabled]="blocked()" faceHook="face" (appearanceChange)="setAppearance($event)" /> }
+              @case ('look') { <ex-project-appearance [appearance]="appearance()" [active]="active() && step() === 'look'" [disabled]="blocked()" faceHook="face" (appearanceChange)="setAppearance($event)" /> }
             }
           </div></ex-fold>
         </div>

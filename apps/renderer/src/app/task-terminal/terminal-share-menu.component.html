@@ -1,4 +1,4 @@
-<button type="button" class="trigger" [class.shared]="shared()" [class.typing]="agent()?.control === 'agent'"
+<button type="button" class="trigger" [class.shared]="shared()" [class.typing]="agent()?.keyboard === 'agent'"
   [attr.aria-label]="label()" [exTooltip]="label()" [disabled]="disabled()" [cdkMenuTriggerFor]="menu">
   <ex-icon name="agent" [size]="14" />
   @if (shared()) { <span class="live" aria-hidden="true"></span> }
@@ -24,7 +24,7 @@
     </button>
     @if (shared()) {
       <div class="divider" role="separator"></div>
-      <button exDropdownItem [danger]="true" typeaheadLabel="Stop sharing" (triggered)="action.emit('unshare')">
+      <button exDropdownItem [danger]="true" typeaheadLabel="Stop sharing" (triggered)="action.emit({ type: 'unshare' })">
         <ex-icon class="glyph" name="x" [size]="14" /><span class="name">Stop sharing</span>
       </button>
     }

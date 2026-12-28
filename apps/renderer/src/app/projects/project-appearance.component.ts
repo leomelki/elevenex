@@ -17,7 +17,6 @@ export class ProjectAppearanceComponent {
   readonly showFace = input(true);
   readonly disabled = input(false);
   readonly active = input(true);
-  readonly allowImage = input(true);
   readonly faceHook = input<string>();
   readonly appearanceChange = output<ProjectAppearance>();
   protected readonly face = computed(() => projectFace(this.appearance()));
@@ -33,11 +32,11 @@ export class ProjectAppearanceComponent {
   protected readonly imageError = signal('');
   protected readonly imageAccept = PROJECT_IMAGE_ACCEPT;
   protected readonly imageHintId = `project-image-${crypto.randomUUID()}`;
-  protected readonly imageUnavailable = computed(() => !this.active() || this.disabled() || !this.allowImage() || this.imagePending());
+  protected readonly imageUnavailable = computed(() => !this.active() || this.disabled() || this.imagePending());
 
   constructor() {
     effect(() => {
-      if (!this.active() || !this.allowImage() || this.disabled()) this.cancelImage();
+      if (!this.active() || this.disabled()) this.cancelImage();
     });
     inject(DestroyRef).onDestroy(() => this.cancelImage());
   }

@@ -10,11 +10,12 @@ const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const running: SessionChatWork["running"][number] = {
   id: "task:shell",
   kind: "task",
-  label: "pnpm test --watch",
+  title: "pnpm test --watch",
+  status: "running",
+  background: true,
   detail: "Last used Bash",
   startedAt: ago(4 * 60_000),
   stoppable: true,
-  orphaned: true,
 };
 const failure: SessionChatWork["recent"][number] = {
   id: "hook:1",
@@ -26,7 +27,8 @@ const failure: SessionChatWork["recent"][number] = {
 };
 const overlay = () => document.querySelector<HTMLElement>(".cdk-overlay-container .panel");
 
-function mount(work: SessionChatWork) {
+function mount(items: Pick<SessionChatWork, 'running' | 'recent'>) {
+  const work: SessionChatWork = { totalRunning: items.running.length, ...items };
   const fixture = TestBed.createComponent(SessionActivityComponent);
   fixture.componentRef.setInput("work", work);
   fixture.detectChanges();
@@ -92,7 +94,6 @@ describe("session activity", () => {
     const panel = overlay()!;
     expect(trigger()?.getAttribute("aria-expanded")).toBe("true");
     expect(panel.textContent).toContain("pnpm test --watch");
-    expect(panel.textContent).toContain("Left behind");
     expect(panel.textContent).toContain("PostToolUse:Edit hook failed");
     const stop = panel.querySelector<HTMLButtonElement>('button[aria-label="Stop pnpm test --watch"]')!;
     stop.click();
@@ -124,7 +125,7 @@ describe("session activity", () => {
   });
 
   it("never offers Stop for items the harness cannot stop or while stopping is unavailable", () => {
-    const { fixture, trigger } = mount({ running: [{ ...running, stoppable: false }, { ...running, id: "task:b", label: "Other" }], recent: [] });
+    const { fixture, trigger } = mount({ running: [{ ...running, stoppable: false }, { ...running, id: "task:b", title: "Other" }], recent: [] });
     fixture.componentRef.setInput("stopDisabled", true);
     fixture.detectChanges();
     trigger()!.click();
@@ -139,7 +140,7 @@ describe("session activity rows", () => {
   it("opens agents from the row and folds long failure output behind Show more", () => {
     const long = Array.from({ length: 8 }, (_, line) => `line ${line}`).join("\n");
     const { fixture, trigger } = mount({
-      running: [{ ...running, id: "subagent:a", kind: "agent", label: "Reviewer", agentId: "a", inspectable: true, orphaned: false }],
+      running: [{ ...running, id: "subagent:a", kind: "agent", title: "Reviewer", agentId: "a", inspectable: true }],
       recent: [{ ...failure, detail: long }],
     });
     const inspected: string[] = [];
@@ -169,12 +170,10 @@ describe("session activity sections", () => {
     ...running,
     id: "subagent:planner",
     kind: "agent",
-    label: "Confirm retry window · planner",
     title: "Confirm retry window",
     role: "planner",
     detail: "",
     status: "waiting",
-    orphaned: false,
   };
 
   it("lists work that needs a decision first and hands Answer off after closing", async () => {

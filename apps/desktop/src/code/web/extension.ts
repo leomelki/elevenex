@@ -11,6 +11,13 @@ const containsPath = (parent: string, path: string) => path === parent || path.s
 function movePaths<T>(values: Map<string, T>, source: string, target: string): void {
   for (const [path, value] of [...values]) if (containsPath(source, path)) { values.delete(path); values.set(target + path.slice(source.length), value); }
 }
+/** What the private host answers instead of a result. The engine's words come along if it refused. */
+async function refusal(response: Response): Promise<{ readonly error?: string; readonly message?: string }> {
+  const value: unknown = await response.json().catch(() => undefined);
+  if (!value || typeof value !== 'object') return {};
+  return { ...('error' in value && typeof value.error === 'string' ? { error: value.error } : {}),
+    ...('message' in value && typeof value.message === 'string' ? { message: value.message } : {}) };
+}
 interface SaveEntry { readonly path: string; readonly generation: string; readonly revision: string | null; readonly pending: string | null; readonly dirty: boolean }
 /** Durable digests accompany upstream hot-exit buffers. Persist before dispatch,
  * so a crashed/unknown write can never be blindly replayed after reopening. */
@@ -120,26 +127,19 @@ class TaskFiles implements vscode.FileSystemProvider, vscode.Disposable {
     try {
       const response = await fetch(vscode.Uri.joinPath(this.base, 'api', operation).toString(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ generation: this.generation, transportRevision: this.transportRevision, ...input }), signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal, credentials: 'omit', redirect: 'error' });
       if (!response.ok) {
-        if (response.status === 403) throw Object.assign(vscode.FileSystemError.NoPermissions('This file is read-only. Your unsaved copy is retained.'), { writeRejected: true, readonlyFile: true });
-        if (response.status === 404) throw Object.assign(vscode.FileSystemError.FileNotFound(), { writeRejected: true });
-        if (response.status === 413) throw Object.assign(vscode.FileSystemError.Unavailable('File exceeds the editor size limit. Use Upload Files… or Download… in Explorer to transfer large files.'), { writeRejected: true });
-        if (response.status === 400 || response.status === 429) throw Object.assign(vscode.FileSystemError.Unavailable(operation === 'read'
-          ? 'This file cannot be opened. The editor supports files up to 8 MiB. Use Download… in Explorer to transfer large files.'
-          : response.status === 429 ? 'The task is busy. Try the operation again.' : 'The task rejected this file operation. Check the path and try again.'), { writeRejected: true });
-        if (operation === 'write' && response.status === 503) {
-          const value: unknown = await response.json().catch(() => undefined);
-          // The private host reports unavailable only when dispatch was refused.
-          if (value && typeof value === 'object' && 'error' in value && value.error === 'unavailable')
-            throw Object.assign(vscode.FileSystemError.Unavailable('The task is unavailable. Reconnect before saving again.'), { writeRejected: true });
-        }
-        if (response.status === 409) {
-          const value: unknown = await response.json();
-          if (value && typeof value === 'object' && 'error' in value && value.error === 'file-changing') throw Object.assign(vscode.FileSystemError.Unavailable('File is changing. Try again when the current write finishes.'), { writeRejected: true });
-          if (value && typeof value === 'object' && 'error' in value && value.error === 'target-exists') throw Object.assign(vscode.FileSystemError.FileExists(), { writeRejected: true });
-          const fileConflict = !!value && typeof value === 'object' && 'error' in value && value.error === 'file-conflict';
-          throw Object.assign(vscode.FileSystemError.NoPermissions(fileConflict ? 'File changed on disk. Compare your unsaved copy before saving.' : 'Task workspace changed. Reopen Code and recover retained edits.'), { fileConflict });
-        }
-        throw vscode.FileSystemError.Unavailable(operation === 'write'
+        const { error, message } = await refusal(response), { FileSystemError } = vscode;
+        // Nothing was written, so the person may simply try again.
+        const rejected = <T extends Error>(failure: T, more: object = {}) => Object.assign(failure, { writeRejected: true, ...more });
+        if (response.status === 403) throw rejected(FileSystemError.NoPermissions('This file is read-only. Your unsaved copy is retained.'), { readonlyFile: true });
+        if (response.status === 404) throw rejected(FileSystemError.FileNotFound());
+        if (response.status === 413) throw rejected(FileSystemError.Unavailable('This file exceeds the 8 MiB limit of the editor. Use Upload Files… or Download… in Explorer to transfer it.'));
+        if (error === 'target-exists') throw rejected(FileSystemError.FileExists());
+        if (error === 'file-conflict') throw Object.assign(FileSystemError.NoPermissions('File changed on disk. Compare your unsaved copy before saving.'), { fileConflict: true });
+        if (response.status === 409 && !message) throw Object.assign(FileSystemError.NoPermissions('Task workspace changed. Reopen Code and recover retained edits.'), { fileConflict: false });
+        if (response.status < 500) throw rejected(FileSystemError.Unavailable(message ?? 'The task rejected this file operation. Check the path and try again.'));
+        // The private host reports unavailable only when dispatch was refused.
+        if (error === 'unavailable') throw rejected(FileSystemError.Unavailable('The task is unavailable. Reconnect before trying again.'));
+        throw FileSystemError.Unavailable(operation === 'write'
           ? 'Could not confirm the save. Your unsaved edits are retained.'
           : 'Could not complete the task file operation. Check the connection and try again.');
       }

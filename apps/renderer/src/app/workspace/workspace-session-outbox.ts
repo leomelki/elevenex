@@ -10,7 +10,7 @@ export class WorkspaceSessionOutbox {
   private working = false;
   private disposed = false;
   constructor(private readonly api: Pick<WorkspaceApi, 'workspaceTask' | 'workspaceCreateSession'>,
-    private readonly valid: (scope: string) => boolean, private readonly changed: () => Promise<void>, private readonly journal?: WorkspaceWritingJournal | null) {}
+    private readonly valid: (scope: string) => boolean, private readonly journal?: WorkspaceWritingJournal | null) {}
   enqueue(taskId: number, taskName: string): boolean {
     if (this.items().length >= 10) return false;
     this.records.update(items => [...items, { id: crypto.randomUUID(), taskId, taskName, status: 'waiting' }]); void this.persist(); return true;
@@ -26,14 +26,10 @@ export class WorkspaceSessionOutbox {
   private async flush(scope: string): Promise<void> {
     if (this.working || !this.current(scope)) return;
     this.working = true;
-    let refreshNeeded = false;
     try {
       while (this.current(scope)) {
         const item = this.items().find(item => item.status === 'waiting');
-        if (!item) {
-          if (refreshNeeded) { refreshNeeded = false; await this.changed(); continue; }
-          break;
-        }
+        if (!item) break;
         const task = await this.api.workspaceTask(scope, item.taskId);
         if (!this.current(scope)) break;
         if (!this.items().some(entry => entry.id === item.id)) continue;
@@ -43,15 +39,11 @@ export class WorkspaceSessionOutbox {
         if (!this.current(scope)) { if (!this.disposed) this.update(item.id, { status: 'waiting' }); break; }
         const reply = await this.api.workspaceCreateSession(scope, { taskId: item.taskId });
         if (this.disposed) break;
-        if (reply.ok) { refreshNeeded = true; this.records.update(items => items.filter(entry => entry.id !== item.id)); void this.persist(); }
+        if (reply.ok) { this.records.update(items => items.filter(entry => entry.id !== item.id)); void this.persist(); }
         else this.update(item.id, { status: reply.error.code === 'outcome-unknown' || reply.error.code === 'stale-scope' ? 'unknown' : 'failed', error: 'Session creation is unconfirmed. Inspect this task before creating another. Nothing will be retried automatically.' });
       }
     } catch { const item = this.items().find(item => item.status === 'sending'); if (item) this.update(item.id, { status: 'unknown', error: 'Creation is unconfirmed. Inspect this task before creating another.' }); }
-    finally {
-      try { if (refreshNeeded && this.current(scope)) await this.changed(); }
-      catch { /* Accepted creates stay accepted if refreshing their rows fails. */ }
-      finally { this.working = false; }
-    }
+    finally { this.working = false; }
     if (this.scope && this.scope !== scope && this.current(this.scope)) void this.flush(this.scope);
   }
 }

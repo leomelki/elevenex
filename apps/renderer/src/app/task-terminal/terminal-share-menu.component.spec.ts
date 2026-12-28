@@ -1,18 +1,18 @@
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { TestBed } from '@angular/core/testing';
-import type { TaskTerminalAgent } from '@elevenex/shared';
-import { TerminalShareMenuComponent, type TerminalShareAction } from './terminal-share-menu.component';
+import type { TaskTerminalAgent, TaskTerminalOperation } from '@elevenex/shared';
+import { TerminalShareMenuComponent } from './terminal-share-menu.component';
 
-const shared = (control: TaskTerminalAgent['control'], sessionId = 7): TaskTerminalAgent =>
-  ({ shared: true, runId: 'run', sessionId, state: 'running', control });
+const shared = (keyboard: TaskTerminalAgent['keyboard'], sessionId = 7): TaskTerminalAgent =>
+  ({ shared: true, handle: 'run', sessionId, state: 'running', keyboard, proposal: null, detail: null });
 
 describe('Terminal share menu', () => {
-  function setup(agent?: TaskTerminalAgent) {
+  function setup(agent: TaskTerminalAgent | null = null) {
     const fixture = TestBed.createComponent(TerminalShareMenuComponent);
     fixture.componentRef.setInput('sessionId', 7);
     fixture.componentRef.setInput('sessionTitle', 'Fix login');
     fixture.componentRef.setInput('agent', agent);
-    const actions: TerminalShareAction[] = [];
+    const actions: TaskTerminalOperation[] = [];
     fixture.componentInstance.action.subscribe(action => actions.push(action));
     fixture.detectChanges();
     const trigger = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
@@ -35,11 +35,11 @@ describe('Terminal share menu', () => {
     expect(items().map(item => item.textContent?.trim().split('.')[0])).toEqual(['WatchRead-only', 'Watch and typeThe agent can run commands']);
     expect(overlay.textContent).not.toContain('Stop sharing');
     item(1).click();
-    expect(actions).toEqual(['share-input']);
+    expect(actions).toEqual([{ type: 'share', sessionId: 7, typing: true }]);
   });
 
   it('marks the current mode, ignores re-selecting it, and can stop sharing', async () => {
-    const { trigger, actions, open, item } = setup(shared('command'));
+    const { trigger, actions, open, item } = setup(shared('person'));
     expect(trigger.getAttribute('aria-label')).toBe('Shared with agent');
     await open();
     expect(item(0).getAttribute('aria-checked')).toBe('true');
@@ -47,7 +47,7 @@ describe('Terminal share menu', () => {
     expect(actions).toEqual([]);
     await open();
     item(2).click();
-    expect(actions).toEqual(['unshare']);
+    expect(actions).toEqual([{ type: 'unshare' }]);
   });
 
   it('identifies a share held by another conversation without checking a mode', async () => {

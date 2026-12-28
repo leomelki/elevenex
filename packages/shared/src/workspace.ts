@@ -19,10 +19,20 @@ export interface WorkspaceProjectActivity {
   readonly running: number;
   readonly attention: number;
 }
-export interface WorkspaceProjectPage extends WorkspacePage<WorkspaceProject & { readonly activity?: WorkspaceProjectActivity }> {
-  /** Across all nonhidden, unarchived projects, including those outside this page.
-   * Older engines omit both the total and the per-project counts. */
-  readonly totalActivity?: WorkspaceProjectActivity;
+/** In all projects that are not archived, and by id in those where something goes on. */
+export interface WorkspaceActivity extends WorkspaceProjectActivity {
+  readonly projects: Readonly<Record<string, WorkspaceProjectActivity>>;
+}
+export interface WorkspaceProjectPage extends WorkspacePage<WorkspaceProject> {
+  /** There are projects before these. */
+  readonly earlier: boolean;
+  readonly activity: WorkspaceActivity;
+  /** Where the stream of changes goes on from here. */
+  readonly changes: string;
+}
+export interface WorkspaceProjectQuery extends WorkspacePageQuery {
+  /** Show the part of the list that has this project. */
+  readonly project?: number;
 }
 export interface WorkspaceRepository {
   readonly id: number;
@@ -36,35 +46,28 @@ export interface WorkspaceProjectDetail {
   readonly repositories: WorkspacePage<WorkspaceRepository>;
 }
 export interface WorkspaceTask {
-  /** The creating agent may close this task after collecting its result. */
-  readonly temporary?: true;
-  /** Optional for older runtimes; counts repositories in this task's project. */
-  readonly projectRepositoryCount?: number;
-  readonly projectName?: string;
-  readonly repoName?: string;
-  readonly setupIssue?: WorkspaceTaskSetupIssue;
-  /**
-   * The current workspace setup step while `preparing`, or the step where a
-   * `failed` setup stopped. Omitted by older runtimes and by failures outside
-   * setup, such as a missing folder or close cleanup.
-   */
-  readonly setupStep?: WorkspaceTaskSetupStep;
   readonly id: number;
   readonly projectId: number;
   readonly repoId: number;
   readonly name: string;
+  /** Empty while the checkout is detached. */
   readonly branchName: string;
   readonly stage: WorkspaceStage;
-  readonly state:
-    | 'preparing'
-    | 'ready'
-    | 'failed'
-    | 'finishing'
-    | 'releasing'
-    | 'released'
-    | 'finished';
+  readonly state: 'preparing' | 'ready' | 'failed' | 'finishing' | 'finished';
+  /** Where preparing is, or where it stopped. */
+  readonly setupStep?: WorkspaceTaskSetupStep;
+  readonly setupIssue?: WorkspaceTaskSetupIssue;
+  /** The creating agent may close this task after collecting its result. */
+  readonly temporary?: true;
+  readonly projectName: string;
+  readonly repoName: string;
+  readonly projectRepositoryCount: number;
+  /** Open tasks are listed by this and then by id, smallest first. */
+  readonly position: number;
   readonly archivedAt: string | null;
   readonly updatedAt: string;
+  /** A closed task whose files were kept, because they exist nowhere else. */
+  readonly keptWorkspace?: { readonly path: string; readonly reason: string };
 }
 /**
  * Setup runs in this order: `queued` (accepted, not started), `fetching`
@@ -73,51 +76,72 @@ export interface WorkspaceTask {
  * `sessions` (restoring or opening conversations).
  */
 export type WorkspaceTaskSetupStep = 'queued' | 'fetching' | 'waiting' | 'checkout' | 'sessions';
-export type WorkspaceTaskRecovery ='use-existing' | 'snapshot' | 'exceed-worktree-limit' | 'restore-branch' | 'new-workspace' | 'use-saved-ref';
+export type WorkspaceTaskRecovery = 'use-existing' | 'snapshot' | 'exceed-worktree-limit' | 'restore-branch' | 'new-workspace' | 'use-saved-ref';
 export interface WorkspaceTaskSetupIssue {
-  readonly code: 'external-checkout' | 'branch-in-use' | 'environment-busy' | 'other';
+  readonly code: 'external-checkout' | 'branch-in-use' | 'other';
   readonly message: string;
   readonly workspacePath?: string;
   readonly canUseSnapshot: boolean;
   readonly canExceedWorktreeLimit?: boolean;
   /** The base refresh failed; the message names the saved revision and its age. */
   readonly canUseSavedRef?: boolean;
-  /** Full identity of the offered base. Older engines omit it. */
+  /** Full identity of the offered base. */
   readonly savedCommit?: string;
   /** Cleanup failed during close. Use the close flow to retry. */
   readonly closeFailed?: true;
-  /** Optional capability; older clients retain ordinary retry. */
+  /** What an ordinary retry cannot do, or `prepare` if it can. */
   readonly workspaceRecovery?: 'prepare' | 'restore-branch' | 'new-workspace';
 }
+export type WorkspaceSessionStatus = 'queued' | 'running' | 'attention' | 'failed' | 'review' | 'done' | 'archived';
 export interface WorkspaceSession {
-  /** Engine permits permanent removal only before any conversation starts. */
-  readonly canDelete?: boolean;
-  readonly parentSessionId?: number | null;
-  readonly childCount?: number;
-  readonly delegatedBy?: import('./session-agents').SessionAgentReference;
-  readonly agentSelection?: import('./session-agents').SessionAgentSelection;
-  readonly childSummary?: import('./session-agents').SessionChildSummary;
-  readonly delegationDetail?: string;
-  readonly parentWaiting?: true;
-  readonly activeChildAgents?: readonly number[];
-  /** Archiving this group requires stopping live subsession work. */
-  readonly childStopRequired?: boolean;
   readonly id: number;
   readonly taskId: number;
-  readonly repoId: number;
   readonly name: string;
-  /** Legacy status: detached commands make a session read as `running`. */
-  readonly status: string;
-  /** The agent's own state, supplied only while detached commands run. Prefer it over `status`. */
-  readonly turnStatus?: string;
-  /** Detached shell commands still running. Omitted by older engines and when none run. */
+  /** What the agent does. Detached commands are counted apart. */
+  readonly status: WorkspaceSessionStatus;
+  /** Detached shell commands still running, whatever the status. */
   readonly commandCount?: number;
   readonly provider: string;
   readonly updatedAt: string;
+  readonly archivedAt?: string;
+  /** Never given to an agent. Any other can only be archived. */
+  readonly canDelete?: true;
+  readonly parentSessionId?: number;
+  /** Among those with the same parent, smallest first. */
+  readonly order?: number;
+  readonly childCount?: number;
+  readonly childSummary?: import('./session-agents').SessionChildSummary;
+  /** Nested conversations that archiving the group would stop. */
+  readonly activeChildAgents?: readonly number[];
+  readonly delegatedBy?: import('./session-agents').SessionAgentReference;
+  readonly agentSelection?: import('./session-agents').SessionAgentSelection;
+  readonly delegationDetail?: string;
+}
+/** The latest conversations at the top level, whatever needs a person at any
+ * level, the one that was asked for, and the parents of all these. */
+export interface WorkspaceTaskSessions {
+  readonly items: readonly WorkspaceSession[];
+  /** Where the `roots` view goes on. */
+  readonly nextCursor: string | null;
+  /** There are archived ones. */
+  readonly archived: boolean;
+}
+export type WorkspaceTaskRow = WorkspaceTask & { readonly sessions: WorkspaceTaskSessions };
+export interface WorkspaceTaskPage extends WorkspacePage<WorkspaceTaskRow> {
+  readonly state: 'active' | 'finished';
+  /** There are tasks before these. */
+  readonly earlier: boolean;
+  /** Where the stream of changes goes on from here. */
+  readonly changes: string;
 }
 export interface WorkspaceTaskQuery extends WorkspacePageQuery {
   readonly projectId: number | null;
+  /** Without it, the list that `task` is in. */
   readonly state?: 'active' | 'finished';
+  /** Show the part of the list that has this task, if it is in it. */
+  readonly task?: number;
+  /** A conversation of that task to include, wherever it is. */
+  readonly session?: number;
 }
 /** Metadata-only typeahead, bounded independently of sidebar task and session windows. */
 export interface WorkspaceTaskSearch {
@@ -126,29 +150,19 @@ export interface WorkspaceTaskSearch {
   readonly state: 'active' | 'finished';
 }
 export type WorkspaceTaskMatch = Pick<WorkspaceTask, 'id' | 'projectId' | 'name' | 'branchName'>;
-/** Priority pages can supply the root context for their nested sessions. */
-export interface WorkspaceSessionPage extends WorkspacePage<WorkspaceSession> {
-  readonly parentSessions?: readonly WorkspaceSession[];
-}
 export function isWorkspacePriorityStatus(status: string): boolean {
   return status === 'running' || status === 'attention' || status === 'review' || status === 'failed';
 }
-export interface WorkspaceSessionQuery extends WorkspacePageQuery {
-  /** Omit for legacy flat pages; null selects roots, an ID selects children. */
-  readonly parentSessionId?: number | null;
-  /** Opt-in append order for child pages. Requires sessionNestingOrder. */
-  readonly childOrder?: 'nested';
-  /** Explicit lifecycle window; omission preserves older callers, including closed-task history. */
-  readonly state?: 'normal' | 'archived' | 'priority';
-  /** Newest bounded page, still returned in chronological display order. Omission preserves oldest-first callers. */
-  readonly order?: 'latest';
-  readonly taskId: number;
-}
+/** The latest ones of a view, or those before the cursor. Within a page the oldest comes first. */
+export type WorkspaceSessionQuery = WorkspacePageQuery & { readonly taskId: number } & (
+  | { readonly view: 'roots' | 'archived' }
+  | { readonly view: 'children'; readonly parentSessionId: number }
+);
 export interface WorkspaceCreateProject {
   readonly name: string;
   readonly path: string;
   readonly additionalPaths?: readonly string[];
-  /** Explicit setup intents, matched to path + additionalPaths; omitted by legacy clients. */
+  /** How each folder comes to be, matched to path + additionalPaths. */
   readonly repositorySetup?: readonly WorkspaceRepositorySetup[];
   readonly appearance?: WorkspaceAppearance;
 }
@@ -245,7 +259,7 @@ export interface WorkspaceGitSummary {
   readonly conflicted: boolean;
   readonly commitPhase?: 'writing' | 'committing' | 'pushing';
   /** Opaque local HEAD/index/worktree version, independent of upstream activity. */
-  readonly changesRevision?: string;
+  readonly changesRevision: string;
 }
 export type WorkspaceGitAction = { readonly taskId: number } & (
   | { readonly type: 'commit'; readonly message: string; readonly selection?: WorkspaceCommitSelection; readonly revision?: string; readonly push?: boolean }
@@ -258,21 +272,20 @@ export interface WorkspaceClosePreview {
   readonly running: number;
   readonly terminals: number;
   readonly actions: number;
-  readonly apps?: number;
+  readonly apps: number;
   readonly unpushed: number;
-  readonly uncommitted?: number;
+  readonly uncommitted: number;
 }
 
 export interface WorkspaceArchiveSession {
   readonly taskId: number;
   readonly sessionId: number;
   readonly confirmStop: boolean;
-  /** Archive the session's nested conversations. Requires sessionArchiveChildren. */
+  /** Archive the session's nested conversations. */
   readonly includeChildren?: boolean;
   /** Explicitly approved currently running delegated children, verified again by the engine. */
   readonly stopAgents?: readonly number[];
 }
-export const WORKSPACE_ARCHIVE_AGENT_LIMIT = 32;
 export interface WorkspaceDeleteSession {
   readonly taskId: number;
   readonly sessionId: number;
@@ -288,31 +301,45 @@ export interface WorkspaceMoveSession {
   readonly parentSessionId: number | null;
 }
 
-/** Optional capability retains compatibility with engines using revision polling. */
-export interface WorkspaceRevision {
-  readonly taskSearch?: true;
-  readonly revision: number;
-  readonly version: 1;
-  readonly revisionWait?: true;
-  readonly chatStream?: true;
-  readonly taskApps?: true;
-  readonly agentTerminals?: true;
-  readonly terminalOpens?: readonly { readonly revision: number; readonly runId: string; readonly taskId: number; readonly sessionId: number }[];
-  readonly appOpens?: readonly { readonly revision: number; readonly runId: string; readonly taskId: number; readonly sessionId: number }[];
-  readonly taskArtefacts?: true;
-  readonly artefactChanges?: readonly { readonly revision: number; readonly taskId: number }[];
-  readonly sessionPriority?: true;
-  readonly sessionNesting?: true;
-  readonly sessionNestingOrder?: true;
-  readonly sessionArchive?: true;
-  readonly sessionArchiveChildren?: true;
-  readonly sessionArchiveHistory?: true;
-  readonly taskReview?: true;
-  readonly taskRequests?: true;
-  readonly commitPanel?: true;
-  readonly projectImages?: true;
+/** What happened in the workspace since the change before it. What is left out has not changed. */
+export interface WorkspaceChange {
+  /** Where the stream goes on after this change: the run of the engine, a colon
+   * and a number that only grows. */
+  readonly at: string;
+  /** Something may have been missed: read everything again. */
+  readonly reset: boolean;
+  /** The list of projects, or what is shown of one. */
+  readonly projects: boolean;
+  readonly activity?: WorkspaceActivity;
+  /** Rows as they are now, whether or not a window shows them. */
+  readonly tasks: readonly WorkspaceTask[];
+  readonly sessions: readonly WorkspaceSession[];
+  /** Conversations that were deleted. */
+  readonly gone: readonly number[];
+  /** Tasks whose terminals, apps or documents changed. */
+  readonly terminals: readonly number[];
+  readonly apps: readonly number[];
+  readonly artefacts: readonly number[];
+  /** Terminals that agents opened just now in the task that the window shows. */
+  readonly opened: readonly WorkspaceOpenedTerminal[];
+  /** The checkout of the task that the window shows. */
+  readonly git?: WorkspaceGitSummary;
+  readonly gitFailed: boolean;
 }
-export interface WorkspaceRevisionWait {
-  readonly after: number;
-  readonly requestId: string;
+export interface WorkspaceOpenedTerminal {
+  readonly runId: string;
+  readonly taskId: number;
+  readonly sessionId: number;
 }
+/** What a window follows. */
+export interface WorkspaceWatch {
+  /** `changes` of a page, or `at` of the last change. */
+  readonly after: string;
+  /** The task that the window shows. */
+  readonly task?: number;
+}
+export type WorkspaceWatchEvent =
+  | { readonly type: 'change'; readonly change: WorkspaceChange }
+  | { readonly type: 'reconnecting' }
+  /** Trying again would not help. */
+  | { readonly type: 'closed'; readonly error: import('./backend-client').BackendClientError };

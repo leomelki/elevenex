@@ -53,7 +53,7 @@ omitted. A native row can appear one level below an already nested delegate.
 | `StageGlyph` | `stage`, `size` | None |
 | `TaskStage` | `stage` | `stageChange(stage)` |
 | `LinkChip` | `kind`, `label`, `state`, `href`, `compact` | `activated()` |
-| `TaskHeader` | `title`, `repo`, `parent`, `branch`, `links`, `meta`, `project`, `git`, `closeSuggested`, `canKeepOpen`, `panelOpen`, `branchCopied` | `closeRequested`, `keepOpenRequested`, `panelToggle`, `branchRename`, `branchCopy`, `linkRequested`, `linkActivated(link)`, `gitAction`, `changesRequested`, `parentRequested(TaskParentContext)` |
+| `TaskHeader` | `title`, `repo`, `parent`, `branch`, `links`, `meta`, `project`, `git`, `closeSuggested`, `canKeepOpen`, `panelOpen`, `branchCopied` | `closeRequested`, `keepOpenRequested`, `panelToggle`, `branchRename`, `branchCopy`, `linkRequested`, `linkActivated(link)`, `gitAction`, `gitActionIntent`, `changesRequested`, `parentRequested(TaskParentContext)` |
 | `CloseTask` | `title`, `sessions`, `running`, `apps`, `actions`, `terminals`, `unpushed`, `uncommitted`, `ticket` | `confirmed({push, moveTicket})`, `cancelled()` |
 | `RepoTag` | `repo: Repo or string`, `size` | None; hover exposes name/path |
 | `SubtaskGlyph` | `depth` | None; a fixed-width stair mark capped at three levels |
@@ -64,10 +64,10 @@ omitted. A native row can appear one level below an already nested delegate.
 | `NewTask` | `project`, optional `projectMenu`, `active`, `repos`, initial `repo`, pure `branchesFor(repoId)`, `branches`, `bases`, `base`, `branchPrefix`, initial `title`, initial `step`, initial `branchQuery`, `baseQuery`, `hi`, `workspace`, `workspaces`, `links`, `autoFocus` | `create(CreatedTask)`, `plan(PlannedTask)`, `cancelled()`, `linkRequested()`, `projectRequested()`, `addRepository()`, `workspaceRequested('new' or 'manage')` |
 | `SessionRow` | `session`, `selected`, `muted` (boundary title only), `depth`, optional `context` for a two-line attention shortcut, `allowArchive` (default false), `archived`, `allowRestore` | `activated(sessionId)`, `archiveRequested(TaskSession)`, `deleteRequested(TaskSession)`, `restoreRequested(TaskSession)` |
 | `ArchivedSessions` | `archive: TaskSessionArchive`, controlled `open`, `selected`, `disabled` | `requested(latest or earlier)`, `selectSession(sessionId)`, `restoreRequested(TaskSession)` |
-| `TaskGroup` | `task`, `selected`, optional `reveal: {sessionId}` request, `filter`, `showProject`, `showLink`, `allowAdd`, `allowAddSubtask`, `allowArchive`, `archiveDisabled`, `cap` (5; 0 uncapped), `capStep` (5), `sessionDisclosure` (model) | `archiveRequested(TaskSession)`, `deleteRequested(TaskSession)`, `restoreRequested(TaskSession)`, `archivedSessionsRequested(latest or earlier)`, `selectSession(sessionId)`, `addSession(taskId)`, `addSubtaskSession(subtaskId)` |
-| `TaskList` | `tasks`, `selected`, `filter`, `showProjects`, `sessionCap` (5), `allowArchive` (false), `sessionDisclosures` (model) | `archiveRequested({taskId, session})`, `deleteRequested({taskId, session})`, `restoreRequested({taskId, session})`, `archivedSessionsRequested({taskId, page})`, `selectSession({taskId, sessionId})`, `addSession(taskId)`, `addSubtaskSession({taskId, subtaskId})`, `closedRequested()` |
+| `TaskGroup` | `task`, `selected`, optional `reveal: {sessionId}` request, `filter`, `showProject`, `showLink`, `allowAdd`, `allowAddSubtask`, `allowArchive`, `archiveDisabled`, `cap` (5; 0 uncapped), `capStep` (5), `sessionDisclosure` (model) | `archiveRequested(TaskSession)`, `deleteRequested(TaskSession)`, `restoreRequested(TaskSession)`, `archivedSessionsRequested()`, `selectSession(sessionId)`, `addSession(taskId)`, `addSubtaskSession(subtaskId)` |
+| `TaskList` | `tasks`, `selected`, `filter`, `showProjects`, `sessionCap` (5), `allowArchive` (false), `sessionDisclosures` (model) | `archiveRequested({taskId, session})`, `deleteRequested({taskId, session})`, `restoreRequested({taskId, session})`, `archivedSessionsRequested({taskId})`, `selectSession({taskId, sessionId})`, `addSession(taskId)`, `addSubtaskSession({taskId, subtaskId})`, `closedRequested()` |
 | `PanelTabs` | `tabs`, `active`, `labelled`, `label` | `selectTab(id)` |
-| `GitBar` | `files`, `add`, `del`, `ahead`, `busy`, `busyLabel`, `compact`, `toolbar`, `mergeInto`, `job` | `action(GitAction)`, `changesRequested()`, `jobSessionRequested(sessionId)`, `jobCancelled(jobId)` |
+| `GitBar` | `files`, `add`, `del`, `ahead`, `busy`, `busyLabel`, `compact`, `toolbar`, `mergeInto`, `job` | `action(GitAction)`, `actionIntent()`, `changesRequested()`, `jobSessionRequested(sessionId)`, `jobCancelled(jobId)` |
 
 The `Component` suffix and `ex-` selector prefix apply to the names above. `branchItems`, `branchFromTitle`, `validBranchName` and `matchesSessionFilter` are pure exported operations, independently testable without rendering.
 
@@ -97,6 +97,8 @@ its diff, including for deleted paths.
 - The owner handles branch rename/copy requests and supplies `copied` or `branchCopied` after a successful copy. LinkChip emits activation so the owner can validate the URL and use the existing platform boundary. It never navigates an untrusted renderer URL directly.
 - CDK menus supply keyboard navigation and focus restoration for stage/workspace/git menus. CloseTask owns its modal backdrop, CDK focus trap and cancellation. Render it conditionally; remove it when an output resolves the dialog. If no running sessions or unpushed work would be affected, the feature may close immediately and offer Undo. NewTask is a reusable card; a feature that presents it modally owns its dialog boundary.
 - PanelTabs implements automatic activation with arrows/Home/End and roving focus. Desktop side views use Terminal, Changes, Artefacts, Code, Browser, Apps order. Apps appears when the workspace supplies `appsVisible` for an active run or launch request. Provide `panelId` on a tab to connect it to the owning feature's tabpanel. Global project shortcuts and new-task shortcuts belong to that feature. Project reorder supports drag/drop and Option Shift Up/Down while a tile is focused; the owner applies the requested ID order.
+- `GitBar.actionIntent` fires when the pointer or the focus reaches the actions, so that the owner can
+  read what they will need. It promises nothing.
 - GitBar keeps a single primary native button across commit/push/busy states. Busy disables its git actions, leaving the rest of the task usable. Combinations emit explicit intents so no component assembles a shell command. The feature-local `navigation/git-bar-motion.ts` owns the measured action/stat slots, outgoing ink, interruption and cleanup; the component retains closing content and owns the current Git intent. Both buttons remain mounted, hidden slots become inert immediately, and reduced motion settles the latest state without waiting.
 - With `mergeInto`, committed sub-tasks offer Merge into the parent's short branch name, with squash/merge-commit/rebase/push intents in the menu. `job` supplies a stable ID and keyed steps, optional helper-session IDs/titles, label, waiting state and note. The primary action opens the steps or requests the waiting helper; Cancel emits the job ID. The steps popover retains its exit while becoming inert, releases its focus trap immediately, and restores its trigger. Progress updates retain an open menu; replacing the job resets its local menu state. TaskHeader forwards `gitJobSessionRequested` and `gitJobCancelled`. `/git-jobs` exercises these states and `JobBrief` without git or agent operations.
 
@@ -357,10 +359,10 @@ backend-backed owner using an isolated fixture.
 Supply `TaskOutline.archive` to add the Archived sessions icon to the sidebar
 task header. It opens the task if folded and reveals the archive beneath its
 working sessions. `TaskSessionArchive` contains a bounded `sessions` window plus `loaded`,
-`loading`, `error`, `more` and `earlier` flags. Archived sessions never enter the
+`loading`, `error` and `more`. Archived sessions never enter the
 normal session array, activity counts, attention shortcuts or status filters.
 The header control requests the first page through `archivedSessionsRequested`.
-The owner supplies replacement pages and handles restore and selection intents. A selected
+Each further request adds the ones before. The owner handles restore and selection intents. A selected
 archived conversation reveals its disclosure when the selection changes; manual
 collapse remains available and survives history refreshes. Closed folds remain inert, and
 removed history rows retain their exit before disposal. `archiveDisabled`
@@ -389,14 +391,12 @@ dropped row has a visible destination.
 
 When a parent has running delegated children, the archive confirmation names
 the number of affected agents. The engine verifies the exact approved child IDs
-before stopping those turns. For group archives the owner also supplies
-`childStopRequired` for live subsession work, including detached commands.
+before stopping those turns.
 
 The connected desktop uses two sidebar levels: root sessions and child sessions.
 `TaskSession.parentId` describes organization; fork `kind` still describes transcript
-provenance. `childCount` is authoritative for a root; the owner supplies only the
-current bounded child window with `childrenLoading`, `childrenError` and
-`moreChildren`. TaskList/TaskGroup accept `allowNesting` and emit
+provenance. `childCount` is authoritative for a root; the owner supplies the children
+that were read, with `childrenLoading`, `childrenError` and `moreChildren`. TaskList/TaskGroup accept `allowNesting` and emit
 `moveSessionRequested({taskId, sessionId, parentSessionId})` and
 `sessionChildrenRequested({taskId, sessionId, earlier?})`.
 
@@ -419,10 +419,8 @@ inserts padding into the list.
 The task-scoped `SessionNestingDragDirective` owns native transfer, overlay,
 announcements, edge scrolling and cancellation/cleanup. It keeps the existing
 session MIME data and copy/move semantics, so dragging into a composer still
-copies a mention. `TaskSession.childrenAppendOrder=false` supports older engines:
-the group still highlights, but the preview stays at the pointer rather than
-promising an unsupported landing position. Other supplied-data owners default
-to append placement. Each row's
+copies a mention. A dropped conversation lands at the end of its
+new group. Each row's
 Move menu provides the keyboard alternative and “Move to task level”. A populated
 group must release its children before becoming a child itself. Disclosure never
 selects the parent; selected children reveal their group, and closed children are

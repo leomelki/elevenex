@@ -1,5 +1,5 @@
 // Run with Electron after building. Real app browser registration and sandboxed
-// preload, with an isolated HTTP host; the Chromium host has integration tests.
+// preload, with an engine that is made up; apps/browser-host tests the real one.
 const { app, BrowserWindow, Menu } = require('electron');
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
@@ -11,41 +11,46 @@ const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { BackendClient } = require('../dist/backend-client/client');
 const { registerTaskBrowser } = require('../dist/browser/application');
+const { WebSocketServer } = require('ws');
 
 const root = mkdtempSync(join(tmpdir(), 'elevenex-remote-input-'));
 app.setPath('userData', root);
 async function run() {
   Menu.setApplicationMenu(null);
-  const tabId = randomUUID(), token = randomUUID(), inputs = [];
+  const tabId = randomUUID(), inputs = [];
   let sequence = 0, generation = 1, holdReceipt = false, receivedHeld, releaseHeld;
   const heldReceived = new Promise(resolve => { receivedHeld = resolve; });
   const heldRelease = new Promise(resolve => { releaseHeld = resolve; });
   const state = () => ({ taskId: 1, revision: generation, surfaceEpoch: 0, controlsFocus: 0,
-    keyText: true, inputWindow: 4, pointerLock: true, active: tabId, picked: null, picking: false, pickerMessage: null,
+    active: tabId, picked: null, picking: false, pickerMessage: null,
     feedback: false, ports: [], privacy: 'content-withheld', tabs: [{ id: tabId, title: 'Fixture',
       url: 'https://example.com', by: 'you', driver: 'you', agentSessionId: null, generation,
-      displayEpoch: 1, pointerLocked: true, pointerLockEpoch: 7, loading: false, ready: true, canGoBack: false, error: null, errors: 0,
+      displayEpoch: 1, loading: false, ready: true, canGoBack: false, error: null, errors: 0,
       width: 'full', theme: 'system', slowNetwork: false, waiting: false }] });
-  const server = createServer(async (request, response) => {
-    let bytes = ''; for await (const chunk of request) bytes += chunk;
-    const path = new URL(request.url, 'http://127.0.0.1').pathname;
+  const server = createServer((request, response) => {
+    const { pathname } = new URL(request.url, 'http://127.0.0.1');
+    if (pathname.endsWith('/closed')) return; // It is not, for as long as this runs.
     response.setHeader('content-type', 'application/json');
-    if (path === '/api/desktop-browser/tasks/1') response.end(JSON.stringify({ id: 1, repoId: 1, state: 'ready', identity: 'a'.repeat(64) }));
-    else if (path.endsWith('/connect')) response.end(JSON.stringify({ token, state: state() }));
-    else if (path.endsWith('/input')) {
-      inputs.push(JSON.parse(bytes).input);
+    response.end(JSON.stringify(pathname === '/api/desktop-browser/tasks/1' ? { id: 1, repoId: 1, state: 'ready', identity: 'a'.repeat(64) } : state()));
+  });
+  const sockets = new WebSocketServer({ server, perMessageDeflate: false });
+  sockets.on('connection', socket => socket.on('message', async data => {
+    const { id, method, body } = JSON.parse(data.toString());
+    const reply = result => socket.send(JSON.stringify({ id, result }));
+    if (method === 'input') {
+      inputs.push(body.input);
       if (holdReceipt) { receivedHeld(); await heldRelease; }
       else await delay(inputs.length % 2 ? 180 : 30);
-      response.end(JSON.stringify({ generation: 1, revision: 1 }));
-    } else if (path.endsWith('/command')) {
+      reply({ generation: 1, revision: 1 });
+    } else if (method === 'command') {
       generation++;
-      response.end(JSON.stringify(state()));
-    } else if (path.endsWith('/frame')) {
-      const metadata = Buffer.from(JSON.stringify({ sequence: ++sequence, displayEpoch: 1, width: 800, height: 600 }));
+      reply(state());
+    } else if (method === 'frame') {
+      const metadata = Buffer.from(JSON.stringify({ id, sequence: ++sequence, displayEpoch: 1, width: 800, height: 600 }));
       const length = Buffer.alloc(4); length.writeUInt32BE(metadata.length);
-      response.end(Buffer.concat([length, metadata, Buffer.from([255, 216, 255])]));
-    } else response.end(JSON.stringify(state()));
-  });
+      socket.send(Buffer.concat([length, metadata, Buffer.from([255, 216, 255])]));
+    } else if (method !== 'cancel') reply(state());
+  }));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const window = new BrowserWindow({ show: true, width: 800, height: 600,
     webPreferences: { preload: require.resolve('../dist/preload.js'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
@@ -91,12 +96,6 @@ async function run() {
     await until(async () => (await window.webContents.executeJavaScript('window.fixtureResults.length')) === 4);
     assert.equal(inputs.length, 4, 'Every modified page key reached the remote input lane');
     assert.deepEqual(await window.webContents.executeJavaScript('window.fixtureResults'), [true, true, true, true]);
-    assert.equal((await window.webContents.executeJavaScript('window.elevenex.taskBrowserSurfaces()'))[0].pointerLockEpoch, 7);
-    const relative = { kind: 'pointer-relative', deltaX: 3, deltaY: -2, buttons: 0, modifiers: 0, pointerLockEpoch: 7 };
-    const unlock = { kind: 'pointer-unlock', pointerLockEpoch: 7 };
-    for (const input of [relative, unlock]) await window.webContents.executeJavaScript(
-      `window.elevenex.taskBrowserInput(${JSON.stringify(scope)}, 1, ${JSON.stringify(tabId)}, 1, ${JSON.stringify(input)})`);
-    assert.deepEqual(inputs.slice(-2), [relative, unlock], 'The sandboxed bridge preserves negotiated lock identities');
     holdReceipt = true;
     await window.webContents.executeJavaScript(`void (window.fixtureLateInput = window.elevenex.taskBrowserInput(${JSON.stringify(scope)}, 1, ${JSON.stringify(tabId)}, 1, { kind: 'text', text: 'before-control-change' }))`);
     await heldReceived;
@@ -107,11 +106,12 @@ async function run() {
     await window.webContents.executeJavaScript('window.fixtureLateInput');
     const surfaces = await window.webContents.executeJavaScript('window.elevenex.taskBrowserSurfaces()');
     assert.equal(surfaces[0].generation, 2, 'A late input receipt cannot roll back newer authoritative state');
-    console.log('Remote input native smoke passed: real registration/preload, modifier keys, lock identities, jittered receipts and control-generation races.');
+    console.log('Remote input native smoke passed: real registration/preload, modifier keys, jittered receipts and control-generation races.');
   } finally {
     releaseHeld();
     if (!window.isDestroyed()) await window.webContents.executeJavaScript('clearInterval(window.fixtureHeartbeat)').catch(() => undefined);
     browsers.dispose(); await browsers.flush(); client.dispose(); window.destroy();
+    for (const socket of sockets.clients) socket.terminate();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   }
 }

@@ -7,7 +7,6 @@ import { reviewRead, reviewPage, reviewFileRead, reviewFilePage } from './task-r
 function queryFor(input: TaskReviewRead): URLSearchParams {
   const query = new URLSearchParams({ comparison: input.comparison, offset: String(input.offset) });
   if (input.revision) query.set('revision', input.revision);
-  if (input.forceLoad) query.set('forceLoad', '1');
   return query;
 }
 
@@ -17,6 +16,7 @@ export function createTaskReviewApi(client: HttpClient): TaskReviewApi {
       const input = reviewRead(value);
       const query = queryFor(input);
       if (input.query) query.set('query', input.query);
+      if (input.exact) query.set('exact', '1');
       const path = `/api/desktop-workspace/tasks/${input.taskId}/review/files?${query}`;
       return client.execute(scope, `task-review:${input.requestId}:${path}`, false, async (endpoint, signal) =>
         reviewPage(await requestBackendJson(endpoint, { path, limit: 4 * 1024 * 1024 }, signal), input), 30000);

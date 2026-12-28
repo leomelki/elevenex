@@ -177,7 +177,7 @@ async function main() {
     legalComments: 'none',
   });
   await esbuild.build({
-    entryPoints: [path.join(repoRoot, 'apps/desktop/src/backend/component-installer.ts')],
+    entryPoints: [path.join(repoRoot, 'apps/desktop/src/remote/component-installer.ts')],
     outfile: path.join(backendBundleRoot, 'runtime-component-installer.cjs'),
     bundle: true, platform: 'node', format: 'cjs', target: 'node22',
   });

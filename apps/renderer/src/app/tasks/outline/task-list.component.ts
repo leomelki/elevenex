@@ -90,7 +90,7 @@ export class TaskListComponent {
   readonly loading = input(false);
   readonly allowArchive = input(false);
   readonly restoreRequested = output<{ readonly taskId: string; readonly session: TaskSession }>();
-  readonly archivedSessionsRequested = output<{ readonly taskId: string; readonly page: 'latest' | 'earlier' }>();
+  readonly archivedSessionsRequested = output<{ readonly taskId: string }>();
   readonly archiveRequested = output<{ readonly taskId: string; readonly session: TaskSession }>();
   readonly deleteRequested = output<{ readonly taskId: string; readonly session: TaskSession }>();
   readonly selected = input<string | null>(null);

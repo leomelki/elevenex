@@ -1,7 +1,7 @@
 <article class="file" [class.open]="open()" [class.wide]="wide()" [class.split]="split()" [class.nowrap]="!wrap()">
   <header [class.stuck]="stuck()">
     <button class="fold" type="button" [attr.aria-expanded]="open()" [title]="file().path"
-      [attr.aria-label]="(open() ? 'Collapse ' : 'Expand ') + file().path + ', ' + statusLabels[file().status]" (click)="toggle()">
+      [attr.aria-label]="(open() ? 'Collapse ' : 'Expand ') + file().path + ', ' + (file().conflicted ? 'Conflict' : statusLabels[file().status])" (click)="toggle()">
       <span class="chevron" [class.open]="open()"><ex-icon name="chevron-right" [size]="13" /></span>
       <span class="path">@if (folders(file().path)) { <small>{{ folders(file().path) }}/</small> }<b [attr.data-status]="file().status">{{ names(file().path) }}</b></span>
     </button>
@@ -11,7 +11,8 @@
       </span>
     }
     @if (showLint() && lintCount()) { <span class="lint-count" [title]="lintCount() + ' lint findings in these lines'" [attr.aria-label]="lintCount() + ' lint findings in these lines'"><ex-icon name="bug" [size]="12" />{{ lintCount() }}</span> }
-    <span class="counts"><span>+{{ file().add }}</span><span>−{{ file().del }}</span></span>
+    @if (file().conflicted) { <span class="conflict">Conflict</span> }
+    @if (!file().uncounted) { <span class="counts"><span>+{{ file().add }}</span><span>−{{ file().del }}</span></span> }
     <button class="viewed" type="button" [attr.aria-pressed]="viewed()"
       [attr.aria-label]="(viewed() ? 'Mark as not viewed: ' : 'Mark as viewed: ') + file().path"
       [title]="viewed() ? 'Mark as not viewed (V)' : 'Mark as viewed (V)'" (click)="markViewed()">

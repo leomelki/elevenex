@@ -54,7 +54,7 @@ export default async function* (capture) {
         }
         await capture.motion.finish();
         await capture.settle();
-        assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-composer-queue .item').length), 1 - index);
+        await capture.waitFor(count => document.querySelectorAll('ex-composer-queue .item').length === count, 1 - index);
         yield { name: `${key}-before-output`, inspect };
         await capture.component('ex-connected-workspace-demo', component => component.fixture.chat.finishQueuedPrompt());
         await capture.waitFor(() => document.querySelector('ex-turn:last-of-type')?.textContent.includes('Applying the queued guidance.'));

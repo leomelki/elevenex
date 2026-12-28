@@ -37,7 +37,6 @@ export function sessionActivityWork(
             id: "subagent:planner",
             agentId: "planner",
             kind: "agent" as const,
-            label: "Confirm retry window · planner",
             title: "Confirm retry window",
             role: "planner",
             detail: "Waiting for a decision on the retry window",
@@ -46,7 +45,6 @@ export function sessionActivityWork(
             inspectable: true,
             startedAt: ago(2),
             stoppable: true,
-            orphaned: false,
           },
         ]
       : [];
@@ -58,13 +56,8 @@ export function sessionActivityWork(
         id: "subagent:reviewer",
         agentId: "reviewer",
         kind: "agent",
-        label:
-          provider === "opencode"
-            ? "Review transaction boundaries"
-            : "Review concurrency · reviewer",
-        ...(provider === "opencode"
-          ? {}
-          : { title: "Review concurrency", role: "reviewer", ...(provider === 'codex' ? { agentName: 'James' } : {}) }),
+        title: provider === "opencode" ? "Review transaction boundaries" : "Review concurrency",
+        ...(provider === "opencode" ? {} : { role: "reviewer", ...(provider === 'codex' ? { agentName: 'James' } : {}) }),
         detail:
           provider === "codex"
             ? "Waiting for a decision on the retry window"
@@ -75,7 +68,6 @@ export function sessionActivityWork(
         canBackground: provider === "claude",
         startedAt: ago(4),
         stoppable: true,
-        orphaned: false,
         ...(provider === "opencode"
           ? {}
           : {
@@ -90,7 +82,7 @@ export function sessionActivityWork(
           ? {}
           : { agentId: "tests", inspectable: true }),
         kind: provider === "claude" ? "task" : "agent",
-        label:
+        title:
           provider === "claude"
             ? "pnpm test --watch payments"
             : "Verify delayed retries",
@@ -102,7 +94,6 @@ export function sessionActivityWork(
         background: true,
         startedAt: ago(12),
         stoppable: true,
-        orphaned: provider === "claude",
       },
     ],
     recent: [

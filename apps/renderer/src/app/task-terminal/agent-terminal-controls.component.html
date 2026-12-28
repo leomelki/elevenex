@@ -1,27 +1,22 @@
 <div class="control-bar">
   <ex-icon name="terminal" [size]="14" />
-  <span role="status">@switch (agent().state) {
-    @case ('pending_approval') { Launch pending on an older engine }
-    @case ('starting') { Starting terminal… }
-    @case ('running') {
-      @switch (agent().control) {
-        @case ('agent') { Agent controls input · #{{ agent().sessionId }} }
-        @case ('human') { Private input · agent paused }
-        @default { Agent is observing · #{{ agent().sessionId }} }
-      }
-    }
-    @case ('exited') { {{ agent().exitCode === null || agent().exitCode === undefined ? 'Command ended' : 'Exited with code ' + agent().exitCode }} }
-    @case ('stopped') { Terminal stopped }
-    @default { {{ agent().detail || 'Terminal unavailable' }} }
-  }</span>
+  <span role="status">{{ state() }}</span>
   @if (agent().state === 'running') {
-    @if (agent().shared) {
-      @if (agent().control === 'command') { <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit('share-input')">Allow agent input</button> }
-      <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit('unshare')">Stop sharing</button>
-    } @else if (agent().control === 'human') {
-      <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit('hand-back')">Share screen &amp; hand back</button>
-    } @else {
-      <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit('take-control')">Take control</button>
+    @if (agent().keyboard === 'agent') {
+      <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit({ type: 'take-keyboard' })">Take over</button>
+    } @else if (!agent().shared) {
+      <button exButton size="sm" variant="secondary" [disabled]="disabled()" (click)="action.emit({ type: 'hand-back' })">Show the agent and hand back</button>
     }
+    @if (agent().shared) { <button exButton size="sm" variant="ghost" [disabled]="disabled()" (click)="action.emit({ type: 'unshare' })">Stop sharing</button> }
   }
 </div>
+@if (agent().proposal; as command) {
+  <section class="proposal" aria-label="Command to approve">
+    <pre tabindex="0" aria-label="Command"><code>{{ command }}</code></pre>
+    <p class="place">In <code>{{ cwd() }}</code></p>
+    <div class="decision">
+      <button exButton variant="primary" [disabled]="disabled()" (click)="action.emit({ type: 'decide', allow: true })">Run command</button>
+      <button exButton variant="ghost" [disabled]="disabled()" (click)="action.emit({ type: 'decide', allow: false })">Decline</button>
+    </div>
+  </section>
+}

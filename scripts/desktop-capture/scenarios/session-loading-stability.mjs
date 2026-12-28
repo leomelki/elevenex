@@ -96,9 +96,10 @@ export default async function* (capture) {
       assert.equal(await capture.evaluate(() => document.querySelector('ex-chat-scroll .viewport').scrollTop), readingTop);
 
       const height = await capture.evaluate(() => document.querySelector('ex-workspace-task-header').getBoundingClientRect().height);
-      await capture.component('ex-workspace-task-header', owner => owner.git.summary.update(value => ({ ...value, behind: 7 })));
-      assert.ok(await capture.evaluate(() => document.querySelector('ex-workspace-task-header .sync')));
-      await capture.component('ex-workspace-task-header', owner => owner.git.error.set('The remote could not be reached. Refresh status to try again.'));
+      await capture.component('ex-workspace-task-header', owner => owner.store.shownGit.update(({ summary }) => ({ summary: { ...summary, behind: 7 } })));
+      await capture.settle();
+      assert.ok(await capture.evaluate(() => document.querySelector('ex-workspace-task-header .pull')));
+      await capture.component('ex-workspace-task-header', owner => owner.git.failure.set('The remote could not be reached. Refresh status to try again.'));
       await quiet();
       assert.equal(await capture.evaluate(() => document.querySelector('ex-workspace-task-header').getBoundingClientRect().height), height);
       yield { name: `${prefix}-git-error-stable`, inspect: ['ex-workspace-task-header', 'ex-composer'] };

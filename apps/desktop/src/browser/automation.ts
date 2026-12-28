@@ -1,123 +1,125 @@
-import type { BrowserAgentCommand, BrowserAgentState, BrowserCodeCommand } from '@elevenex/shared';
 import { browserCodeCommand } from '@elevenex/browser-agent';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { WebSocket } from 'ws';
 import type { BackendClient } from '../backend-client/client';
-import { requestBackendJson } from '../backend-client/transport';
-import { agentCommand, browserId, exact, record, taskId } from './validation';
+import { backendOperationUrl, BackendRequestError, type BackendEndpoint } from '../backend-client/transport';
+import { browserId, record, taskId } from './validation';
 import type { DesktopBrowserHost as TaskBrowser } from './host';
 
-interface Receipt { readonly id: string; readonly value?: unknown; readonly failed?: boolean }
+const LONGEST = 512 * 1024, SILENCE = 30_000, AT_ONCE = 8;
 
-/** Main-owned mailbox loop. Never repeats delivered actions, even after an unknown receipt outcome. */
+/** Runs the code of agents in the browser that is open, for as long as it is. The
+ * engine hands every job over once, over one connection. What was running when
+ * that ends is stopped, and nothing is ever run again. */
 export class BrowserAutomation {
-  private disposed = false;
-  private timer?: ReturnType<typeof setTimeout>;
-  private readonly desktopId = randomUUID();
-  private token = randomUUID();
+  /** The engine knows this browser by it when the connection is a new one. */
+  private readonly name = randomUUID();
   private current: TaskBrowser | null = null;
-  private cancelAction?: () => void;
-  private readonly codeActions = new Map<string, AbortController>();
-  private supportsCode = true;
-  private codeVersion: 1 | 2 = 2;
-  private receipts: Receipt[] = [];
+  private lifetime = new AbortController();
   constructor(private readonly windowId: number, private readonly client: BackendClient) {}
+
   select(task: TaskBrowser): void {
     if (this.current === task) return;
-    if (this.current) { this.cancelActions(); this.current.suspend(); this.client.cancel(this.windowId, this.current.scopeId, 'task-browser-poll'); }
-    this.current = task; this.token = randomUUID(); this.receipts = []; this.supportsCode = true; this.codeVersion = 2;
-    if (!this.timer) this.timer = setTimeout(() => { this.timer = undefined; void this.poll(); }, 0);
+    if (this.current) this.deactivate(this.current);
+    this.current = task;
+    this.lifetime = new AbortController();
+    void this.serve(task, this.lifetime.signal);
   }
   deactivate(task: TaskBrowser): void {
     if (this.current !== task) return;
-    this.cancelActions(); task.suspend(); this.client.cancel(this.windowId, task.scopeId, 'task-browser-poll');
-    if (this.timer) clearTimeout(this.timer); this.timer = undefined;
-    this.current = null; this.receipts = []; this.token = randomUUID();
-  }
-  private async poll(): Promise<void> {
-    const task = this.current, token = this.token;
-    if (this.disposed || !task) return;
-    if (this.client.state(this.windowId).scope?.id !== task.scopeId) { this.cancelActions(); task.revoke(); this.current = null; return; }
-    const receipt = this.receipts.shift();
-    const result = await this.client.execute(this.windowId, task.scopeId, 'task-browser-poll:' + task.taskId + ':' + token, false,
-      (endpoint, signal) => requestBackendJson(endpoint, { path: '/api/desktop-browser/poll', method: 'POST',
-        body: { taskId: task.taskId, desktopId: this.desktopId, token, ...(this.supportsCode ? { codeVersion: this.codeVersion, ...(this.codeVersion === 2 ? { requests: task.humanResults?.() ?? [] } : {}), ...(this.codeActions.size ? { busy: [...this.codeActions.keys()] } : {}) } : {}), ...(receipt ? { receipt } : {}) }, limit: 262144 }, signal), this.supportsCode ? 5000 : 2000);
-    if (this.disposed || this.current !== task || this.token !== token) return;
-    if (!result.ok) {
-      if (this.supportsCode && result.error.code === 'http' && result.error.status === 400) {
-        // A rejected capability field has not delivered an action. Older hosts
-        // keep their original mailbox contract and legacy automation behavior.
-        if (this.codeVersion === 2) this.codeVersion = 1; else this.supportsCode = false;
-        this.timer = setTimeout(() => { this.timer = undefined; void this.poll(); }, 0); return;
-      }
-      if (result.error.code === 'http' && (result.error.status === 400 || result.error.status === 404)) { this.deactivate(task); task.destroy(); return; }
-      this.cancelActions(); task.revoke(); this.token = randomUUID();
-    } else {
-      try {
-        const raw = record(result.value); exact(raw, ['command', 'ports', 'running']);
-        if (raw['running'] === undefined) this.supportsCode = false;
-        if (Array.isArray(raw['running'])) {
-          if (raw['running'].length > 16 || raw['running'].some(id => typeof id !== 'string')) throw new Error('Invalid running browser actions');
-          for (const [id, controller] of this.codeActions) if (!raw['running'].includes(id)) { controller.abort(); this.codeActions.delete(id); }
-        }
-        const ports = raw['ports'];
-        if (!Array.isArray(ports) || ports.length > 32 || ports.some(port => typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('Invalid task ports');
-        task.setPorts(ports);
-        if (raw['command'] !== null) {
-          const message = record(raw['command']); exact(message, ['id', 'sessionId', 'input']);
-          const id = browserId(message['id']);
-          try {
-            const input = record(message['input']);
-            if (input['kind'] === 'code') this.startCode(task, browserCodeCommand(input), taskId(message['sessionId']), id, token);
-            else {
-              const value = await this.execute(task, agentCommand(input), taskId(message['sessionId']));
-              if (this.current === task && this.token === token) this.receipts.push({ id, value });
-            }
-          } catch { if (this.current === task && this.token === token) this.receipts.push({ id, failed: true }); }
-        }
-      } catch { this.cancelActions(); task.revoke(); this.token = randomUUID(); }
-    }
-    if (!this.disposed && this.current) this.timer = setTimeout(() => { this.timer = undefined; void this.poll(); }, this.codeActions.size ? 150 : this.supportsCode ? 0 : 400);
-  }
-  private startCode(task: TaskBrowser, input: BrowserCodeCommand, session: number, id: string, token: string): void {
-    if (this.codeActions.size >= 8 || this.codeActions.has(id)) throw new Error('Desktop browser code capacity reached');
-    const controller = new AbortController();
-    this.codeActions.set(id, controller);
-    void task.code(session, input, controller.signal).then(
-      value => { if (this.current === task && this.token === token) this.receipts.push({ id, value }); },
-      () => { if (this.current === task && this.token === token) this.receipts.push({ id, failed: true }); },
-    ).finally(() => {
-      if (this.codeActions.get(id) === controller) this.codeActions.delete(id);
-    });
-  }
-  private cancelActions(): void {
-    this.cancelAction?.();
-    for (const controller of this.codeActions.values()) controller.abort();
-    this.codeActions.clear();
-  }
-  private execute(task: TaskBrowser, input: BrowserAgentCommand, session: number): Promise<BrowserAgentState> {
-    const controller = new AbortController();
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    let finished = false;
-    let cancel: () => void = () => undefined;
-    const cancelled = new Promise<never>((_resolve, reject) => {
-      cancel = () => {
-        if (finished) return;
-        finished = true; clearTimeout(deadline); controller.abort();
-        reject(new Error('Browser action expired or stopped; control was revoked'));
-      };
-      // Shorter than the backend's three-second lease. Late DOM/forward replies
-      // still check the revoked generation before any input or navigation.
-      deadline = setTimeout(cancel, 2000);
-    });
-    this.cancelAction = cancel;
-    return Promise.race([task.agent(input, session, controller.signal), cancelled]).finally(() => {
-      finished = true; clearTimeout(deadline);
-      if (this.cancelAction === cancel) this.cancelAction = undefined;
-    });
+    this.current = null;
+    this.lifetime.abort();
+    task.suspend();
   }
   dispose(): void {
-    this.disposed = true; this.cancelActions(); if (this.timer) clearTimeout(this.timer);
-    if (this.current) this.client.cancel(this.windowId, this.current.scopeId, 'task-browser-poll');
-    this.current = null; this.receipts = [];
+    this.current = null;
+    this.lifetime.abort();
   }
+
+  private async serve(task: TaskBrowser, signal: AbortSignal): Promise<void> {
+    for (let failures = 0; !signal.aborted; failures++) {
+      const started = performance.now();
+      const ended = await this.client.execute(this.windowId, task.scopeId, null, false, (endpoint, over) => work(endpoint, task, this.name, over), null, signal);
+      if (signal.aborted) return;
+      // The task has no browser any more, or never had one.
+      if (ended.ok || (ended.error.code === 'http' && (ended.error.status === 404 || ended.error.status === 409))) {
+        this.deactivate(task);
+        task.destroy();
+        return;
+      }
+      task.revoke();
+      if (this.client.state(this.windowId).scope?.id !== task.scopeId) { this.dispose(); return; }
+      if (performance.now() - started > 10_000) failures = 0;
+      await delay(Math.min(5000, 250 * 2 ** failures), undefined, { signal }).catch(() => undefined);
+    }
+  }
+}
+
+/** Resolves when the engine says goodbye, rejects when the connection is lost. */
+function work(endpoint: BackendEndpoint, task: TaskBrowser, name: string, signal: AbortSignal): Promise<void> {
+  const url = backendOperationUrl(endpoint, `/api/desktop-browser/tasks/${task.taskId}/jobs?desktop=${name}`);
+  url.protocol = 'ws:';
+  const socket = new WebSocket(url, { headers: endpoint.headers, followRedirects: false, perMessageDeflate: false, maxPayload: LONGEST, handshakeTimeout: 10_000 });
+  const running = new Map<string, AbortController>(), told = new Map<string, string>();
+  const say = (message: object) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
+  const report = () => {
+    const requests = task.humanResults(), news = requests.filter(request => told.get(request.id) !== request.status);
+    if (!news.length) return;
+    for (const { id, status } of news) told.set(id, status);
+    say({ type: 'requests', requests: news });
+  };
+  const run = (id: string, session: number, command: unknown) => {
+    if (running.has(id) || running.size >= AT_ONCE) throw new Error('Too much browser code at once');
+    const controller = new AbortController();
+    running.set(id, controller);
+    void (async () => task.code(session, browserCodeCommand(command), controller.signal))().then(
+      result => say({ type: 'done', id, result }),
+      (error: unknown) => say({ type: 'failed', id, ...(error instanceof Error ? { message: error.message.slice(0, 500) } : {}) }),
+    ).finally(() => running.delete(id));
+  };
+  const receive = (text: string) => {
+    const message = record(JSON.parse(text));
+    if (message['type'] === 'ports') {
+      const ports = message['ports'];
+      if (!Array.isArray(ports) || ports.length > 32 || ports.some(port => !Number.isInteger(port) || Number(port) < 1 || Number(port) > 65535)) throw new Error('Invalid task ports');
+      task.setPorts(ports.map(Number));
+      return;
+    }
+    const id = browserId(message['id']);
+    if (message['type'] === 'cancel') running.get(id)?.abort();
+    else if (message['type'] === 'run') run(id, taskId(message['sessionId']), { kind: 'code', api: 2, code: message['code'], timeoutMs: message['timeoutMs'] });
+    else if (message['type'] === 'reset') run(id, taskId(message['sessionId']), { kind: 'code', api: 2, code: '', timeoutMs: 1000, reset: true });
+    else throw new Error('Unknown browser job');
+  };
+  return new Promise((resolve, reject) => {
+    let silence: ReturnType<typeof setTimeout> | undefined, unwatch: (() => void) | undefined;
+    const finish = () => {
+      clearTimeout(silence);
+      unwatch?.();
+      signal.removeEventListener('abort', abort);
+      for (const controller of running.values()) controller.abort();
+    };
+    const lost = (error = new Error('The connection to the engine was lost')) => { finish(); reject(error); socket.terminate(); };
+    const abort = () => lost();
+    // The engine gives a sign of life every ten seconds.
+    const heard = () => { clearTimeout(silence); silence = setTimeout(lost, SILENCE); };
+    socket.on('open', () => { heard(); unwatch = task.watch(report); report(); });
+    socket.on('ping', heard);
+    socket.on('message', data => {
+      heard();
+      try { receive(Buffer.isBuffer(data) ? data.toString('utf8') : Buffer.from(data as ArrayBuffer).toString('utf8')); } catch (error) { lost(error instanceof Error ? error : undefined); }
+    });
+    socket.on('unexpected-response', (_request, response) => {
+      response.resume();
+      lost(new BackendRequestError({ code: 'http', status: response.statusCode ?? 500, message: 'The engine offers no browser work for this task.' }));
+    });
+    socket.on('error', lost);
+    socket.on('close', code => {
+      finish();
+      if (code === 1000 || code === 1005) resolve(); else reject(new Error('The connection to the engine was lost'));
+    });
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+  });
 }

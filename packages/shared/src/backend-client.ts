@@ -2,7 +2,6 @@ import type { EnvironmentSelection } from './remote';
 
 /** Desktop main ↔ managed engine only. Never include these in renderer snapshots. */
 export type DesktopClientSessionRequest = {
-  readonly version: 1;
   readonly scopeId: string;
 } & (
   | { readonly role: 'workspace' }
@@ -10,7 +9,6 @@ export type DesktopClientSessionRequest = {
 );
 
 export interface DesktopClientSession {
-  readonly version: 1;
   readonly token: string;
   readonly expiresAt: number;
 }
@@ -35,9 +33,11 @@ export interface BackendInfo {
 
 export interface BackendClientError {
   readonly code: 'unavailable' | 'stale-scope' | 'timeout' | 'transport' | 'http' | 'invalid-response' | 'outcome-unknown';
-  /** Safe, bounded text owned by the adapter; never a raw backend body or URL. */
+  /** Bounded text for people, written by the engine or by us; never a raw body or URL. */
   readonly message: string;
   readonly status?: number;
+  /** The engine's stable code for why it refused, to react to. */
+  readonly reason?: string;
 }
 
 /** Expected failures survive Electron IPC without depending on Error serialization. */

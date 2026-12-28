@@ -23,31 +23,13 @@ git operations and close/reopen flows. Selected sessions render streaming chat
 with tool activity, decisions, queue controls and retained drafts. The [Changes review](../renderer/src/app/task-review/README.md) opens from the Changes panel or a completed reply. Browser uses a task-owned hardened local guest or remote Chromium stream with agent acquisition and explicit user Block agent/Allow agent controls;
 see [code-first browser automation](../../docs/browser-agent.md) and
 [the production browser boundary and privacy policy](../renderer/src/app/task-browser/README.md).
-Apps presents task-owned graphical programs and Android emulators through a scoped interactive stream. See [task app launch, viewing and host setup](../../docs/task-apps.md).
+Apps shows desktop programs and Android devices that agents started for a task, and lets you use them. See [task apps and what a machine needs for them](../../docs/task-apps.md).
 Artefacts collects agent-published snapshots, charts and documents in a task-owned viewer with revision links and chat references. See [publishing and viewing artefacts](../../docs/task-artefacts.md).
 Code provides a genuine task-confined web workbench; Terminal supplies real task-owned user shells and project scripts. See [Code architecture, distribution and recovery](../renderer/src/app/code/README.md), [terminal ownership and recovery](../renderer/src/app/task-terminal/README.md), [chat ownership](../renderer/src/app/session-chat/README.md)
 and the [workspace guide](../renderer/src/app/workspace/README.md).
-The app uses the backend's `desktop-workspace` routes. A versioned capability
-probe identifies engines that lack workspace support. The backend applies the
-metadata migration automatically.
-
-Published desktop engines keep FFmpeg and the offline dictation runtime in
-separate release assets. The engine starts preparing FFmpeg in the background
-and fetches ONNX Runtime when a local Whisper model first needs to load. Each
-machine keeps verified components in its engine data directory and reuses them
-across upgrades with matching executable files and runtime packages. Archive
-metadata, documentation, and engine-side Whisper adapter changes do not
-trigger a component reinstall. Existing Whisper model
-weights are stored separately and survive these upgrades.
-
-FFmpeg and ONNX Runtime use exact dependency pins. Change a pin for an
-applicable security fix, a supported-platform requirement, or a demonstrated
-improvement to video or offline dictation. Test the affected feature on the
-release targets before changing the pin. The installer can adopt matching
-binaries from a previous combined engine on the same machine.
-
-For SSH hosts, the engine downloads components on the host. For hosts without
-GitHub access, see [offline component setup](REMOTE_DEVELOPMENT.md#offline-component-setup).
+The app talks to an engine written in Rust: see [its architecture](../engine/ARCHITECTURE.md).
+For the local machine it is part of the app. Servers over SSH still get the earlier
+Node runtime, described in [remote development](REMOTE_DEVELOPMENT.md).
 
 ## Antigravity
 
@@ -135,18 +117,16 @@ settings and drafts separately for each workspace ID, so add the server in this
 mode the first time you use it. Use the same source and Linux target on both
 computers to connect to the same engine revision.
 
-`desktop:dev` also compiles and bundles the checkout's backend before opening
-Electron. The local machine runs that bundle with the launcher's Node executable
-and skips the GitHub release download. The development runtime is assembled under
-`apps/desktop/.stage/development-backend/`, with links to the workspace's installed
-dependencies, migrations and assets. Mutable data remains under
-`~/.elevenex/desktop-dev/data/` (see [data locations](#data-locations)). Install dependencies for the Node version used to
-launch development (including the `better-sqlite3` and `node-pty` native modules).
-The launcher also attempts to assemble a standalone SSH archive with bundled
-Node and validated native dependencies. In development, a matching server receives
-that custom build over SSH, without trying GitHub. By default this archive matches
-the client's OS and architecture. Failed default archive assembly leaves local
-development available and reports the reason in the terminal.
+`desktop:dev` also builds the engine of this checkout with Cargo. Install
+[Rust](https://rustup.rs) for that (stable, 1.95 or newer); the first build takes a
+few minutes. A change under `apps/engine/crates` builds it again and restarts the
+app; an engine that does not compile leaves the running one alone. Each build is
+started from a folder of its own under `.stage/engine/`, because a running program
+cannot be replaced on Windows. Beside it is a link to `.stage/browser-host/`, the
+[Node program](../browser-host/README.md) that runs browsers no window shows; the app
+gives the engine its own Electron as Node for it. Packages carry the same folder in
+`resources/engine/`, without ffmpeg: on this computer pictures are cheap to send. What the engine keeps is in
+`~/.elevenex/desktop-dev/engine/` (see [data locations](#data-locations)).
 
 To develop against a **Linux ARM64** server, start Docker with Buildx support.
 On Windows, use Docker Desktop in Linux container mode. On macOS, use Docker
@@ -156,8 +136,8 @@ Desktop or OrbStack. Then run:
 pnpm desktop:dev --linux
 ```
 
-Electron, Angular HMR and the local backend still run on the host. The launcher
-bundles your current backend code (including uncommitted edits), then uses Docker
+Electron, Angular HMR and the local engine still run on the host. The launcher
+bundles the current code of `apps/backend` (including uncommitted edits), then uses Docker
 to install the lockfile's Linux dependencies, bundle portable Node and validate
 the runtime.
 Docker caches the dependency/build layers between launches. Only manifests and
@@ -204,8 +184,7 @@ the handoff, the old engine stops its task apps; if one does not stop, it keeps
 running that engine and the connection reports the failure.
 Background recovery never requests a handoff. Daemons predating authenticated
 handoff need the one-time migration in the remote guide.
-Restart `pnpm desktop:dev` after backend edits to rebuild the bundle. Renderer
-HMR and main/preload restarts continue to work during the run.
+Restart `pnpm desktop:dev` after edits in `apps/backend` to rebuild the bundle.
 
 SSH backends keep application APIs on their private Unix socket and give agent
 MCP clients a separate, authenticated loopback endpoint. Each backend publishes
@@ -213,21 +192,17 @@ its own address to its agent providers; it does not rely on a server at port
 11111. This listener exposes only MCP, including the task-scoped browser tools.
 
 If the engine fails to start, open the machine card's **… → View error details…**
-to read and select the diagnostic output. Startup failures include bounded tails
-from stderr and stdout. A missing `better-sqlite3` binding requires rebuilding
-the checkout's native dependencies with `pnpm --dir apps/backend rebuild better-sqlite3 node-pty`
-under the same Node version used to launch development.
+to read what it said last.
 
-The launcher supplies `ELEVENEX_DESKTOP_DEV_BACKEND` and
-`ELEVENEX_DESKTOP_DEV_NODE` only to its Electron child. Packaged applications
-ignore both settings and continue to install the bundled release revision.
+The launcher tells Electron which engine to start with `ELEVENEX_DESKTOP_DEV_ENGINE`.
+Packaged apps ignore it and start the one in their resources.
 `desktop:preview` remains the separate component gallery with preview fixtures.
 
 `package` builds for the host platform by default. Explicit platform flags
 select macOS DMG/ZIP, Windows NSIS or Linux AppImage/DEB. Artifacts go to
-`apps/desktop/release/`. Build and test each platform on its own OS; macOS
-packaging needs macOS, and cross-platform installers can need additional host
-tools. The release workflow supplies the signing credentials on the native runners.
+`apps/desktop/release/`. The engine is native code, so each platform is packaged on
+its own OS. On Windows, NSIS cannot open files with long paths: keep the checkout
+near the root of the drive, or package with `--win dir` to try the app without an installer. The release workflow supplies the signing credentials on the native runners.
 
 We use **electron-builder** because its configuration covers all three
 requested installer formats and the repository already uses it.
@@ -308,7 +283,7 @@ are generated locally.
 | `apps/desktop/src/preload.ts` | Sandboxed `window.elevenex` bridge |
 | `packages/shared/src/index.ts` | Serializable IPC contracts and bridge types |
 | `scripts/desktop-shell.mjs` | Build, development and validation orchestration |
-| `apps/desktop/src/backend` | Release downloads, installation, process supervision and lifecycle IPC |
+| `apps/desktop/src/backend` | Finding, starting and restarting the local engine; verified downloads for updates and servers |
 
 Production uses `app://elevenex/`, with history fallback for routes, confined
 asset paths and a nonce-based CSP. Development permits inline CSS for Vite's
@@ -351,12 +326,10 @@ background shown before the first frame.
 - Renderer strips use `env(titlebar-area-*)` to stay as tall as the controls and
   clear of them at any zoom level.
 
-## Local backend
+## Local engine
 
-Selecting the local machine starts one application-owned backend shared by all
-windows. Home and SSH-only use can run without starting the local engine. The
-renderer can open while installation proceeds. Closing a window does not stop
-an engine that has started while the application is alive.
+Selecting the local machine starts one engine shared by all windows. Home and
+SSH-only use can run without it. Closing a window does not stop it; quitting does.
 
 The renderer combines document visibility with Electron's native window state.
 Minimized and hidden windows pause workspace status reads, page layout
@@ -367,10 +340,9 @@ workspace. The shared engine continues running agents and terminals.
 
 Packaged and unpackaged builds never share mutable state, so a branch build
 cannot save settings or migrate a database that an installed release cannot
-read. Both are separate from the legacy app's `Elevenex` profile and
-`~/.elevenex/elevenex.db`. `src/profile.ts` owns this choice.
+read. `src/profile.ts` owns this choice.
 
-| Build | Electron profile (settings, machines, window state, caches) | Backend root |
+| Build | Electron profile (settings, machines, window state, caches) | Root |
 | --- | --- | --- |
 | Packaged | `<appData>/Elevenex Desktop/` | `~/.elevenex/desktop/` |
 | Unpackaged (`desktop:dev`, local launches) | `<appData>/Elevenex Desktop Development/` | `~/.elevenex/desktop-dev/` |
@@ -379,7 +351,7 @@ read. Both are separate from the legacy app's `Elevenex` profile and
 `~/Library/Application Support` on macOS. An explicit `--user-data-dir` replaces
 the profile directory, and test launchers redirect `appData` to stay isolated.
 An unpackaged desktop launched inside a task app run uses that run's profile
-and its `runtime/` directory for local backend data and remote archive caches.
+and its `runtime/` directory for the engine's data and remote archive caches.
 
 Development and release builds can run side by side. Each build selects its
 native application name and Electron profile before taking the instance lock
@@ -388,59 +360,32 @@ running window. Windows also shows the builds as separate taskbar apps.
 Remote runtimes use `desktop-remote/` for releases and
 `desktop-remote-dev/<id>/` for development on the server.
 
-The backend root contains:
+`engine/` in the root belongs to the local engine: its database, terminal output,
+attachments and saved documents. Updates replace the program, never this data.
+Archives for servers are cached beside it. The agents keep their own sign-ins and
+histories in the user's home, as they do when they run in a terminal.
 
-- `runtimes/<release-tag>-<platform>-<architecture>/`: installed backend and its
-  bundled Node executable, plus a completed installation marker.
-- `data/elevenex.db`: the new desktop's database, separate from the legacy
-  `~/.elevenex/elevenex.db`. Updates replace executable code, never this data.
-  App-owned agent workspace, crash logs and model caches also live under `data/`
-  through `ELEVENEX_DATA_ROOT`.
-  External tools' own authentication/session directories remain in the user's
-  home, as they do when those tools run from a terminal.
-- `data/artefacts/<projectId>/<repoId>/<taskId>/`: agent-authored artefact
-  source files outside the checkout. Published versions are stored in the database.
-
-Build/dev/test compilation stamps `dist/backend-release.json` with the full
-source SHA and `runtime-<sha>` tag. For an unreleased checkout, explicitly select
-an already published revision when building a release-backed app:
+Builds stamp `dist/backend-release.json` with the full source SHA and the
+`runtime-<sha>` tag, which say which runtime a server gets. `ELEVENEX_BACKEND_VERSION`
+and `ELEVENEX_RELEASE_TAG` select another published one at build time:
 
 ```sh
 ELEVENEX_BACKEND_VERSION=<full-40-character-sha> pnpm desktop:build
 ```
 
-Release CI can set `ELEVENEX_RELEASE_TAG=runtime-pr-<number>-<sha>` for preview
-assets. The tag must match the backend SHA. These are **build-time** inputs;
-packaged apps always use their bundled metadata. The app's semver does not need
-to change to select a new backend. Repackaging an unchanged backend reuses its
-cache. Releases must publish the new
-`elevenex-backend-{macos,linux,windows}-{arm64,x64}.tar.gz` asset for each shipped
-target, alongside its `.sha256` file, under
-`https://github.com/leomelki/elevenex/releases/download/<tag>/`.
-The archive must contain `backend/main.cjs` and `backend/node/bin/node`
-(`backend/node/node.exe` on Windows). There is no Electron-as-Node fallback;
-native dependencies must match the bundled Node, as in the existing release
-pipeline. The legacy `elevenex-runtime-*` assets usually omit Node and contain
-native modules rebuilt for the old Electron ABI; they cannot run under this app.
-
-`pnpm desktop:backend` bundles the backend and produces the new host-platform
-archive and checksum in `dist-runtime/`. It reuses the curated assembly/pruning
-scripts with `ELEVENEX_EMBED_LOCAL_NODE=1` and an isolated staging directory under
-`apps/desktop/.stage/`.
-Use an official portable Node distribution (as provided by CI's setup-node),
-with dependencies installed for that same Node ABI. A Homebrew Node executable
-may depend on libraries outside its directory and fail the relocation smoke test.
-Release CI builds these archives alongside the SSH runtime assets and verifies
-their checksums before publication.
+`pnpm desktop:backend` bundles that runtime and produces the archive and checksum for
+the host platform in `dist-runtime/`. Use an official portable Node distribution with
+dependencies installed for the same Node ABI. Release CI builds these archives
+and verifies their checksums before publication.
 
 ### CI and releases
 
 **Desktop CI** runs on pull requests and can be dispatched manually. It builds
 the installers using the locked Node and pnpm toolchain on each native runner.
 Linux x64 runs desktop and renderer lint and tests in parallel with packaging.
-Each packaging job verifies the bundled backend release metadata, launches
-the packaged executable, waits for Machine Home to render over `app://`,
-and checks that preload IPC reports the local backend is idle on first launch.
+Each packaging job builds the engine, launches the packaged executable, waits for
+Machine Home to render over `app://`, starts the packaged engine and checks its
+revision, that it refuses callers without the key, and that it ends with the app.
 CI installer artifacts use no release signing credentials and are available
 from the workflow run.
 
@@ -461,69 +406,45 @@ paths validate the full set of assets before publishing.
 | Windows x64 | NSIS installer, signed when Windows certificate secrets are configured |
 
 Each prerelease uses `runtime-<sha>` or `runtime-pr-<number>-<sha>` and includes
-the `elevenex-new-desktop-*` installers, matching standalone Node backends, SSH
-runtime assets, their SHA-256 checksums, and `manifest-new-desktop.json`. Every
-installer is stamped with the exact tag and SHA of its matching backend.
+the `elevenex-new-desktop-*` installers, matching runtimes for servers, their SHA-256 checksums, and `manifest-new-desktop.json`. Every
+installer is stamped with the exact tag and SHA of its matching runtime.
 Publication requires the full installer and runtime set.
 
-An installation streams into a private staging directory, enforces download and
-expanded-size limits, verifies the release's SHA-256 checksum, and extracts only
-regular files/directories with confined paths. PAX and GNU long names are
-supported; links, devices and sparse files are rejected. The release pipeline
-already dereferences dependency trees. macOS AppleDouble metadata is ignored;
-executable permissions are retained without running installer shell commands,
-removing quarantine attributes or rewriting publisher signatures. HTTPS and
-every redirect are restricted to GitHub's release hosts. Checksums detect
-corruption; the publisher and its HTTPS release hosting remain the trust root.
+### How it starts and ends
 
-Only after validation is the staged directory renamed into its versioned cache.
-A matching completed cache works offline; a missing entry point/executable is
-repaired. Failed updates leave previous versions available and report a retryable
-failure instead of silently running an incompatible revision. Interrupted staging
-directories and older version caches can be removed while the app is closed;
-they contain no user data. Previous caches are retained to support app downgrades.
+`src/backend/engine.ts` starts the program and writes one line of JSON to its
+stdin: the data folder, a key made up for this start and where to listen. The
+engine binds a free loopback port and answers with one line on stdout: its version
+and that port. Nothing is polled, and no port is chosen in advance. stderr is the
+log; its last part is shown when a start fails.
 
-The backend binds to a dynamically allocated loopback port. Startup checks
-`/api/info` for the exact expected SHA, with a timeout and cancellation; known
-port races and transient Windows executable locks get bounded retries. Its
-environment forces loopback/local mode and removes inherited Electron, Node
-injection and Elevenex override settings. Process output is drained with a
-bounded diagnostic stderr tail. No repository scan or git history reload is
-part of this lifecycle.
+The open stdin is the lease. When it closes, because the app quits or dies, the
+engine ends its agents and terminals and then itself. The app waits 8 seconds before
+it kills an engine that does not. A data folder has one engine at a time: the next one
+waits a few seconds for the lock of the last.
 
-A small supervisor runs under the bundled Node and treats its IPC connection to
-Electron as a lease. Quitting or a parent crash terminates the owned process tree,
-with graceful termination followed by a forced stop. No stale PID file can kill
-an unrelated process. Backend exit code 75 requests a restart; unexpected exits
-also restart with backoff, limited to three restarts per minute. Retry/restart
-resets this budget. The supervisor and its process-tree helper are unpacked from
-ASAR because plain Node cannot read Electron archives.
+`src/backend/manager.ts` starts an engine that ended by itself again, at most three
+times a minute. **Try again** and **Restart** reset that.
 
-The local-engine lifecycle boundary used by machine Home is:
+The engine answers nobody who does not know the key, on every platform: header
+`X-Elevenex-Key`. Loopback alone is open to every program and account on the
+computer. Only `/health` and `/api/info` are open, agents call `/api/mcp` with a token
+of their own, and windows use tokens that the main process opens for them. The key
+stays in the main process.
 
 ```ts
 const unsubscribe = window.elevenex.onBackendChanged(status => {
-  // Show download progress/errors or connect when status.phase === 'ready'.
+  // Connect when status.phase === 'ready', or show status.message.
 });
 const status = await window.elevenex.backendStatus();
-await window.elevenex.retryBackend();   // coalesces with an in-flight startup
+await window.elevenex.retryBackend();   // joins a start that is under way
 await window.elevenex.restartBackend();
 // On teardown:
 unsubscribe();
 ```
 
-Subscribe before reading the initial snapshot so a reload cannot miss a phase
-change. Only `ready` snapshots carry the current HTTP origin; a restart may
-allocate a different port. Feature calls use the scoped main-process client
-described below. The bridge exposes no download URLs, filesystem paths, shell
-commands or environment inputs. All backend operations reject extra arguments
-and use the same trusted-main-frame validation as the other IPC operations.
-
-`pnpm desktop:test` covers installation/cache/update failures, unsafe archives,
-cancelled requests, lifecycle coalescing, runtime revision checks, real child
-process startup/shutdown, restart codes, crash cleanup, IPC validation and event
-cleanup. The native Electron smoke uses an isolated backend fixture for its IPC
-checks; it does not establish a live release download or packaged-app launch.
+Subscribe before reading the first status, so that a reload misses nothing. A
+restart gets another port. Feature calls go through the scoped client below.
 
 ## Remote development backend
 
@@ -539,7 +460,8 @@ configuration overrides, integration, remote-work lifetime and validation limits
 
 Read [the client architecture and extension workflow](../../docs/backend-client-architecture.md)
 before adding backend-backed frontend features. Angular calls the typed HTTP client for
-workspace, review, chat, info and chat SSE. Nest authorizes session requests.
+workspace, review, chat, info and event streams. The engine authorizes them by the
+window's token.
 Electron keeps the SSH forward, session renewal, window isolation and transport
 credentials private. Existing native resources retain typed bridge methods.
 
@@ -551,21 +473,19 @@ invalidate old reads; closing a window or quitting cancels its pending work.
 ordering and a second stale-reply check. Future feature stores own domain data,
 pagination and task/session selection, with their own stale-selection guards.
 
-The guide covers incremental events, bounded caches, mutation outcomes and
-the compatibility policy for supported desktop releases, remote runtimes and
-API/MCP consumers.
+The guide covers incremental events, bounded caches and mutation outcomes.
 
-To trace conversation requests, launch with `NODE_DEBUG=elevenex-chat pnpm desktop:dev`.
-Electron writes one dispatch and outcome line per HTTP request to stderr,
-including for an SSH backend. The logs show pagination, response size and timing
-using allowlisted metadata only.
+`test/electron-smoke.cjs` runs the built app with a real engine in a temporary profile:
+security settings, the bridge, scopes, several windows, a restart of the engine and
+the end of both. Unset `ELECTRON_RUN_AS_NODE` and run it from `apps/desktop`:
 
-For focused native HTTP verification after building, launch the installed Electron
-with `test/electron-smoke.cjs --backend-http` from `apps/desktop` and unset
-`ELECTRON_RUN_AS_NODE`. This exercises the production shell, workspace, review,
-request measurements, scope rotation and cross-window isolation. Omit the flag
-to include the separate interactive browser suites and browser restoration.
-Use `--legacy-backend` to exercise the older-engine compatibility path.
+```sh
+ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> node_modules/electron/dist/electron test/electron-smoke.cjs
+```
+
+`--browser` adds the suites of the task browser that need no engine.
+[`real-engine.mjs`](../../scripts/desktop-capture/scenarios/real-engine.mjs) goes further:
+project, task, terminal, reload, editor and a killed engine.
 
 ## Agent UI captures
 

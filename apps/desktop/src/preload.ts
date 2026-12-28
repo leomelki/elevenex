@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { DesktopPlatform, ElevenexBridge, Invoke, Subscribe } from '@elevenex/shared';
+import type { DesktopPlatform, ElevenexBridge, Invoke, PortContracts, Subscribe } from '@elevenex/shared';
 
 // Type-only workspace imports: a sandboxed preload may require Electron only.
 const invoke: Invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
@@ -11,32 +11,28 @@ const subscribe: Subscribe = (channel, listener) => {
   return () => { ipcRenderer.removeListener(channel, handler); };
 };
 
+/** The port stays here. The page gets functions, never the object. */
+function openPort<C extends keyof PortContracts>(channel: C, args: PortContracts[C]['args'], receive: (value: PortContracts[C]['down']) => void) {
+  const { port1: port, port2 } = new MessageChannel();
+  port.onmessage = ({ data }: MessageEvent<PortContracts[C]['down']>) => { receive(data); };
+  ipcRenderer.postMessage(channel, args, [port2]);
+  return {
+    send: (message: PortContracts[C]['up']): void => { port.postMessage(JSON.stringify(message)); },
+    close: (): void => { port.close(); },
+  };
+}
+
 const bridge = Object.freeze<ElevenexBridge>({
-  taskAppsRead: (...args) => invoke('task-app:read', ...args),
+  taskAppList: (...args) => invoke('task-app:list', ...args),
   taskAppOutput: (...args) => invoke('task-app:output', ...args),
-  taskAppApprove: (...args) => invoke('task-app:approve', ...args),
-  taskAppOpenSetupSettings: (...args) => invoke('task-app:setup-settings', ...args),
-  taskAppRevealSetupHelper: (...args) => invoke('task-app:setup-helper', ...args),
-  taskAppStop: (...args) => invoke('task-app:stop', ...args),
-  taskAppWatch: (...args) => invoke('task-app:watch', ...args),
-  taskAppUnwatch: (...args) => invoke('task-app:unwatch', ...args),
-  taskAppFrameAck: (...args) => invoke('task-app:ack', ...args),
-  taskAppInput: (...args) => invoke('task-app:input', ...args),
-  taskAppReleaseInput: (...args) => invoke('task-app:release', ...args),
+  taskAppAct: (...args) => invoke('task-app:act', ...args),
+  taskAppView: (scope, task, run, receive) => openPort('task-app:view', [scope, task, run], receive),
   taskAppPopOut: (...args) => invoke('task-app:pop-out', ...args),
   taskAppWindowContext: (...args) => invoke('task-app:window', ...args),
-  onTaskAppFrame: listener => subscribe('task-app:frame', listener),
-  onTaskAppClosed: listener => subscribe('task-app:closed', listener),
   taskTerminalPreferences: scope => invoke('task-terminal:preferences', scope),
   taskTerminalSavePreferences: (scope, value) => invoke('task-terminal:save-preferences', scope, value),
-  taskTerminalAttach: (scope, input) => invoke('task-terminal:attach', scope, input),
-  taskTerminalDetach: (scope, input) => invoke('task-terminal:detach', scope, input),
-  taskTerminalStreamWrite: (scope, input) => invoke('task-terminal:stream-write', scope, input),
-  taskTerminalStreamResize: (scope, input) => invoke('task-terminal:stream-resize', scope, input),
-  taskTerminalStreamFocus: (scope, input) => invoke('task-terminal:stream-focus', scope, input),
-  taskTerminalStreamAcknowledge: (scope, input) => invoke('task-terminal:stream-ack', scope, input),
+  taskTerminalView: (scope, shown, receive) => openPort('task-terminal:view', [scope, shown], receive),
   taskTerminalContext: (scope, input) => invoke('task-terminal:context', scope, input),
-  onTaskTerminalStream: listener => subscribe('task-terminal:stream', listener),
   onCodeExitRequested: listener => subscribe('code:exit-requested', listener),
   onCodeChanged: listener => subscribe('code:changed', listener),
   codeRecover: target => invoke('code:recover', target),
@@ -44,7 +40,6 @@ const bridge = Object.freeze<ElevenexBridge>({
   codeWindowContext: () => invoke('code:window-context'),
   codeOpen: target => invoke('code:open', target),
   codePresent: (target, presentation) => invoke('code:present', target, presentation),
-  codeLayout: (target, bounds) => invoke('code:layout', target, bounds),
   codeOpenFile: (target, file) => invoke('code:open-file', target, file),
   codeAction: (target, action) => invoke('code:action', target, action),
   codeFocus: (target, frameAlreadyFocused) => frameAlreadyFocused ? invoke('code:focus', target, true) : invoke('code:focus', target),
@@ -74,10 +69,6 @@ const bridge = Object.freeze<ElevenexBridge>({
   taskTerminalCopyPort: (scope, input) => invoke('task-terminal:copy-port', scope, input),
   taskTerminalList: (scope, task) => invoke('task-terminal:list', scope, task),
   taskTerminalCreate: (scope, input) => invoke('task-terminal:create', scope, input),
-  taskTerminalCommands: (scope, input) => invoke('task-terminal:commands', scope, input),
-  taskTerminalRead: (scope, input) => invoke('task-terminal:read', scope, input),
-  taskTerminalInput: (scope, input) => invoke('task-terminal:input', scope, input),
-  taskTerminalResize: (scope, input) => invoke('task-terminal:resize', scope, input),
   taskTerminalAction: (scope, input) => invoke('task-terminal:action', scope, input),
   taskTerminalClose: (scope, input) => invoke('task-terminal:close', scope, input),
   taskReviewOpenWindow: (...args) => invoke('task-review:open-window', ...args),

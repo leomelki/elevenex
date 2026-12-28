@@ -68,18 +68,18 @@ export default async function* (capture) {
     await capture.click('[aria-label="Close side panel"]');
     await finish();
     await scenario('evidence');
-    await capture.waitFor(() => document.querySelector('ex-turn footer > button')?.textContent.includes('Review'));
+    await capture.waitFor(() => document.querySelector('ex-turn footer ex-outcome-bar button.action')?.textContent.includes('Review'));
     assert.equal(await capture.evaluate(() => document.querySelectorAll('ex-file-chip').length), 0);
-    await capture.click('ex-turn footer > button');
+    await capture.click('ex-turn footer ex-outcome-bar button.action');
     await capture.waitFor(() => document.querySelector('ex-session-chat-review .feedback'));
     yield { name: theme + '-net-zero-review', inspect: ['ex-session-chat-review .bar', 'ex-session-chat-review .feedback'] };
     const choose = async (current, next) => {
       const trigger = `ex-session-chat-review [aria-label="Change source: ${current}"]`;
       await capture.evaluate(selector => document.querySelector(selector).focus(), trigger);
       await capture.press('ArrowDown');
-      await capture.waitFor(() => document.querySelectorAll('[role="menuitemradio"]').length === 3);
+      await capture.waitFor(() => document.querySelectorAll('[role="menuitemradio"]').length === 2);
       await capture.press('Home');
-      const position = ['Net changes', 'Provider edits', 'Command observations'].indexOf(next);
+      const position = ['Net changes', 'Provider edits'].indexOf(next);
       for (let i = 0; i < position; i++) await capture.press('ArrowDown');
       await capture.press('Enter');
       await capture.waitFor(label => document.activeElement?.getAttribute('aria-label') === `Change source: ${label}`, next);
@@ -87,10 +87,6 @@ export default async function* (capture) {
     await choose('Net changes', 'Provider edits');
     await capture.waitFor(() => document.querySelector('ex-session-chat-review [data-kind="add"]')?.textContent.includes('Provider patch line'));
     yield { name: theme + '-provider-edits', inspect: ['ex-session-chat-review .bar', 'ex-diff-file .hunk', ':focus'] };
-    await capture.viewport(1000, 760);
-    await choose('Provider edits', 'Command observations');
-    await capture.waitFor(() => document.querySelector('ex-session-chat-review [data-kind="add"]')?.textContent.includes('Observed command line'));
-    yield { name: theme + '-command-observations', inspect: ['ex-session-chat-review .bar', 'ex-session-chat-review .notice', 'ex-diff-file'] };
     await capture.click('[aria-label="Close side panel"]');
     await finish();
   }

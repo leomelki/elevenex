@@ -29,7 +29,6 @@ export class NewProjectComponent implements OnInit {
   readonly busy = input(false);
   /** Unavailable integrations can disable a draft without claiming work is in progress. */
   readonly disabled = input(false);
-  readonly allowImage = input(true);
   readonly error = input<string | null>(null);
   readonly recoveryRequired = input(false);
   readonly recovering = input(false);
@@ -155,7 +154,7 @@ export class NewProjectComponent implements OnInit {
   private submit(): void {
     if (!this.active() || !this.canCreate()) return;
     const face = this.appearance();
-    this.create.emit({ project: { name: face.name.trim(), repos: this.repos(), look: face.look || 'letters', ...(face.look === 'emoji' ? { emoji: face.emoji } : face.look === 'icon' ? { icon: face.icon } : {}), ...(face.image && this.allowImage() ? { image: face.image } : {}), hue: face.hue || projectHue(face.name) }, card: this.card().nativeElement });
+    this.create.emit({ project: { name: face.name.trim(), repos: this.repos(), look: face.look || 'letters', ...(face.look === 'emoji' ? { emoji: face.emoji } : face.look === 'icon' ? { icon: face.icon } : {}), ...(face.image ? { image: face.image } : {}), hue: face.hue || projectHue(face.name) }, card: this.card().nativeElement });
   }
   private focusStep(): void {
     afterNextRender(() => {

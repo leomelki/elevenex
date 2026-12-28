@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-/** HTTP read failures must not look like failed sends or disturb ongoing work. */
+/** A stream that is interrupted for a moment must not look like a failed send or disturb ongoing work. */
 export default async function* (capture) {
   await capture.evaluate(() => { location.href = '/connected-workspace'; });
   await capture.waitFor(() => document.querySelector('ex-workspace-navigation ex-task-list'));
@@ -29,7 +29,7 @@ export default async function* (capture) {
         const fixture = window.ng.getComponent(document.querySelector('ex-connected-workspace-demo')).fixture;
         const chat = document.querySelector('ex-session-chat');
         const store = window.ng.getComponent(chat).store;
-        const original = fixture.sessionChatRead;
+        const original = fixture.sessionChatStream;
         const composer = chat.querySelector('textarea');
         const viewport = chat.querySelector('ex-chat-scroll .viewport');
         const mounted = [...chat.querySelectorAll('ex-turn')];
@@ -37,10 +37,13 @@ export default async function* (capture) {
         const selection = [composer.selectionStart, composer.selectionEnd];
         const violations = new Set();
         let attempts = 0, frames = 0;
-        fixture.sessionChatRead = async () => {
+        fixture.sessionChatStream = (scope, watch, receive) => {
           attempts++;
-          await new Promise(resolve => setTimeout(resolve, 80));
-          return { ok: false, error: { code: 'http', status: 503, message: 'Backend request failed.' } };
+          const { taskId, sessionId, watchId } = watch;
+          let stream;
+          receive({ scopeId: scope, taskId, sessionId, watchId, type: 'reconnecting' });
+          const timer = setTimeout(() => { stream = original(scope, watch, receive); }, 700);
+          return { started: Promise.resolve({ ok: true, value: { accepted: true } }), close() { clearTimeout(timer); stream?.close(); } };
         };
         try {
           store.setActive(true);
@@ -48,23 +51,23 @@ export default async function* (capture) {
           do {
             await new Promise(requestAnimationFrame); frames++;
             if (store.loading()) violations.add('loading flash');
-            if (store.error() || chat.textContent.includes('Backend request failed.')) violations.add('error banner');
+            if (store.error() || store.streamError()) violations.add('error banner');
             if (mounted.some(element => !element.isConnected)) violations.add('remounted turn');
             if (viewport.scrollTop !== scrollTop) violations.add('scroll moved');
             if (document.activeElement !== composer || composer.value !== 'Keep this draft while the backend recovers' ||
               composer.selectionStart !== selection[0] || composer.selectionEnd !== selection[1]) violations.add('draft or focus changed');
             const next = composer.getBoundingClientRect();
             if (['x', 'y', 'width', 'height'].some(key => Math.abs(next[key] - box[key]) > 0.5)) violations.add('composer moved');
-          } while (performance.now() - start < 3400);
+          } while (performance.now() - start < 1600);
           return { attempts, frames, violations: [...violations] };
         } finally {
-          fixture.sessionChatRead = original;
+          fixture.sessionChatStream = original;
         }
       });
-      assert.ok(probe.attempts >= 2, JSON.stringify(probe));
+      assert.equal(probe.attempts, 1, JSON.stringify(probe));
       assert.ok(probe.frames > 10);
       assert.deepEqual(probe.violations, []);
-      yield { name: `${theme}-${mode}-http-failures`, inspect: ['ex-session-chat', 'ex-composer'], metadata: probe };
+      yield { name: `${theme}-${mode}-brief-interruption`, inspect: ['ex-session-chat', 'ex-composer'], metadata: probe };
       await capture.component('ex-connected-workspace-demo', (demo, mode) => { demo.fixture.chat.scenario(mode, 101); }, mode);
       await capture.component('ex-session-chat', async component => { await component.store.refresh(); });
       const recovered = await capture.component('ex-session-chat', component => ({

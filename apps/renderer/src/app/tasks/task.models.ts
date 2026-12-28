@@ -100,17 +100,13 @@ export interface SessionMoveIntent { readonly sessionId: string; readonly parent
 export interface TaskSession {
   /** Supplied by the owner only when the engine permits deleting an unstarted session. */
   readonly canDelete?: boolean;
-  /** False for older engines without append-ordered child pages. */
-  readonly childrenAppendOrder?: boolean;
   readonly parentId?: string | null;
   readonly childCount?: number;
   readonly childSummary?: SessionChildSummary;
   readonly activeChildAgents?: readonly number[];
-  readonly childStopRequired?: boolean;
   readonly childrenLoading?: boolean;
   readonly childrenError?: string | null;
   readonly moreChildren?: boolean;
-  readonly earlierChildren?: boolean;
   readonly id: string;
   /** Retain the mounted row when a local creation receives its durable ID. */
   readonly renderId?: string;
@@ -126,7 +122,6 @@ export interface TaskSession {
   readonly delegatedBy?: SessionAgentReference;
   readonly agentSelection?: SessionAgentSelection;
   readonly delegationDetail?: string;
-  readonly parentWaiting?: true;
   readonly diff?: { readonly add: number; readonly del: number };
   readonly meta?: string;
   /**
@@ -161,6 +156,8 @@ export interface TaskOutline {
   readonly id: string;
   readonly title: string;
   readonly temporary?: true;
+  /** Of a closed task: where files are that exist nowhere else, and why they were kept. */
+  readonly kept?: { readonly path: string; readonly reason: string };
   /** Omit while the workspace is ready. */
   readonly workspace?: TaskWorkspaceSignal;
   readonly sessions: readonly TaskSession[];
@@ -184,7 +181,6 @@ export interface TaskSessionArchive {
   readonly loading: boolean;
   readonly error: string | null;
   readonly more: boolean;
-  readonly earlier: boolean;
 }
 export interface TaskContext {
   readonly project?: ProjectMark;

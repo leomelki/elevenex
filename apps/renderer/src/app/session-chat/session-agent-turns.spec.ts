@@ -1,6 +1,7 @@
-import type { SessionAgentReference, SessionAgentTurnEntry, SessionChatState } from '@elevenex/shared';
+import type { SessionAgentReference, SessionAgentTurnEntry } from '@elevenex/shared';
 import { describe, expect, it } from 'vitest';
 import type { ChatExchange, WorkStep } from '../conversation';
+import { chatState } from '../testing/samples';
 import { SessionAgentTurnProjection } from './session-agent-turns';
 
 const at = '2026-11-24T02:00:00.000Z';
@@ -17,19 +18,19 @@ describe('session agent turn projection', () => {
       result: { status: 'running', agentId: 'w' } };
     const done: SessionAgentTurnEntry = { id: 'handback', at, endedAt: at, operation: { type: 'native-wait', agents: ['w'] },
       result: { agents: [{ agentId: 'w', status: 'completed', detail: '43 — ORCHID' }] } };
-    const [turn] = new SessionAgentTurnProjection().project([exchange([step(spawn), step(done)], 'done')], {
-      provider: 'opencode', work: { running: [], recent: [{ id: 'finished-w', kind: 'finished', agentId: 'w',
+    const [turn] = new SessionAgentTurnProjection().project([exchange([step(spawn), step(done)], 'done')], chatState({
+      provider: 'opencode', work: { totalRunning: 0, running: [], recent: [{ id: 'finished-w', kind: 'finished', agentId: 'w',
         agentStatus: 'completed', at: later, title: 'Worker finished', detail: '', tone: 'success' }] },
-    });
+    }));
     expect(turn?.agentCards?.[0]).toMatchObject({ status: 'completed', detail: '43 — ORCHID', endedAt: Date.parse(at) });
   });
   it('uses the known child title for an automatic handback routed with only a session ID', () => {
     const notice = { ...exchange([], 'done'), sender: { purpose: 'message' as const, session: { sessionId: child.sessionId } } };
-    const [turn] = new SessionAgentTurnProjection().project([notice], {
-      provider: 'pi', work: { running: [], recent: [], sessions: [
+    const [turn] = new SessionAgentTurnProjection().project([notice], chatState({
+      provider: 'pi', work: { totalRunning: 0, running: [], recent: [], sessions: [
         { session: child, status: 'completed', detail: '', startedAt: at, endedAt: later },
       ] },
-    });
+    }));
     expect(turn?.sender?.session).toEqual(child);
   });
   it('retains the first card through a launch retry, mixes in native work and keeps reply chronology', () => {
@@ -61,9 +62,9 @@ describe('session agent turn projection', () => {
       result: { messageId: 'send-id', delivery: 'queued' as const, session: child } };
     const annotated = exchange([step(reply), step(message)]);
     const ordinary = { ...exchange([]), id: 'ordinary' };
-    const streams = (delivered: readonly string[]): Pick<SessionChatState, 'provider' | 'work'> => ({ provider: 'codex', work: {
+    const streams = (delivered: readonly string[]) => chatState({ provider: 'codex', work: {
       sessions: [{ session: child, status: 'running', detail: '', startedAt: at, endedAt: null, delivered }],
-      running: [], recent: [],
+      totalRunning: 0, running: [], recent: [],
     } });
     const projector = new SessionAgentTurnProjection();
     const before = projector.project([ordinary, annotated], streams([]), 4);
@@ -74,20 +75,6 @@ describe('session agent turn projection', () => {
     });
     expect(after[1]?.steps[1]).toMatchObject({ id: 'message', agentAction: { status: 'Delivered' } });
     expect(projector.project([ordinary, annotated], streams(['send-id']), 4)[1]).toBe(after[1]);
-  });
-
-  it('retains a reported Claude native model at completion and leaves an unknown model absent', () => {
-    const native: SessionAgentTurnEntry = {
-      id: 'claude-agent', at, operation: { type: 'native', title: 'Check callbacks' },
-      result: { agentId: 'child', status: 'completed' },
-    };
-    const project = (model?: string) => new SessionAgentTurnProjection().project([exchange([step(native)])], {
-      provider: 'claude',
-      work: { running: [], recent: [{ id: 'child-finished', kind: 'finished', tone: 'success', title: 'Check callbacks', detail: '', at: later,
-        agentId: 'child', agentStatus: 'completed', model }] },
-    })[0]?.agentCards?.[0]?.selection;
-    expect(project('Sonnet')).toMatchObject({ provider: 'claude', model: 'Sonnet' });
-    expect(project()?.model).toBeUndefined();
   });
 
   it('keeps OpenCode native tasks inspectable before completion and reconciles a resumed task and its background result', () => {
@@ -101,7 +88,7 @@ describe('session agent turn projection', () => {
       result: { agents: [{ agentId: 'ses_review', status: 'completed', detail: 'Review complete.' }] },
     };
     const projector = new SessionAgentTurnProjection();
-    const state = { provider: 'opencode', nativeAgentInspection: true };
+    const state = chatState({ provider: 'opencode', nativeAgentInspection: true });
     expect(projector.project([exchange([step(running)])], state)[0]?.agentCards).toMatchObject([
       { id: 'task', status: 'running', target: { kind: 'native', agentId: 'ses_review' } },
     ]);
@@ -127,7 +114,7 @@ describe('session agent turn projection', () => {
       id: 'close', at: later, endedAt: later, operation: { type: 'stop', agents: ['thread-1'] },
       result: { agentId: 'thread-1', status: 'stopped' },
     };
-    const state = { provider: 'codex', nativeAgentInspection: true };
+    const state = chatState({ provider: 'codex', nativeAgentInspection: true });
     const projector = new SessionAgentTurnProjection();
     const live = projector.project([exchange([step(spawn), step(message), step(stop)])], state)[0]!;
     expect(live.agentCards).toMatchObject([{ id: 'spawn', source: 'native', status: 'stopped', target: { kind: 'native', agentId: 'thread-1' } }]);
@@ -142,7 +129,7 @@ describe('session agent turn projection', () => {
     const spawn: SessionAgentTurnEntry = { id: 'spawn', at, operation: { type: 'native', title: 'Map' }, result: { agentId: 't', status: 'running' } };
     const stop: SessionAgentTurnEntry = { id: 'stop', at, endedAt: at, operation: { type: 'stop', agents: ['t'] }, result: { status: 'stopped' } };
     const resume: SessionAgentTurnEntry = { id: 'resume', at: later, endedAt: later, operation: { type: 'message', agents: ['t'], message: 'Continue' }, result: { delivery: 'accepted' } };
-    const card = new SessionAgentTurnProjection().project([exchange([step(spawn), step(stop), step(resume)])], { provider: 'codex' })[0]!.agentCards![0]!;
+    const card = new SessionAgentTurnProjection().project([exchange([step(spawn), step(stop), step(resume)])], chatState({ provider: 'codex' }))[0]!.agentCards![0]!;
     expect(card.status).not.toBe('stopped');
   });
 
@@ -153,7 +140,7 @@ describe('session agent turn projection', () => {
     const first = { ...exchange([], 'done'), agentIndex: [spawn] };
     const project = (control: SessionAgentTurnEntry) => new SessionAgentTurnProjection().project([
       first, { ...exchange([step(control)]), id: 'next' },
-    ], { provider: 'codex', nativeAgentInspection: true })[0]!.agentCards![0]!;
+    ], chatState({ provider: 'codex', nativeAgentInspection: true }))[0]!.agentCards![0]!;
     expect(project(stop).status).toBe('unavailable');
     expect(project({ ...stop, endedAt: later, failed: true, result: { status: 'error' } }).status).toBe('unavailable');
     expect(project({ ...stop, endedAt: later, result: { status: 'stopped' } })).toMatchObject({ status: 'stopped', endedAt: Date.parse(later) });
@@ -166,9 +153,9 @@ describe('session agent turn projection', () => {
     const resume: SessionAgentTurnEntry = { ...first, id: 'resume', at: later, operation: { type: 'native', title: 'Second check' } };
     const [old, active] = new SessionAgentTurnProjection().project([
       exchange([step(first), step(done)], 'done'), { ...exchange([step(resume)]), id: 'follow-up' },
-    ], { provider: 'opencode', nativeAgentInspection: true, work: { recent: [], running: [{
-      id: 'subagent:w', agentId: 'w', kind: 'agent', label: 'Second check', status: 'running', detail: 'Reading', startedAt: later, stoppable: true, orphaned: false,
-    }] } });
+    ], chatState({ provider: 'opencode', nativeAgentInspection: true, work: { totalRunning: 1, recent: [], running: [{
+      id: 'subagent:w', agentId: 'w', kind: 'agent', title: 'Second check', status: 'running', detail: 'Reading', startedAt: later, stoppable: true, background: true,
+    }] } }));
     expect(old?.agentCards).toMatchObject([{ title: 'First check', status: 'completed', detail: 'First check passed', stoppable: false }]);
     expect(active?.agentCards).toMatchObject([{ title: 'Second check', status: 'running', stoppable: true }]);
   });
@@ -185,19 +172,19 @@ describe('session agent turn projection', () => {
     const outcome: SessionAgentTurnEntry = { id: 'notice', at, endedAt: at, operation: { type: 'native-wait', agents: ['elsewhere'] },
       result: { agents: [{ agentId: 'elsewhere', status: 'completed' }] } };
     const notice: WorkStep = { id: 'notice', kind: 'tool', verb: 'Agent finished', status: 'done', agentEntry: outcome };
-    const [turn] = new SessionAgentTurnProjection().project([exchange([notice], 'done')], { provider: 'claude' });
+    const [turn] = new SessionAgentTurnProjection().project([exchange([notice], 'done')], chatState({ provider: 'claude' }));
     expect(turn?.steps).toEqual([notice]);
     const spawn: SessionAgentTurnEntry = { id: 'spawn', at, operation: { type: 'native', title: 'Map' }, result: { agentId: 'elsewhere', status: 'running' } };
-    const [mounted] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice], 'done')], { provider: 'claude', nativeAgentInspection: true });
+    const [mounted] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice], 'done')], chatState({ provider: 'claude', nativeAgentInspection: true }));
     expect(mounted?.steps.map(row => row.id)).toEqual(['spawn']);
     expect(mounted?.agentCards?.[0]?.status).toBe('completed');
-    const [active] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice])], { provider: 'claude', nativeAgentInspection: true });
+    const [active] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice])], chatState({ provider: 'claude', nativeAgentInspection: true }));
     expect(active?.steps[0]?.agentBoard?.wait).toBeUndefined();
   });
 
   it('distinguishes an implicit Codex wait tool from a completion notice with a display verb', () => {
     const wait: SessionAgentTurnEntry = { id: 'wait', toolId: 'native-call', at, endedAt: later, operation: { type: 'native-wait', agents: [] } };
-    const [turn] = new SessionAgentTurnProjection().project([exchange([{ ...step(wait), verb: 'Coordinate agents' }], 'done')], { provider: 'codex' });
+    const [turn] = new SessionAgentTurnProjection().project([exchange([{ ...step(wait), verb: 'Coordinate agents' }], 'done')], chatState({ provider: 'codex' }));
     expect(turn?.steps[0]?.agentAction?.label).toBe('Wait ended for agents');
   });
 
@@ -206,7 +193,7 @@ describe('session agent turn projection', () => {
     const outcome: SessionAgentTurnEntry = { id: 'done', at, endedAt: at, operation: { type: 'native-wait', agents: ['a'] },
       result: { agents: [{ agentId: 'a', status: 'completed', detail: 'Short excerpt' }] } };
     const notice: WorkStep = { id: 'done', kind: 'tool', verb: 'Agent finished', status: 'done', output: 'The full handback text.', agentEntry: outcome };
-    const [turn] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice], 'done')], { provider: 'claude', nativeAgentInspection: true });
+    const [turn] = new SessionAgentTurnProjection().project([exchange([step(spawn), notice], 'done')], chatState({ provider: 'claude', nativeAgentInspection: true }));
     expect(turn?.steps.map(row => row.id)).toEqual(['spawn', 'done']);
     expect(turn?.steps[1]?.output).toBe('The full handback text.');
     expect(turn?.agentCards?.[0]?.status).toBe('completed');

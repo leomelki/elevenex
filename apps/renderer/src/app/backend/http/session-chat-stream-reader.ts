@@ -1,91 +1,21 @@
-import { SESSION_CHAT_STREAM_FRAME_BYTES, type SessionChatWatch } from '@elevenex/shared';
+import type { SessionChatWatch } from '@elevenex/shared';
 import { chatObject, parseChatPageWindow, parseChatState } from '@elevenex/shared/backend-http';
+import type { EventFrame } from './event-stream';
 import { invalidResponse } from './transport';
 
 export function chatEventId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9-]{36}:\d{1,12}:\d{1,12}$/.test(value);
 }
 
-interface ChatEventFrame {
-  readonly id: string;
-  readonly json: string;
-}
-
-/** The chat endpoint writes one UTF-8 JSON data line per named SSE event.
- * Buffer individual lines across chunks, with a cap before decoding or parsing. */
-export async function* readChatEventFrames(
-  body: ReadableStream<Uint8Array>,
-  received: () => void,
-): AsyncGenerator<ChatEventFrame> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let partial = new Uint8Array(0);
-  let partialSize = 0;
-  let frameSize = 0;
-  const lines: string[] = [];
-  try {
-    for (;;) {
-      const { value: bytes, done } = await reader.read();
-      if (done) return; // EOF in a frame cannot advance the applied cursor.
-      if (!bytes.byteLength) continue;
-      received();
-      let start = 0;
-      while (start < bytes.length) {
-        const newline = bytes.indexOf(10, start);
-        const end = newline < 0 ? bytes.length : newline + 1;
-        frameSize += end - start;
-        if (frameSize > SESSION_CHAT_STREAM_FRAME_BYTES) throw invalidResponse();
-        let segment: Uint8Array = bytes.subarray(start, newline < 0 ? end : newline);
-        start = end;
-        if (partialSize || newline < 0) {
-          const needed = partialSize + segment.length;
-          if (needed > partial.length) {
-            const grown = new Uint8Array(Math.min(SESSION_CHAT_STREAM_FRAME_BYTES, Math.max(needed, partial.length * 2, 256)));
-            grown.set(partial.subarray(0, partialSize));
-            partial = grown;
-          }
-          partial.set(segment, partialSize);
-          partialSize = needed;
-          segment = partial.subarray(0, needed);
-        }
-        if (newline < 0) continue;
-        let line: string;
-        try { line = decoder.decode(segment); }
-        catch { throw invalidResponse(); }
-        partialSize = 0;
-        if (partial.length > 64 * 1024) partial = new Uint8Array(0);
-        if (line.endsWith('\r')) line = line.slice(0, -1);
-        if (line.startsWith(':')) continue;
-        if (line) {
-          if (lines.length === 3) throw invalidResponse();
-          lines.push(line);
-          continue;
-        }
-        frameSize = 0;
-        if (!lines.length) continue;
-        const [id, event, data] = lines;
-        lines.length = 0;
-        if (!id?.startsWith('id: ') || event !== 'event: chat' || !data?.startsWith('data: '))
-          throw invalidResponse();
-        yield { id: id.slice(4), json: data.slice(6) };
-      }
-    }
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
-
-export function parseChatStreamPage(frame: ChatEventFrame, watch: SessionChatWatch, after?: string, first = true) {
-  if (!chatEventId(frame.id) || frame.id === after) throw invalidResponse();
+export function parseChatStreamPage(frame: EventFrame, watch: SessionChatWatch, after?: string, first = true) {
+  if (frame.event !== 'chat' || !chatEventId(frame.id) || frame.id === after) throw invalidResponse();
   let payload: unknown;
-  try { payload = JSON.parse(frame.json); }
+  try { payload = JSON.parse(frame.data); }
   catch { throw invalidResponse(); }
   const raw = chatObject(payload);
   if (raw['after'] !== (after ?? null)) throw invalidResponse();
   const data = chatObject(raw['page']);
-  const page = parseChatPageWindow(data, watch.taskId, watch.sessionId, watch.loadingMode, watch.loadingMode === 'progressive', true,
-    watch.opening && !after, after ? undefined : watch.known);
+  const page = parseChatPageWindow(data, watch.taskId, watch.sessionId, !after, after ? undefined : watch.known);
   if (page.cursor !== frame.id || page.next !== null ||
       (page.reset ? page.events.length !== 0 : !after || page.items.length !== 0 || page.leadingPrompt !== undefined))
     throw invalidResponse();
@@ -102,7 +32,7 @@ export function parseChatStreamPage(frame: ChatEventFrame, watch: SessionChatWat
     ids.add(item.id);
   }
   for (const event of page.events) {
-    if (event.type === 'reset' || (event.type === 'delta' && !event.text)) throw invalidResponse();
+    if (event.type === 'delta' && !event.text) throw invalidResponse();
     const id = event.type === 'item' ? event.item.id : event.id;
     if (ids.has(id)) throw invalidResponse();
     ids.add(id);

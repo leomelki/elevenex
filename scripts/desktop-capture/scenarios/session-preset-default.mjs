@@ -29,7 +29,7 @@ export default async function* (capture) {
     await capture.waitFor(() => document.querySelector('.default-preset button')?.textContent.includes('Deep work'));
     assert.equal(await capture.evaluate(() => document.querySelector('ex-preset-picker button[aria-pressed="true"]')?.textContent.includes('Quick pass')), true);
     await settle(); yield { name: theme + '-undo', inspect: ['.preset-heading', 'ex-preset-picker'] };
-    await capture.click('.preset-heading > button'); await capture.waitFor(() => !!document.querySelector('.preset-creator'));
+    await capture.click('.preset-heading > button:last-of-type'); await capture.waitFor(() => !!document.querySelector('.preset-creator'));
     const name = theme === 'light' ? 'Focused review' : 'Ship carefully';
     await capture.fill('.preset-creator .identity input', name);
     const keep = '.default-choice button[aria-label="Keep current"]';
@@ -72,7 +72,7 @@ export default async function* (capture) {
     await capture.press('Escape'); await capture.waitFor(() => !document.querySelector('.preset-creator'));
     assert.equal(await capture.evaluate(() => document.querySelector('ex-composer textarea').value), 'Keep my draft while choosing the first default.');
     assert.equal(await capture.evaluate(() => !!document.querySelector('.default-preset')), false);
-    await capture.click('.preset-heading > button');
+    await capture.click('.preset-heading > button:last-of-type');
     await capture.waitFor(() => document.querySelector('.default-choice button[aria-label="Use this preset"]')?.getAttribute('aria-checked') === 'true');
     const name = 'First ' + theme + ' preset';
     await capture.fill('.preset-creator .identity input', name);

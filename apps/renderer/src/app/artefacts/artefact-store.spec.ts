@@ -55,7 +55,7 @@ describe('ArtefactStore', () => {
   it('badges new publications while closed and reads the selected task when opened', async () => {
     const { store, bridge } = setup();
     store.connect({ scopeId: 'engine', taskId: 1 }, false);
-    store.invalidate('engine', [{ taskId: 2, revision: 1 }, { taskId: 1, revision: 2 }]);
+    store.invalidate('engine', [2, 1]);
     expect(store.unread()).toBe(true);
     expect(bridge.taskArtefactList).not.toHaveBeenCalled();
     store.connect({ scopeId: 'engine', taskId: 1 }, true);

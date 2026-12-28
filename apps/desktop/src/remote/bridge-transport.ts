@@ -76,7 +76,7 @@ export function bridgeTransport(
         socket.setTimeout(0);
         const requestLine = lines[0] ?? '';
         const upgrade = lines.some(line => /^upgrade:/i.test(line));
-        const forwarded = lines.filter(line => !/^(?:authorization|x-elevenex-app-access|x-elevenex-code-access):/i.test(line) && (upgrade || !/^connection:/i.test(line)));
+        const forwarded = lines.filter(line => !/^(?:authorization|x-elevenex-app-access|x-elevenex-key):/i.test(line) && (upgrade || !/^connection:/i.test(line)));
         // Only authorized engine viewer routes receive the instance-scoped secret.
         // In particular, never forward it to a proxied development service.
         if (hello.appViewerAccess && needsDesktopViewerAccess(requestLine))

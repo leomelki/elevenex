@@ -17,7 +17,7 @@ async function setupPreview(directory, bundle, output) {
     join(fixture, 'Contents/Info.plist')]);
   execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Set :CFBundleDisplayName Elevenex Agent', join(fixture, 'Contents/Info.plist')]);
   const executable = join(fixture, 'Contents/MacOS/Elevenex Agent');
-  const source = resolve(__dirname, '../apps/backend/src/task-apps/native/macos');
+  const source = resolve(__dirname, '../apps/engine/crates/apps/native/macos');
   execFileSync('/usr/bin/xcrun', ['clang', '-fobjc-arc', '-mmacosx-version-min=14.0', '-I', source,
     join(__dirname, 'fixtures/task-app-agent-setup.m'), join(source, 'Setup.m'), join(source, 'SetupViews.m'),
     '-framework', 'AppKit', '-framework', 'ApplicationServices', '-framework', 'ScreenCaptureKit',
@@ -307,7 +307,7 @@ async function main() {
     await testMacSupervisor(executable);
     if (process.argv[2] === '--window-geometry') {
       const fixture = join(dir, 'window-geometry');
-      const source = resolve(__dirname, '../apps/backend/src/task-apps/native/macos');
+      const source = resolve(__dirname, '../apps/engine/crates/apps/native/macos');
       execFileSync('/usr/bin/xcrun', ['clang', '-fobjc-arc', '-mmacosx-version-min=14.0', '-I', source,
         join(__dirname, 'fixtures/task-app-macos-window-geometry.m'), join(source, 'Input.m'),
         '-framework', 'AppKit', '-framework', 'ApplicationServices', '-framework', 'ScreenCaptureKit',

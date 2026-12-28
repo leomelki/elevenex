@@ -34,10 +34,10 @@ function seed(viewer, readingHistory) {
     });
     const beforeReply = [
       row('approach', 'assistant', 'I found the race: both requests can reach the payment provider before either records its result. I’ll make the claim atomic and verify it with overlapping requests.'),
-      { id: command.id, kind: 'call', toolKind: 'bash', label: 'pnpm test --filter payments', resultId: output.id, error: true, meta: 'Exit 1' },
+      { id: command.id, kind: 'call', toolKind: 'bash', toolName: 'Bash', label: 'pnpm test --filter payments', resultId: output.id, error: true, meta: 'Exit 1' },
       ...Array.from({ length: 600 }, (_, index) => {
         const id = 'read-' + index;
-        return [{ id, kind: 'call', toolKind: 'read', label: 'src/payments/case-' + index + '.ts', resultId: id + '-result' }, null];
+        return [{ id, kind: 'call', toolKind: 'read', toolName: 'Read', label: 'src/payments/case-' + index + '.ts', resultId: id + '-result' }, null];
       }).flat(),
       row('validation-note', 'assistant', 'The unique constraint now chooses one request. The other waits for its receipt.'),
     ];
@@ -72,7 +72,7 @@ function seed(viewer, readingHistory) {
       row('followup-reply-' + index, 'assistant', 'The integration covers race conditions, timeouts, and repeated requests. '.repeat(4)),
     ]).flat() : [];
     chat.seed(101, { items: [earlier, saved, ...tail], state: { ...initial.value.state, providerLocked: true } });
-    chat.seedTurnWork(101, earlier.id, [row('verification-note', 'assistant', 'I checked the saved test cases.')]);
+    chat.seedTurnTimeline(101, earlier.id, [row('verification-note', 'assistant', 'I checked the saved test cases.')]);
     // Pointer intent can warm this turn before the error checks. Keep its
     // response controlled independently of the main turn.
     chat.turnWorkBehavior('too-large', earlier.id);

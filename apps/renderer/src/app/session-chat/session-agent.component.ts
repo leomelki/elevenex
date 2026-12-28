@@ -159,14 +159,11 @@ export class SessionAgentComponent {
       this.page()?.title ||
       this.titleHint() ||
       this.session()?.title ||
-      this.page()?.label ||
       "Agent details",
   );
   protected readonly identity = computed(() => {
     const work = this.work();
-    return work?.title
-      ? (work.agentName ?? work.role ?? "")
-      : (this.page()?.agentName ?? "");
+    return work ? (work.agentName ?? work.role ?? "") : (this.page()?.agentName ?? "");
   });
   protected readonly agentRole = computed(() => {
     if (!this.work()?.agentName && !this.page()?.agentName) return "";
@@ -447,8 +444,8 @@ export class SessionAgentComponent {
     const phase = page.state.phase;
     return { ok: true, value: {
       agentId: sessionInspectionKey(session),
-      label: session.title || "Session " + session.sessionId,
-      status: phase === "idle" ? (page.state.queuePaused ? "paused" : "completed") : phase,
+      title: session.title || "Session " + session.sessionId,
+      status: phase === "idle" ? (page.state.queueHeld ? "paused" : "completed") : phase,
       prompt: assignment?.text ?? "",
       model: page.state.model ?? session.selection?.model ?? null,
       context: page.state.context ?? null,

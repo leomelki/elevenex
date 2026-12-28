@@ -1,6 +1,6 @@
 import type { ConnectAction, ConnectState, DesktopUpdate, DesktopUpdateAction, WaitingWriting, WaitingWritingSnapshot } from '@elevenex/shared';
 import { Injectable } from '@angular/core';
-import type { BackendClientState, BackendResult, BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, MachineEditInput, MachineState, RemoteChallenge, RemoteHost, RemoteHostInput, WorkspaceFolder, WorkspacePage, WorkspaceProject, WorkspaceSession, WorkspaceSessionQuery, WorkspaceTask, WorkspaceTaskQuery } from '@elevenex/shared';
+import type { BackendClientState, BackendResult, BackendStatus, EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, MachineEditInput, MachineState, RemoteChallenge, RemoteHost, RemoteHostInput, WorkspaceFolder, WorkspacePage, WorkspaceProjectPage, WorkspaceSession, WorkspaceSessionQuery, WorkspaceTaskPage, WorkspaceTaskQuery, WorkspaceWatch, WorkspaceWatchEvent } from '@elevenex/shared';
 
 const key = (selection: EnvironmentSelection) => selection.kind === 'local' ? 'local' : selection.hostId;
 const emptyEnvironment = (): EnvironmentSnapshot => ({ selection: { kind: 'local' }, context: { projectId: null, taskId: null, sessionId: null, draft: '', cursor: null }, connection: null, challenge: null, forwards: [] });
@@ -15,7 +15,7 @@ export class MachineStartupFixture {
     : navigator.clipboard.writeText(text);
   readonly platform = 'darwin' as const;
   private state: MachineState = { revision: 0, hasOpenedMachine: false, settingsError: null, hosts: [], remoteMachines: [],
-    localBackend: { phase: 'downloading', version: 'a'.repeat(40), receivedBytes: 42 * 1024 * 1024, totalBytes: 100 * 1024 * 1024 }, environment: emptyEnvironment(), launchSelection: null };
+    localBackend: { phase: 'starting', version: null }, environment: emptyEnvironment(), launchSelection: null };
   private scope: BackendClientState = { revision: 0, scope: null };
   private readonly listeners = new Set<(state: MachineState) => void>();
   private readonly clients = new Set<(state: BackendClientState) => void>();
@@ -107,12 +107,11 @@ export class MachineStartupFixture {
   };
   backendClientState = async () => this.scope;
   backendInfo = async () => ({ ok: true as const, value: { backendSha: 'a'.repeat(40) } });
-  workspaceWait = async (_scope: string, _input: import('@elevenex/shared').WorkspaceRevisionWait): Promise<BackendResult<import('@elevenex/shared').WorkspaceRevision>> => { void _scope; void _input; return this.workspaceRevision(); };
-  workspaceCancelWait = async (_scope: string, _requestId: string): Promise<void> => { void _scope; void _requestId; };
-  workspaceRevision = async (): Promise<BackendResult<{ readonly revision: number; readonly version: 1 }>> => ({ ok: true, value: { revision: 0, version: 1 } });
-  workspaceProjects = async (): Promise<BackendResult<WorkspacePage<WorkspaceProject>>> => ({ ok: true, value: { items: [], nextCursor: null } });
-  workspaceTasks = async (scope: string, query: WorkspaceTaskQuery): Promise<BackendResult<WorkspacePage<WorkspaceTask>>> => { void scope; void query; return { ok: true, value: { items: [], nextCursor: null } }; };
+  workspaceEvents = (_scope: string, _watch: WorkspaceWatch, _receive: (event: WorkspaceWatchEvent) => void): { close(): void } => { void _scope; void _watch; void _receive; return { close: () => undefined }; };
+  workspaceProjects = async (): Promise<BackendResult<WorkspaceProjectPage>> => ({ ok: true, value: { items: [], nextCursor: null, earlier: false, activity: { running: 0, attention: 0, projects: {} }, changes: 'preview:0' } });
+  workspaceTasks = async (scope: string, query: WorkspaceTaskQuery): Promise<BackendResult<WorkspaceTaskPage>> => { void scope; return { ok: true, value: { items: [], nextCursor: null, state: query.state ?? 'active', earlier: false, changes: 'preview:0' } }; };
   workspaceSessions = async (scope: string, query: WorkspaceSessionQuery): Promise<BackendResult<WorkspacePage<WorkspaceSession>>> => { void scope; void query; return { ok: true, value: { items: [], nextCursor: null } }; };
+  taskTerminalPreferences = async () => ({ ok: true as const, value: { profile: null, prediction: 'off' as const } });
   workspaceFolders = async (): Promise<BackendResult<readonly WorkspaceFolder[]>> => ({ ok: true, value: [] });
   workspaceProjectNameAvailability = async (scope: string, name: string): Promise<BackendResult<{ readonly available: boolean }>> => { void scope; void name; return { ok: true, value: { available: true } }; };
   onMachineStateChanged = (listener: (state: MachineState) => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -265,7 +264,7 @@ export class MachineStartupFixture {
     const environment = this.state.environment;
     if (environment.connection) this.publish({ environment: { ...environment, connection: { ...environment.connection, phase: 'recovering', retryAt: Date.now() + 4000, retryStoppedAt: undefined, unreachableSince: Date.now(), failure: null, transport: 'closed', application: 'unavailable' } } });
   }
-  reset(opened = false): void { this.removed.clear(); this.publish({ hasOpenedMachine: opened, localAppearance: undefined, environment: emptyEnvironment(), remoteMachines: [], hosts: [], localBackend: { phase: 'downloading', version: 'a'.repeat(40), receivedBytes: 0, totalBytes: null } }); }
+  reset(opened = false): void { this.removed.clear(); this.publish({ hasOpenedMachine: opened, localAppearance: undefined, environment: emptyEnvironment(), remoteMachines: [], hosts: [], localBackend: { phase: 'starting', version: null } }); }
 
   private publish(patch: Partial<MachineState>): void {
     this.state = { ...this.state, ...patch, revision: this.state.revision + 1 };

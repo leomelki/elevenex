@@ -1,34 +1,16 @@
 import type { BackendLease } from './client';
 import type { DesktopClientSession } from '@elevenex/shared';
 import { APP_ORIGIN } from '../security';
-import { traceSessionChatRequest } from './session-chat-request-debug';
-import { backendOperationUrl, invalidResponse, readResponseJson } from './transport';
+import { backendOperationUrl, invalidResponse, readResponseJson, refusal } from './transport';
 
 export interface GatewayRequest {
   readonly method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   readonly path: string;
   readonly scope: string;
-  readonly session: DesktopClientSession | null;
+  readonly session: DesktopClientSession;
   readonly responseLimit: number;
   readonly lease: BackendLease;
   readonly uploadBytes: number;
-}
-
-/** Never expose an engine's diagnostics, cookies, redirect location or headers. */
-async function rejection(response: Response, headers: Headers): Promise<Response> {
-  const { status } = response;
-  if (status === 409) {
-    try {
-      const error = await readResponseJson(response, 4096);
-      if (error && typeof error === 'object' && 'code' in error &&
-          typeof error.code === 'string' && /^[a-z0-9_-]{1,80}$/.test(error.code)) {
-        return Response.json({ code: error.code }, { status, headers });
-      }
-    } catch {
-      // An unusable error body must not change a definite rejection into a retry.
-    }
-  }
-  return new Response(null, { status, headers });
 }
 
 /** Retain the lease through consumption, and cap decoded bytes even for
@@ -72,26 +54,18 @@ export async function forwardBackendRequest(
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   });
-  let trace: ReturnType<typeof traceSessionChatRequest>;
   let streaming = false;
   try {
     const url = backendOperationUrl(lease.endpoint, path);
     const streamingEvents = method === 'GET' && request.headers.get('accept') === 'text/event-stream';
     const cursor = streamingEvents && request.headers.get('last-event-id');
-    if (cursor && !/^[a-f0-9-]{36}:\d{1,12}:\d{1,12}$/.test(cursor))
+    if (cursor && !/^[\w:.-]{1,128}$/.test(cursor))
       return new Response(null, { status: 400, headers });
-    // The local native credential may create sessions. It must never accompany
-    // session traffic. Only the SSH forward needs its separate transport key.
-    const native = lease.endpoint.headers;
+    // The engine's key may create sessions. It must never accompany session
+    // traffic. Only the SSH forward needs its separate transport key.
+    const forward = lease.endpoint.headers['Authorization'];
     // Only negotiate gzip over the remote hop. The engine flushes SSE per frame.
-    const compress = session && method === 'GET' &&
-      lease.endpoint.environment.kind === 'remote';
-    const access = session ? {
-      ...(native['Authorization'] ? { Authorization: native['Authorization'] } : {}),
-      Origin: APP_ORIGIN,
-      'X-Elevenex-Client-Scope': scope,
-      'X-Elevenex-Client-Token': session.token,
-    } : native;
+    const compress = method === 'GET' && lease.endpoint.environment.kind === 'remote';
     let body: ArrayBuffer | undefined;
     if (!!request.body !== (uploadBytes > 0)) return new Response(null, { status: 400, headers });
     if (request.body) {
@@ -101,12 +75,14 @@ export async function forwardBackendRequest(
       if (body.byteLength !== uploadBytes) return new Response(null, { status: 400, headers });
     }
     signal.throwIfAborted();
-    trace = traceSessionChatRequest(method, url);
-    if (session) url.pathname = '/api/client/v1/' + url.pathname.slice('/api/'.length);
+    url.pathname = '/api/client/v1/' + url.pathname.slice('/api/'.length);
     const response = await fetch(url, {
       method, body, signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
       headers: {
-        ...access,
+        ...(forward ? { Authorization: forward } : {}),
+        Origin: APP_ORIGIN,
+        'X-Elevenex-Client-Scope': scope,
+        'X-Elevenex-Client-Token': session.token,
         'Accept-Encoding': compress ? 'gzip' : 'identity',
         Accept: streamingEvents ? 'text/event-stream' : 'application/json',
         ...(cursor ? { 'Last-Event-ID': cursor } : {}),
@@ -115,8 +91,10 @@ export async function forwardBackendRequest(
     });
     const { status } = response;
     if (!response.ok) {
-      trace?.finish('http', status);
-      return await rejection(response, headers);
+      // No headers, cookies, redirect location or further fields. The engine
+      // leaves out the words for windows that may not see what they can name.
+      const reason = await refusal(response);
+      return reason.code || reason.message ? Response.json(reason, { status, headers }) : new Response(null, { status, headers });
     }
     const type = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
     if (streamingEvents) {
@@ -128,15 +106,13 @@ export async function forwardBackendRequest(
       return reply;
     }
     const finish = method === 'POST' && /^\/api\/desktop-workspace\/tasks\/([1-9]\d{0,15})\/finish$/.exec(path);
-    // Only desktop lifecycle effects and opt-in diagnostics need decoded JSON.
-    // All ordinary reads and writes pass through without a second parse.
-    if (finish || trace) {
-      const value = await readResponseJson(response, finish ? 768 * 1024 : responseLimit, trace?.countBytes);
+    // Closing a task also closes its browser here. Everything else passes through unread.
+    if (finish) {
+      const value = await readResponseJson(response, 768 * 1024);
       signal.throwIfAborted();
-      if (finish && value && typeof value === 'object' &&
+      if (value && typeof value === 'object' &&
           'id' in value && value.id === Number(finish[1]) && 'state' in value && value.state === 'finished')
         taskFinished(Number(finish[1]));
-      trace?.finish('ok', status, value);
       return Response.json(value, { status, headers });
     }
     if (!response.body || type !== 'application/json' ||
@@ -147,7 +123,6 @@ export async function forwardBackendRequest(
     streaming = true;
     return reply;
   } catch {
-    trace?.finish(signal.aborted ? 'aborted' : 'transport');
     return Response.error();
   } finally {
     if (!streaming) lease.release();

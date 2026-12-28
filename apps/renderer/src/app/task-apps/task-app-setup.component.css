@@ -41,23 +41,9 @@ li { display: flex; align-items: center; gap: var(--space-2); min-height: var(--
 .text { flex: 1; min-width: 0; }
 li button { flex: none; }
 
-/* Text the machine reported, set apart from Elevenex's own words. */
-.reported, .path code {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  color: var(--ink);
-  font-family: var(--font-mono);
-}
-
 summary { width: fit-content; color: var(--ink-muted); cursor: pointer; }
 summary:hover { color: var(--ink); }
 summary:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
-
-.fallback-body { display: grid; gap: var(--space-2); margin-top: var(--space-2); padding-left: var(--space-3); border-left: 1px solid var(--line); }
-.row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.path { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.path code { flex: 1; min-width: 0; user-select: text; }
 
 .feedback { color: var(--ink); }
 /* An empty live region stays rendered so its first message is announced, but takes no grid gap. */

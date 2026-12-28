@@ -26,7 +26,7 @@ export default async function* (capture) {
     assert.equal(await capture.component('ex-machine-workspace', component => component.store.selectedTask()?.id), 11);
     yield { name: `${theme}-ready`, inspect: ['ex-composer', 'ex-workspace-task-header'] };
     await capture.viewport(1280, 900); await capture.reducedMotion(false);
-    for (const [recovery, label] of [['restore-branch', 'Restore branch'], ['new-workspace', 'Prepare separate workspace'], ['released', 'Prepare workspace']]) {
+    for (const [recovery, label] of [['restore-branch', 'Restore branch'], ['new-workspace', 'Prepare separate workspace']]) {
       await capture.component('ex-connected-workspace-demo', (component, value) => component.fixture.setWorkspaceRecovery(value), recovery);
       await capture.component('ex-machine-workspace', async component => { await component.store.refresh(); component.store.openEmptyTask('11'); });
       await capture.waitFor((text) => document.querySelector('ex-workspace-task-setup .actions button')?.textContent.includes(text), label);
@@ -34,7 +34,7 @@ export default async function* (capture) {
       await capture.click('ex-workspace-task-setup .actions button');
       await capture.waitFor(() => !!document.querySelector('ex-workspace-task-header'));
       const calls = await capture.component('ex-connected-workspace-demo', component => component.fixture.taskRecoveries);
-      assert.deepEqual(calls.at(-1), { taskId: 11, recovery: recovery === 'released' ? undefined : recovery });
+      assert.deepEqual(calls.at(-1), { taskId: 11, recovery });
     }
   }
 }

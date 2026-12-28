@@ -10,8 +10,9 @@ const { BackendGateway } = require('../dist/backend-client/gateway');
 const { CodeFrameRouter } = require('../dist/code/frame-router');
 const { APP_ORIGIN, BACKEND_ORIGIN, contentSecurityPolicy } = require('../dist/security');
 
+const token = 'b'.repeat(64);
 async function setup(context, serve = () => assert.fail('Unexpected upstream request'), {
-  origin = APP_ORIGIN, sessions = { resolve: async () => null, dispose() {} }, boundTask, local = false,
+  origin = APP_ORIGIN, sessions = { resolve: async () => ({ token, expiresAt: Date.now() + 900_000 }), reject() {}, dispose() {} }, local = false,
 } = {}) {
   const server = createServer(serve);
   server.listen(0, '127.0.0.1');
@@ -19,7 +20,7 @@ async function setup(context, serve = () => assert.fail('Unexpected upstream req
   const target = {
     url: 'http://127.0.0.1:' + server.address().port, version: 'a'.repeat(40),
     identity: 'fixture',
-    headers: local ? { 'X-Elevenex-Code-Access': 'private' } : { Authorization: 'Bearer fixture' },
+    headers: local ? { 'X-Elevenex-Key': 'private' } : { Authorization: 'Bearer fixture' },
     environment: local ? { kind: 'local' } : { kind: 'remote', hostId: 'fixture' },
   };
   let resolutions = 0;
@@ -31,7 +32,6 @@ async function setup(context, serve = () => assert.fail('Unexpected upstream req
   const finished = [];
   const gateway = new BackendGateway(client,
     (frame, sender) => frame === sender.mainFrame, origin,
-    () => boundTask,
     (...args) => finished.push(args), sessions ?? new DesktopClientSessions(client, () => ({ role: 'workspace' })));
   let admit, handle, fail;
   const session = {
@@ -87,17 +87,8 @@ test('only a trusted main frame can use a current per-window route once', async 
   const undeclared = request('desktop-workspace/projects', { method: 'POST', body: '{}' });
   assert.equal(undeclared.allowed({ uploadData: [] }), true);
   assert.equal((await undeclared.read()).status, 400);
-  for (const path of ['info?token=forged', 'code-workspaces/1',
-    'desktop-workspace/tasks/1%2freview/files', 'desktop-workspace/tasks/0', 'mcp-auth-proxy/80']) {
-    const denied = request(path);
-    if (denied.allowed()) {
-      const result = await denied.read();
-      assert.ok(result.status === 403 || result.type === 'error', path);
-    }
-  }
-  const denied = request('info', { method: 'POST' });
-  assert.equal(denied.allowed(), true);
-  assert.equal((await denied.read()).status, 403);
+  // What a path means is the engine's to say. Whether it is a path of the engine is said here.
+  for (const path of ['desktop-workspace/tasks/1%2freview/files', '../health', 'info/', 'info#x']) assert.equal(request(path).allowed(), false, path);
   assert.equal(request('desktop-workspace/projects', { method: 'POST', body: 'x'.repeat(2 ** 21 + 1) }).allowed(), false);
   assert.equal((await read.read()).status, 403);
   assert.equal(read.allowed(), true);
@@ -136,14 +127,18 @@ test('confined JSON uses the selected credential and strips untrusted headers, e
     res.setHeader('set-cookie', 'private=1');
     if (req.url.endsWith('/delete')) {
       res.statusCode = 409;
-      return res.end(JSON.stringify({ code: 'active_tasks', message: 'private' }));
+      return res.end(JSON.stringify({ code: 'active-tasks', message: 'Close its tasks first.', trace: 'private' }));
+    }
+    if (req.url.endsWith('/archive')) {
+      res.statusCode = 503;
+      return res.end(JSON.stringify({ code: 'Not A Code', message: 'odd\u202etext' }));
     }
     res.write('{"ok"');
     res.end(':true}');
   }, { origin: dev });
   const change = request('desktop-workspace/projects/1', {
     method: 'PATCH', body: '{"name":"example"}',
-    headers: { 'Content-Type': 'application/json', Authorization: 'forged', Cookie: 'bad', 'X-Elevenex-Code-Access': 'forged' },
+    headers: { 'Content-Type': 'application/json', Authorization: 'forged', Cookie: 'bad', 'X-Elevenex-Key': 'forged' },
   });
   assert.equal(change.allowed(), true);
   const response = await change.read();
@@ -152,20 +147,25 @@ test('confined JSON uses the selected credential and strips untrusted headers, e
   assert.equal(response.headers.get('set-cookie'), null);
   assert.equal(calls[0].headers.authorization, 'Bearer fixture');
   assert.equal(calls[0].headers.cookie, undefined);
-  assert.equal(calls[0].headers['x-elevenex-code-access'], undefined);
+  assert.equal(calls[0].headers['x-elevenex-key'], undefined);
   assert.equal(calls[0].method, 'PATCH');
-  assert.equal(calls[0].url, '/api/desktop-workspace/projects/1');
+  assert.equal(calls[0].url, '/api/client/v1/desktop-workspace/projects/1');
+  assert.equal(calls[0].headers['x-elevenex-client-token'], token);
   assert.equal(calls[0].body, '{"name":"example"}');
   assert.equal((await change.read()).status, 403);
   const deletion = request('desktop-workspace/projects/1/delete', { method: 'POST' });
   assert.equal(deletion.allowed(), true);
   const conflict = await deletion.read();
   assert.equal(conflict.status, 409);
-  assert.deepEqual(await conflict.json(), { code: 'active_tasks' });
+  assert.deepEqual(await conflict.json(), { code: 'active-tasks', message: 'Close its tasks first.' });
+  const odd = request('desktop-workspace/projects/1/archive', { method: 'POST' });
+  assert.equal(odd.allowed(), true);
+  const failed = await odd.read();
+  assert.deepEqual([failed.status, await failed.text()], [503, '']);
   const redirect = request('desktop-workspace/projects/1/restore', { method: 'POST' });
   assert.equal(redirect.allowed(), true);
   assert.equal((await redirect.read()).type, 'error');
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
   assert.match(contentSecurityPolicy(), /connect-src 'self' https:\/\/backend\.elevenex\.invalid;/);
 });
 
@@ -174,7 +174,7 @@ test('bounded responses and task retirement require a matching successful finish
     res.setHeader('content-type', 'application/json');
     if (req.url.endsWith('info')) {
       res.write('"');
-      return res.end('x'.repeat(17 * 1024) + '"');
+      return res.end('x'.repeat(28 * 1024 * 1024) + '"');
     }
     res.end(JSON.stringify({ id: 1, state: 'finished' }));
   });
@@ -204,18 +204,16 @@ test('Chromium cancellation and scope replacement interrupt live responses indep
   await assert.rejects(right);
 });
 
-test('one negotiated grant covers JSON and SSE, without a desktop endpoint registry or auth downgrade', async context => {
+test('one grant covers JSON and SSE, without a list of the engine\'s routes', async context => {
   const calls = [];
-  const token = 'b'.repeat(64);
   const cursor = randomUUID() + ':2:9';
   const { request, scope, resolutions } = await setup(context, (req, res) => {
     if (req.method !== 'DELETE') calls.push(req.url);
     assert.equal(req.headers.authorization, 'Bearer fixture');
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/api/info') return res.end(JSON.stringify({ clientSessions: 1, backendSha: 'a'.repeat(40) }));
     if (req.url === '/api/desktop-client/sessions') {
       if (req.method === 'DELETE') return res.writeHead(204).end();
-      return res.end(JSON.stringify({ version: 1, token, expiresAt: Date.now() + 900000 }));
+      return res.end(JSON.stringify({ token, expiresAt: Date.now() + 900000 }));
     }
     assert.equal(req.headers.origin, 'app://elevenex');
     assert.equal(req.headers['x-elevenex-client-scope'], scope);
@@ -251,11 +249,11 @@ test('one negotiated grant covers JSON and SSE, without a desktop endpoint regis
   const subsequent = request('next-feature');
   assert.equal(subsequent.allowed(), true);
   assert.equal((await subsequent.read()).status, 403);
-  assert.equal(calls.length, 5);
+  assert.equal(calls.length, 4);
   assert.equal(calls.at(-1), '/api/client/v1/desktop-workspace/projects');
 });
 
-test('negotiation failure and cancellation before issuance never dispatch a mutation', async context => {
+test('a change that is called off before its credential arrives is never sent', async context => {
   let complete;
   const { request } = await setup(context, () => assert.fail('Unexpected upstream request'), { sessions: {
     resolve: () => new Promise(resolve => { complete = resolve; }), dispose() {},
@@ -264,33 +262,8 @@ test('negotiation failure and cancellation before issuance never dispatch a muta
   assert.equal(write.allowed(), true);
   const pending = write.read();
   write.cancel();
-  complete(null);
+  complete({ token, expiresAt: 0 });
   assert.equal((await pending).type, 'error');
-});
-
-test('legacy detached reviews can only read info and changes for their bound task', async context => {
-  const calls = [];
-  const { request } = await setup(context, (req, res) => {
-    calls.push(req.url);
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}');
-  }, { boundTask: 1 });
-  for (const [path, method, status] of [
-    ['info', 'GET', 200],
-    ['desktop-workspace/tasks/1/review/files', 'GET', 200],
-    ['desktop-workspace/tasks/1/sessions/3/chat/changes', 'GET', 200],
-    ['desktop-workspace/tasks/2/review/file', 'GET', 403],
-    ['desktop-workspace/tasks/2/sessions/3/chat/changes', 'GET', 403],
-    ['desktop-workspace/tasks/1/finish', 'POST', 403],
-    ['desktop-workspace/projects', 'GET', 403],
-    ['desktop-workspace/tasks/1/sessions/3/chat/events', 'GET', 403],
-  ]) {
-    const read = request(path, { method });
-    assert.equal(read.allowed(), true);
-    const reply = await read.read();
-    assert.equal(reply.status, status);
-    await reply.text();
-  }
-  assert.equal(calls.length, 3);
 });
 
 test('a target switch after admission invalidates a warm request before it can dispatch', async context => {
@@ -298,12 +271,11 @@ test('a target switch after admission invalidates a warm request before it can d
   const { request, target } = await setup(context, (req, res) => {
     calls.push(req.url);
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/api/info') return res.end(JSON.stringify({ clientSessions: 1, backendSha: 'a'.repeat(40) }));
     if (req.url === '/api/desktop-client/sessions') {
       if (req.method === 'DELETE') return res.writeHead(204).end();
-      return res.end(JSON.stringify({ version: 1, token: 'b'.repeat(64), expiresAt: Date.now() + 900000 }));
+      return res.end(JSON.stringify({ token, expiresAt: Date.now() + 900000 }));
     }
-    assert.equal(req.headers['x-elevenex-code-access'], undefined);
+    assert.equal(req.headers['x-elevenex-key'], undefined);
     assert.equal(req.headers['accept-encoding'], 'identity');
     res.end('{}');
   }, { sessions: null, local: true });

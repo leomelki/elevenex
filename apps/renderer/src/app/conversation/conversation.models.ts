@@ -238,7 +238,7 @@ export interface SessionTask {
 export interface DeferredTurnWork {
   readonly counts: Readonly<Partial<Record<SessionChatToolCategory, number>>>;
   readonly failures: number;
-  /** Provider events in the saved turn; absent from older engines. */
+  /** Provider events in the saved turn. */
   readonly events?: number;
   readonly busy: boolean;
   readonly ready: boolean;
@@ -295,6 +295,8 @@ export interface ChatExchange {
   readonly files?: readonly ChangedFile[];
   readonly filesTotal?: number;
   readonly reviewAvailable?: boolean;
+  /** Why the list of files is not all there is, or is not only from this turn. */
+  readonly changesNote?: string;
   readonly filesDiff?: { readonly add: number; readonly del: number };
   readonly sharedChanges?: boolean;
   readonly error?: string;

@@ -265,11 +265,11 @@ describe('session row archive intent', () => {
   });
   it('confirms before archiving a parent whose subsessions have live work', () => {
     const { fixture, archive, archived } = row('done');
-    const parent = { id: 'one', title: 'Parent session', status: 'done', childStopRequired: true };
+    const parent = { id: 'one', title: 'Parent session', status: 'done', activeChildAgents: [2, 3] };
     fixture.componentRef.setInput('session', parent);
     fixture.detectChanges();
     archive.click(); fixture.detectChanges();
-    expect(archive.getAttribute('aria-label')).toContain('Stop and archive');
+    expect(archive.getAttribute('aria-label')).toContain('Stop 2 agents and archive');
     expect(archived).not.toHaveBeenCalled();
     archive.click();
     expect(archived).toHaveBeenCalledWith(parent);

@@ -56,7 +56,6 @@
       <ex-fold [open]="expanded()">
         @if (session().childrenLoading) { <p role="status">Loading children…</p> }
         @if (session().childrenError; as error) { <p role="alert">{{ error }} <button type="button" (click)="childrenRequested.emit({sessionId:session().id})">Retry</button></p> }
-        @if (session().earlierChildren) { <button class="earlier" type="button" [disabled]="session().childrenLoading" (click)="childrenRequested.emit({sessionId:session().id})">Latest child sessions</button> }
         @if (session().moreChildren) { <button class="earlier" type="button" [disabled]="session().childrenLoading" (click)="childrenRequested.emit({sessionId:session().id,earlier:true})">Earlier child sessions</button> }
       </ex-fold>
     </div>

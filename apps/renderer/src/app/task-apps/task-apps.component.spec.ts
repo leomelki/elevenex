@@ -1,365 +1,221 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import type { BackendResult, TaskAppRun } from '@elevenex/shared';
+import type { BackendResult, ElevenexBridge, TaskAppRun } from '@elevenex/shared';
+import { Subject } from 'rxjs';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
-import { TaskAppsComponent } from './task-apps.component';
 import { WindowVisibilityService } from '../shell/window-visibility.service';
+import { TaskAppsComponent } from './task-apps.component';
 
-const run = (taskId: number, runId: string): TaskAppRun => ({
-  taskId, runId, name: 'Preview ' + runId, mode: 'native', status: 'running', startedAt: 1,
+const app = (id: string, change: Partial<TaskAppRun> = {}): TaskAppRun => ({
+  id, taskId: 2, sessionId: 1, name: 'App ' + id, command: ['pnpm', 'dev'], folder: null, state: 'running', problem: null, detail: null,
+  exitCode: null, window: true, createdAt: '2026-12-28T10:00:00.000Z', endedAt: null, ...change,
 });
+const ok = <T>(value: T) => ({ ok: true as const, value });
 
-describe('Task apps panel ownership', () => {
-  afterEach(() => TestBed.resetTestingModule());
-  it('consumes a launch once so returning to the task preserves the manually chosen run', async () => {
-    const taskAppsRead = vi.fn(async (_scope: string, taskId: number) => ({
-      ok: true as const, value: [run(taskId, 'one'), run(taskId, 'two')],
-    }));
-    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead } }] });
-    const fixture = TestBed.createComponent(TaskAppsComponent);
-    const link = { scopeId: 'machine', taskId: 4, runId: 'one' };
-    const handled = vi.fn();
-    fixture.componentInstance.linkHandled.subscribe(handled);
-    fixture.componentRef.setInput('scopeId', 'machine');
-    fixture.componentRef.setInput('taskId', 4);
-    fixture.componentRef.setInput('link', link);
-    fixture.detectChanges(); await fixture.whenStable();
-    expect(handled).toHaveBeenCalledExactlyOnceWith(link);
-    fixture.componentRef.setInput('link', null);
-    fixture.detectChanges();
-    fixture.componentInstance.choose('two');
-    for (const id of [5, 4]) {
-      fixture.componentRef.setInput('taskId', id);
-      fixture.detectChanges(); await fixture.whenStable();
-    }
-    expect(fixture.componentInstance.selected()).toBe('two');
-    expect(handled).toHaveBeenCalledOnce();
+describe('Task apps panel', () => {
+  let runs: readonly TaskAppRun[], hidden = signal(false);
+  const changes = new Subject<number>();
+  const bridge = {
+    taskAppList: vi.fn<ElevenexBridge['taskAppList']>(async () => ok(runs)),
+    taskAppOutput: vi.fn<ElevenexBridge['taskAppOutput']>(async () => ok({ text: '', next: 0, more: false, gap: false })),
+    taskAppAct: vi.fn<ElevenexBridge['taskAppAct']>(async () => ok(null)),
+    taskAppView: vi.fn(() => ({ send: () => undefined, close: () => undefined })),
+    taskAppPopOut: vi.fn(async () => undefined),
+    writeClipboardText: vi.fn<ElevenexBridge['writeClipboardText']>(async () => undefined),
+  };
+  beforeEach(() => {
+    runs = []; hidden = signal(false);
+    vi.clearAllMocks();
+    TestBed.configureTestingModule({ providers: [
+      { provide: ELEVENEX_BRIDGE, useValue: bridge }, { provide: WindowVisibilityService, useValue: { hidden } },
+    ] });
   });
+  afterEach(() => { TestBed.resetTestingModule(); vi.useRealTimers(); });
 
-  it('pauses metadata polling on minimize and keeps the tab models when the restored read is unchanged', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const hidden = signal(false);
-      const taskAppsRead = vi.fn(async () => ({ ok: true, value: [run(2, 'server')] }));
-      TestBed.configureTestingModule({ providers: [
-        { provide: WindowVisibilityService, useValue: { hidden } },
-        { provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead } },
-      ] });
-      const fixture = TestBed.createComponent(TaskAppsComponent);
-      fixture.componentRef.setInput('scopeId', 'machine'); fixture.componentRef.setInput('taskId', 2);
-      fixture.detectChanges(); await fixture.whenStable();
-      const tabs = fixture.componentInstance.tabs();
-      expect(tabs).toHaveLength(1);
-      hidden.set(true); fixture.detectChanges();
-      await vi.advanceTimersByTimeAsync(15_000);
-      expect(taskAppsRead).toHaveBeenCalledTimes(1);
-      hidden.set(false); fixture.detectChanges(); await fixture.whenStable();
-      expect(taskAppsRead).toHaveBeenCalledTimes(2);
-      expect(fixture.componentInstance.tabs()).toBe(tabs);
-    } finally { vi.useRealTimers(); }
-  });
-  it('explains a background Windows engine and asks the owner to switch it, without listing apps', () => {
-    const taskAppsRead = vi.fn(async () => ({ ok: true as const, value: [run(2, 'blocked')] }));
-    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead } }] });
-    const fixture = TestBed.createComponent(TaskAppsComponent), requested = vi.fn();
-    fixture.componentRef.setInput('scopeId', 'machine'); fixture.componentRef.setInput('taskId', 2);
-    fixture.componentRef.setInput('machine', 'Gaming PC'); fixture.componentRef.setInput('remote', true);
-    fixture.componentRef.setInput('backgroundSession', true);
-    fixture.componentInstance.desktopSessionRequested.subscribe(requested);
-    fixture.detectChanges();
-    const element: HTMLElement = fixture.nativeElement;
-    expect(element.querySelector('[role=status] h2')?.textContent).toBe('Apps need your Windows desktop');
-    expect(element.textContent).toContain('Gaming PC');
-    const button = [...element.querySelectorAll('button')].find(candidate => candidate.textContent?.trim() === 'Switch to desktop session')!;
-    button.click();
-    expect(requested).toHaveBeenCalledOnce();
-    fixture.componentRef.setInput('backgroundSession', false); fixture.detectChanges();
-    expect(element.textContent).not.toContain('Apps need your Windows desktop');
-  });
-  it('guides the remote viewer to host settings and launches only after a separate confirmation', async () => {
-    let state: TaskAppRun = {
-      ...run(2, 'request'), mode: 'stream', status: 'requested', setupIssue: 'macos-screen-recording',
-      pendingLaunch: { executable: 'pnpm', args: ['desktop:dev'] },
+  async function open(inputs: Record<string, unknown> = {}) {
+    const fixture = TestBed.createComponent(TaskAppsComponent), idle = vi.fn();
+    fixture.componentInstance.idle.subscribe(idle);
+    const set = async (values: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(values)) fixture.componentRef.setInput(key, value);
+      await settle();
     };
-    const taskAppsRead = vi.fn(async () => ({ ok: true as const, value: [state] }));
-    const taskAppOpenSetupSettings = vi.fn(async () => ({ ok: true as const, value: undefined }));
-    const writeClipboardText = vi.fn(async () => undefined);
-    const helperPath = '/Users/test/.elevenex/runtime/backend/bin/Elevenex Agent.app';
-    const taskAppRevealSetupHelper = vi.fn(async () => ({ ok: true as const, value: { path: helperPath, revealed: true } }));
-    const taskAppApprove = vi.fn(async () => {
-      state = { ...run(2, 'request'), status: 'starting' };
-      return { ok: true as const, value: undefined };
-    });
-    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: {
-      taskAppsRead, taskAppOpenSetupSettings, taskAppRevealSetupHelper, writeClipboardText, taskAppApprove,
-    } }] });
-    const fixture = TestBed.createComponent(TaskAppsComponent);
-    fixture.componentRef.setInput('scopeId', 'machine');
-    fixture.componentRef.setInput('taskId', 2);
-    fixture.componentRef.setInput('machine', 'Studio Mac');
-    fixture.componentRef.setInput('remote', true);
-    fixture.detectChanges();
-    const element: HTMLElement = fixture.nativeElement;
+    const settle = async () => {
+      fixture.detectChanges(); await fixture.whenStable();
+      // An action reads the list again once it is done.
+      for (let turn = 0; turn < 12; turn++) await Promise.resolve();
+      fixture.detectChanges();
+    };
+    await set({ scopeId: 'machine', taskId: 2, changes, ...inputs });
+    const element = fixture.nativeElement as HTMLElement;
     const button = (name: string) => [...element.querySelectorAll('button')].find(b => b.textContent?.trim() === name || b.getAttribute('aria-label') === name);
-    await vi.waitFor(() => { fixture.detectChanges(); expect(button('Open Elevenex Agent setup on Studio Mac')).toBeDefined(); });
-    expect(element.textContent).toContain('Screen & System Audio Recording');
-    expect(element.querySelector('.request .command')?.textContent).toBe('pnpm desktop:dev');
-    expect(fixture.componentInstance.hasActiveApp()).toBe(true);
-    button('Open Elevenex Agent setup on Studio Mac')!.click();
-    await vi.waitFor(() => { fixture.detectChanges(); expect(element.textContent).toContain('Sent to Studio Mac. Continue on its screen.');
-    expect(element.textContent).toContain('Someone at Studio Mac has to do this.'); });
-    expect(taskAppOpenSetupSettings).toHaveBeenCalledExactlyOnceWith('machine', 2, 'request');
-    expect(taskAppApprove).not.toHaveBeenCalled();
-    button('Show in Finder')!.click();
-    await vi.waitFor(() => { fixture.detectChanges(); expect(button('Copy app path')).toBeDefined(); });
-    expect(taskAppRevealSetupHelper).toHaveBeenCalledExactlyOnceWith('machine', 2, 'request');
-    button('Copy app path')!.click();
-    expect(writeClipboardText).toHaveBeenCalledWith(helperPath);
-    button('Copy steps')!.click();
-    expect(writeClipboardText).toHaveBeenCalledWith(expect.stringContaining('Studio Mac'));
-    button('Launch')!.click();
-    await vi.waitFor(() => { fixture.detectChanges(); expect(element.textContent).toContain('Starting…'); });
-    expect(taskAppApprove).toHaveBeenCalledExactlyOnceWith('machine', 2, 'request');
-    expect(fixture.componentInstance.setupHelperPath()).toBe('');
-  });
-  it('discards late metadata from the previous task and never substitutes an unrelated run for a chat link', async () => {
-    let finish!: (r: BackendResult<readonly TaskAppRun[]>) => void;
-    const taskAppsRead = vi.fn(async (_scope: string, taskId: number): Promise<BackendResult<readonly TaskAppRun[]>> => {
-      if (taskId === 1) return new Promise(r => { finish = r; });
-      return { ok: true, value: [run(taskId, 'fresh')] };
-    });
-    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead } }] });
-    const view = TestBed.createComponent(TaskAppsComponent);
-    view.componentRef.setInput('scopeId', 'machine');
-    view.componentRef.setInput('taskId', 1);
-    view.detectChanges();
-    view.componentRef.setInput('taskId', 2);
-    view.detectChanges();
-    await view.whenStable();
-    finish({ ok: true, value: [run(1, 'wrong')] });
-    await view.whenStable();
-    expect(view.componentInstance.run()?.runId).toBe('fresh');
-    view.componentRef.setInput('link', { scopeId: 'machine', taskId: 2, runId: 'missing' });
-    view.detectChanges();
-    await vi.waitFor(() => {
-      view.detectChanges();
-      expect(view.nativeElement.textContent).toContain('App not found');
-    });
-    expect(view.nativeElement.querySelector('button[aria-label="Stop app"]')).toBeNull();
-  });
-  it('shows progress and a visible result when a successful host check still leaves setup blocked', async () => {
-    const proposal: TaskAppRun = { ...run(2, 'request'), status: 'requested', setupIssue: 'macos-screen-recording',
-      pendingLaunch: { executable: 'pnpm', args: ['desktop:dev'] } };
-    let finish!: (result: BackendResult<void>) => void;
-    const approval = new Promise<BackendResult<void>>(resolve => { finish = resolve; });
-    const taskAppsRead = vi.fn(async () => ({ ok: true as const, value: [proposal] }));
-    const taskAppApprove = vi.fn(() => approval);
-    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead, taskAppApprove } }] });
-    const fixture = TestBed.createComponent(TaskAppsComponent);
-    fixture.componentRef.setInput('scopeId', 'machine'); fixture.componentRef.setInput('taskId', 2);
-    fixture.componentRef.setInput('machine', 'Studio Mac'); fixture.componentRef.setInput('remote', true);
-    fixture.detectChanges();
-    const element: HTMLElement = fixture.nativeElement;
-    const launch = () => element.querySelector<HTMLButtonElement>('.request .actions button[data-variant=primary]')!;
-    await vi.waitFor(() => { fixture.detectChanges(); expect(launch()).not.toBeNull(); });
-    launch().click(); fixture.detectChanges();
-    expect(launch().disabled).toBe(true); expect(launch().textContent).toContain('Checking…');
-    launch().click(); expect(taskAppApprove).toHaveBeenCalledTimes(1);
-    finish({ ok: true, value: undefined });
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      expect(element.querySelector('ex-task-app-setup [role=status]')?.textContent).toContain('Still blocked');
-      expect(launch().textContent).toContain('Launch');
-      expect(launch().disabled).toBe(false);
-    });
-    expect(taskAppApprove).toHaveBeenCalledTimes(1);
+    return { component: fixture.componentInstance, element, button, set, settle, idle };
+  }
+
+  it('shows exactly what would run and starts it only after a click', async () => {
+    runs = [app('a', { state: 'asking', window: null, name: 'Viewer', folder: 'apps/x', command: ['pnpm', 'dev server', '', 'a\u202eb'] })];
+    const { element, button, settle } = await open();
+    expect(element.querySelector('.command')?.textContent).toBe('pnpm "dev server" "" "a\\u202eb"');
+    expect(element.querySelector('.request')?.textContent).toContain('in apps/x');
+    expect(bridge.taskAppAct).not.toHaveBeenCalled();
+    runs = [app('a')];
+    button('Launch')!.click(); await settle();
+    expect(bridge.taskAppAct).toHaveBeenCalledExactlyOnceWith('machine', 2, 'a', 'allow');
+    expect(element.querySelector('ex-app-stream')).not.toBeNull();
   });
 
-  it('waits for a read started after the check before reporting its remaining setup issue', async () => {
-    let state: TaskAppRun = { ...run(2, 'request'), status: 'requested', setupIssue: 'macos-screen-recording',
-      pendingLaunch: { executable: 'pnpm', args: ['desktop:dev'] } };
-    let finishRead!: (result: BackendResult<readonly TaskAppRun[]>) => void;
-    const oldRead = new Promise<BackendResult<readonly TaskAppRun[]>>(resolve => { finishRead = resolve; });
-    let readCount = 0;
-    const taskAppsRead = vi.fn(async () => ++readCount === 2 ? oldRead : { ok: true as const, value: [state] });
-    const taskAppApprove = vi.fn(async () => {
-      state = { ...state, setupIssue: 'macos-desktop-connection' };
-      return { ok: true as const, value: undefined };
-    });
-    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead, taskAppApprove } }] });
-    const fixture = TestBed.createComponent(TaskAppsComponent);
-    fixture.componentRef.setInput('scopeId', 'machine'); fixture.componentRef.setInput('taskId', 2); fixture.detectChanges();
-    await vi.waitFor(() => { fixture.detectChanges(); expect(fixture.componentInstance.run()).toBeDefined(); });
-    const before = state;
-    const reading = fixture.componentInstance.refresh();
-    await fixture.componentInstance.act('approve');
-    expect(fixture.componentInstance.checkingLaunch()).toBe(true);
-    finishRead({ ok: true, value: [before] }); await reading;
-    await vi.waitFor(() => {
-      fixture.detectChanges();
-      expect(fixture.componentInstance.run()?.setupIssue).toBe('macos-desktop-connection');
-      expect(fixture.componentInstance.setupFeedback()).toContain('Still blocked');
-      expect(fixture.componentInstance.checkingLaunch()).toBe(false);
-    });
-    expect(taskAppApprove).toHaveBeenCalledTimes(1);
-  });
-  it('keeps run actions in one toolbar and folds logs in under the app on request', async () => {
-    const taskAppOutput = vi.fn(async () => ({ ok: true as const, value: 'ready on :5173' }));
-    const taskAppsRead = vi.fn(async () => ({ ok: true as const, value: [run(3, 'native')] }));
-    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead, taskAppOutput } }] });
-    const fixture = TestBed.createComponent(TaskAppsComponent);
-    fixture.componentRef.setInput('scopeId', 'machine');
-    fixture.componentRef.setInput('taskId', 3);
-    fixture.detectChanges(); await fixture.whenStable();
-    const element: HTMLElement = fixture.nativeElement;
-    await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('[role=tab][aria-selected=true]')?.textContent?.trim()).toBe('Preview native'); });
-    const logs = element.querySelector<HTMLButtonElement>('.tools button[aria-label=Logs]')!;
-    expect(element.querySelector('.tools button[aria-label="Stop app"]')).not.toBeNull();
-    expect(logs.getAttribute('aria-pressed')).toBe('false');
-    logs.click();
-    await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('.logs pre')?.textContent).toBe('ready on :5173'); });
-    expect(logs.getAttribute('aria-pressed')).toBe('true');
-    expect(taskAppOutput).toHaveBeenCalledWith('machine', 3, 'native');
-  });
-  it('shows the exact pending executable and argument boundaries and launches only after an explicit click', async () => {
-    const proposal: TaskAppRun = { ...run(2, 'request'), status: 'requested', pendingLaunch: { executable: 'pnpm', args: ['run', 'dev app', 'x\u202ey'] } };
-    const taskAppApprove = vi.fn(async () => ({ ok: true, value: undefined }));
-    const taskAppsRead = vi.fn(async () => ({ ok: true, value: [proposal] }));
-    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead, taskAppApprove } }] });
-    const fixture = TestBed.createComponent(TaskAppsComponent);
-    fixture.componentRef.setInput('scopeId', 'machine');
-    fixture.componentRef.setInput('taskId', 2);
-    fixture.detectChanges(); await fixture.whenStable();
-    const element: HTMLElement = fixture.nativeElement;
-    await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('.request .command')).not.toBeNull(); });
-    const text = element.querySelector('.request .command')!.textContent;
-    expect(text).toContain('pnpm run ');
-    expect(text).toContain('"dev app"');
-    expect(text).toContain('x\\u202ey');
-    expect(taskAppApprove).not.toHaveBeenCalled();
-    element.querySelector<HTMLButtonElement>('button[data-variant=primary]')!.click();
-    await fixture.whenStable();
-    expect(taskAppApprove).toHaveBeenCalledExactlyOnceWith('machine', 2, 'request');
-  });
-  it('shows each run as a tab without create or close controls and switches runs by tab', async () => {
-    const runs: readonly TaskAppRun[] = [run(4, 'web'), { ...run(4, 'api'), status: 'exited' }];
-    const taskAppsRead = vi.fn(async () => ({ ok: true as const, value: runs }));
-    TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: { taskAppsRead } }] });
-    const fixture = TestBed.createComponent(TaskAppsComponent);
-    fixture.componentRef.setInput('scopeId', 'machine');
-    fixture.componentRef.setInput('taskId', 4);
-    fixture.detectChanges(); await fixture.whenStable();
-    const element: HTMLElement = fixture.nativeElement;
-    const tabs = () => [...element.querySelectorAll<HTMLButtonElement>('[role=tab]')];
-    await vi.waitFor(() => { fixture.detectChanges(); expect(tabs().map(tab => tab.textContent?.trim())).toEqual(['Preview web', 'Preview api']); });
-    expect(tabs()[0]!.getAttribute('aria-selected')).toBe('true');
-    expect(element.querySelector('ex-view-tabs .new, ex-view-tabs .close')).toBeNull();
-    expect(element.querySelector('ex-view-tabs [aria-label=Running]')).not.toBeNull();
-    tabs()[1]!.click();
-    fixture.detectChanges();
-    expect(fixture.componentInstance.run()?.runId).toBe('api');
-    expect(element.querySelector('.tools button[aria-label="Stop app"]')).toBeNull();
-    expect(element.querySelector('.state h2')?.textContent).toBe('App exited');
+  it('guides to what the machine needs and keeps the decision', async () => {
+    runs = [app('a', { state: 'asking', window: null, problem: 'macos-session' })];
+    const { element, button, set, settle } = await open({ machine: 'Studio Mac', remote: true });
+    expect(element.textContent).toContain('Someone at Studio Mac has to do this.');
+    button('Copy steps')!.click(); await settle();
+    expect(bridge.writeClipboardText.mock.calls[0]![0]).toContain('Unlock the Mac');
+    // Asked again, and still not ready: the row says so.
+    button('Launch')!.click(); await settle();
+    expect(button('Launch')?.disabled).toBe(false);
+
+    runs = [app('a', { problem: 'macos-screen-recording' })];
+    changes.next(2); await settle();
+    button('Open Elevenex Agent setup on Studio Mac')!.click(); await settle();
+    expect(bridge.taskAppAct).toHaveBeenLastCalledWith('machine', 2, 'a', 'help');
+    expect(element.textContent).toContain('Sent to Studio Mac. Continue on its screen.');
+    expect(element.querySelector('ex-app-stream')).not.toBeNull();
+    await set({ machine: 'Mine', remote: false });
+    expect(button('Open Elevenex Agent setup')).toBeDefined();
   });
 
-  describe('recovery guidance', () => {
-    const mount = (bridge: object, remote = true) => {
-      TestBed.configureTestingModule({ providers: [{ provide: ELEVENEX_BRIDGE, useValue: bridge }] });
-      const fixture = TestBed.createComponent(TaskAppsComponent);
-      fixture.componentRef.setInput('scopeId', 'machine');
-      fixture.componentRef.setInput('taskId', 5);
-      fixture.componentRef.setInput('machine', 'Studio Mac');
-      fixture.componentRef.setInput('remote', remote);
-      fixture.detectChanges();
-      const element: HTMLElement = fixture.nativeElement;
-      const button = (name: string) => [...element.querySelectorAll('button')].find(b => b.textContent?.trim() === name || b.getAttribute('aria-label') === name);
-      return { fixture, element, button };
-    };
+  it('keeps an app that has ended, with its output, and starts it again', async () => {
+    runs = [app('a')];
+    const { component, element, button, settle, idle } = await open();
+    runs = [app('a', { state: 'exited', exitCode: 3, endedAt: '2026-12-28T10:01:00.000Z' })];
+    changes.next(2); await settle();
+    expect(component.hasActiveApp()).toBe(false);
+    expect(element.textContent).toContain('Exit code 3');
+    bridge.taskAppOutput.mockResolvedValueOnce(ok({ text: 'It broke.', next: 9, more: false, gap: false }));
+    button('Show logs')!.click(); await settle();
+    expect(element.querySelector('.logs pre')?.textContent).toBe('It broke.');
+    const next = app('b', { state: 'starting', window: null });
+    bridge.taskAppAct.mockResolvedValueOnce(ok(next));
+    runs = [next, ...runs];
+    button('Launch again')!.click(); await settle();
+    expect(component.selected()).toBe('b');
+    expect(element.textContent).toContain('Starting…');
+    expect(idle).not.toHaveBeenCalled();
+  });
 
-    it('names the unreachable machine, keeps the code behind a disclosure and retries only the read', async () => {
-      let reachable = false;
-      const taskAppsRead = vi.fn(async (): Promise<BackendResult<readonly TaskAppRun[]>> => reachable
-        ? { ok: true, value: [run(5, 'web')] }
-        : { ok: false, error: { code: 'transport', message: 'Backend connection failed.' } });
-      const { fixture, element, button } = mount({ taskAppsRead });
-      await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('.state h2')?.textContent).toBe('Can\'t reach Studio Mac'); });
-      expect(element.querySelector('.state')?.getAttribute('role')).toBe('alert');
-      expect(element.querySelector('.state p')?.textContent).not.toContain('Backend connection failed.');
-      expect(element.querySelector('.diagnostic')?.textContent).toContain('transport · Backend connection failed.');
-      reachable = true;
-      button('Try again')!.click();
-      await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('[role=tab]')?.textContent?.trim()).toBe('Preview web'); });
-      expect(element.textContent).not.toContain('Can\'t reach Studio Mac');
-    });
+  it('follows the agent to its next app and keeps few tabs of ended ones', async () => {
+    const ended = (id: string) => app(id, { state: 'stopped', endedAt: '2026-12-28T10:01:00.000Z' });
+    runs = [app('c'), ended('b'), ended('a')];
+    const { component, settle } = await open();
+    expect(component.selected()).toBe('c');
+    runs = [app('d'), ended('c'), ended('b'), ended('a')];
+    changes.next(2); await settle();
+    expect(component.selected()).toBe('d');
+    expect(component.tabs().map(tab => tab.id)).toEqual(['d', 'c', 'b']);
+    // What somebody chose stays, also when others change.
+    component.select('b');
+    runs = [app('e'), ...runs];
+    changes.next(2); await settle();
+    expect(component.selected()).toBe('b');
+  });
 
-    it('treats a stop whose reply was lost as unknown, refreshes, and drops the warning once the run has ended', async () => {
-      let state: TaskAppRun = run(5, 'web');
-      const taskAppsRead = vi.fn(async () => ({ ok: true as const, value: [state] }));
-      const taskAppStop = vi.fn(async (): Promise<BackendResult<void>> => {
-        state = { ...state, status: 'exited', detail: 'Stopped' };
-        return { ok: false, error: { code: 'outcome-unknown', message: 'The operation may have completed.' } };
-      });
-      const { fixture, element } = mount({ taskAppsRead, taskAppStop });
-      await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('button[aria-label="Stop app"]')).not.toBeNull(); });
-      const reads = taskAppsRead.mock.calls.length;
-      element.querySelector<HTMLButtonElement>('button[aria-label="Stop app"]')!.click();
-      // The refresh that follows a stop makes the run's real state authoritative.
-      await vi.waitFor(() => { fixture.detectChanges(); expect(taskAppsRead.mock.calls.length).toBeGreaterThan(reads); expect(element.querySelector('.state h2')?.textContent).toBe('App exited'); });
-      expect(element.querySelector('[role=alert]')).toBeNull();
-      expect(taskAppStop).toHaveBeenCalledTimes(1);
-    });
+  it('reads only what is new of an output, and only while it is open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    runs = [app('a')];
+    const { component, element, button, settle } = await open();
+    bridge.taskAppOutput.mockResolvedValueOnce(ok({ text: 'one\n', next: 4, more: false, gap: false }))
+      .mockResolvedValueOnce(ok({ text: 'two\n', next: 8, more: false, gap: false }))
+      .mockResolvedValueOnce(ok({ text: 'late\n', next: 900, more: false, gap: true }));
+    button('Logs')!.click(); await settle();
+    await vi.advanceTimersByTimeAsync(1000); await settle();
+    expect(element.querySelector('.logs pre')?.textContent).toBe('one\ntwo\n');
+    expect(bridge.taskAppOutput.mock.calls.map(call => call[3])).toEqual([null, 4]);
+    await vi.advanceTimersByTimeAsync(1000); await settle();
+    expect(component.logs()).toBe('late\n');
+    button('Logs')!.click(); await settle();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(bridge.taskAppOutput).toHaveBeenCalledTimes(3);
+  });
 
-    it('does not say setup opened when the host could not confirm it', async () => {
-      const setupRun: TaskAppRun = { ...run(5, 'web'), status: 'requested', setupIssue: 'macos-screen-recording', pendingLaunch: { executable: 'pnpm', args: ['dev'] } };
-      const taskAppsRead = vi.fn(async () => ({ ok: true as const, value: [setupRun] }));
-      const taskAppOpenSetupSettings = vi.fn(async (): Promise<BackendResult<void>> => ({ ok: false, error: { code: 'outcome-unknown', message: 'The operation may have completed.' } }));
-      const { fixture, element, button } = mount({ taskAppsRead, taskAppOpenSetupSettings });
-      await vi.waitFor(() => { fixture.detectChanges(); expect(button('Open Elevenex Agent setup on Studio Mac')).toBeDefined(); });
-      button('Open Elevenex Agent setup on Studio Mac')!.click();
-      await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('[role=alert]')?.textContent).toContain('Couldn\'t confirm Elevenex Agent setup opened'); });
-      expect(element.querySelector('[role=alert]')?.textContent).toContain('Studio Mac');
-      expect(element.textContent).not.toContain('Sent to');
-    });
+  it('says why something failed and forgets it once the app moved on', async () => {
+    runs = [app('a')];
+    const { element, button, settle } = await open();
+    bridge.taskAppAct.mockResolvedValueOnce({ ok: false, error: { code: 'http', status: 504, reason: 'still-stopping', message: 'App a is still stopping.' } });
+    button('Stop app')!.click(); await settle();
+    expect(element.querySelector('.error')?.textContent).toContain('No answer');
+    runs = [app('a', { state: 'stopped' })];
+    changes.next(2); await settle();
+    expect(element.querySelector('.error')).toBeNull();
+  });
 
-    it('distinguishes the private desktop connection from permission grants and speaks of this Mac locally', async () => {
-      const issue: TaskAppRun = { ...run(5, 'web'), status: 'failed', setupIssue: 'macos-desktop-connection', detail: 'macOS refused the desktop connection.' };
-      const taskAppsRead = vi.fn(async () => ({ ok: true as const, value: [issue] }));
-      const remote = mount({ taskAppsRead, taskAppOpenSetupSettings: vi.fn() });
-      await vi.waitFor(() => { remote.fixture.detectChanges(); expect(remote.element.querySelector('ex-task-app-setup')).not.toBeNull(); });
-      expect(remote.element.textContent).toContain('Permissions alone aren\'t enough');
-      expect(remote.element.textContent).toContain('Reconnect Studio Mac to update its engine');
-      expect(remote.element.textContent).toContain('has to do this');
-      expect(remote.element.textContent).toContain('Then ask your agent');
-      expect(remote.element.querySelector('.diagnostic')?.textContent).toContain('macOS refused the desktop connection.');
-      TestBed.resetTestingModule();
-      const local = mount({ taskAppsRead, taskAppOpenSetupSettings: vi.fn() }, false);
-      await vi.waitFor(() => { local.fixture.detectChanges(); expect(local.element.querySelector('ex-task-app-setup')).not.toBeNull(); });
-      expect(local.element.textContent).toContain('this Mac');
-      expect(local.element.textContent).not.toContain('has to do this');
-      expect(local.button('Open Elevenex Agent setup')).toBeDefined();
-    });
+  it('keeps what it knows when a read fails, and says so when it knows nothing', async () => {
+    runs = [app('a')];
+    const { component, element, button, set, settle } = await open({ machine: 'Studio Mac', remote: true });
+    bridge.taskAppList.mockResolvedValue({ ok: false, error: { code: 'transport', message: 'Broken pipe' } });
+    changes.next(2); await settle();
+    expect(component.run()?.id).toBe('a');
+    await set({ taskId: 3 });
+    expect(element.querySelector('[role=alert]')?.textContent).toContain('Can\'t reach Studio Mac');
+    bridge.taskAppList.mockImplementation(async () => ok(runs));
+    runs = [];
+    button('Try again')!.click(); await settle();
+    expect(element.textContent).toContain('No apps yet');
+  });
 
-    it('explains a missing operation instead of silently disabling a launch', async () => {
-      const proposal: TaskAppRun = { ...run(5, 'web'), status: 'requested', pendingLaunch: { executable: 'pnpm', args: ['dev'] } };
-      const { fixture, element } = mount({ taskAppsRead: vi.fn(async () => ({ ok: true as const, value: [proposal] })) });
-      await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('.request')).not.toBeNull(); });
-      expect(element.querySelector('.request .note')?.textContent).toContain('Update Elevenex to launch apps');
-      expect(element.querySelector<HTMLButtonElement>('.request button[data-variant=primary]')!.disabled).toBe(true);
-    });
+  it('opens what a link names, once, and never something else instead', async () => {
+    runs = [app('one'), app('two')];
+    const link = { scopeId: 'machine', taskId: 2, runId: 'two' };
+    const { component, element, set } = await open({ link });
+    expect(component.selected()).toBe('two');
+    await set({ link: null });
+    component.select('one');
+    await set({ taskId: 3 }); await set({ taskId: 2 });
+    expect(component.selected()).toBe('one');
+    await set({ link: { ...link, runId: 'gone' } });
+    expect(element.textContent).toContain('App not found');
+  });
 
-    it('keeps a failed log read apart from the output and offers a retry', async () => {
-      let readable = false;
-      const taskAppOutput = vi.fn(async (): Promise<BackendResult<string>> => readable
-        ? { ok: true, value: 'ready' } : { ok: false, error: { code: 'transport', message: 'Backend connection failed.' } });
-      const { fixture, element } = mount({ taskAppsRead: vi.fn(async () => ({ ok: true as const, value: [run(5, 'web')] })), taskAppOutput });
-      await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('.tools button[aria-label=Logs]')).not.toBeNull(); });
-      element.querySelector<HTMLButtonElement>('.tools button[aria-label=Logs]')!.click();
-      await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('.logs-problem')?.textContent).toContain('Couldn\'t load output'); });
-      expect(element.querySelector('.logs pre')?.textContent).toBe('No output loaded.');
-      readable = true;
-      element.querySelector<HTMLButtonElement>('.logs-problem button')!.click();
-      await vi.waitFor(() => { fixture.detectChanges(); expect(element.querySelector('.logs pre')?.textContent).toBe('ready'); });
-      expect(element.querySelector('.logs-problem')).toBeNull();
-    });
+  it('drops replies for a task that is not shown any more, and shows the known list at once', async () => {
+    runs = [app('a')];
+    const { component, set, settle } = await open();
+    let late!: (value: BackendResult<readonly TaskAppRun[]>) => void;
+    bridge.taskAppList.mockImplementationOnce(() => new Promise(resolve => { late = resolve; }));
+    await set({ taskId: 3 });
+    expect(component.runs()).toEqual([]);
+    await set({ taskId: 2 });
+    expect(component.selected()).toBe('a');
+    late(ok([app('foreign')])); await settle();
+    expect(component.runs().map(run => run.id)).toEqual(['a']);
+  });
+
+  it('reads by itself only without announcements, and never while hidden', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    runs = [app('a')];
+    const { component, set, settle } = await open();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(bridge.taskAppList).toHaveBeenCalledTimes(1);
+    const tabs = component.tabs();
+    await set({ changes: null }); hidden.set(true); await settle();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(bridge.taskAppList).toHaveBeenCalledTimes(1);
+    hidden.set(false); await settle();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(bridge.taskAppList).toHaveBeenCalledTimes(3);
+    expect(component.tabs()).toBe(tabs);
+  });
+
+  it('explains a Windows engine without a desktop and asks the owner to switch it', async () => {
+    const requested = vi.fn();
+    const { component, element, button } = await open({ machine: 'Gaming PC', remote: true, backgroundSession: true });
+    component.desktopSessionRequested.subscribe(requested);
+    expect(element.textContent).toContain('Sign in to Windows on Gaming PC');
+    button('Switch to desktop session')!.click();
+    expect(requested).toHaveBeenCalledOnce();
+  });
+
+  it('shows one app in a window of its own', async () => {
+    runs = [app('one'), app('two')];
+    const { component, button } = await open({ standalone: true, link: { scopeId: 'machine', taskId: 2, runId: 'one' } });
+    expect(component.tabs().map(tab => tab.id)).toEqual(['one']);
+    expect(button('Open in a separate window')).toBeUndefined();
   });
 });

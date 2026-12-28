@@ -9,7 +9,7 @@ export async function remoteClientSources() {
   const sources = await Promise.all(modules.map(name => {
     const path = name.startsWith('node_modules/')
       ? require.resolve('@elevenex/browser-network/dist/public-address')
-      : join(__dirname, name === 'host' || name === 'process-tree' ? `../backend/${name}.js` : `${name}.js`);
+      : join(__dirname, `${name}.js`);
     return readFile(path, 'utf8');
   }));
   const clientId = createHash('sha256').update(sources.join('\n')).digest('hex');

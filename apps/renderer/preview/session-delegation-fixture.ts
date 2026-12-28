@@ -50,25 +50,25 @@ function seedNative(chat: SessionChatFixture, done: boolean, record: RecordFacto
       { assistantPhase: 'final', timestamp: at() })] : []),
   ];
   chat.agentPages.clear();
-  chat.agentPages.set('thread-logs', { status: 'error', history: 'partial', label: 'Scan CI logs', model: codex.model,
+  chat.agentPages.set('thread-logs', { status: 'error', history: 'partial', title: 'Scan CI logs', model: codex.model,
     prompt: 'Check the failed checkout runs in CI.', before: null, items: [
     record('logs-list', 'tool_use', '', { toolId: 'logs-list', toolName: 'Bash', toolKind: 'bash', input: '{"command":"ls ci/logs"}' }),
     record('logs-list-result', 'tool_result', 'run-8811.txt\nrun-8812.txt', { toolId: 'logs-list' }),
     record('logs-error', 'error', 'Could not read ci/logs/run-8812.txt: file too large (48 MB)'),
   ] });
-  chat.agentPages.set('thread-history', { status: 'stopped', label: 'Check flaky history', before: null, context: null,
+  chat.agentPages.set('thread-history', { status: 'stopped', title: 'Check flaky history', before: null, context: null,
     model: codex.model, prompt: 'Find when the checkout test started failing.', items: [], availability: 'unavailable',
     reportedMessage: { text: 'The flake started with the mock server upgrade in October.', truncated: false } });
-  chat.agentPages.set('thread-map', { status: done ? 'completed' : 'running', label: 'Map checkout sessions',
+  chat.agentPages.set('thread-map', { status: done ? 'completed' : 'running', title: 'Map checkout sessions',
     before: null, model: codex.model, prompt: 'Trace how the checkout tests start the mock server.',
     items: [record('map-read', 'tool_use', '', { toolId: 'map-read', toolName: 'Read', toolKind: 'read', input: '{"file_path":"tests/checkout.ts"}' })] });
   chat.seed(101, { items, state: { ...previewChatState(), provider: 'codex', providerLocked: true, model: codex.model,
     nativeAgentInspection: true, phase: done ? 'idle' : 'running', canInterrupt: !done,
     ...(!done ? { activePromptId: items[0]!.id } : {}), work: { running: done ? [] : [{
-      id: 'subagent:thread-map', kind: 'agent', agentId: 'thread-map', label: 'Map checkout sessions',
-      status: 'running', detail: 'Reading tests/checkout.ts', startedAt: at(205000), stoppable: true, orphaned: false, inspectable: true,
-    }], recent: [] } } });
-  return [{ id: 101, taskId: 11, repoId: 1, name: 'Find the checkout flake', provider: 'codex', status: done ? 'done' : 'running', updatedAt: at() }];
+      id: 'subagent:thread-map', kind: 'agent', agentId: 'thread-map', title: 'Map checkout sessions',
+      status: 'running', detail: 'Reading tests/checkout.ts', startedAt: at(205000), stoppable: true, background: true, inspectable: true,
+    }], recent: [], totalRunning: done ? 0 : 1 } } });
+  return [{ id: 101, taskId: 11, name: 'Find the checkout flake', provider: 'codex', status: done ? 'done' : 'running', updatedAt: at() }];
 }
 
 const review = { sessionId: 202, taskId: 11, title: 'Review the retry boundary', selection: { provider: 'codex', model: 'GPT-6', effort: 'high' } };
@@ -173,9 +173,9 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
   const base = previewChatState();
   chat.seed(101, { items, state: { ...base, provider: parent.selection.provider, providerLocked: true, model: parent.selection.model, nativeAgentInspection: true,
     phase: done ? 'idle' : 'running', canInterrupt: !done, ...(!done && !resumed ? { activePromptId: items[0]!.id } : {}),
-    work: { running: [], recent: started ? [{ id: 'native:done', kind: 'finished', tone: batch ? 'info' : 'success', title: nativeTitle,
-      detail: 'The callback preserves the original retry key.', agentId: 'native-inspect', agentStatus: batch ? 'unavailable' : 'completed',
-      model: batch ? undefined : 'Sonnet', at: at(5000) }] : [],
+    work: { running: [], totalRunning: 0, recent: started ? [{ id: 'native:done', kind: 'finished', tone: batch ? 'info' : 'success', title: nativeTitle,
+      detail: 'The callback preserves the original retry key.', agentId: 'native-inspect', agentStatus: batch ? 'unavailable' : 'completed', ...(batch ? {} : { model: 'Sonnet' }),
+      at: at(5000) }] : [],
     sessions },
   } });
   const brief = 'Trace the retry claim from the request to the provider callback.\n\n' +
@@ -202,11 +202,11 @@ export function seedDelegation(chat: SessionChatFixture, scene: DelegationScene)
       input: '{"command":"pnpm test retry-claims --runInBand"}', allowAlways: false } : null });
   child(docs, { phase: 'idle' });
   if (scene === 'harnesses') child(openCode, { provider: 'opencode', model: openCode.selection.model, phase: 'running', canInterrupt: true });
-  const parentRow: WorkspaceSession = { id: 101, taskId: 11, repoId: 1, name: parent.title, provider: parent.selection.provider, status: done ? 'done' : 'running', updatedAt: later(),
+  const parentRow: WorkspaceSession = { id: 101, taskId: 11, name: parent.title, provider: parent.selection.provider, status: done ? 'done' : 'running', updatedAt: later(),
     ...(started ? { childSummary: { status: waiting ? 'attention' : failed ? 'failed' : 'running', count: waiting || failed || incoming ? 1 : 2 },
       activeChildAgents: incoming || failed ? [203] : [202, 203] } : {}) };
   return [parentRow, ...sessions.map(({ session, status, detail }): WorkspaceSession => ({
-    id: session.sessionId, taskId: 11, repoId: 1, name: session.title ?? 'Agent session', provider: session.selection?.provider ?? 'codex',
+    id: session.sessionId, taskId: 11, name: session.title ?? 'Agent session', provider: session.selection?.provider ?? 'codex',
     status: status === 'waiting' ? 'attention' : status === 'completed' ? 'done' : status === 'error' ? 'failed' : 'running',
     parentSessionId: 101, delegatedBy: parent, agentSelection: session.selection, delegationDetail: detail, updatedAt: later(),
   }))];

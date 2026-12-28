@@ -289,11 +289,10 @@ describe('Production machine application', () => {
     expect(select).not.toHaveBeenCalled(); expect(ssh.open()).toBe(false);
   });
 
-  it('retains failed download progress, prioritizes it on Home, and clears the error on retry', async () => {
+  it('shows on Home why the engine did not start, and clears it on retry', async () => {
     const { platform, launcher } = setup(); await flush();
-    expect(launcher.machines()[0]?.busy?.progress).toBe(.42);
+    expect(launcher.machines()[0]?.busy).toBeDefined();
     platform.fail(); await flush();
-    expect(launcher.machines()[0]?.error?.progress).toBe(.42);
     expect(machineHomeStatus(launcher.machines())?.text).toBe("Couldn't download the engine");
     expect(machineHomeStatus(launcher.machines())?.tone).toBe('warn');
     await launcher.choose('local'); await flush();

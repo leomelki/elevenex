@@ -187,7 +187,7 @@ export class SessionChatOutbox {
         const liveSubmission = latest.target.scopeId === scope;
         const action = latest.action.type === 'send' ? {
           ...latest.action,
-          queue: latest.action.queue || page.value.state.queuePaused ||
+          queue: latest.action.queue || !!page.value.state.queueHeld ||
             (!liveSubmission && (page.value.state.phase === 'running' || page.value.state.phase === 'waiting')),
         } : latest.action;
         const deliveryId = latest.id.startsWith('waiting-') ? latest.id.slice('waiting-'.length) : undefined;

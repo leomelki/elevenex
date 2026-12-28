@@ -163,9 +163,8 @@ the delay.
 
 Background history reads preserve the current viewport and surface a retry if they fail.
 `Chat.initialHistoryPrefetch` / `ChatScroll.initialHistoryPrefetch` retain the
-existing default of filling an underfull viewport. The connected session owner
-enables this with default progressive loading. The window-mode override waits
-for scroll intent. Other owners, including the agent inspector, keep their own
+existing default of filling an underfull viewport. The connected session owner fills its
+window itself and turns this off. Other owners, including the agent inspector, keep their own
 prefetch behavior. The budget and no-height-growth guard prevent hidden-work drains.
 
 `TurnNav` shows the right-edge message selector from the first turn, regardless
@@ -421,9 +420,10 @@ names it only in its accessible name and tooltip.
 editable; `stoppable` controls stop availability. `showSettings`, `showTools`,
 `showDictation` and `mentionsEnabled` default to true for existing consumers.
 The `composerSettings` slot accepts integration-owned capability controls.
-`queueEditable`/`queueReorderable` hide unsupported queue mutations.
-`ComposerQueue` exposes the corresponding `editable`, `reorderable` and
-`disabled` inputs. `ApprovalCard.disabled` guards decisions and shortcuts;
+`queueEditable`/`queueReorderable` hide queue mutations that the owner cannot do.
+`queueHeld` says why nothing in the queue starts by itself, such as "the last turn failed"; the
+header then offers **Resume queue** (`queueResumed`). `ComposerQueue` exposes the corresponding
+`editable`, `reorderable`, `held` and `disabled` inputs. `ApprovalCard.disabled` guards decisions and shortcuts;
 `allowAlways=false` omits unsupported permanent approval. `QuestionCard.disabled`
 blocks submissions and disables its native answer fieldset while a reply is pending.
 
@@ -634,7 +634,9 @@ Harness changes clear transient usage metadata; each harness owns its account an
 context. Closing surfaces retain the prior snapshot until exit completes.
 
 
-`OutcomeBar` is one card under the answer: the file count, line totals and the
+`OutcomeBar` is one card under the answer. `note` (`ChatExchange.changesNote`)
+says why the list is not all there is, or not only from this turn; the card is
+then shown even without files. It has the file count, line totals and the
 Review action in its header, then the first `max` files as aligned
 `FileChip appearance="row"` rows (status letter, name, leaf folders, counts) and
 an "N more files" row that opens the review. A turn only renders its standalone

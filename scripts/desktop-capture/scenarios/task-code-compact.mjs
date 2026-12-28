@@ -22,10 +22,10 @@ export default async function* (capture) {
   }
   const ready = { phase: 'ready', version: metadata.backendSha, url: origin };
   const { BackendManager } = require('../../../apps/desktop/dist/backend/manager.js');
-  const previous = { snapshot: BackendManager.prototype.snapshot, start: BackendManager.prototype.start, codeAccess: BackendManager.prototype.codeAccess };
+  const previous = { snapshot: BackendManager.prototype.snapshot, start: BackendManager.prototype.start, key: BackendManager.prototype.key };
   BackendManager.prototype.snapshot = () => ready;
   BackendManager.prototype.start = async () => ready;
-  BackendManager.prototype.codeAccess = () => token;
+  BackendManager.prototype.key = () => token;
   // A release installation may already be pending when the scenario starts.
   // Keep its later status events consistent with this external-backend adapter.
   const ipc = require('../../../apps/desktop/dist/ipc.js');

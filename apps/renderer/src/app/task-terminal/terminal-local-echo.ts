@@ -31,8 +31,7 @@ export class TerminalLocalEcho {
   setEnabled(enabled: boolean): void { this.enabled = enabled; if (!enabled) this.suspend(); }
   get predicting(): boolean { return this.drawn; }
 
-  /** Prepend to real output in the SAME write. Device queries must never observe
-   * a speculative cursor or produce duplicate replies during reconciliation. */
+  /** Undoes what was predicted. Has to be written before anything real. */
   beforeOutput(): string {
     if (!this.drawn) return '';
     this.drawn = false;

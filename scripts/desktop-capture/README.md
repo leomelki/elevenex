@@ -221,16 +221,8 @@ progress, commit availability after a rejection, long branch names and divergenc
 It captures both themes and a compact reduced-motion layout. Run it against
 `pnpm desktop:preview` with `--url http://127.0.0.1:4310`.
 
-`scenarios/session-opening-scroll.mjs` checks the first paint of the default
-progressive page during session switches. `scenarios/session-loading-policy.mjs`
-uses the preview's `?chatLoading=window` override to check adaptive slow openings,
-quiet background reads, 10,000-record windowing, and retained turn/tool
-and composer identities through IPC-style updates. It samples the loading
-crossfade and checks that the interactive composer holds its bounds. It also
-checks that fallback follows different chats/tasks and recreated workspace owners,
-then resets on reconnect and application reload. Its metadata records local
-preview opening/update timings; these exclude real backend hydration and WAN
-latency. It covers both themes and narrow/reduced-motion layouts.
+`scenarios/session-opening-scroll.mjs` checks the first paint of
+the first page during session switches.
 
 `scenarios/session-history-stability.mjs` checks short collapsed openings and
 repeated raw-window eviction across long turns, with trusted upward/downward
@@ -459,11 +451,11 @@ frames, interrupted reopening with retained draft, focus return, and hidden
 visibility at animation cancellation before Angular removes the panel. It
 includes both themes and narrow reduced-motion states.
 
-`scenarios/commit-panel-preload.mjs` holds the connected preview's file check
-after its initial preload. It verifies recent-cache opening without a round trip,
-five-second expiry, immediately visible cached rows, counts
-and secret warnings, disabled submission until revalidation, retained typing,
-focus restoration and narrow reduced-motion layouts in both themes.
+`scenarios/commit-panel-preload.mjs` points at the button, holds the connected preview's
+file check and opens the panel. It verifies that the files are there without another read, that
+they stay visible while they are checked again after an edit, counts and secret warnings, disabled
+submission until then, retained typing, focus restoration and narrow reduced-motion layouts in both
+themes.
 
 ## Output and failures
 
@@ -632,8 +624,8 @@ absence after refresh and no archive Undo. Started sessions retain Archive and
 running-session confirmation. Both themes and narrow reduced-motion layouts run
 against the connected workspace preview with `--url`.
 
-`scenarios/background-refresh.mjs` samples real frames during delayed background
-navigation and Git reads, transient failures and recovery. It checks retained
+`scenarios/background-refresh.mjs` samples real frames while the workspace is
+read again after a gap in the event stream, with delayed replies. It checks retained
 chat/sidebar DOM, reading position, draft/cursor/focus, enabled controls and
 stable geometry in both themes and narrow reduced-motion layouts. Run against
 the connected workspace preview with `--url`.
@@ -899,12 +891,11 @@ Enter navigation, task-server shortcuts, empty tabs and narrow/reduced-motion
 layouts in both themes. Its isolated preview transport does not load websites;
 native Electron and runtime Chromium integration tests verify actual navigation.
 
-`--backend-url http://127.0.0.1:<port>` borrows an already running **isolated**
-backend for live product captures. The capture CLI validates its `/api/info`
-revision; only the test runner substitutes the backend lifecycle composition.
-The production app/preload has no endpoint override. The runner never stops or
-modifies the borrowed backend's lifecycle. Scenarios may make normal domain
-mutations, so use a disposable database/repository rather than a personal backend.
+`--engine <path to elevenex-engine>` captures the product with a real engine. The
+app starts and stops it as it does for a person, but keeps everything in the
+capture's temporary folder (`capture.config.temporary`), which is deleted when
+the run ends. A scenario can create repositories there and use the product; agents
+installed on this machine are found, so never send a prompt you do not mean to pay for.
 
 Yield `{ name: 'native-browser', native: true }` to capture actual app and
 WebContentsView page surfaces and compose them at their registered native bounds.
@@ -954,17 +945,14 @@ selection changes, metadata refresh, Home/End/Delete, ancestor scroll and focus 
 empty strips and 320px reduced-motion layouts in both themes. Run against the
 component preview with `--url http://127.0.0.1:4310`.
 
-`scenarios/terminal-attachment.mjs` uses `/terminal-stream` to exercise the
-production task-terminal owner and xterm with a preview-only stream transport.
-It checks automatic first creation, retained DOM/focus and native typing through
-metadata/output changes, plus one replacement stream after interruption. Both
-themes and a narrow reduced-motion layout run against the same preview URL.
-
-`scenarios/terminal-recovery.mjs` uses the same production adapter and preview
-transport to check stable terminal geometry during connection notices, typing
-that recovers by itself after reconnects without replaying input, and retained
-failed output without resize/reconnect loops. It covers both themes and a narrow
-reduced-motion layout.
+`scenarios/terminal-recovery.mjs` uses `/terminal-stream`: the production terminal on
+`preview/terminal-engine-fixture.ts`, which plays the part of the engine. It checks
+that screen and focus stay while a program prints and its row changes, that a lost
+connection moves nothing, comes back by itself and repeats no input, and that an ended
+program keeps its output without being reached again.
+`scenarios/agent-terminal.mjs` covers a command that needs approval, taking the keyboard
+from an agent and handing it back. `scenarios/terminal-visibility.mjs` minimises the
+window. All run with `--url http://127.0.0.1:4310`, in both themes and narrow layouts.
 
 `scenarios/session-creation.mjs` checks immediate local selection and keyboard
 focus, trusted typing before creation, a retained row/composer/caret and fixed

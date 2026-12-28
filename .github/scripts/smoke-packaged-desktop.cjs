@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
+const { existsSync } = require('node:fs');
 const { mkdtemp, readFile, rm } = require('node:fs/promises');
 const { createRequire } = require('node:module');
 const { tmpdir } = require('node:os');
@@ -15,6 +16,8 @@ function checkPackagedRelease(executable) {
   const resources = join(dirname(executable), process.platform === 'darwin' ? '../Resources' : 'resources');
   const release = JSON.parse(extractFile(join(resources, 'app.asar'), 'dist/backend-release.json'));
   assert.match(release.version, /^[a-f0-9]{40}$/);
+  for (const file of ['main.cjs', 'node_modules/patchright-core/package.json', 'node_modules/patchright/package.json'])
+    assert.ok(existsSync(join(resources, 'engine/browser-host', file)), `The browser host is incomplete: ${file}`);
   if (process.env.ELEVENEX_BACKEND_VERSION) {
     assert.equal(release.version, process.env.ELEVENEX_BACKEND_VERSION, 'Packaged backend revision');
   }
@@ -27,8 +30,6 @@ function checkPackagedRelease(executable) {
 }
 
 async function smoke(executable) {
-  // The runtime for this revision has not been published yet. Verify the app's
-  // bundled release metadata separately from on-demand backend startup.
   const release = checkPackagedRelease(executable);
   const profile = await mkdtemp(join(tmpdir(), 'elevenex-package-'));
   const env = { ...process.env, HOME: profile, XDG_CONFIG_HOME: profile, APPDATA: profile, USERPROFILE: profile };
@@ -52,8 +53,12 @@ async function smoke(executable) {
     for (const stream of [child.stdout, child.stderr]) {
       stream.on('data', chunk => { logs = (logs + chunk).slice(-16384); });
     }
-    await Promise.race([closed, checkWindow(profile, signal, release)]);
-    console.log('Verified the packaged backend revision and Machine Home over app:// with idle backend IPC.');
+    const engine = await Promise.race([closed, checkWindow(profile, signal, release)]);
+    // Even an app that was killed takes its engine along.
+    child.kill('SIGKILL');
+    await exited;
+    while (await fetch(engine + '/health', { signal }).then(() => true, () => signal.throwIfAborted())) await delay(50, undefined, { signal });
+    console.log('Verified Machine Home over app://, and that the packaged engine starts, wants its key and ends with the app.');
   } catch (error) {
     throw new Error(`${error.message}\n${logs}`, { cause: error });
   } finally {
@@ -118,6 +123,13 @@ async function checkWindow(profile, signal, release) {
       }
       if (!bridge) await delay(100, undefined, { signal });
     }
+    const evaluate = async expression => {
+      const response = once(socket, 'message', { signal });
+      socket.send(JSON.stringify({ id: 1e6, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+      const reply = JSON.parse((await response)[0].data);
+      assert.ok(!reply.error && !reply.result.exceptionDetails, JSON.stringify(reply));
+      return reply.result.result.value;
+    };
     assert.equal(bridge.platform, process.platform);
     assert.match(bridge.version, /^\d+\.\d+\.\d+/);
     if (release.channel) {
@@ -128,6 +140,16 @@ async function checkWindow(profile, signal, release) {
     } else assert.equal(bridge.updates.phase, 'disabled');
     assert.equal(bridge.requireType, 'undefined');
     assert.deepEqual(bridge.backend, { phase: 'idle', version: null });
+    // The engine starts when somebody opens this computer.
+    const backend = await evaluate(`new Promise(resolve => {
+      const show = status => { if (status.phase === 'ready' || status.phase === 'failed') { stop(); resolve(status); } };
+      const stop = window.elevenex.onBackendChanged(show);
+      window.elevenex.selectEnvironment({ kind: 'local' }).then(() => window.elevenex.backendStatus()).then(show);
+    })`);
+    assert.equal(backend.phase, 'ready', JSON.stringify(backend));
+    assert.equal(backend.version, release.version, 'The packaged engine is of the same revision');
+    assert.equal((await fetch(`${backend.url}/api/desktop-workspace/projects`, { signal })).status, 403, 'Only the app may use its engine');
+    return backend.url;
   } finally {
     socket.close();
   }

@@ -21,8 +21,8 @@ export class WorkspaceTaskOutbox {
   private readonly editing = new Map<string, WaitingTask>();
   private working = false;
   private disposed = false;
-  constructor(private readonly api: Pick<WorkspaceApi, 'workspaceProject' | 'workspaceCreateTask' | 'workspaceSetStage'> & Partial<Pick<WorkspaceApi, 'workspaceTaskRequest'>>,
-    private readonly valid: (scope: string) => boolean, private readonly changed: () => Promise<void>, private readonly journal?: WorkspaceWritingJournal | null) {}
+  constructor(private readonly api: Pick<WorkspaceApi, 'workspaceProject' | 'workspaceCreateTask' | 'workspaceSetStage' | 'workspaceTaskRequest'>,
+    private readonly valid: (scope: string) => boolean, private readonly journal?: WorkspaceWritingJournal | null) {}
 
   enqueue(item: Omit<WaitingTask, 'status'>): boolean {
     if (this.items().length + this.editing.size >= 10 && !this.editing.has(item.id) || this.items().some(entry => entry.id === item.id)) return false;
@@ -41,11 +41,11 @@ export class WorkspaceTaskOutbox {
   }
   async check(scope: string, id: string): Promise<boolean> {
     const item = this.items().find(item => item.id === id && item.status === 'unknown');
-    if (!item || !this.current(scope) || !this.api.workspaceTaskRequest) return false;
+    if (!item || !this.current(scope)) return false;
     try {
       const reply = await this.api.workspaceTaskRequest(scope, { repoId: item.repoId, requestId: item.id });
       if (!this.current(scope)) return false;
-      if (reply.ok && reply.value.task) { this.records.update(items => items.filter(entry => entry.id !== id)); await this.persist(); await this.changed(); return true; }
+      if (reply.ok && reply.value.task) { this.records.update(items => items.filter(entry => entry.id !== id)); await this.persist(); return true; }
       else this.update(id, { error: reply.ok ? 'No task has been recorded for this request yet. Nothing is retried automatically. Check again before creating another.' : reply.error.message });
     } catch { if (this.current(scope)) this.update(id, { error: 'Could not check this request. Its outcome is still unknown.' }); }
     return false;
@@ -70,14 +70,10 @@ export class WorkspaceTaskOutbox {
   private async flush(scope: string): Promise<void> {
     if (this.working || !this.current(scope)) return;
     this.working = true;
-    let refreshNeeded = false;
     try {
       while (this.current(scope)) {
         const candidate = this.items().find(item => item.status === 'waiting');
-        if (!candidate) {
-          if (refreshNeeded) { refreshNeeded = false; await this.changed(); continue; }
-          break;
-        }
+        if (!candidate) break;
         const detail = await this.api.workspaceProject(scope, candidate.projectId);
         if (!this.current(scope)) break;
         const item = this.items().find(entry => entry.id === candidate.id && entry.status === 'waiting');
@@ -95,7 +91,6 @@ export class WorkspaceTaskOutbox {
             mode: item.draft.existing ? 'existing' : 'new', ...(item.draft.base ? { baseRef: item.draft.base } : {}), requestId: item.id });
           if (this.disposed) break;
           if (result.ok) {
-            refreshNeeded = true;
             if (item.planned && this.current(scope)) {
               const stage = await this.api.workspaceSetStage(scope, { taskId: result.value.id, stage: 'planned' });
               if (!stage.ok) { this.update(item.id, { status: 'failed', error: 'The task was created. Its planned stage could not be confirmed; check the task before changing it.' }); continue; }
@@ -106,11 +101,7 @@ export class WorkspaceTaskOutbox {
       }
     } catch {
       // A failed read leaves undispatched drafts waiting for explicit/transport recovery.
-    } finally {
-      try { if (refreshNeeded && this.current(scope)) await this.changed(); }
-      catch { /* Accepted creates stay accepted if refreshing their rows fails. */ }
-      finally { this.working = false; }
-    }
+    } finally { this.working = false; }
     if (this.scope && this.scope !== scope && this.current(this.scope)) void this.flush(this.scope);
   }
 }

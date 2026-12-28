@@ -43,10 +43,9 @@ Assets install outside the checkout under desktop application data, once on firs
 use. The install streams, bounds bytes/expansion, verifies the immutable digest,
 extracts confined regular entries, validates required assets and atomically
 publishes a completion marker. Warm installs work offline; a failed install is
-retryable. Two artifact versions are retained. Source maps are omitted. Remote
-machines need the new backend and its existing ripgrep platform dependency; editor
-assets and browser processes remain on the desktop. Existing legacy packaging
-commands retain their defaults. Packaging includes the new extension, source
+retryable. Two artifact versions are retained. Source maps are omitted. Files,
+search and links come from the engine of the task's machine; editor assets and
+browser processes remain on the desktop. Packaging includes the new extension, source
 license and authoritative tokens, not the downloadable runtime.
 
 ## UX and ownership
@@ -218,8 +217,7 @@ Changes opens the exact live file recorded in Review. Worktree-relative paths
 stay in the current task, and absolute paths outside it use the same scoped,
 read-only single-file grants as chat links. Changes treats percent escapes and
 line suffixes as filename characters. A missing file, an ambiguous external
-relative path, or a directory cannot open through this action. Older engines
-retain the worktree-relative open path.
+relative path, or a directory cannot open through this action.
 
 Toolbar intents cross a fixed `CodeAction` union (`browse-files`, `dismiss-files`,
 `find-file`, `search-text`, `save`), validated in main and restricted to the visible owned task and current
@@ -261,8 +259,9 @@ Files outside the checkout open read-only. External folders expand in
 **Linked folders** with paged directory entries. The current editor lease holds
 a bounded set of read-only grants for paths selected in chat. The backend
 rechecks the physical root on every read and rejects symlink traversal.
-An older engine can still open plain task-relative links. Update the engine for
-absolute paths and outside links.
+A grant is a token the engine gives for one file or folder. It is gone with the
+engine, or when many newer ones were given; the editor then resolves the link
+again, once.
 
 The workbench owns explorer, tabs, Quick Open, search, editing, language basics
 and backups. Its built-in Markdown preview commands work in the side panel and
@@ -340,8 +339,8 @@ The editor has no preload, Node or Elevenex bridge. It uses a persistent origin 
 with a separate worker subdomain. The frame router checks window ownership and
 request initiators before its private HTTPS handler receives any request. There
 is one router for the shell session, not one conflicting handler per task.
-Backend local access uses a private process capability; SSH uses the existing
-private socket/transport capability. Origins, resource paths, replies, sizes,
+The key of the engine and the connection to a server stay in the main process.
+Refusals carry a code (`base::Error`), and what they say is shown as it is. Origins, resource paths, replies, sizes,
 scopes and generations are checked. Root or descendant symlinks cannot broaden
 permissions; Git metadata is hidden. Task finish/reallocation invalidates reads,
 search cursors and watches; mutations share the existing repository lifecycle lock.
@@ -400,7 +399,6 @@ malicious concurrent directory replacement; see the verification limitations.
 - `CodePanel` owns selection, measurements, frame mounting and stale focus checks.
   `codePresent(target, {visible, compact, viewportWidth?})` is the named presentation
   contract; the optional bounded width requests viewport-commit and layout acknowledgement.
-  The older `codeLayout` operation remains a compatible adapter for existing callers.
 - `CodeSurfaces` owns task leases, bounded retention, recovery and window handoff.
   `CodeFrame` confines privileged commands to the exact owned direct child frame.
   `layout-settlement` observes bounded workbench geometry inside that frame and

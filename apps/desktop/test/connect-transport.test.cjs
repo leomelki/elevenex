@@ -44,7 +44,7 @@ async function engine(t, service) {
   const backend = {
     start: async () => state,
     snapshot: () => state,
-    codeAccess: () => access,
+    key: () => access,
     subscribe: fn => { subscriptions.add(fn); return () => subscriptions.delete(fn); },
   };
   return {
@@ -67,7 +67,7 @@ async function engine(t, service) {
   };
 }
 
-test('Connect authenticates the local API and applies host authority only to trusted engine routes', timeout, async t => {
+test('Connect authenticates the local API and adds the key of the host to what the main process asks for', timeout, async t => {
   const observed = [];
   const desktop = await engine(t, httpServer((request, response) => {
     observed.push(request.headers);
@@ -79,28 +79,22 @@ test('Connect authenticates the local API and applies host authority only to tru
   assert.equal((await fetch(url + '/api/code-workspaces/1')).status, 403);
   assert.equal(observed.length, 0);
   for (const [path, authorized, method = 'GET'] of [
-    ['/api/code-workspaces/1', true],
-    ['/api/task-apps/2', true],
-    ['/api/desktop-workspace/tasks/3/artefacts/item/versions?after=1', true],
-    ['/api/desktop-browser/runtime/tasks/3/frame?tabId=abc&after=0', true],
-    ['/api/desktop-workspace/revision?after=0', true],
-    ['/api/mcp-auth-proxy/9999/', false],
-    ['/api/plannotator/proxy/9999/', false],
     ['/api/info', true],
-    ['/api/info?redirect=other', false],
-    ['/api/info', false, 'POST'],
+    ['/api/code-workspaces/1', true],
     ['/api/desktop-client/sessions', true, 'POST'],
     ['/api/desktop-client/sessions', true, 'DELETE'],
-    ['/api/desktop-client/sessions', false],
-    ['/api/desktop-client/sessions?redirect=other', false, 'POST'],
-    ['/api/desktop-client/sessions/proxy', false, 'DELETE'],
+    ['/api/desktop-workspace/tasks/3/terminals/4/service?port=80', true],
+    // A window has a credential of its own.
+    ['/api/client/v1/desktop-workspace/projects', false],
+    ['/api/client/v1/desktop-workspace/projects', false, 'POST'],
+    ['/api/desktop-workspace/projects', false, 'PUT'],
   ]) {
-    const response = await fetch(url + path, { method, headers: { ...headers, 'x-elevenex-app-access': 'spoof', 'x-elevenex-code-access': 'spoof' } });
+    const response = await fetch(url + path, { method, headers: { ...headers, 'x-elevenex-app-access': 'spoof', 'x-elevenex-key': 'spoof' } });
     assert.equal(await response.text(), 'ok');
     const actual = observed.at(-1);
     assert.equal(actual.authorization, undefined);
     assert.equal(actual['x-elevenex-app-access'], undefined);
-    assert.equal(actual['x-elevenex-code-access'], authorized ? access : undefined);
+    assert.equal(actual['x-elevenex-key'], authorized ? access : undefined);
   }
   assert.equal(Buffer.concat(received).includes(access), false);
   assert.equal((await transport.forward(desktop.port, 0)).reachable, false);
@@ -110,13 +104,13 @@ test('Connect carries WebSocket upgrades and binary streams, then retires the li
   const service = httpServer();
   const sockets = new WebSocketServer({ noServer: true, perMessageDeflate: false });
   service.on('upgrade', (req, socket, head) => {
-    if (req.headers['x-elevenex-code-access'] !== access || req.headers.authorization) return socket.destroy();
+    if (req.headers['x-elevenex-key'] !== access || req.headers.authorization) return socket.destroy();
     sockets.handleUpgrade(req, socket, head, ws => ws.on('message', data => ws.send(data)));
   });
   t.after(() => sockets.close());
   const desktop = await engine(t, service);
   const { transport, url, headers } = await desktop.open();
-  const ws = new WebSocket(url.replace('http:', 'ws:') + '/desktop-terminal/v1?agentTerminals=1&taskId=1&terminalId=2&after=0', { headers });
+  const ws = new WebSocket(url.replace('http:', 'ws:') + '/api/desktop-workspace/tasks/1/terminals/2/view?after=0', { headers });
   t.after(() => ws.terminate());
   await once(ws, 'open');
   const payload = Buffer.alloc(2 * 1024 * 1024, 0xad);
@@ -180,7 +174,7 @@ test('Connect cancels startup, closes malformed peers and disposes a failed engi
     const opening = openDesktop(client, cancel.signal);
     if (outcome === 'abort') cancel.abort();
     if (outcome === 'malformed') host.write('invalid\n');
-    if (outcome === 'failed') serveDesktop(host, { start: async () => ({ phase: 'failed' }), codeAccess: () => undefined });
+    if (outcome === 'failed') serveDesktop(host, { start: async () => ({ phase: 'failed' }), key: () => undefined });
     await assert.rejects(opening);
     assert.equal(client.destroyed, true);
   }
@@ -191,7 +185,7 @@ test('a raw service forward cannot reach the engine or reuse a retired channel I
   const port = await listen(t, service);
   const status = { phase: 'ready', version, url: 'http://127.0.0.1:' + port };
   const { host, client } = await pair(t);
-  serveDesktop(host, { start: async () => status, snapshot: () => status, codeAccess: () => access, subscribe: () => () => {} });
+  serveDesktop(host, { start: async () => status, snapshot: () => status, key: () => access, subscribe: () => () => {} });
   const peer = new Wire(client, client);
   await once(peer, 'message');
   peer.send({ type: 'open', id: 1, port });

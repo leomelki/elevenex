@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve, win32 } from 'node:path';
 import type { RemoteHost } from '@elevenex/shared';
 import { createAskpass, type Ask } from './askpass';
-import { signalBackendTree } from '../backend/process-tree';
+import { signalBackendTree } from './process-tree';
 import { restrictToCurrentUser } from './windows-private-directory';
 import { SshStderr, type SshAuthentication } from './ssh-authentication';
 

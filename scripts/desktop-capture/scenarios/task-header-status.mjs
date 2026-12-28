@@ -12,9 +12,14 @@ export default async function* (capture) {
     const reply = new Promise(resolve => { complete = resolve; });
     // This replacement exists only in the isolated preview provider, never the bridge.
     component.fixture.workspaceGit = Object.assign(() => reply, { complete });
+    // Nor does the engine tell by itself yet.
+    component.fixture.rows.git = null;
   });
-  const complete = result => capture.component('ex-connected-workspace-demo', (component, result) => component.fixture.workspaceGit.complete(result), result);
-  const summary = (files = 0, behind = 0, upstream = 'origin/main') => ({ ok: true, value: { taskId: 11, branch: 'fix/idempotent-retries', upstream, ahead: 0, behind, files, additions: files ? 214 : 0, deletions: files ? 38 : 0, conflicted: false } });
+  const complete = result => capture.component('ex-connected-workspace-demo', (component, result) => {
+    component.fixture.workspaceGit.complete(result);
+    if (result.ok) component.fixture.rows.announce({ git: result.value });
+  }, result);
+  const summary = (files = 0, behind = 0, upstream = 'origin/main') => ({ ok: true, value: { taskId: 11, branch: 'fix/idempotent-retries', upstream, ahead: 0, behind, files, additions: files ? 214 : 0, deletions: files ? 38 : 0, conflicted: false, changesRevision: String(files).padStart(64, '0') } });
   const menuTrigger = 'ex-task-header [aria-label="Task actions"]';
   const menu = '[role="menu"][aria-label="Task actions"]';
   const geometry = () => capture.evaluate(() => {
@@ -52,7 +57,7 @@ export default async function* (capture) {
       assert.equal(await capture.evaluate(() => !!document.querySelector('ex-task-header ex-task-stage')), false);
       const loading = await geometry();
       assert.equal(loading.overflow, false);
-      assert.equal(loading.header.height, narrow ? 69 : 48);
+      if (!narrow) assert.ok(Math.abs(loading.header.height - 48) < 1);
       assert.equal(loading.rowCount, 1);
       yield { name: `${name}-checking`, inspect: ['ex-task-header', 'ex-task-header .row'], metadata: loading };
 

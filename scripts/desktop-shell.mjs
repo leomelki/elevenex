@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { stageBackendRelease } from './desktop-backend-release.mjs';
 import { developmentLaunchOptions, prepareDevelopmentBackend } from './desktop-backend-development.mjs';
+import { buildDevelopmentEngine, developmentBrowserHost, stageBrowserHost, stagePackagedEngine } from './desktop-engine.mjs';
 import { generateDesktopIcons } from './desktop-icons.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -94,11 +95,12 @@ async function stopChildren() {
 
 async function dev(args, sharedWorkspace = false) {
   const { linuxArchitecture, workspace } = developmentLaunchOptions(args, sharedWorkspace);
-  await compileMain();
-  await syncTokens();
-  const backendEnvironment = await prepareDevelopmentBackend(root, run, {
+  const compile = async () => { await compileMain(); await stageBrowserHost(root, developmentBrowserHost(root)); };
+  let [engine] = await Promise.all([buildDevelopmentEngine(root), compile(), syncTokens()]);
+  // Only an SSH target asked for explicitly needs a runtime to upload.
+  const remoteEnvironment = linuxArchitecture || workspace ? await prepareDevelopmentBackend(root, run, {
     linuxArchitecture, workspace, runCommand: (command, args, cwd) => completed(launchCommand(command, args, cwd)),
-  });
+  }) : {};
   const nested = Boolean(process.env['ELEVENEX_TASK_APP_RUNTIME_DIR']);
   const port = nested ? 0 : Number(process.env['ELEVENEX_DESKTOP_PORT'] ?? 4300);
   if (!nested && (!Number.isInteger(port) || port < 1024 || port > 65535)) throw new Error('Invalid ELEVENEX_DESKTOP_PORT');
@@ -140,10 +142,10 @@ async function dev(args, sharedWorkspace = false) {
   let electron;
   let restarting = false;
   let running = false;
-  let dirty = false;
+  const dirty = new Set();
   let timer;
   const startElectron = () => {
-    const env = { ...process.env, ...backendEnvironment, ELEVENEX_RENDERER_URL: url };
+    const env = { ...process.env, ...remoteEnvironment, ELEVENEX_DESKTOP_DEV_ENGINE: engine, ELEVENEX_RENDERER_URL: url };
     delete env['ELECTRON_RUN_AS_NODE'];
     if (workspace) env['ELEVENEX_DESKTOP_DEV_REMOTE_WORKSPACE'] = workspace;
     else delete env['ELEVENEX_DESKTOP_DEV_REMOTE_WORKSPACE'];
@@ -167,10 +169,12 @@ async function dev(args, sharedWorkspace = false) {
   const rebuild = async () => {
     if (running || stopping) return;
     running = true;
-    dirty = false;
+    const changed = new Set(dirty);
+    dirty.clear();
     try {
-      // Compile before restarting: a TypeScript error leaves the last good app open.
-      await compileMain();
+      // Compile before restarting: an error leaves the last good app open.
+      if (changed.has('main')) await compile();
+      if (changed.has('engine')) engine = await buildDevelopmentEngine(root);
       if (!stopping) {
         restarting = true;
         const exited = completed(electron).catch(() => undefined);
@@ -183,19 +187,24 @@ async function dev(args, sharedWorkspace = false) {
       console.error(error);
     } finally {
       running = false;
-      if (dirty && !stopping) void rebuild();
+      if (dirty.size && !stopping) void rebuild();
     }
   };
   startElectron();
   const watchers = [];
   try {
     if (!sharedWorkspace) {
-      for (const path of [join(desktop, 'src'), join(shared, 'src'), join(root, 'packages/artefact-preview/src'), join(root, 'packages/browser-network/src'), join(root, 'packages/browser-inspection/src'), join(root, 'packages/browser-agent/src')]) {
-        watchers.push(watch(path, { recursive: true }, () => {
-          dirty = true;
-          clearTimeout(timer);
-          timer = setTimeout(() => void rebuild(), 150);
-        }));
+      const changed = (what, wait) => {
+        dirty.add(what);
+        clearTimeout(timer);
+        timer = setTimeout(() => void rebuild(), wait);
+      };
+      watchers.push(watch(join(root, 'apps/engine/crates'), { recursive: true }, (_event, file) => {
+        // Cargo decides what to compile; tests and documents are none of it.
+        if (file && !/[\\/](?:tests|benches)(?:[\\/.]|$)|\.md$/.test(file)) changed('engine', 500);
+      }));
+      for (const path of [join(desktop, 'src'), join(shared, 'src'), join(root, 'packages/artefact-preview/src'), join(root, 'packages/browser-network/src'), join(root, 'packages/browser-inspection/src'), join(root, 'packages/browser-agent/src'), join(root, 'apps/browser-host/src')]) {
+        watchers.push(watch(path, { recursive: true }, () => changed('main', 150)));
       }
       watchers.push(watch(join(root, 'docs/design-system/project/tokens.css'), () => {
         void syncTokens().catch(console.error);
@@ -223,8 +232,7 @@ try {
       await run(ng, ['serve', '--build-target', 'renderer:build:component-preview', '--host', '127.0.0.1', '--port', '4310'], renderer);
       break;
     case 'package':
-      await build();
-      // Host platform by default; --mac, --win and --linux select explicit targets.
+      await Promise.all([build().then(() => stageBrowserHost(root, join(desktop, '.stage/packaged-browser-host'))), stagePackagedEngine(root, args)]);
       await run(desktopRequire.resolve('electron-builder/cli.js'), ['--config', 'electron-builder.json', '--publish', 'never', ...args], desktop);
       break;
     case 'test':
@@ -232,7 +240,7 @@ try {
       await syncTokens();
       await run(null, ['--test', 'test/application-identity.test.cjs', 'test/desktop-updates.test.cjs', 'test/task-artefacts.test.cjs'], desktop);
       await run(null, ['--test', 'test/connect-linux.test.cjs'], desktop);
-      await run(null, ['--test', 'test/preload.test.cjs', 'test/browser.test.cjs', 'test/native-pointer-input.test.cjs', 'test/browser-element-reference.test.cjs', 'test/browser-source.test.cjs', 'test/browser-framework-source.test.cjs', 'test/browser-files.test.cjs', 'test/browser-webauthn.test.cjs', 'test/browser-presentation.test.cjs', 'test/browser-stream.test.cjs', 'test/code-security.test.cjs', 'test/code-transfers.test.cjs', 'test/code-frame-router.test.cjs', 'test/code-html-preview.test.cjs', 'test/code-artifact.test.cjs', 'test/code-save-recovery.test.cjs', 'test/code-compact-layout.test.cjs', 'test/code-files-focus.test.cjs', 'test/security.test.cjs', 'test/window-chrome.test.cjs', 'test/machines.test.cjs', 'test/connect.test.cjs', 'test/connect-transport.test.cjs', 'test/backend-install.test.cjs', 'test/backend-development.test.cjs', 'test/backend-manager.test.cjs', 'test/backend-process.test.cjs', 'test/backend-client.test.cjs', 'test/backend-gateway.test.cjs', 'test/client-sessions.test.cjs', 'test/task-terminal.test.cjs', 'test/terminal-stream.test.cjs', 'test/terminal-forwards.test.cjs', 'test/ipc.test.cjs', 'test/remote.test.cjs', 'test/remote-wire.test.cjs', 'test/remote-audit.test.cjs', 'test/remote-recovery.test.cjs', 'test/remote-install.test.cjs', 'test/remote-development.test.cjs', 'test/remote-update.test.cjs', 'test/remote-windows-session.test.cjs', 'test/task-app-stream.test.cjs', 'test/ssh-native.test.cjs', 'test/ssh-environment.test.cjs', 'test/remote-local-network.test.cjs', 'test/ssh-agent-native.test.cjs'], desktop);
+      await run(null, ['--test', 'test/preload.test.cjs', 'test/browser.test.cjs', 'test/native-pointer-input.test.cjs', 'test/browser-element-reference.test.cjs', 'test/browser-source.test.cjs', 'test/browser-framework-source.test.cjs', 'test/browser-files.test.cjs', 'test/browser-webauthn.test.cjs', 'test/browser-presentation.test.cjs', 'test/browser-stream.test.cjs', 'test/code-security.test.cjs', 'test/code-transfers.test.cjs', 'test/code-frame-router.test.cjs', 'test/code-html-preview.test.cjs', 'test/code-artifact.test.cjs', 'test/code-save-recovery.test.cjs', 'test/code-compact-layout.test.cjs', 'test/code-files-focus.test.cjs', 'test/security.test.cjs', 'test/window-chrome.test.cjs', 'test/machines.test.cjs', 'test/connect.test.cjs', 'test/connect-transport.test.cjs', 'test/backend-download.test.cjs', 'test/backend-manager.test.cjs', 'test/engine-process.test.cjs', 'test/backend-client.test.cjs', 'test/backend-gateway.test.cjs', 'test/client-sessions.test.cjs', 'test/terminals.test.cjs', 'test/terminal-forwards.test.cjs', 'test/ipc.test.cjs', 'test/remote.test.cjs', 'test/remote-wire.test.cjs', 'test/remote-audit.test.cjs', 'test/remote-recovery.test.cjs', 'test/remote-install.test.cjs', 'test/remote-development.test.cjs', 'test/remote-update.test.cjs', 'test/remote-supervisor.test.cjs', 'test/remote-windows-session.test.cjs', 'test/task-app-view.test.cjs', 'test/ssh-native.test.cjs', 'test/ssh-environment.test.cjs', 'test/remote-local-network.test.cjs', 'test/ssh-agent-native.test.cjs'], desktop);
       await run(null, ['--test', 'scripts/desktop-capture/test/options.test.mjs', 'scripts/desktop-capture/test/lifecycle.test.mjs']);
       await run(null, ['--test', 'scripts/desktop-icons.test.mjs']);
       await run(null, ['--test', 'scripts/desktop-backend-linux.test.mjs', 'scripts/install-runtime-ffmpeg.test.cjs']);
@@ -245,8 +253,8 @@ try {
       break;
     case 'lint':
       await run(join(dirname(desktopRequire.resolve('eslint/package.json')), 'bin/eslint.js'), [
-        '--config', 'apps/desktop/eslint.config.mjs', 'apps/desktop/src', 'apps/renderer/src', 'packages/shared/src', 'packages/artefact-preview/src', 'packages/browser-network/src', 'packages/browser-inspection/src', 'packages/browser-agent/src', '--max-warnings', '0',
-        'scripts/desktop-shell.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-backend-development.mjs', 'scripts/desktop-backend-release.mjs', 'scripts/desktop-backend-runtime.mjs', 'scripts/desktop-backend-linux.mjs', 'scripts/desktop-backend-linux.test.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
+        '--config', 'apps/desktop/eslint.config.mjs', 'apps/desktop/src', 'apps/renderer/src', 'packages/shared/src', 'packages/artefact-preview/src', 'packages/browser-network/src', 'packages/browser-inspection/src', 'packages/browser-agent/src', 'apps/browser-host/src', '--max-warnings', '0',
+        'scripts/desktop-shell.mjs', 'scripts/desktop-engine.mjs', 'scripts/desktop-icons.mjs', 'scripts/desktop-icons-render.cjs', 'scripts/desktop-icons.test.mjs', 'scripts/desktop-backend-development.mjs', 'scripts/desktop-backend-release.mjs', 'scripts/desktop-backend-runtime.mjs', 'scripts/desktop-backend-linux.mjs', 'scripts/desktop-backend-linux.test.mjs', 'scripts/desktop-capture', 'apps/renderer/capture', 'apps/renderer/preview', 'apps/desktop/test', 'apps/desktop/eslint.config.mjs',
       ]);
       break;
     default: throw new Error('Use dev, dev:shared, preview, build, package, test or lint');

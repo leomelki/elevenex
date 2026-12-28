@@ -59,6 +59,8 @@ export default async function* (capture) {
     await capture.reducedMotion(false);
   }
   await capture.viewport(1440,960);
+  await capture.evaluate(() => { location.href = '/connected-workspace?children=1'; });
+  await capture.waitFor(() => location.search === '?children=1' && document.querySelector('ex-workspace-navigation ex-task-list'));
   await capture.component('ex-connected-workspace-demo',component=>{ component.fixture.manyChildren(); component.fixture.setChildReads('held'); });
   await owner(component=>component.store.refresh());
   if (await capture.evaluate(()=>!!document.querySelector('button[aria-label="Collapse children of Guard concurrent requests"]'))) await capture.click('button[aria-label="Collapse children of Guard concurrent requests"]');
@@ -82,10 +84,8 @@ export default async function* (capture) {
   await capture.evaluate(()=>document.querySelector('.children button.earlier').scrollIntoView({block:'center'}));
   await capture.settle();
   await capture.click('.children button.earlier');
-  await capture.waitFor(()=>[...document.querySelectorAll('.children button')].some(button=>button.textContent==='Latest child sessions'));
+  await capture.waitFor(()=>document.querySelectorAll('.children [data-session-id]').length===40);
   yield {name:'children-earlier-page',inspect:['.children']};
-  await capture.evaluate(()=>{ const button=[...document.querySelectorAll('.children button')].find(button=>button.textContent==='Latest child sessions'); button.focus(); });
-  await capture.press('Enter');
   await capture.waitFor(()=>document.querySelector('.children [data-session-id="444"]'));
   await finish();
   const child = '.children [data-session-id="444"] .select';

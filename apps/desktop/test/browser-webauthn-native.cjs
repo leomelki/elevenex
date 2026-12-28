@@ -8,8 +8,17 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { spawn } = require('node:child_process');
 const { createHash, createPublicKey, verify } = require('node:crypto');
+const { createRequire } = require('node:module');
+const { existsSync } = require('node:fs');
+const { pathToFileURL } = require('node:url');
+
+const host = join(__dirname, '../../browser-host');
+/** The page's side runs in the browser host, which is delivered as one file. */
+const part = name => join(host, 'dist/test', name + '.cjs');
 
 async function parent() {
+  const { bundle } = await import(pathToFileURL(join(host, 'build.mjs')).href);
+  for (const name of ['webauthn', 'webauthn-extension']) await bundle(join(host, 'src/chrome', name + '.ts'), part(name));
   const root = await mkdtemp(join(tmpdir(), 'ex-auth-native-'));
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   try {
@@ -17,16 +26,16 @@ async function parent() {
       const child = spawn(require('electron'), [__filename, root], { env, stdio: 'inherit', timeout: 60000 });
       child.once('error', reject); child.once('exit', (code, signal) => code === 0 ? resolve() : reject(new Error('Native authentication failed: ' + (signal ?? code))));
     });
-  } finally { await rm(root, { recursive: true, force: true }); }
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 }
 
 async function native() {
   const { app, BrowserWindow } = require('electron');
   app.setPath('userData', process.argv[2]);
   await app.whenReady();
-  const { chromium } = require('../../backend/node_modules/patchright-core');
-  const { prepareWebAuthnExtension } = require('../../backend/dist/desktop-browser/runtime-webauthn-extension');
-  const { RuntimeWebAuthn } = require('../../backend/dist/desktop-browser/runtime-webauthn');
+  const { chromium } = createRequire(join(host, 'package.json'))('patchright-core');
+  const { prepareWebAuthnExtension } = require(part('webauthn-extension'));
+  const { WebAuthnRelay } = require(part('webauthn'));
   const { WebAuthnBroker } = require('../dist/browser/webauthn-broker');
   const { webAuthnOptions } = require('../dist/browser/webauthn-validation');
   let context, relay, broker, owner;
@@ -40,7 +49,7 @@ async function native() {
   const person = (async () => {
     const answered = new WeakMap();
     while (answering) {
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await new Promise(resolve => setTimeout(resolve, 5));
       for (const [contents, execute] of sheets) {
         if (contents.isDestroyed()) { sheets.delete(contents); continue; }
         const phase = await execute('document.getElementById("sheet")?.dataset.phase + ":" + document.getElementById("title")?.textContent').catch(() => undefined);
@@ -57,11 +66,10 @@ async function native() {
   try {
     const extension = await prepareWebAuthnExtension(process.argv[2]);
     context = await chromium.launchPersistentContext(join(process.argv[2], 'remote-profile'), {
-      channel: 'chromium', headless: true, chromiumSandbox: true, ignoreDefaultArgs: ['--disable-extensions'],
-      args: ['--load-extension=' + extension, '--disable-extensions-except=' + extension],
+      channel: existsSync(chromium.executablePath()) ? 'chromium' : 'chrome', headless: true, chromiumSandbox: true, args: ['--enable-unsafe-extension-debugging'],
     });
-    relay = new RuntimeWebAuthn(() => undefined, origin => origin === 'http://login.localhost');
-    await relay.start(context); assert.equal(relay.available, true); await relay.configure(true, true);
+    relay = new WebAuthnRelay(() => undefined, origin => origin === 'http://login.localhost');
+    await relay.configure(true, true); await relay.start(context, extension); assert.equal(relay.available, true);
     const page = await context.newPage();
     await page.route('http://login.localhost/**', route => route.fulfill({ body: '<!doctype html><title>WebAuthn fixture</title>', contentType: 'text/html' }));
     await page.goto('http://login.localhost/');

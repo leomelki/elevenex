@@ -6,6 +6,8 @@ export default async function* (capture) {
   const wheel = (point, deltaY) => capture.cdp('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY });
   const holdPage = async (direction) => {
     await demo(owner => owner.fixture.chat.holdReads(true));
+    // A page that was read ahead would be there at once.
+    await chat(owner => owner.store.earlier.clear());
     const distance = direction === 'before' ? -120 : 120;
     const point = await capture.evaluate(direction => {
       const viewport = document.querySelector('ex-chat-scroll .viewport');
@@ -59,8 +61,8 @@ export default async function* (capture) {
 
   for (const theme of ['light', 'dark']) {
     const reduced = theme === 'dark';
-    await capture.evaluate(theme => { location.href = '/connected-workspace?chatLoading=window&captureTheme=' + theme; }, theme);
-    await capture.waitFor(theme => location.search === '?chatLoading=window&captureTheme=' + theme &&
+    await capture.evaluate(theme => { location.href = '/connected-workspace?captureTheme=' + theme; }, theme);
+    await capture.waitFor(theme => location.search === '?captureTheme=' + theme &&
       document.querySelector('ex-machine-workspace ex-task-list'), theme);
     await capture.theme(theme);
     await capture.viewport(theme === 'light' ? 1440 : 1000, 900);
@@ -122,14 +124,19 @@ export default async function* (capture) {
     assert.equal(await chat(owner => owner.store.items().at(-1)?.id), 'answer-249', 'A stalled page evicted the reply after End');
     assert.equal(await chat(owner => owner.store.next()), null, 'A cancelled page replaced the live edge');
 
-    await holdPage('before');
-    const older = await measurePage();
-    assert.equal(await chat(owner => !!owner.store.next()), true, 'The older page must evict the live edge');
+    // Pages are added until the window is full. Then each one takes the place of others.
+    const through = async (direction, done) => {
+      for (let pages = 1; pages <= 6; pages++) {
+        await holdPage(direction);
+        const measured = await measurePage();
+        if (await chat(done)) return { ...measured, pages };
+      }
+      throw new Error('The window never reached its other end: ' + direction);
+    };
+    const older = await through('before', owner => !!owner.store.next());
     yield { name: theme + '-older-page', inspect: ['ex-chat-scroll .viewport', 'ex-composer'], metadata: older };
 
-    await holdPage('following');
-    const following = await measurePage();
-    assert.equal(await chat(owner => owner.store.next()), null, 'Following must restore the live edge');
+    const following = await through('following', owner => owner.store.next() === null);
     yield { name: theme + '-following-page', inspect: ['ex-chat-scroll .viewport', 'ex-composer'], metadata: following };
 
     const point = await holdPage('before');

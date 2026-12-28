@@ -6,7 +6,6 @@ import { conditionalChatRows, parseChatCacheProof } from '@elevenex/shared';
 import type { DestroyRef } from "@angular/core";
 import { sessionCodexFileItems, sessionShellItems, sessionToolItems } from './session-tools-fixture';
 import { sessionTimelineItems, type TimelineScene } from './session-timeline-fixture';
-import { SESSION_CHAT_TURN_WORK_LIMIT } from '@elevenex/shared';
 import type {
   BackendResult,
   SessionChatAgentRead,
@@ -24,6 +23,8 @@ import type {
   SessionChatPage,
   SessionChatRead,
   SessionChatRecord,
+  SessionChatStreamEvent,
+  SessionChatWatch,
   SessionChatTurnTimelineRow,
   SessionChatTurnWorkRead,
   SessionChatTurnWorkReply,
@@ -47,10 +48,9 @@ const savedPresets: readonly SessionChatPreset[] = [
 const stamp = "2026-10-28T10:20:00.000Z";
 export const previewChatState = (): SessionChatState => ({
   unseenCompletionAt: null,
-  attachments: true,
-  sessionMentions: true,
+  images: true,
   presets: savedPresets,
-  presetCatalogs: true,
+  presetDefault: { id: 'deep', provider: 'codex', defaultIds: ['deep'], revision: '1'.padStart(64, '0') },
   provider: "codex",
   providers: [
     { id: "claude", label: "Claude Code" },
@@ -63,6 +63,7 @@ export const previewChatState = (): SessionChatState => ({
   fast: false,
   phase: "idle",
   canInterrupt: false,
+  canSteer: true,
   error: null,
   model: "gpt-6",
   models: [
@@ -84,11 +85,13 @@ export const previewChatState = (): SessionChatState => ({
   permissionMode: "default",
   permissionModes: ["default", "acceptEdits"],
   context: { tokens: 28000, limit: 128000, percentage: 22 },
+  planUsage: null,
+  modelQuota: null,
   queue: [],
-  queuePaused: false,
   permission: null,
   question: null,
-  activity: [],
+  work: { running: [], recent: [], totalRunning: 0 },
+  nativeAgentInspection: false,
 });
 /** A pending question the conversation can answer; pairs with waiting delegated work. */
 const retryQuestion: NonNullable<SessionChatState["question"]> = {
@@ -199,8 +202,7 @@ export class SessionChatFixture {
       item('edit-later-reply', 'assistant', 'I documented the current retry window.'),
     ];
     session.state = { ...previewChatState(), providerLocked: true, phase: running ? 'running' : 'idle', canInterrupt: running };
-    this.changed();
-    this.resetVersion = this.version;
+    this.replaced();
   }
 
   async promptEdit(input: SessionChatPromptEditRead): Promise<BackendResult<SessionChatPromptEdit>> {
@@ -219,8 +221,7 @@ export class SessionChatFixture {
     session.items = [...sessionTimelineItems(scene)];
     session.state = { ...previewChatState(), providerLocked: true,
       phase: scene === 'finished' ? 'idle' : 'running', canInterrupt: scene !== 'finished' };
-    this.changed();
-    this.resetVersion = this.version;
+    this.replaced();
   }
   appendShellOutput(text: string, id = 101): void {
     const session = this.session(id);
@@ -235,12 +236,10 @@ export class SessionChatFixture {
   private defaultProvider = 'codex';
   private defaultIds: readonly string[] = ['deep'];
   private defaultVersion = 1;
-  private presetEditing = false;
   /** Exercise first-use layout without replacing the connected chat components. */
   presetCatalog(mode: 'empty' | 'saved' | 'editing' | 'full'): void {
-    this.presetEditing = mode === 'editing' || mode === 'full';
     this.presets = mode === 'empty' ? [] : [...savedPresets];
-    if (this.presetEditing) {
+    if (mode === 'editing' || mode === 'full') {
       const count = mode === 'full' ? 24 : 8;
       this.presets.push(...Array.from({ length: count - savedPresets.length }, (_, index) => ({
         ...savedPresets[index % savedPresets.length]!,
@@ -289,6 +288,7 @@ export class SessionChatFixture {
     { items: SessionChatItem[]; state: SessionChatState }
   >();
   private readonly waiting = new Map<string, () => void>();
+  private readonly watching = new Set<() => void>();
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private imageState: 'ready' | 'held' | 'failed' = 'ready';
   imageDelivery(state: 'ready' | 'held' | 'failed'): void {
@@ -318,8 +318,7 @@ export class SessionChatFixture {
     session.items = [...session.items,
       item(deliveryId, 'user', action.text, { timestamp: new Date().toISOString() }),
       item(deliveryId + '-reply', 'assistant', 'The follow-up finished successfully.', { timestamp: new Date().toISOString() })];
-    this.changed();
-    this.resetVersion = this.version;
+    this.replaced();
   }
 
   contextUsage(percentage: number, id = 101): void {
@@ -337,7 +336,7 @@ export class SessionChatFixture {
     if (!next) return;
     const timestamp = new Date().toISOString();
     session.state = {
-      ...session.state, phase: 'running', canInterrupt: true, queuePaused: false,
+      ...session.state, phase: 'running', canInterrupt: true, queueHeld: undefined,
       queue: session.state.queue.filter(item => item.id !== next.id),
       dispatchingPrompts: [...(session.state.dispatchingPrompts ?? []), { ...next, timestamp }],
     };
@@ -377,7 +376,7 @@ export class SessionChatFixture {
       const defaultPreset = this.presets.find(p => p.id === this.defaultSnapshot().id);
       if (!session.items.length && defaultPreset) {
         session.state = { ...session.state, provider: defaultPreset.provider, model: defaultPreset.model, reasoning: defaultPreset.reasoning, fast: defaultPreset.fast,
-          ...(defaultPreset.provider === 'claude' ? { models: [{ id: 'sonnet', label: 'Claude Sonnet', reasoningEfforts: ['low', 'medium', 'high'] }] } : {}) };
+          ...(defaultPreset.provider === 'claude' ? { models: [{ id: 'sonnet', label: 'Claude Sonnet', reasoningEfforts: ['low', 'medium', 'high'], supportsFastMode: false }] } : {}) };
       }
       session.state = {
         ...session.state,
@@ -394,8 +393,8 @@ export class SessionChatFixture {
   completeUnseen(id: number, at: string): void {
     const session = this.session(id);
     session.items = [...session.items, item(`finished-${at}`, 'assistant', 'The agent has finished working. This reply has not been viewed yet.')];
-    session.state = { ...session.state, unseenCompletionAt: at, phase: 'idle', canInterrupt: false, permission: null, question: null, work: undefined };
-    this.changed(); this.resetVersion = this.version;
+    session.state = { ...session.state, unseenCompletionAt: at, phase: 'idle', canInterrupt: false, permission: null, question: null, work: previewChatState().work };
+    this.replaced();
   }
   scenario(
     mode:
@@ -542,7 +541,7 @@ ${detail}` : notice.title, { notice });
     }
     if (mode === "antigravity-running") {
       const harness = { id: 'antigravity', label: 'Antigravity' };
-      const model = { id: 'gemini', label: 'Gemini' };
+      const model = { id: 'gemini', label: 'Gemini', reasoningEfforts: [], supportsFastMode: false };
       session.state = {
         ...session.state, provider: harness.id,
         providers: [...(session.state.providers ?? []), harness],
@@ -595,11 +594,10 @@ ${detail}` : notice.title, { notice });
       ...session.state,
       providerLocked: session.items.length > 0,
     };
-    this.changed();
-    this.resetVersion = this.version;
+    this.replaced();
   }
-  private changeMode: 'created' | 'many' | 'empty' | 'failed' | 'evidence' = 'created';
-  changedFiles(mode: 'created' | 'many' | 'empty' | 'failed' | 'evidence', id = 101): void {
+  private changeMode: 'created' | 'many' | 'empty' | 'failed' | 'evidence' | 'unknown' = 'created';
+  changedFiles(mode: 'created' | 'many' | 'empty' | 'failed' | 'evidence' | 'unknown', id = 101): void {
     this.changeMode = mode;
     const files = this.changeRows();
     const session = this.session(id);
@@ -608,14 +606,15 @@ ${detail}` : notice.title, { notice });
       item('change-prompt', 'user', 'Create a small file to test the agent.'),
       item('change-answer', 'assistant', mode === 'empty' || mode === 'evidence' ? 'No net changes.' : 'Created `skill-test.txt` with a short test message.'),
       item('change-capture', 'system', '', { changes: { total: files.length, files: files.slice(0, 200),
-        ...(mode === 'evidence' ? { sources: ['provider', 'command'] } : {}) } }),
+        ...(mode === 'unknown' ? { notice: 'What this turn changed is not known. Git could not read the workspace.' } : {}),
+        ...(mode === 'evidence' ? { sources: ['provider'], notice: 'Another task changed these files at the same time.' } : {}) } }),
     ];
-    this.changed(); this.resetVersion = this.version;
+    this.replaced();
   }
   private changeRows(source?: SessionChatChangesRead['source']) {
     if (this.changeMode === 'evidence') return source && source !== 'net'
       ? [{ path: 'example.ts', status: 'M' as const, add: 1, del: 0 }] : [];
-    return Array.from({ length: this.changeMode === 'empty' ? 0 : this.changeMode === 'many' ? 1001 : 1 }, (_, i) => ({ path: i ? `src/example-${i}.ts` : 'skill-test.txt', status: 'A' as const, add: i ? 401 : 1, del: 0 }));
+    return Array.from({ length: this.changeMode === 'empty' || this.changeMode === 'unknown' ? 0 : this.changeMode === 'many' ? 1001 : 1 }, (_, i) => ({ path: i ? `src/example-${i}.ts` : 'skill-test.txt', status: 'A' as const, add: i ? 401 : 1, del: 0 }));
   }
   async changes(input: SessionChatChangesRead): Promise<BackendResult<SessionChatChangesPage>> {
     if (this.changeMode === 'failed') return { ok: false, error: { code: 'transport', message: 'Could not load the reply changes.' } };
@@ -625,23 +624,38 @@ ${detail}` : notice.title, { notice });
     const totalLines = index > 0 ? 401 : 1;
     const count = Math.min(400, Math.max(0, totalLines - lineOffset));
     const evidence = this.changeMode === 'evidence';
-    return { ok: true, value: { turnId: input.turnId, revision: (input.source === 'provider' ? 'b' : input.source === 'command' ? 'c' : 'a').repeat(64), offset,
-      ...(evidence ? { sources: ['provider', 'command'], source: input.source,
-        ...(input.source === 'command' ? { notice: 'These edits were observed during command execution and may include other writers.' } : {}) } : {}),
+    return { ok: true, value: { turnId: input.turnId, revision: (input.source === 'provider' ? 'b' : 'a').repeat(64), offset,
+      ...(evidence ? { sources: ['provider'], source: input.source } : {}),
       files: files.slice(offset, offset + 100), total: files.length, nextOffset: offset + 100 < files.length ? offset + 100 : null,
-      content: input.path ? { path: input.path, lines: Array.from({ length: count }, (_, n) => ({ id: `line-${lineOffset + n}`, kind: 'add' as const, newNumber: lineOffset + n + 1, text: evidence ? input.source === 'provider' ? 'Provider patch line' : 'Observed command line'
+      content: input.path ? { path: input.path, lines: Array.from({ length: count }, (_, n) => ({ id: `line-${lineOffset + n}`, kind: 'add' as const, newNumber: lineOffset + n + 1, text: evidence ? 'Provider patch line'
         : index > 0 ? `export const value${lineOffset + n} = true;` : 'A short test message.',
-        ...(evidence ? { evidence: input.source === 'provider' ? 'Apply patch · patch-1' : 'Bash · shell-1' } : {}) })), nextOffset: lineOffset + count < totalLines ? lineOffset + count : null } : null } };
+        ...(evidence ? { evidence: 'Apply patch · patch-1' } : {}) })), nextOffset: lineOffset + count < totalLines ? lineOffset + count : null } : null } };
+  }
+  /** Another history than before. */
+  private replaced(): void {
+    this.resetVersion = this.version + 1;
+    this.changed();
   }
   private changed(): void {
     this.version++;
     for (const done of [...this.waiting.values()]) done();
+    for (const send of [...this.watching]) send();
   }
-  /** Change only provider-reported allowance while preserving drafts and transcript. */
   /** Publishes background work and runtime events through the ordinary read feed. */
   work(work: SessionChatState["work"], id = 101, provider?: string): void {
     const session = this.session(id);
     session.state = { ...session.state, work, ...(provider ? { provider } : {}) };
+    this.changed();
+  }
+  /** A queue that waits, and messages that did not arrive. */
+  heldQueue(held: NonNullable<SessionChatState['queueHeld']> = 'failed', id = 101): void {
+    const session = this.session(id);
+    session.state = { ...session.state, phase: 'idle', canInterrupt: false, queueHeld: held,
+      queue: ['Then update the release notes.', 'Run the whole suite once more.', 'Open a pull request.'].map((text, index) => ({ id: `held-${index}`, text })),
+      undelivered: [
+        { id: 'lost-1', text: 'Also cover the refund path.', state: 'failed', reason: 'The agent ended before it took this message.' },
+        { id: 'lost-2', text: 'Which provider version did you test with?', state: 'unconfirmed', reason: 'Elevenex was closed while this message was on its way.' },
+      ] };
     this.changed();
   }
   /** Provider-shaped Activity; waiting work comes with the question it waits on. */
@@ -663,8 +677,8 @@ ${detail}` : notice.title, { notice });
     const active = work?.running.find(item => item.agentId === input.agentId);
     const assignment = 'Check the retry claim boundary. Reproduce simultaneous requests and report any unsafe paths.';
     return { ok: true, value: {
-      agentId: input.agentId, label: active?.label ?? 'Review concurrency boundary',
-      ...(active?.title ? { title: active.title, ...(active.agentName ? { agentName: active.agentName } : {}), ...(active.role ? { role: active.role } : {}) } : {}),
+      agentId: input.agentId, title: active?.title ?? 'Review concurrency boundary',
+      ...(active?.agentName ? { agentName: active.agentName } : {}), ...(active?.role ? { role: active.role } : {}),
       status: active?.status ?? 'completed', prompt: assignment,
       model: active?.model ?? 'worker-model', context: active?.context ?? { tokens: 28000, limit: 128000, percentage: 22 },
       items: this.agentReply !== 'ready' ? [] : input.before ? [
@@ -682,6 +696,7 @@ ${detail}` : notice.title, { notice });
       ...this.agentPages.get(input.agentId),
     } };
   }
+  /** Change only provider-reported allowance while preserving drafts and transcript. */
   usage(planUsage: SessionChatState["planUsage"], id = 101): void {
     const session = this.session(id);
     session.state = { ...session.state, provider: planUsage?.provider ?? session.state.provider, planUsage };
@@ -703,10 +718,10 @@ ${detail}` : notice.title, { notice });
       providerLocked: true,
       model,
       models: [
-        { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", reasoningEfforts: ["low", "medium", "high"] },
-        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 (Thinking)", reasoningEfforts: [] },
-        { id: "claude-opus-4-6-thinking", label: "Claude Opus 4.6 (Thinking)", reasoningEfforts: [] },
-        { id: "gpt-oss-120b-medium", label: "GPT-OSS 120B (Medium)", reasoningEfforts: [] },
+        { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", reasoningEfforts: ["low", "medium", "high"], supportsFastMode: false },
+        { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 (Thinking)", reasoningEfforts: [], supportsFastMode: false },
+        { id: "claude-opus-4-6-thinking", label: "Claude Opus 4.6 (Thinking)", reasoningEfforts: [], supportsFastMode: false },
+        { id: "gpt-oss-120b-medium", label: "GPT-OSS 120B (Medium)", reasoningEfforts: [], supportsFastMode: false },
       ],
       reasoning: null,
       fast: false,
@@ -742,16 +757,12 @@ ${detail}` : notice.title, { notice });
     this.sessions.set(id, { items: [...(page.leadingPrompt ? [page.leadingPrompt] : []), ...page.items], state: page.state });
     this.changed();
   }
-  private readonly turnActivities = new Map<string, readonly SessionChatRecord[]>();
   private readonly turnTimelines = new Map<string, readonly SessionChatTurnTimelineRow[]>();
   private readonly heldActivity = new Set<() => void>();
   private workBehavior: 'ready' | 'held' | 'failed' | 'too-large' = 'ready';
   private readonly turnWorkBehaviors = new Map<string, typeof this.workBehavior>();
   turnWorkReads = 0;
 
-  seedTurnWork(sessionId: number, turnId: string, records: readonly SessionChatRecord[]): void {
-    this.turnActivities.set(`${sessionId}/${turnId}`, records);
-  }
   seedTurnTimeline(sessionId: number, turnId: string, timeline: readonly SessionChatTurnTimelineRow[]): void {
     this.turnTimelines.set(`${sessionId}/${turnId}`, timeline);
   }
@@ -782,19 +793,11 @@ ${detail}` : notice.title, { notice });
     const { taskId, sessionId, turnId, revision, offset } = input;
     const key = `${sessionId}/${turnId}`;
     const summary = this.session(sessionId).items.find(item => item.id === turnId)?.completedTurn;
-    const timeline = input.timeline ? this.turnTimelines.get(key) : undefined;
-    if (timeline && revision === summary?.revision) {
-      const rows = timeline.slice(offset);
-      return { ok: true, value: { taskId, sessionId, turnId, revision, offset,
-        timeline: rows, total: timeline.length, nextOffset: null } };
-    }
-    const work = this.turnActivities.get(key);
-    if (!work || revision !== summary?.revision)
+    const timeline = this.turnTimelines.get(key);
+    if (!timeline || revision !== summary?.revision)
       return { ok: false, error: { code: 'http', status: 409, message: 'Activity changed.' } };
-    const items = work.slice(offset, offset + (input.limit ?? SESSION_CHAT_TURN_WORK_LIMIT));
-    const end = offset + items.length;
     return { ok: true, value: { taskId, sessionId, turnId, revision, offset,
-      items, total: work.length, nextOffset: end < work.length ? end : null } };
+      timeline: timeline.slice(offset), total: timeline.length, nextOffset: null } };
   }
   private readonly toolEvidence = new Map<number, ReadonlyMap<string, SessionChatToolEvidence>>();
   private readonly heldToolDetails = new Map<string, () => void>();
@@ -833,19 +836,33 @@ ${detail}` : notice.title, { notice });
     if (this.readsHeld) await new Promise<void>(resolve => {
       this.heldReads.set(input.requestId, () => { this.heldReads.delete(input.requestId); resolve(); });
     });
-    if (input.after === String(this.version))
-      await new Promise<void>((resolve) => {
-        const done = () => {
-          clearTimeout(timer);
-          this.waiting.delete(input.requestId);
-          resolve();
-        };
-        const timer = setTimeout(done, 8000);
-        this.waiting.set(input.requestId, done);
-      });
-    const session = this.session(input.sessionId),
-      limit = input.opening ? this.openingWindow.suffixLength(session.items)
-        : input.loadingMode === 'window' && !input.before && !input.following ? 320 : 80,
+    return { ok: true, value: await this.page(input) };
+  }
+  /** A conversation as the engine pushes it: a page, then what changes. */
+  stream(scopeId: string, watch: SessionChatWatch, receive: (event: SessionChatStreamEvent) => boolean | Promise<boolean>): { started: Promise<BackendResult<{ readonly accepted: true }>>; close(): void } {
+    const { taskId, sessionId, watchId } = watch, target = { scopeId, watchId, taskId, sessionId }, requestId = 'stream:' + watchId;
+    let after = watch.after, delivery = 0, live = true, sending = false;
+    const send = async () => {
+      if (sending) return;
+      sending = true;
+      try {
+        if (this.readsHeld) await new Promise<void>(resolve => this.heldReads.set(requestId, () => { this.heldReads.delete(requestId); resolve(); }));
+        while (live && after !== String(this.version)) {
+          const page = await this.page({ taskId, sessionId, requestId, ...(after || !watch.known ? {} : { known: watch.known }) }, after);
+          if (!live || !await receive({ ...target, type: 'page', delivery: ++delivery, page })) return;
+          after = page.cursor;
+        }
+      } finally { sending = false; }
+    };
+    const start = () => void send();
+    this.watching.add(start);
+    queueMicrotask(start);
+    return { started: Promise.resolve({ ok: true, value: { accepted: true } }), close: () => { live = false; this.watching.delete(start); this.heldReads.get(requestId)?.(); } };
+  }
+  /** A page of history, the opening one, or everything there is after a position. */
+  private async page(input: SessionChatRead, after?: string): Promise<SessionChatPage> {
+    const opens = !after && !input.before && !input.following;
+    const session = this.session(input.sessionId), limit = opens ? this.openingWindow.suffixLength(session.items) : 80,
       start = input.following ? session.items.findIndex(item => item.id === input.following) + 1 : -1,
       end = input.following ? Math.min(session.items.length, start + limit) : input.before
         ? session.items.findIndex((item) => item.id === input.before)
@@ -859,28 +876,24 @@ ${detail}` : notice.title, { notice });
           }
         : item,
     );
-    const reset =
-      !input.after || !!input.before || Number(input.after) < this.resetVersion;
-    const opening = input.opening ? await conditionalChatRows(items, parseChatCacheProof(input.known), chatCacheDigest) : undefined;
+    const reset = !after || Number(after) < this.resetVersion;
+    const opening = opens ? await conditionalChatRows(items, parseChatCacheProof(input.known), chatCacheDigest) : undefined;
     if (opening) this.lastOpening = { rows: opening.items.length,
       reused: opening.reuse?.reduce((sum, range) => sum + range.count, 0) ?? 0,
       appended: opening.reuse?.reduce((sum, range) => sum + (range.append?.length ?? 0), 0) ?? 0,
       validatorBytes: input.known?.length ?? 0 };
     return {
-      ok: true,
-      value: {
-        taskId: input.taskId,
-        sessionId: input.sessionId,
-        cursor: String(this.version),
-        reset,
-        leadingPrompt: items[0]?.kind === 'user' ? null : session.items.slice(0, start >= 0 ? start : Math.max(0, end - limit)).reverse().find(item => item.kind === 'user') ?? null,
-        items: reset ? items : [],
-        ...opening,
-        events: !reset ? items.map((item) => ({ type: "item", item })) : [],
-        before: (start > 0 || end > limit) ? (items[0]?.id ?? null) : null,
-        next: end < session.items.length ? (items.at(-1)?.id ?? null) : null,
-        state: { ...session.state, presets: this.presets, presetDefault: this.defaultSnapshot(), presetEditing: this.presetEditing },
-      },
+      taskId: input.taskId,
+      sessionId: input.sessionId,
+      cursor: String(this.version),
+      reset,
+      ...(reset ? { leadingPrompt: items[0]?.kind === 'user' ? null : session.items.slice(0, start >= 0 ? start : Math.max(0, end - limit)).reverse().find(item => item.kind === 'user') ?? null } : {}),
+      items: reset ? items : [],
+      ...opening,
+      events: !reset ? items.map((item) => ({ type: "item", item })) : [],
+      before: (start > 0 || end > limit) ? (items[0]?.id ?? null) : null,
+      next: end < session.items.length ? (items.at(-1)?.id ?? null) : null,
+      state: { ...session.state, presets: this.presets, presetDefault: this.defaultSnapshot() },
     };
   }
   uploadState: "ready" | "failed" | "held" = "ready";
@@ -960,8 +973,7 @@ ${detail}` : notice.title, { notice });
       const prompt = { ...original, id: 'revised-' + this.version, text: action.text };
       session.items = [...session.items.slice(0, index), prompt, item('revised-reply', 'assistant', 'I’ll verify the revised retry scenario.')];
       session.state = { ...session.state, historyRewrite: crypto.randomUUID() };
-      this.changed();
-      this.resetVersion = this.version;
+      this.replaced();
       return { ok: true, value: { accepted: true } };
     }
     let defaultChange: SessionChatCommandReply['defaultChange'];
@@ -1158,7 +1170,7 @@ ${detail}` : notice.title, { notice });
       const stopped = work?.running.find((item) => item.id === action.id);
       if (!work || !stopped)
         return { ok: false, error: { code: "http", status: 409, message: "This background work already finished." } };
-      const event: SessionChatWorkEvent = { id: `finished:${action.id}`, kind: "finished", tone: "info", title: `${stopped.label} stopped`, detail: "", at: new Date().toISOString(),
+      const event: SessionChatWorkEvent = { id: `finished:${action.id}`, kind: "finished", tone: "info", title: `${stopped.title} stopped`, detail: "", at: new Date().toISOString(),
         ...(stopped.agentId ? { agentId: stopped.agentId, agentStatus: "stopped" } : {}) };
       session.state = {
         ...session.state,
@@ -1190,9 +1202,19 @@ ${detail}` : notice.title, { notice });
       session.state = {
         ...session.state,
         queue: session.state.queue.filter((item) => item.id !== action.id),
+        undelivered: session.state.undelivered?.filter(item => item.id !== action.id),
       };
+    else if (action.type === "reorder-queue") {
+      const { queue } = session.state;
+      session.state = { ...session.state, queue: action.ids.flatMap(id => queue.filter(item => item.id === id)) };
+    }
+    else if (action.type === "send-again") {
+      const again = session.state.undelivered?.find(item => item.id === action.id);
+      session.state = { ...session.state, undelivered: session.state.undelivered?.filter(item => item.id !== action.id) };
+      if (again) return this.command({ ...input, action: { type: 'send', text: again.text, queue: false } });
+    }
     else if (action.type === "steer-queued" || action.type === "resume-queue") {
-      session.state = { ...session.state, queuePaused: false };
+      session.state = { ...session.state, queueHeld: undefined };
       if (action.type === 'steer-queued' || session.state.phase === 'idle')
         this.dispatchQueuedPrompt(input.sessionId, action.type === 'steer-queued' ? action.id : undefined);
       if (!this.delayedReceipts) this.finishQueuedPrompt(input.sessionId);

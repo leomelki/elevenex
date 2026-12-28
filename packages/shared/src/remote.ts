@@ -29,10 +29,7 @@ export interface WorkspaceViewState {
   readonly openPanelTaskIds?: readonly number[];
   readonly wideReview: boolean;
   readonly closed: boolean;
-  readonly focused: boolean;
   readonly filter: 'attention' | 'running' | 'review' | 'done' | null;
-  readonly projectCursor: string | null;
-  readonly taskCursor: string | null;
   readonly collapsedTaskIds?: readonly number[];
   readonly projectSessions?: readonly WorkspaceProjectSession[];
 }

@@ -1,198 +1,148 @@
-/** User-owned task shells. Attachment and reads never launch a process. */
+/**
+ * Terminals of a task, as the engine describes them (`apps/engine/crates/term`).
+ * Programs belong to the engine: looking at a terminal never starts or ends one.
+ */
 export interface TaskTerminalTarget {
   readonly taskId: number;
   readonly terminalId: number;
 }
-export type TaskTerminalShellIntegration = 'pending' | 'active' | 'disabled' | 'unsupported' | 'unavailable';
-export interface TaskTerminalServiceAddress {
-  readonly port: number;
-  /** A loopback address selected from an owned TCP listener. */
-  readonly host: string;
-  readonly protocol: 'http' | 'https';
-  /** Confined pathname hint; never an output-supplied origin, query or fragment. */
-  readonly path: string;
-}
-export type AgentTerminalState = 'pending_approval' | 'starting' | 'running' | 'exited' | 'stopped' | 'failed_to_start' | 'outcome_unknown';
-export interface TaskTerminalAgent {
-  readonly shared?: true;
-  readonly exitCode?: number | null;
-  readonly runId: string;
-  readonly sessionId: number;
-  readonly state: AgentTerminalState;
-  readonly control: 'agent' | 'human' | 'command';
-  /** Exact proposed host command and directory, only while awaiting a decision. */
-  readonly proposal?: { readonly command: string; readonly cwd: string; readonly shell: boolean };
-  readonly detail?: string;
-}
-export interface TaskTerminal {
-  readonly agent?: TaskTerminalAgent;
-  readonly id: number;
-  readonly taskId: number;
-  readonly title: string;
-  /** Optional display-only activity label; null restores the saved title. */
-  readonly activityTitle?: string | null;
-  readonly cwd: string;
-  readonly branch: string;
-  /** Null after server restart: an explicit new terminal is required. */
-  readonly generation: string | null;
-  readonly sequence: number;
-  readonly alive: boolean;
-  readonly status:
-    | "idle"
-    | "running"
-    | "serving"
-    | "failed"
-    | "exited"
-    | "unavailable";
-  readonly command: string;
-  readonly exitCode: number | null;
-  readonly port: number | null;
-  readonly protocol?: "http" | "https";
-  /** Optional on older engines. At most 16 actual owned listening ports. */
-  readonly services?: readonly TaskTerminalServiceAddress[];
-  readonly portDiscovery?: 'pending' | 'process' | 'unavailable';
-  readonly canRerun: boolean;
-  /** Optional on older engines; never required for terminal input/output. */
-  readonly shellIntegration?: TaskTerminalShellIntegration;
-  /** Observed directory; null when unknown. cwd remains the launch workspace. */
-  readonly currentCwd?: string | null;
-  /** Capability for the separate bounded command metadata read. */
-  readonly commandTracking?: true;
-  readonly windowsPty?: { readonly backend: 'conpty'; readonly buildNumber: number };
-}
-export interface TaskTerminalScript {
-  readonly id: string;
-  readonly name: string;
-  readonly cmd: string;
-}
-export interface TaskTerminalList {
-  readonly taskId: number;
-  readonly terminals: readonly TaskTerminal[];
-  readonly scripts: readonly TaskTerminalScript[];
-  readonly limit: number;
-  readonly shellIntegrationControl?: boolean;
-  readonly agentSharing?: true;
-  /** Additive ordered terminal protocol. Older engines retain the HTTP adapter. */
-  readonly streamVersion?: 1;
-}
-export interface TaskTerminalRead extends TaskTerminalTarget {
-  readonly generation: string | null;
-  readonly after: number;
+/** Names the program that was seen, not one that took its place since. */
+export interface TaskTerminalProgram extends TaskTerminalTarget {
+  readonly generation: string;
 }
 export interface TaskTerminalSize {
   readonly cols: number;
   readonly rows: number;
 }
-export interface TaskTerminalOutput {
-  readonly terminal: TaskTerminal;
-  readonly generation: string | null;
-  readonly from: number;
-  readonly next: number;
-  readonly data: string;
-  readonly gap: boolean;
-  readonly more: boolean;
-  /** PTY geometry for this output page. Absent on older engines. */
-  readonly size?: TaskTerminalSize;
-  /** Authenticated output-start boundaries within this page, at most 201. */
-  readonly commandStarts?: readonly { readonly id: number; readonly at: number }[];
-  /** Authenticated shell prompt boundary, only on a caught-up output page.
-   * Missing means local input prediction must remain off (including old engines). */
-  readonly inputPreview?: { readonly prompt: number };
+export interface TaskTerminalService {
+  readonly port: number;
+  /** A loopback address that reaches it. */
+  readonly host: string;
+  readonly protocol: 'http' | 'https';
+  /** Only a path: no query, and never another host. */
+  readonly path: string;
 }
-export interface TaskTerminalCreate {
-  readonly taskId: number;
-  readonly scriptId?: string;
-  /** False starts the user's ordinary shell without injecting command hooks. */
-  readonly shellIntegration?: boolean;
-  readonly size?: TaskTerminalSize;
-  readonly profile?: TaskTerminalProfile;
-  readonly protocol?: 1;
+/** The conversation that may see a terminal, or that opened it. */
+export interface TaskTerminalAgent {
+  /** What the agent calls this terminal. */
+  readonly handle: string;
+  readonly sessionId: number;
+  readonly state: 'asking' | 'starting' | 'running' | 'exited' | 'stopped' | 'declined' | 'failed' | 'lost';
+  readonly keyboard: 'person' | 'agent';
+  /** It is the person's own terminal. */
+  readonly shared: boolean;
+  /** The exact command, while the person decides about it. */
+  readonly proposal: string | null;
+  readonly detail: string | null;
 }
-/** User-selected shell configuration. Never interpreted by an OS command shell. */
+export interface TaskTerminal extends TaskTerminalProgram {
+  readonly id: number;
+  readonly title: string;
+  /** What runs in it right now, to show instead of the title. */
+  readonly activity: string | null;
+  readonly status: 'starting' | 'idle' | 'running' | 'serving' | 'failed' | 'exited';
+  readonly alive: boolean;
+  /** Where it was started, and where its shell says it is now. */
+  readonly cwd: string;
+  readonly currentCwd: string | null;
+  readonly command: string | null;
+  readonly exitCode: number | null;
+  /** The first one is what the terminal is mainly about. */
+  readonly services: readonly TaskTerminalService[];
+  readonly canRerun: boolean;
+  /** Whether its shell says where commands begin and end. */
+  readonly integration: 'pending' | 'active' | 'disabled' | 'unsupported';
+  /** It printed something since anybody had it on screen. */
+  readonly unread: boolean;
+  readonly agent: TaskTerminalAgent | null;
+}
+export interface TaskTerminalScript {
+  readonly name: string;
+  /** What it is started with. */
+  readonly command: string;
+}
+export interface TaskTerminalList {
+  readonly terminals: readonly TaskTerminal[];
+  readonly limit: number;
+  /** Set on Windows, whose console xterm.js has to treat in its own way. */
+  readonly windowsBuild: number | null;
+  readonly scripts: readonly TaskTerminalScript[];
+}
+/** A shell the person chose. Never interpreted by another shell. */
 export interface TaskTerminalProfile {
   readonly executable: string;
   readonly args: readonly string[];
+  /** `null` removes a variable. */
   readonly env: Readonly<Record<string, string | null>>;
   readonly login: boolean;
 }
 export interface TaskTerminalPreferences {
   readonly profile: TaskTerminalProfile | null;
+  /** Whether what is typed may be drawn before the shell echoes it. */
   readonly prediction: 'auto' | 'off';
 }
-
-export interface TaskTerminalAttachment extends TaskTerminalTarget {
-  readonly attachmentId: string;
-}
-export interface TaskTerminalAttach extends TaskTerminalAttachment {
-  readonly generation: string | null;
-  readonly after: number;
-}
-export interface TaskTerminalStreamWrite extends TaskTerminalAttachment {
-  readonly generation: string;
-  readonly sequence: number;
-  readonly kind: 'text' | 'binary';
-  /** Binary input is a bounded latin-1 string, not UTF-8 text. */
-  readonly data: string;
-}
-export type TaskTerminalStreamPacket =
-  | { readonly type: 'output'; readonly delivery: number; readonly output: TaskTerminalOutput }
-  | { readonly type: 'snapshot'; readonly delivery: number; readonly terminal: TaskTerminal;
-      readonly sequence: number; readonly size: TaskTerminalSize; readonly data: string;
-      readonly first: boolean; readonly last: boolean }
-  | { readonly type: 'metadata'; readonly list: TaskTerminalList }
-  | { readonly type: 'input-ack'; readonly sequence: number }
-  | { readonly type: 'control'; readonly writable: boolean }
-  | { readonly type: 'closed'; readonly uncertain: boolean; readonly message: string };
-export type TaskTerminalStreamEvent = TaskTerminalAttachment & {
-  readonly scopeId: string;
-  readonly packet: TaskTerminalStreamPacket;
-};
-export interface TaskTerminalInput extends TaskTerminalTarget {
-  readonly generation: string;
-  readonly data: string;
-}
-export interface TaskTerminalResize extends TaskTerminalTarget {
-  readonly generation: string;
-  readonly cols: number;
-  readonly rows: number;
-}
-export type TaskTerminalAction = TaskTerminalTarget & { readonly generation: string } & (
-  | { readonly type: "share-read" | "share-input"; readonly sessionId: number }
-  | { readonly type: "interrupt" | "rerun" | "take-control" | "hand-back" | "unshare"; readonly sessionId?: never }
-);
-/** Browser owner receives the originating machine and port, never an output-supplied URL. */
-export interface TerminalBrowserIntent {
-  readonly scopeId: string;
+export interface TaskTerminalCreate {
   readonly taskId: number;
-  readonly terminalId: number;
-  readonly port: number;
+  /** Run this script of the project instead of a shell. */
+  readonly script?: string;
+  /** False starts the shell exactly as the person would. */
+  readonly integration?: boolean;
+  readonly size?: TaskTerminalSize;
+  readonly profile?: TaskTerminalProfile;
 }
+export type TaskTerminalOperation =
+  | { readonly type: 'interrupt' | 'rerun' | 'take-keyboard' | 'hand-back' | 'unshare' }
+  | { readonly type: 'share'; readonly sessionId: number; readonly typing: boolean }
+  /** About a command an agent asked to run. */
+  | { readonly type: 'decide'; readonly allow: boolean };
+export type TaskTerminalAction = TaskTerminalProgram & TaskTerminalOperation;
 
-/** Shell-reported metadata. Offsets refer to this process generation's output,
- * not screen rows; missing start hooks leave timing/start offsets null. */
-export interface TaskTerminalCommand {
-  readonly id: number;
-  readonly command: string | null;
-  readonly confidence: 'exact' | 'history' | 'unavailable';
-  readonly cwd: string | null;
-  readonly startedAt: number | null;
-  readonly finishedAt: number | null;
-  readonly durationMs: number | null;
-  readonly outputStart: number | null;
-  readonly outputEnd: number | null;
-  readonly exitCode: number | null;
-  readonly state: 'running' | 'completed' | 'interrupted';
-}
-export interface TaskTerminalCommandsRead extends TaskTerminalTarget {
+/** Which terminal to show, and what of it is on screen already. */
+export interface TaskTerminalShown extends TaskTerminalTarget {
   readonly generation: string | null;
-  /** Last immutable completed command ID, initially zero. */
+  /** Output up to this byte. */
   readonly after: number;
 }
-export interface TaskTerminalCommands extends TaskTerminalTarget {
-  readonly generation: string | null;
-  readonly commands: readonly TaskTerminalCommand[];
-  readonly current: TaskTerminalCommand | null;
-  readonly next: number;
-  readonly more: boolean;
-  readonly gap: boolean;
+/** What the engine tells a view. Offsets count the bytes of output of one program. */
+export type TaskTerminalFrame =
+  /** `data` was printed at `size`. It is empty when only the size or the prompt is new. */
+  | { readonly type: 'output'; readonly at: number; readonly size: TaskTerminalSize; readonly data: Uint8Array;
+      /** Commands whose output starts within `data`: id and offset. */
+      readonly commands: readonly (readonly [id: number, at: number])[];
+      /** Where the prompt ends, if what is typed at it may be drawn before its echo. */
+      readonly prompt: number | null }
+  /** `data` clears the view and draws the terminal as it is after the output up to `at`. */
+  | { readonly type: 'snapshot'; readonly at: number; readonly size: TaskTerminalSize; readonly data: Uint8Array }
+  | { readonly type: 'row'; readonly row: TaskTerminal }
+  /** Whether typing here reaches the program. */
+  | { readonly type: 'control'; readonly writable: boolean }
+  /** Input up to this one has reached the program's terminal. */
+  | { readonly type: 'accepted'; readonly sequence: number }
+  | { readonly type: 'refused'; readonly sequence: number; readonly code: string; readonly message: string }
+  /** The terminal was closed, or its program was started anew. The last frame. */
+  | { readonly type: 'closed' };
+/** What a view tells the engine. */
+export type TaskTerminalMessage =
+  /** Everything before this offset is on screen. */
+  | { readonly type: 'drawn'; readonly at: number }
+  /** `sequence` counts up from 1. With `binary`, each character stands for one byte. */
+  | { readonly type: 'input'; readonly sequence: number; readonly data: string; readonly binary?: true }
+  /** Only the view with the focus decides on the size. */
+  | { readonly type: 'resize'; readonly size: TaskTerminalSize }
+  /** The person turned to this view. */
+  | { readonly type: 'focus' };
+/** UTF-8 bytes in one input message. */
+export const TASK_TERMINAL_INPUT_BYTES = 64 * 1024;
+
+/** One live view. The bytes pass through the main process untouched. */
+export interface TaskTerminalView {
+  send(message: TaskTerminalMessage): void;
+  /** What was sent before still arrives. */
+  close(): void;
+}
+
+/** A port of a terminal to open, never an address that a program printed. */
+export interface TerminalBrowserIntent extends TaskTerminalTarget {
+  readonly scopeId: string;
+  readonly port: number;
 }

@@ -15,15 +15,14 @@ import { WindowVisibilityService } from '../shell/window-visibility.service';
 export class WorkspaceTaskSetupComponent {
   readonly task = input.required<WorkspaceTask>();
   readonly busy = input(false);
-  readonly paused = input(false);
   readonly uncertain = input(false);
   readonly error = input<string | null>(null);
   readonly retryRequested = output<WorkspaceTaskRecovery | undefined>();
   readonly refreshRequested = output<void>();
   readonly closeRequested = output<void>();
 
-  /** A setup that is still moving; paused polling must not look alive. */
-  protected readonly live = computed(() => this.task().state === 'preparing' && !this.paused() && !!this.task().setupStep);
+  /** A setup that is still moving. */
+  protected readonly live = computed(() => this.task().state === 'preparing' && !!this.task().setupStep);
   // Elapsed time is observed locally: remote clocks may differ from this one.
   private readonly stepKey = computed(() => `${this.task().id}/${this.task().state}/${this.task().setupStep ?? ''}`);
   private readonly stepSince = linkedSignal({ source: this.stepKey, computation: () => Date.now() });

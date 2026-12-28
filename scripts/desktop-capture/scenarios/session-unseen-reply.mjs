@@ -46,6 +46,7 @@ export default async function* (capture) {
       viewport.scrollTop = Math.max(200, viewport.scrollHeight - viewport.clientHeight - 500);
       viewport.dispatchEvent(new window.Event('scroll'));
     });
+    await capture.settle();
     const at = `2026-11-14T13:${theme === 'light' ? '00' : '01'}:00.000Z`;
     await capture.component('ex-connected-workspace-demo', (c, at) => c.fixture.completeUnseen(101, at), at);
     await capture.component('ex-machine-workspace', c => c.store.refresh());

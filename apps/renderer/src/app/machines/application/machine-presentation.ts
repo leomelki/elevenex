@@ -15,8 +15,7 @@ export function localMachine(status: BackendStatus, name: string): Machine {
     case 'ready': return { ...base, conn: 'live', status: 'Ready to work' };
     case 'failed': return { ...base, conn: 'fail', last: status.message, error: { step: failureStep(status.message) } };
     case 'stopped': case 'stopping': return { ...base, conn: 'idle', last: 'Engine stopped · open to restart' };
-    case 'downloading': return { ...base, conn: 'idle', busy: { step: 'Downloading the engine', progress: progress(status.receivedBytes, status.totalBytes), meta: `${(status.receivedBytes / 1024 / 1024).toFixed(1)} MB` } };
-    default: return { ...base, conn: 'idle', busy: { step: status.phase === 'extracting' ? 'Installing the engine' : status.phase === 'starting' ? 'Starting Elevenex' : 'Checking the engine' } };
+    case 'starting': return { ...base, conn: 'idle', busy: { step: 'Starting Elevenex' } };
   }
 }
 
@@ -99,16 +98,6 @@ export function machineCards(machines: readonly Machine[], preferred: string | n
     return { ...machine, alternateId: peer.id, linkedOnline,
       last: machine.conn === 'idle' && !machine.busy ? (linkedOnline ? 'Online via Connect' : 'Connect offline') : machine.last };
   });
-}
-
-export function engineSteps(status: BackendStatus): readonly ReadyStep[] {
-  const order = ['checking', 'downloading', 'extracting', 'starting', 'ready'];
-  const index = order.indexOf(status.phase);
-  return [
-    { id: 'checking', label: 'Check the engine' }, { id: 'downloading', label: 'Download the engine' },
-    { id: 'extracting', label: 'Install the engine' }, { id: 'starting', label: 'Start Elevenex' },
-  ].map((step, at) => ({ ...step, state: at < index ? 'done' : at === index ? 'active' : 'todo',
-    progress: step.id === 'downloading' && status.phase === 'downloading' ? progress(status.receivedBytes, status.totalBytes) : undefined }));
 }
 
 export function remoteEngineSteps(status: RemoteConnectionStatus): readonly ReadyStep[] {

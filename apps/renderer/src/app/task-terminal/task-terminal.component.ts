@@ -1,52 +1,33 @@
-import { AgentTerminalControlsComponent } from './agent-terminal-controls.component';
-import { TerminalShareMenuComponent, type TerminalShareAction } from './terminal-share-menu.component';
-import { TerminalStylePolicy } from "./terminal-style-nonce";
-import {
-  afterRenderEffect,
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  DestroyRef,
-  effect,
-  ElementRef,
-  inject,
-  input,
-  isDevMode,
-  linkedSignal,
-  output,
-  signal,
-  untracked,
-  viewChild,
-} from "@angular/core";
-import type { TaskTerminal, TaskTerminalAction, TerminalBrowserIntent, TaskTerminalPreferences } from "@elevenex/shared";
-import { TerminalViewComponent, type TerminalTab } from "../views";
-import { WindowVisibilityService } from '../shell/window-visibility.service';
-import { ButtonComponent, ToastComponent } from "../ui";
-import {
-  TaskTerminalStore,
-  type TerminalSelection,
-} from "./task-terminal.store";
-import { TerminalInputQueue } from "./terminal-input";
-import type { TerminalSurface } from "./terminal-surface";
-import { prepareTerminalFonts, terminalCellSize, type TerminalCellSize } from './terminal-metrics';
+import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, input, linkedSignal, output, signal, untracked, viewChild } from '@angular/core';
+import type { TaskTerminal, TaskTerminalOperation, TaskTerminalPreferences, TaskTerminalSize, TerminalBrowserIntent } from '@elevenex/shared';
+import type { Observable } from 'rxjs';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
-import { TerminalStreamAttachment } from './terminal-stream-attachment';
+import { WindowVisibilityService } from '../shell/window-visibility.service';
+import { ButtonComponent, ToastComponent } from '../ui';
+import { TerminalViewComponent, type TerminalTab } from '../views';
+import { AgentTerminalControlsComponent } from './agent-terminal-controls.component';
+import { TaskTerminalStore, type TerminalSelection } from './task-terminal.store';
+import { TerminalConnection } from './terminal-connection';
+import { prepareTerminalFonts, terminalCellSize, type TerminalCellSize } from './terminal-metrics';
+import { TerminalShareMenuComponent } from './terminal-share-menu.component';
+import { TerminalStylePolicy } from './terminal-style-nonce';
+import type { TerminalSurface } from './terminal-surface';
 
-interface SurfaceEntry {
+/** A terminal that is or was on screen. What it shows survives being hidden. */
+interface Screen {
   readonly surface: TerminalSurface;
-  readonly input: TerminalInputQueue;
-  target: TerminalSelection;
-  terminal: TaskTerminal;
-  notice: string;
-  resizing: boolean;
-  reading?: Promise<void>;
-  outputRequested?: boolean;
-  desiredSize?: { cols: number; rows: number };
-  size?: string;
-  stream?: TerminalStreamAttachment;
-  streamReady?: boolean;
-  retries?: number;
+  readonly terminalId: number;
+  readonly taskId: number;
+  connection?: TerminalConnection;
+  /** The drawing of the last connection, which the next one goes on from. */
+  settled: Promise<void>;
+  /** What fits on screen. */
+  room?: TaskTerminalSize;
+  attempts: number;
 }
+/** Screens to keep. A terminal without one is drawn again by the engine. */
+const SCREENS = 8;
+
 export interface TerminalQuestion {
   readonly scopeId: string;
   readonly sessionId: number;
@@ -66,29 +47,28 @@ export interface TerminalBrowserState {
 }
 
 @Component({
-  selector: "ex-task-terminal",
+  selector: 'ex-task-terminal',
   providers: [TaskTerminalStore],
   imports: [TerminalViewComponent, ButtonComponent, ToastComponent, AgentTerminalControlsComponent, TerminalShareMenuComponent],
-  templateUrl: "./task-terminal.component.html",
-  styleUrl: "./task-terminal.component.css",
+  templateUrl: './task-terminal.component.html',
+  styleUrl: './task-terminal.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class TaskTerminalComponent {
-  readonly machineId = input("local");
-  readonly sessionId = input<number | null>(null);
-  /** Display name of the selected conversation for sharing labels. */
-  readonly sessionTitle = input("");
-  readonly link = input<(TerminalSelection & ({ readonly runId: string } | { readonly terminalId: number })) | null>(null);
-  readonly restoreOnly = input(false);
-  readonly restored = output<void>();
-  readonly linkHandled = output<void>();
-  private lastMachine = "";
-  private readonly started = signal(false);
+  readonly machineId = input('local');
   readonly selection = input<TerminalSelection | null>(null);
   readonly visible = input(false);
-  private readonly visibility = inject(WindowVisibilityService);
-  private readonly presenting = computed(() => this.visible() && !this.visibility.hidden());
   readonly available = input(true);
+  /** Tasks whose terminals the engine says have changed. */
+  readonly changes = input<Observable<number> | null>(null);
+  readonly sessionId = input<number | null>(null);
+  /** Display name of the selected conversation for sharing labels. */
+  readonly sessionTitle = input('');
+  /** A terminal to show, by the agent's name for it or by number. */
+  readonly link = input<(TerminalSelection & ({ readonly runId: string } | { readonly terminalId: number })) | null>(null);
+  readonly linkHandled = output<void>();
+  readonly restoreOnly = input(false);
+  readonly restored = output<void>();
   readonly askAvailable = input(false);
   /** External-browser handoff feedback belongs to the selected task/terminal. */
   readonly browserState = input<TerminalBrowserState | null>(null);
@@ -96,664 +76,364 @@ export class TaskTerminalComponent {
   readonly browserRequested = output<TerminalBrowserIntent>();
   readonly browserCopyRequested = output<TerminalBrowserIntent>();
   readonly lastClosed = output<void>();
+
   readonly store = inject(TaskTerminalStore);
-  private readonly styles = inject(TerminalStylePolicy);
   private readonly bridge = inject(ELEVENEX_BRIDGE);
+  private readonly styles = inject(TerminalStylePolicy);
+  private readonly visibility = inject(WindowVisibilityService);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly host = viewChild<ElementRef<HTMLElement>>('surface');
+
+  readonly current = this.store.current;
+  readonly notice = signal('');
+  private readonly presenting = computed(() => this.visible() && !this.visibility.hidden());
+  private readonly reachable = computed(() => this.available() && this.store.connected());
+  readonly searchResult = signal('');
+  readonly searchMatches = signal<number | null>(null);
+
+  private readonly screens = new Map<number, Screen>();
+  private attached?: Screen;
+  private attachedKey = '';
+  /** Counts attachments. Work for an earlier one is dropped. */
+  private epoch = 0;
+  private retry?: ReturnType<typeof setTimeout>;
   private focusOnAttach = false;
-  private minimizedFocusKey?: string;
-  private readonly host = viewChild<ElementRef<HTMLElement>>("surface");
-  private readonly surfaces = new Map<string, SurfaceEntry>();
-  private attached?: SurfaceEntry;
-  private attachmentKey = '';
-  private attachmentHost?: HTMLElement;
-  private readonly attachmentCounts = { attach: 0, detach: 0, streamAttach: 0, streamDetach: 0, retry: 0 };
-  private revision = 0;
-  private disposed = false;
-  private timer?: ReturnType<typeof setTimeout>;
-  readonly notice = signal("");
-  readonly animateTabs = signal(false);
-  private tabTask = "";
-  private openingTask = "";
-  private openingAttempted = false;
+  /** A minimized window gives the focus back to the terminal that had it. */
+  private focusedKey = '';
+
+  readonly preferences = signal<TaskTerminalPreferences>({ profile: null, prediction: 'auto' });
+  private preferencesRead?: Promise<void>;
+
   private readonly opening = signal(false);
+  private readonly startupPending = computed(() => this.visible() && this.reachable() && !this.current() && !this.store.error() &&
+    (this.opening() || this.store.loading() || this.store.busy()));
   private readonly startupDelayElapsed = signal(false);
+  protected readonly showStartup = computed(() => this.startupPending() && this.startupDelayElapsed());
   /** Measured xterm cell, so the startup skeleton occupies the cells the shell will paint. */
   protected readonly startupCell = signal<TerminalCellSize | undefined>(undefined);
-  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
-  readonly searchResult = signal("");
-  readonly searchMatches = signal<number | null>(null);
-  readonly preferences = signal<TaskTerminalPreferences>({ profile: null, prediction: 'auto' });
-  readonly prediction = computed(() => this.preferences().prediction === 'auto');
-  private preferencesScope = '';
-  private preferencesRead?: Promise<void>;
-  readonly current = this.store.current;
-  private readonly startupPending = computed(() =>
-    this.visible() && this.available() && this.store.connected() &&
-    !this.current() && !this.store.error() &&
-    (this.opening() || this.store.loading() || this.store.busy()),
-  );
-  protected readonly showStartup = computed(() => this.startupPending() && this.startupDelayElapsed());
-  private readonly protocolVersion = computed(() => this.store.snapshot()?.streamVersion);
-  readonly tabs = computed<readonly TerminalTab[]>(() =>
-    (this.store.snapshot()?.terminals ?? []).map((row) => {
-      const title = row.activityTitle ?? row.title;
-      const detail = row.agent ? title + ' · Conversation #' + row.agent.sessionId : title === row.title ? title : `${title} · ${row.title}`;
-      const browser = this.browserState();
-      const service = row.services?.find(service => service.port === row.port);
-      const host = service?.host ?? '127.0.0.1';
-      const url = row.port ? `${service?.protocol ?? row.protocol ?? 'http'}://${host.includes(':') ? `[${host}]` : host}:${row.port}${service?.path ?? '/'}` : undefined;
-      return {
-        id: String(row.id),
-        title: row.port ? `${title} :${row.port}` : title,
-        tip: `${detail} · ${row.status}${row.status === "exited" ? " · shell exited" : ""}`,
-        cwd: row.currentCwd ?? row.cwd,
-        branch: row.branch,
-        cmd: row.command,
-        status:
-          row.status === "unavailable" || row.status === "exited" ||
-          (row.status === 'running' && row.shellIntegration !== undefined && row.shellIntegration !== 'active')
-            ? "idle"
-            : row.status,
-        ...(row.port ? { port: row.port } : {}),
-        ...(url ? { url } : {}),
-        ...(browser?.terminalId === row.id && (browser.port === undefined || browser.port === row.port) ? { browser } : {}),
-        unread:
-          row.id !== this.store.active() &&
-          row.sequence > (this.store.seen().get(row.id) ?? 0),
-      };
-    }),
-  );
+
+  readonly animateTabs = signal(false);
+  readonly tabs = computed<readonly TerminalTab[]>(() => (this.store.snapshot()?.terminals ?? []).map(row => this.tab(row)));
+  protected readonly scripts = computed(() => (this.store.snapshot()?.scripts ?? []).map(({ name, command }) => ({ id: name, name, cmd: command })));
   readonly failure = computed(() => {
     const row = this.current();
-    return row?.status === "failed" && row.exitCode !== null
-      ? { code: row.exitCode, cmd: row.command || row.title }
-      : null;
+    return row?.status === 'failed' && row.exitCode !== null && row.agent?.state !== 'lost' ? { code: row.exitCode, cmd: row.command ?? row.title } : null;
   });
-  readonly disabled = computed(
-    () =>
-      !this.available() ||
-      !this.store.connected() ||
-      this.store.busy() ||
-      this.store.loading() ||
-      (this.opening() && !this.current()),
-  );
-  /** A live private shell, or one already shared, can be offered to the selected conversation. */
+  readonly disabled = computed(() => !this.reachable() || this.store.busy() || this.store.loading() || this.opening() && !this.current());
+  /** A person's own live terminal can be offered to the selected conversation. */
   readonly shareTarget = computed(() => {
     const terminal = this.current(), sessionId = this.sessionId();
-    if (!terminal?.alive || !sessionId || !this.store.snapshot()?.agentSharing) return null;
-    return !terminal.agent || terminal.agent.shared ? { terminal, sessionId } : null;
+    return terminal?.alive && sessionId && (!terminal.agent || terminal.agent.shared) ? { terminal, sessionId } : null;
   });
+
   constructor() {
+    this.showStartupLater();
+    this.followSelection();
+    this.followLink();
+    this.openOnce();
+    this.followCurrent();
+    inject(DestroyRef).onDestroy(() => {
+      this.detach();
+      this.forgetScreens(() => true);
+    });
+  }
+
+  private tab(row: TaskTerminal): TerminalTab {
+    const title = row.activity ?? row.title, service = row.services[0], browser = this.browserState();
+    const detail = row.agent ? `${title} · Conversation #${row.agent.sessionId}` : title === row.title ? title : `${title} · ${row.title}`;
+    return {
+      id: String(row.id), title: service ? `${title} :${service.port}` : title,
+      tip: `${detail} · ${row.alive || row.status === 'starting' ? row.status : row.exitCode === null ? 'ended' : 'exited with ' + row.exitCode}`,
+      cwd: row.currentCwd ?? row.cwd, ...(row.command ? { cmd: row.command } : {}),
+      // Without its shell's word, "running" would be shown at an empty prompt as well.
+      status: row.agent?.state === 'asking' ? 'attention' : row.status === 'starting' ? 'running' : row.status === 'exited' || row.status === 'running' && !row.agent && row.integration !== 'active' ? 'idle' : row.status,
+      ...(service ? { port: service.port, url: `${service.protocol}://${service.host.includes(':') ? `[${service.host}]` : service.host}:${service.port}${service.path}` } : {}),
+      ...(browser?.terminalId === row.id && (browser.port === undefined || browser.port === service?.port) ? { browser } : {}),
+      unread: row.unread && row.id !== this.store.active(),
+    };
+  }
+
+  private showStartupLater(): void {
     effect(onCleanup => {
       this.startupDelayElapsed.set(false);
       if (!this.startupPending()) return;
       let active = true;
       const timer = setTimeout(() => this.startupDelayElapsed.set(true), 150);
       // Measure during the reveal delay, after the bundled font is ready.
-      void prepareTerminalFonts().then(() => {
-        if (active) this.startupCell.set(terminalCellSize(this.element.nativeElement));
-      });
+      void prepareTerminalFonts().then(() => { if (active) this.startupCell.set(terminalCellSize(this.element.nativeElement)); });
       onCleanup(() => { active = false; clearTimeout(timer); });
     });
+  }
+
+  private followSelection(): void {
+    let machine = '';
+    // Nothing is read before the panel is opened for the first time.
+    const started = linkedSignal<boolean, boolean>({ source: this.visible, computation: (visible, previous) => visible || previous?.value === true });
     afterRenderEffect(() => {
-      const scope = this.store.selection()?.scopeId ?? '';
-      if (scope === this.preferencesScope) return;
-      this.preferencesScope = scope;
-      this.preferences.set({ profile: null, prediction: 'auto' });
-      if (scope) untracked(() => { this.preferencesRead = this.loadPreferences(scope); });
-    });
-    afterRenderEffect(() => {
-      const machine = this.machineId();
-      if (this.lastMachine !== machine) {
-        this.lastMachine = machine;
-        this.store.reset();
-        this.stopAttachment('machine-change');
-        for (const entry of this.surfaces.values()) this.disposeEntry(entry);
-        this.surfaces.clear();
-      }
-      if (this.visible()) this.started.set(true);
-      if (this.started()) {
-        const selected = this.selection(),
-          key = selected ? `${machine}:${selected.taskId}` : "";
-        if (key !== this.tabTask) {
-          this.tabTask = key;
-          this.animateTabs.set(false);
-        }
-        this.store.select(selected, this.presenting());
-      }
-    });
-    // A logical opening starts the first time this task is actually shown.
-    // Minimizing during that opening must neither cancel nor replay a create.
-    afterRenderEffect(onCleanup => {
-      const link = this.link(), target = this.store.selection();
-      if (!link || !this.presenting() || !this.available() || !this.store.connected() ||
-          link.scopeId !== target?.scopeId || link.taskId !== target.taskId) return;
-      let current = true;
-      onCleanup(() => { current = false; });
-      untracked(() => void this.store.readForOpening().then(ok => {
-        if (!current) return;
-        const row = this.store.snapshot()?.terminals.find(item => 'terminalId' in link ? item.id === link.terminalId : item.agent?.runId === link.runId);
-        if (row) this.store.active.set(row.id);
-        else if (ok) this.store.error.set('This terminal is no longer available.');
-        this.linkHandled.emit();
-      }));
-    });
-    effect(onCleanup => {
-      const state = this.current()?.agent?.state;
-      if (!this.presenting() || !this.available() || state !== 'pending_approval' && state !== 'starting') return;
-      const timer = setInterval(() => { if (!this.store.busy()) void this.store.refresh(); }, 1800);
-      onCleanup(() => clearInterval(timer));
-    });
-    const openedTask = linkedSignal<{ key: string; presenting: boolean }, string>({
-      source: () => {
-        const target = this.store.selection();
-        return { key: this.visible() && target ? `${this.machineId()}:${target.taskId}` : '', presenting: this.presenting() };
-      },
-      computation: ({ key, presenting }, previous) => presenting || previous?.value === key ? key : '',
-    });
-    afterRenderEffect((onCleanup) => {
-      const key = openedTask();
-      const available = this.available() && this.store.connected();
-      if (key !== this.openingTask) {
-        this.openingTask = key;
-        this.openingAttempted = false;
-      }
-      if (!key || !available || this.openingAttempted) return;
-      // One attempt per opening/task, never a mutation retry on poll or reconnect.
-      this.openingAttempted = true;
-      const controller = new AbortController();
-      this.opening.set(true);
-      onCleanup(() => {
-        controller.abort();
-        this.opening.set(false);
-      });
-      untracked(() => void this.open(controller.signal).finally(() => {
-        if (!controller.signal.aborted) this.opening.set(false);
-      }));
-    });
-    afterRenderEffect(() => {
-      const selection = this.store.selection(),
-        id = this.store.active(),
-        presenting = this.presenting(),
-        host = this.host()?.nativeElement,
-        terminal = this.current();
-      const surfaceKey = id && selection && terminal && (!terminal.agent || terminal.alive || terminal.agent.state === 'exited' || terminal.agent.state === 'stopped' && terminal.sequence > 0) && this.visible() && host
-        ? JSON.stringify([this.machineId(), selection.scopeId, selection.taskId, id,
-          terminal.generation, this.protocolVersion(), this.store.connected(), this.available()])
-        : '';
-      const key = presenting ? surfaceKey : '';
-      // Attachment work reads/writes metadata and seen cursors. Those are not
-      // lifetime dependencies: tracking them creates a detach/attach feedback loop.
+      const next = this.machineId(), selected = started() ? this.selection() : null;
       untracked(() => {
-        if (this.minimizedFocusKey !== surfaceKey) this.minimizedFocusKey = undefined;
-        if (key === this.attachmentKey && host === this.attachmentHost) {
-          if (this.attached && terminal) {
-            this.attached.terminal = terminal;
-            this.attached.surface.terminal.options.windowsPty = terminal.windowsPty;
-            this.attached.surface.setEnabled(this.canType(this.attached));
-          }
-          return;
+        if (machine !== next) {
+          machine = next;
+          this.detach();
+          this.forgetScreens(() => true);
+          this.store.reset();
         }
-        if (!presenting && surfaceKey && this.attachmentKey === surfaceKey &&
-            this.attached?.surface.terminal.textarea === document.activeElement) this.minimizedFocusKey = surfaceKey;
-        this.stopAttachment();
-        this.attachmentKey = key;
-        this.attachmentHost = host;
-        if (key && selection && terminal && host)
-          void this.attach(selection, terminal, host, this.revision);
+        if (this.store.selection()?.taskId !== selected?.taskId) this.animateTabs.set(false);
+        this.store.select(selected);
       });
     });
-    afterRenderEffect((onCleanup) => {
-      if (!this.store.snapshot() || this.animateTabs()) return;
+    afterRenderEffect(onCleanup => {
+      const target = this.store.selection(), changes = this.changes();
+      if (!target || !this.reachable()) return;
+      untracked(() => void this.store.refresh());
+      const subscription = changes?.subscribe(task => { if (task === target.taskId) void this.store.refresh(); });
+      onCleanup(() => subscription?.unsubscribe());
+    });
+    afterRenderEffect(() => {
+      const scope = this.store.selection()?.scopeId;
+      if (scope) untracked(() => { this.preferencesRead = this.readPreferences(scope); });
+    });
+    afterRenderEffect(onCleanup => {
+      const list = this.store.snapshot(), task = this.store.selection()?.taskId;
+      if (!list) return;
+      const there = new Set(list.terminals.map(row => row.id));
+      this.forgetScreens(screen => screen.taskId === task && !there.has(screen.terminalId));
+      if (this.animateTabs()) return;
+      // Tabs that were there from the start do not enter.
       const frame = requestAnimationFrame(() => this.animateTabs.set(true));
       onCleanup(() => cancelAnimationFrame(frame));
     });
-    afterRenderEffect(() => {
-      const snapshot = this.store.snapshot();
-      if (!snapshot) return;
-      const ids = new Set(snapshot.terminals.map((terminal) => terminal.id));
-      for (const [key, entry] of this.surfaces) {
-        if (
-          entry.target.taskId !== snapshot.taskId ||
-          ids.has(entry.terminal.id)
-        )
-          continue;
-        if (entry === this.attached) this.stopAttachment('terminal-removed');
-        this.disposeEntry(entry);
-        this.surfaces.delete(key);
-      }
-    });
-    inject(DestroyRef).onDestroy(() => {
-      this.disposed = true;
-      this.stopAttachment('destroyed');
-      for (const entry of this.surfaces.values()) this.disposeEntry(entry);
-      this.surfaces.clear();
+  }
+
+  private followLink(): void {
+    afterRenderEffect(onCleanup => {
+      const link = this.link(), target = this.store.selection();
+      if (!link || !this.presenting() || !this.reachable() || link.scopeId !== target?.scopeId || link.taskId !== target.taskId) return;
+      let wanted = true;
+      onCleanup(() => { wanted = false; });
+      untracked(() => void this.store.refresh().then(read => {
+        if (!wanted) return;
+        const row = this.store.snapshot()?.terminals.find(row => 'terminalId' in link ? row.id === link.terminalId : row.agent?.handle === link.runId);
+        if (row) this.store.active.set(row.id);
+        else if (read) this.store.error.set('This terminal is no longer available.');
+        this.linkHandled.emit();
+      }));
     });
   }
-  private stopAttachment(reason = 'effect/identity'): void {
-    this.revision++;
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    if (this.attachmentKey) this.diagnoseAttachment('detach', reason);
-    this.attachmentKey = '';
-    this.attachmentHost = undefined;
-    if (this.attached) {
-      this.store.markSeen(this.attached.terminal.id, this.attached.surface.sequence);
-      if (this.attached.stream) {
-        this.diagnoseAttachment('streamDetach', reason);
-        this.attached.reading = this.attached.stream.settled();
-        this.attached.stream.dispose(); this.attached.stream = undefined;
-      }
-      this.attached.streamReady = false;
-      this.attached.input.discard();
-      this.attached.desiredSize = undefined;
-      this.attached.size = undefined;
-      this.attached.surface.detach();
-    }
-    this.attached = undefined;
-  }
-  private async attach(
-    target: TerminalSelection,
-    terminal: TaskTerminal,
-    host: HTMLElement,
-    revision: number,
-  ): Promise<void> {
-    const key = `${target.taskId}:${terminal.id}`;
-    let entry = this.surfaces.get(key);
-    if (!entry) {
-      const { TerminalSurface, prepareTerminalFonts } =
-        await import("./terminal-surface");
-      await prepareTerminalFonts();
-      if (this.disposed || revision !== this.revision) return;
-      const surface = new TerminalSurface(
-        (data) => {
-          const active = this.surfaces.get(key);
-          if (active && active === this.attached && this.canType(active))
-            return active.input.push(data);
-          return false;
-        },
-        (cols, rows) => {
-          const active = this.surfaces.get(key);
-          if (active && active === this.attached) {
-            active.desiredSize = { cols, rows };
-            void this.resize(active);
-          }
-        },
-        () => this.styles.retain(),
-        {
-          binary: data => {
-            const active = this.surfaces.get(key);
-            if (active && active === this.attached && active.stream && this.canType(active)) active.input.push(data, 'binary');
-          },
-          focused: () => this.surfaces.get(key)?.stream?.focus(),
-        },
-      );
-      const input = new TerminalInputQueue(
-        async (data, target, kind) => {
-          const entry = this.surfaces.get(key);
-          if (entry && (entry.target.scopeId !== target.scopeId || entry.target.taskId !== target.taskId)) return false;
-          if (entry?.stream) return entry.stream.input(data, target.generation, kind);
-          if (kind === 'binary') return false;
-          const reply = await this.store.input(
-            target,
-            target.terminalId,
-            target.generation,
-            data,
-          );
-          const active = this.surfaces.get(key);
-          if (reply.ok && active === this.attached && active) {
-            active.outputRequested = true;
-            if (!active.reading) {
-              clearTimeout(this.timer);
-              this.timer = setTimeout(() => void this.pump(active, this.revision), 0);
-            }
-          }
-          if (!reply.ok) active?.surface.localEcho.suspend();
-          return reply.ok;
-        },
-        (message) => {
-          const active = this.surfaces.get(key);
-          if (!active) return;
-          active.surface.localEcho.suspend();
-          active.notice = message;
-          if (active === this.attached) this.notice.set(message);
-        },
-      );
-      entry = {
-        surface,
-        input,
-        target,
-        terminal,
-        notice: "",
-        resizing: false,
-      };
-    }
-    if (this.disposed || revision !== this.revision) return;
-    if (entry.target.scopeId !== target.scopeId) {
-      entry.size = undefined;
-    }
-    entry.target = target;
-    entry.terminal = terminal;
-    if (terminal.generation)
-      entry.input.bind({ ...target, terminalId: terminal.id, generation: terminal.generation });
-    this.surfaces.delete(key);
-    this.surfaces.set(key, entry);
-    while (this.surfaces.size > 8) {
-      const oldest = this.surfaces.keys().next().value!;
-      this.disposeEntry(this.surfaces.get(oldest)!);
-      this.surfaces.delete(oldest);
-    }
-    this.attached = entry;
-    this.diagnoseAttachment('attach', 'effect/lifetime');
-    this.notice.set(entry.notice);
-    entry.surface.attach(host, this.canType(entry), true);
-    entry.surface.terminal.options.windowsPty = terminal.windowsPty;
-    entry.surface.localEcho.setEnabled(this.prediction());
-    const restoreFocus = this.minimizedFocusKey === this.attachmentKey && document.activeElement === document.body;
-    this.minimizedFocusKey = undefined;
-    if ((this.focusOnAttach || restoreFocus) && this.available()) {
-      this.focusOnAttach = false;
-      entry.surface.focus();
-    }
-    if (this.store.connected() && this.available()) {
-      if (this.store.snapshot()?.streamVersion === 1) void this.startStream(entry, revision);
-      else { entry.surface.setServerProtocol(false); void this.pump(entry, revision); }
-    }
-  }
-  private async startStream(entry: SurfaceEntry, revision: number): Promise<void> {
-    await entry.reading;
-    if (this.disposed || revision !== this.revision || entry !== this.attached || entry.stream) return;
-    const stream = new TerminalStreamAttachment(this.bridge, entry.target.scopeId, {
-      taskId: entry.target.taskId, terminalId: entry.terminal.id, generation: entry.surface.generation, after: entry.surface.sequence,
-    }, entry.surface, {
-      inputIdle: () => entry.input.idle,
-      terminal: terminal => {
-        if (entry !== this.attached || revision !== this.revision || entry.stream !== stream) return;
-        entry.terminal = terminal;
-        entry.surface.terminal.options.windowsPty = terminal.windowsPty;
-        if (terminal.generation) entry.input.bind({ ...entry.target, terminalId: terminal.id, generation: terminal.generation });
-        this.store.acceptStreamTerminal(entry.target, terminal);
+
+  /** Showing a task without terminals opens one: once each time the panel is
+   * opened, and once more if the engine that had them was replaced. */
+  private openOnce(): void {
+    const opened = linkedSignal<{ key: string; presenting: boolean }, string>({
+      source: () => {
+        const target = this.store.selection();
+        return { key: this.visible() && target ? `${target.scopeId}:${target.taskId}` : '', presenting: this.presenting() };
       },
-      metadata: value => {
-        if (entry === this.attached && revision === this.revision && entry.stream === stream)
-          this.store.acceptStreamMetadata(entry.target, value);
-      },
-      changed: () => {
-        if (entry !== this.attached || revision !== this.revision || entry.stream !== stream) return;
-        entry.surface.setEnabled(this.canType(entry));
-        if (stream.ready && !entry.streamReady) {
-          clearTimeout(this.timer); this.timer = undefined;
-          entry.size = undefined; entry.retries = 0; entry.surface.fit();
-          entry.notice = ''; this.notice.set('');
-          if (entry.surface.terminal.element?.contains(document.activeElement)) stream.focus();
-        }
-        entry.streamReady = stream.ready;
-      },
-      interrupted: () => {
-        if (entry !== this.attached || revision !== this.revision || entry.stream !== stream) return;
-        this.diagnoseAttachment('retry', 'stream/interrupted');
-        this.diagnoseAttachment('streamDetach', 'stream/interrupted');
-        entry.reading = stream.settled();
-        entry.stream = undefined; entry.streamReady = false;
-        entry.input.discard();
-        entry.notice = 'Terminal connection lost. Reconnecting…';
-        this.notice.set(entry.notice);
-        entry.surface.setEnabled(false);
-        void this.store.refresh();
-        clearTimeout(this.timer);
-        this.timer = setTimeout(() => {
-          this.timer = undefined;
-          void this.startStream(entry, revision);
-        }, Math.min(15000, 500 * 2 ** Math.min(5, entry.retries ?? 0)));
-        entry.retries = (entry.retries ?? 0) + 1;
-      },
+      computation: ({ key, presenting }, previous) => presenting || previous?.value === key ? key : '',
     });
-    entry.stream = stream;
-    this.diagnoseAttachment('streamAttach', entry.retries ? 'stream/retry' : 'effect/lifetime');
-    await stream.start();
-  }
-  private diagnoseAttachment(action: keyof TaskTerminalComponent['attachmentCounts'], reason: string): void {
-    if (!isDevMode()) return;
-    this.attachmentCounts[action]++;
-    // Identity/counters only: never log terminal output, commands or input.
-    console.debug('Terminal attachment:', { key: this.attachmentKey, attachmentId: this.attached?.stream?.target.attachmentId,
-      action, reason, ...this.attachmentCounts });
-  }
-  private canType(entry: SurfaceEntry): boolean {
-    return (
-      this.available() &&
-      this.store.connected() &&
-      entry.terminal.alive && (!entry.terminal.agent || entry.terminal.agent.control === 'human' || entry.terminal.agent.shared === true && entry.terminal.agent.control === 'command') &&
-      !!entry.terminal.generation &&
-      (this.store.snapshot()?.streamVersion !== 1 || entry.stream?.ready === true)
-    );
-  }
-  private async pump(entry: SurfaceEntry, revision: number): Promise<void> {
-    // A detached xterm write can still be drawing. Finish its cursor update
-    // before a new attachment reads, otherwise the same bytes can render twice.
-    await entry.reading;
-    if (this.disposed || revision !== this.revision) return;
-    const reading = this.readOutput(entry, revision);
-    entry.reading = reading;
-    try {
-      await reading;
-    } finally {
-      if (entry.reading === reading) entry.reading = undefined;
-    }
-  }
-  private async readOutput(entry: SurfaceEntry, revision: number): Promise<void> {
-    let more = false;
-    entry.outputRequested = false;
-    const inputRevision = entry.surface.localEcho.inputRevision;
-    const inputIdle = entry.input.idle;
-    try {
-      const reply = await this.store.read(
-        entry.target,
-        entry.terminal.id,
-        entry.surface.generation,
-        entry.surface.sequence,
-      );
-      if (this.disposed || revision !== this.revision) return;
-      if (!reply) {
-        entry.surface.localEcho.suspend();
-        this.timer = setTimeout(() => void this.pump(entry, revision), 1000);
-        return;
-      }
-      entry.terminal = reply.terminal;
-      if (reply.generation)
-        entry.input.bind({ ...entry.target, terminalId: entry.terminal.id, generation: reply.generation });
-      else entry.input.discard();
-      if (reply.gap) {
-        const firstAttach = entry.surface.generation === null;
-        const changed =
-          !firstAttach && entry.surface.generation !== reply.generation;
-        entry.surface.reset();
-        entry.size = undefined;
-        entry.surface.fit();
-        if (changed || reply.from > 0) {
-          entry.notice = changed
-            ? "The terminal process changed. Earlier output is unavailable."
-            : "Earlier output expired. Showing the retained output window.";
-          this.notice.set(entry.notice);
-        }
-      }
-      await entry.surface.write(reply.data, reply.size, reply.more, reply.commandStarts, reply.from);
-      entry.surface.generation = reply.generation;
-      entry.surface.sequence = reply.next;
-      if (this.disposed || revision !== this.revision) return;
-      entry.surface.localEcho.reconcile(reply.inputPreview?.prompt, inputRevision, inputIdle, reply.data.length > 0);
-      this.store.markSeen(entry.terminal.id, reply.next);
-      entry.surface.setEnabled(this.canType(entry));
-      more = reply.more;
-    } catch {
-      entry.surface.localEcho.suspend();
-      if (revision === this.revision)
-        this.notice.set(
-          "Connection interrupted. Reattaching does not replay input.",
-        );
-    }
-    if (!this.disposed && revision === this.revision)
-      this.timer = setTimeout(
-        () => void this.pump(entry, revision),
-        more || entry.outputRequested ? 0 : 100,
-      );
-  }
-  private async resize(entry: SurfaceEntry): Promise<void> {
-    if (entry.resizing || !entry.terminal.generation || !entry.terminal.alive ||
-        (this.protocolVersion() === 1 && !entry.stream?.ready)) return;
-    entry.resizing = true;
-    try {
-      while (entry.desiredSize && !this.disposed && entry === this.attached && entry.terminal.alive &&
-          (this.protocolVersion() !== 1 || entry.stream?.ready)) {
-        const size = entry.desiredSize;
-        entry.desiredSize = undefined;
-        const key = `${entry.target.scopeId}:${entry.terminal.generation}:${size.cols}:${size.rows}`;
-        if (key === entry.size) continue;
-        if (entry.stream) await entry.stream.resize(size.cols, size.rows);
-        else await this.store.resize(
-          entry.target,
-          entry.terminal.id,
-          entry.terminal.generation,
-          size.cols,
-          size.rows,
-        );
-        entry.size = key;
-      }
-    } catch {
-      /* Output reconciliation will restore the next attachment's size. */
-    } finally {
-      entry.resizing = false;
-      if (entry.desiredSize && !this.disposed && entry === this.attached && entry.terminal.alive &&
-          (this.protocolVersion() !== 1 || entry.stream?.ready))
-        void this.resize(entry);
-    }
-  }
-  interrupt(id: string): void {
-    const entry = this.attached;
-    if (entry?.terminal.id === Number(id) && this.canType(entry))
-      entry.input.push("\x03");
-  }
-  async create(scriptId?: string, opening?: AbortSignal): Promise<void> {
-    const target = this.store.selection(), host = this.host()?.nativeElement;
-    let size;
-    if (host && this.store.snapshot()?.streamVersion === 1) {
-      await this.preferencesRead;
-      const { prepareTerminalFonts, initialTerminalSize } = await import('./terminal-surface');
-      await prepareTerminalFonts();
-      size = initialTerminalSize(host);
-    }
-    if (this.disposed || opening?.aborted || target?.scopeId !== this.store.selection()?.scopeId || target?.taskId !== this.store.selection()?.taskId) return;
-    // Automatic startup may finish after the user has moved on to another control.
-    if (!opening) this.focusOnAttach = true;
-    await this.store.create(scriptId, true, size, this.preferences().profile ?? undefined);
-    if (!opening) requestAnimationFrame(() => this.attached?.surface.focus());
+    let last = '', tried = false;
+    afterRenderEffect(onCleanup => {
+      const key = opened(), reachable = this.reachable();
+      if (key !== last) { last = key; tried = false; }
+      if (!key || !reachable || tried) return;
+      tried = true;
+      const controller = new AbortController();
+      onCleanup(() => { controller.abort(); this.opening.set(false); });
+      untracked(() => {
+        this.opening.set(true);
+        void this.open(controller.signal).finally(() => { if (!controller.signal.aborted) this.opening.set(false); });
+      });
+    });
   }
   private async open(signal: AbortSignal): Promise<void> {
-    const restoring = this.restoreOnly();
-    const targeted = !!this.link() || restoring;
-    const refreshed = await this.store.readForOpening();
+    const restoring = this.restoreOnly(), linked = !!this.link();
+    const read = await this.store.refresh();
     if (restoring && !signal.aborted) this.restored.emit();
-    if (
-      targeted || signal.aborted || !refreshed || this.store.busy() || this.store.error() ||
-      this.store.snapshot()?.terminals.length !== 0
-    ) return;
+    if (restoring || linked || !read || signal.aborted || this.store.busy() || this.store.snapshot()?.terminals.length) return;
     await this.create(undefined, signal);
   }
-  share(terminal: TaskTerminal, sessionId: number, type: TerminalShareAction): Promise<void> {
-    return this.store.action(terminal.id, type, type === 'unshare' ? undefined : sessionId);
+
+  private followCurrent(): void {
+    afterRenderEffect(() => {
+      const row = this.current(), host = this.host()?.nativeElement, target = this.store.selection();
+      const visibleKey = row && host && target && this.visible() && this.reachable() ? `${target.scopeId}:${row.id}:${row.generation}` : '';
+      const key = this.presenting() ? visibleKey : '';
+      // Attaching reads and writes the rows, which must not attach it anew.
+      untracked(() => {
+        if (this.focusedKey !== visibleKey) this.focusedKey = '';
+        if (key === this.attachedKey) return;
+        if (!key && visibleKey && this.attached?.surface.terminal.textarea === document.activeElement) this.focusedKey = visibleKey;
+        this.detach();
+        this.attachedKey = key;
+        if (key && row && host && target) void this.attach(row, target, host);
+      });
+    });
   }
-  async agentAction(terminal: TaskTerminal, type: TaskTerminalAction['type']): Promise<void> {
-    await this.store.action(terminal.id, type, type === 'share-input' ? terminal.agent?.sessionId : undefined);
-    const entry = this.attached, current = this.current();
-    if (type === 'take-control' && this.presenting() && entry && current?.id === terminal.id &&
-        current.generation === terminal.generation && current.agent?.control === 'human') {
-      entry.terminal = current;
-      entry.surface.setEnabled(this.canType(entry));
-      entry.surface.focus();
+
+  private detach(): void {
+    this.epoch++;
+    clearTimeout(this.retry);
+    this.attachedKey = '';
+    const screen = this.attached;
+    this.attached = undefined;
+    if (!screen) return;
+    this.disconnect(screen);
+    screen.surface.detach();
+  }
+  private disconnect(screen: Screen): void {
+    if (!screen.connection) return;
+    screen.settled = screen.connection.settled();
+    screen.connection.dispose();
+    screen.connection = undefined;
+  }
+  private forgetScreens(which: (screen: Screen) => boolean): void {
+    for (const [id, screen] of this.screens) {
+      if (!which(screen)) continue;
+      if (screen === this.attached) this.detach();
+      this.disconnect(screen);
+      screen.surface.dispose();
+      this.screens.delete(id);
     }
   }
+
+  private async attach(row: TaskTerminal, target: TerminalSelection, host: HTMLElement): Promise<void> {
+    const { epoch } = this;
+    let screen = this.screens.get(row.id);
+    if (!screen) {
+      const { TerminalSurface } = await import('./terminal-surface');
+      await prepareTerminalFonts();
+      if (epoch !== this.epoch) return;
+      screen = { surface: this.surface(TerminalSurface, row.id), terminalId: row.id, taskId: row.taskId, settled: Promise.resolve(), attempts: 0 };
+    }
+    this.screens.delete(row.id);
+    this.screens.set(row.id, screen);
+    if (this.screens.size > SCREENS) {
+      const oldest = this.screens.keys().next().value;
+      this.forgetScreens(screen => screen.terminalId === oldest);
+    }
+    this.attached = screen;
+    this.notice.set('');
+    const { surface } = screen, build = this.store.snapshot()?.windowsBuild;
+    if (build) surface.terminal.options.windowsPty = { backend: 'conpty', buildNumber: build };
+    surface.localEcho.setEnabled(this.preferences().prediction === 'auto');
+    surface.setEnded(!row.alive && row.status !== 'starting');
+    surface.attach(host);
+    const restore = this.focusedKey === this.attachedKey && document.activeElement === document.body;
+    this.focusedKey = '';
+    if (this.focusOnAttach || restore) { this.focusOnAttach = false; surface.focus(); }
+    screen.attempts = 0;
+    await this.connect(screen, target, epoch);
+  }
+  private surface(Surface: typeof TerminalSurface, id: number): TerminalSurface {
+    const screen = () => this.screens.get(id);
+    return new Surface(
+      data => screen()?.connection?.input(data) ?? false,
+      room => {
+        const shown = screen();
+        if (!shown) return;
+        shown.room = room;
+        shown.connection?.resize(room);
+      },
+      () => this.styles.retain(),
+      { binary: data => { screen()?.connection?.input(data, true); }, focused: () => screen()?.connection?.focus() },
+    );
+  }
+
+  private async connect(screen: Screen, target: TerminalSelection, epoch: number): Promise<void> {
+    // What the last connection brought is still being drawn, and counts.
+    await screen.settled;
+    if (epoch !== this.epoch) return;
+    const { surface } = screen, current = () => epoch === this.epoch && screen.connection === connection;
+    const connection: TerminalConnection = new TerminalConnection(this.bridge, target.scopeId,
+      { taskId: target.taskId, terminalId: screen.terminalId, generation: surface.generation, after: surface.at }, surface, {
+        row: row => {
+          if (!current()) return;
+          screen.attempts = 0;
+          this.notice.set('');
+          surface.setEnded(!row.alive && row.status !== 'starting');
+          this.store.accept(row);
+        },
+        writable: writable => { if (current()) surface.setEnabled(writable); },
+        notice: message => { if (current()) this.notice.set(message); },
+        ended: lost => {
+          if (!current()) return;
+          this.disconnect(screen);
+          surface.setEnabled(false);
+          // It was closed or started anew, and the list knows which.
+          if (!lost) return void this.store.refresh();
+          if (screen.attempts) this.notice.set('Terminal connection lost. Reconnecting…');
+          this.retry = setTimeout(() => void this.connect(screen, target, epoch), Math.min(15_000, 250 * 2 ** screen.attempts++));
+        },
+      });
+    screen.connection = connection;
+    if (screen.room) connection.resize(screen.room);
+    if (surface.terminal.element?.contains(document.activeElement)) connection.focus();
+  }
+
+  async create(script?: string, opening?: AbortSignal): Promise<void> {
+    const target = this.store.selection(), host = this.host()?.nativeElement;
+    await this.preferencesRead;
+    const { initialTerminalSize } = await import('./terminal-surface');
+    await prepareTerminalFonts();
+    if (opening?.aborted || target !== this.store.selection()) return;
+    // A terminal that opens by itself may be late, and the person elsewhere by then.
+    if (!opening) this.focusOnAttach = true;
+    const size = host && initialTerminalSize(host), { profile } = this.preferences();
+    if (!await this.store.create({ ...(size ? { size } : {}), ...(script ? { script } : profile ? { profile } : {}) })) this.focusOnAttach = false;
+  }
+  private async readPreferences(scope: string): Promise<void> {
+    const reply = await this.bridge.taskTerminalPreferences(scope).catch(() => undefined);
+    if (!reply?.ok || this.store.selection()?.scopeId !== scope) return;
+    this.preferences.set(reply.value);
+    for (const { surface } of this.screens.values()) surface.localEcho.setEnabled(reply.value.prediction === 'auto');
+  }
+
+  interrupt(id: string): void {
+    const row = this.store.snapshot()?.terminals.find(row => row.id === Number(id));
+    if (row) void this.store.act(row, { type: 'interrupt' });
+  }
+  rerun(id: string): void {
+    const row = this.store.snapshot()?.terminals.find(row => row.id === Number(id));
+    if (row) void this.store.act(row, { type: 'rerun' });
+  }
+  async act(row: TaskTerminal, operation: TaskTerminalOperation): Promise<void> {
+    if (await this.store.act(row, operation) && operation.type === 'take-keyboard' && this.attached?.terminalId === row.id) this.attached.surface.focus();
+  }
   async close(id: string): Promise<void> {
-    if (this.disposed || !this.store.snapshot()?.terminals.some(row => row.id === Number(id))) return;
     const closing = this.store.close(Number(id));
-    // The store removes the tab immediately; process cleanup must not delay hiding the panel.
-    if (this.visible() && this.store.snapshot()?.terminals.length === 0)
-      this.lastClosed.emit();
+    if (this.visible() && this.store.snapshot()?.terminals.length === 0) this.lastClosed.emit();
     await closing;
   }
   selected(id: string): void {
-    this.focusOnAttach = true;
-    if (this.store.active() === Number(id) && this.attached && this.visible() && this.available()) {
-      this.focusOnAttach = false;
-      this.attached.surface.focus();
-    }
-    this.store.active.set(Number(id));
-    this.searchResult.set("");
+    this.searchResult.set('');
     this.searchMatches.set(null);
+    if (this.store.active() === Number(id)) this.attached?.surface.focus();
+    else {
+      this.focusOnAttach = true;
+      this.store.active.set(Number(id));
+    }
   }
   dismissNotice(): void {
-    if (this.attached) this.attached.notice = '';
     this.notice.set('');
     this.attached?.surface.focus();
   }
-  find(event: { query: string; backwards: boolean }): void {
-    const result = this.attached?.surface.search(event.query, event.backwards);
-    this.searchMatches.set(event.query && result ? result.matches : null);
-    this.searchResult.set(
-      event.query && result
-        ? result.matches === 0 ? "No results" : `${result.current} of ${result.matches}${result.matches === 1000 ? "+" : ""}`
-        : "",
-    );
+  find({ query, backwards }: { query: string; backwards: boolean }): void {
+    const found = this.attached?.surface.search(query, backwards), result = query ? found : undefined;
+    this.searchMatches.set(result ? result.matches : null);
+    this.searchResult.set(!result ? '' : result.matches ? `${result.current} of ${result.matches}${result.matches === 1000 ? '+' : ''}` : 'No results');
   }
+
   async ask(): Promise<void> {
-    const row = this.current(),
-      entry = this.attached;
-    const sessionId = this.sessionId();
-    if (!sessionId || !row || !entry || !this.askAvailable() || row.exitCode === null) return;
-    const scope = entry.target.scopeId;
-    let output: string;
-    if (entry.stream && row.generation) {
-      const reply = await this.bridge.taskTerminalContext(entry.target.scopeId, { taskId: row.taskId, terminalId: row.id, generation: row.generation });
-      if (!reply.ok || entry !== this.attached || entry.target.scopeId !== scope || this.current()?.generation !== row.generation || !this.askAvailable()) return;
-      output = reply.value;
-    } else {
-      entry.surface.localEcho.suspend();
-      await entry.surface.write('\x00');
-      if (entry !== this.attached) return;
-      output = entry.surface.context();
-    }
-    if (this.sessionId() !== sessionId || !this.askAvailable() || this.current()?.id !== row.id ||
-        this.current()?.generation !== row.generation || entry.target.scopeId !== scope) return;
-    this.question.emit({
-      sessionId,
-      scopeId: scope,
-      taskId: row.taskId,
-      command: row.command || row.title,
-      code: row.exitCode,
-      output,
-    });
-  }
-  private async loadPreferences(scope: string): Promise<void> {
-    let reply;
-    try { reply = await this.bridge.taskTerminalPreferences(scope); } catch { return; }
-    if (this.preferencesScope !== scope || this.disposed) return;
-    if (reply?.ok) {
-      this.preferences.set(reply.value);
-      for (const entry of this.surfaces.values()) entry.surface.localEcho.setEnabled(this.prediction());
-    }
+    const row = this.current(), target = this.store.selection(), sessionId = this.sessionId();
+    if (!row || !target || !sessionId || row.exitCode === null) return;
+    const { taskId, id: terminalId, generation } = row;
+    const reply = await this.bridge.taskTerminalContext(target.scopeId, { taskId, terminalId, generation }).catch(() => undefined);
+    if (!reply?.ok || target !== this.store.selection() || sessionId !== this.sessionId() || this.current()?.generation !== generation) return;
+    this.question.emit({ sessionId, scopeId: target.scopeId, taskId, command: row.command ?? row.title, code: row.exitCode, output: reply.value });
   }
   openPort(port: number, copy = false): void {
-    const target = this.selection(),
-      row = this.current();
-    if (target && row?.port === port)
-      (copy ? this.browserCopyRequested : this.browserRequested).emit({
-        scopeId: target.scopeId,
-        taskId: target.taskId,
-        terminalId: row.id,
-        port,
-      });
-  }
-  private disposeEntry(entry: SurfaceEntry): void {
-    entry.input.dispose();
-    entry.surface.dispose();
+    const target = this.store.selection(), row = this.current();
+    if (target && row?.services.some(service => service.port === port))
+      (copy ? this.browserCopyRequested : this.browserRequested).emit({ ...target, terminalId: row.id, port });
   }
 }

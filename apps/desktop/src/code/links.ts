@@ -13,7 +13,8 @@ interface LinkLease {
 interface ExternalGrant {
   readonly name: string;
   readonly path: string;
-  readonly fingerprint: string;
+  /** The engine's token for this place. It forgets it when it restarts. */
+  readonly grant: string;
   readonly type: 1 | 2;
 }
 type FileOperation = 'stat' | 'read' | 'directory';
@@ -45,16 +46,16 @@ export class CodeLinks {
       if ((type !== 1 && (literalFile || type !== 2)) || !isPosition(line) || !isPosition(column)) throw invalidResponse();
       if (raw['kind'] === 'workspace' && /^\/(?!\/)/.test(resolved) && !resolved.split('/').some(p => p === '.' || p === '..' || p.toLowerCase() === '.git'))
         return { kind: 'workspace', path: resolved, type, line, column };
-      const name = string(raw['name']), fingerprint = string(raw['fingerprint'], 64);
+      const name = string(raw['name']), grant = string(raw['grant'], 64);
       if (raw['kind'] !== 'external' || !name || name.includes('/') || name === '.' || name === '..' ||
-          !/^(\/|[a-z]:[\\/])/i.test(resolved) || !/^[a-f0-9]{64}$/.test(fingerprint)) throw invalidResponse();
-      return { kind: 'external', path: resolved, name, fingerprint, type, line, column };
+          !/^(\/|[a-z]:[\\/])/i.test(resolved) || !/^[a-f0-9]{64}$/.test(grant)) throw invalidResponse();
+      return { kind: 'external', path: resolved, name, grant, type, line, column };
     }, 30_000, this.signal);
   }
   grant(resource: ExternalGrant): string {
     for (const [id, existing] of this.grants) {
-      if (existing.path === resource.path && existing.fingerprint === resource.fingerprint) {
-        this.grants.delete(id); this.grants.set(id, existing); return id;
+      if (existing.path === resource.path && existing.type === resource.type) {
+        this.grants.delete(id); this.grants.set(id, resource); return id;
       }
     }
     const id = randomUUID();
@@ -73,11 +74,11 @@ export class CodeLinks {
     // The preview URL uses the virtual link path so relative URLs resolve
     // normally. A single-file grant has no authority over sibling assets.
     return {
-      current: () => this.grants.get(id) === grant,
+      current: () => this.grants.get(id)?.path === grant.path,
       relativePath: path => grant.type === 1
         ? path === root ? '/' : undefined
         : path.startsWith(root + '/') ? path.slice(root.length) : undefined,
-      read: (path, signal) => this.request(lease, grant, 'read', path, undefined, signal,
+      read: (path, signal) => this.request(lease, id, 'read', path, undefined, signal,
         value => Buffer.from(fileReadReply(value).content, 'base64'), 10_000),
     };
   }
@@ -88,20 +89,27 @@ export class CodeLinks {
     if (typeof id !== 'string' || !grant || typeof path !== 'string' || path.length > 4096 || !path.startsWith('/') ||
         grant.type === 1 && path !== '/' || after !== undefined && (typeof after !== 'string' || after.length > 4096))
       return new Response(null, { status: 404, headers });
-    const result = await this.request(lease, grant, operation, path, after, request.signal, value => reply(operation, value), 30_000);
-    if (!current() || this.grants.get(id) !== grant) return new Response(null, { status: 409, headers });
-    return result.ok ? Response.json(result.value, { headers })
-      : Response.json({ error: result.error.code }, { status: result.error.status ?? 503, headers });
+    const result = await this.request(lease, id, operation, path, after, request.signal, value => reply(operation, value), 30_000);
+    if (!current() || this.grants.get(id)?.path !== grant.path) return new Response(null, { status: 409, headers });
+    if (result.ok) return Response.json(result.value, { headers });
+    const { code, reason, message, status } = result.error;
+    return Response.json({ error: reason ?? code, ...(reason ? { message } : {}) }, { status: status ?? 503, headers });
   }
 
-  private request<T>(lease: LinkLease, grant: ExternalGrant, operation: FileOperation, path: string,
-    after: string | undefined, ownerSignal: AbortSignal, decode: (value: unknown) => T, timeout: number): Promise<BackendResult<T>> {
-    return this.client.execute(lease.windowId, lease.scopeId, null, false, async (endpoint, signal) => {
-      return decode(await requestBackendJson(endpoint, {
+  private async request<T>(lease: LinkLease, id: string, operation: FileOperation, path: string, after: string | undefined,
+    ownerSignal: AbortSignal, decode: (value: unknown) => T, timeout: number): Promise<BackendResult<T>> {
+    const ask = () => this.client.execute(lease.windowId, lease.scopeId, null, false, async (endpoint, signal) =>
+      decode(await requestBackendJson(endpoint, {
         path: '/api/code-workspaces/' + lease.taskId + '/link-' + operation, method: 'POST',
-        body: { identity: lease.generation, root: grant.path, fingerprint: grant.fingerprint, path, after },
+        body: { identity: lease.generation, grant: this.grants.get(id)?.grant, path, after },
         limit: operation === 'read' ? 12 * 1024 * 1024 : 256 * 1024,
-      }, signal));
-    }, timeout, AbortSignal.any([this.signal, ownerSignal]));
+      }, signal)), timeout, AbortSignal.any([this.signal, ownerSignal]));
+    const answer = await ask(), known = this.grants.get(id);
+    if (answer.ok || answer.error.reason !== 'link-expired' || !known) return answer;
+    // The engine was restarted. The person opened exactly this place before.
+    const again = await this.resolve(lease, known.path, known.type === 1);
+    if (!again.ok || again.value.kind !== 'external' || again.value.path !== known.path || again.value.type !== known.type) return answer;
+    if (this.grants.has(id)) this.grants.set(id, again.value);
+    return ask();
   }
 }

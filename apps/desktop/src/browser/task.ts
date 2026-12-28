@@ -8,7 +8,6 @@ import { TaskBrowserNetwork, type BrowserServerProxy } from './network';
 import type { BrowserAgentCommand, BrowserAgentState, BrowserElement, TaskBrowserCommand, TaskBrowserLayout, TaskBrowserState, TaskBrowserSurface, TaskBrowserStreamInput, TaskBrowserFrame } from '@elevenex/shared';
 import { shell, type BrowserWindow } from 'electron';
 import { requestBackendJson } from '../backend-client/transport';
-import { record } from './validation';
 import type { BackendClient } from '../backend-client/client';
 import type { RemoteManager } from '../remote/manager';
 import { BrowserPage } from './surface';
@@ -80,11 +79,7 @@ export class TaskBrowser implements DesktopBrowserHost {
   private readonly interactions = new BrowserInteractionController({
     changed: () => this.emit(), version: process.versions.chrome,
     authorize: async sessionId => {
-      const result = await this.client.execute(this.window.webContents.id, this.scopeId, null, false, async (endpoint, signal) => {
-        const value = record(await requestBackendJson(endpoint, { path: '/api/desktop-browser/authorize', method: 'POST', body: { taskId: this.taskId, sessionId } }, signal));
-        if (value['available'] !== true || value['taskId'] !== this.taskId || value['sessionId'] !== sessionId) throw new Error('Conversation is unavailable');
-      });
-      this.assertScope(); if (!result.ok) throw new Error('Cannot return browser control to this conversation');
+      if (!await this.mayHavePages(sessionId)) throw new Error('Cannot return browser control to this conversation');
     },
     tab: id => {
       const page = this.page(id), live = () => { this.assertScope(); if (this.pages.get(id) !== page) throw new Error('Tab replaced'); };
@@ -98,6 +93,14 @@ export class TaskBrowser implements DesktopBrowserHost {
     },
   });
   humanResults() { return this.interactions.results; }
+  watch(listener: () => void): () => void { this.observers.add(listener); return () => this.observers.delete(listener); }
+  /** Whether a conversation is open and part of this task. */
+  private async mayHavePages(sessionId: number): Promise<boolean> {
+    const result = await this.client.execute(this.window.webContents.id, this.scopeId, null, false,
+      (endpoint, signal) => requestBackendJson(endpoint, { path: `/api/desktop-browser/tasks/${this.taskId}/sessions/${sessionId}`, limit: 4096 }, signal));
+    this.assertScope();
+    return result.ok;
+  }
   private async openCodePage(sessionId: number, signal: AbortSignal) {
     this.assertScope(); signal.throwIfAborted();
     const page = this.create('agent', sessionId), ownership = page.lease.ownership;
@@ -318,13 +321,7 @@ export class TaskBrowser implements DesktopBrowserHost {
       }
       else if (input.kind === 'handoff') {
         const generation = page.lease.generation;
-        const authorized = await this.client.execute(this.window.webContents.id, this.scopeId, null, false, async (endpoint, signal) => {
-          const value = record(await requestBackendJson(endpoint, { path: '/api/desktop-browser/authorize', method: 'POST', body: { taskId: this.taskId, sessionId: input.sessionId } }, signal));
-          if (value['taskId'] !== this.taskId || value['sessionId'] !== input.sessionId || value['available'] !== true) throw new Error('Invalid browser session');
-          return true;
-        });
-        this.assertScope();
-        if (!authorized.ok || !this.selected() || this.pages.get(page.id) !== page || page.lease.generation !== generation) throw new Error('Browser control changed. Hand control back explicitly when ready.');
+        if (!await this.mayHavePages(input.sessionId) || !this.selected() || this.pages.get(page.id) !== page || page.lease.generation !== generation) throw new Error('Browser control changed. Hand control back explicitly when ready.');
         this.handBackGroup(page, input.sessionId); page.target = undefined; page.step = { n: 1, text: 'Waiting for a browser action' };
       }
       else if (input.kind === 'width') page.width = input.width;

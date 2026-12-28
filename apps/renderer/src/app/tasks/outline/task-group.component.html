@@ -170,7 +170,7 @@
       }
       @if (archive(); as history) {
         <ex-archived-sessions [id]="archiveId" [archive]="history" [open]="archiveExpanded" [selected]="selected()" [disabled]="archiveDisabled()"
-          (requested)="archivedSessionsRequested.emit($event)" (selectSession)="selectSession.emit($event)" (restoreRequested)="restoreRequested.emit($event)" />
+          (requested)="archivedSessionsRequested.emit()" (selectSession)="selectSession.emit($event)" (restoreRequested)="restoreRequested.emit($event)" />
       }
     </div></ex-fold
   >

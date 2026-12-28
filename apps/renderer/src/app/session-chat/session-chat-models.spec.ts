@@ -4,39 +4,11 @@ import { SessionChatModels } from './session-chat-models';
 
 const selection = { scopeId: 'remote-scope', taskId: 1, sessionId: 2 };
 function catalog(provider = 'codex'): BackendResult<SessionChatCatalog> {
-  return { ok: true, value: { provider, label: provider, models: [{ id: 'native', label: 'Native' }],
+  return { ok: true, value: { provider, label: provider, models: [{ id: 'native', label: 'Native', reasoningEfforts: [], supportsFastMode: false }],
     model: 'native', reasoning: null, fast: false, reasoningAvailable: false, fastAvailable: false, error: null } };
 }
 
 describe('selected harness model discovery', () => {
-  it('keeps current choices usable and lets manual reload supersede a slow open check', async () => {
-    const replies: ((value: BackendResult<SessionChatCatalog>) => void)[] = [];
-    const client = {
-      catalog: vi.fn(() => new Promise<BackendResult<SessionChatCatalog>>(resolve => replies.push(resolve))),
-      cancel: vi.fn(),
-    };
-    const models = new SessionChatModels(client);
-    const initial = models.load(selection, 'claude');
-    replies[0]!(catalog('claude'));
-    await initial;
-    const clock = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 11_000);
-    try {
-      models.checkOnOpen(selection, 'claude');
-      expect(models.loading()).toBe(false);
-      expect(models.value()?.models).toHaveLength(1);
-      const manual = models.load(selection, 'claude', true);
-      expect(client.cancel).toHaveBeenCalledTimes(1);
-      replies[2]!(catalog('claude'));
-      await manual;
-      replies[1]!({ ok: false, error: { code: 'transport', message: 'Old request' } });
-      await Promise.resolve();
-      expect(models.error()).toBe('');
-      expect(models.value()?.models).toHaveLength(1);
-    } finally {
-      clock.mockRestore();
-    }
-  });
-
   it('loads without starting a session, coalesces reads and uses an explicit refresh for retry', async () => {
     let finish!: (value: BackendResult<SessionChatCatalog>) => void;
     const client = { catalog: vi.fn(() => new Promise<BackendResult<SessionChatCatalog>>(resolve => { finish = resolve; })), cancel: vi.fn() };
@@ -56,6 +28,21 @@ describe('selected harness model discovery', () => {
     await retry;
     expect(models.value()?.models[0]?.id).toBe('native');
     expect(models.error()).toBe('');
+  });
+
+  it('is asked once for all conversations of a machine that use the same harness', async () => {
+    const client = { catalog: vi.fn(async (_scope: string, input: { provider: string }) => catalog(input.provider)), cancel: vi.fn() };
+    const models = new SessionChatModels(client);
+    models.show(selection, 'codex');
+    models.show({ ...selection, sessionId: 3 }, 'codex');
+    await vi.waitFor(() => expect(models.value()?.provider).toBe('codex'));
+    models.show({ ...selection, sessionId: 4 }, 'codex');
+    expect(models.value()?.provider).toBe('codex');
+    expect(client.catalog).toHaveBeenCalledTimes(1);
+    models.show({ ...selection, sessionId: 4 }, 'claude');
+    expect(models.value()).toBeNull();
+    models.show({ ...selection, scopeId: 'other' }, 'claude');
+    expect(client.catalog).toHaveBeenCalledTimes(3);
   });
 
   it('cancels on selection/scope change and rejects late results, even for the same provider', async () => {

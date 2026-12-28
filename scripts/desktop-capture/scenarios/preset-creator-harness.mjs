@@ -20,14 +20,14 @@ export default async function* (capture) {
   const codexOutside = async () => assert.equal(await capture.evaluate(() => document.querySelector('ex-agent-picker > button').getAttribute('aria-label').includes('Codex')), true);
   for (const theme of ['light', 'dark']) {
     await capture.theme(theme); await capture.viewport(1440, 960);
-    await capture.waitFor(() => !!document.querySelector('ex-session-chat .preset-heading > button:not(:disabled)'));
+    await capture.waitFor(() => !!document.querySelector('ex-session-chat .preset-heading > button:last-of-type:not(:disabled)'));
     const deepIndex = await capture.evaluate(() => [...document.querySelectorAll('ex-preset-picker ex-preset-card')].findIndex(card => card.textContent.includes('Deep work')));
-    await capture.click(`ex-preset-picker ex-preset-card:nth-child(${deepIndex + 1}) button`);
+    await capture.click(`ex-preset-picker .full .preset-tile:nth-child(${deepIndex + 1}) ex-preset-card button`);
     await capture.waitFor(() => document.querySelector('ex-agent-picker > button')?.getAttribute('aria-label').includes('Codex'));
     await capture.fill('ex-composer textarea', 'Keep this message while I choose the harness.');
-    await capture.evaluate(() => document.querySelector('ex-session-chat .preset-heading > button').scrollIntoView({ block: 'center' }));
+    await capture.evaluate(() => document.querySelector('ex-session-chat .preset-heading > button:last-of-type').scrollIntoView({ block: 'center' }));
     await capture.settle();
-    await capture.click('ex-session-chat .preset-heading > button'); await capture.waitFor(() => !!document.querySelector('.preset-creator'));
+    await capture.click('ex-session-chat .preset-heading > button:last-of-type'); await capture.waitFor(() => !!document.querySelector('.preset-creator'));
     await capture.waitFor(() => document.activeElement?.matches('.preset-creator [aria-label="Preset name"]'));
     await capture.fill('.preset-creator .identity input', 'Cross-harness review');
     await settle();
@@ -65,9 +65,9 @@ export default async function* (capture) {
     await codexOutside();
     assert.equal(await capture.evaluate(() => document.querySelector('ex-composer textarea').value), 'Keep this message while I choose the harness.');
     await capture.viewport(1440, 960); await capture.reducedMotion(false);
-    await capture.evaluate(() => document.querySelector('ex-session-chat .preset-heading > button').scrollIntoView({ block: 'center' }));
+    await capture.evaluate(() => document.querySelector('ex-session-chat .preset-heading > button:last-of-type').scrollIntoView({ block: 'center' }));
     await capture.settle();
-    await capture.click('ex-session-chat .preset-heading > button'); await capture.waitFor(() => !!document.querySelector('.preset-creator'));
+    await capture.click('ex-session-chat .preset-heading > button:last-of-type'); await capture.waitFor(() => !!document.querySelector('.preset-creator'));
     const name = theme === 'light' ? 'Claude review' : 'Claude implementation';
     await capture.fill('.preset-creator .identity input', name); await chooseHarness('Claude Code');
     await capture.waitFor(() => document.querySelector('.preset-creator .models [aria-selected="true"]')?.textContent.includes('Sonnet'));

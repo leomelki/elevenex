@@ -12,6 +12,7 @@ export default async function* (capture) {
     await capture.settle();
   };
   const owner = operation => capture.component('ex-terminal-rendering-demo', operation);
+  await capture.evaluate(() => { location.href = '/terminal-rendering'; });
   await capture.waitFor(() => document.querySelector('.terminal[data-ready=true]') && !document.querySelector('vite-error-overlay'));
 
   async function geometry() {
@@ -74,11 +75,11 @@ export default async function* (capture) {
     const retained = await owner(component => {
       const surface = component.surface, host = surface.terminal.element.parentElement;
       const canvas = surface.terminal.element.querySelector('.xterm-screen > canvas:last-of-type');
-      const context = canvas.getContext('webgl2'), before = surface.context();
+      const context = canvas.getContext('webgl2'), before = component.text();
       surface.detach();
       const released = context.isContextLost();
-      surface.attach(host, true);
-      return { released, sameOutput: surface.context() === before, selection: surface.terminal.getSelection() };
+      surface.attach(host); surface.setEnabled(true);
+      return { released, sameOutput: component.text() === before, selection: surface.terminal.getSelection() };
     });
     assert.deepEqual(retained, { released: true, sameOutput: true, selection: 'rounded' });
     await capture.settle();
@@ -101,7 +102,7 @@ export default async function* (capture) {
   await owner(component => component.surface.focus());
   await capture.press('y');
   assert.equal(await owner(component => component.input()), 'xxy');
-  assert((await owner(component => component.surface.context())).includes('box drawing'));
+  assert((await owner(component => component.text())).includes('box drawing'));
   yield { name: 'gpu-loss-fallback', selector: '.terminal[data-ready]' };
 
   // Find follows logical text even when the panel wraps it across physical rows.
@@ -111,7 +112,7 @@ export default async function* (capture) {
     const result = await owner(async component => {
       const surface = component.surface, terminal = surface.terminal;
       surface.reset();
-      await surface.write(' '.repeat(terminal.cols - 3) + 'needle');
+      await component.print(' '.repeat(terminal.cols - 3) + 'needle');
       const found = surface.search('needle');
       return { ...found, selected: terminal.getSelection() };
     });

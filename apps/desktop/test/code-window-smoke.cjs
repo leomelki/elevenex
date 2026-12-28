@@ -1,31 +1,42 @@
-// Production main/preload/router + a real disposable backend/task. Start that
-// backend and supply the normal development backend directory before running.
+// The built app on a real engine: an editor with unsaved text moves to a window of its
+// own, outlives the window it came from, and saves.
+//   ELEVENEX_DESKTOP_DEV_ENGINE=<elevenex-engine> ELEVENEX_CODE_SMOKE_CACHE=<folder with an
+//   installed editor> electron test/code-window-smoke.cjs
+const profile = require('./disposable-folder.cjs')('code-window');
 const { app, BrowserWindow } = require('electron');
 const assert = require('node:assert/strict');
-const { mkdtempSync } = require('node:fs');
-const { cp, mkdir, readFile, writeFile, rm } = require('node:fs/promises');
-const { join } = require('node:path');
-const { tmpdir } = require('node:os');
-const profile = mkdtempSync(join(tmpdir(), 'code-window-live-'));
-app.setPath('appData', profile);
+const { execFileSync } = require('node:child_process');
+const { mkdirSync, writeFileSync } = require('node:fs');
+const { cp, mkdir, readFile } = require('node:fs/promises');
+const { dirname, join } = require('node:path');
 const cache = process.env.ELEVENEX_CODE_SMOKE_CACHE;
-const workspace = process.env.ELEVENEX_CODE_TEST_WORKSPACE;
-const taskId = Number(process.env.ELEVENEX_CODE_TEST_TASK_ID);
-if (!cache || !workspace || !Number.isSafeInteger(taskId) || taskId < 1) throw new Error('Set ELEVENEX_CODE_SMOKE_CACHE (the verified runtime cache root), ELEVENEX_CODE_TEST_WORKSPACE and ELEVENEX_CODE_TEST_TASK_ID for a disposable task.');
-const deadline = setTimeout(() => { console.error('Production Code window deadline'); app.exit(1); }, 120_000);
+if (!cache) throw new Error('Set ELEVENEX_CODE_SMOKE_CACHE to a folder with an installed editor.');
+process.env.ELEVENEX_DESKTOP_DEV_ENGINE ??= join(dirname(require.resolve('../package.json')), '../engine/target/debug', process.platform === 'win32' ? 'elevenex-engine.exe' : 'elevenex-engine');
+process.env.ELEVENEX_TASK_APP_RUNTIME_DIR = profile;
+app.setPath('appData', profile);
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+const repository = join(profile, 'repository');
+mkdirSync(join(repository, 'src'), { recursive: true });
+writeFileSync(join(repository, 'src/workspace.ts'), 'export const first = 1;\n');
+for (const args of [['init', '-q', '-b', 'main'], ['config', 'user.name', 'Test'], ['config', 'user.email', 'test@example.com'], ['config', 'commit.gpgsign', 'false'], ['config', 'core.autocrlf', 'false'], ['add', '.'], ['commit', '-q', '-m', 'Begin']])
+  execFileSync('git', args, { cwd: repository, stdio: 'ignore' });
+const deadline = setTimeout(() => { console.error('Code window smoke deadline'); app.exit(1); }, 120_000);
 async function wait(check, message, ms = 30_000) {
   const end = Date.now() + ms;
-  while (Date.now() < end) { try { const result = await check(); if (result) return result; } catch { /* await live state */ } await new Promise(resolve => setTimeout(resolve, 40)); }
+  while (Date.now() < end) { try { const result = await check(); if (result) return result; } catch { /* It is not there yet. */ } await new Promise(resolve => setTimeout(resolve, 40)); }
   throw new Error(message);
 }
-// Optional disposable backend adapter; production still owns its scoped client.
-if (process.env.ELEVENEX_CODE_CAPTURE_ORIGIN) {
-  const { BackendManager } = require('../dist/backend/manager');
-  const version = process.env.ELEVENEX_CODE_TEST_BACKEND_SHA;
-  const ready = {phase:'ready',version,url:process.env.ELEVENEX_CODE_CAPTURE_ORIGIN};
-  BackendManager.prototype.snapshot = () => ready;
-  BackendManager.prototype.start = async () => ready;
-  BackendManager.prototype.codeAccess = () => process.env.ELEVENEX_CODE_CAPTURE_ACCESS;
+// The engine that the app starts is asked for a project and a task as well.
+const engineModule = require('../dist/backend/engine');
+const { startEngine } = engineModule;
+let engine;
+engineModule.startEngine = async (...args) => engine = await startEngine(...args);
+async function ask(path, body) {
+  const response = await fetch(engine.url + path, { method: body ? 'POST' : 'GET', headers: { 'X-Elevenex-Key': engine.key, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const value = await response.json();
+  assert.equal(response.ok, true, path + ': ' + JSON.stringify(value));
+  return value;
 }
 require('../dist/main');
 app.whenReady().then(async () => {
@@ -35,6 +46,10 @@ app.whenReady().then(async () => {
   await wait(() => parent.webContents.executeJavaScript('typeof window.elevenex === "object"'), 'Real preload missing');
   await parent.webContents.executeJavaScript('window.elevenex.selectEnvironment({kind:"local"})');
   const state = await wait(() => parent.webContents.executeJavaScript('window.elevenex.backendClientState().then(state=>state.scope?state:null)'), 'Backend not ready');
+  const project = await ask('/api/desktop-workspace/projects', { name: 'Code', path: repository, additionalPaths: [] });
+  const { id: taskId } = await ask('/api/desktop-workspace/tasks', { repoId: project.repositories.items[0].id, name: 'Code', requestId: 'code', branchName: 'code', mode: 'new' });
+  await wait(async () => (await ask('/api/desktop-workspace/tasks/' + taskId)).state === 'ready', 'The task was not prepared');
+  const workspace = /^worktree (.+)\nHEAD .+\nbranch refs\/heads\/code$/m.exec(execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: repository, encoding: 'utf8' }))[1];
   const target = { scopeId: state.scope.id, taskId };
   const opened = await parent.webContents.executeJavaScript(`window.elevenex.codeOpen(${JSON.stringify(target)})`);
   assert.equal(opened.ok, true, JSON.stringify(opened));
@@ -43,14 +58,12 @@ app.whenReady().then(async () => {
   assert.equal((await parent.webContents.executeJavaScript(`window.elevenex.codeOpenFile(${JSON.stringify(target)},{path:"src/workspace.ts",line:7})`)).ok,true);
   await wait(() => original.executeJavaScript('!!document.querySelector("textarea.inputarea")'), 'Source file missing');
   const path = join(workspace, 'src/workspace.ts');
-  const previousContent = await readFile(path, 'utf8');
-  await original.executeJavaScript("import('/assets/out/vs/workbench/workbench.web.main.internal.js').then(({commands})=>commands.executeCommand('editor.action.selectAll'))");
-  await original.executeJavaScript('document.querySelector("textarea.inputarea").focus()');
-  parent.webContents.debugger.attach('1.3');
-  await parent.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
-  await parent.webContents.debugger.sendCommand('Input.insertText',{text:'export const detachedLeaseVerified = true;\n'});
+  await original.executeJavaScript(`import('/assets/out/vs/workbench/workbench.web.main.internal.js').then(async ({commands}) => {
+    await commands.executeCommand('workbench.action.toggleAutoSave');
+    await commands.executeCommand('editor.action.selectAll');
+    await commands.executeCommand('editor.action.insertSnippet', { snippet: 'export const detachedLeaseVerified = true;\\n' });
+  })`);
   await wait(()=>original.executeJavaScript('!!document.querySelector(".tab.dirty")'),'Source dirty text missing');
-  parent.webContents.debugger.detach();
   await parent.webContents.executeJavaScript(`window.elevenex.codeDetach(${JSON.stringify(target)})`);
   const editor = await wait(() => BrowserWindow.getAllWindows().find(window => window !== parent && window.webContents.getURL().endsWith('/code-window')), 'Dedicated Code window did not load');
   await wait(() => editor.webContents.executeJavaScript('!!document.querySelector("ex-code-panel .editor-surface.loaded")'), 'Dedicated window did not connect');
@@ -69,12 +82,11 @@ app.whenReady().then(async () => {
   assert.equal((await editor.webContents.executeJavaScript('window.elevenex.backendClientState()')).scope.id, childState.scope.id, 'Parent close invalidated detached lease');
   editor.show(); editor.focus();
   await editor.webContents.executeJavaScript(`window.elevenex.codeFocus(${JSON.stringify(childTarget)})`);
-  await editor.webContents.executeJavaScript(`window.elevenex.codeAction(${JSON.stringify(childTarget)},'save')`);
+  // The panel of the window presents its editor when it has been laid out.
+  await wait(() => editor.webContents.executeJavaScript(`window.elevenex.codeAction(${JSON.stringify(childTarget)},'save').then(() => true)`), 'The editor in the window never became visible');
   await wait(async () => (await readFile(path, 'utf8')) === 'export const detachedLeaseVerified = true;\n', 'Detached editor could not save after parent close');
   await wait(() => frame.executeJavaScript('!document.querySelector(".tab.dirty")'), 'Save not acknowledged');
-  await writeFile('artifacts/code-window-live.png', (await editor.webContents.capturePage()).toPNG());
-  await writeFile(path, previousContent);
   clearTimeout(deadline);
   console.log('CODE_WINDOW_PRODUCTION_SMOKE_PASSED');
   editor.close(); app.quit();
-}).catch(async error => { console.error(error); clearTimeout(deadline); await rm(profile, { recursive: true, force: true }).catch(() => {}); app.exit(1); });
+}).catch(error => { console.error(error); clearTimeout(deadline); app.exit(1); });

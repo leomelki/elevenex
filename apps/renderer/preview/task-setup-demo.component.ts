@@ -3,13 +3,11 @@ import type { WorkspaceTask } from '@elevenex/shared';
 import { ButtonComponent } from '../src/app/ui';
 import { TaskListComponent, type TaskOutline } from '../src/app/tasks';
 import { WorkspaceTaskSetupComponent, workspaceTaskSignal } from '../src/app/workspace';
+import { previewTask } from './workspace-rows-fixture';
 
-type SetupMoment = 'queued' | 'fetching' | 'waiting' | 'checkout' | 'sessions' | 'failed' | 'legacy' | 'paused';
+type SetupMoment = 'queued' | 'fetching' | 'waiting' | 'checkout' | 'sessions' | 'failed' | 'accepted';
 
-const base: WorkspaceTask = {
-  id: 1, projectId: 1, repoId: 1, name: 'Retry refund webhooks', branchName: 'leo/refund-webhooks',
-  stage: 'active', state: 'preparing', archivedAt: null, updatedAt: '',
-};
+const base = previewTask(1, 1, 'Retry refund webhooks', 'leo/refund-webhooks', { state: 'preparing' });
 
 /** Supplied task states only: no backend, polling or Git. */
 @Component({
@@ -20,7 +18,7 @@ const base: WorkspaceTask = {
   styleUrl: './task-setup-demo.component.css',
 })
 export class TaskSetupDemoComponent {
-  protected readonly moments: readonly SetupMoment[] = ['queued', 'fetching', 'waiting', 'checkout', 'sessions', 'failed', 'legacy', 'paused'];
+  protected readonly moments: readonly SetupMoment[] = ['queued', 'fetching', 'waiting', 'checkout', 'sessions', 'failed', 'accepted'];
   protected readonly moment = signal<SetupMoment>('checkout');
   protected readonly task = computed<WorkspaceTask>(() => {
     const moment = this.moment();
@@ -28,8 +26,7 @@ export class TaskSetupDemoComponent {
       code: 'branch-in-use', canUseSnapshot: true,
       message: 'Another task is using this branch. Use its committed revision in a separate workspace, or retry after that task finishes.',
     } };
-    if (moment === 'legacy') return base;
-    return { ...base, setupStep: moment === 'paused' ? 'checkout' : moment };
+    return moment === 'accepted' ? base : { ...base, setupStep: moment };
   });
   protected readonly tasks = computed<readonly TaskOutline[]>(() => {
     const row = (id: number, name: string, task: Partial<WorkspaceTask>, sessions: TaskOutline['sessions'] = []): TaskOutline => {
@@ -41,7 +38,6 @@ export class TaskSetupDemoComponent {
       row(1, base.name, this.task()),
       row(2, 'Ledger export', { state: 'failed', setupStep: 'fetching', setupIssue: { code: 'other', canUseSnapshot: false, message: 'The workspace could not be prepared.' } }),
       row(3, 'Flaky checkout test', { state: 'finishing' }, [{ id: 's3', title: 'Investigate timeouts', status: 'done' }]),
-      row(4, 'Billing dashboard', { state: 'released' }, [{ id: 's4', title: 'Chart polish', status: 'done' }]),
       row(5, 'Docs sweep', { state: 'failed', setupIssue: { code: 'other', canUseSnapshot: false, closeFailed: true, message: 'The task could not be closed.' } }),
       row(6, 'Search ranking', { state: 'ready' }, [{ id: 's6', title: 'Tune weights', status: 'running' }]),
     ];

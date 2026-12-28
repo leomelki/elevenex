@@ -1,5 +1,5 @@
 import { DestroyRef, Injectable, InjectionToken, computed, inject, signal } from '@angular/core';
-import { TASK_ARTEFACT_PAGE_SIZE, type ElevenexBridge, type TaskArtefact, type TaskArtefactAddress, type TaskArtefactView, type WorkspaceRevision } from '@elevenex/shared';
+import { TASK_ARTEFACT_PAGE_SIZE, type ElevenexBridge, type TaskArtefact, type TaskArtefactAddress, type TaskArtefactView } from '@elevenex/shared';
 import { ELEVENEX_BRIDGE } from '../backend/backend-client.service';
 
 interface TaskTarget { readonly scopeId: string; readonly taskId: number }
@@ -41,7 +41,6 @@ export class ArtefactStore {
   private refreshPending = false;
   private listRequest?: object;
   private documentRequest?: { readonly scopeId: string; readonly id: string };
-  private lastRevision = 0;
   private readonly changedTasks = new Set<number>();
   private readonly remembered = new Map<number, TaskArtefactAddress>();
 
@@ -76,12 +75,10 @@ export class ArtefactStore {
     if (selected) void this.open(selected);
   }
 
-  invalidate(scopeId: string, changes: WorkspaceRevision['artefactChanges']): void {
-    if (!changes?.length) return;
+  /** Documents of these tasks changed, or null if those of any may have. */
+  invalidate(scopeId: string, tasks: readonly number[] | null): void {
     this.useScope(scopeId);
-    for (const { taskId, revision } of changes) {
-      if (revision <= this.lastRevision) continue;
-      this.lastRevision = revision;
+    for (const taskId of tasks ?? (this.target ? [this.target.taskId] : [])) {
       this.changedTasks.add(taskId);
       if (this.changedTasks.size > 128) this.changedTasks.delete(this.changedTasks.values().next().value!);
       if (this.target?.scopeId !== scopeId || this.target.taskId !== taskId) continue;
@@ -122,7 +119,7 @@ export class ArtefactStore {
       const reply = await this.client.taskArtefactVersions(target.scopeId, target.taskId, selected.id, after);
       if (!current()) return;
       if (!reply.ok) {
-        this.versionsError.set(reply.error.status === 404 ? 'Version history is unavailable on this machine.' : reply.error.message);
+        this.versionsError.set(reply.error.message);
         return;
       }
       if (reply.value.taskId !== target.taskId || reply.value.items.some(item => item.id !== selected.id || item.taskId !== target.taskId)) return;
@@ -158,7 +155,6 @@ export class ArtefactStore {
   private useScope(scopeId: string): void {
     if (this.scope === scopeId) return;
     this.scope = scopeId;
-    this.lastRevision = 0;
     this.changedTasks.clear();
     this.remembered.clear();
   }

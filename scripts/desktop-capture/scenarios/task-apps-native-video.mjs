@@ -24,24 +24,23 @@ export default async function* (capture) {
   await capture.evaluate(() => { location.href = '/task-apps'; });
   await capture.waitFor(() => {
     const element = document.querySelector('ex-task-apps-demo');
-    return element && globalThis.ng?.getComponent(element)?.fixture.watchId;
+    return element && globalThis.ng?.getComponent(element)?.fixture.views;
   });
   await capture.viewport(440, 680);
   await capture.reducedMotion(true);
-
+  await capture.component('ex-task-apps-demo', component => component.fixture.show('live'));
   let sequence = 0;
   const deliver = async (batch, expectedReceipt) => {
     await capture.component('ex-task-apps-demo', async (component, { batch, sequence }) => {
-      const watch = component.fixture.watchId;
       for (const { bytes, width, height, key } of batch) {
-        component.fixture.deliver(Uint8Array.from(bytes), ++sequence, watch, { width, height }, key);
+        component.fixture.deliver(Uint8Array.from(bytes), ++sequence, { width, height }, key);
         await new Promise(resolve => window.setTimeout(resolve, 33));
       }
     }, { batch, sequence });
     sequence += batch.length;
     await capture.waitFor(expected => {
       const message = document.querySelector('ex-app-stream .message strong')?.textContent;
-      if (message === 'The picture stopped' || message === 'The picture fell behind') throw new Error(document.querySelector('ex-app-stream .message').textContent);
+      if (message === 'The picture stopped') throw new Error(document.querySelector('ex-app-stream .message').textContent);
       const demo = globalThis.ng.getComponent(document.querySelector('ex-task-apps-demo'));
       return demo.fixture.receipts >= expected && !document.querySelector('ex-app-stream canvas').hidden;
     }, expectedReceipt ?? sequence);
@@ -71,10 +70,12 @@ export default async function* (capture) {
     yield { name: theme + '-native-video', selector: 'ex-task-apps', inspect: ['ex-app-stream canvas', 'ex-app-stream .hint'] };
   }
 
-  await capture.component('ex-task-apps-demo', component => component.fixture.interrupt('The app display was interrupted.'));
-  await capture.waitFor(() => document.querySelector('ex-app-stream .message')?.textContent.includes("couldn't decode or draw"));
-  for (const theme of ['light', 'dark']) {
-    await capture.theme(theme);
-    yield { name: theme + '-local-decode-failure', selector: 'ex-task-apps', inspect: ['ex-app-stream .message'] };
+  // What cannot be decoded is tried a few times with a new connection, and then said.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const views = await capture.component('ex-task-apps-demo', component => component.fixture.views);
+    await capture.component('ex-task-apps-demo', component => { component.fixture.show('live'); component.fixture.deliver(Uint8Array.of(0, 0, 1, 0x65, 1), 1); });
+    if (attempt < 3) await capture.waitFor(views => globalThis.ng.getComponent(document.querySelector('ex-task-apps-demo')).fixture.views > views, views);
   }
+  await capture.waitFor(() => document.querySelector('ex-app-stream .message')?.textContent.includes('The video could not be shown.'));
+  yield { name: 'local-decode-failure', selector: 'ex-task-apps', inspect: ['ex-app-stream .message'] };
 }

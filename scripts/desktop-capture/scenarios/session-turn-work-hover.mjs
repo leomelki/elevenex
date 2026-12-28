@@ -5,7 +5,8 @@ const turn = id => `[data-chat-anchor="${id}:reply"]`;
 const work = id => turn(id) + ' button.work';
 const timeline = id => turn(id) + ' ex-work-timeline';
 const reply = id => `[data-chat-row="${id}-reply"] .answer`;
-const activity = id => `[data-work-step="${id}-work"]`;
+// Several steps of a kind begin as one section.
+const activity = id => `:is([data-work-step="${id}-work"], [data-work-section="${id}-work"])`;
 
 async function seed(viewer) {
   const chat = viewer.fixture.chat;
@@ -17,7 +18,7 @@ async function seed(viewer) {
   });
   const small = id => [row(id + '-work', 'assistant', 'I checked the saved results.')];
   const medium = Array.from({ length: 24 }, (_, index) => [
-    { kind: 'call', id: index ? 'medium-read-' + index : 'medium-work', toolKind: 'read',
+    { kind: 'call', id: index ? 'medium-read-' + index : 'medium-work', toolKind: 'read', toolName: 'Read',
       label: 'src/check-' + index + '.ts', resultId: 'medium-result-' + index },
     null,
   ]).flat();

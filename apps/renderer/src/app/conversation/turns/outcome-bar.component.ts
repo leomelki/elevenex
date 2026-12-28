@@ -26,6 +26,8 @@ export class OutcomeBarComponent {
   readonly filesTotal = input<number>();
   /** Line totals for the full list when `files` is a bounded window. */
   readonly diff = input<{ readonly add: number; readonly del: number }>();
+  /** Why the list is not all there is, or not only from this turn. */
+  readonly note = input<string>();
   readonly max = input(3);
   readonly action = input("Review");
   readonly actionIcon = input("changes");
@@ -39,7 +41,7 @@ export class OutcomeBarComponent {
   );
   readonly remaining = computed(() => this.total() - this.visible().length);
   protected readonly title = computed(() =>
-    this.total() + (this.total() === 1 ? " file changed" : " files changed"),
+    !this.total() ? "Changes not known" : this.total() + (this.total() === 1 ? " file changed" : " files changed"),
   );
   /** Partial windows only show totals the owner supplied, never a partial sum. */
   protected readonly totals = computed(() => {

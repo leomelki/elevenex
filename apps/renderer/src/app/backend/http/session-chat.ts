@@ -2,8 +2,6 @@ import {
   isSessionChatDeliveryId,
   SESSION_CHAT_FULL_TIMELINE_BYTES,
   SESSION_CHAT_PROMPT_LIMIT,
-  SESSION_CHAT_TURN_WORK_BATCH_BYTES,
-  SESSION_CHAT_TURN_WORK_LIMIT,
   type SessionChatApi,
   type SessionChatDelivery,
   type SessionChatTarget,
@@ -11,7 +9,7 @@ import {
 } from '@elevenex/shared';
 import {
   chatCacheProof, invalid, parseChangesPage, parseChatSlashReply,
-  chatId, chatObject, chatText, defaultRevision, deferredToolDetails, parseChatAgentPage, parseChatCatalog,
+  chatId, chatObject, chatText, defaultRevision, parseChatAgentPage, parseChatCatalog,
   parseChatPage, parseChatTextSource, parseToolDetailsRead, parseToolDetailsReply,
   parseTurnWorkPage, parseTurnWorkRead, requestId,
 } from '@elevenex/shared/backend-http';
@@ -73,47 +71,23 @@ export function createSessionChatApi(client: HttpClient, theme: () => Theme = sy
     },
 
     sessionChatRead(scope, input) {
-      const { taskId, sessionId, loadingMode, summarizeCompleted, summarizeRecent, opening, before, following, after } = input;
+      const { taskId, sessionId, before, following } = input;
       const query = new URLSearchParams();
-      if (loadingMode !== undefined && loadingMode !== 'window' && loadingMode !== 'progressive')
-        throw new Error('Invalid conversation loading mode.');
-      if (loadingMode) query.set('loadingMode', loadingMode);
-      if (summarizeCompleted !== undefined && (summarizeCompleted !== true || loadingMode !== 'progressive'))
-        throw new Error('Invalid completed turn view.');
-      if (summarizeCompleted) query.set('summarizeCompleted', '1');
-      if (summarizeRecent !== undefined && (summarizeRecent !== true || !summarizeCompleted))
-        throw new Error('Invalid recent turn view.');
-      if (summarizeRecent) query.set('summarizeRecent', '1');
-      const deferDetails = deferredToolDetails(input.deferToolDetails);
-      if (deferDetails) query.set('deferToolDetails', '1');
-      if (opening !== undefined && (opening !== true || !summarizeCompleted || !deferDetails ||
-          before !== undefined || following !== undefined || after !== undefined))
-        throw new Error('Invalid conversation opening.');
-      if (opening) query.set('opening', '1');
+      if (before !== undefined && following !== undefined) throw new Error('Choose one conversation cursor.');
+      const opening = before === undefined && following === undefined;
       const known = chatCacheProof(input.known, opening);
       if (known) query.set('known', known);
-      if (after !== undefined) query.set('after', chatText(after, 200));
       if (before !== undefined) query.set('before', chatText(before));
-      if (following !== undefined && (after !== undefined || before !== undefined))
-        throw new Error('Choose one conversation cursor.');
       if (following !== undefined) query.set('following', chatText(following));
-      return read(scope, input, '?' + query, 4 * 1024 * 1024, value =>
-        parseChatPage(value, taskId, sessionId, loadingMode, summarizeCompleted, deferDetails, opening, known), 15_000);
+      return read(scope, input, query.size ? '?' + query : '', 4 * 1024 * 1024, value =>
+        parseChatPage(value, taskId, sessionId, opening, known), 15_000);
     },
 
     sessionChatTurnWork(scope, value) {
       const input = parseTurnWorkRead(value);
-      const { turnId, revision, offset, limit } = input;
+      const { turnId, revision, offset } = input;
       const query = new URLSearchParams({ turnId, revision, offset: String(offset) });
-      if (input.deferToolDetails) query.set('deferToolDetails', '1');
-      if (limit !== undefined) query.set('limit', String(limit));
-      if (input.timeline) query.set('timeline', '1');
-      // Older engines ignore complete and return a first page. Continuations keep the legacy contract.
-      const complete = input.timeline && offset === 0;
-      if (complete) query.set('complete', '1');
-      const bytes = complete ? SESSION_CHAT_FULL_TIMELINE_BYTES
-        : (limit ?? 0) > SESSION_CHAT_TURN_WORK_LIMIT ? SESSION_CHAT_TURN_WORK_BATCH_BYTES + 16 * 1024 : 512 * 1024;
-      return read(scope, input, '/turn-work?' + query, bytes, reply => parseTurnWorkPage(reply, input), 15_000);
+      return read(scope, input, '/turn-work?' + query, SESSION_CHAT_FULL_TIMELINE_BYTES, reply => parseTurnWorkPage(reply, input), 15_000);
     },
 
     sessionChatToolDetails(scope, value) {
@@ -161,7 +135,7 @@ export function createSessionChatApi(client: HttpClient, theme: () => Theme = sy
       const { offset, lineOffset = 0, source = 'net' } = input;
       const path = input.path === undefined ? undefined : chatText(input.path);
       const revision = input.revision === undefined ? undefined : defaultRevision(input.revision);
-      if ((source !== 'net' && source !== 'provider' && source !== 'command') ||
+      if ((source !== 'net' && source !== 'provider') ||
           !turnId || path === '' || !Number.isSafeInteger(offset) || offset < 0 ||
           !Number.isSafeInteger(lineOffset) || lineOffset < 0) throw new Error('Invalid review window.');
       const query = new URLSearchParams({ turnId, offset: String(offset), lineOffset: String(lineOffset) });

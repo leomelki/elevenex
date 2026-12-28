@@ -17,7 +17,9 @@ import { APP_ORIGIN, contentSecurityPolicy, isAppUrl, isExternalUrl, rendererPat
 import { WindowStateStore } from './window-state';
 import { WindowChrome } from './window-chrome';
 import { observeTitleBarPress } from './title-bar-press';
-import { createApplicationBackend } from './backend/application';
+import { engineBinary } from './backend/binary';
+import { startEngine } from './backend/engine';
+import { BackendManager } from './backend/manager';
 import { registerBackendIpc } from './backend/ipc';
 import { notifyRecovery } from './remote/recovery-notifications';
 import { monitorNetwork } from './remote/network-monitor';
@@ -74,11 +76,8 @@ if (!app.requestSingleInstanceLock()) {
 const state = new WindowStateStore(join(userData, 'window-state.json'));
 const rendererRoot = join(__dirname, '../renderer');
 const runtimeRoot = taskRunDirectory ? join(taskRunDirectory, 'runtime') : profile.root;
-// Plain Node cannot read Electron's ASAR format. Only the tiny supervisor and
-// its process-tree helper are unpacked, never the renderer or privileged bridge.
-const backend = createApplicationBackend(app.isPackaged
-  ? join(process.resourcesPath, 'app.asar.unpacked/dist/backend/host.js')
-  : join(__dirname, 'backend/host.js'), app.isPackaged, runtimeRoot);
+const backend = new BackendManager(async signal =>
+  startEngine([engineBinary(app.isPackaged, process.resourcesPath)], join(runtimeRoot, 'engine'), signal));
 const remoteDevelopment = developmentRemote(app.isPackaged);
 const remoteArchives = new RemoteArchiveCache(runtimeRoot, remoteDevelopment?.archive);
 // Finder/Dock launches lack the terminal PATH that ssh_config commands rely on.
@@ -342,11 +341,9 @@ void app.whenReady().then(async () => {
     const taskId = review.checkScope(window, scope);
     return taskId === undefined ? { role: 'workspace' } : { role: 'review', taskId };
   });
-  backendGateway = new BackendGateway(backendClient.client, trusted, shellOrigin, review.checkScope, taskBrowser.taskFinished, clientSessions);
-  const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, {
-    get owner() { return terminals.owner; },
-    track: (endpoint, engine) => terminals.track(endpoint, engine),
-  }, terminalPreferences, app.isPackaged ? undefined : diagnostic => console.warn('Terminal stream interrupted:', diagnostic));
+  backendGateway = new BackendGateway(backendClient.client, trusted, shellOrigin, taskBrowser.taskFinished, clientSessions);
+  const unregisterClient = registerBackendClientIpc(backendClient.client, trusted, () => terminals, terminalPreferences,
+    app.isPackaged ? undefined : reason => console.warn('Terminal view:', reason));
   const unregisterTerminalPorts = registerTerminalPorts(backendClient.client, remote, trusted, url => shell.openExternal(url), url => clipboard.writeText(url));
   app.once('will-quit', () => { unregisterClient(); unregisterTerminalPorts(); });
   const unregisterRemote = registerRemoteIpc(remote, backend, trusted);

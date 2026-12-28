@@ -5,7 +5,7 @@ import type { ProgressStep } from '../ui';
 /**
  * Presents a task's workspace lifecycle from durable backend state. The steps
  * mirror the backend's preparation order; the renderer never infers progress
- * from elapsed time or guesses a step an older runtime did not report.
+ * from elapsed time or guesses a step that was not reported.
  */
 const STEP_ORDER: Readonly<Record<WorkspaceTaskSetupStep, number>> = {
   queued: 0, fetching: 0, waiting: 1, checkout: 1, sessions: 2,
@@ -75,10 +75,6 @@ export function workspaceTaskSignal(task: WorkspaceTask): TaskWorkspaceSignal | 
         : 'The workspace needs attention. Your conversations are saved.' };
     case 'finishing':
       return { tone: 'working', label: 'Closing', description: 'Closing task · stopping its work and cleaning up the workspace' };
-    case 'releasing':
-      return { tone: 'working', label: 'Releasing', description: 'Releasing the workspace · your conversations are saved' };
-    case 'released':
-      return { tone: 'quiet', label: 'No workspace', description: 'Workspace released. Prepare one to continue; your conversations are saved.' };
     default:
       return null;
   }

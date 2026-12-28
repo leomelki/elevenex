@@ -5,7 +5,7 @@ import type { ReviewPage, ReviewSource } from './review-reader';
 it('loads consecutive context from either edge, keeps the changed lines, and hides context again', async () => {
   const path = 'task.ts', revision = 'r', fileRevision = 'f';
   const page: ReviewPage = { revision, offset: 0, total: 1, nextOffset: null, files: [{ path, status: 'M', add: 1, del: 1 }], content: null };
-  const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net', forceLoad: false };
+  const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net' };
   const file = vi.fn(async (_source: ReviewSource, _request: string, _page: ReviewPage, _path: string, offset: number,
     _force: boolean, _patch?: string, context?: TaskReviewContextRead): Promise<BackendResult<TaskReviewFilePage>> => {
     const identity = { taskId: 1, comparison: 'branch' as const, path, revision, fileRevision, offset, nextOffset: null };
@@ -45,7 +45,7 @@ it('drops queued and in-flight prefetches on a distant jump and ignores their la
   const paths = ['a', 'b', 'c', 'd', 'destination'];
   const page: ReviewPage = { revision: 'r', offset: 0, total: paths.length, nextOffset: null, content: null,
     files: paths.map(path => ({ path, status: 'M', add: 1, del: 1 })) };
-  const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net', forceLoad: false };
+  const source: ReviewSource = { target: { scopeId: 'scope', taskId: 1 }, comparison: 'branch', evidence: 'net' };
   const reads: { id: string; path: string; finish: () => void }[] = [];
   const file = (_source: ReviewSource, id: string, _page: ReviewPage, path: string) =>
     new Promise<BackendResult<TaskReviewFilePage>>(resolve => reads.push({ id, path, finish: () => resolve({

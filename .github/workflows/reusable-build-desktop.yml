@@ -59,7 +59,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/elevenex-electron
           key: electron-ubuntu-22.04-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
-      - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts
       - run: pnpm desktop:lint
       # The backend archive test launches the bundled binary after extraction.
       - name: Install FFmpeg for archive tests
@@ -179,7 +179,7 @@ jobs:
         # pnpm 8 can run lifecycle hooks outside the filter. Electron 45
         # downloads its binary on first use and esbuild ships platform packages.
         run: |
-          install=(pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... install --frozen-lockfile --ignore-scripts)
+          install=(pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts)
           if [[ -z "${ELEVENEX_WINDOWS_PACKAGE_STORE:-}" ]]; then
             exec "${install[@]}"
           fi
@@ -190,6 +190,21 @@ jobs:
             echo "::warning::A pnpm file disappeared during import. Retrying the frozen install once."
             "${install[@]}"
           }
+
+      # The engine is native code and part of the app.
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          echo 'RUSTUP_TOOLCHAIN=stable' >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            apps/engine/target
+          key: engine-${{ matrix.target }}-${{ hashFiles('apps/engine/Cargo.lock') }}
 
       - name: Package desktop
         env:

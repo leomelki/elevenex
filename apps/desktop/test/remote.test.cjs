@@ -32,6 +32,9 @@ async function listen(server) {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   return server.address().port;
 }
+// Further managers of a test write their settings when they close, so they close before the folder goes.
+const further = new WeakMap();
+const closeWithFolder = (t, manager) => further.set(t, [...further.get(t) ?? [], manager]);
 async function setup(t, overrides = {}) {
   const root = await mkdtemp(join(tmpdir(), 'ex-remote-'));
   const server = createServer((_req, res) => res.end(JSON.stringify({ backendSha: version })));
@@ -59,7 +62,7 @@ async function setup(t, overrides = {}) {
   const manager = new RemoteManager(options); await manager.load(); manager.attach(1); manager.attach(2);
   const savedHost = await manager.saveHost(host, null);
   const remote = { kind: 'remote', hostId: savedHost.id };
-  t.after(async () => { await manager.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); });
+  t.after(async () => { for (const other of further.get(t) ?? []) await other.dispose(); await manager.dispose(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await rm(root, { recursive: true, force: true }); });
   return { manager, remote, root, options, transports, starts: () => starts, stops: () => stops, setHealth: value => { health = value; } };
 }
 test('account presence keeps the window lease, removal invalidates access and never restores via SSH', async t => {
@@ -200,7 +203,7 @@ test('workspace selection, folds and panels survive relaunch per window and back
   const local = { kind: 'local' };
   const context = { projectId: 1, taskId: 2, sessionId: 3, draft: '', cursor: null };
   const workspace = {
-    panel: 'browser', panelOpen: true, wideReview: false, closed: false, focused: true, filter: null, projectCursor: '50', taskCursor: '90',
+    panel: 'browser', panelOpen: true, wideReview: false, closed: false, filter: null,
     openPanelTaskIds: [2, 8], collapsedTaskIds: [2, 8], projectSessions: [{ projectId: 1, taskId: 2, sessionId: 3 }, { projectId: null, taskId: 8, sessionId: 9 }],
   };
   await manager.saveContext(1, { ...context, workspace }, local);
@@ -211,7 +214,7 @@ test('workspace selection, folds and panels survive relaunch per window and back
   assert.equal(manager.snapshot(1).context.workspace.panel, 'browser');
   assert.equal(manager.snapshot(2).context.workspace, undefined);
   const reopened = new RemoteManager(options); await reopened.load(); reopened.attach(100); reopened.attach(200);
-  t.after(() => reopened.dispose());
+  closeWithFolder(t, reopened);
   assert.deepEqual(reopened.snapshot(100).context, { ...context, workspace });
   assert.deepEqual(reopened.snapshot(200).context, context);
   await reopened.select(100, remote);
@@ -219,7 +222,7 @@ test('workspace selection, folds and panels survive relaunch per window and back
   assert.equal(reopened.snapshot(100).context.workspace.wideReview, true);
   assert.deepEqual(reopened.snapshot(100).context.workspace.projectSessions, []);
   for (const invalid of [
-    { ...workspace, panel: 'unknown' }, { ...workspace, panelOpen: 1 }, { ...workspace, taskCursor: 'x'.repeat(1025) },
+    { ...workspace, panel: 'unknown' }, { ...workspace, panelOpen: 1 },
     { ...workspace, filter: 'unknown' }, { ...workspace, secret: 'unexpected' }, { ...workspace, collapsedTaskIds: [0] },
     { ...workspace, collapsedTaskIds: Array.from({ length: 1001 }, (_, index) => index + 1) },
     { ...workspace, openPanelTaskIds: [0] }, { ...workspace, openPanelTaskIds: [2, 2] },
@@ -310,12 +313,12 @@ test('settings restore connections without interactive authentication and retain
   await manager.disconnect(1); await manager.dispose();
   const calls = [];
   const restored = new RemoteManager({ ...options, connect: async input => { calls.push(input.interactive); throw failure('authentication', 'authentication', 'Unlock the key.', 'authenticate'); } });
-  t.after(() => restored.dispose()); await restored.load(); restored.attach(8);
+  closeWithFolder(t, restored); await restored.load(); restored.attach(8);
   assert.equal(restored.snapshot(8).context.draft, 'offline draft'); assert.equal(calls.length, 0);
   await restored.select(8, remote); await until(() => restored.snapshot(8).connection, value => value.phase === 'paused');
   await restored.dispose();
   const again = new RemoteManager({ ...options, connect: async input => { calls.push(input.interactive); throw failure('authentication', 'authentication', 'Unlock the key.', 'authenticate'); } });
-  t.after(() => again.dispose()); await again.load(); again.attach(9);
+  closeWithFolder(t, again); await again.load(); again.attach(9);
   await until(() => again.snapshot(9).connection, value => value.phase === 'paused'); assert.equal(calls.at(-1), false);
   const bytes = await readFile(join(root, 'settings.json'), 'utf8'); assert.equal(bytes.includes('one-secret'), false);
 });
@@ -363,7 +366,7 @@ test('automatic terminal forwards share leases and restore their port and target
   const saved = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8'));
   assert.deepEqual(Object.keys(saved).sort(), ['hosts', 'version', 'windows']);
   await manager.dispose();
-  const restored = new RemoteManager(options); t.after(() => restored.dispose());
+  const restored = new RemoteManager(options); closeWithFolder(t, restored);
   await restored.load(); assert.equal(restored.hosts().length, 1);
   restored.attach(1); restored.attach(2);
   await ready(restored, 2).catch(error => { error.message += JSON.stringify(restored.snapshot(2).connection); throw error; });

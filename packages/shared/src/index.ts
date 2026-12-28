@@ -1,8 +1,9 @@
 import type { TaskArtefactAddress, TaskArtefactPage, TaskArtefactView } from './task-artefacts';
 export * from './task-artefacts';
-import type { TaskAppRun, TaskAppInput, TaskAppFrame, TaskAppClosed, TaskAppWindowContext, TaskAppSetupHelper } from './task-apps';
+import type { TaskAppAction, TaskAppPrinted, TaskAppRun, TaskAppSaid, TaskAppView, TaskAppWindowContext } from './task-apps';
 export * from './task-apps';
-import type { CodeTarget, CodeAction, CodeBounds, CodePresentation, CodeSurfaceState, CodeOpenFile, CodeWindowContext } from './code-workspace';
+export { isTaskAppId, taskAppPrinted, taskAppRun, taskAppRuns, taskAppShown } from './task-app-values';
+import type { CodeTarget, CodeAction, CodePresentation, CodeSurfaceState, CodeOpenFile, CodeWindowContext } from './code-workspace';
 export type * from './code-workspace';
 export { CODE_EDITOR_MAX_FILE_BYTES } from './code-workspace';
 import type { TaskBrowserPlacement, TaskBrowserWindowInfo, TaskBrowserWindowContext, TaskBrowserState, TaskBrowserCommand, TaskBrowserLayout, TaskBrowserSurface, TaskBrowserFrame, TaskBrowserStreamInput } from './task-browser';
@@ -11,9 +12,9 @@ import type { WorkspaceTaskMatch, WorkspaceTaskSearch } from './workspace';
 export type * from './task-browser';
 export type * from './browser-webauthn';
 export { browserCursors } from './task-browser';
-import type { TaskTerminalCommandsRead, TaskTerminalCommands, TaskTerminalTarget, TaskTerminal, TaskTerminalList, TaskTerminalRead, TaskTerminalOutput, TaskTerminalCreate, TaskTerminalInput, TaskTerminalResize, TaskTerminalAction } from './task-terminal';
-import type { TaskTerminalAttachment, TaskTerminalAttach, TaskTerminalStreamWrite, TaskTerminalStreamEvent, TaskTerminalSize, TaskTerminalPreferences } from './task-terminal';
-export type * from './task-terminal';
+import type { TaskTerminal, TaskTerminalAction, TaskTerminalCreate, TaskTerminalList, TaskTerminalMessage, TaskTerminalPreferences, TaskTerminalProgram, TaskTerminalShown, TaskTerminalTarget, TaskTerminalView } from './task-terminal';
+export * from './task-terminal';
+export { taskTerminal, taskTerminalFrame, taskTerminalList, taskTerminalService, taskTerminalSize } from './task-terminal-values';
 import type { WaitingWriting, WaitingWritingSnapshot } from './waiting-writing';
 export * from './waiting-writing';
 import type { SessionChatAgentRead, SessionChatAgentPage, SessionChatMediaRead, SessionChatMedia, SessionChatChangesRead, SessionChatChangesPage, SessionChatCatalogRead, SessionChatCatalog, SessionChatCommandReply, SessionChatDelivery, SessionChatDeliveryRead, SessionChatRead, SessionChatPage, SessionChatCommand, SessionChatContentRead, SessionChatContent, SessionChatPromptEditRead, SessionChatPromptEdit } from './session-chat';
@@ -25,10 +26,9 @@ export * from './session-chat-slash';
 export * from './session-chat-cache';
 export * from './session-chat-cache-encoding';
 export { isSessionChatDeliveryId, SESSION_CHAT_INBOUND_DELIVERIES, SESSION_CHAT_NOTICE_KINDS } from './session-chat';
-export { sessionChatToolCategory, sessionChatToolStatus, SESSION_CHAT_TOOL_CATEGORIES, SESSION_CHAT_TURN_FILES_LIMIT, SESSION_CHAT_TURN_REPLY_LIMIT, SESSION_CHAT_TURN_WORK_LIMIT, SESSION_CHAT_TURN_WORK_MAX_LIMIT, SESSION_CHAT_TURN_WORK_BATCH_BYTES } from './session-chat';
-export { SESSION_CHAT_TURN_TIMELINE_BYTES, SESSION_CHAT_TURN_TIMELINE_SLOTS, SESSION_CHAT_TOOL_LABEL_LIMIT, SESSION_CHAT_TOOL_META_LIMIT } from './session-chat';
+export { sessionChatToolCategory, sessionChatToolStatus, SESSION_CHAT_TOOL_CATEGORIES, SESSION_CHAT_TURN_FILES_LIMIT, SESSION_CHAT_TURN_REPLY_LIMIT } from './session-chat';
+export { SESSION_CHAT_TOOL_LABEL_LIMIT, SESSION_CHAT_TOOL_META_LIMIT } from './session-chat';
 export { SESSION_CHAT_FULL_TIMELINE_BYTES, SESSION_CHAT_FULL_TIMELINE_SLOTS } from './session-chat';
-export { SESSION_CHAT_TURN_TOOL_LABEL_LIMIT, SESSION_CHAT_TURN_TOOL_META_LIMIT } from './session-chat';
 export { SESSION_CHAT_STREAM_FRAME_BYTES, SESSION_CHAT_OPENING_RECORDS, SESSION_CHAT_OPENING_TURNS, SESSION_CHAT_OPENING_BYTES } from './session-chat';
 export { SESSION_CHAT_PROMPT_LIMIT } from './session-chat';
 export type { SessionChatPromptEdit, SessionChatPromptEditRead } from './session-chat';
@@ -42,9 +42,9 @@ import type { TaskReviewRead, TaskReviewPage, TaskReviewFileRead, TaskReviewFile
 export type * from './task-review';
 export { isTaskReviewComparison, isTaskReviewPath, TASK_REVIEW_CONTEXT_LINES } from './task-review';
 import type { WorkspaceCommitPreview, WorkspaceCommitQuery } from './workspace-commit';
-import type { WorkspaceRevision, WorkspaceRevisionWait, WorkspaceMoveSession, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceClosePreview, WorkspaceGitSummary, WorkspaceGitAction, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceFolder, WorkspaceFolderQuery, WorkspacePage, WorkspacePageQuery, WorkspaceProjectPage, WorkspaceProjectDetail, WorkspaceRenameTask, WorkspaceSession, WorkspaceSessionPage, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskRecovery, WorkspaceTaskQuery, WorkspaceUpdateProject } from './workspace';
+import type { WorkspaceWatch, WorkspaceWatchEvent, WorkspaceMoveSession, WorkspaceArchiveSession, WorkspaceDeleteSession, WorkspaceRestoreSession, WorkspaceClosePreview, WorkspaceGitSummary, WorkspaceGitAction, WorkspaceAddRepository, WorkspaceBranch, WorkspaceBranchQuery, WorkspaceCreateProject, WorkspaceCreateSession, WorkspaceCreateTask, WorkspaceFinishTask, WorkspaceFolder, WorkspaceFolderQuery, WorkspacePage, WorkspaceProjectPage, WorkspaceProjectQuery, WorkspaceProjectDetail, WorkspaceRenameTask, WorkspaceSession, WorkspaceSessionQuery, WorkspaceSetStage, WorkspaceTask, WorkspaceTaskPage, WorkspaceTaskRecovery, WorkspaceTaskQuery, WorkspaceUpdateProject } from './workspace';
 export type * from './workspace';
-export { isWorkspacePriorityStatus, WORKSPACE_ARCHIVE_AGENT_LIMIT, WORKSPACE_BRANCH_NAME_LIMIT, WORKSPACE_BRANCH_REF_LIMIT } from './workspace';
+export { isWorkspacePriorityStatus, WORKSPACE_BRANCH_NAME_LIMIT, WORKSPACE_BRANCH_REF_LIMIT } from './workspace';
 export * from './workspace-project-image';
 /** Serializable contracts only. Node and Electron APIs never enter the renderer. */
 import type { EnvironmentContext, EnvironmentSelection, EnvironmentSnapshot, RemoteDiagnostic, RemoteForwardInput, RemoteHost, RemoteHostInput } from './remote';
@@ -75,8 +75,7 @@ export interface DesktopUpdate {
 
 /** A snapshot is always available; URLs are usable only while phase is ready. */
 export type BackendStatus =
-  | { readonly phase: 'idle' | 'checking' | 'extracting' | 'starting' | 'stopping' | 'stopped'; readonly version: string | null }
-  | { readonly phase: 'downloading'; readonly version: string; readonly receivedBytes: number; readonly totalBytes: number | null }
+  | { readonly phase: 'idle' | 'starting' | 'stopping' | 'stopped'; readonly version: string | null }
   | { readonly phase: 'ready'; readonly version: string; readonly url: string }
   | { readonly phase: 'failed'; readonly version: string | null; readonly message: string };
 
@@ -94,46 +93,28 @@ export interface InvokeContracts {
   'task-artefact:versions': { args: [scopeId: string, taskId: number, id: string, after?: number]; result: BackendResult<TaskArtefactPage> };
   'task-artefact:open': { args: [scopeId: string, address: TaskArtefactAddress, requestId: string]; result: BackendResult<TaskArtefactView> };
   'task-artefact:release': { args: [scopeId: string, requestId: string]; result: void };
-  'task-app:read': { args: [scopeId: string, taskId: number]; result: BackendResult<readonly TaskAppRun[]> };
-  'task-app:output': { args: [scopeId: string, taskId: number, runId: string]; result: BackendResult<string> };
-  'task-app:approve': { args: [scopeId: string, taskId: number, runId: string]; result: BackendResult<void> };
-  'task-app:setup-settings': { args: [scopeId: string, taskId: number, runId: string]; result: BackendResult<void> };
-  'task-app:setup-helper': { args: [scopeId: string, taskId: number, runId: string]; result: BackendResult<TaskAppSetupHelper> };
-  'task-app:stop': { args: [scopeId: string, taskId: number, runId: string]; result: BackendResult<void> };
-  'task-app:watch': { args: [scopeId: string, taskId: number, runId: string, watchId: string]; result: BackendResult<void> };
-  'task-app:unwatch': { args: [scopeId: string, watchId: string]; result: void };
-  'task-app:ack': { args: [scopeId: string, watchId: string, sequence: number]; result: void };
-  'task-app:input': { args: [scopeId: string, watchId: string, input: TaskAppInput]; result: void };
-  'task-app:release': { args: [scopeId: string, watchId: string]; result: void };
+  'task-app:list': { args: [scopeId: string, taskId: number]; result: BackendResult<readonly TaskAppRun[]> };
+  'task-app:output': { args: [scopeId: string, taskId: number, runId: string, after: number | null]; result: BackendResult<TaskAppPrinted> };
+  /** `again` returns the new run. */
+  'task-app:act': { args: [scopeId: string, taskId: number, runId: string, action: TaskAppAction]; result: BackendResult<TaskAppRun | null> };
   'task-app:pop-out': { args: [scopeId: string, taskId: number, runId: string]; result: void };
   'task-app:window': { args: []; result: TaskAppWindowContext | null };
   'task-terminal:preferences': { args: [scopeId: string]; result: BackendResult<TaskTerminalPreferences> };
   'task-terminal:save-preferences': { args: [scopeId: string, value: TaskTerminalPreferences]; result: BackendResult<{ readonly accepted: true }> };
-  'task-terminal:attach': { args: [scopeId: string, input: TaskTerminalAttach]; result: BackendResult<{ readonly accepted: true }> };
-  'task-terminal:detach': { args: [scopeId: string, input: TaskTerminalAttachment]; result: void };
-  'task-terminal:stream-write': { args: [scopeId: string, input: TaskTerminalStreamWrite]; result: BackendResult<{ readonly accepted: true }> };
-  'task-terminal:stream-resize': { args: [scopeId: string, input: TaskTerminalAttachment & TaskTerminalSize]; result: BackendResult<{ readonly accepted: true }> };
-  'task-terminal:stream-focus': { args: [scopeId: string, input: TaskTerminalAttachment]; result: BackendResult<{ readonly accepted: true }> };
-  'task-terminal:stream-ack': { args: [scopeId: string, input: TaskTerminalAttachment & { readonly delivery: number }]; result: void };
-  'task-terminal:context': { args: [scopeId: string, input: TaskTerminalTarget & { readonly generation: string }]; result: BackendResult<string> };
+  'task-terminal:context': { args: [scopeId: string, input: TaskTerminalProgram]; result: BackendResult<string> };
   'code:window-context': { args: []; result: CodeWindowContext | null };
   'code:open': { args: [target: CodeTarget]; result: BackendResult<CodeSurfaceState> };
   'code:present': { args: [target: CodeTarget, presentation: CodePresentation]; result: void };
-  'code:layout': { args: [target: CodeTarget, bounds: CodeBounds | null]; result: void };
   'code:open-file': { args: [target: CodeTarget, file: CodeOpenFile]; result: BackendResult<{ readonly accepted: true }> };
   'code:recover': { args: [target: CodeTarget]; result: BackendResult<CodeSurfaceState> };
   'code:detach': { args: [target: CodeTarget]; result: void };
   'code:action': { args: [target: CodeTarget, action: CodeAction]; result: void };
   'code:focus': { args: [target: CodeTarget, frameAlreadyFocused?: true]; result: void };
   'code:release': { args: [target: CodeTarget]; result: void };
-  'task-terminal:open-port': { args: [scopeId: string, input: TaskTerminalTarget & { readonly port: number }]; result: BackendResult<{ readonly accepted: true; readonly url?: string }> };
-  'task-terminal:copy-port': { args: [scopeId: string, input: TaskTerminalTarget & { readonly port: number }]; result: BackendResult<{ readonly accepted: true; readonly url: string }> };
+  'task-terminal:open-port': { args: [scopeId: string, input: TaskTerminalTarget & { readonly port: number }]; result: BackendResult<{ readonly url: string }> };
+  'task-terminal:copy-port': { args: [scopeId: string, input: TaskTerminalTarget & { readonly port: number }]; result: BackendResult<{ readonly url: string }> };
   'task-terminal:list': { args: [scopeId: string, taskId: number]; result: BackendResult<TaskTerminalList> };
   'task-terminal:create': { args: [scopeId: string, input: TaskTerminalCreate]; result: BackendResult<TaskTerminal> };
-  'task-terminal:commands': { args: [scopeId: string, input: TaskTerminalCommandsRead]; result: BackendResult<TaskTerminalCommands> };
-  'task-terminal:read': { args: [scopeId: string, input: TaskTerminalRead]; result: BackendResult<TaskTerminalOutput> };
-  'task-terminal:input': { args: [scopeId: string, input: TaskTerminalInput]; result: BackendResult<{ readonly accepted: true }> };
-  'task-terminal:resize': { args: [scopeId: string, input: TaskTerminalResize]; result: BackendResult<{ readonly accepted: true }> };
   'task-terminal:action': { args: [scopeId: string, input: TaskTerminalAction]; result: BackendResult<{ readonly accepted: true }> };
   'task-terminal:close': { args: [scopeId: string, input: TaskTerminalTarget]; result: BackendResult<{ readonly accepted: true }> };
 
@@ -208,9 +189,6 @@ export interface InvokeContracts {
 }
 
 export interface EventContracts {
-  'task-app:frame': TaskAppFrame;
-  'task-app:closed': TaskAppClosed;
-  'task-terminal:stream': TaskTerminalStreamEvent;
   'code:exit-requested': CodeTarget;
   'code:changed': { readonly target: CodeTarget; readonly state: CodeSurfaceState };
   'task-browser:window-changed': TaskBrowserWindowInfo;
@@ -228,6 +206,14 @@ export interface EventContracts {
   'environment:changed': EnvironmentSnapshot;
 }
 
+/** Channels with a port of their own: opened by a window, ended by either side. */
+export interface PortContracts {
+  /** Down: the engine's frames as bytes, and `null` when the connection was lost. */
+  'task-terminal:view': { args: [scopeId: string, shown: TaskTerminalShown]; up: TaskTerminalMessage; down: Uint8Array | null };
+  /** Down: pictures as bytes, words as text, and `null` when the app has ended or the connection was lost. */
+  'task-app:view': { args: [scopeId: string, taskId: number, runId: string]; up: TaskAppSaid; down: Uint8Array | string | null };
+}
+
 export type Invoke = <C extends keyof InvokeContracts>(
   channel: C,
   ...args: InvokeContracts[C]['args']
@@ -240,51 +226,36 @@ export type Subscribe = <C extends keyof EventContracts>(
 
 /** The entire public preload API; raw IPC and Electron events stay private. */
 export interface ElevenexBridge {
-  taskAppsRead?(scopeId: string, taskId: number): Promise<BackendResult<readonly TaskAppRun[]>>;
-  taskAppOutput?(scopeId: string, taskId: number, runId: string): Promise<BackendResult<string>>;
-  taskAppApprove?(scopeId: string, taskId: number, runId: string): Promise<BackendResult<void>>;
-  taskAppOpenSetupSettings?(...args: InvokeContracts['task-app:setup-settings']['args']): Promise<BackendResult<void>>;
-  taskAppRevealSetupHelper?(...args: InvokeContracts['task-app:setup-helper']['args']): Promise<BackendResult<TaskAppSetupHelper>>;
-  taskAppStop?(scopeId: string, taskId: number, runId: string): Promise<BackendResult<void>>;
-  taskAppWatch?(scopeId: string, taskId: number, runId: string, watchId: string): Promise<BackendResult<void>>;
-  taskAppUnwatch?(scopeId: string, watchId: string): Promise<void>;
-  taskAppFrameAck?(scopeId: string, watchId: string, sequence: number): Promise<void>;
-  taskAppInput?(scopeId: string, watchId: string, input: TaskAppInput): Promise<void>;
-  taskAppReleaseInput?(scopeId: string, watchId: string): Promise<void>;
-  taskAppPopOut?(scopeId: string, taskId: number, runId: string): Promise<void>;
-  taskAppWindowContext?(): Promise<TaskAppWindowContext | null>;
-  onTaskAppFrame?(listener: (frame: TaskAppFrame) => void): () => void;
-  onTaskAppClosed?(listener: (closed: TaskAppClosed) => void): () => void;
+  taskAppList(scopeId: string, taskId: number): Promise<BackendResult<readonly TaskAppRun[]>>;
+  /** What an app printed after `after`, or the end of it. */
+  taskAppOutput(scopeId: string, taskId: number, runId: string, after: number | null): Promise<BackendResult<TaskAppPrinted>>;
+  taskAppAct(scopeId: string, taskId: number, runId: string, action: TaskAppAction): Promise<BackendResult<TaskAppRun | null>>;
+  /** Show an app. `receive` gets what is to be read with `taskAppShown`, and `null` at the end. */
+  taskAppView(scopeId: string, taskId: number, runId: string, receive: (shown: Uint8Array | string | null) => void): TaskAppView;
+  taskAppPopOut(scopeId: string, taskId: number, runId: string): Promise<void>;
+  taskAppWindowContext(): Promise<TaskAppWindowContext | null>;
   taskTerminalPreferences(scopeId: string): Promise<BackendResult<TaskTerminalPreferences>>;
   taskTerminalSavePreferences(scopeId: string, value: TaskTerminalPreferences): Promise<BackendResult<{ readonly accepted: true }>>;
-  taskTerminalAttach(scopeId: string, input: TaskTerminalAttach): Promise<BackendResult<{ readonly accepted: true }>>;
-  taskTerminalDetach(scopeId: string, input: TaskTerminalAttachment): Promise<void>;
-  taskTerminalStreamWrite(scopeId: string, input: TaskTerminalStreamWrite): Promise<BackendResult<{ readonly accepted: true }>>;
-  taskTerminalStreamResize(scopeId: string, input: TaskTerminalAttachment & TaskTerminalSize): Promise<BackendResult<{ readonly accepted: true }>>;
-  taskTerminalStreamFocus(scopeId: string, input: TaskTerminalAttachment): Promise<BackendResult<{ readonly accepted: true }>>;
-  taskTerminalStreamAcknowledge(scopeId: string, input: TaskTerminalAttachment & { readonly delivery: number }): Promise<void>;
-  taskTerminalContext(scopeId: string, input: TaskTerminalTarget & { readonly generation: string }): Promise<BackendResult<string>>;
-  onTaskTerminalStream(listener: (event: TaskTerminalStreamEvent) => void): () => void;
+  /** Show a terminal. `receive` gets the engine's frames, to be read with `taskTerminalFrame`,
+   * and at the end `null` if the connection was lost. */
+  taskTerminalView(scopeId: string, shown: TaskTerminalShown, receive: (frame: Uint8Array | null) => void): TaskTerminalView;
+  /** The last lines, to be quoted in a message to an agent. */
+  taskTerminalContext(scopeId: string, input: TaskTerminalProgram): Promise<BackendResult<string>>;
   onCodeExitRequested(listener: (target: CodeTarget) => void): () => void;
   onCodeChanged(listener: (event: { readonly target: CodeTarget; readonly state: CodeSurfaceState }) => void): () => void;
   codeWindowContext(): Promise<CodeWindowContext | null>;
   codeOpen(target: CodeTarget): Promise<BackendResult<CodeSurfaceState>>;
   codePresent(target: CodeTarget, presentation: CodePresentation): Promise<void>;
-  codeLayout(target: CodeTarget, bounds: CodeBounds | null): Promise<void>;
   codeOpenFile(target: CodeTarget, file: CodeOpenFile): Promise<BackendResult<{ readonly accepted: true }>>;
   codeRecover(target: CodeTarget): Promise<BackendResult<CodeSurfaceState>>;
   codeDetach(target: CodeTarget): Promise<void>;
   codeAction(target: CodeTarget, action: CodeAction): Promise<void>;
   codeFocus(target: CodeTarget, frameAlreadyFocused?: true): Promise<void>;
   codeRelease(target: CodeTarget): Promise<void>;
-  taskTerminalOpenPort(scopeId: string, input: TaskTerminalTarget & { readonly port: number }): Promise<BackendResult<{ readonly accepted: true; readonly url?: string }>>;
-  taskTerminalCopyPort(scopeId: string, input: TaskTerminalTarget & { readonly port: number }): Promise<BackendResult<{ readonly accepted: true; readonly url: string }>>;
+  taskTerminalOpenPort(scopeId: string, input: TaskTerminalTarget & { readonly port: number }): Promise<BackendResult<{ readonly url: string }>>;
+  taskTerminalCopyPort(scopeId: string, input: TaskTerminalTarget & { readonly port: number }): Promise<BackendResult<{ readonly url: string }>>;
   taskTerminalList(scopeId: string, taskId: number): Promise<BackendResult<TaskTerminalList>>;
   taskTerminalCreate(scopeId: string, input: TaskTerminalCreate): Promise<BackendResult<TaskTerminal>>;
-  taskTerminalCommands(scopeId: string, input: TaskTerminalCommandsRead): Promise<BackendResult<TaskTerminalCommands>>;
-  taskTerminalRead(scopeId: string, input: TaskTerminalRead): Promise<BackendResult<TaskTerminalOutput>>;
-  taskTerminalInput(scopeId: string, input: TaskTerminalInput): Promise<BackendResult<{ readonly accepted: true }>>;
-  taskTerminalResize(scopeId: string, input: TaskTerminalResize): Promise<BackendResult<{ readonly accepted: true }>>;
   taskTerminalAction(scopeId: string, input: TaskTerminalAction): Promise<BackendResult<{ readonly accepted: true }>>;
   taskTerminalClose(scopeId: string, input: TaskTerminalTarget): Promise<BackendResult<{ readonly accepted: true }>>;
 
@@ -385,17 +356,16 @@ export interface WorkspaceApi {
   workspaceGitAction(scopeId: string, input: WorkspaceGitAction): Promise<BackendResult<WorkspaceGitSummary>>;
   workspaceRestoreProject(scopeId: string, projectId: number): Promise<BackendResult<{ readonly accepted: true }>>;
   workspaceDeleteProject(scopeId: string, projectId: number): Promise<BackendResult<{ readonly accepted: true }>>;
-  workspaceWait(scopeId: string, input: WorkspaceRevisionWait): Promise<BackendResult<WorkspaceRevision>>;
-  workspaceCancelWait(scopeId: string, requestId: string): Promise<void>;
-  workspaceRevision(scopeId: string): Promise<BackendResult<WorkspaceRevision>>;
-  workspaceProjects(scopeId: string, input: WorkspacePageQuery): Promise<BackendResult<WorkspaceProjectPage>>;
+  /** Changes in the order they happened, until it is closed. Reconnects and goes on by itself. */
+  workspaceEvents(scopeId: string, watch: WorkspaceWatch, receive: (event: WorkspaceWatchEvent) => void): { close(): void };
+  workspaceProjects(scopeId: string, input: WorkspaceProjectQuery): Promise<BackendResult<WorkspaceProjectPage>>;
   workspaceProjectNameAvailability(scopeId: string, name: string): Promise<BackendResult<{ readonly available: boolean }>>;
   workspaceProject(scopeId: string, input: number): Promise<BackendResult<WorkspaceProjectDetail>>;
-  workspaceTasks(scopeId: string, input: WorkspaceTaskQuery): Promise<BackendResult<WorkspacePage<WorkspaceTask>>>;
+  workspaceTasks(scopeId: string, input: WorkspaceTaskQuery): Promise<BackendResult<WorkspaceTaskPage>>;
   workspaceSearchTasks(scopeId: string, input: WorkspaceTaskSearch): Promise<BackendResult<readonly WorkspaceTaskMatch[]>>;
   workspaceTaskRequest(scopeId: string, input: { readonly repoId: number; readonly requestId: string }): Promise<BackendResult<{ readonly task: WorkspaceTask | null }>>;
   workspaceTask(scopeId: string, input: number): Promise<BackendResult<WorkspaceTask>>;
-  workspaceSessions(scopeId: string, input: WorkspaceSessionQuery): Promise<BackendResult<WorkspaceSessionPage>>;
+  workspaceSessions(scopeId: string, input: WorkspaceSessionQuery): Promise<BackendResult<WorkspacePage<WorkspaceSession>>>;
   workspaceCreateProject(scopeId: string, input: WorkspaceCreateProject): Promise<BackendResult<WorkspaceProjectDetail>>;
   workspaceCreateTask(scopeId: string, input: WorkspaceCreateTask): Promise<BackendResult<WorkspaceTask>>;
   workspaceDeleteSession(scopeId: string, input: WorkspaceDeleteSession): Promise<BackendResult<{ readonly accepted: true }>>;

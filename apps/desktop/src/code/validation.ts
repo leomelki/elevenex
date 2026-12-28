@@ -1,4 +1,4 @@
-import type { CodeAction, CodeBounds, CodeOpenFile, CodePresentation, CodeTarget } from '@elevenex/shared';
+import type { CodeAction, CodeOpenFile, CodePresentation, CodeTarget } from '@elevenex/shared';
 import { invalidResponse } from '../backend-client/transport';
 export function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw invalidResponse();
@@ -16,12 +16,6 @@ export function target(value: unknown): CodeTarget {
   if (Object.keys(raw).some(k => k !== 'scopeId' && k !== 'taskId') || typeof raw['scopeId'] !== 'string' || !/^[a-f0-9-]{36}$/.test(raw['scopeId']) || typeof raw['taskId'] !== 'number' || !Number.isSafeInteger(raw['taskId']) || raw['taskId'] < 1) throw new Error('Invalid Code target');
   return { scopeId: raw['scopeId'], taskId: raw['taskId'] };
 }
-export function bounds(value: unknown): CodeBounds | null {
-  if (value === null) return null;
-  const raw = object(value);
-  if (Object.keys(raw).sort().join(',') !== 'height,width,x,y') throw new Error('Invalid editor bounds');
-  return { x: number(raw['x'], 20_000), y: number(raw['y'], 20_000), width: number(raw['width'], 20_000), height: number(raw['height'], 20_000) };
-}
 export function presentation(value: unknown): CodePresentation {
   const raw = object(value);
   if (Object.keys(raw).some(key => !['compact', 'visible', 'viewportWidth'].includes(key)) || typeof raw['visible'] !== 'boolean' || typeof raw['compact'] !== 'boolean') throw new Error('Invalid editor presentation');
@@ -32,10 +26,6 @@ export function presentation(value: unknown): CodePresentation {
 export function action(value: unknown): CodeAction {
   if (value !== 'browse-files' && value !== 'dismiss-files' && value !== 'find-file' && value !== 'search-text' && value !== 'save') throw new Error('Invalid editor action');
   return value;
-}
-export function isTaskRelativeFile(path: string): boolean {
-  return !/^(?:[\\/]|[a-z]:)/i.test(path) &&
-    !path.split(/[\\/]/).some(part => !part || part === '..' || part === '.' || part.toLowerCase() === '.git');
 }
 export function file(value: unknown): CodeOpenFile {
   const raw = object(value), path = string(raw['path']);
@@ -50,12 +40,12 @@ export function file(value: unknown): CodeOpenFile {
   if (result.line !== undefined && (!Number.isInteger(result.line) || result.line < 1) || result.column !== undefined && (!Number.isInteger(result.column) || result.column < 1)) throw new Error('Invalid file position');
   return result;
 }
-export interface WorkspaceDescriptor { readonly version: 1; readonly taskId: number; readonly identity: string; readonly storageIdentity: string; readonly name: string; readonly branch: string; readonly fileLinks?: boolean; readonly literalFileLinks?: boolean }
+/** `identity` names this checkout of the task, `storageIdentity` the task, whatever checkout it has. */
+export interface WorkspaceDescriptor { readonly taskId: number; readonly identity: string; readonly storageIdentity: string; readonly name: string; readonly branch: string }
 export function descriptor(value: unknown, taskId: number): WorkspaceDescriptor {
-  const raw = object(value), identity = string(raw['identity'], 64);
-  if (raw['version'] !== 1 || raw['taskId'] !== taskId || !/^[a-f0-9]{64}$/.test(identity)) throw invalidResponse();
-  const storageIdentity = raw['storageIdentity'] === undefined ? identity : revision(raw['storageIdentity']);
-  return { version: 1, taskId, identity, storageIdentity, name: string(raw['name'], 256), branch: string(raw['branch'], 256), ...(raw['fileLinks'] === true ? { fileLinks: true } : {}), ...(raw['literalFileLinks'] === true ? { literalFileLinks: true } : {}) };
+  const raw = object(value);
+  if (raw['taskId'] !== taskId) throw invalidResponse();
+  return { taskId, identity: revision(raw['identity']), storageIdentity: revision(raw['storageIdentity']), name: string(raw['name'], 256), branch: string(raw['branch'], 256) };
 }
 const list = (value: unknown, max: number): unknown[] => { if (!Array.isArray(value) || value.length > max) throw invalidResponse(); return value; };
 const bool = (value: unknown): boolean => { if (typeof value !== 'boolean') throw invalidResponse(); return value; };

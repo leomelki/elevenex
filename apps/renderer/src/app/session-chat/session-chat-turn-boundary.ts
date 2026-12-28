@@ -1,8 +1,8 @@
 import { startsSessionTurn, type SessionChatItem } from '@elevenex/shared';
 
 /**
- * The provider's new-turn marker follows the prompt. Compact turns from
- * older engines can also carry their own boundary.
+ * The provider's new-turn marker follows the prompt. A folded turn is one,
+ * whatever began it.
  */
 export function startsChatTurn(item: Pick<SessionChatItem, 'kind' | 'sender' | 'completedTurn'>): boolean {
   return startsSessionTurn(item) || (item.kind === 'user' && !!item.completedTurn);

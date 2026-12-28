@@ -3,8 +3,6 @@
   "productName": "Elevenex Desktop",
   "asar": true,
   "asarUnpack": [
-    "dist/backend/host.js",
-    "dist/backend/process-tree.js",
     "dist/remote/askpass-helper.js"
   ],
   "directories": {
@@ -21,6 +19,20 @@
     "assets/icons/icon.png",
     "assets/icons/tray*.png",
     "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": ".stage/packaged-engine",
+      "to": "engine"
+    },
+    {
+      "from": ".stage/packaged-browser-host",
+      "to": "engine/browser-host"
+    },
+    {
+      "from": ".stage/packaged-browser-host/node_modules",
+      "to": "engine/browser-host/node_modules"
+    }
   ],
   "npmRebuild": false,
   "mac": {

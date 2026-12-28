@@ -145,17 +145,17 @@ describe('remote connection interruptions', () => {
         init!.signal!.addEventListener('abort', () => controller.error(new Error('aborted')));
       },
     }), { headers: { 'Content-Type': 'application/json' } }));
-    const slow = api.workspaceRevision(id);
+    const slow = api.workspaceProjectNameAvailability(id, 'Name');
     await vi.advanceTimersByTimeAsync(22_000);
-    body.enqueue(encoder.encode('{"version":1,'));
+    body.enqueue(encoder.encode('{"available":'));
     await vi.advanceTimersByTimeAsync(22_000);
-    body.enqueue(encoder.encode('"revision":7}'));
+    body.enqueue(encoder.encode('true}'));
     body.close();
-    expect(await slow).toMatchObject({ ok: true, value: { revision: 7 } });
-    const stalled = api.workspaceRevision(id);
+    expect(await slow).toEqual({ ok: true, value: { available: true } });
+    const stalled = api.workspaceProjectNameAvailability(id, 'Name');
     await vi.advanceTimersByTimeAsync(30_001);
     expect(await stalled).toMatchObject({ error: { code: 'timeout' } });
-    const trickle = api.workspaceRevision(id);
+    const trickle = api.workspaceProjectNameAvailability(id, 'Name');
     for (let i = 1; i < 9; i++) {
       await vi.advanceTimersByTimeAsync(20_000);
       body.enqueue(encoder.encode(' '));

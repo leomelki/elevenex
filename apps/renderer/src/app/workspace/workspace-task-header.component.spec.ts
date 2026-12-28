@@ -10,7 +10,7 @@ import type { GitState } from '../tasks';
 describe('Workspace task header status', () => {
   const upstream = 'backup/team/release/billing-exports';
   const branch = 'feature/billing-exports';
-  const behind = { taskId: 11, branch, upstream, ahead: 0, behind: 1, files: 2, additions: 10, deletions: 3, conflicted: false } satisfies WorkspaceGitSummary;
+  const behind = { taskId: 11, branch, upstream, ahead: 0, behind: 1, files: 2, additions: 10, deletions: 3, conflicted: false, changesRevision: 'a'.repeat(64) } satisfies WorkspaceGitSummary;
   beforeEach(() => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
@@ -22,14 +22,14 @@ describe('Workspace task header status', () => {
       summary: signal<WorkspaceGitSummary | null>(null), state: signal<GitState | undefined>(undefined),
       error: signal<string | null>(null), pullError: signal<string | null>(null),
       loading: signal(true), busy: signal<WorkspaceGitAction['type'] | null>(null),
-      uncertain: signal(false), commitPreview: signal(null), refresh: vi.fn(), perform: vi.fn(),
+      uncertain: signal(false), commitPreview: signal(null), refresh: vi.fn(), perform: vi.fn(), prepareCommit: vi.fn(), dismissError: vi.fn(), refuse: vi.fn(),
     };
     const store = {
       selectedTask: signal({ id: 11, name: 'A task', branchName: 'work', projectId: 1, projectRepositoryCount: 1, state: 'ready', temporary: false }),
       taskSelection: signal({ scopeId: 'scope', taskId: 11 }), selectedTaskStage: signal('active'),
       activeProject: signal('all'), projects: signal([{ id: '1', name: 'Project' }]),
       selectedCreation: signal(null), busy: signal(false), offline: signal(false),
-      commitPanelAvailable: signal(false), machine: signal({ name: 'This machine' }),
+      machine: signal({ name: 'This machine' }),
       mutationUncertain: signal(false), selectedTaskHasActivity: signal(false), error: signal<string | null>(null),
       keepTaskOpen: vi.fn(), closeTask: vi.fn(),
     };

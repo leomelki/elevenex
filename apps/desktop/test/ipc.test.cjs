@@ -86,7 +86,7 @@ test('backend IPC validates the sender and all zero-argument operations, and cle
   vm.runInNewContext(await readFile(require.resolve('../dist/backend/ipc'), 'utf8'), {
     exports: backendExports, require: () => ipcExports,
   });
-  const status = { phase: 'checking', version: null };
+  const status = { phase: 'starting', version: null };
   let listener;
   let cleaned = false;
   const manager = {
@@ -155,8 +155,7 @@ test('backend lifecycle IPC validates arity, isolates window ownership and unreg
   const clientExports = {};
   vm.runInNewContext(await readFile(require.resolve('../dist/backend-client/ipc'), 'utf8'), {
     exports: clientExports, require: name => name === '../ipc' ? ipcExports : {
-      registerTaskTerminalIpc: () => () => {},
-      registerTerminalStreamIpc: () => () => {}, registerTerminalPreferencesIpc: () => () => {}, TerminalPreferences: class {},
+      registerTerminals: () => () => {}, registerTerminalPreferencesIpc: () => () => {},
     },
   });
   const frame = {}; const sender = { id: 42 };

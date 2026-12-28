@@ -26,9 +26,9 @@ function developmentAgentFingerprint(bundle) {
 /** Build-time only. Never compile or change host permissions during viewer attachment.
  * Writes `Elevenex Agent.app` into `binDirectory`. Runtime archives contain only
  * regular files and directories, so the bundle executable is the sole entry point. */
-async function buildMacAppDisplay({ binDirectory }) {
+async function buildMacAppDisplay({ binDirectory, arch = process.arch,
+  source = resolve(__dirname, '../apps/engine/crates/apps/native/macos') }) {
   if (process.platform !== 'darwin') throw new Error('The macOS task app helper requires the Apple SDK');
-  const source = resolve(__dirname, '../apps/backend/src/task-apps/native/macos');
   mkdirSync(binDirectory, { recursive: true });
   const bundle = join(binDirectory, 'Elevenex Agent.app');
   rmSync(bundle, { recursive: true, force: true });
@@ -50,8 +50,8 @@ async function buildMacAppDisplay({ binDirectory }) {
       if (!theme[mode][token]) throw new Error('Missing native setup token: ' + mode + '/' + token);
   writeFileSync(join(resources, 'AgentTheme.json'), JSON.stringify(theme));
   const executable = join(contents, 'MacOS', 'Elevenex Agent');
-  const compile = () => execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-fobjc-arc', '-O2', '-arch', process.arch === 'arm64' ? 'arm64' : 'x86_64',
-    '-mmacosx-version-min=14.0', ...['Main.m', 'DesktopConnection.m', 'Capture.m', 'Setup.m', 'SetupViews.m', 'AgentIcon.m', 'Encoder.m', 'Input.m', 'Supervisor.c'].map(file => join(source, file)),
+  const compile = () => execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-fobjc-arc', '-O2', '-arch', arch === 'arm64' ? 'arm64' : 'x86_64',
+    '-mmacosx-version-min=14.0', ...readdirSync(source).filter(file => /\.[mc]$/.test(file)).map(file => join(source, file)),
     '-framework', 'AppKit', '-framework', 'ApplicationServices', '-framework', 'ScreenCaptureKit',
     '-framework', 'VideoToolbox', '-framework', 'CoreMedia', '-framework', 'CoreVideo',
     '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist', '-Xlinker', plist,

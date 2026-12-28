@@ -73,6 +73,7 @@ async function mount(persisted, disk, options = {}) {
       writes++;
       if (options.dropWrite) return new globalThis.Response(null, { status: 503 });
       if (options.rejectWrite === 503) return globalThis.Response.json({ error: 'unavailable' }, { status: 503 });
+      if (options.rejectWrite?.error) return globalThis.Response.json(options.rejectWrite, { status: 409 });
       if (options.rejectWrite) return new globalThis.Response(null, { status: options.rejectWrite });
       if (body.revision !== (disk.exists === false ? null : digest(disk.text))) return globalThis.Response.json({ error: 'file-conflict' }, { status: 409 });
       disk.exists = true;
@@ -175,12 +176,13 @@ test('a save cannot leave the workbench before its durable sending claim is conf
 });
 
 test('confirmed editor rejections preserve the baseline and allow an explicit retry', async () => {
-  for (const rejectWrite of [400, 403, 404, 413, 429, 503]) {
+  const busy = { error: 'file-busy', message: 'Another program is using this file. Try again.' };
+  for (const rejectWrite of [400, 403, 404, 413, 429, 503, busy, { error: 'target-exists', message: 'It exists.' }]) {
     const persisted = {}, disk = { text: 'original' }, options = { rejectWrite };
     const editor = await mount(persisted, disk, options);
     try {
       await editor.provider.readFile(editor.uri);
-      await assert.rejects(editor.provider.writeFile(editor.uri, Buffer.from('retained edits'), { create: true, overwrite: true }), { name: 'Error' });
+      await assert.rejects(editor.provider.writeFile(editor.uri, Buffer.from('retained edits'), { create: true, overwrite: true }), rejectWrite === busy ? { message: busy.message } : { name: 'Error' });
       assert.equal(persisted.value[0].pending, null);
       assert.equal(persisted.value[0].revision, digest('original'));
       assert.equal(disk.text, 'original');

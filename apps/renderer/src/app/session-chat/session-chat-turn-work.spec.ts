@@ -1,10 +1,9 @@
-import {
-  SESSION_CHAT_TURN_WORK_MAX_LIMIT,
-  type BackendResult, type SessionChatItem, type SessionChatRecord, type SessionChatTurnWorkPage,
-  type SessionChatTurnWorkRead, type SessionChatTurnWorkReply,
+import type {
+  BackendResult, SessionChatItem, SessionChatRecord, SessionChatTurnWorkRead, SessionChatTurnWorkReply,
 } from '@elevenex/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { completedTurnRecords, SessionChatTurnWork, SessionChatWorkCache } from './session-chat-turn-work';
+import { sessionToolHeading } from './session-tool-heading';
 
 const selection = { taskId: 12, sessionId: 101, scopeId: 'machine' };
 const revision = 'a'.repeat(64);
@@ -18,10 +17,10 @@ const turn = (id = 'turn', total = 2, version = revision): SessionChatItem => ({
     beforeReply: total, total, counts: {}, failures: 0,
   },
 });
-function page(turnId = 'turn', offset = 0, version = revision, total = 2, count = total - offset): SessionChatTurnWorkPage {
+function page(turnId = 'turn', offset = 0, version = revision, total = 2, count = total - offset): SessionChatTurnWorkReply {
   return {
     taskId: selection.taskId, sessionId: selection.sessionId, turnId, offset, revision: version, total,
-    items: Array.from({ length: count }, (_, index) => row(turnId + '-' + (offset + index))),
+    timeline: Array.from({ length: count }, (_, index) => row(turnId + '-' + (offset + index))),
     nextOffset: offset + count < total ? offset + count : null,
   };
 }
@@ -59,16 +58,16 @@ describe('finished turn activity', () => {
     expect(client.turnWork).toHaveBeenCalledOnce();
     expect(work.open().get('turn')).toMatchObject({ busy: true });
     await settle();
-    expect(work.open().get('turn')?.items).toEqual(page().items);
+    expect(work.open().get('turn')?.items).toEqual(page().timeline);
     work.toggle('turn', false);
     expect(work.open().get('turn')?.closing).toBe(true);
     work.toggle('turn', true);
-    expect(work.open().get('turn')?.items).toEqual(page().items);
+    expect(work.open().get('turn')?.items).toEqual(page().timeline);
     work.toggle('turn', false);
     vi.advanceTimersByTime(300);
     expect(work.open().has('turn')).toBe(false);
     work.toggle('turn', true);
-    expect(work.open().get('turn')?.items).toEqual(page().items);
+    expect(work.open().get('turn')?.items).toEqual(page().timeline);
     expect(client.turnWork).toHaveBeenCalledOnce();
   });
 
@@ -84,7 +83,7 @@ describe('finished turn activity', () => {
     expect(work.open().has('turn')).toBe(false);
     expect(client.turnWork.mock.calls.map(([, input]) => input.turnId)).toEqual(['another', 'turn']);
     work.toggle('turn', true);
-    expect(work.open().get('turn')?.items).toEqual(page().items);
+    expect(work.open().get('turn')?.items).toEqual(page().timeline);
     expect(work.open().get('turn')?.busy).toBeUndefined();
     expect(client.turnWork).toHaveBeenCalledTimes(2);
     expect(client.cancel).not.toHaveBeenCalled();
@@ -116,7 +115,7 @@ describe('finished turn activity', () => {
 
     for (const id of ids.slice(1)) {
       work.toggle(id, true);
-      expect(work.open().get(id)?.items).toEqual(page(id).items);
+      expect(work.open().get(id)?.items).toEqual(page(id).timeline);
     }
     expect(client.turnWork).toHaveBeenCalledTimes(4);
     // The evicted reply was dropped, so opening it reads again.
@@ -133,12 +132,12 @@ describe('finished turn activity', () => {
     work.endHint('turn');
     work.toggle('another', true);
     await settle();
-    expect(work.open().get('another')?.items).toEqual(page('another').items);
+    expect(work.open().get('another')?.items).toEqual(page('another').timeline);
 
     work.toggle('turn', true);
     held.resolve({ ok: true, value: page() });
     await settle();
-    expect(work.open().get('turn')?.items).toEqual(page().items);
+    expect(work.open().get('turn')?.items).toEqual(page().timeline);
     expect(client.turnWork).toHaveBeenCalledTimes(2);
     expect(client.cancel).not.toHaveBeenCalled();
   });
@@ -162,7 +161,7 @@ describe('finished turn activity', () => {
     await settle();
 
     work.toggle('turn', true);
-    expect(work.open().get('turn')).toMatchObject({ revision: replacement, items: page().items });
+    expect(work.open().get('turn')).toMatchObject({ revision: replacement, items: page().timeline });
     expect(client.turnWork.mock.calls.map(([, input]) => input.revision)).toEqual([revision, replacement]);
   });
 
@@ -180,9 +179,9 @@ describe('finished turn activity', () => {
     expect(work.open().size).toBe(0);
   });
 
-  it.each(['on open', 'after a preload'] as const)('assembles older engine pages %s before publishing rows', async mode => {
+  it.each(['on open', 'after a preload'] as const)('assembles the pages of a long turn %s before showing any', async mode => {
     const { work, client } = setup();
-    const last = deferred<BackendResult<SessionChatTurnWorkPage>>();
+    const last = deferred<BackendResult<SessionChatTurnWorkReply>>();
     work.sync([turn('turn', 105)], true);
     client.turnWork
       .mockResolvedValueOnce({ ok: true, value: page('turn', 0, revision, 105, 40) })
@@ -199,13 +198,10 @@ describe('finished turn activity', () => {
     await settle();
     expect(client.turnWork.mock.calls.map(([, input]) => input.offset)).toEqual([0, 40, 80]);
     expect(new Set(client.turnWork.mock.calls.map(([, input]) => input.requestId)).size).toBe(1);
-    expect(client.turnWork).toHaveBeenCalledWith(selection.scopeId, expect.objectContaining({
-      deferToolDetails: true, limit: SESSION_CHAT_TURN_WORK_MAX_LIMIT, timeline: true,
-    }));
     expect(work.open().get('turn')?.items).toBeUndefined();
     last.resolve({ ok: true, value: page('turn', 80, revision, 105) });
     await settle();
-    expect(work.open().get('turn')?.items).toEqual(page('turn', 0, revision, 105).items);
+    expect(work.open().get('turn')?.items).toEqual(page('turn', 0, revision, 105).timeline);
     expect(work.open().get('turn')?.busy).toBeUndefined();
   });
 
@@ -218,8 +214,8 @@ describe('finished turn activity', () => {
       offset: 0, total: 5, nextOffset: 3 };
     const last = deferred<BackendResult<SessionChatTurnWorkReply>>();
     client.turnWork.mockResolvedValueOnce({ ok: true, value: { ...first, timeline: [
-      { kind: 'call', id: 'call', toolKind: 'bash', label: 'pnpm test', resultId: 'receipt' },
-      { kind: 'call', id: 'read', toolKind: 'read', label: 'src/test.ts', resultId: 'read-result' },
+      { kind: 'call', id: 'call', toolKind: 'bash', toolName: 'Bash', label: 'pnpm test', resultId: 'receipt' },
+      { kind: 'call', id: 'read', toolKind: 'read', toolName: 'Read', label: 'src/test.ts', resultId: 'read-result' },
       null,
     ] } }).mockReturnValueOnce(last.promise);
     work.toggle('turn', true);
@@ -232,11 +228,12 @@ describe('finished turn activity', () => {
     expect(completedTurnRecords(summary, opened).map(record => record.id)).toEqual(['call', 'read', 'turn-reply', 'after']);
     expect(opened?.items?.[0]).toMatchObject({ kind: 'tool_use', toolDetails: { revision, summary: 'pnpm test' },
       receipt: { id: 'receipt', toolDetails: { revision } } });
+    expect(sessionToolHeading(opened!.items![0]!, 'pnpm test')).toEqual({ verb: 'Run command', detail: 'pnpm test' });
   });
 
   it('cancels a closing or superseded turn and rejects replies from those reads', async () => {
     const { work, client } = setup();
-    const held = deferred<BackendResult<SessionChatTurnWorkPage>>();
+    const held = deferred<BackendResult<SessionChatTurnWorkReply>>();
     client.turnWork.mockReturnValueOnce(held.promise);
     work.toggle('turn', true);
     const pending = client.turnWork.mock.calls[0]![1];
@@ -249,7 +246,7 @@ describe('finished turn activity', () => {
     const replacement = 'b'.repeat(64);
     work.sync([turn('turn', 2, replacement)], true);
     await settle();
-    expect(work.open().get('turn')).toMatchObject({ revision: replacement, items: page('turn', 0, replacement).items });
+    expect(work.open().get('turn')).toMatchObject({ revision: replacement, items: page('turn', 0, replacement).timeline });
     expect(client.turnWork).toHaveBeenCalledTimes(3);
     work.select({ ...selection, sessionId: 102 });
     expect(work.open().size).toBe(0);
@@ -261,7 +258,7 @@ describe('finished turn activity', () => {
     client.turnWork
       .mockResolvedValueOnce({ ok: true, value: page('turn', 0, revision, 2, 1) })
       .mockResolvedValueOnce({ ok: true, value: issue === 'wrong session' ? { ...last, sessionId: 102 } :
-        issue === 'duplicate item' ? { ...last, items: [row('turn-0')] } : { ...last, nextOffset: 1 } });
+        issue === 'duplicate item' ? { ...last, timeline: [row('turn-0')] } : { ...last, nextOffset: 1 } });
     work.toggle('turn', true);
     await settle();
     expect(work.open().get('turn')?.items).toBeUndefined();
@@ -269,7 +266,7 @@ describe('finished turn activity', () => {
     work.retry('turn');
     await settle();
     expect(client.turnWork.mock.calls.map(([, input]) => input.offset)).toEqual([0, 1, 0]);
-    expect(work.open().get('turn')?.items).toEqual(page().items);
+    expect(work.open().get('turn')?.items).toEqual(page().timeline);
   });
 
   it('silently resumes an interrupted disclosure when the conversation becomes available', async () => {
@@ -282,7 +279,7 @@ describe('finished turn activity', () => {
     expect(work.open().get('turn')?.error).toBeUndefined();
     work.sync([turn()], true);
     await settle();
-    expect(work.open().get('turn')?.items).toEqual(page().items);
+    expect(work.open().get('turn')?.items).toEqual(page().timeline);
   });
 
   it('waits for already-open tool details and retains their inspections through the reveal', async () => {
@@ -294,12 +291,12 @@ describe('finished turn activity', () => {
     const { work, client } = setup({ prepare, afterReveal });
     work.toggle('turn', true, ['turn-1']);
     await settle();
-    expect(prepare).toHaveBeenCalledWith(page().items, ['turn-1'], expect.any(AbortSignal), undefined);
+    expect(prepare).toHaveBeenCalledWith(page().timeline, ['turn-1'], expect.any(AbortSignal), 'turn');
     expect(work.open().get('turn')?.items).toBeUndefined();
     const signal = prepare.mock.calls[0]![2];
     first.resolve();
     await settle();
-    expect(work.open().get('turn')?.items).toEqual(page().items);
+    expect(work.open().get('turn')?.items).toEqual(page().timeline);
     expect(signal.aborted).toBe(false);
     afterReveal.mock.calls[0]![0]();
     expect(signal.aborted).toBe(true);

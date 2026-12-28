@@ -2,25 +2,27 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { developmentBackend } from '../backend/development';
+import { backendRelease, type BackendRelease } from '../backend/release';
 import { extractBackend } from '../backend/archive';
 import type { archiveFor } from './archives';
 import { failure } from './failure';
 
 /** Launcher-only archives never become an override in a packaged application. */
 export function developmentRemote(isPackaged: boolean, env: NodeJS.ProcessEnv = process.env): {
-  readonly release: NonNullable<ReturnType<typeof developmentBackend>>['release'];
+  readonly release: () => Promise<BackendRelease>;
   readonly namespace: string;
   readonly settingsFilename?: string;
   readonly archive: typeof archiveFor;
 } | undefined {
-  const local = developmentBackend(isPackaged, env);
-  if (!local) return undefined;
-  const directory = env['ELEVENEX_DESKTOP_DEV_BACKEND'] ?? '';
+  const directory = env['ELEVENEX_DESKTOP_DEV_BACKEND'];
+  if (isPackaged || directory === undefined) return undefined;
   const workspace = env['ELEVENEX_DESKTOP_DEV_REMOTE_WORKSPACE'];
   if (workspace !== undefined && !/^[a-f0-9]{32}$/.test(workspace)) throw new Error('Invalid shared development workspace');
   return {
-    release: local.release,
+    release: async () => {
+      const metadata: unknown = JSON.parse(await readFile(join(directory, 'backend-release.json'), 'utf8'));
+      return backendRelease(metadata, process.platform, process.arch);
+    },
     // Development databases/daemons cannot take ownership of a release's data.
     namespace: workspace ?? createHash('sha256').update(directory).digest('hex').slice(0, 32),
     // A saved project or draft can refer to different IDs in another workspace.

@@ -1,5 +1,5 @@
-import { BrowserWindow, ipcMain, type WebContents, type WebFrameMain } from 'electron';
-import type { EventContracts, InvokeContracts } from '@elevenex/shared';
+import { BrowserWindow, ipcMain, type IpcMainEvent, type MessagePortMain, type WebContents, type WebFrameMain } from 'electron';
+import type { EventContracts, InvokeContracts, PortContracts } from '@elevenex/shared';
 
 export type TrustedSender = (frame: WebFrameMain | null, contents: WebContents) => boolean;
 
@@ -38,4 +38,28 @@ export function handleForWindow<C extends keyof InvokeContracts>(
     return handler(event.sender.id, ...(args as InvokeContracts[C]['args']));
   });
   return () => ipcMain.removeHandler(channel);
+}
+
+/**
+ * A window opens the channel and either side ends it by closing the port. It
+ * also closes with the document that opened it. Main sends `down`, the window
+ * the JSON text of `up`, and refusing is closing the port at once.
+ */
+export function handlePort<C extends keyof PortContracts>(
+  channel: C, trusted: TrustedSender,
+  handler: (windowId: number, port: MessagePortMain, ...args: PortContracts[C]['args']) => void,
+): () => void {
+  const listener = (event: IpcMainEvent, args: unknown) => {
+    const [port] = event.ports;
+    if (!port) return;
+    try {
+      if (!trusted(event.senderFrame, event.sender) || !Array.isArray(args)) throw new Error('Untrusted IPC sender');
+      handler(event.sender.id, port, ...(args as unknown as PortContracts[C]['args']));
+    } catch {
+      port.postMessage(null);
+      port.close();
+    }
+  };
+  ipcMain.on(channel, listener);
+  return () => ipcMain.removeListener(channel, listener);
 }

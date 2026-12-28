@@ -30,7 +30,7 @@ export class SessionNestingDragDirective implements OnChanges {
   readonly landing = signal<SessionLanding | null>(null);
   readonly droppedParent = signal<string | null>(null);
   /** The hovered group shows the docked slot, not only its highlight. */
-  readonly docked = computed(() => { const target = this.target(); return !!target && target.childrenAppendOrder !== false; });
+  readonly docked = computed(() => !!this.target());
   /** The session currently lifted out of its place, during aim or landing. */
   readonly movingId = computed(() => this.source()?.id ?? this.landing()?.sessionId ?? null);
   private readonly liveSource = computed(() => this.dragSessions().find(row => row.id === this.source()?.id));

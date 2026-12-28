@@ -11,12 +11,9 @@ const { BrowserPersistence } = require('../dist/browser/persistence');
 module.exports = async function browserPlaywrightNative() {
   const root = await mkdtemp(join(tmpdir(), 'elevenex-native-playwright-'));
   const server = createServer((request, response) => {
-    if (request.url === '/api/desktop-browser/authorize') {
-      request.resume();
+    if (request.url === '/api/desktop-browser/tasks/1/sessions/2') {
       response.setHeader('Content-Type', 'application/json');
-      response.end(
-        JSON.stringify({ taskId: 1, sessionId: 2, available: true }),
-      );
+      response.end(JSON.stringify({ accepted: true }));
       return;
     }
     if (request.url === '/frame') {

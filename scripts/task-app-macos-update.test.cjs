@@ -21,7 +21,7 @@ test('backend updates preserve ad hoc identity; changed helper code gets a disti
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   // Copy only build inputs into an isolated project. No checkout source or real
   // installed helper is modified, and this test never grants privacy access.
-  for (const path of ['apps/backend/src/task-apps/native/macos', 'docs/design-system/project/tokens.css', 'elevenex-logo.svg',
+  for (const path of ['apps/engine/crates/apps/native/macos', 'docs/design-system/project/tokens.css', 'elevenex-logo.svg',
     ...['build-task-app-macos.cjs', 'task-app-macos-signing.cjs', 'verify-task-app-macos.cjs', 'desktop-icons.mjs'].map(name => 'scripts/' + name)]) {
     mkdirSync(join(directory, path, '..'), { recursive: true });
     cpSync(resolve(__dirname, '..', path), join(directory, path), { recursive: true });
@@ -45,7 +45,7 @@ test('backend updates preserve ad hoc identity; changed helper code gets a disti
   assert.equal(plistValue(second, 'CFBundleIdentifier'), identifier);
   assert.equal(requirement(second), requirement(first));
   execFileSync('/usr/bin/codesign', ['--verify', '-R', '=' + requirement(first), second], { stdio: 'pipe' });
-  const source = join(directory, 'apps/backend/src/task-apps/native/macos/Input.m');
+  const source = join(directory, 'apps/engine/crates/apps/native/macos/Input.m');
   writeFileSync(source, readFileSync(source, 'utf8') + '\nint agentUpdateRegression(void) { return 42; }\n');
   const changed = build('runtime-c/bin');
   assert.notEqual(plistValue(changed, 'CFBundleIdentifier'), identifier);
@@ -60,7 +60,7 @@ test('release verification rejects ad hoc public code and plist/signature disagr
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const bundle = join(directory, 'Elevenex Agent.app');
   mkdirSync(join(bundle, 'Contents/MacOS'), { recursive: true });
-  cpSync(resolve(__dirname, '../apps/backend/src/task-apps/native/macos/Info.plist'), join(bundle, 'Contents/Info.plist'));
+  cpSync(resolve(__dirname, '../apps/engine/crates/apps/native/macos/Info.plist'), join(bundle, 'Contents/Info.plist'));
   cpSync('/usr/bin/true', join(bundle, 'Contents/MacOS/Elevenex Agent'));
   execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', 'com.elevenex.task-app-display', bundle], { stdio: 'pipe' });
   verifyMacAgentBundle(bundle);

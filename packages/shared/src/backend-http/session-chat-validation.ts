@@ -13,13 +13,8 @@ import {
   SESSION_CHAT_TOOL_CATEGORIES,
   SESSION_CHAT_TURN_FILES_LIMIT,
   SESSION_CHAT_TURN_REPLY_LIMIT,
-  SESSION_CHAT_TURN_TIMELINE_SLOTS,
   SESSION_CHAT_TOOL_LABEL_LIMIT,
   SESSION_CHAT_TOOL_META_LIMIT,
-  SESSION_CHAT_TURN_TOOL_LABEL_LIMIT,
-  SESSION_CHAT_TURN_TOOL_META_LIMIT,
-  SESSION_CHAT_TURN_WORK_LIMIT,
-  SESSION_CHAT_TURN_WORK_MAX_LIMIT,
 } from "../session-chat";
 import type {
   SessionChatAgentPage,
@@ -267,11 +262,6 @@ function contentRevision(value: unknown): string {
   if (!/^[a-f0-9]{64}$/.test(revision)) throw invalid();
   return revision;
 }
-export function deferredToolDetails(value: unknown): true | undefined {
-  if (value !== undefined && value !== true) throw invalid();
-  return value;
-}
-
 function toolHeading(value: unknown): SessionChatToolHeading {
   const raw = chatObject(value);
   return {
@@ -281,7 +271,7 @@ function toolHeading(value: unknown): SessionChatToolHeading {
   };
 }
 
-function activityItem(value: unknown, detailsAllowed: boolean, inlineReceipt = false): SessionChatRecord {
+function activityItem(value: unknown, detailsAllowed: boolean): SessionChatRecord {
   const raw = chatObject(value), row = item(raw);
   const details = raw['toolDetails'] === undefined ? undefined : toolHeading(raw['toolDetails']);
   if (details && (!detailsAllowed || !row.id || (row.kind !== 'tool_use' && row.kind !== 'tool_result') ||
@@ -294,10 +284,8 @@ function activityItem(value: unknown, detailsAllowed: boolean, inlineReceipt = f
   let receipt: SessionChatRecord['receipt'];
   if (raw['receipt'] !== undefined) {
     const peer = chatObject(raw['receipt']);
-    if (row.kind !== 'tool_use' || (!details && !inlineReceipt)) throw invalid();
-    const toolDetails = peer['toolDetails'] === undefined ? undefined : toolHeading(peer['toolDetails']);
-    if (toolDetails && !details) throw invalid();
-    receipt = { id: peerId(peer['id']), error: bool(peer['error']), ...(toolDetails ? { toolDetails } : {}) };
+    if (row.kind !== 'tool_use' || !details) throw invalid();
+    receipt = { id: peerId(peer['id']), error: bool(peer['error']), toolDetails: toolHeading(peer['toolDetails']) };
   }
   let invocation: SessionChatRecord['invocation'];
   if (raw['invocation'] !== undefined) {
@@ -353,18 +341,11 @@ export function parseToolDetailsReply(value: unknown, input: SessionChatToolDeta
 export function parseTurnWorkRead(value: unknown): SessionChatTurnWorkRead {
   const raw = chatObject(value);
   const turnId = chatText(raw['turnId']);
-  const deferToolDetails = deferredToolDetails(raw['deferToolDetails']);
-  const timeline = raw['timeline'];
-  const limit = raw['limit'] === undefined ? undefined : workCount(raw['limit']);
-  if (!turnId || (timeline !== undefined && (timeline !== true || !deferToolDetails)) || (limit !== undefined && (limit < 1 ||
-    limit > (deferToolDetails ? SESSION_CHAT_TURN_WORK_MAX_LIMIT : SESSION_CHAT_TURN_WORK_LIMIT)))) throw invalid();
+  if (!turnId) throw invalid();
   return {
     taskId: chatId(raw['taskId']), sessionId: chatId(raw['sessionId']),
     requestId: requestId(raw['requestId']), turnId,
     revision: contentRevision(raw['revision']), offset: workCount(raw['offset']),
-    ...(deferToolDetails ? { deferToolDetails } : {}),
-    ...(timeline === true ? { timeline } : {}),
-    ...(limit !== undefined ? { limit } : {}),
   };
 }
 
@@ -382,15 +363,13 @@ function timelineRow(value: unknown, turnId: string): SessionChatTurnTimelineRow
       return { kind, id, callId, media };
     }
     const resultId = raw['resultId'] === undefined ? undefined : chatText(raw['resultId']);
-    const shortLabel = chatText(raw['label'], SESSION_CHAT_TURN_TOOL_LABEL_LIMIT);
-    const label = raw['fullLabel'] === undefined ? shortLabel : chatText(raw['fullLabel'], kind === 'call' ? SESSION_CHAT_TOOL_LABEL_LIMIT : undefined);
-    const shortMeta = raw['meta'] === undefined ? undefined : chatText(raw['meta'], SESSION_CHAT_TURN_TOOL_META_LIMIT);
-    const meta = raw['fullMeta'] === undefined ? shortMeta : chatText(raw['fullMeta'], SESSION_CHAT_TOOL_META_LIMIT);
+    const label = chatText(raw['label'], SESSION_CHAT_TOOL_LABEL_LIMIT);
+    const meta = raw['meta'] === undefined ? undefined : chatText(raw['meta'], SESSION_CHAT_TOOL_META_LIMIT);
     const error = raw['error'];
-    if (!shortLabel.trim() || (error !== undefined && error !== true) ||
+    if (!label.trim() || (error !== undefined && error !== true) ||
         (resultId !== undefined && (kind !== 'call' || !resultId || resultId === turnId || resultId === id))) throw invalid();
     return {
-      kind, id, label, toolKind: nullable(raw['toolKind']),
+      kind, id, label, toolKind: nullable(raw['toolKind']), toolName: nullable(raw['toolName']),
       ...(raw['agent'] === undefined ? {} : { agent: parseAgentEntry(raw['agent'], kind === 'result', kind === 'call' ? id : undefined) }),
       ...(resultId ? { resultId } : {}), ...(error ? { error } : {}), ...(media ? { media } : {}),
       ...(meta === undefined ? {} : { meta }),
@@ -407,35 +386,21 @@ export function parseTurnWorkPage(value: unknown, input: SessionChatTurnWorkRead
   if (raw['taskId'] !== taskId || raw['sessionId'] !== sessionId ||
     raw['turnId'] !== turnId || raw['revision'] !== revision || raw['offset'] !== offset) throw invalid();
   const total = workCount(raw['total']);
-  if (raw['timeline'] !== undefined) {
-    if (!input.timeline || raw['items'] !== undefined) throw invalid();
-    const limit = offset === 0 && raw['nextOffset'] === null
-      ? SESSION_CHAT_FULL_TIMELINE_SLOTS : SESSION_CHAT_TURN_TIMELINE_SLOTS;
-    const timeline = array(raw['timeline'], limit, value => timelineRow(value, turnId));
-    const end = offset + timeline.length;
-    const nextOffset = end < total ? end : null;
-    const ids = timeline.flatMap(row => row ? [row.id] : []);
-    if (!timeline.length || end > total || raw['nextOffset'] !== nextOffset || new Set(ids).size !== ids.length) throw invalid();
-    return { taskId, sessionId, turnId, revision, offset, timeline, total, nextOffset };
-  }
-  // A legacy engine may ignore the limit and return its ordinary 40-row page.
-  const items = array(raw['items'], Math.max(SESSION_CHAT_TURN_WORK_LIMIT, input.limit ?? 0),
-    value => activityItem(value, !!input.deferToolDetails, true));
-  const end = offset + items.length;
+  const timeline = array(raw['timeline'], SESSION_CHAT_FULL_TIMELINE_SLOTS, value => timelineRow(value, turnId));
+  const end = offset + timeline.length;
   const nextOffset = end < total ? end : null;
-  if (!items.length || end > total || raw['nextOffset'] !== nextOffset ||
-    items.some(row => startsSessionTurn(row) || !row.id || row.id === turnId || row.receipt?.id === turnId || row.invocation?.id === turnId) ||
-    new Set(items.map(row => row.id)).size !== items.length) throw invalid();
-  return { taskId, sessionId, turnId, revision, offset, items, total, nextOffset };
+  const ids = timeline.flatMap(row => row ? [row.id] : []);
+  if (!timeline.length || end > total || raw['nextOffset'] !== nextOffset || new Set(ids).size !== ids.length) throw invalid();
+  return { taskId, sessionId, turnId, revision, offset, timeline, total, nextOffset };
 }
-function historyItem(value: unknown, summaryAllowed: boolean, detailsAllowed: boolean): SessionChatItem {
-  const raw = chatObject(value), row = activityItem(raw, detailsAllowed);
+function historyItem(value: unknown): SessionChatItem {
+  const raw = chatObject(value), row = activityItem(raw, true);
   if (raw['completedTurn'] === undefined) {
     if (raw['turnChanges'] === undefined) return row;
     if (row.kind !== 'user') throw invalid();
     return { ...row, turnChanges: parseChangeSummary(raw['turnChanges'], SESSION_CHAT_TURN_FILES_LIMIT) };
   }
-  if (!summaryAllowed || row.kind !== 'user') throw invalid();
+  if (row.kind !== 'user') throw invalid();
   const turn = chatObject(raw['completedTurn']);
   const endId = chatText(turn['endId']);
   const total = workCount(turn['total']);
@@ -471,7 +436,7 @@ function mediaKind(value: unknown): "image" | "video" | "file" {
   if (value !== "image" && value !== "video" && value !== "file") throw invalid();
   return value;
 }
-const workKinds: readonly SessionChatWorkEvent["kind"][] = ["finished", "hook", "retry", "compaction", "notification", "transcript", "plugin"];
+const workKinds: readonly SessionChatWorkEvent["kind"][] = ["finished", "hook", "retry", "compaction", "notification"];
 const workTones: readonly SessionChatWorkEvent["tone"][] = ["info", "success", "warning", "danger"];
 function oneOf<T extends string>(value: unknown, values: readonly T[]): T {
   const match = values.find((candidate) => candidate === value);
@@ -500,8 +465,7 @@ export function parseChatAgentPage(value: unknown, agentId: string): SessionChat
   if (raw["agentId"] !== agentId) throw invalid();
   const reported = raw["reportedMessage"] === undefined ? undefined : chatObject(raw["reportedMessage"]);
   return {
-    agentId, label: chatText(raw["label"], 240), status: oneOf(raw["status"], agentStatuses),
-    ...(raw["title"] === undefined ? {} : { title: chatText(raw["title"], 300) }),
+    agentId, title: chatText(raw["title"], 300), status: oneOf(raw["status"], agentStatuses),
     ...(raw["agentName"] === undefined ? {} : { agentName: chatText(raw["agentName"], 160) }),
     ...(raw["role"] === undefined ? {} : { role: chatText(raw["role"], 120) }),
     prompt: chatText(raw["prompt"], 4000), model: nullable(raw["model"], 160),
@@ -516,7 +480,7 @@ export function parseChatAgentPage(value: unknown, agentId: string): SessionChat
 function work(value: unknown, sessionId?: number, taskId?: number): SessionChatWork {
   const raw = chatObject(value);
   return {
-    ...(raw["totalRunning"] === undefined ? {} : { totalRunning: workCount(raw["totalRunning"]) }),
+    totalRunning: workCount(raw["totalRunning"]),
     ...(raw["sessions"] === undefined ? {} : { sessions: parseDelegatedWork(raw["sessions"], sessionId, taskId) }),
     ...(raw["totalSessionsRunning"] === undefined ? {} : { totalSessionsRunning: workCount(raw["totalSessionsRunning"]) }),
     running: array(raw["running"], 16, (value): SessionChatBackgroundWork => {
@@ -526,16 +490,14 @@ function work(value: unknown, sessionId?: number, taskId?: number): SessionChatW
       return {
         id,
         kind: oneOf(item["kind"], ["agent", "task"] as const),
-        label: chatText(item["label"], 300),
-        ...(item["title"] === undefined ? {} : { title: chatText(item["title"], 300) }),
+        title: chatText(item["title"], 300),
         ...(item["agentName"] === undefined ? {} : { agentName: chatText(item["agentName"], 160) }),
         ...(item["role"] === undefined ? {} : { role: chatText(item["role"], 120) }),
         detail: chatText(item["detail"], 300),
         startedAt: workTime(item["startedAt"]),
         stoppable: bool(item["stoppable"]),
-        orphaned: bool(item["orphaned"]),
-        ...(item["status"] === undefined ? {} : { status: oneOf(item["status"], agentStatuses) }),
-        ...(item["background"] === undefined ? {} : { background: bool(item["background"]) }),
+        status: oneOf(item["status"], agentStatuses),
+        background: bool(item["background"]),
         ...(item["agentId"] === undefined ? {} : { agentId: chatText(item["agentId"], 256) }),
         ...(item["parentToolUseId"] === undefined ? {} : { parentToolUseId: chatText(item["parentToolUseId"]) }),
         ...(item["inspectable"] === undefined ? {} : { inspectable: bool(item["inspectable"]) }),
@@ -560,7 +522,6 @@ function work(value: unknown, sessionId?: number, taskId?: number): SessionChatW
         ...(event["agentStatus"] === undefined ? {} : { agentStatus: oneOf(event["agentStatus"], agentStatuses) }),
         ...(event["model"] === undefined ? {} : { model: chatText(event["model"], 160) }),
         ...(event["effort"] === undefined ? {} : { effort: chatText(event["effort"], 80) }),
-        ...(event["parentToolUseId"] === undefined ? {} : { parentToolUseId: chatText(event["parentToolUseId"]) }),
       };
     }),
   };
@@ -680,86 +641,49 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
       decision = { kind: "unsupported" };
     } else throw invalid();
   }
-  if (raw["presets"] !== undefined) {
-    const presets = array(raw["presets"], 24, (value) =>
-      presetId(chatObject(value)["id"]),
-    );
-    if (new Set(presets).size !== presets.length) throw invalid();
-  }
+  const presets = array(raw["presets"], 24, (value) => {
+    const preset = chatObject(value);
+    return {
+      id: presetId(preset["id"]),
+      name: chatText(preset["name"], 48),
+      provider: chatText(preset["provider"]),
+      providerLabel: chatText(preset["providerLabel"]),
+      model: nullable(preset["model"]),
+      modelLabel: chatText(preset["modelLabel"]),
+      reasoning: nullable(preset["reasoning"]),
+      fast: bool(preset["fast"]),
+    };
+  });
+  if (new Set(presets.map(preset => preset.id)).size !== presets.length) throw invalid();
+  const controls = chatObject(raw["controls"]);
+  const message = (value: unknown) => {
+    const message = chatObject(value);
+    return { id: chatText(message["id"]), text: chatText(message["text"], 64000),
+      ...(message['sender'] === undefined ? {} : { sender: parseAgentSender(message['sender']) }) };
+  };
   const context = raw["context"] === null ? null : chatObject(raw["context"]);
   return {
     provider: chatText(raw["provider"]),
     ...(activePromptId === undefined ? {} : { activePromptId }),
     ...(awaitingPrompt ? { awaitingPrompt: true } : {}),
-    ...(raw["browserElements"] === undefined ? {} : { browserElements: bool(raw["browserElements"]) }),
+    images: bool(raw["images"]),
     ...(raw['settledDeliveryId'] === undefined ? {} : { settledDeliveryId: chatDeliveryId(raw['settledDeliveryId']) }),
     ...(raw['historyRewrite'] === undefined ? {} : { historyRewrite: chatText(raw['historyRewrite'], 64) }),
-    ...(raw["unseenCompletionAt"] === undefined ? {} : {
-      unseenCompletionAt: raw["unseenCompletionAt"] === null ? null : completionAt(raw["unseenCompletionAt"]),
-    }),
-    ...(raw["attachments"] === undefined ? {} : { attachments: bool(raw["attachments"]) }),
-    ...(raw["sessionMentions"] === undefined ? {} : { sessionMentions: bool(raw["sessionMentions"]) }),
-    ...(raw["presetCatalogs"] === undefined
-      ? {}
-      : { presetCatalogs: bool(raw["presetCatalogs"]) }),
-    ...(raw["presetEditing"] === undefined
-      ? {}
-      : { presetEditing: bool(raw["presetEditing"]) }),
-    ...(raw["presetDefault"] === undefined
-      ? {}
-      : { presetDefault: parsePresetDefault(raw["presetDefault"]) }),
-    ...(raw["presets"] === undefined
-      ? {}
-      : {
-          presets: array(raw["presets"], 24, (value) => {
-            const preset = chatObject(value);
-            return {
-              id: presetId(preset["id"]),
-              name: chatText(preset["name"], 48),
-              provider: chatText(preset["provider"]),
-              providerLabel: chatText(preset["providerLabel"]),
-              model: nullable(preset["model"]),
-              modelLabel: chatText(preset["modelLabel"]),
-              reasoning: nullable(preset["reasoning"]),
-              fast: bool(preset["fast"]),
-            };
-          }),
-        }),
-    ...(raw["planUsage"] === undefined
-      ? {}
-      : {
-          planUsage: planUsage(raw["planUsage"], raw["provider"]),
-        }),
-    ...(raw["work"] === undefined ? {} : { work: work(raw["work"], sessionId, taskId) }),
+    unseenCompletionAt: raw["unseenCompletionAt"] === null ? null : completionAt(raw["unseenCompletionAt"]),
+    presets,
+    presetDefault: parsePresetDefault(raw["presetDefault"]),
+    planUsage: planUsage(raw["planUsage"], raw["provider"]),
+    modelQuota: modelQuota(raw["modelQuota"], raw["provider"]),
+    work: work(raw["work"], sessionId, taskId),
+    nativeAgentInspection: bool(raw["nativeAgentInspection"]),
     ...(raw["delegation"] === undefined ? {} : { delegation: parseAgentContext(raw["delegation"], sessionId, taskId) }),
-    ...(raw["nativeAgentInspection"] === undefined ? {} : { nativeAgentInspection: bool(raw["nativeAgentInspection"]) }),
-    ...(raw["modelQuota"] === undefined
-      ? {}
-      : { modelQuota: modelQuota(raw["modelQuota"], raw["provider"]) }),
-    ...(raw["providers"] === undefined
-      ? {}
-      : {
-          providers: array(raw["providers"], 32, (value) => {
-            const provider = chatObject(value);
-            return {
-              id: chatText(provider["id"]),
-              label: chatText(provider["label"]),
-            };
-          }),
-        }),
-    ...(raw["providerLocked"] === undefined
-      ? {}
-      : { providerLocked: bool(raw["providerLocked"]) }),
-    ...(raw["controls"] === undefined
-      ? {}
-      : {
-          controls: {
-            plan: bool(chatObject(raw["controls"])["plan"]),
-            reasoning: bool(chatObject(raw["controls"])["reasoning"]),
-            fast: bool(chatObject(raw["controls"])["fast"]),
-          },
-        }),
-    ...(raw["fast"] === undefined ? {} : { fast: bool(raw["fast"]) }),
+    providers: array(raw["providers"], 32, (value) => {
+      const provider = chatObject(value);
+      return { id: chatText(provider["id"]), label: chatText(provider["label"]) };
+    }),
+    providerLocked: bool(raw["providerLocked"]),
+    controls: { plan: bool(controls["plan"]), reasoning: bool(controls["reasoning"]), fast: bool(controls["fast"]) },
+    fast: bool(raw["fast"]),
     phase,
     canInterrupt: bool(raw["canInterrupt"]),
     error: nullable(raw["error"]),
@@ -773,16 +697,8 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
       return {
         id: chatText(m["id"]),
         label: chatText(m["label"]),
-        ...(m["reasoningEfforts"] === undefined
-          ? {}
-          : {
-              reasoningEfforts: array(m["reasoningEfforts"], 20, (v) =>
-                chatText(v),
-              ),
-            }),
-        ...(m["supportsFastMode"] === undefined
-          ? {}
-          : { supportsFastMode: bool(m["supportsFastMode"]) }),
+        reasoningEfforts: array(m["reasoningEfforts"], 20, (v) => chatText(v)),
+        supportsFastMode: bool(m["supportsFastMode"]),
       };
     }),
     context: context && {
@@ -790,13 +706,13 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
       limit: number(context["limit"]),
       percentage: number(context["percentage"], 100),
     },
-    queue: array(raw["queue"], 50, (value) => {
-      const q = chatObject(value);
-      return { id: chatText(q["id"]), text: chatText(q["text"], 64000),
-        ...(q['sender'] === undefined ? {} : { sender: parseAgentSender(q['sender']) }) };
-    }),
-    queuePaused: bool(raw["queuePaused"]),
-    ...(raw["canSteer"] === undefined ? {} : { canSteer: bool(raw["canSteer"]) }),
+    queue: array(raw["queue"], 50, message),
+    ...(raw["queueHeld"] === undefined ? {} : { queueHeld: oneOf(raw["queueHeld"], ["stopped", "failed", "waiting"] as const) }),
+    ...(raw["undelivered"] === undefined ? {} : { undelivered: array(raw["undelivered"], 20, value => ({
+      ...message(value), state: oneOf(chatObject(value)["state"], ["failed", "unconfirmed"] as const),
+      reason: chatText(chatObject(value)["reason"], 1000),
+    })) }),
+    canSteer: bool(raw["canSteer"]),
     ...(raw["dispatchingPrompts"] === undefined ? {} : {
       dispatchingPrompts: array(raw["dispatchingPrompts"], 8, value => {
         const prompt = chatObject(value);
@@ -838,28 +754,17 @@ export function parseChatState(value: unknown, sessionId?: number, taskId?: numb
         };
       }),
     },
-    activity: array(raw["activity"], 32, (value) => {
-      const a = chatObject(value);
-      return {
-        id: chatText(a["id"]),
-        label: chatText(a["label"], 2100),
-        detail: chatText(a["detail"], 2100),
-      };
-    }),
   };
 }
 export function parseChatPage(
   value: unknown,
   taskId: number,
   sessionId: number,
-  loadingMode?: 'window' | 'progressive',
-  summarizeCompleted = false,
-  deferToolDetails = false,
   opening = false,
   known?: string,
 ): SessionChatPage {
   const raw = chatObject(value);
-  return { ...parseChatPageWindow(raw, taskId, sessionId, loadingMode, summarizeCompleted, deferToolDetails, opening, known),
+  return { ...parseChatPageWindow(raw, taskId, sessionId, opening, known),
     state: parseChatState(raw['state'], sessionId, taskId) };
 }
 
@@ -867,20 +772,15 @@ export function parseChatPageWindow(
   raw: Record<string, unknown>,
   taskId: number,
   sessionId: number,
-  loadingMode?: 'window' | 'progressive',
-  summarizeCompleted = false,
-  deferToolDetails = false,
   opening = false,
   known?: string,
 ): Omit<SessionChatPage, 'state'> {
   if (raw["taskId"] !== taskId || raw["sessionId"] !== sessionId)
     throw invalid();
-  const leadingPrompt = raw['leadingPrompt'] == null ? raw['leadingPrompt'] : item(raw['leadingPrompt']);
+  const leadingPrompt = raw['leadingPrompt'] == null ? raw['leadingPrompt'] as null | undefined : item(raw['leadingPrompt']);
   if (leadingPrompt && leadingPrompt.kind !== 'user') throw invalid();
   const reset = bool(raw['reset']);
-  const limit = loadingMode === 'window' ? 320 : 80;
-  const items = array(raw['items'], opening && reset ? SESSION_CHAT_OPENING_RECORDS : limit,
-    value => historyItem(value, summarizeCompleted, deferToolDetails));
+  const items = array(raw['items'], opening && reset ? SESSION_CHAT_OPENING_RECORDS : 80, historyItem);
   const cacheable = opening && reset && raw['cacheVersion'] === 1;
   if (raw['reuse'] !== undefined && (!cacheable || raw['next'] != null ||
       !Array.isArray(raw['events']) || raw['events'].length)) throw invalid();
@@ -902,13 +802,12 @@ export function parseChatPageWindow(
     ...(cacheable ? { cacheVersion: 1 as const } : {}),
     ...(reuse ? { reuse } : {}),
     before: nullable(raw["before"]),
-    ...(raw["next"] !== undefined ? { next: nullable(raw["next"]) } : {}),
+    next: nullable(raw["next"]),
     items,
-    events: array(raw["events"], limit, (value): SessionChatEvent => {
+    events: array(raw["events"], 80, (value): SessionChatEvent => {
       const event = chatObject(value);
-      if (event["type"] === "reset") return { type: "reset" };
       if (event["type"] === "item")
-        return { type: "item", item: activityItem(event["item"], deferToolDetails) };
+        return { type: "item", item: activityItem(event["item"], true) };
       if (event["type"] === "delta")
         return {
           type: "delta",
@@ -998,9 +897,7 @@ export function parseChatAction(value: unknown): SessionChatAction {
         type,
         id: presetId(raw["id"]),
         name,
-        ...(raw["provider"] === undefined
-          ? {}
-          : { provider: presetId(raw["provider"]) }),
+        provider: presetId(raw["provider"]),
         ...(raw["makeDefault"] === undefined
           ? {}
           : { makeDefault: bool(raw["makeDefault"]) }),
@@ -1043,7 +940,13 @@ export function parseChatAction(value: unknown): SessionChatAction {
       return { type };
     case "cancel-queued":
     case "steer-queued":
+    case "send-again":
       return { type, id: chatText(raw["id"]) };
+    case "reorder-queue": {
+      const ids = array(raw["ids"], 50, value => chatText(value));
+      if (!ids.length || new Set(ids).size !== ids.length) throw invalid();
+      return { type, ids };
+    }
     case "background-agent": {
       const id = chatText(raw["id"], 256);
       if (!/^[\w-]{1,256}$/.test(id)) throw invalid();

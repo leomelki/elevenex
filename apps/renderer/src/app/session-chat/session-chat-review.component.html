@@ -17,6 +17,7 @@
       <span class="summary" [attr.aria-label]="stats.label">
         <span>{{ stats.files }} {{ stats.files === 1 ? 'file' : 'files' }}</span>
         @if (stats.lines; as lines) { <span class="add">+{{ lines.add }}</span><span class="del">−{{ lines.del }}</span> }
+        @if (stats.counting) { <span role="status">counting lines…</span> }
       </span>
     }
     <div class="actions">
@@ -39,10 +40,9 @@
     <div class="feedback" role="alert"><p>{{ error() }}</p><button exButton variant="secondary" size="sm" (click)="load()">Try again</button></div>
   } @else if (page(); as result) {
     @if (result.notice || result.shared) { <p class="notice">{{ result.notice || 'This worktree was shared during the turn. Changes may include edits from other sessions.' }}</p> }
-    @if (result.guard; as guard) {
-      <div class="feedback" role="status"><ex-icon name="layers" [size]="20" /><h3>{{ guard.count }} files changed</h3>
-        <p>{{ guard.canLoad ? 'This is a large comparison.' : 'Narrow the change set to review this comparison.' }}</p>
-        @if (guard.canLoad) { <button exButton size="sm" [disabled]="!!unreachable()" (click)="loadGuarded()">Load files</button> }
+    @if (result.tooMany; as count) {
+      <div class="feedback" role="status"><ex-icon name="layers" [size]="20" /><h3>{{ count }} files changed</h3>
+        <p>That is too many to review here. Commit part of them, or compare something smaller.</p>
       </div>
     } @else if (!result.total && !query()) {
       <div class="feedback" role="status"><ex-icon name="check" [size]="20" />

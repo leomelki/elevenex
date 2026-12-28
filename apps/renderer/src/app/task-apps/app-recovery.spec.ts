@@ -1,55 +1,29 @@
-import { APP_INPUT_GUIDANCE } from '@elevenex/shared';
-import { actionProblem, inputNotice, readProblem, streamProblem } from './app-recovery';
+import { actionProblem, readProblem, refusalNotice, sightMessage } from './app-recovery';
 
-const remote = { machine: 'Studio Mac', remote: true };
-const local = { machine: 'MacBook', remote: false };
+const mac = { machine: 'Studio Mac', remote: true }, here = { machine: 'Mine', remote: false };
 
-describe('App recovery guidance', () => {
-  it('keeps the host guidance exact when Electron prefixes the IPC error', () => {
-    const prefixed = 'Error invoking remote method \'task-app:input\': Error: ' + APP_INPUT_GUIDANCE.permission;
-    expect(inputNotice(prefixed, remote).message).toBe(APP_INPUT_GUIDANCE.permission);
-    expect(inputNotice(prefixed, remote).next).toContain('keep watching');
-    expect(inputNotice(APP_INPUT_GUIDANCE.foreground, remote).next).toContain('Studio Mac');
-    expect(inputNotice('Something else', remote)).toEqual({ message: 'Something else', next: '' });
+describe('App wording', () => {
+  it('uses the words of the engine when it refused, and admits when the answer was lost', () => {
+    const refused = actionProblem('again', { code: 'http', status: 409, reason: 'too-many-apps', message: 'Too many apps are running. Stop one first.' }, 'Viewer', here);
+    expect(refused).toEqual({ title: 'Not launched', body: 'Too many apps are running. Stop one first.' });
+    for (const lost of ['interrupted', { code: 'outcome-unknown', message: 'x' }, { code: 'http', status: 504, message: 'x' }] as const)
+      expect(actionProblem('stop', lost, 'Viewer', here).body).toContain('may have happened');
+    expect(actionProblem('allow', { code: 'unavailable', message: 'Offline' }, 'Viewer', mac)).toEqual({
+      title: 'Can\'t reach Studio Mac', body: 'Nothing was changed. Reconnect, then try again.', diagnostic: 'unavailable · Offline',
+    });
   });
 
-  it('tells the person to check the refreshed status when a mutation has an unknown outcome', () => {
-    const unknown = { code: 'outcome-unknown', message: 'The operation may have completed.' } as const;
-    for (const kind of ['launch', 'decline', 'stop'] as const) {
-      const problem = actionProblem(kind, unknown, { name: 'Dev app', place: remote });
-      expect(problem.title).toMatch(/confirm/);
-      expect(problem.body).toMatch(/Refreshing/);
-    }
-    expect(actionProblem('launch', unknown, { name: 'Dev app', place: remote }).body).toContain('may have started');
-    // A refusal means the host answered, so the wording must not suggest the action may have happened.
-    expect(actionProblem('launch', { code: 'http', status: 409, message: 'Conflict' }, { name: 'Dev app', place: remote }).body).toContain('Nothing was launched');
+  it('names a remote machine and never this one', () => {
+    expect(readProblem('interrupted', mac).title).toBe('Can\'t reach Studio Mac');
+    expect(readProblem({ code: 'timeout', message: '' }, here).title).toBe('Can\'t reach the engine on this computer');
+    expect(refusalNotice('permission', mac).body).toContain('Studio Mac');
+    expect(refusalNotice('permission', here).body).toContain('this Mac');
   });
 
-  it('separates local from remote wording and attaches a diagnostic only for transport failures', () => {
-    const error = { code: 'transport', message: 'Backend connection failed.' } as const;
-    expect(readProblem(error, remote).title).toBe('Can\'t reach Studio Mac');
-    expect(readProblem(error, local).title).toContain('this computer');
-    expect(readProblem(error, remote).diagnostic).toBe('transport · Backend connection failed.');
-    expect(readProblem('interrupted', remote).diagnostic).toBeUndefined();
-  });
-
-  it('explains known display endings with the machine and an unknown reason without hiding it', () => {
-    const locked = streamProblem('The host screen is locked or capture permission changed.', 'Dev app', remote);
-    expect(locked.body).toContain('Studio Mac');
-    expect(locked.body).toContain('Screen Recording');
-    expect(streamProblem('Display disconnected.', 'Dev app', remote).body).toContain('Display disconnected.');
-    expect(streamProblem({ code: 'http', status: 404, message: 'The selected resource no longer exists.' }, 'Dev app', remote).title).toBe('This app is no longer available');
-  });
-  it('distinguishes host capture/encoding failure from a lost connection or Accessibility', () => {
-    const problem = streamProblem('The host could not capture or encode the app window.', 'Dev app', remote);
-    expect(problem.title).toBe("Couldn't capture the window");
-    expect(problem.body).toContain('still running');
-    expect(problem.body).toContain('Resize its window');
-    expect(problem.body).not.toContain('Accessibility');
-  });
-  it('does not attribute a local decoding failure to a slow connection', () => {
-    const problem = streamProblem('The app display was interrupted.', 'Dev app', remote);
-    expect(problem.body).toContain("couldn't decode or draw");
-    expect(problem.body).not.toContain('connection may be slow');
+  it('offers to try again only where that helps', () => {
+    const again = (sight: Parameters<typeof sightMessage>[0]) => sightMessage(sight, null, 'Viewer', here).again;
+    expect((['starting', 'waiting', 'locked'] as const).some(again)).toBe(false);
+    expect((['ended', 'failed', 'lost', 'broken'] as const).every(again)).toBe(true);
+    expect(sightMessage('failed', 'Windows cannot draw.', 'Viewer', here).diagnostic).toBe('Windows cannot draw.');
   });
 });

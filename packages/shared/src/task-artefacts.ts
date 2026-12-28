@@ -37,6 +37,7 @@ export type TaskArtefactFormat = (typeof TASK_ARTEFACT_FORMATS)[number];
 export interface TaskArtefactAddress {
   readonly taskId: number;
   readonly id: string;
+  /** Counts the saved states of this document from 1. The newest if left out. */
   readonly revision?: number;
   readonly part?: string;
   readonly page?: string;
@@ -46,13 +47,13 @@ export interface TaskArtefactPart {
   readonly label: string;
 }
 export interface TaskArtefact extends Required<Omit<TaskArtefactAddress, 'part' | 'page'>> {
-  readonly version?: number;
   readonly versionLabel?: string;
   readonly title: string;
   readonly folder: readonly string[];
   readonly entry: boolean;
   readonly format: TaskArtefactFormat;
   readonly publishedAt: string;
+  /** With the other files of its bundle. */
   readonly bytes: number;
   readonly parts: readonly TaskArtefactPart[];
   readonly sessionId: number | null;
@@ -60,6 +61,7 @@ export interface TaskArtefact extends Required<Omit<TaskArtefactAddress, 'part' 
 export interface TaskArtefactPage {
   readonly taskId: number;
   readonly items: readonly TaskArtefact[];
+  /** Ask again with this for what follows. It means nothing else. */
   readonly next: number | null;
 }
 export interface TaskArtefactChart {

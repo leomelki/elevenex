@@ -1,5 +1,4 @@
 import { BackendRequestError, invalidResponse } from '@elevenex/shared/backend-http';
-import { traceSessionChatRequest } from './session-chat-request-debug';
 
 export interface BackendEndpoint {
   readonly url: string;
@@ -37,14 +36,11 @@ export async function requestBackendJson(
     readonly method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
     readonly body?: unknown;
     readonly limit?: number;
-    /** Known domain codes map to fixed adapter text; server messages stay private. */
-    readonly conflictMessages?: Readonly<Record<string, string>>;
   },
   signal: AbortSignal,
 ): Promise<unknown> {
   const url = backendOperationUrl(endpoint, operation.path);
   const method = operation.method ?? 'GET';
-  const trace = traceSessionChatRequest(method, url);
   let response: Response | undefined;
   try {
     response = await fetch(url, {
@@ -65,52 +61,38 @@ export async function requestBackendJson(
       credentials: 'omit',
     });
     if (!response.ok) {
-      let conflictMessage =
-        'The operation conflicts with the current workspace state.';
-      if (response.status === 409 && operation.conflictMessages) {
-        try {
-          const error: unknown = await readResponseJson(response, 4096);
-          if (
-            typeof error === 'object' &&
-            error !== null &&
-            'code' in error &&
-            typeof error.code === 'string' &&
-            Object.hasOwn(operation.conflictMessages, error.code)
-          ) {
-            conflictMessage =
-              operation.conflictMessages[error.code] ?? conflictMessage;
-          }
-        } catch {
-          // A malformed or oversized error body cannot hide the HTTP rejection.
-        }
-      }
+      const { code, message } = await refusal(response);
       throw new BackendRequestError({
-        code: 'http',
-        message:
-          response.status === 409
-            ? conflictMessage
-            : response.status === 404
-              ? 'The selected resource no longer exists.'
-              : 'Backend request failed.',
-        status: response.status,
+        code: 'http', status: response.status, ...(code ? { reason: code } : {}),
+        message: message ?? 'The engine could not do this. Try again.',
       });
     }
-    const value = await readResponseJson(response, operation.limit ?? 256 * 1024, trace?.countBytes);
-    trace?.finish('ok', response.status, value);
-    return value;
-  } catch (error) {
-    trace?.finish(signal.aborted ? 'aborted' : error instanceof BackendRequestError ? error.detail.code : 'transport', response?.status);
-    throw error;
+    return await readResponseJson(response, operation.limit ?? 256 * 1024);
   } finally {
     if (response?.body && !response.body.locked)
       await response.body.cancel().catch(() => undefined);
   }
 }
 
+/** The engine's code and its words for a person, and nothing else of its answer. */
+export async function refusal(response: Response): Promise<{ readonly code?: string; readonly message?: string }> {
+  try {
+    const error = await readResponseJson(response, 8192);
+    if (!error || typeof error !== 'object') return {};
+    const code = 'code' in error && typeof error.code === 'string' && /^[a-z0-9_-]{1,80}$/.test(error.code) ? error.code : undefined;
+    // eslint-disable-next-line no-control-regex -- A sentence has no terminal or text-direction controls.
+    const message = 'message' in error && typeof error.message === 'string' && error.message && !/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(error.message)
+      ? error.message.slice(0, 1000) : undefined;
+    return { ...(code ? { code } : {}), ...(message ? { message } : {}) };
+  } catch {
+    // An unusable error body must not turn a definite refusal into a retry.
+    return {};
+  }
+}
+
 export async function readResponseJson(
   response: Response,
   limit: number,
-  countBytes?: (bytes: number) => void,
 ): Promise<unknown> {
   if (
     !response.headers
@@ -143,7 +125,6 @@ export async function readResponseJson(
     await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
-  countBytes?.(size);
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {

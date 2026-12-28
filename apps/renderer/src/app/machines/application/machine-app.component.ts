@@ -7,7 +7,7 @@ import { AddMachineComponent, GettingReadyComponent, IslandNameComponent, Machin
 import { MachineConnectionService } from './machine-connection.service';
 import { MachineLauncherService } from './machine-launcher.service';
 import { SshSetupService } from './ssh-setup.service';
-import { engineSteps, remoteEngineSteps } from './machine-presentation';
+import { remoteEngineSteps } from './machine-presentation';
 import { RemoteChallengeDialogComponent } from './remote-challenge-dialog.component';
 import { MachineActionsService } from './machine-actions.service';
 import { MachineWorkspaceComponent } from './machine-workspace.component';
@@ -106,20 +106,19 @@ export class MachineAppComponent {
   readonly update = linkedSignal({
     source: () => {
       const state = this.connection.state(), machineId = this.launcher.currentId();
-      const local = state?.localBackend.phase, remote = state?.environment.connection;
+      // The local engine comes with the app. Only a remote one is installed.
+      const remote = machineId === 'local' ? undefined : state?.environment.connection;
       return { machineId, open: this.launcher.open(),
-        installing: machineId === 'local' ? !!local && ['checking', 'downloading', 'extracting'].includes(local)
-          : remote?.phase === 'setting-up' && ['download', 'upload', 'installation'].includes(remote.stage),
-        starting: machineId === 'local' ? local === 'starting' : remote?.phase === 'setting-up' };
+        installing: remote?.phase === 'setting-up' && ['download', 'upload', 'installation'].includes(remote.stage),
+        starting: remote?.phase === 'setting-up' };
     },
     // Retain a real engine update through startup, while an ordinary crash or
     // warm SSH reconnect keeps the already loaded workspace on screen.
     computation: (state, previous): boolean => state.open && (state.installing || state.starting && !!previous && previous.source.machineId === state.machineId && previous.value),
   });
   readonly steps = computed(() => {
-    const state = this.connection.state();
-    if (!state || !this.update()) return [];
-    return this.launcher.currentId() === 'local' ? engineSteps(state.localBackend) : state.environment.connection ? remoteEngineSteps(state.environment.connection) : [];
+    const connection = this.connection.state()?.environment.connection;
+    return connection && this.update() ? remoteEngineSteps(connection) : [];
   });
   readonly unreachable = computed(() => this.launcher.open() && !!this.launcher.current() && this.launcher.current()?.conn !== 'live' && !this.update());
   readonly outageSince = linkedSignal<{ readonly id: string | null; readonly offline: boolean }, number | null>({
