@@ -191,6 +191,8 @@ async fn finds_images_by_item() {
     assert_eq!(read(2, 0).await.unwrap(), png);
     assert!(read(0, 2).await.unwrap_err().has_code("no-image"));
     assert!(read(1, 0).await.unwrap_err().has_code("no-image"));
+    let invalid = format!("{}-0", timeline.items[0].id);
+    assert!(book.pi.image(book.saved(), invalid.into(), 0).await.unwrap_err().has_code("no-image"));
 }
 
 #[tokio::test]

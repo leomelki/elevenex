@@ -191,9 +191,9 @@ pub fn fork(fork: &Fork) -> Result<Saved> {
     let folder = folder_for(&source, &fork.cwd);
     std::fs::create_dir_all(&folder)?;
     let target = folder.join(format!("{}_{id}.jsonl", now.replace([':', '.'], "-")));
-    let mut copy = Copy { path: target.clone(), done: false };
     let failed = "The conversation could not be copied.";
     let file = File::create_new(&target).context(Kind::Internal, failed)?;
+    let mut copy = Copy { path: target.clone(), done: false };
     let mut out = BufWriter::new(file);
     let header = json!({
         "type": "session", "version": 3, "id": id, "timestamp": now,
@@ -244,10 +244,9 @@ pub fn image(path: &Path, item: &str, index: usize) -> Result<Vec<u8>> {
     let missing = || Error::not_found("That image is no longer available.").code("no-image");
     let mut parts = item.split(':');
     let message = parts.next().unwrap_or_default();
-    let (time, nth) = match message.get(1..).unwrap_or_default().split_once('-') {
-        Some((time, nth)) => (time, nth.parse().map_err(|_| missing())?),
-        None => (message.get(1..).unwrap_or_default(), 1usize),
-    };
+    let stamp = message.get(1..).ok_or_else(missing)?;
+    let (time, nth) = stamp.split_once('-').unwrap_or((stamp, "1"));
+    let mut left = nth.parse::<std::num::NonZeroUsize>().map_err(|_| missing())?.get();
     if time.is_empty() || !time.bytes().all(|b| b.is_ascii_digit()) {
         return Err(missing());
     }
@@ -259,7 +258,6 @@ pub fn image(path: &Path, item: &str, index: usize) -> Result<Vec<u8>> {
     let role = if message.starts_with('u') { "user" } else { "assistant" };
     let mut wanted = time.to_owned();
     let mut call: Option<String> = None;
-    let mut left = nth;
     let mut lines = Lines::open(path, 0)?;
     while let Some((_, line)) = lines.next()? {
         if memmem::find(line, wanted.as_bytes()).is_none() {
