@@ -12,7 +12,7 @@ use base::{Context, Error, Kind, Life, Result};
 use bytes::Bytes;
 use parking_lot::Mutex;
 use proc::{Child, Lines, StderrTail};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json, value::RawValue};
 use std::{borrow::Cow, sync::Arc, time::Duration};
@@ -92,6 +92,7 @@ struct State {
     next: u64,
     down: bool,
     waiting: FxHashMap<u64, Waiting>,
+    resuming: FxHashSet<String>,
     /// Which conversation a thread belongs to. Subagents share their parent's.
     routes: FxHashMap<String, Inbox>,
 }
@@ -232,8 +233,16 @@ impl Link {
         let mut pause = Duration::from_millis(50);
         let reply = loop {
             let reply = self.once(method, &params, &hook, limit).await;
-            // Turned away before it was looked at, so asking again is safe.
-            if !matches!(reply, Err(Failure::Overloaded)) || pause > Duration::from_secs(1) {
+            // An unsubscribe can finish before the thread actually closes.
+            // Only retry a definite refusal, never an uncertain delivery.
+            let retry = match &reply {
+                Err(Failure::Overloaded) => true,
+                Err(Failure::Call(CallError::Refused(message))) if method == "thread/resume" => {
+                    message.ends_with("is closing; retry thread/resume after the thread is closed")
+                }
+                _ => false,
+            };
+            if !retry || pause > Duration::from_secs(1) {
                 break reply;
             }
             tokio::time::sleep(pause).await;
@@ -300,16 +309,22 @@ impl Link {
 
     // Routing
 
-    /// Deliver a thread's messages here. False if another conversation has it.
-    pub fn route(&self, thread: &str, inbox: &Inbox) -> bool {
-        let mut state = self.state.lock();
-        match state.routes.get(thread) {
-            Some(existing) if !existing.is_closed() => existing.same(inbox),
-            _ => {
-                state.routes.insert(thread.to_owned(), inbox.clone());
-                true
+    /// Reserve the id without receiving the previous instance's closing
+    /// notifications. Adopt installs the live route as it reads the reply.
+    pub fn reserve(self: &Arc<Self>, thread: &str) -> Result<impl Drop + use<>> {
+        struct Reservation(Arc<Link>, String);
+        impl Drop for Reservation {
+            fn drop(&mut self) {
+                self.0.state.lock().resuming.remove(&self.1);
             }
         }
+        let mut state = self.state.lock();
+        if state.routes.get(thread).is_some_and(|inbox| !inbox.is_closed())
+            || !state.resuming.insert(thread.to_owned())
+        {
+            return Err(Error::conflict("This conversation is already open.").code("already-open"));
+        }
+        Ok(Reservation(self.clone(), thread.to_owned()))
     }
     pub fn unroute(&self, inbox: &Inbox) {
         self.state.lock().routes.retain(|_, other| !other.same(inbox));
@@ -399,7 +414,10 @@ impl Link {
             Hook::Adopt(inbox) => {
                 let address: Address = serde_json::from_slice(result).unwrap_or_default();
                 if let Some(thread) = address.thread {
-                    self.route(&thread.id, &inbox);
+                    let mut state = self.state.lock();
+                    if state.routes.get(&thread.id).is_none_or(Inbox::is_closed) {
+                        state.routes.insert(thread.id, inbox);
+                    }
                 }
             }
             Hook::Turn(inbox) => {

@@ -124,11 +124,6 @@ async fn resume(
     params: &Value,
     inbox: &Inbox,
 ) -> Result<Option<Opened>> {
-    // Before asking, because the first messages follow the reply at once.
-    if !lease.route(&saved.native_id, inbox) {
-        let open = "This conversation is already open.";
-        return Err(Error::conflict(open).code("already-open"));
-    }
     let mut params = params.clone();
     params["threadId"] = saved.native_id.as_str().into();
     params["excludeTurns"] = true.into();
@@ -152,11 +147,13 @@ async fn open(
     params: Value,
     inbox: &Inbox,
 ) -> Result<Opened> {
+    let reservation = params["threadId"].as_str().map(|id| lease.reserve(id)).transpose()?;
     let (done, opened) = oneshot::channel::<Result<Opened, CallError>>();
     let (lease, inbox) = (lease.clone(), inbox.clone());
     life.spawn(async move {
         let hook = Hook::Adopt(inbox.clone());
         let reply = lease.call_with::<Opened>(method, params, hook, OPEN_LIMIT).await;
+        drop(reservation);
         if let Err(Ok(unwanted)) = done.send(reply) {
             lease.unroute(&inbox);
             let params = json!({ "threadId": unwanted.thread.id });

@@ -393,6 +393,32 @@ async fn resumes_what_exists_and_restarts_only_what_never_began() {
 }
 
 #[tokio::test]
+async fn resuming_while_the_fork_is_closing_waits_for_the_old_instance() {
+    let (life, fake) = (Life::new(), Fake::default());
+    let codex = fake.codex(&life);
+    let mut closing = true;
+    fake.on("thread/resume", move |_| {
+        if std::mem::take(&mut closing) {
+            vec![
+                Do::Fail(
+                    -32600,
+                    "thread t1 is closing; retry thread/resume after the thread is closed",
+                ),
+                Do::Say("thread/closed", json!({ "threadId": "t1" })),
+            ]
+        } else {
+            vec![Do::Reply(opened("t1"))]
+        }
+    });
+    let launch = harness::Launch { saved: Some(saved("t1")), ..launch() };
+    let mut talk = Talk::start(&codex, launch).await;
+    talk.conversation.send(prompt("p1", "hi")).await.unwrap();
+    talk.turn_starts().await;
+    assert_eq!(fake.seen("thread/resume").len(), 2);
+    assert_eq!(fake.seen("turn/start").len(), 1);
+}
+
+#[tokio::test]
 async fn closing_and_giving_up_leave_nothing_open() {
     let (life, fake) = (Life::new(), Fake::default());
     let codex = fake.codex(&life);
