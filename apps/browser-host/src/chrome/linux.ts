@@ -30,14 +30,14 @@ export class Linux {
   /** `managed` is a Chromium of ours, which we may change. */
   async start(target: Target, managed: boolean, options: Options, launch: (options: Options) => Promise<BrowserContext>): Promise<BrowserContext> {
     const { helper, runtime } = this.settings;
-    const env: NodeJS.ProcessEnv = { ...process.env, ...(runtime ? { FONTCONFIG_FILE: join(runtime, 'fonts.conf') } : {}) };
-    if (managed && 'executablePath' in target && runtime && await this.needsLibraries(target.executablePath)) env['LD_LIBRARY_PATH'] = join(runtime, 'lib');
-    const all = { ...options, ...target, env: env as Record<string, string> };
+    const libraries = managed && 'executablePath' in target && runtime && await this.needsLibraries(target.executablePath) ? join(runtime, 'lib') : undefined;
+    const env = { ...process.env, ...(runtime ? { FONTCONFIG_FILE: join(runtime, 'fonts.conf') } : {}) } as Record<string, string>;
+    const all = { ...options, ...target, env: libraries ? { ...env, LD_LIBRARY_PATH: libraries } : env };
     if (!this.confined) {
       try {
         if (process.getuid?.() !== 0) return await launch(all);
         // Chromium does not run its sandbox for root.
-        if (helper && 'executablePath' in target) return await launch({ ...all, executablePath: await this.asPerson(helper, target.executablePath) });
+        if (helper && 'executablePath' in target) return await launch({ ...all, env, executablePath: await this.asPerson(helper, target.executablePath, libraries) });
       } catch (error) {
         if (!helper || browserStartError(error).reason !== 'sandbox') throw error;
       }
@@ -75,10 +75,11 @@ export class Linux {
     throw new BrowserStartError('incompatible');
   }
 
-  /** Playwright starts one program, and cannot be told what comes before it. */
-  private async asPerson(helper: string, executable: string): Promise<string> {
+  /** Playwright starts one program, and cannot be told what comes before it. The shell
+   * is one of this machine and would not run with our libraries. */
+  private async asPerson(helper: string, executable: string, libraries?: string): Promise<string> {
     const script = join(this.settings.data, 'chromium', 'as-person'), quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-    await writeFile(script, `#!/bin/sh\nexec ${quote(helper)} browser-helper person ${quote(executable)} "$@"\n`, { mode: 0o755 });
+    await writeFile(script, `#!/bin/sh\n${libraries ? `LD_LIBRARY_PATH=${quote(libraries)} ` : ''}exec ${quote(helper)} browser-helper person ${quote(executable)} "$@"\n`, { mode: 0o755 });
     return script;
   }
 

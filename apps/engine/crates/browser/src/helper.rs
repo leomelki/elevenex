@@ -43,7 +43,7 @@ pub fn main(what: &str, arguments: &[OsString]) -> io::Result<()> {
         // In the words of Chromium, which the host knows.
         ("person", _) => become_a_person()
             .map_err(|error| io::Error::other(format!("No usable sandbox! {error}")))?,
-        ("page", _) => confine(Path::new(program))?,
+        ("page", _) => confine(Path::new(program), rest.iter().any(|flag| flag == GRAPHICS))?,
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     }
     Err(Command::new(program).args(rest).exec())
@@ -101,7 +101,11 @@ fn become_a_person() -> io::Result<()> {
     std::fs::write("/proc/self/gid_map", format!("1000 {group} 1"))
 }
 
-fn confine(program: &Path) -> io::Result<()> {
+/// Chromium has two processes that others come from. This one is not for pages but
+/// for what draws them, which has to know the hardware.
+const GRAPHICS: &str = "--no-zygote-sandbox";
+
+fn confine(program: &Path, graphics: bool) -> io::Result<()> {
     let own = std::env::var_os("LD_LIBRARY_PATH").map(PathBuf::from);
     let system = [
         // Programs and libraries.
@@ -123,6 +127,20 @@ fn confine(program: &Path) -> io::Result<()> {
     ];
     let readable = system.into_iter().map(PathBuf::from).chain(own);
     let readable = readable.chain(program.parent().map(Path::to_owned));
+    let (hardware, devices): (&[&str], &[&str]) = if graphics {
+        (
+            &["/sys", "/usr/share", "/etc/vulkan", "/etc/glvnd", "/etc/drirc", "/etc/OpenCL"],
+            &[
+                "/dev/dri",
+                "/dev/nvidiactl",
+                "/dev/nvidia0",
+                "/dev/nvidia-modeset",
+                "/dev/nvidia-uvm",
+            ],
+        )
+    } else {
+        (&[], &[])
+    };
     let newest = ABI::V6;
     let confined = || -> Result<RestrictionStatus, landlock::RulesetError> {
         Ruleset::default()
@@ -131,6 +149,11 @@ fn confine(program: &Path) -> io::Result<()> {
             .scope(Scope::from_all(newest))?
             .create()?
             .add_rules(path_beneath_rules(readable, AccessFs::from_read(newest)))?
+            .add_rules(path_beneath_rules(hardware, AccessFs::from_read(newest)))?
+            .add_rules(path_beneath_rules(
+                devices,
+                AccessFs::from_file(newest) | AccessFs::ReadDir,
+            ))?
             // Their names, to count its own threads. Not what they do.
             .add_rules(path_beneath_rules(["/proc"], AccessFs::ReadDir))?
             .add_rules(path_beneath_rules(
@@ -265,7 +288,7 @@ mod tests {
         let own = std::env::current_exe().unwrap();
         // For this thread only, and it ends with the test.
         std::thread::spawn(move || {
-            confine(&own).unwrap();
+            confine(&own, false).unwrap();
             assert!(File::open(&own).is_ok(), "the program itself");
             for path in [&*secret, Path::new("/etc/passwd"), Path::new("/proc/1/cmdline")] {
                 assert!(std::fs::read(path).is_err(), "{path:?}");
