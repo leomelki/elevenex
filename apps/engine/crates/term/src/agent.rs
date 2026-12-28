@@ -364,9 +364,9 @@ impl Terminals {
                 Position { after: terminal.state().history.end(), skip: 0 }
             }
         };
-        wait(&terminal, from, request.until, request.within.min(LONGEST)).await;
+        wait(&terminal, handle, from, request.until, request.within.min(LONGEST)).await;
         let mut state = terminal.state();
-        if !state.access.as_ref().is_some_and(|access| access.handle == handle) {
+        if revoked(&state, handle) {
             // It was taken back while we waited.
             return Err(unknown());
         }
@@ -389,6 +389,9 @@ impl Terminals {
         let terminal = self.find_handle(actor.task, actor.session, handle)?;
         let digest = digest_hex([input]);
         let mut state = terminal.state();
+        if revoked(&state, handle) {
+            return Err(unknown());
+        }
         if let Some(known) = state.receipts.iter().find(|known| known.request == request_id) {
             if known.digest != digest {
                 return Err(Error::conflict("This request id was used for other input.")
@@ -568,7 +571,7 @@ async fn record_end(journal: Journal, terminal: Arc<Terminal>) {
 
 /// Wait for what the agent asked for, or until the person takes the keyboard or
 /// gives it back.
-async fn wait(terminal: &Terminal, from: Position, until: Until, within: Duration) {
+async fn wait(terminal: &Terminal, handle: &str, from: Position, until: Until, within: Duration) {
     /// Output usually comes in several pieces. Take them together.
     const TOGETHER: Duration = Duration::from_millis(40);
     const AT_MOST: Duration = Duration::from_millis(250);
@@ -585,7 +588,10 @@ async fn wait(terminal: &Terminal, from: Position, until: Until, within: Duratio
         changes.borrow_and_update();
         let look_again = {
             let mut state = terminal.state();
-            if matches!(state.phase, Phase::Ended(..)) || readable(&state) != allowed {
+            if matches!(state.phase, Phase::Ended(..))
+                || revoked(&state, handle)
+                || readable(&state) != allowed
+            {
                 return;
             }
             let quiet_since = Instant::from_std(state.quiet_since);
@@ -624,12 +630,21 @@ fn has_news(state: &mut State, from: Position) -> bool {
     let after = from.after.max(floor(state));
     state.history.screen().has_news(after)
 }
+fn revoked(state: &State, handle: &str) -> bool {
+    state.access.as_ref().is_none_or(|access| access.handle != handle)
+}
 fn readable(state: &State) -> bool {
     let shared = state.access.as_ref().is_some_and(|access| access.shared);
     shared || state.keyboard == Keyboard::Agent
 }
 fn floor(state: &State) -> u64 {
     state.access.as_ref().map_or(0, |access| access.floor)
+}
+/// Command metadata can contain text that has already scrolled out of
+/// sight. Apply the same boundary as for the screen's history.
+fn visible_command(state: &State, command: &crate::commands::Command) -> bool {
+    let floor = floor(state);
+    floor == 0 || command.output_start.is_some_and(|start| start > floor)
 }
 /// The end of what the agent may see.
 fn tail(state: &mut State, limit: usize) -> String {
@@ -644,12 +659,22 @@ fn row(terminal: &Terminal, state: &State) -> RunRow {
     let row = terminal.row(state);
     let access = state.access.as_ref();
     let shared = access.is_some_and(|access| access.shared);
+    let command = if shared {
+        state
+            .commands
+            .current()
+            .or(state.commands.last())
+            .filter(|command| visible_command(state, command))
+            .and_then(|command| command.command.clone())
+    } else {
+        row.command
+    };
     RunRow {
         handle: access.map(|access| access.handle.clone()).unwrap_or_default(),
         terminal_id: Some(row.id),
         request_id: None,
         title: row.title,
-        command: row.command,
+        command,
         state: row.agent.as_ref().map_or(RunState::Running, |agent| agent.state),
         exit_code: if row.alive { None } else { row.exit_code },
         detail: state.detail.clone(),
@@ -722,11 +747,14 @@ fn page(terminal: &Terminal, state: &mut State, look: Look, limit: usize) -> Pag
     if matches!(state.phase, Phase::Running(_)) {
         let at_prompt = state.commands.prompt().is_some();
         if at_prompt {
-            page.last_command = state.commands.last().map(|last| LastCommand {
-                command: last.command.clone(),
-                exit_code: last.exit_code,
-                duration_ms: last.duration_ms,
-            });
+            page.last_command =
+                state.commands.last().filter(|last| visible_command(state, last)).map(|last| {
+                    LastCommand {
+                        command: last.command.clone(),
+                        exit_code: last.exit_code,
+                        duration_ms: last.duration_ms,
+                    }
+                });
         }
         let quiet = state.quiet_since.elapsed() >= THINKING;
         let screen = state.history.screen();

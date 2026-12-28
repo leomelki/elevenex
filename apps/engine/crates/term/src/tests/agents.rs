@@ -306,6 +306,8 @@ async fn a_person_shares_a_terminal_and_takes_it_back() {
     let page = desk.look(&watching).await;
     assert!(page.run.shared && !page.run.held, "{page:#?}");
     assert!(page.text.contains("visible") && !page.text.contains("before"), "{page:#?}");
+    assert!(!page.run.command.as_deref().is_some_and(|text| text.contains("before")));
+    assert!(page.last_command.is_none(), "the command itself had scrolled off screen");
     let write = |handle: &str| desk.terminals.write(actor(), handle, "1", b"echo agent\r");
     assert!(write(&watching).unwrap_err().has_code("person-typing"));
     window.type_text("echo person\r");
@@ -313,7 +315,17 @@ async fn a_person_shares_a_terminal_and_takes_it_back() {
     let page = desk.read(&watching, since(&page), quiet).await;
     assert!(page.text.contains("person"));
     // The handle for typing replaces the one for watching.
-    let typing = share(true);
+    let request = ReadRequest { look: Look::Tail, until: Until::End, within: LONG, limit: 100 };
+    let replaced = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        share(true)
+    };
+    let waiting = desk.terminals.read(actor(), &watching, request);
+    let (read, typing) =
+        tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(waiting, replaced) })
+            .await
+            .unwrap();
+    assert!(read.unwrap_err().has_code("unknown-terminal"));
     let unknown = desk.terminals.write(actor(), &watching, "1", b"x").unwrap_err();
     assert!(unknown.has_code("unknown-terminal"));
     let position = write(&typing).unwrap();
