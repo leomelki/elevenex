@@ -33,6 +33,15 @@ pub fn start(data: &Path, heard: bool) {
     }
 }
 
+/// For a service: whoever started it keeps what it says.
+#[cfg(target_os = "linux")]
+pub fn to_standard_error() {
+    let levels = EnvFilter::try_from_env("ELEVENEX_LOG")
+        .unwrap_or_else(|_| EnvFilter::new("warn,connect=info"));
+    let layer = fmt::layer().with_ansi(false).without_time().with_writer(io::stderr);
+    let _ = tracing_subscriber::registry().with(layer.with_filter(levels)).try_init();
+}
+
 /// The current file and the one before it.
 struct Rotating {
     path: PathBuf,

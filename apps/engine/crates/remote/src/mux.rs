@@ -65,6 +65,14 @@ impl Link {
         Ok(())
     }
 
+    /// Until every channel has come to its end, which it does soon after the
+    /// engine has.
+    pub async fn quiet(&self) {
+        while !self.0.out.lock().is_quiet() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    }
+
     /// Send what there is until the other side stops listening.
     pub async fn write(&self, mut output: impl AsyncWrite + Unpin) -> io::Result<()> {
         let mut packet = BytesMut::new();
@@ -80,6 +88,7 @@ impl Link {
                 if !packet.is_empty() || due.is_some_and(|due| due <= now) {
                     out.settle(now).for_each(|frame| frame.write(&mut packet));
                 }
+                out.is_writing = !packet.is_empty();
                 due
             };
             if packet.is_empty() {

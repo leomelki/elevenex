@@ -2,6 +2,7 @@
 //!
 //! ```text
 //!  ~/.elevenex/server/              only its user may enter
+//!    current                        leads to the newest engine, for people and services
 //!    engines/<version>/             each version that a desktop brought, complete
 //!      elevenex-engine              and never changed
 //!      browser-host/ app-host/      added when they are used for the first time
@@ -18,6 +19,7 @@
 //! to configure and tests have homes of their own.
 
 use crate::{
+    PROTOCOL,
     key::{Key, is_hex},
     reach::Place,
 };
@@ -93,6 +95,43 @@ impl Home {
         found.ok_or_else(|| Error::invalid("This engine was not installed for other computers."))
     }
 
+    /// The home of this user, for whoever starts the program from somewhere else.
+    pub fn usual() -> Result<Self> {
+        let (variable, folder) = if cfg!(windows) {
+            ("LOCALAPPDATA", r"Elevenex\server")
+        } else {
+            ("HOME", ".elevenex/server")
+        };
+        let base = std::env::var_os(variable).map(PathBuf::from).filter(|path| path.is_absolute());
+        let base = base.ok_or_else(|| Error::invalid("This user has no home directory."))?;
+        Ok(Self(base.join(folder)))
+    }
+
+    /// Put this program where desktops would have put it.
+    pub fn install_this_program(&self, built: u64) -> Result<Version> {
+        use sha2::{Digest, Sha256};
+        self.prepare()?;
+        let program = std::env::current_exe()?;
+        let digest: String = Sha256::digest(fs::read(&program)?)
+            .iter()
+            .take(8)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let version = Version { protocol: PROTOCOL, built, digest };
+        let folder = self.program(&version).with_file_name("");
+        if !self.program(&version).is_file() {
+            let new = self.0.join("engines").join(format!(".new-{}", std::process::id()));
+            fs::create_dir_all(&new).context(Kind::Unavailable, FAILED)?;
+            let installed =
+                fs::copy(&program, new.join(PROGRAM)).and_then(|_| fs::rename(&new, &folder));
+            let _ = fs::remove_dir_all(&new);
+            if !self.program(&version).is_file() {
+                installed.context(Kind::Unavailable, FAILED)?;
+            }
+        }
+        Ok(version)
+    }
+
     pub fn path(&self) -> &Path {
         &self.0
     }
@@ -159,6 +198,11 @@ impl Home {
         }
     }
 
+    #[cfg(unix)]
+    pub fn current(&self) -> PathBuf {
+        self.0.join("current")
+    }
+
     /// Every engine that is installed, the newest first.
     pub fn engines(&self) -> Vec<Version> {
         let folders = fs::read_dir(self.0.join("engines")).into_iter().flatten().flatten();
@@ -182,12 +226,25 @@ impl Home {
     pub fn tidy(&self, keep: &[&Version]) {
         let mark = File::create(self.program(keep[0]).with_file_name("used"));
         let _ = mark.and_then(|mark| mark.set_modified(SystemTime::now()));
-        for version in self.engines() {
+        let engines = self.engines();
+        // Somebody may have it in a service, and the next desktop starts it.
+        let newest = engines.first().cloned();
+        #[cfg(unix)]
+        if let Some(newest) = &newest
+            && let Err(error) =
+                lead(&self.current(), &self.0.join("engines").join(newest.to_string()))
+        {
+            tracing::warn!(%error, "the newest engine has no name of its own");
+        }
+        for version in engines {
             let folder = self.0.join("engines").join(version.to_string());
             let used = [folder.join("used"), folder.clone()];
             let used = used.iter().find_map(|path| fs::metadata(path).ok()?.modified().ok());
             let unused = used.and_then(|used| SystemTime::now().duration_since(used).ok());
-            if !keep.contains(&&version) && unused.is_some_and(|unused| unused > UNUSED) {
+            if !keep.contains(&&version)
+                && newest.as_ref() != Some(&version)
+                && unused.is_some_and(|unused| unused > UNUSED)
+            {
                 delete(&folder);
             }
         }
@@ -202,6 +259,15 @@ impl Home {
             }
         }
     }
+}
+
+/// Make a link in one step: somebody may follow it at any moment.
+#[cfg(unix)]
+pub(crate) fn lead(link: &Path, to: &Path) -> io::Result<()> {
+    let new = link.with_extension(std::process::id().to_string());
+    let _ = fs::remove_file(&new);
+    std::os::unix::fs::symlink(to, &new)?;
+    fs::rename(&new, link)
 }
 
 /// On Windows a program that still runs cannot be deleted. It goes first, so

@@ -4,12 +4,8 @@
 //! outlives them, so its children are told of one path that never changes, and
 //! that leads to the agent of a desktop that is connected.
 
-use crate::home::Home;
-use std::{
-    fs, io,
-    os::unix::fs::symlink,
-    path::{Path, PathBuf},
-};
+use crate::home::{Home, lead};
+use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
 /// One connection lends its agent while this exists.
 pub struct Lent {
@@ -33,14 +29,6 @@ impl Lent {
         lent.inspect_err(|error| tracing::warn!(%error, "the SSH agent is not available")).ok()?;
         Some(Self { home: home.clone(), own })
     }
-}
-
-/// In one step: Git may look at any moment.
-fn lead(stable: &Path, to: &Path) -> io::Result<()> {
-    let new = stable.with_extension(format!("{}", std::process::id()));
-    let _ = fs::remove_file(&new);
-    symlink(to, &new)?;
-    fs::rename(&new, stable)
 }
 
 impl Drop for Lent {

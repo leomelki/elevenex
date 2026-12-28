@@ -130,6 +130,11 @@ pub fn built_from() -> String {
     commit.map_or_else(|| "0".repeat(40), str::to_owned)
 }
 
+/// When that commit was made, in seconds.
+pub fn built_at() -> u64 {
+    option_env!("ELEVENEX_ENGINE_BUILT").and_then(|at| at.parse().ok()).unwrap_or(1)
+}
+
 fn check(place: &Place) -> Result<()> {
     let usable = match place {
         Place::Port(_) => true,

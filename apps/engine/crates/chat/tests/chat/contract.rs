@@ -122,7 +122,7 @@ fn everything(uploads: &std::path::Path) -> Vec<Body> {
         withheld: false,
     };
     let upload = uploads.join("1").join("0b0e3f4e-0000-4000-8000-000000000001").join("a.png");
-    let user = |text: String, images, steered| {
+    let user = |text: String, images, steered: bool| {
         Body::User(harness::UserMessage { text, images, editable: !steered, steered })
     };
     let message = |purpose, steered| {

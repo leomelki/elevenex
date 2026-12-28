@@ -18,7 +18,9 @@ mod listen;
 mod lock;
 pub mod log;
 mod routes;
+#[cfg(target_os = "linux")]
+pub mod service;
 mod web;
 
-pub use config::{Config, built_from};
+pub use config::{Config, built_at, built_from};
 pub use engine::Engine;

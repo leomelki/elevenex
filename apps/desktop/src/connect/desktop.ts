@@ -6,7 +6,7 @@ import { failure } from '../remote/failure';
 import type { RemoteManager, RemoteManagerOptions } from '../remote/manager';
 import { id, object, text } from '../remote/validation';
 import { ConnectAccount } from './account';
-import { enroll } from './enrollment';
+import { EnrollmentRefused, enroll } from './enrollment';
 import { openDesktop, serveDesktop } from './transport';
 import { deviceStore } from './vault';
 
@@ -139,8 +139,9 @@ export class ConnectDesktop {
       if (this.enrollment?.controller === controller) { this.enrollment.code = code; this.publish(); }
     }).then(deviceId => {
       return signal.aborted ? undefined : this.remote.linkDevice(host, deviceId);
-    }).catch(() => {
-      if (!controller.signal.aborted) this.error = 'Could not add the server. Check SSH key access, the Linux user service and the signed-in account.';
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) this.error = error instanceof EnrollmentRefused ? error.message
+        : 'Could not add the server. Check that SSH signs in without a question, then try again.';
     }).finally(() => {
       if (this.enrollment?.controller === controller) { this.enrollment = undefined; this.publish(); }
     });

@@ -73,24 +73,29 @@ pub async fn run(input: impl AsyncRead + Unpin, output: impl AsyncWrite + Unpin,
     let mut reading = pin!(mux::read(input, &link, doors.clone(), told));
     let mut writing = pin!(link.write(output));
     let working = work(&link, &doors, wanted, orders);
-    let failed = tokio::select! {
+    let worked = tokio::select! {
         ended = &mut reading => return report("the desktop", ended),
         _ = &mut writing => return,
         worked = working => worked,
     };
-    let Err(error) = failed else { return };
-    report("the bridge", Err(error.duplicate()));
-    let code = error.code_str().unwrap_or("engine-failed");
-    if link.news(&News::Failed { code, message: error.message() }).is_err() {
-        return;
-    }
-    let hung_up = async {
-        tokio::select! {
-            _ = reading => {}
-            _ = writing => {}
+    let last_words = async {
+        match worked {
+            // What the engine answered before it stopped is still on its way.
+            Ok(()) => drop(timeout(Duration::from_secs(1), link.quiet()).await),
+            Err(error) => {
+                let code = error.code_str().unwrap_or("engine-failed");
+                let told = link.news(&News::Failed { code, message: error.message() });
+                report("the bridge", told.and(Err(error)));
+                // The desktop hangs up when it has read this.
+                sleep(Duration::from_secs(5)).await;
+            }
         }
     };
-    let _ = timeout(Duration::from_secs(5), hung_up).await;
+    tokio::select! {
+        _ = reading => {}
+        _ = writing => {}
+        () = last_words => {}
+    }
 }
 
 fn report(who: &str, ended: Result<()>) {
@@ -300,8 +305,8 @@ impl Connect for Doors {
 }
 
 /// What this program says about itself to whoever installs it.
-pub fn describe(version: &str) -> String {
-    serde_json::json!({ "version": version, "protocol": PROTOCOL }).to_string()
+pub fn describe(version: &str, built: u64) -> String {
+    serde_json::json!({ "version": version, "protocol": PROTOCOL, "built": built }).to_string()
 }
 
 #[cfg(test)]

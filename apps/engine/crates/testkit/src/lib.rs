@@ -54,8 +54,12 @@ pub fn put_program(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<(
 /// A new root, locked for as long as this process lives.
 fn own_root(all: &Path) -> io::Result<PathBuf> {
     let root = tempfile::Builder::new().prefix("").rand_bytes(5).tempdir_in(all)?.keep();
-    let lock = File::create(root.with_extension("lock"))?;
+    // Under another name until it is locked: a process that tidies up right now
+    // would take an unlocked one for a leftover.
+    let new = root.with_extension("new");
+    let lock = File::create(&new)?;
     lock.lock()?;
+    fs::rename(new, root.with_extension("lock"))?;
     // The system releases it when the process ends, however it ends.
     std::mem::forget(lock);
     Ok(root)

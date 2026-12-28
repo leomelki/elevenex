@@ -8,10 +8,13 @@ import { object } from '../remote/validation';
 import { loginUrl } from './account';
 import { comparison, validId } from './identity';
 
+/** What the server says to the person. */
+export class EnrollmentRefused extends Error {}
+
 /**
  * Join a Linux server to the account of this computer, over SSH. The server makes
  * its own identity (`apps/engine/crates/connect`) and never gets one from here.
- * It says `open`, `confirm` and `ready`, a line of JSON each, and hears the
+ * It says `open`, `confirm`, `ready` or `failed`, a line of JSON each, and hears the
  * account and then the code that the person compared.
  */
 export async function enroll(host: RemoteHost, options: RemoteManagerOptions, account: string, signal: AbortSignal,
@@ -36,8 +39,9 @@ export async function enroll(host: RemoteHost, options: RemoteManagerOptions, ac
       while (heard.includes('\n')) {
         signal.throwIfAborted();
         const end = heard.indexOf('\n');
-        const { type, url, code, id } = object(JSON.parse(heard.slice(0, end)), ['type', 'url', 'code', 'id']);
+        const { type, url, code, id, message } = object(JSON.parse(heard.slice(0, end)), ['type', 'url', 'code', 'id', 'message']);
         heard = heard.slice(end + 1);
+        if (type === 'failed' && typeof message === 'string') throw new EnrollmentRefused(message.slice(0, 500));
         if (!validId(id) || (device && device !== id) || ready) throw new Error('Unexpected machine');
         if (type === 'open' && !device && loginUrl(url)) {
           device = id;

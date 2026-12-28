@@ -38,7 +38,7 @@ mod start;
 pub use bridge::{Wanted, describe, run};
 pub use home::{Home, PROGRAM, Version};
 pub use key::{Key, is_hex, is_token, receive};
-pub use reach::{About, Place, Stream, UPGRADE, Usage};
+pub use reach::{About, Io, Place, Stream, UPGRADE, Usage};
 
 /// What desktops and engines say to each other. Add one whenever a desktop of
 /// the version before could not work with this engine any more, or the other way

@@ -17,6 +17,7 @@
 //!   do. `bridge --shared` connects it to the engine that the first line names:
 //!   a desktop shares its own with other computers.
 //!
+//! On Linux, `connect` makes a server a device of Elevenex Connect, see `service`.
 //! `version` says what it is, which also shows that it runs on this machine.
 
 use base::Error;
@@ -34,6 +35,8 @@ use tokio::{
     sync::watch,
 };
 
+const FAILED: &str = "Elevenex engine failed to start: ";
+
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -43,7 +46,7 @@ fn main() -> ExitCode {
             run(config, true)
         }),
         ["version"] => {
-            println!("{}", remote::describe(&server::built_from()));
+            println!("{}", remote::describe(&server::built_from(), server::built_at()));
             Ok(())
         }
         ["serve"] => serve(false),
@@ -51,13 +54,17 @@ fn main() -> ExitCode {
         ["bridge"] => bridge(false),
         ["bridge", "--exact"] => bridge(true),
         ["bridge", "--shared"] => share(),
+        #[cfg(target_os = "linux")]
+        ["connect", ref what @ ..] => service(what),
         _ => Err(Error::invalid("The engine is started by the Elevenex app.")),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            // Whoever started the engine shows this to a person.
-            eprintln!("Elevenex engine failed to start: {error}");
+            // Whoever started the engine shows this to a person. `connect` was
+            // typed by one.
+            let what = if matches!(arguments[..], ["connect", ..]) { "" } else { FAILED };
+            eprintln!("{what}{}", error.message());
             tracing::error!(?error, "the engine did not start");
             ExitCode::FAILURE
         }
@@ -103,6 +110,15 @@ fn bridge(exact: bool) -> base::Result<()> {
     // A read from standard input cannot be called off.
     runtime.shutdown_background();
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn service(arguments: &[&str]) -> base::Result<()> {
+    log::to_standard_error();
+    let runtime = runtime(2)?;
+    let done = runtime.block_on(server::service::run(arguments));
+    runtime.shutdown_background();
+    done
 }
 
 fn share() -> base::Result<()> {

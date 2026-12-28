@@ -61,6 +61,8 @@ pub struct Outbox {
     turns: VecDeque<u32>,
     pace: Pace,
     owed: Owed,
+    /// What was taken out is not written yet.
+    pub is_writing: bool,
 }
 
 /// What the other side does not know yet.
@@ -150,6 +152,13 @@ impl Outbox {
         let arrived = (arrived > 0).then(|| Frame::arrived(arrived, late));
         let used = used.into_iter().map(|(id, bytes)| Frame::number(Kind::Credit, id, bytes));
         arrived.into_iter().chain(used)
+    }
+
+    /// Everything is written, and no channel can get anything more.
+    pub fn is_quiet(&self) -> bool {
+        !self.is_writing
+            && self.control.is_empty()
+            && self.queues.values().all(|queue| queue.ended == Some(true))
     }
 
     /// Everything was sent, and that it was everything.
