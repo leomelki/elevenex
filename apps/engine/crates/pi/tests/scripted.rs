@@ -152,6 +152,16 @@ async fn dying_mid_turn_is_a_loss_and_leaving_idle_is_not() {
 }
 
 #[tokio::test]
+async fn idle_exit_with_an_unanswered_stats_request_loses_no_work() {
+    let mut script = script(json!([{ "pause": 100 }, { "exit": 0 }]));
+    script["replies"][1]["send"] = json!([]);
+    let fake = Fake::new(&[script]);
+    let (_pi, mut events) = fake.open(launch(fake.path())).await;
+    assert!(closed(&mut events).await);
+    assert!(fake.received(1).iter().any(|message| message["type"] == "get_session_stats"));
+}
+
+#[tokio::test]
 async fn steering_joins_the_turn_and_a_late_one_starts_its_own() {
     let steer = |text: &str| {
         wait(json!({ "type": "prompt", "message": text, "streamingBehavior": "steer" }))

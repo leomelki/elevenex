@@ -267,7 +267,9 @@ impl Driver {
 
     /// The process is gone. An idle one that leaves has lost nothing.
     async fn lost(&mut self, cause: Option<Error>) -> Result<()> {
-        let busy = self.turn.is_some() || self.starting.is_some() || !self.pending.is_empty();
+        let busy = self.turn.is_some()
+            || self.starting.is_some()
+            || self.pending.values().any(|request| !request.idle());
         let Some(mut process) = self.process.take() else { return Ok(()) };
         let error = match cause {
             Some(error) => error,
