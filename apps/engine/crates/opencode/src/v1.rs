@@ -940,7 +940,7 @@ impl V1 {
         let Some(configured) = configured.filter(|model| *model != last) else { return Ok(None) };
         let agent = self.agent(&dispatch.directory, dispatch.plan).await?;
         // An agent with a model of its own uses that.
-        Ok(Some(configured).filter(|_| agent.is_none_or(|agent| agent.model.is_none())))
+        Ok(agent.is_none_or(|agent| agent.model.is_none()).then_some(configured))
     }
 }
 

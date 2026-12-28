@@ -3,6 +3,7 @@
 //!
 //! The adapter wants to start a process, so this program is one: called with
 //! `serve`, it passes every connection on to the script in the test.
+#![expect(clippy::unwrap_used, reason = "a failed interaction must fail the test")]
 
 mod support;
 

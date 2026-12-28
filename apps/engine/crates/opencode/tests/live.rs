@@ -5,6 +5,11 @@
 //! `cargo test -p opencode --test live -- --ignored --test-threads=1`
 //!
 //! Set `OPENCODE_TEST_DIR` to a directory with another `opencode` to test that.
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "a failed interaction must fail the test"
+)]
 
 mod support;
 
