@@ -24,10 +24,11 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 /// How long the exact list is waited for before a quick one is worth making.
 const PATIENCE: Duration = Duration::from_millis(300);
+/// For multiple pages, let the user start navigating during the comparison.
+const MANY_FILES: Duration = Duration::from_millis(80);
 /// How long a page waits for the line counts of its files. Nearly always they
 /// are there at once; comparing a huge file is not worth waiting for.
 const COUNTING: Duration = Duration::from_millis(250);
-const NO_HURRY: Duration = Duration::from_secs(3600);
 const PAGE_FILES: usize = 100;
 const PAGE_ROWS: usize = 200;
 const MOST_UNFOLDED: usize = 200;
@@ -124,23 +125,35 @@ impl Reviews {
         }
         let end = matches.len().min(read.offset + PAGE_FILES);
         let rows = &matches[read.offset..end];
-        let files = &self.0.files;
-        if read.exact {
-            listing.measure(files, matches.iter().copied(), NO_HURRY).await?;
-        }
-        let measures = listing.measure(files, rows.iter().copied(), COUNTING).await?;
-        let shown = rows.iter().zip(&measures);
-        let files = shown.map(|(at, measure)| listing.rows[*at].shown(*measure)).collect();
-
+        // Count only the visible page until the client requests full totals.
+        // Never hold a provisional page up for the contents it is replacing.
+        let measured = if read.exact {
+            Some((0, listing.measure(&matches).await?))
+        } else if listing.settling.is_none() {
+            tokio::time::timeout(COUNTING, listing.measure(rows))
+                .await
+                .ok()
+                .transpose()?
+                .map(|page| (read.offset, page))
+        } else {
+            None
+        };
+        let mut files = Vec::with_capacity(rows.len());
         let (mut lines, mut uncounted) = (Lines::default(), 0);
-        for (at, row) in matches.iter().enumerate() {
-            let known = || match &listing.rows[*row].what {
-                What::Compared(change) => self.0.files.known(change),
+        for (at, &index) in matches.iter().enumerate() {
+            let row = &listing.rows[index];
+            let counted = measured
+                .as_ref()
+                .and_then(|(start, values)| values.get(at.checked_sub(*start)?).copied().flatten());
+            let measure = counted.or_else(|| match &row.what {
+                What::Compared(change) => listing.worktree.repository().known_measure(change),
                 What::Unread(_) => Some(Measure::Large),
-                What::OnDisk { .. } => None,
-            };
-            let here = at.checked_sub(read.offset).and_then(|at| measures.get(at).copied());
-            match here.unwrap_or_else(known) {
+                What::OnDisk(_) => None,
+            });
+            if (read.offset..end).contains(&at) {
+                files.push(row.shown(measure));
+            }
+            match measure {
                 Some(Measure::Lines(found)) => lines += found,
                 Some(_) => {}
                 None => uncounted += 1,
@@ -179,7 +192,7 @@ impl Reviews {
         }
         let change = match &row.what {
             What::Compared(change) => change,
-            What::Unread(_) | What::OnDisk { .. } => {
+            What::Unread(_) | What::OnDisk(_) => {
                 let why = "This file is very large or open in another program, so its changes cannot be shown.";
                 return Ok(read.told(why, String::new()));
             }
@@ -268,9 +281,10 @@ impl Reviews {
         let checkout = self.checkout(place).await?;
         // A cold scan can itself exceed PATIENCE. Keep it cancellable and
         // reuse the result rather than queueing a second scan behind it.
-        let until = tokio::time::Instant::now() + PATIENCE;
+        let began = tokio::time::Instant::now();
         let scan = checkout.worktree.prepare_snapshot().await?;
         let status = scan.status().clone();
+        let until = began + if status.total > PAGE_FILES { MANY_FILES } else { PATIENCE };
         let mut exact = Listing::from_scan(checkout.clone(), comparison, scan).boxed();
         if let Ok(listing) = tokio::time::timeout_at(until, &mut exact).await {
             return Ok(self.0.found(place, listing?));

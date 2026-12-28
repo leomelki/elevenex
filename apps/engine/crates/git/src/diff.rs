@@ -170,6 +170,16 @@ fn algorithm<T>(input: &InternedInput<T>) -> Algorithm {
 /// the file has CRLF line endings, Git would convert them (`core.autocrlf`,
 /// `text`), so they do not count as changes.
 pub(crate) fn count(old: &[u8], new: &[u8], converted: bool) -> Lines {
+    if old == new {
+        return Lines::default();
+    }
+    if old.is_empty() || new.is_empty() {
+        let lines = |text: &[u8]| {
+            memchr::memchr_iter(b'\n', text).count()
+                + usize::from(!text.is_empty() && !text.ends_with(b"\n"))
+        };
+        return Lines { added: lines(new), removed: lines(old) };
+    }
     let fold = converted && has_crlf(new) && !has_crlf(old);
     let tokens = |bytes| split(bytes, fold);
     let mut input = InternedInput::default();
@@ -263,6 +273,10 @@ mod tests {
 
     #[test]
     fn counts_what_it_shows() {
+        for text in ["", "\n", "a", "a\n", "a\r\nb", "\n\n", "a\n\nb\n"] {
+            assert_eq!(count(b"", text.as_bytes(), false), diff("", text).lines());
+            assert_eq!(count(text.as_bytes(), b"", false), diff(text, "").lines());
+        }
         let old = numbered(0..500);
         let new = old.replace("7\n", "seven\n").replace("33\n", "");
         assert_eq!(count(old.as_bytes(), new.as_bytes(), false), diff(&old, &new).lines());

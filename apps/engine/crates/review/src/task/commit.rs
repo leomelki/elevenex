@@ -12,10 +12,9 @@ use super::{
 use crate::{
     Shown,
     changes::revision,
-    file::{AT_ONCE, LARGEST, Measure, View},
+    file::{LARGEST, Measure, View},
 };
 use base::{Error, Result, TaskId};
-use futures_util::{StreamExt, TryStreamExt, stream};
 use git::{FileChange, Lines, NewCommit, Pick, TextDiff};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -139,10 +138,11 @@ impl Reviews {
     pub async fn commit_preview(&self, place: &Place, read: &CommitRead) -> Result<CommitPreview> {
         let preview = self.preview(place, read.revision.as_deref()).await?;
         let everything = read.selection.include_unstaged;
-        let files = &self.0.files;
         let change = |item: &Item| preview.change(item, everything);
-        let size = |item: &Item| match change(item).and_then(|file| files.known(file)) {
-            Some(Measure::Lines(lines)) => lines.added + lines.removed,
+        // A later page must not move ahead of its cursor as counts arrive.
+        // Only the original comparison's counts are stable for this revision.
+        let size = |item: &Item| match change(item).and_then(|file| file.lines) {
+            Some(lines) => lines.added + lines.removed,
             _ => 0,
         };
         let wanted = read.query.as_deref().unwrap_or_default().trim().to_lowercase();
@@ -166,15 +166,15 @@ impl Reviews {
         let end = found.len().min(from + PAGE_FILES);
         let repository = preview.listing.worktree.repository();
         let page = &found[from..end];
-        let items = stream::iter(0..page.len()).map(|at| async move {
-            let item = page[at];
-            let measure = match change(item) {
-                Some(change) => files.measure(repository, change).await?,
-                None => Measure::Large,
-            };
-            Ok::<_, Error>(item.shown(measure))
-        });
-        let items = items.buffered(AT_ONCE).try_collect().await?;
+        let changes: Vec<_> = page.iter().filter_map(|item| change(item)).collect();
+        let mut measured = repository.measure_files(&changes).await?.into_iter();
+        let items = page
+            .iter()
+            .map(|item| {
+                let measure = change(item).and_then(|_| measured.next()).unwrap_or(Measure::Large);
+                item.shown(measure)
+            })
+            .collect();
         let mut selected = Selected::default();
         for Chosen { item, change, part } in self.0.choose(&preview, &read.selection).await? {
             selected.files += 1;
@@ -183,7 +183,7 @@ impl Reviews {
             selected.unstaged += usize::from(!staged);
             let measure = match (&part, change) {
                 (Some((shown, blocks)), _) => Some(Measure::Lines(sum(shown.diff(), blocks))),
-                (None, Some(change)) => files.known(change),
+                (None, Some(change)) => repository.known_measure(change),
                 (None, None) => None,
             };
             match measure {
@@ -234,7 +234,7 @@ impl Reviews {
             (Some(change), Some((_, blocks))) => Pick::edits(change, blocks.to_vec()),
             (Some(change), None) => Some(Pick::reviewed(change)),
             (None, _) => match preview.disk(item)? {
-                What::Unread(path) | What::OnDisk { path, .. } => Some(Pick::file(path.clone())),
+                What::Unread(path) | What::OnDisk(path) => Some(Pick::file(path.clone())),
                 What::Compared(_) => None,
             },
         };

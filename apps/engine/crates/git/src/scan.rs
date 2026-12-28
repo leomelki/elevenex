@@ -22,8 +22,8 @@ use std::{
 /// How this checkout is best scanned. Settled once per engine run.
 pub(crate) struct Plan {
     monitor: Monitor,
-    /// Folder times are reliable here, and the user did not forbid the cache.
-    untracked_cache: bool,
+    /// Only probe folder times when actually preparing a private index.
+    untracked_cache: Option<tokio::sync::OnceCell<bool>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,13 +60,36 @@ impl Worktree {
         if cfg!(windows) || !self.own.copied.should_copy(stamp) {
             return Ok((call, false));
         }
-        let copy = self.private_folder().await?.join("status-index");
-        if !self.own.copied.is_current(stamp) || !tokio::fs::try_exists(&copy).await? {
+        // The private index is optional. Read-only Git folders, a full disk
+        // or a racing index replacement must not prevent a normal status.
+        let Ok(folder) = self.private_folder().await else {
+            self.abandon_copy();
+            return Ok((call, false));
+        };
+        let copy = folder.join("status-index");
+        if !self.own.copied.is_current(stamp)
+            || !tokio::fs::try_exists(&copy).await.unwrap_or(false)
+        {
             let to = copy.clone();
-            blocking(move || copy_index(&index, &to)).await?;
+            if blocking(move || copy_index(&index, &to)).await.is_err() {
+                self.abandon_copy();
+                return Ok((call, false));
+            }
             self.own.copied.0.lock().1 = Some(stamp);
         }
-        let cache = if plan.untracked_cache { "true" } else { "false" };
+        let cache = match &plan.untracked_cache {
+            Some(allowed) => {
+                *allowed
+                    .get_or_init(|| async {
+                        let root = self.root.clone();
+                        blocking(move || Ok(has_reliable_folder_times(&root, &folder)))
+                            .await
+                            .unwrap_or(false)
+                    })
+                    .await
+            }
+            None => false,
+        };
         let call = call
             .config(format!("core.untrackedCache={cache}"))
             // The cache serves `--untracked-files=all` only when that is the default.
@@ -107,10 +130,7 @@ impl Worktree {
                 _ => {}
             }
         }
-        let untracked_cache = allowed && cfg!(unix) && {
-            let (root, folder) = (self.root.clone(), self.private_folder().await?);
-            blocking(move || Ok(has_reliable_folder_times(&root, &folder))).await?
-        };
+        let untracked_cache = (allowed && cfg!(unix)).then(tokio::sync::OnceCell::new);
         Ok(Plan { monitor, untracked_cache })
     }
 

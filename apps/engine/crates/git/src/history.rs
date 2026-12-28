@@ -31,6 +31,7 @@ pub(crate) struct History {
     divergence: Mutex<FxHashMap<Pair, Divergence>>,
     finding: Flight<Pair, Option<Oid>>,
     counting: Flight<Pair, Divergence>,
+    following: Flight<(Oid, Oid), Option<usize>>,
     tips: Mutex<FxHashMap<(Oid, String), Oid>>,
 }
 
@@ -125,20 +126,15 @@ impl Repository {
         if let Some(known) = self.counted(ours, pair) {
             return Ok(known);
         }
-        // Only nested reachable sets have additive counts, even with merges.
-        // Share the walk of just the new commits across different worktrees.
-        // Rewrites, local commits or a pruned old tip need a full comparison.
         let tracking = (ours, full.to_owned());
         let previous = history.tips.lock().get(&tracking).copied();
-        let found = if let Some(old) = previous.filter(|old| *old != theirs)
+        let found = if let Some(old) = previous
             && let Some(before) = self.counted(ours, Pair::new(ours, old, shallow))
-            && before.ahead == 0
-            && let Ok(delta) = self.count(old, Pair::new(old, theirs, shallow)).await
-            && delta.ahead == 0
+            && let Some(steps) = self.advance(old, theirs, before, shallow).await?
         {
-            let total = Divergence { ahead: 0, behind: before.behind + delta.behind };
-            keep(&history.divergence, pair, pair.oriented(ours, total));
-            total
+            let found = Divergence { behind: before.behind + steps, ..before };
+            keep(&history.divergence, pair, pair.oriented(ours, found));
+            found
         } else {
             self.count(ours, pair).await?
         };
@@ -146,6 +142,57 @@ impl Repository {
             keep(&history.tips, tracking, theirs);
         }
         Ok(found)
+    }
+
+    /// How many commits to add to 'behind' if 'ahead' cannot have changed.
+    async fn advance(
+        &self,
+        old: Oid,
+        new: Oid,
+        before: Divergence,
+        shallow: Option<Stamp>,
+    ) -> Result<Option<usize>> {
+        // If the previous upstream had a commit missing here, none of its
+        // descendants can be here either. A single-parent chain back to that
+        // upstream can only increase 'behind', even with local commits.
+        if before.behind > 0 && shallow.is_none() {
+            let repository = self.clone();
+            let walk = move || async move { repository.linear_advance(old, new).await };
+            if let Some(steps) = self.repo.history.following.run((old, new), walk).await? {
+                return Ok(Some(steps));
+            }
+        }
+        // A merge can bring local work upstream. Only nested reachable sets
+        // still have additive counts in that case.
+        if before.ahead != 0 {
+            return Ok(None);
+        }
+        match self.count(old, Pair::new(old, new, shallow)).await {
+            Ok(delta) if delta.ahead == 0 => Ok(Some(delta.behind)),
+            Err(error) if error.has_code("git-timeout") => Err(error),
+            _ => Ok(None),
+        }
+    }
+
+    /// Reuse the object reader for a few new commits. Leave longer walks,
+    /// altered ancestry and merges to Git's revision machinery.
+    async fn linear_advance(&self, old: Oid, mut tip: Oid) -> Result<Option<usize>> {
+        if tokio::fs::try_exists(self.repo.common.join("info/grafts")).await.unwrap_or(true) {
+            return Ok(None);
+        }
+        for steps in 1..=4 {
+            let commit = match self.commit(tip).await {
+                Ok(Some(commit)) => commit,
+                Err(error) if error.has_code("git-timeout") => return Err(error),
+                _ => return Ok(None),
+            };
+            let [parent] = commit.parents.as_slice() else { return Ok(None) };
+            if *parent == old {
+                return Ok(Some(steps));
+            }
+            tip = *parent;
+        }
+        Ok(None)
     }
 
     fn counted(&self, ours: Oid, pair: Pair) -> Option<Divergence> {

@@ -27,6 +27,35 @@ async fn compare(worktree: &Worktree, old: Oid, new: Oid) -> Arc<Comparison> {
 }
 
 #[tokio::test]
+async fn object_batches_keep_order_and_leave_no_replies_for_the_next_read() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("objects");
+    write(&root, "big", vec![b'x'; 96 * 1024]);
+    sandbox.commit_all(&root, "large object");
+    let tree = sandbox.worktree(&root).await;
+    let repository = tree.repository();
+    let small = sandbox.id(&root, "HEAD:dir/b.txt");
+    let big = sandbox.id(&root, "HEAD:big");
+    let missing: Oid = "f".repeat(small.to_string().len()).parse().unwrap();
+    // Both the questions and the answers exceed a small OS pipe.
+    let ids = [big, missing, small, small].repeat(137);
+    let read = repository.objects(&ids, 16);
+    let results = tokio::time::timeout(support::SOON, read).await.unwrap().unwrap();
+    assert_eq!(results.len(), ids.len());
+    for batch in results.as_chunks::<4>().0 {
+        assert_eq!(batch[0].as_ref().unwrap().size, 96 * 1024);
+        assert!(batch[0].as_ref().unwrap().bytes.is_none() && batch[1].is_none());
+        for item in &batch[2..] {
+            assert_eq!(item.as_ref().unwrap().bytes.as_deref(), Some(&b"b\n"[..]));
+        }
+    }
+    let empty = repository.objects(&[big, missing], 0).await.unwrap();
+    assert!(empty[0].as_ref().unwrap().bytes.is_none() && empty[1].is_none());
+    let again = repository.objects(&[big], 128 * 1024).await.unwrap();
+    assert_eq!(again[0].as_ref().unwrap().bytes.as_ref().unwrap().len(), 96 * 1024);
+}
+
+#[tokio::test]
 async fn review_uses_one_local_scan_and_rechecks_a_moving_head() {
     let sandbox = Sandbox::new();
     let (_, root) = sandbox.cloned();

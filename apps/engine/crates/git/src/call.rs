@@ -71,10 +71,20 @@ const STDERR_KEPT: usize = 16 * 1024;
 
 /// Time even a cancelled read. Keep arguments, ref names and paths out of
 /// diagnostics on private servers.
-struct ReadTime {
+pub(crate) struct ReadTime {
     command: &'static str,
     queued: Instant,
     started: Option<Instant>,
+}
+
+impl ReadTime {
+    pub fn queued(command: &'static str) -> Self {
+        Self { command, queued: Instant::now(), started: None }
+    }
+
+    pub fn start(&mut self) {
+        self.started = Some(Instant::now());
+    }
 }
 
 impl Drop for ReadTime {
@@ -208,14 +218,14 @@ impl Call {
                 .into_iter()
                 .find(|verb| self.args.first().is_some_and(|arg| arg == *verb))
                 .unwrap_or("other");
-            ReadTime { command, queued: Instant::now(), started: None }
+            ReadTime::queued(command)
         });
         let _permit = match &self.limiter {
             Some((limiter, priority)) => Some(limiter.enter(*priority).await?),
             None => None,
         };
         if let Some(timing) = &mut timing {
-            timing.started = Some(Instant::now());
+            timing.start();
         }
         let mut child = self.spec().spawn()?;
         let missing = || Error::internal("Git started without its pipes.");

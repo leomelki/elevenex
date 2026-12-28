@@ -28,6 +28,8 @@ pub struct Checkout {
     pub path: PathBuf,
     /// The branch last seen here. `None` when detached.
     pub branch: Option<String>,
+    /// Project override for branch comparisons, already read with the task.
+    pub base_ref: Option<String>,
     /// What the task's changes are compared with.
     pub start_commit: Option<Oid>,
     /// The project's own, for every agent working in it.
@@ -109,6 +111,7 @@ impl Work {
             repo: row.repo,
             path,
             branch: row.branch,
+            base_ref: row.base_ref,
             start_commit: row.start_commit,
             instructions,
         })

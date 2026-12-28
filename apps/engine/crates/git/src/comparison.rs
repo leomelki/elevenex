@@ -72,8 +72,18 @@ pub enum FileDiff {
 pub(crate) struct Comparisons {
     flight: Flight<(Oid, Oid), Arc<Comparison>>,
     kept: Arc<Mutex<Kept>>,
-    /// By the two blobs. `None` when they have no lines to count.
-    counts: Arc<Mutex<FxHashMap<Pair, Option<Lines>>>>,
+    /// By the two blobs, shared by comparisons, reviews and commit previews.
+    counts: Mutex<FxHashMap<Pair, FileMeasure>>,
+}
+
+/// Summary of a file without allocating a line index or building diff hunks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileMeasure {
+    Lines(Lines),
+    Binary,
+    Large,
+    /// A submodule, Git LFS pointer or unavailable object.
+    Pointer,
 }
 
 type Pair = (Option<Oid>, Option<Oid>);
@@ -84,7 +94,7 @@ impl Default for Comparisons {
         Self {
             flight: Flight::default(),
             kept: Arc::new(Mutex::new(Weighted::new(8 * 1024 * 1024))),
-            counts: Arc::default(),
+            counts: Mutex::default(),
         }
     }
 }
@@ -92,7 +102,8 @@ impl Default for Comparisons {
 /// Files whose lines are counted. More than this nobody reads one by one.
 const MOST_DETAILED: usize = 3000;
 const LARGEST_COUNTED: u64 = 2 * 1024 * 1024;
-const BATCH: usize = 64;
+// At most 32 MiB of file contents per batch, even for large binary assets.
+const BATCH: usize = 8;
 const MOST_COUNTS: usize = 50_000;
 
 impl Comparison {
@@ -137,8 +148,14 @@ impl Repository {
             if may_be_renamed(ChangeKind::Added) && may_be_renamed(ChangeKind::Deleted) {
                 files = self.list_differences(old, new, "--find-renames").await?.0;
             }
-            self.count_lines(&mut files).await?;
-            files.iter().filter_map(|file| file.lines).for_each(|found| lines += found);
+            let changes: Vec<_> = files.iter().collect();
+            let measures = self.measure_files(&changes).await?;
+            for (file, measure) in files.iter_mut().zip(measures) {
+                if let FileMeasure::Lines(found) = measure {
+                    file.lines = Some(found);
+                    lines += found;
+                }
+            }
         }
         let total = if detailed { files.len() } else { total };
         Ok(Comparison { old, new, files, total, lines, detailed })
@@ -186,41 +203,56 @@ impl Repository {
         Ok((files, total))
     }
 
-    async fn count_lines(&self, files: &mut [FileChange]) -> Result<()> {
-        let counts = self.repo.comparisons.counts.clone();
-        let mut unknown: Vec<Pair> = {
-            let counts = counts.lock();
-            let pairs = files.iter().filter_map(countable);
-            pairs.filter(|pair| !counts.contains_key(pair)).collect()
-        };
+    /// Already known without reading contents, including counts from earlier pages.
+    pub fn known_measure(&self, file: &FileChange) -> Option<FileMeasure> {
+        if let Some(lines) = file.lines {
+            return Some(FileMeasure::Lines(lines));
+        }
+        match countable(file) {
+            Some(pair) => self.repo.comparisons.counts.lock().get(&pair).copied(),
+            None => Some(FileMeasure::Pointer),
+        }
+    }
+
+    /// In request order, sharing work for identical changes under different names.
+    /// A measurement can outlive a page, but a missing object may arrive later.
+    pub async fn measure_files(&self, files: &[&FileChange]) -> Result<Vec<FileMeasure>> {
+        let mut results = Vec::with_capacity(files.len());
+        let mut unknown = Vec::new();
+        for (index, file) in files.iter().enumerate() {
+            let known = self.known_measure(file);
+            if known.is_none()
+                && let Some(pair) = countable(file)
+            {
+                unknown.push((pair, index));
+            }
+            results.push(known.unwrap_or(FileMeasure::Pointer));
+        }
+        if unknown.is_empty() {
+            return Ok(results);
+        }
         unknown.sort_unstable();
-        unknown.dedup();
-        let mut fresh = FxHashMap::default();
-        for batch in unknown.chunks(BATCH) {
-            let pairs = batch.to_vec();
-            let contents = self.pairs(&pairs, LARGEST_COUNTED).await?;
-            let counted = blocking(move || {
-                let count_pair = |(pair, sides): (Pair, [Side; 2])| {
-                    let [Side::Bytes(old), Side::Bytes(new)] = sides else { return (pair, None) };
-                    let opaque = is_binary(&old)
-                        || is_binary(&new)
-                        || lfs_size(&old).or(lfs_size(&new)).is_some();
-                    (pair, (!opaque).then(|| count(&old, &new, false)))
-                };
-                Ok(pairs.into_iter().zip(contents).map(count_pair).collect::<Vec<_>>())
-            });
-            fresh.extend(counted.await?);
+        let mut unique: Vec<_> = unknown.iter().map(|(pair, _)| *pair).collect();
+        unique.dedup();
+        let mut pending = unknown.into_iter().peekable();
+        for pairs in unique.chunks(BATCH) {
+            let contents = self.pairs(pairs, LARGEST_COUNTED).await?;
+            let counted =
+                blocking(move || Ok(contents.into_iter().map(measure).collect::<Vec<_>>())).await?;
+            let mut cache = self.repo.comparisons.counts.lock();
+            if cache.len() + pairs.len() > MOST_COUNTS {
+                cache.clear();
+            }
+            for (&pair, found) in pairs.iter().zip(counted) {
+                if let Some(value) = found {
+                    cache.insert(pair, value);
+                }
+                while let Some((_, at)) = pending.next_if(|(key, _)| *key == pair) {
+                    results[at] = found.unwrap_or(FileMeasure::Pointer);
+                }
+            }
         }
-        let mut counts = counts.lock();
-        for file in files {
-            file.lines = countable(file)
-                .and_then(|pair| fresh.get(&pair).or_else(|| counts.get(&pair)).copied().flatten());
-        }
-        if counts.len() + fresh.len() > MOST_COUNTS {
-            counts.clear();
-        }
-        counts.extend(fresh);
-        Ok(())
+        Ok(results)
     }
 
     /// The contents of one changed file, side by side. `limit` bounds each
@@ -279,6 +311,21 @@ enum Side {
     Bytes(Bytes),
     Large(u64),
     Missing,
+}
+
+fn measure(sides: [Side; 2]) -> Option<FileMeasure> {
+    let [old, new] = match sides {
+        [Side::Missing, _] | [_, Side::Missing] => return None,
+        [Side::Large(_), _] | [_, Side::Large(_)] => return Some(FileMeasure::Large),
+        [Side::Bytes(old), Side::Bytes(new)] => [old, new],
+    };
+    Some(if lfs_size(&old).or_else(|| lfs_size(&new)).is_some() {
+        FileMeasure::Pointer
+    } else if is_binary(&old) || is_binary(&new) {
+        FileMeasure::Binary
+    } else {
+        FileMeasure::Lines(count(&old, &new, false))
+    })
 }
 
 impl Side {

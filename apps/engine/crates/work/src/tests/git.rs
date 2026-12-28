@@ -74,8 +74,11 @@ async fn a_followed_checkout_has_a_name_for_its_state() {
     other("a file has changed").await;
     world.git(&folder, &["commit", "--quiet", "-am", "edit"]);
     other("a commit, before anything reports it").await;
+    let checkout = world.place(task.id).await;
+    let local = world.work.state_of(&checkout, &[]).await.unwrap();
     world.git(&folder, &["update-ref", "refs/heads/main", "HEAD"]);
     other("the base has moved").await;
+    assert_eq!(world.work.state_of(&checkout, &[]).await.unwrap(), local);
 
     // What happens between two watches is seen by neither.
     drop(follow);
@@ -263,6 +266,8 @@ async fn the_picker_shows_who_has_a_branch() {
     // The chosen default would fall outside the page in alphabetical order.
     let chosen = world.work.set_default_base(repo, Some("local-27".into())).await.unwrap();
     assert_eq!(chosen.default_base.as_deref(), Some("refs/heads/local-27"));
+    let based = world.task(repo, "Based").await;
+    assert_eq!(world.place(based.id).await.base_ref, chosen.default_base);
     let first = &world.work.branches(repo, search("", true)).await.unwrap()[0];
     assert_eq!(first.name, "local-27");
     assert!(world.work.set_default_base(repo, Some("nope".into())).await.is_err());

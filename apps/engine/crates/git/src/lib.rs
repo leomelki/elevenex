@@ -53,7 +53,7 @@ pub use branches::{Branch, BranchPage, BranchQuery, Where};
 pub use call::Progress;
 pub use checkouts::{Safety, Target};
 pub use commit::{Committed, NewCommit, Pick};
-pub use comparison::{Comparison, FileChange, FileDiff};
+pub use comparison::{Comparison, FileChange, FileDiff, FileMeasure};
 pub use diff::{Edit, Hunk, Lines, Text, TextDiff};
 pub use exclusive::Exclusive;
 pub use fetch::{Fetched, Saved};

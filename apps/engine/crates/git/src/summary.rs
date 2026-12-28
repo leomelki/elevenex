@@ -1,12 +1,12 @@
 //! Line counts for a status, without asking Git to scan a second time.
 
 use crate::{
-    Change, Entry, Lines, Oid, RepoPath, Status, Worktree,
+    Change, Entry, Fingerprint, Lines, Oid, RepoPath, Status, Worktree,
     diff::{count, is_binary, lfs_size},
     refs::Stamp,
     repository::blocking,
 };
-use base::Result;
+use base::{Result, digest_hex};
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 use std::{path::Path, sync::Arc};
@@ -43,6 +43,12 @@ impl Worktree {
     /// counts as nothing, and custom clean filters are not applied, so this
     /// can differ slightly from a [`crate::Comparison`], which is exact.
     pub async fn line_totals(&self, status: &Status) -> Result<LineTotals> {
+        let (totals, counted) = self.count_changes(status).await?;
+        *self.own.lines.lock() = counted;
+        Ok(totals)
+    }
+
+    async fn count_changes(&self, status: &Status) -> Result<(LineTotals, Memory)> {
         let mut before = std::mem::take(&mut *self.own.lines.lock());
         let (mut after, mut totals) = (Memory::default(), LineTotals::default());
         let files: Vec<&Change> =
@@ -85,8 +91,7 @@ impl Worktree {
                 None => totals.uncounted += 1,
             }
         }
-        *self.own.lines.lock() = after;
-        Ok(totals)
+        Ok((totals, after))
     }
 
     async fn count_files(
@@ -127,20 +132,51 @@ impl Worktree {
 
     /// [`Worktree::status`] and [`Worktree::line_totals`] in one call.
     pub async fn summary(&self) -> Result<(Arc<Status>, LineTotals)> {
+        let (status, totals, counted) = self.measured_summary().await?;
+        *self.own.lines.lock() = counted;
+        Ok((status, totals))
+    }
+
+    /// Include a revision for the task bar. Reuse the file metadata sampled
+    /// for the counts, avoiding a second walk over thousands of changed paths.
+    pub async fn summary_with_revision(
+        &self,
+        print: &Fingerprint,
+    ) -> Result<(Arc<Status>, LineTotals, String)> {
+        let (status, totals, counted) = self.measured_summary().await?;
+        let print = print.to_string();
+        let (status, counted, revision) = blocking(move || {
+            let mut parts = vec![print.into_bytes(), status.total.to_le_bytes().to_vec()];
+            for change in &status.changes {
+                parts.push(change.path.bytes().to_vec());
+                parts.push(format!("{:?}{:?}", change.staged, change.unstaged).into_bytes());
+                if let Some(stamp) = counted.get(&change.path).and_then(|seen| seen.file) {
+                    parts.push(format!("{} {:?}", stamp.size, stamp.modified).into_bytes());
+                }
+            }
+            let revision = digest_hex(parts.iter().map(Vec::as_slice));
+            Ok((status, counted, revision))
+        })
+        .await?;
+        *self.own.lines.lock() = counted;
+        Ok((status, totals, revision))
+    }
+
+    async fn measured_summary(&self) -> Result<(Arc<Status>, LineTotals, Memory)> {
         let mut status = self.local_status().await?;
         // Counting local edits and walking upstream history are independent.
         // Join before updating the shared status to avoid copying its file list.
-        let totals = if let Some(mut upstream) = status.upstream.clone() {
+        let (totals, counted) = if let Some(mut upstream) = status.upstream.clone() {
             let (_, totals) = tokio::try_join!(
                 self.refresh_upstream(&mut upstream, status.head.commit),
-                self.line_totals(&status)
+                self.count_changes(&status)
             )?;
             Arc::make_mut(&mut status).upstream = Some(upstream);
             totals
         } else {
-            self.line_totals(&status).await?
+            self.count_changes(&status).await?
         };
-        Ok((status, totals))
+        Ok((status, totals, counted))
     }
 }
 

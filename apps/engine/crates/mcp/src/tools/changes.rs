@@ -42,17 +42,17 @@ async fn review(me: Me, args: Review) -> Result<Value> {
         return Err(wrong("Pass either path or query.".into()));
     }
     let checkout = me.engine.work.checkout(task).await?;
-    let place = Place {
-        base: me.base(&checkout).await?,
-        path: checkout.path,
-        start: checkout.start_commit,
-        // An agent asks right after it wrote, perhaps before that was noticed.
-        state: None,
-    };
     let comparison = match args.compare {
         None | Some(Compare::Branch) => Comparison::Branch,
         Some(Compare::Uncommitted) => Comparison::Uncommitted,
         Some(Compare::LastCommit) => Comparison::LastCommit,
+    };
+    let place = Place {
+        base: if comparison == Comparison::Branch { me.base(&checkout).await? } else { None },
+        path: checkout.path,
+        start: checkout.start_commit,
+        // An agent asks right after it wrote, perhaps before that was noticed.
+        state: None,
     };
     let offset = args.offset.map_or(0, |offset| offset.0 as usize);
     let reviews = &me.engine.reviews;
@@ -141,12 +141,8 @@ fn diff(lines: &[Line]) -> String {
 impl Me {
     /// The branch the task's work will go into.
     async fn base(&self, checkout: &work::Checkout) -> Result<Option<String>> {
-        let project = self.engine.work.project(checkout.project).await?;
-        let repository =
-            project.repositories.items.into_iter().find(|repo| repo.id == checkout.repo);
-        let chosen = repository.and_then(|repository| repository.default_base);
-        if chosen.is_some() {
-            return Ok(chosen);
+        if let Some(base) = &checkout.base_ref {
+            return Ok(Some(base.clone()));
         }
         let worktree = self.engine.git.worktree(&checkout.path).await?;
         match worktree.repository().default_base().await {

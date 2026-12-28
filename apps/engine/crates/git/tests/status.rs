@@ -197,6 +197,29 @@ async fn counts_moving_upstreams_across_merges_and_rewrites() {
 }
 
 #[tokio::test]
+async fn an_upstream_can_advance_and_then_merge_only_part_of_the_local_work() {
+    let sandbox = Sandbox::new();
+    let (_, root) = sandbox.cloned();
+    let producer = sandbox.path("producer");
+    sandbox.run(&root, &["worktree", "add", "-q", "-b", "stream", producer.to_str().unwrap()]);
+    let partial = sandbox.commit_all(&root, "ours 1");
+    let ours = sandbox.commit_all(&root, "ours 2");
+    let worktree = sandbox.worktree(&root).await;
+    let mut tracking = worktree.status().await.unwrap().upstream.clone().unwrap();
+    let first = sandbox.commit_all(&producer, "incoming 1");
+    sandbox.commit_all(&producer, "incoming 2");
+    let third = sandbox.commit_all(&producer, "incoming 3");
+    sandbox.run(&producer, &["merge", "-q", "--no-edit", &partial.to_string()]);
+    let merge = sandbox.id(&producer, "HEAD");
+    let after = sandbox.commit_all(&producer, "after merge");
+    for (tip, ahead, behind) in [(first, 2, 1), (third, 2, 3), (merge, 1, 4), (after, 1, 5)] {
+        sandbox.run(&root, &["update-ref", "refs/remotes/origin/main", &tip.to_string()]);
+        worktree.refresh_upstream(&mut tracking, Some(ours)).await.unwrap();
+        assert_eq!(tracking.divergence, Some(Divergence { ahead, behind }));
+    }
+}
+
+#[tokio::test]
 async fn sees_what_was_written_before_the_call_under_constant_change() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo("repo");
@@ -262,6 +285,14 @@ async fn a_large_checkout_is_scanned_through_a_copy_of_the_index() {
     let worktree = sandbox.worktree(&root).await;
     let index = std::fs::read(root.join(".git/index")).unwrap();
     assert!(index.len() > 1024 * 1024);
+    // Simulate an unavailable cache without changing OS permissions or
+    // relying on whether the test is running as an administrator.
+    let occupied = root.join(".git/elevenex");
+    std::fs::write(&occupied, "unrelated").unwrap();
+    assert!(worktree.status().await.unwrap().is_clean());
+    assert!(worktree.status().await.unwrap().is_clean());
+    assert_eq!(std::fs::read_to_string(&occupied).unwrap(), "unrelated");
+    std::fs::remove_file(occupied).unwrap();
     for round in 0..4 {
         write(&root, &format!("new-{round}.txt"), "x");
         write(&root, "deep/new.txt", format!("{round}"));

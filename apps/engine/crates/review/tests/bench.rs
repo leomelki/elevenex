@@ -105,7 +105,9 @@ async fn measure(config: &str) {
         files(json!({ "offset": 100 * (run + 1), "revision": quick.revision })).await
     })
     .await;
-    let now = files(json!({ "exact": true })).await;
+    // The desktop settles the revision it is showing, even if another edit
+    // arrives before Git has finished building the comparison.
+    let now = files(json!({ "exact": true, "revision": quick.revision })).await;
     let taken = started.elapsed().as_secs_f64() * 1000.0;
     println!("{taken:>9.1} ms  exact list with all lines counted, after");
     assert!(now.line_totals.add >= 2 * CHANGED + LINES / 2);

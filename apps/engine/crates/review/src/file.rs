@@ -2,9 +2,8 @@
 
 use crate::Shown;
 use base::{Error, Flight, Life, Result, Weighted};
-use git::{ChangeKind, Entry, FileChange, FileDiff, Lines, Oid, Repository};
+use git::{ChangeKind, Entry, FileChange, FileDiff, Oid, Repository};
 use parking_lot::Mutex;
-use rustc_hash::FxHashMap;
 use std::{
     borrow::Cow,
     sync::Arc,
@@ -22,7 +21,6 @@ pub const AT_ONCE: usize = 4;
 const KEPT_BYTES: usize = 32 * 1024 * 1024;
 /// Contents are let go when nobody has looked at any for this long.
 const KEPT_FOR: Duration = Duration::from_secs(5 * 60);
-const KEPT_COUNTS: usize = 50_000;
 
 /// The contents on both sides. Whatever is derived from these never changes.
 type Pair = (Option<Oid>, Option<Oid>);
@@ -34,22 +32,13 @@ pub enum View {
     Told(String),
 }
 
-/// What a list says about a file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Measure {
-    Lines(Lines),
-    Binary,
-    Large,
-    /// A submodule or a file in Git LFS: neither has lines nor is it binary.
-    Pointer,
-}
+pub use git::FileMeasure as Measure;
 
-/// Recently shown files and known line counts, of all repositories.
+/// Recently shown files of all repositories. Counts belong to the Git repository.
 pub struct Files {
     life: Life,
     shown: Arc<Mutex<Kept>>,
     flight: Flight<(Pair, u64), View>,
-    measures: Mutex<FxHashMap<Pair, Measure>>,
 }
 
 struct Kept {
@@ -63,7 +52,7 @@ impl Files {
     pub fn new(life: Life) -> Self {
         let files = Weighted::new(KEPT_BYTES);
         let shown = Arc::new(Mutex::new(Kept { files, used: Instant::now(), watched: false }));
-        Self { life, shown, flight: Flight::default(), measures: Mutex::default() }
+        Self { life, shown, flight: Flight::default() }
     }
 
     /// `limit` bounds each side in bytes. What is known already is shown
@@ -112,38 +101,6 @@ impl Files {
                 }
             }
         });
-    }
-
-    pub fn known(&self, change: &FileChange) -> Option<Measure> {
-        if let Some(lines) = change.lines {
-            return Some(Measure::Lines(lines));
-        }
-        if is_submodule(change) {
-            return Some(Measure::Pointer);
-        }
-        self.measures.lock().get(&pair(change)).copied()
-    }
-
-    /// Open the file if need be. An unreadable one counts as binary, and says
-    /// why when it is looked at.
-    pub async fn measure(&self, repository: &Repository, change: &FileChange) -> Result<Measure> {
-        if let Some(known) = self.known(change) {
-            return Ok(known);
-        }
-        let found = match repository.file_diff(change, LARGE).await {
-            Ok(FileDiff::Text(diff)) => Measure::Lines(diff.lines()),
-            Ok(FileDiff::TooLarge(_)) => Measure::Large,
-            Ok(FileDiff::Lfs { .. } | FileDiff::Submodule { .. }) => Measure::Pointer,
-            Ok(FileDiff::Binary { .. }) => Measure::Binary,
-            Err(error) if error.has_code("missing-objects") => return Ok(Measure::Pointer),
-            Err(error) => return Err(error),
-        };
-        let mut measures = self.measures.lock();
-        if measures.len() >= KEPT_COUNTS {
-            measures.clear();
-        }
-        measures.insert(pair(change), found);
-        Ok(found)
     }
 }
 
@@ -208,10 +165,6 @@ pub fn remarks(change: &FileChange) -> Vec<Cow<'static, str>> {
 
 fn pair(change: &FileChange) -> Pair {
     (change.old.map(|entry| entry.id), change.new.map(|entry| entry.id))
-}
-
-fn is_submodule(change: &FileChange) -> bool {
-    [change.old, change.new].iter().flatten().any(Entry::is_submodule)
 }
 
 fn sizes(old: Option<u64>, new: Option<u64>) -> String {

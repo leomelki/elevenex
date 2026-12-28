@@ -1,7 +1,9 @@
 //! What the task bar shows of a checkout.
 
-use crate::{Changed, CheckoutWatcher, Moved, Phase, Watched, Work, checkout::pool, task::Row};
-use base::{Error, Result, TaskId, Topic, digest_hex};
+use crate::{
+    Changed, Checkout, CheckoutWatcher, Moved, Phase, Watched, Work, checkout::pool, task::Row,
+};
+use base::{Error, Result, TaskId, Topic};
 use git::{Fingerprint, Oid, Status, Upstream, Worktree};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -108,13 +110,28 @@ impl Work {
     /// `None` if nobody follows the checkout.
     pub async fn checkout_state(&self, id: TaskId, refs: &[&str]) -> Result<Option<String>> {
         let Some(followed) = self.0.follows.find(id) else { return Ok(None) };
+        let checkout = self.checkout(id).await?;
+        self.watched_state(&followed, &checkout.path, refs).await
+    }
+
+    /// The caller already opened this checkout for the current request.
+    pub async fn state_of(&self, checkout: &Checkout, refs: &[&str]) -> Result<Option<String>> {
+        let Some(followed) = self.0.follows.find(checkout.task) else { return Ok(None) };
+        self.watched_state(&followed, &checkout.path, refs).await
+    }
+
+    async fn watched_state(
+        &self,
+        followed: &Followed,
+        path: &Path,
+        refs: &[&str],
+    ) -> Result<Option<String>> {
         if !followed.watching.load(Ordering::Acquire) {
             return Ok(None);
         }
         let period = followed.period.load(Ordering::Acquire);
         let changes = followed.changes.load(Ordering::Acquire);
-        let checkout = self.checkout(id).await?;
-        let print = self.0.git.worktree(&checkout.path).await?.fingerprint(refs).await?;
+        let print = self.0.git.worktree(path).await?.fingerprint(refs).await?;
         Ok(Some(format!("{period}.{changes}.{print}")))
     }
 
@@ -220,8 +237,7 @@ impl Work {
         print: Fingerprint,
         changes: u64,
     ) -> Result<Scanned> {
-        let (status, lines) = Box::pin(worktree.summary()).await?;
-        let revision = revision(worktree.root(), &print, status.clone()).await?;
+        let (status, lines, revision) = Box::pin(worktree.summary_with_revision(&print)).await?;
         let upstream = status.upstream.as_ref();
         let summary = GitSummary {
             task_id: id,
@@ -380,28 +396,6 @@ async fn commits_ahead(
         (Some(head), Some(start)) => Ok(worktree.repository().divergence(head, start).await?.ahead),
         _ => Ok(0),
     }
-}
-
-/// How many changed files are looked at to tell two states apart. Beyond that
-/// only their names and kinds count, and nobody reviews that many anyway.
-const LOOKED_AT: usize = 3000;
-
-async fn revision(root: &Path, print: &Fingerprint, status: Arc<Status>) -> Result<String> {
-    let (root, print) = (root.to_path_buf(), print.to_string());
-    let work = tokio::task::spawn_blocking(move || {
-        let mut parts = vec![print.into_bytes(), status.total.to_le_bytes().to_vec()];
-        for (at, change) in status.changes.iter().enumerate() {
-            parts.push(change.path.bytes().to_vec());
-            parts.push(format!("{:?}{:?}", change.staged, change.unstaged).into_bytes());
-            let file = change.path.within(&root).filter(|_| at < LOOKED_AT);
-            if let Some(found) = file.and_then(|file| std::fs::symlink_metadata(file).ok()) {
-                let time = found.modified().ok();
-                parts.push(format!("{} {time:?}", found.len()).into_bytes());
-            }
-        }
-        digest_hex(parts.iter().map(Vec::as_slice))
-    });
-    work.await.map_err(|error| Error::internal("The changes were not read.").source_error(error))
 }
 
 /// Where a checkout keeps HEAD and index: `.git`, or what that file names.
