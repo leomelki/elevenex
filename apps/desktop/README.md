@@ -5,8 +5,8 @@ Use `pnpm desktop:dev` from the repository root to develop the desktop app.
 The normal route now starts on machine Home and supports local, SSH and
 [Elevenex Connect](src/connect/README.md) machines. Signing in keeps this computer private.
 Choose **Machines → Account → Add this computer** and confirm remote shell access
-to share it with approved devices. No SSH login or inbound port is required. See the [Linux enrollment
-guide](../../scripts/connect-linux/README.md) for unattended servers. First-run completion is stored atomically in
+to share it with approved devices. No SSH login or inbound port is required. See the [Linux server
+guide](../../docs/linux-server.md) for unattended servers. First-run completion is stored atomically in
 `machine-preferences.json` under the desktop application-data directory. Ordinary
 windows start on passive Home; explicit card/new-window requests prepare and open
 their selected machine. See the [production flow boundaries and current scope](../renderer/src/app/machines/application/README.md).
@@ -28,8 +28,8 @@ Artefacts collects agent-published snapshots, charts and documents in a task-own
 Code provides a genuine task-confined web workbench; Terminal supplies real task-owned user shells and project scripts. See [Code architecture, distribution and recovery](../renderer/src/app/code/README.md), [terminal ownership and recovery](../renderer/src/app/task-terminal/README.md), [chat ownership](../renderer/src/app/session-chat/README.md)
 and the [workspace guide](../renderer/src/app/workspace/README.md).
 The app talks to an engine written in Rust: see [its architecture](../engine/ARCHITECTURE.md).
-For the local machine it is part of the app. Servers over SSH still get the earlier
-Node runtime, described in [remote development](REMOTE_DEVELOPMENT.md).
+For the local machine it is part of the app, and the app brings the same engine to
+servers, see [servers](REMOTE_DEVELOPMENT.md).
 
 ## Antigravity
 
@@ -77,8 +77,6 @@ Angular version. Install with the repository's pinned pnpm:
 ```sh
 pnpm install
 pnpm desktop:dev
-pnpm desktop:dev --linux
-pnpm desktop:dev:shared --linux
 pnpm desktop:preview
 pnpm desktop:build
 pnpm desktop:test
@@ -91,7 +89,6 @@ The standard names also work from this directory:
 ```sh
 cd apps/desktop
 pnpm dev
-pnpm dev:shared --linux
 pnpm build
 pnpm test
 pnpm lint
@@ -109,14 +106,6 @@ The Angular dev server bundles `@elevenex/shared` with the renderer so workspace
 package rebuilds and branch updates can add runtime exports without a lockfile
 change or a manual Vite cache reset.
 
-`pnpm desktop:dev:shared --linux` builds and launches the development app once.
-Restart the command to pick up source edits. It uses the same fixed SSH workspace
-ID on every computer. Use `--workspace <32-character-id>` to open an existing
-development workspace on the same SSH account. The shared mode saves machine
-settings and drafts separately for each workspace ID, so add the server in this
-mode the first time you use it. Use the same source and Linux target on both
-computers to connect to the same engine revision.
-
 `desktop:dev` also builds the engine of this checkout with Cargo. Install
 [Rust](https://rustup.rs) for that (stable, 1.95 or newer); the first build takes a
 few minutes. A change under `apps/engine/crates` builds it again and restarts the
@@ -128,68 +117,9 @@ gives the engine its own Electron as Node for it. Packages carry the same folder
 `resources/engine/`, without ffmpeg: on this computer pictures are cheap to send. What the engine keeps is in
 `~/.elevenex/desktop-dev/engine/` (see [data locations](#data-locations)).
 
-To develop against a **Linux ARM64** server, start Docker with Buildx support.
-On Windows, use Docker Desktop in Linux container mode. On macOS, use Docker
-Desktop or OrbStack. Then run:
-
-```sh
-pnpm desktop:dev --linux
-```
-
-Electron, Angular HMR and the local engine still run on the host. The launcher
-bundles the current code of `apps/backend` (including uncommitted edits), then uses Docker
-to install the lockfile's Linux dependencies, bundle portable Node and validate
-the runtime.
-Docker caches the dependency/build layers between launches. Only manifests and
-runtime inputs enter the isolated build context. The launcher normalizes the
-staged lockfile and Linux shell scripts for Windows checkouts with CRLF line
-endings. The explicit Linux build must succeed before Electron opens.
-The first build requires internet access and can take several minutes. The builder
-uses the [official Node image on ECR Public](https://gallery.ecr.aws/docker/library/node)
-for portable Node 24.22.3, the repository's pinned pnpm, and the
-[manylinux 2.28 build environment](https://github.com/pypa/manylinux#manylinux_2_28-almalinux-8-based)
-for native dependencies. The server runtime does not inherit the launcher's Node
-major or the build host's newer libc requirements.
-
-Add/select your Linux server through the normal SSH machine flow. It receives
-the development archive automatically; no manual server build or release upload
-is needed. `--linux --arm64` is equivalent; use `--linux --x64` for a Linux x64
-server. These flags select the SSH runtime, not the desktop app's platform.
-The core server runtime targets glibc 2.28 and libstdc++ 6.0.25 or newer on Linux
-x64/ARM64, including Ubuntu 20.04. Alpine/musl needs a separate runtime and is
-not supported by these archives. Native SQLite and PTY modules are compiled
-inside the compatibility environment. An ELF audit rejects newer GLIBC,
-GLIBCXX or CXXABI requirements anywhere in the final runtime, and a complete
-backend startup check verifies the exact revision before publication. Optional
-browser capabilities retain their browser distribution's OS requirements.
-No compiler, Node installation or libc upgrade is required on the SSH server.
-
-On a Linux target with Docker access, run the native archive regression after
-`pnpm backend:bundle`:
-
-```sh
-ELEVENEX_TEST_LINUX_RUNTIME=1 node --test scripts/desktop-backend-linux.test.mjs
-```
-
-It builds the actual archive, then uses bundled Node to query SQLite and open a
-PTY on the host. Run it on glibc 2.28 when checking the oldest supported target;
-the ordinary test suite skips this Docker integration test.
-
-Development revisions include dirty/untracked backend sources. Remote development
-data is isolated per checkout under `~/.elevenex/desktop-remote-dev/<checkout-id>/`.
-Explicitly opening or retrying a server prepares an authenticated handoff. The
-desktop checks active Elevenex connections and waits for the engine to become
-idle. **Force update** can interrupt connected users, agents and terminals. Before
-the handoff, the old engine stops its task apps; if one does not stop, it keeps
-running that engine and the connection reports the failure.
-Background recovery never requests a handoff. Daemons predating authenticated
-handoff need the one-time migration in the remote guide.
-Restart `pnpm desktop:dev` after edits in `apps/backend` to rebuild the bundle.
-
-SSH backends keep application APIs on their private Unix socket and give agent
-MCP clients a separate, authenticated loopback endpoint. Each backend publishes
-its own address to its agent providers; it does not rely on a server at port
-11111. This listener exposes only MCP, including the task-scoped browser tools.
+To develop against a server, add it in the app and connect. The app builds the engine of
+this checkout for it, without Docker, and gives it a home of its own there. See
+[developing for servers](REMOTE_DEVELOPMENT.md#developing-for-servers).
 
 If the engine fails to start, open the machine card's **… → View error details…**
 to read what it said last.
@@ -207,7 +137,7 @@ near the root of the drive, or package with `--win dir` to try the app without a
 We use **electron-builder** because its configuration covers all three
 requested installer formats and the repository already uses it.
 
-Desktop and runtime builds can use local GitHub Actions runner pools on trusted
+Desktop and engine builds can use local GitHub Actions runner pools on trusted
 branches. See the [local runner guide](../../docs/local-actions-runners.md) for
 the WSL, Windows and macOS labels, prerequisites, and verification workflows.
 

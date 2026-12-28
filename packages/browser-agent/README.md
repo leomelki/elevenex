@@ -39,7 +39,7 @@ and [design research](../../docs/browser-agent.md).
 Build with `pnpm --filter @elevenex/browser-agent build`. The existing esbuild
 embeds the trusted worker so ASAR/backend bundling does not depend on an adjacent
 worker file. Playwright and its assertions remain external runtime packages and
-are included in desktop/remote staging. No browser is launched by this package:
+are part of the browser host, in the app and on servers. No browser is launched by this package:
 Elevenex owns the task profile and supplies only private page connections.
 
 Behavioral tests run through backend Jest. Real Chromium, native Electron, MCP

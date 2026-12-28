@@ -67,10 +67,9 @@ receipts remain compatible. No failed media request retries a browser mutation.
 
 `ffmpeg-static@5.3.0` is the approved, exact-pinned managed runtime (Node >=16;
 no Angular peers). Its postinstall downloads the target platform's executable.
-Backend bundles keep the package external; local and remote runtime assembly
-include its binary, README and license. Remote assembly permits its download
-script even when native Node addons cannot be built on the staging host. There
-is no renderer-controlled executable path. Compatible host FFmpeg binaries are
+The app and the browser host that servers fetch leave it out, because it would be four
+fifths of the whole. Those use the ffmpeg that is installed on the machine, and send JPEG
+where there is none. There is no renderer-controlled executable path. Compatible host FFmpeg binaries are
 also queried and probed to enable hardware codecs omitted from the managed
 build. The
 package and redistributed binaries have their own GPL license/source obligations;
@@ -180,8 +179,8 @@ The backend ships an independent `browser-setup.cjs` beside `main.cjs`; it does
 not start Nest, agents, the database or a listener. Source checkouts use the same
 implementation through `pnpm browser:setup` after `pnpm backend:build`.
 
-Run it on the **browser backend machine**, as the backend's normal user, with
-that backend's data directory. Setup downloads the locked Playwright Chromium
+Run it on the **machine whose engine runs the browser**, as the same user, with the
+folder that the engine uses. Setup downloads the locked Playwright Chromium
 when absent, then verifies a disposable sandboxed browser can render and capture
 a page using the same security/extension launch options as task browsers. Linux
 also needs fontconfig and a usable system font. `--check` performs verification
@@ -189,28 +188,20 @@ without installing a browser or system packages. Both modes leave task profiles
 and live browsers alone.
 
 ```sh
-# Source checkout (set ELEVENEX_DATA_ROOT when the backend uses an isolated root).
-pnpm backend:build
-pnpm browser:setup
-pnpm browser:setup --check
-
-# Installed remote runtime; substitute its active runtime and data paths.
-/absolute/runtime/backend/node/bin/node /absolute/runtime/backend/browser-setup.cjs \
-  --data-root /absolute/backend/data
+# On a server, after an agent asked for a browser there once.
+cd ~/.elevenex/server/current/browser-host
+node main.cjs setup --data ~/.elevenex/server/data/browser --check
 ```
 
-The backend prints a correctly quoted recovery command containing its actual Node
-executable, shipped helper and data directory. On Windows it uses PowerShell
-syntax; Electron-as-Node is retained when applicable. Browser errors remain within
-the existing 400-character desktop contract. If a complete command will not fit,
-the message directs the user to the backend log, which retains the entire command.
-Commands are never truncated or interpolated into subprocess shells.
+What an agent is told when its browser cannot start contains this command with the
+right paths for its machine. A [server](../apps/desktop/REMOTE_DEVELOPMENT.md#browser-and-apps)
+gets the browser host when it is needed for the first time, which needs Node.js 22 or newer.
 
 ### Explicit Linux system provisioning
 
 When libraries, fonts or AppArmor permission are missing, setup prints a separate
 administrator command. Run that command deliberately, then repeat `--check` as
-the backend user. Its `--system` mode requires an explicit `--data-root` because
+the backend user. Its `--system` mode requires an explicit `--data` because
 sudo can reset the environment. It never downloads or executes Chromium as root,
 changes task data ownership, or claims that a root-run browser is ready.
 

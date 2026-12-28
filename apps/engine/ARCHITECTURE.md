@@ -50,6 +50,8 @@ at start-up (`work::TaskResource` is the main example).
 | `review` | Task comparison, commit preview, per-turn change capture |
 | `term`, `files`, `apps`, `browser` | Terminals, editor file access and artefacts, native task apps, browser host |
 | `mcp` | The tools agents call. Thin: each tool calls the same service the desktop does |
+| `remote` | The engine on machines that others reach: its home, versions, starting it, and the link between a desktop and it |
+| `connect` | Elevenex Connect on a Linux server: identity, account, the relay and TLS to other devices |
 | `import` | The first start on the data of the earlier, Node-based version. Can be deleted at the end of 2027 |
 | `server` | HTTP surface, authentication, composition root, the `elevenex-engine` binary |
 
@@ -153,8 +155,8 @@ else may rely on it: without a watcher there is no name, and a commit always loo
 
 ## Network surface
 
-One listener: loopback TCP locally, a private Unix socket or named pipe when a
-remote machine is reached over SSH or Connect. Every request resolves to a
+One listener: loopback TCP locally, a private Unix socket or named pipe on a
+[server](#servers), where agents get a loopback port that serves only `/api/mcp`. Every request resolves to a
 `Principal` before routing:
 
 | Principal | Granted to | May use |
@@ -166,7 +168,8 @@ remote machine is reached over SSH or Connect. Every request resolves to a
 
 `Native` is whoever knows the key of this start, in `X-Elevenex-Key`. It is asked for
 on every platform and transport, because loopback and even a pipe can be reached by
-other programs, and by other accounts where nothing forbids it. Only `/health` and
+other programs, and by other accounts where nothing forbids it. The link of a server proves
+the key once for each connection and is `Native` from then on. Only `/health` and
 `/api/info` answer without; they say nothing but the version.
 
 **The workspace stream.** `GET /api/desktop-workspace/events` tells a window what changed since a
@@ -200,3 +203,40 @@ first use and stopped when idle. The engine itself never needs Node.
 Showing the windows of an app needs the system's own interfaces, which are C++, Python
 or Objective-C. Each app of a task has one small helper for that, `app-host/`, which
 is also the root of its process tree (`crates/apps/native`).
+
+## Servers
+
+On a machine that is reached from other computers the same binary has more uses. It finds
+its home from where it lies, `~/.elevenex/server/engines/<version>/elevenex-engine`:
+
+```text
+ desktop ── ssh, or Connect ──► bridge ── socket + key ──► serve
+                                  │ starts one if none runs,
+                                  │ and settles which version it is
+```
+
+- `bridge` is what a desktop starts there: a small process on standard input and output,
+  one for each connection. It carries many streams, see `remote/src/frame.rs`. It says
+  `waiting` while an engine that is too old for its desktop is in use, `ready` with the
+  version it found, or `failed` with a sentence for the person.
+- `serve` is the engine. It belongs to nobody and stops ten minutes after the last
+  desktop, busy conversation, terminal and app is gone (`server/src/glue/usage.rs`).
+- `connect …` joins a Linux server to an account and is the service that lets devices in.
+- `uninstall` takes it off the machine.
+
+**Nothing records what runs.** Whoever wants to know connects to the socket; a lock on
+`run/starting` makes two who come at once start one engine. So there is no file that a
+crash could leave wrong.
+
+**What every version keeps.** Desktops and engines of different versions meet here, so
+these never change, whatever `PROTOCOL` says: the greeting (`remote/src/key.rs`),
+`GET /api/server` with who uses the engine, and `POST /api/server/stop`. `PROTOCOL` in
+`remote/src/lib.rs` goes up when an older desktop could not work with a newer engine, or
+the other way round. It is the same number as `ENGINE_PROTOCOL` in the desktop.
+
+What a server lacks is brought when it is needed: the browser host is fetched when an agent
+first wants a browser (`browser/src/delivery.rs`), and the app helper for Linux is part of
+the binary.
+
+[Servers](../desktop/REMOTE_DEVELOPMENT.md) describes the desktop's side and the ways to
+build and try engines for other systems.
