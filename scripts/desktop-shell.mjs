@@ -231,6 +231,8 @@ try {
       await run(ng, ['serve', '--build-target', 'renderer:build:component-preview', '--host', '127.0.0.1', '--port', '4310'], renderer);
       break;
     case 'package':
+      // They are drawn by an Electron window, which may not even open beside a compiler that uses every core.
+      await generateDesktopIcons(root);
       await Promise.all([build().then(() => stageBrowserHost(root, join(desktop, '.stage/packaged-browser-host'))), stagePackagedEngine(root, args)]);
       await run(desktopRequire.resolve('electron-builder/cli.js'), ['--config', 'electron-builder.json', '--publish', 'never', ...args], desktop);
       break;
