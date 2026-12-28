@@ -1,7 +1,6 @@
 packages:
   - 'apps/*'
   - 'packages/*'
-  - 'e2e'
 allowBuilds:
   '@nestjs/core': true
   '@parcel/watcher': true
