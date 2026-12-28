@@ -242,8 +242,21 @@ impl Root {
                 if *expected == Expected::Nothing {
                     return Err(Error::invalid("Say which version of the file to delete."));
                 }
+                let version = Version::of(&entry);
                 self.agree(place, Some(entry), expected)?;
-                patiently(|| fs::remove_file(&path)).explain()
+                let removed = patiently(|| {
+                    let _deciding = DECIDING.lock();
+                    if Version::of(&fs::symlink_metadata(&path)?) != version {
+                        return Ok(false);
+                    }
+                    fs::remove_file(&path).map(|()| true)
+                })
+                .explain()?;
+                if !removed {
+                    return Err(Error::conflict("This file changed on disk before deletion.")
+                        .code("file-conflict"));
+                }
+                Ok(())
             }
             Removal::EmptyFolder => patiently(|| fs::remove_dir(&path)).explain(),
             Removal::Tree if entry.is_file() => Err(explain(ErrorKind::NotADirectory.into())),

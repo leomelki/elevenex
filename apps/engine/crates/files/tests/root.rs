@@ -385,6 +385,26 @@ async fn moves_and_removes_without_replacing_or_losing_anything() {
 }
 
 #[tokio::test]
+#[cfg(windows)]
+async fn deleting_a_locked_file_does_not_delete_an_edit_made_while_waiting() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let place = Place::new().await;
+    place.put("file", "before");
+    let path = place.task().join("file");
+    let held = fs::OpenOptions::new().read(true).share_mode(3).open(&path).unwrap();
+    let edit = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(120));
+        fs::write(path, "changed while locked").unwrap();
+        drop(held);
+    });
+    let expected = Expected::Digest(Digest::of(b"before"));
+    let result = place.root.remove(&at("file"), Removal::File(expected)).await;
+    edit.join().unwrap();
+    assert!(result.unwrap_err().has_code("file-conflict"));
+    assert_eq!(place.get("file"), "changed while locked");
+}
+
+#[tokio::test]
 async fn a_read_only_file_is_reported_and_kept() {
     let place = Place::new().await;
     place.put("file", "original");
