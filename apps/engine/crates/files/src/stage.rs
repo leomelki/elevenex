@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use tokio::sync::{Mutex, OnceCell, Semaphore};
+use tokio::sync::{OnceCell, Semaphore};
 
 /// Where uploads wait until they are complete.
 ///
@@ -68,10 +68,13 @@ impl Staging {
         })?;
         self.prepare().await?;
         let path = self.0.folder.join(base::hex_token(16));
-        // Deletes the file on every early return below.
-        let mut staged = Staged { path: path.clone(), size: 0, digest: Digest::of(b"") };
-        let file = blocking(move || File::create_new(&path).explain()).await?;
-        let written = Arc::new(Mutex::new((file, Sha256::default())));
+        // Create the cleanup guard with the file, even if the caller stops waiting.
+        let (mut file, mut staged) = blocking(move || {
+            let file = File::create_new(&path).explain()?;
+            Ok((file, Staged { path, size: 0, digest: Digest::of(b"") }))
+        })
+        .await?;
+        let mut hash = Sha256::default();
         let mut source = pin!(source);
         loop {
             let next = tokio::time::timeout(Self::SILENCE, source.next()).await;
@@ -84,17 +87,17 @@ impl Staging {
             if staged.size > size.unwrap_or(limit) {
                 return Err(too_large());
             }
-            let mut target = written.clone().lock_owned().await;
-            blocking(move || {
-                sha2::Digest::update(&mut target.1, &bytes);
-                target.0.write_all(&bytes).explain()
+            (file, hash) = blocking(move || {
+                sha2::Digest::update(&mut hash, &bytes);
+                file.write_all(&bytes).explain()?;
+                Ok((file, hash))
             })
             .await?;
         }
         if size.is_some_and(|size| size != staged.size) {
             return Err(Error::invalid("The upload ended early.").code("upload-incomplete"));
         }
-        staged.digest = Digest::finish(std::mem::take(&mut written.lock().await.1));
+        staged.digest = Digest::finish(hash);
         Ok(staged)
     }
 
