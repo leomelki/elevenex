@@ -11,10 +11,10 @@ export interface Ready {
   readonly signedOut: (heard: () => void) => () => void;
 }
 
-function usage(value: unknown): EngineUsage {
+function usage(value: unknown, earlier: unknown): EngineUsage {
   const counts = (value ?? {}) as Record<string, unknown>;
   const count = (name: string) => { const n = counts[name]; return Number.isSafeInteger(n) && Number(n) >= 0 ? Number(n) : 0; };
-  return { desktops: count('desktops'), agents: count('agents'), terminals: count('terminals'), apps: count('apps') };
+  return { desktops: count('desktops'), agents: count('agents'), terminals: count('terminals'), apps: count('apps'), ...(earlier === true ? { earlier } : {}) };
 }
 
 /** Follow the other end of a link until its engine can be used. */
@@ -30,7 +30,7 @@ export function followBridge(connect: (news: (news: unknown) => void) => Link, o
   const link = connect(input => {
     const news = (input ?? {}) as Record<string, unknown>;
     switch (news['news']) {
-      case 'waiting': options.waiting?.(usage(news['usage']), () => link.order('update')); return;
+      case 'waiting': options.waiting?.(usage(news['usage'], news['earlier']), () => link.order('update')); return;
       case 'ready': {
         const { version, protocol } = news;
         if (protocol !== ENGINE_PROTOCOL) { reject(failure('runtime', 'compatibility', 'Update Elevenex on both computers to the same version.', 'retry')); return; }

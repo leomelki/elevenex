@@ -17,7 +17,7 @@ import { DesktopUpdateComponent } from './desktop-update.component';
 import { MachineErrorDialogComponent } from './machine-error-dialog.component';
 import { ConnectAccountComponent } from './connect-account.component';
 
-interface WaitingUpdate { readonly hostId: string; readonly name: string; readonly usage: string }
+interface WaitingUpdate { readonly hostId: string; readonly name: string; readonly usage: ReturnType<typeof describeUsage> }
 interface ServerChoice { readonly hostId: string; readonly name: string }
 
 /** Production composition. Presentational families remain supplied-data APIs. */

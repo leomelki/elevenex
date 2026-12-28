@@ -107,6 +107,11 @@ impl Home {
         Ok(Self(base.join(folder)))
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn at(path: PathBuf) -> Self {
+        Self(path)
+    }
+
     /// Put this program where desktops would have put it.
     pub fn install_this_program(&self, built: u64) -> Result<Version> {
         use sha2::{Digest, Sha256};

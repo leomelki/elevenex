@@ -39,7 +39,15 @@ export function remotePresentation(connection: RemoteConnectionStatus, connect?:
 }
 
 /** What an update would interrupt, for whoever may decide not to wait. */
-export function describeUsage({ desktops, agents, terminals, apps }: EngineUsage): string {
+export function describeUsage(usage: EngineUsage): { readonly now: string; readonly update: string } {
+  if (usage.earlier) return {
+    now: 'Agents and terminals may be running in it. It does not stop by itself.',
+    update: 'Updating stops it. Your projects and conversations come along.',
+  };
+  return { now: `${inUse(usage)} The update starts by itself when nobody uses it any more.`, update: 'Updating now stops what is running there and disconnects the others.' };
+}
+
+function inUse({ desktops, agents, terminals, apps }: EngineUsage): string {
   const counted = ([[agents, 'agent'], [terminals, 'terminal'], [apps, 'app']] as const).filter(([count]) => count > 0)
     .map(([count, name]) => count === 1 ? `one ${name}` : `${count} ${name}s`);
   const running = counted.length > 1 ? counted.slice(0, -1).join(', ') + ' and ' + counted.at(-1) : counted[0];

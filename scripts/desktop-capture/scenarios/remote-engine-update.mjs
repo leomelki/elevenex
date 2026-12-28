@@ -19,6 +19,10 @@ export default async function* (capture) {
     await capture.motion.finish();
     yield { name: `${theme}-in-use`, inspect: ['[aria-labelledby="engine-update-title"]', '.update-actions button'] };
 
+    await capture.component('ex-machine-startup-demo', component => component.platform.waitForOthers({ desktops: 0, agents: 0, terminals: 0, apps: 0, earlier: true }));
+    await capture.waitFor(() => document.querySelector('[aria-labelledby="engine-update-title"] [role="status"]')?.textContent.includes('It does not stop by itself'));
+    yield { name: `${theme}-earlier-engine`, inspect: ['[aria-labelledby="engine-update-title"]'] };
+
     await capture.component('ex-machine-startup-demo', component => component.platform.waitForOthers({ desktops: 0, agents: 0, terminals: 1, apps: 0 }));
     await capture.waitFor(() => document.querySelector('[aria-labelledby="engine-update-title"] [role="status"]')?.textContent.includes('One terminal is running'));
     if (theme === 'light') await capture.press('Escape');

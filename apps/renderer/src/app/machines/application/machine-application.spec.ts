@@ -385,10 +385,12 @@ describe('Production machine application', () => {
 
   it('says what an update of the engine would interrupt', () => {
     const usage = { desktops: 0, agents: 0, terminals: 0, apps: 0 };
-    expect(describeUsage({ ...usage, desktops: 1 })).toBe('Another computer is connected.');
-    expect(describeUsage({ ...usage, terminals: 1 })).toBe('One terminal is running.');
-    expect(describeUsage({ ...usage, desktops: 2, agents: 2, terminals: 1 })).toBe('2 other computers are connected, and 2 agents and one terminal are running.');
-    expect(describeUsage(usage)).toBe('It is about to be free.');
+    expect(describeUsage({ ...usage, desktops: 1 }).now).toMatch(/^Another computer is connected\. The update starts by itself/);
+    expect(describeUsage({ ...usage, terminals: 1 }).now).toMatch(/^One terminal is running\. /);
+    expect(describeUsage({ ...usage, desktops: 2, agents: 2, terminals: 1 }).now).toMatch(/^2 other computers are connected, and 2 agents and one terminal are running\. /);
+    expect(describeUsage(usage).now).toMatch(/^It is about to be free\. /);
+    // Nobody can wait for that one, and it cannot say what it does.
+    expect(describeUsage({ ...usage, earlier: true }).now).toContain('does not stop by itself');
   });
 
   it('accepts explicit SSH destinations and rejects command syntax and invalid ports', () => {

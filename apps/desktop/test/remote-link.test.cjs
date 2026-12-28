@@ -96,6 +96,9 @@ test('news of a bridge become a usable engine or a reason', async t => {
   const ready = await good.ready;
   assert.deepEqual([ready.version, ready.background], [version, true]);
   assert.deepEqual(good.waited, [{ desktops: 1, agents: 0, terminals: 0, apps: 0 }]);
+  const nodeEngine = follow([{ news: 'waiting', usage: { desktops: 0 }, earlier: true }, { news: 'ready', protocol: ENGINE_PROTOCOL, version, background: false }]);
+  await nodeEngine.ready;
+  assert.equal(nodeEngine.waited[0].earlier, true);
   await assert.rejects(follow([{ news: 'ready', protocol: ENGINE_PROTOCOL + 1, version }]).ready, /Update Elevenex on both computers/);
   await assert.rejects(follow([{ news: 'failed', code: 'too-old', message: 'This machine is newer.' }]).ready, error => error.failure.code === 'compatibility' && error.message === 'This machine is newer.');
   await assert.rejects(follow([{ news: 'ready', protocol: ENGINE_PROTOCOL, version: '../x' }]).ready);

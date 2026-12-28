@@ -90,8 +90,8 @@
   @if (retainedUpdate(); as pending) {
     <section class="machine-dialog" role="dialog" aria-modal="true" aria-labelledby="engine-update-title" [attr.inert]="waitingUpdate() ? null : ''">
       <h2 id="engine-update-title">{{ pending.name }} is still used by an older version</h2>
-      <p role="status">{{ pending.usage }} The update starts by itself when nobody uses it any more.</p>
-      <p>Updating now stops what is running there and disconnects the others.</p>
+      <p role="status">{{ pending.usage.now }}</p>
+      <p>{{ pending.usage.update }}</p>
       @if (updateActionError()) { <p role="alert">{{ updateActionError() }}</p> }
       <div class="update-actions">
         <button exButton [disabled]="updateActionBusy()" (click)="respondToUpdate(false)">Cancel connection</button>

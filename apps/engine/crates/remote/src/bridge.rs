@@ -33,6 +33,9 @@ enum News<'a> {
     /// Somebody uses an engine that is too old for this desktop.
     Waiting {
         usage: Usage,
+        /// It is the one of before, which cannot say who uses it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        earlier: bool,
     },
     Ready {
         protocol: u32,
@@ -244,6 +247,8 @@ impl Search<'_> {
     ) -> Result<Option<(Following, About)>> {
         let best = if self.exact { self.own.clone() } else { self.home.best(self.own) };
         let Some(stream) = self.place.connect(self.key).await? else {
+            #[cfg(unix)]
+            self.outlive_the_earlier(link, orders).await?;
             start(self.home, &best, self.place, self.key).await?;
             return Ok(None);
         };
@@ -268,7 +273,7 @@ impl Search<'_> {
                     return Ok(None);
                 }
             }
-            link.news(&News::Waiting { usage: about.usage })?;
+            link.news(&News::Waiting { usage: about.usage, earlier: false })?;
             tokio::select! {
                 changed = following.next() => match changed? {
                     Some(changed) => about = changed,
@@ -280,6 +285,31 @@ impl Search<'_> {
         drop(following);
         let Some(stream) = self.place.connect(self.key).await? else { return Ok(None) };
         Following::begin(stream, As::Desktop).await.map(Some)
+    }
+
+    /// Agents may be at work in it, so a person decides.
+    #[cfg(unix)]
+    async fn outlive_the_earlier(
+        &self,
+        link: &Link,
+        orders: &mut mpsc::UnboundedReceiver<Bytes>,
+    ) -> Result<()> {
+        let Some(earlier) = crate::earlier::Earlier::of(self.home) else { return Ok(()) };
+        let mut asked = false;
+        while earlier.running().await.is_some() {
+            if !asked {
+                link.news(&News::Waiting { usage: Usage::default(), earlier: true })?;
+                asked = true;
+            }
+            tokio::select! {
+                // Somebody at the server may end it as well.
+                () = sleep(Duration::from_secs(2)) => {}
+                order = next(orders) => if order == Order::Update {
+                    earlier.stop().await?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 

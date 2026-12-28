@@ -68,6 +68,8 @@ export interface EngineUsage {
   readonly agents: number;
   readonly terminals: number;
   readonly apps: number;
+  /** The Node-based engine of before. It cannot tell, and never stops by itself. */
+  readonly earlier?: true;
 }
 export interface RemoteConnectionStatus {
   readonly connectEnrollment?: true;
