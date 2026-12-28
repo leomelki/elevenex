@@ -1,29 +1,11 @@
-use super::{Artefact, Format, Part, SavedFile};
+use super::{Artefact, Draft, Format, Part, SavedFile};
 use base::{Error, Millis, SessionId, TaskId};
 use store::{Connection, OptionalExtension, Outcome, Row, params, rusqlite};
-
-/// A revision about to be recorded.
-pub struct NewRow {
-    pub task: TaskId,
-    pub session: SessionId,
-    pub id: String,
-    pub title: String,
-    pub folder: Vec<String>,
-    pub entry: bool,
-    pub format: Format,
-    pub label: Option<String>,
-    pub parts: Vec<Part>,
-    pub files: Vec<SavedFile>,
-    /// Of everything above that the author chose.
-    pub digest: String,
-    pub request_id: Option<String>,
-    pub expected: Option<u32>,
-}
 
 const COLUMNS: &str = "seq, task_id, id, revision, session_id, title, folder, entry, format, \
                        label, parts, files, bytes, digest, created_at";
 
-/// A saved revision with the two columns that stay inside.
+/// A saved revision and the digest used to recognize retries.
 pub struct Saved {
     pub artefact: Artefact,
     pub digest: String,
@@ -82,17 +64,25 @@ pub fn check_author(db: &Connection, task: TaskId, session: SessionId) -> Outcom
 }
 
 /// Record a revision, or find that it is recorded already. True if it is new.
-pub fn insert(db: &Connection, new: &NewRow) -> Outcome<(Artefact, bool)> {
-    check_author(db, new.task, new.session)?;
-    if let Some(request) = &new.request_id {
+pub fn insert(
+    db: &Connection,
+    task: TaskId,
+    session: SessionId,
+    draft: &Draft,
+    parts: &[Part],
+    files: &[SavedFile],
+    digest: &str,
+) -> Outcome<(Artefact, bool)> {
+    check_author(db, task, session)?;
+    if let Some(request) = &draft.request_id {
         let earlier = db
             .prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM artefact WHERE task_id = ?1 AND request_id = ?2"
             ))?
-            .query_row(params![new.task.get(), request], read)
+            .query_row(params![task.get(), request], read)
             .optional()?;
         match earlier {
-            Some(earlier) if earlier.digest == new.digest => return Ok((earlier.artefact, false)),
+            Some(earlier) if earlier.digest == digest => return Ok((earlier.artefact, false)),
             Some(_) => {
                 return Err(Error::conflict("This request id was used for something else.")
                     .code("request-reused")
@@ -101,13 +91,13 @@ pub fn insert(db: &Connection, new: &NewRow) -> Outcome<(Artefact, bool)> {
             None => {}
         }
     }
-    let latest = find(db, new.task, &new.id, None)?;
+    let latest = find(db, task, &draft.id, None)?;
     let current = latest.as_ref().map(|latest| latest.artefact.revision);
-    if let Some(latest) = latest.filter(|latest| latest.digest == new.digest) {
+    if let Some(latest) = latest.filter(|latest| latest.digest == digest) {
         // Saving the same thing again changes nothing.
         return Ok((latest.artefact, false));
     }
-    if current != new.expected {
+    if current != draft.expected_revision {
         return Err(match current {
             Some(current) => Error::conflict(format!(
                 "This artefact is at revision {current}. Read it before replacing it."
@@ -117,31 +107,29 @@ pub fn insert(db: &Connection, new: &NewRow) -> Outcome<(Artefact, bool)> {
         .code("artefact-conflict")
         .into());
     }
-    let bytes: u64 = new.files.iter().map(|file| file.bytes).sum();
-    db.prepare_cached(
+    let bytes: u64 = files.iter().map(|file| file.bytes).sum();
+    let saved = db.prepare_cached(&format!(
         "INSERT INTO artefact (task_id, id, revision, session_id, title, folder, entry, format,
                                label, parts, files, bytes, digest, request_id, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
-    )?
-    .execute(params![
-        new.task.get(),
-        new.id,
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) RETURNING {COLUMNS}"
+    ))?
+    .query_row(params![
+        task.get(),
+        draft.id,
         current.unwrap_or(0) + 1,
-        new.session.get(),
-        new.title,
-        serde_json::to_string(&new.folder)?,
-        new.entry,
-        new.format.as_str(),
-        new.label,
-        serde_json::to_string(&new.parts)?,
-        serde_json::to_string(&new.files)?,
+        session.get(),
+        draft.title,
+        serde_json::to_string(&draft.folder)?,
+        draft.entry,
+        draft.format.as_str(),
+        draft.version_label,
+        serde_json::to_string(parts)?,
+        serde_json::to_string(files)?,
         bytes as i64,
-        new.digest,
-        new.request_id,
+        digest,
+        draft.request_id,
         Millis::now().0,
-    ])?;
-    let saved = find(db, new.task, &new.id, None)?;
-    let saved = saved.ok_or_else(|| Error::internal("The artefact was not recorded."))?;
+    ], read)?;
     Ok((saved.artefact, true))
 }
 

@@ -1,3 +1,4 @@
+use super::SavedFile;
 use crate::{
     Digest,
     fault::{Explain, blocking},
@@ -19,36 +20,37 @@ impl Blobs {
         Self(folder)
     }
 
-    pub async fn put(&self, files: Vec<Bytes>) -> Result<Vec<Digest>> {
+    pub async fn put(&self, files: Vec<(String, Bytes)>) -> Result<Vec<SavedFile>> {
         let folder = self.0.clone();
         blocking(move || {
             create_private(&folder)?;
             let mut added = false;
-            let digests = files.iter().map(|bytes| {
-                let digest = Digest::of(bytes);
+            let stored = files.into_iter().map(|(name, bytes)| {
+                let digest = Digest::of(&bytes);
+                let file = SavedFile { path: name, digest, bytes: bytes.len() as u64 };
                 let path = folder.join(digest.to_string());
                 // Compared in full: a damaged file is replaced by a good one.
-                if fs::read(&path).is_ok_and(|saved| saved == **bytes) {
-                    return Ok(digest);
+                if fs::read(&path).is_ok_and(|saved| saved == bytes) {
+                    return Ok(file);
                 }
                 let unfinished = folder.join(format!("new-{}", base::hex_token(8)));
                 let written = fs::File::create_new(&unfinished)
-                    .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()))
+                    .and_then(|mut file| file.write_all(&bytes).and_then(|()| file.sync_all()))
                     .and_then(|()| fs::rename(&unfinished, &path));
                 if written.is_err() {
                     let _ = fs::remove_file(&unfinished);
                 }
                 written.explain()?;
                 added = true;
-                Ok(digest)
+                Ok(file)
             });
-            let digests = digests.collect::<Result<Vec<_>>>()?;
+            let stored = stored.collect::<Result<Vec<_>>>()?;
             #[cfg(unix)]
             if added {
                 fs::File::open(&folder).and_then(|folder| folder.sync_all()).explain()?;
             }
             let _ = added;
-            Ok(digests)
+            Ok(stored)
         })
         .await
     }

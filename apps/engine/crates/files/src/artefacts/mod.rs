@@ -182,18 +182,14 @@ struct Inner {
     folder: PathBuf,
     store: Store,
     bus: Bus,
-    turns: Mutex<FxHashMap<TaskId, Arc<tokio::sync::Mutex<Swept>>>>,
+    /// Serialize saves per task. A failed save needs a sweep before the next one.
+    swept: Mutex<FxHashMap<TaskId, Arc<tokio::sync::Mutex<bool>>>>,
 }
-
-/// Whether the task's folder holds nothing but files that are in use. Saving
-/// makes it uncertain until it has succeeded.
-#[derive(Default)]
-struct Swept(bool);
 
 impl Artefacts {
     /// `folder` must be outside every checkout.
     pub fn new(folder: impl Into<PathBuf>, store: Store, bus: Bus) -> Self {
-        Self(Arc::new(Inner { folder: folder.into(), store, bus, turns: Mutex::default() }))
+        Self(Arc::new(Inner { folder: folder.into(), store, bus, swept: Mutex::default() }))
     }
 
     fn blobs(&self, task: TaskId) -> Blobs {
@@ -287,46 +283,35 @@ impl Artefacts {
         task: TaskId,
         session: SessionId,
         checkout: &Root,
-        draft: Draft,
+        mut draft: Draft,
     ) -> Result<Artefact> {
         // Before reading anything for a caller without access.
         self.0.store.read(move |db| rows::check_author(db, task, session)).await?;
         let Snapshot { files, parts } = self.snapshot(task, checkout, &draft).await?;
-        let turn = self.0.turns.lock().entry(task).or_default().clone();
+        // Keep only the metadata while waiting for other saves and the database.
+        draft.body = None;
+        draft.chart = None;
+        draft.content = None;
+        let turn = self.0.swept.lock().entry(task).or_default().clone();
         let mut swept = turn.lock_owned().await;
         let blobs = self.blobs(task);
-        if !swept.0 {
+        if !*swept {
             // Goes through the queue of writes, so it sees one whose caller gave up.
             let used = self.0.store.write(move |db| rows::used(db, task)).await?;
             blobs.sweep(used).await?;
         }
-        swept.0 = false;
-        let digests = blobs.put(files.iter().map(|(_, bytes)| bytes.clone()).collect()).await?;
-        let files: Vec<SavedFile> = files
-            .into_iter()
-            .zip(digests)
-            .map(|((path, bytes), digest)| SavedFile { path, digest, bytes: bytes.len() as u64 })
-            .collect();
-        let Draft { id, title, folder, entry, format, version_label: label, .. } = draft;
+        *swept = false;
+        let files = blobs.put(files).await?;
+        let Draft { id, title, folder, entry, format, version_label, .. } = &draft;
         let chosen =
-            serde_json::to_vec(&(&id, &title, &folder, entry, format, &label, &parts, &files))?;
-        let new = rows::NewRow {
-            digest: base::digest_hex([chosen.as_slice()]),
-            request_id: draft.request_id,
-            expected: draft.expected_revision,
-            task,
-            session,
-            id,
-            title,
-            folder,
-            entry,
-            format,
-            label,
-            parts,
-            files,
-        };
-        let (artefact, added) = self.0.store.write(move |db| rows::insert(db, &new)).await?;
-        swept.0 = true;
+            serde_json::to_vec(&(id, title, folder, entry, format, version_label, &parts, &files))?;
+        let digest = base::digest_hex([chosen.as_slice()]);
+        let (artefact, added) = self
+            .0
+            .store
+            .write(move |db| rows::insert(db, task, session, &draft, &parts, &files, &digest))
+            .await?;
+        *swept = true;
         if added {
             self.0.bus.publish(Topic::Artefacts(task));
         }
@@ -416,7 +401,7 @@ impl Artefacts {
     /// tasks, and once at start-up in case the engine stopped in between.
     pub async fn collect(&self) -> Result<()> {
         let kept = crate::prune::prune(&self.0.store, &self.0.folder, "task").await?;
-        self.0.turns.lock().retain(|task, _| kept.contains(&task.get()));
+        self.0.swept.lock().retain(|task, _| kept.contains(&task.get()));
         Ok(())
     }
 }
