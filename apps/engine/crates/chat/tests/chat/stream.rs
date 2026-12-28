@@ -95,6 +95,19 @@ async fn a_reader_that_comes_back_gets_what_it_missed_and_nothing_twice() {
 }
 
 #[tokio::test]
+async fn a_future_cursor_resets_only_its_reader() {
+    let world = World::new().await;
+    let id = world.session().await;
+    let first = world.chat.open(TASK, id, None).await.unwrap();
+    let feed = first.cursor.split(':').next().unwrap();
+    let future = format!("{feed}:10000:1");
+    let mut invalid = world.chat.watch(TASK, id, Some(&future), None).await.unwrap();
+    assert!(invalid.next().await.unwrap().page.reset);
+    let mut current = world.chat.watch(TASK, id, Some(&first.cursor), None).await.unwrap();
+    assert!(!current.next().await.unwrap().page.reset);
+}
+
+#[tokio::test]
 async fn what_an_agent_withdraws_or_saves_elsewhere_restarts_its_readers() {
     let world = World::new().await;
     let id = world.session().await;

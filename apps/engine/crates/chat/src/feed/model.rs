@@ -453,7 +453,9 @@ impl Model {
 
     /// Every position is told once per reader, so make sure there is a new one.
     pub fn after(&mut self, at: u64) -> u64 {
-        while self.at <= at {
+        // A position in the future was never issued. It gets an opening at
+        // the current position without advancing the feed for other readers.
+        if self.at == at {
             self.told = self.at;
             self.log(Touch::Other);
         }
