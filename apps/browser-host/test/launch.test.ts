@@ -40,14 +40,14 @@ describe('Browser host startup and recovery', () => {
     ...options,
     args: userAgentArgs(major),
   });
-  const run = (signal = new AbortController().signal) =>
+  const run = (signal = new AbortController().signal, attach?: (context: BrowserContext) => Promise<void>) =>
     launchBrowser(
       join(root, 'app'),
       join(root, 'profile'),
       options,
       install,
       signal,
-      userAgents,
+      userAgents, undefined, attach,
     );
   const provision = async (path: string) => {
     await mkdir(dirname(path), { recursive: true });
@@ -103,6 +103,34 @@ describe('Browser host startup and recovery', () => {
       ...identified(),
       executablePath: configured,
     });
+  });
+  it('closes browsers that cannot forward WebAuthn before trying the next candidate', async () => {
+    await provision(configured);
+    launch.mockResolvedValue(context);
+    const attach = jest.fn<Promise<void>, [BrowserContext]>()
+      .mockRejectedValueOnce(new Error('Extensions disabled'))
+      .mockImplementationOnce(async () => { expect(close).toHaveBeenCalledTimes(1); });
+    expect(await run(undefined, attach)).toBe(context);
+    expect(attach).toHaveBeenCalledTimes(2);
+    expect(install).not.toHaveBeenCalled();
+  });
+  it('never serves pages from a host browser without the required viewer relay', async () => {
+    await provision(managed);
+    launch.mockResolvedValue(context);
+    await expect(run(undefined, async () => { throw new Error('Rejected'); })).rejects.toMatchObject({ reason: 'forwarding' });
+    expect(close).toHaveBeenCalledTimes(1 + installed);
+    expect(install).not.toHaveBeenCalled();
+  });
+  it('stops trying other browsers when the task closes during relay attachment', async () => {
+    const controller = new AbortController();
+    launch.mockResolvedValue(context);
+    await expect(run(controller.signal, async () => {
+      controller.abort(new Error('Task closed'));
+      throw new Error('Rejected');
+    })).rejects.toThrow('Task closed');
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(install).not.toHaveBeenCalled();
   });
   it('retains the installed Chrome fallback without downloading', async () => {
     launch.mockResolvedValue(context);

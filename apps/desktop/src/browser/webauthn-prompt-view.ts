@@ -22,7 +22,7 @@ export interface PromptView {
   readonly announce: string;
 }
 export interface AuthenticatorAccount { readonly displayName?: string; readonly name?: string }
-export type PromptPlatform = 'win32' | 'other';
+export type PromptPlatform = 'win32' | 'touchID' | 'other';
 
 const MAX_LABEL = 120;
 const bounded = (value: string) => value.length > MAX_LABEL ? value.slice(0, MAX_LABEL - 1) + '…' : value;
@@ -52,15 +52,15 @@ export function confirmView(request: BrowserWebAuthnRequest): PromptView {
 }
 
 export function waitingView(request: BrowserWebAuthnRequest, platform: PromptPlatform): PromptView {
-  // Electron has no authenticator UI of its own except the OS's Windows Hello
-  // dialog; elsewhere only roaming keys are available (see task-browser-webauthn.md).
-  const title = platform === 'win32' ? 'Follow your device’s prompt' : 'Touch your security key';
+  const title = platform === 'other' ? 'Touch your security key' : 'Follow your device’s prompt';
   return {
     phase: 'waiting', title, origin: request.origin,
     detail: platform === 'win32'
-      ? 'Windows asks for Windows Hello or a security key. Finish there to continue.'
+      ? 'Use Windows Hello, a security key or a nearby phone if Windows offers it.'
+      : platform === 'touchID' ? 'Use Touch ID on this Mac when prompted, or touch your security key.'
       : 'Insert it if it isn’t plugged in, then touch it when it blinks.',
-    note: '', status: platform === 'win32' ? 'Waiting for Windows…' : 'Waiting for your key…',
+    note: platform === 'win32' ? 'For a phone, turn on Bluetooth on both devices and scan the QR code shown by Windows.' : '',
+    status: platform === 'win32' ? 'Waiting for Windows…' : platform === 'touchID' ? 'Waiting for your Mac…' : 'Waiting for your key…',
     primary: null, secondary: 'Cancel', accounts: [], announce: title,
   };
 }
@@ -69,7 +69,7 @@ export function accountsView(request: BrowserWebAuthnRequest, accounts: readonly
   const title = 'Choose an account';
   return {
     phase: 'accounts', title, origin: request.origin,
-    detail: 'Your key holds more than one passkey for ' + promptHost(request.origin) + '.',
+    detail: 'Choose a passkey for ' + promptHost(request.origin) + '.',
     note: '', status: '', primary: null, secondary: 'Cancel',
     accounts: accounts.map(account => {
       const name = bounded(account.displayName || account.name || 'Account');
@@ -81,7 +81,7 @@ export function accountsView(request: BrowserWebAuthnRequest, accounts: readonly
 }
 
 /** `name` is the DOMException name from the local `navigator.credentials` call. */
-export function failedView(request: BrowserWebAuthnRequest, name: string): PromptView {
+export function failedView(request: BrowserWebAuthnRequest, name: string, platform: PromptPlatform = 'other'): PromptView {
   const host = promptHost(request.origin);
   const title = request.operation === 'create' ? 'Couldn’t create a passkey for ' + host : 'Couldn’t sign in to ' + host;
   const detail =
@@ -93,7 +93,7 @@ export function failedView(request: BrowserWebAuthnRequest, name: string): Promp
   return {
     phase: 'failed', title, origin: request.origin, detail,
     // Electron 45 exposes no security-key PIN entry; such keys fail as NotAllowedError.
-    note: name === 'NotAllowedError' ? 'Keys that ask for a PIN can’t be used here yet.' : '',
+    note: platform !== 'win32' && name === 'NotAllowedError' ? 'Keys that ask for a PIN can’t be used here yet.' : '',
     status: '', primary: { label: 'Try again', choice: 'retry' }, secondary: 'Close', accounts: [],
     announce: title + '. ' + detail,
   };

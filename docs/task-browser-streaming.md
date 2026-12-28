@@ -158,10 +158,10 @@ information, page output and task profile paths do not.
 
 Startup prefers the app-owned distribution, then an existing Playwright cache
 (respecting `PLAYWRIGHT_BROWSERS_PATH`), then the existing system Chrome fallback.
-It downloads only when neither Chromium distribution exists. Full Chromium remains necessary for Elevenex's
-extension-backed WebAuthn; the existing system Chrome fallback retains platform
-and enterprise-policy limitations. Do not substitute a headless-shell binary
-without verifying those features.
+The host verifies [client WebAuthn forwarding](task-browser-webauthn.md)
+before using a candidate. If the installed browsers cannot load the proxy
+extension and the managed distribution is absent, it downloads full Chromium.
+A headless-shell binary cannot provide this relay.
 Older releases and other distributions are best effort. A newer libc requirement
 calls for a supported OS/image, not replacing host libc or pinning an obsolete
 browser. The provisioning/diagnosis separation follows

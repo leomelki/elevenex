@@ -58,44 +58,55 @@ export class WebAuthnRelay {
       : undefined;
   }
   async start(context: BrowserContext, extension: string): Promise<void> {
-    if (this.disposed) return;
-    this.context?.off('page', this.observePage);
-    for (const release of this.pages.values()) release();
-    this.pages.clear();
-    this.context = context;
-    context.on('page', this.observePage);
-    for (const page of context.pages()) this.observePage(page);
+    if (this.disposed) throw new Error('Browser task closed');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const worker = await Promise.race([
+        this.attach(context, extension),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('WebAuthn attachment timed out')), 5000);
+        }),
+      ]);
+      if (this.disposed) throw new Error('Browser task closed');
+      this.context = context;
+      context.on('page', this.observePage);
+      for (const page of context.pages()) this.observePage(page);
+      this.worker = worker;
+      this.consumed.clear();
+      worker.once('close', () => this.lost(worker));
+      await this.configure(this.enabled, this.platform);
+      if (this.worker !== worker || this.disposed) throw new Error('WebAuthn relay closed');
+      this.changed();
+      this.following = this.follow(worker).finally(() => { this.following = undefined; });
+    } finally { clearTimeout(timer); }
+  }
+  private async attach(context: BrowserContext, extension: string): Promise<Worker> {
     await this.following;
     const cdp = await context.browser()!.newBrowserCDPSession();
     const { id } = await cdp.send('Extensions.loadUnpacked', { path: extension }).finally(() => cdp.detach().catch(() => undefined));
     const ours = (item: Worker) => item.url() === `chrome-extension://${id}/relay.js`;
     const worker = context.serviceWorkers().find(ours) ??
       await context.waitForEvent('serviceworker', { predicate: ours, timeout: 5000 });
-    if (this.disposed) return;
-    // Extension attach is asynchronous even after the worker target appears.
-    for (let attempt = 0; attempt < 50; attempt++) {
-      if (
-        await worker
-          .evaluate('globalThis.elevenexWebAuthn?.ready === true')
-          .catch(() => false)
-      )
-        break;
-      if (attempt === 49 || this.disposed) return;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    if (this.disposed) return;
-    this.worker = worker;
-    this.consumed.clear();
-    await this.configure(this.enabled, this.platform);
-    worker.once('close', () => {
-      if (this.worker === worker) {
-        this.worker = undefined;
-        this.clear();
-        this.changed();
-      }
-    });
+    // The extension owns the attach promise. Await it once, without polling.
+    if (await worker.evaluate('globalThis.elevenexWebAuthn?.ready') !== true)
+      throw new Error('WebAuthn proxy unavailable');
+    return worker;
+  }
+  private lost(worker: Worker): void {
+    if (this.worker !== worker || this.disposed) return;
+    this.worker = undefined;
+    this.clear();
+    const context = this.context;
+    this.releasePages();
+    // Never let a task page silently switch to the server's authenticators.
+    void context?.close().catch(() => undefined);
     this.changed();
-    this.following = this.follow(worker).finally(() => { this.following = undefined; });
+  }
+  private releasePages(): void {
+    this.context?.off('page', this.observePage);
+    this.context = undefined;
+    for (const release of this.pages.values()) release();
+    this.pages.clear();
   }
   private readonly observePage = (page: Page): void => {
     if (this.disposed || this.pages.has(page)) return;
@@ -143,11 +154,10 @@ export class WebAuthnRelay {
     this.enabled = enabled;
     this.platform = platform;
     if (!enabled) this.clear();
-    await this.worker
-      ?.evaluate(
-        `globalThis.elevenexWebAuthn.configure(${JSON.stringify({ enabled, platform })})`,
-      )
-      .catch(() => undefined);
+    const worker = this.worker;
+    if (worker) await worker.evaluate(
+      `globalThis.elevenexWebAuthn.configure(${JSON.stringify({ enabled, platform })})`,
+    ).catch(() => this.lost(worker));
   }
   clear(): void {
     const pending = this.pending;
@@ -161,7 +171,7 @@ export class WebAuthnRelay {
   revalidate(): void {
     if (this.pending && !this.presented(this.pending.origin)) this.clear();
   }
-  /** Until this worker ends. Chromium starts another one when it needs it. */
+  /** A worker and its pending calls belong to exactly one context. */
   private async follow(worker: Worker): Promise<void> {
     let revision = 0;
     while (!this.disposed && this.worker === worker) {
@@ -169,11 +179,9 @@ export class WebAuthnRelay {
         const news = answer.parse(await worker.evaluate(`globalThis.elevenexWebAuthn.next(${revision})`));
         if (news.revision === revision) continue;
         revision = news.revision;
-        if (!this.disposed) await this.receive(news.requests);
+        if (!this.disposed && this.worker === worker) await this.receive(news.requests);
       } catch {
-        // Closed, or not ours. Whatever was open there cannot be answered.
-        if (this.worker === worker) this.worker = undefined;
-        this.clear();
+        this.lost(worker);
       }
     }
   }
@@ -263,10 +271,7 @@ export class WebAuthnRelay {
   }
   async destroy(): Promise<void> {
     this.disposed = true;
-    this.context?.off('page', this.observePage);
-    this.context = undefined;
-    for (const release of this.pages.values()) release();
-    this.pages.clear();
+    this.releasePages();
     this.enabled = false;
     this.clear();
     await this.worker

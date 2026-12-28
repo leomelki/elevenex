@@ -55,6 +55,7 @@ export async function launchBrowser(
   signal: AbortSignal,
   userAgents: UserAgents,
   linux?: Linux,
+  attachViewer?: (context: BrowserContext) => Promise<void>,
 ): Promise<BrowserContext> {
   // Seventy megabytes that nobody needs before there is a page to show.
   const configured = (await import('patchright-core')).chromium.executablePath();
@@ -64,9 +65,19 @@ export async function launchBrowser(
   } catch {
     throw new BrowserStartError('incompatible');
   }
-  const start = (target: Target) => {
+  const start = async (target: Target) => {
     signal.throwIfAborted();
-    return launchTarget(profile, options, target, userAgents, signal, linux, 'executablePath' in target && target.executablePath === managed);
+    const context = await launchTarget(profile, options, target, userAgents, signal, linux, 'executablePath' in target && target.executablePath === managed);
+    // Installed channels can start successfully but reject unpacked extensions.
+    // Close before trying another candidate with the same persistent profile.
+    if (attachViewer) {
+      try { await attachViewer(context); }
+      catch {
+        await context.close().catch(() => undefined);
+        throw new BrowserStartError('forwarding');
+      }
+    }
+    return context;
   };
   const targets: Target[] = [];
   for (const executablePath of new Set([managed, configured])) if (await exists(executablePath)) targets.push({ executablePath });
@@ -75,6 +86,7 @@ export async function launchBrowser(
   const failures: unknown[] = [];
   for (const target of targets) try { return await start(target); } catch (error) { signal.throwIfAborted(); failures.push(error); }
   if (await exists(managed)) throw browserStartError(failures[0]);
+  signal.throwIfAborted();
   // Installs for several tasks at once are one.
   try {
     await install();

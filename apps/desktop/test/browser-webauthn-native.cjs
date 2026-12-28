@@ -40,7 +40,7 @@ async function native() {
   const { webAuthnOptions } = require('../dist/browser/webauthn-validation');
   let context, relay, broker, owner;
   let credentials = [], localDebugger, authenticatorId;
-  let consent = 1;
+  let consent = 1, transport = 'internal';
   const phases = [];
   const sheets = new Map();
   let answering = true;
@@ -95,7 +95,7 @@ async function native() {
         localDebugger = contents.debugger;
         localDebugger.attach('1.3');
         await localDebugger.sendCommand('WebAuthn.enable');
-        ({ authenticatorId } = await localDebugger.sendCommand('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }));
+        ({ authenticatorId } = await localDebugger.sendCommand('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport, hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }));
         for (const credential of credentials) await localDebugger.sendCommand('WebAuthn.addCredential', { authenticatorId, credential });
         return load(...args);
       };
@@ -132,6 +132,35 @@ async function native() {
     const authData = Buffer.from(response.authenticatorData, 'base64url');
     assert.deepEqual(authData.subarray(0, 32), createHash('sha256').update('login.localhost').digest());
     assert.equal(verify('sha256', Buffer.concat([authData, createHash('sha256').update(Buffer.from(response.clientDataJSON, 'base64url')).digest()]), createPublicKey({ key: Buffer.from(publicKey, 'base64url'), format: 'der', type: 'spki' }), Buffer.from(response.signature, 'base64url')), true);
+    // A client without a platform authenticator can still use a phone.
+    // Only the viewing Electron process has a virtual authenticator.
+    await relay.configure(true, false);
+    transport = 'hybrid'; credentials = [];
+    const phone = await begin('create');
+    const { RemoteWebAuthn } = require('../dist/browser/remote-webauthn');
+    const viewer = new RemoteWebAuthn(broker, () => owner, async ({ requestId, result }) =>
+      result ? relay.complete(requestId, result) : relay.read(requestId));
+    viewer.sync(phone.metadata);
+    const createdPhone = await page.evaluate(() => window.outcome);
+    assert.equal(createdPhone.native, true, JSON.stringify(createdPhone));
+    assert.ok(createdPhone.credential.response.transports.includes('hybrid'));
+    const phoneSignIn = await begin('get');
+    viewer.sync(phoneSignIn.metadata);
+    const signedPhone = await page.evaluate(() => window.outcome);
+    assert.equal(signedPhone.native, true, JSON.stringify(signedPhone));
+    assert.equal(signedPhone.credential.id, createdPhone.credential.id);
+    assert.equal(signedPhone.credential.authenticatorAttachment, 'cross-platform');
+    const phoneResponse = signedPhone.credential.response;
+    const clientBytes = Buffer.from(phoneResponse.clientDataJSON, 'base64url');
+    assert.equal(JSON.parse(clientBytes).origin, 'http://login.localhost');
+    assert.equal(JSON.parse(clientBytes).challenge, 'BQYH');
+    const phoneData = Buffer.from(phoneResponse.authenticatorData, 'base64url');
+    assert.equal(phoneData[32] & 5, 5, 'the phone verified presence and the user');
+    assert.equal(verify('sha256', Buffer.concat([phoneData, createHash('sha256').update(clientBytes).digest()]),
+      createPublicKey({ key: Buffer.from(createdPhone.credential.response.publicKey, 'base64url'), format: 'der', type: 'spki' }),
+      Buffer.from(phoneResponse.signature, 'base64url')), true);
+    viewer.cancel();
+    transport = 'internal'; credentials = [];
     consent = 0;
     const canceled = await begin('get');
     await relay.complete(canceled.metadata.id, await broker.run(owner, canceled.options, new AbortController().signal));
@@ -151,7 +180,7 @@ async function native() {
     assert.ok(phases.some(phase => phase.startsWith('failed:Couldn’t create a passkey for login.example.test')), phases.join(', '));
     const output = join(__dirname, '../../../artifacts/webauthn');
     await mkdir(output, { recursive: true });
-    await writeFile(join(output, 'native-result.json'), JSON.stringify({ verified: true, registration: true, assertionSignature: true, originalOrigin: true, nativeCredential: true, cancellation: true, sheetPhases: phases, authenticator: 'test-only virtual', platform: process.platform }, null, 2));
+    await writeFile(join(output, 'native-result.json'), JSON.stringify({ verified: true, registration: true, hybrid: true, assertionSignature: true, originalOrigin: true, nativeCredential: true, cancellation: true, sheetPhases: phases, authenticator: 'test-only virtual', platform: process.platform }, null, 2));
     console.log('WebAuthn: remote Chromium → native broker → original page; registration, signed assertion and cancellation verified');
   } finally {
     answering = false; await person;

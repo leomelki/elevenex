@@ -536,6 +536,10 @@ See [the feature guide](../renderer/src/app/task-browser/README.md) for driver,
 privacy, persistent task profile, network, resource and capability policies, and
 [the host guide](../browser-host/README.md) for installation and transport.
 
+The viewing computer handles WebAuthn, including when a task runs on a different
+OS. See [client authenticators and Touch ID signing](../../docs/task-browser-webauthn.md)
+for Windows Hello, phone passkeys, security keys and the optional macOS profile.
+
 Task browser site data survives conversation changes, task eviction and app
 restarts in Chromium-owned task profiles. Navigation keeps pages visible while
 loading. Run `node apps/desktop/test/browser-profile-native.cjs` from the repository

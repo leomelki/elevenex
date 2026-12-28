@@ -15,6 +15,7 @@ import { BrowserPersistence } from './persistence';
 import { readBrowserPreview } from './task-preview';
 import { browserId, command, layout, record, taskId, streamInput, windowContext } from './validation';
 import { BrowserAutomation } from './automation';
+import type { PromptPlatform } from './webauthn-prompt-view';
 import { WebAuthnBroker } from './webauthn-broker';
 import { watchTaskBrowser } from './task-lifetime';
 import type { BrowserHost as BrowserTask, DesktopBrowserHost } from './host';
@@ -23,12 +24,12 @@ const localTab = (host: BrowserTask) => host.engine === 'desktop' || host.snapsh
 interface BrowserOpening { readonly controller: AbortController; readonly result: Promise<BrowserTask> }
 interface WindowBrowsers { readonly placements: Map<string, TaskBrowserPlacement>; readonly tasks: Map<string, BrowserTask>; readonly opening: Map<string, BrowserOpening>; readonly automation: Map<DesktopBrowserHost, BrowserAutomation>; readonly attaching: Set<string>; surfaceSnapshot: string; readonly guests: Map<number, { contents: Electron.WebContents; timer: ReturnType<typeof setTimeout> }>; cleanup(): void; selection: number; requested?: string; selected?: BrowserTask }
 
-export function registerTaskBrowser(client: BackendClient, remote: RemoteManager, root: string, trusted: TrustedSender, createBrowserWindow: () => BrowserWindow = () => { throw new Error('Browser windows are unavailable'); }) {
+export function registerTaskBrowser(client: BackendClient, remote: RemoteManager, root: string, trusted: TrustedSender, createBrowserWindow: () => BrowserWindow = () => { throw new Error('Browser windows are unavailable'); }, platform?: PromptPlatform) {
   const windows = new Map<number, WindowBrowsers>();
   const detached = new DetachedBrowserWindows(createBrowserWindow, (id, scope) => client.state(id).scope?.id === scope);
   const persistence = new BrowserPersistence(root);
-  const profiles = new BrowserTaskProfiles();
-  const authenticator = new WebAuthnBroker();
+  const authenticator = new WebAuthnBroker(platform);
+  const profiles = new BrowserTaskProfiles(authenticator);
   let maintenanceTimer: ReturnType<typeof setInterval> | undefined;
   const stopMaintenance = () => { clearInterval(maintenanceTimer); maintenanceTimer = undefined; };
   const stopWatching = new WeakMap<BrowserTask, () => void>();

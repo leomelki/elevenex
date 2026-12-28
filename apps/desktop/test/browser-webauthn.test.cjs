@@ -23,7 +23,8 @@ test('authentication delegation is bounded, origin-confined and strips the remot
 test('repeated snapshots prompt once and an uncertain completion is never replayed', async () => {
   const request = pending(), sent = [];
   let prompts = 0;
-  const relay = new RemoteWebAuthn({}, { run: async () => { prompts++; return { responseJson: '{}' }; } }, () => true, async body => {
+  const parent = {};
+  const relay = new RemoteWebAuthn({ run: async () => { prompts++; return { responseJson: '{}' }; } }, () => parent, async body => {
     sent.push(body); if (body.result) throw new Error('Interrupted response'); return options(request);
   });
   relay.sync(request); relay.sync(request); await tick(); relay.sync(request); await tick();
@@ -34,7 +35,8 @@ test('repeated snapshots prompt once and an uncertain completion is never replay
 
 test('cancellation during option retrieval cannot open native authentication', async () => {
   const request = pending(); let resolve, prompts = 0, writes = 0;
-  const relay = new RemoteWebAuthn({}, { run: async () => { prompts++; } }, () => true, body => {
+  const parent = {};
+  const relay = new RemoteWebAuthn({ run: async () => { prompts++; } }, () => parent, body => {
     if (body.result) writes++;
     return new Promise(done => { resolve = done; });
   });
@@ -44,7 +46,8 @@ test('cancellation during option retrieval cannot open native authentication', a
 
 test('viewer loss aborts native UI and suppresses a late credential response', async () => {
   const request = pending(); let finish, signal, current = true, writes = 0;
-  const relay = new RemoteWebAuthn({}, { run: (_parent, _options, inputSignal) => { signal = inputSignal; return new Promise(resolve => { finish = resolve; }); } }, () => current, async body => { if (body.result) writes++; return options(request); });
+  const parent = {};
+  const relay = new RemoteWebAuthn({ run: (_parent, _options, inputSignal) => { signal = inputSignal; return new Promise(resolve => { finish = resolve; }); } }, () => current ? parent : undefined, async body => { if (body.result) writes++; return options(request); });
   relay.sync(request); await tick(); current = false; relay.sync(request);
   assert.equal(signal.aborted, true);
   finish({ responseJson: '{}' }); await tick();
@@ -96,4 +99,101 @@ test('the sheet document is fixed, script-free and nonce-styled', () => {
   const program = promptDocumentModule.renderProgram(hostile);
   assert.deepEqual(JSON.parse(program.slice('window.elevenexPrompt.render('.length, -1)), JSON.parse(JSON.stringify(hostile)));
   new Function(promptDocumentModule.controllerProgram());
+});
+
+const { PlatformAvailability } = require('../dist/browser/webauthn-platform');
+
+test('client platform detection coalesces in-flight probes and recovers after a timeout', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const availability = new PlatformAvailability();
+  let calls = 0;
+  const parent = { isDestroyed: () => false, webContents: {
+    executeJavaScript: () => ++calls === 1 ? new Promise(() => {}) : Promise.resolve(true),
+  } };
+  const first = availability.check(parent);
+  assert.equal(first, availability.check(parent));
+  assert.equal(calls, 1);
+  context.mock.timers.tick(2000);
+  assert.equal(await first, false);
+  assert.equal(await availability.check(parent), true);
+  assert.equal(await availability.check({ isDestroyed: () => true }), false);
+  assert.equal(calls, 2);
+});
+
+test('the viewer keeps phone, roaming and device transports and the site’s verification policy', () => {
+  const request = pending();
+  const raw = JSON.parse(options(request).optionsJson);
+  raw.hints = ['hybrid', 'client-device', 'security-key'];
+  raw.allowCredentials = [{ id: 'AQ', type: 'public-key', transports: ['hybrid', 'ble', 'internal', 'usb', 'nfc'] }];
+  raw.userVerification = 'required';
+  const forwarded = webAuthnOptions({ ...request, optionsJson: JSON.stringify(raw) }, request);
+  assert.deepEqual(JSON.parse(forwarded.optionsJson), { ...raw, extensions: {} });
+  assert.match(prompt.waitingView(request, 'win32').note, /Bluetooth/);
+  assert.match(prompt.waitingView(request, 'touchID').detail, /Touch ID/);
+  assert.equal(prompt.failedView(request, 'NotAllowedError', 'win32').note, '');
+});
+
+test('local account selection needs a live foreground owner and cancels on navigation or disposal', async () => {
+  const { EventEmitter } = require('node:events');
+  const { listenForAccounts } = require('../dist/browser/local-webauthn');
+  const session = new EventEmitter(), frame = { origin: 'https://login.example.test' };
+  const accounts = [{ credentialId: 'private-id', name: 'Alice' }];
+  const event = 'select-webauthn-account';
+  let focused = false, current = true, changed, complete, signal, prompts = 0;
+  const stop = listenForAccounts(session, {
+    selectAccount: (_window, request, choices, abort) => {
+      prompts++;
+      assert.equal(request.origin, frame.origin);
+      assert.deepEqual(choices, accounts);
+      signal = abort;
+      return new Promise(resolve => { complete = () => resolve('private-id'); });
+    },
+  }, candidate => candidate === frame ? { window: { isFocused: () => focused }, current: () => current } : undefined,
+  listener => { changed = listener; return () => { changed = undefined; }; });
+  const choose = (sender = frame, list = accounts) => new Promise(resolve => session.emit(event, {}, { frame: sender, accounts: list }, resolve));
+  assert.equal(await choose(), undefined);
+  focused = true;
+  assert.equal(await choose(null), undefined);
+  assert.equal(await choose({ ...frame }), undefined);
+  assert.equal(await choose(frame, Array(33).fill(accounts[0])), undefined);
+  assert.equal(prompts, 0);
+  const selected = choose();
+  assert.equal(await choose(), undefined);
+  complete();
+  assert.equal(await selected, 'private-id');
+  assert.equal(changed, undefined);
+  const stale = choose();
+  current = false; changed(); complete();
+  assert.equal(signal.aborted, true);
+  assert.equal(await stale, undefined);
+  current = true;
+  const disposed = choose();
+  stop(); complete();
+  assert.equal(signal.aborted, true);
+  assert.equal(await disposed, undefined);
+  assert.equal(session.listenerCount(event), 0);
+});
+
+test('only the window presenting the origin can answer, including detached tabs', async () => {
+  const request = pending(), detached = {}, panel = {};
+  let visible, signal, finish, reads = 0, writes = 0;
+  const relay = new RemoteWebAuthn({ run: (parent, _options, abort) => {
+    assert.equal(parent, detached);
+    signal = abort;
+    return new Promise(resolve => { finish = resolve; });
+  } }, origin => origin === request.origin ? visible : undefined, async body => {
+    if (body.result) writes++; else reads++;
+    return options(request);
+  });
+  relay.sync(request); await tick();
+  assert.equal(reads, 0);
+  visible = detached;
+  relay.sync(request); await tick();
+  assert.equal(reads, 1);
+  visible = panel;
+  relay.sync(request);
+  assert.equal(signal.aborted, true);
+  finish({ responseJson: '{}' }); await tick();
+  assert.equal(writes, 0);
+  assert.equal(reads, 1);
 });

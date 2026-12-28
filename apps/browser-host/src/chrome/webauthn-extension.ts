@@ -58,7 +58,7 @@ api.onGetRequest.addListener(request => receive('get', request));
 api.onIsUvpaaRequest.addListener(request => void api.completeIsUvpaaRequest({requestId:request.requestId, isUvpaa:enabled && platform}).catch(() => {}));
 api.onRequestCanceled.addListener(requestId => { const item = pending.get(requestId); if (!item) return; clearTimeout(item.timer); pending.delete(requestId); changed(); });
 globalThis.elevenexWebAuthn = {
-  ready: false,
+  ready: api.attach().then(error => !error, () => false),
   async configure(value) {
     enabled = value.enabled; platform = value.platform; changed();
     if (!enabled) await Promise.all([...pending.keys()].map(id => complete(id, {error:denied})));
@@ -75,5 +75,4 @@ globalThis.elevenexWebAuthn = {
   snapshot() { return [...pending].map(([requestId, item]) => ({requestId, operation:item.operation, optionsJson:item.optionsJson})); },
   complete,
 };
-api.attach().then(error => { globalThis.elevenexWebAuthn.ready = !error; }).catch(() => {});
 `;

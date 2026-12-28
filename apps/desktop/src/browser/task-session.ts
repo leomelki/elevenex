@@ -1,8 +1,10 @@
+import type { WebAuthnBroker } from './webauthn-broker';
 import { createHash } from "node:crypto";
 import { session, type Session, type DownloadItem } from "electron";
 
 /** Application-owned leases prevent competing windows from replacing a profile's network policy. */
 export class BrowserTaskProfiles {
+  constructor(readonly authenticator?: Pick<WebAuthnBroker, 'selectAccount'>) {}
   private readonly active = new Set<string>();
   private readonly closing = new Map<string, Promise<void>>();
   acquire(partition: string): Promise<void> {

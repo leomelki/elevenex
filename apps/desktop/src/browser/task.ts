@@ -1,3 +1,4 @@
+import { listenForAccounts } from './local-webauthn';
 import { agentProfile } from './agent-profile';
 import { BrowserPreviewImage } from './task-preview';
 import type { DesktopBrowserHost } from './host';
@@ -210,6 +211,7 @@ export class TaskBrowser implements DesktopBrowserHost {
   private readonly observers = new Set<() => void>();
   private readonly network: TaskBrowserNetwork;
   private readonly profile: BrowserTaskSession;
+  private readonly stopAccounts?: () => void;
   constructor(readonly scopeId: string, readonly taskId: number,
     private readonly window: BrowserWindow, private readonly client: BackendClient,
     remote: RemoteManager, private readonly persistence: BrowserPersistence,
@@ -228,6 +230,16 @@ export class TaskBrowser implements DesktopBrowserHost {
       (contentsId, message, outside = false) => { const page = [...this.pages.values()].find(page => page.hasContents && page.contents.id === contentsId); this.attention = { kind: 'download', message, outside: outside && !!page, ...(page ? {tabId: page.id} : {}) }; this.emit(); },
       (contentsId, item) => [...this.pages.values()].find(page => page.hasContents && page.contents.id === contentsId)?.acceptAgentDownload(item) ?? false,
     );
+    if (profiles.authenticator) this.stopAccounts = listenForAccounts(this.profile.session, profiles.authenticator, frame => {
+      const page = [...this.pages.values()].find(item => item.hasContents && item.contents.mainFrame === frame);
+      if (!page) return;
+      const document = page.documentId, parent = page.displayWindow ?? this.window;
+      return { window: parent, current: () => !this.disposed && this.selected() && !parent.isDestroyed() &&
+        this.client.state(this.window.webContents.id).scope?.id === this.scopeId &&
+        this.pages.get(page.id) === page && page.hasContents && page.contents.mainFrame === frame &&
+        page.documentId === document && page.attached && page.lease.driver !== 'agent' &&
+        (this.detached.has(page.id) ? this.detached.get(page.id)?.layout?.visible : this.active === page.id && this.layout?.visible) === true };
+    }, changed => this.watch(changed));
   }
 
   private allowDownload(contentsId: number): boolean {
@@ -544,6 +556,7 @@ export class TaskBrowser implements DesktopBrowserHost {
   }
   destroy(): void {
     if (this.disposed) return;
+    this.stopAccounts?.();
     this.interactions.dispose();
     this.codeEngine.dispose();
     this.persist(); this.disposed = true; if (this.timer) clearTimeout(this.timer);

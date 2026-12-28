@@ -307,13 +307,13 @@ browser reports capacity instead of silently exceeding the bound.
 
 ## Capabilities and extension boundaries
 
-Hosts advertising `webAuthn: true` can relay explicit WebAuthn registration and
-sign-in to the viewing device. A main-owned sheet (`PasskeyAsk`) names the
+The remote browser relays explicit WebAuthn registration and sign-in to the
+viewing device across server operating systems. A main-owned sheet (`PasskeyAsk`) names the
 requesting origin and asks first;
 ceremony options/results stay in main and the private viewer transport. No
 renderer control or credential access is added. See [WebAuthn architecture and
 native authenticator limits](../../../../../docs/task-browser-webauthn.md), including
-unsupported security-key PIN entry and arbitrary macOS synced passkeys.
+Windows phone sign-in, Touch ID provisioning and security-key limitations.
 
 Theme and slow-network tools use private, fixed CDP commands, with no CDP bridge.
 Local guests support native accessibility, audio, file inputs and user-initiated

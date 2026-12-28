@@ -34,6 +34,7 @@ async function preview() {
     'confirm-create': views.confirmView(create),
     'waiting': views.waitingView(get, 'other'),
     'waiting-windows': views.waitingView(get, 'win32'),
+    'waiting-mac': views.waitingView(get, 'touchID'),
     'accounts': views.accountsView(get, accounts),
     'failed-timeout': views.failedView(get, 'NotAllowedError'),
     'failed-registered': views.failedView(create, 'InvalidStateError'),
