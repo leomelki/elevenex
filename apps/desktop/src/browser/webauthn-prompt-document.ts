@@ -117,11 +117,13 @@ function promptController(guardMs: number): void {
   };
   const sheet = element('sheet'), primary = element('primary'), secondary = element('secondary'), accounts = element('accounts');
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const canceled = new AbortController();
   const pending: Array<(choice: string) => void> = [];
   let armedAt = performance.now();
   let rendered = false;
   const settle = (choice: string) => {
     if (choice !== 'cancel' && performance.now() - armedAt < guardMs) return;
+    if (choice === 'cancel') canceled.abort();
     for (const resolve of pending.splice(0)) resolve(choice);
   };
   document.addEventListener('click', event => {
@@ -184,7 +186,11 @@ function promptController(guardMs: number): void {
       focus?.focus();
       return Math.ceil(sheet.getBoundingClientRect().height);
     },
-    choice(): Promise<string> { return new Promise(resolve => { pending.push(resolve); }); },
+    signal: canceled.signal,
+    canceled: new Promise<void>(resolve => canceled.signal.addEventListener('abort', () => resolve(), { once: true })),
+    choice(): Promise<string> {
+      return canceled.signal.aborted ? Promise.resolve('cancel') : new Promise(resolve => { pending.push(resolve); });
+    },
   };
   Object.defineProperty(window, 'elevenexPrompt', { value: api });
 }

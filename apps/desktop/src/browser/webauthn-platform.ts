@@ -7,12 +7,13 @@ import type { PromptPlatform } from './webauthn-prompt-view';
 // Windows already dispatches to the OS, including its cross-device picker.
 export async function configureWebAuthn(app: App): Promise<PromptPlatform> {
   if (process.platform === 'win32') return 'win32';
-  if (process.platform !== 'darwin' || !app.isPackaged) return 'other';
+  if (process.platform !== 'darwin') return 'other';
+  if (!app.isPackaged) return 'mac';
   const metadata: unknown = await readFile(join(app.getAppPath(), 'package.json'), 'utf8')
     .then(text => JSON.parse(text)).catch(() => undefined);
-  if (!metadata || typeof metadata !== 'object' || !('webAuthnAccessGroup' in metadata)) return 'other';
+  if (!metadata || typeof metadata !== 'object' || !('webAuthnAccessGroup' in metadata)) return 'mac';
   const group = metadata.webAuthnAccessGroup;
-  if (typeof group !== 'string' || !/^[A-Z0-9]{10}\.app\.elevenex\.desktop\.webauthn$/.test(group)) return 'other';
+  if (typeof group !== 'string' || !/^[A-Z0-9]{10}\.app\.elevenex\.desktop\.webauthn$/.test(group)) return 'mac';
   app.configureWebAuthn({ touchID: { keychainAccessGroup: group } });
   return 'touchID';
 }

@@ -40,7 +40,8 @@ async function native() {
   const { webAuthnOptions } = require('../dist/browser/webauthn-validation');
   let context, relay, broker, owner;
   let credentials = [], localDebugger, authenticatorId;
-  let consent = 1, transport = 'internal';
+  let consent = 1, transport = 'internal', interrupt, started, interrupted;
+  let lifetime, notifyStarted;
   const phases = [];
   const sheets = new Map();
   let answering = true;
@@ -56,7 +57,19 @@ async function native() {
         if (typeof phase !== 'string' || phase.startsWith('undefined') || phase.endsWith(':') || answered.get(contents) === phase) continue;
         answered.set(contents, phase); phases.push(phase);
         const kind = phase.split(':')[0];
-        if (kind === 'waiting') continue;
+        if (kind === 'waiting') {
+          if (interrupt) {
+            await started;
+            interrupted = Date.now();
+            if (interrupt === 'disconnect') lifetime.abort();
+            else if (interrupt === 'close') BrowserWindow.fromWebContents(contents).close();
+            else if (interrupt === 'escape') {
+              contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+              contents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+            } else await execute('document.querySelector("#secondary").click()').catch(() => undefined);
+          }
+          continue;
+        }
         await new Promise(resolve => setTimeout(resolve, 650));
         const target = kind === 'confirm' ? (consent ? '#primary' : '#secondary') : kind === 'accounts' ? '.account' : '#secondary';
         await execute('document.querySelector(' + JSON.stringify(target) + ').click()').catch(() => undefined);
@@ -84,8 +97,21 @@ async function native() {
       const execute = contents.executeJavaScript.bind(contents);
       sheets.set(contents, execute);
       contents.executeJavaScript = async (...args) => {
-        const result = await execute(...args);
-        if (!String(args[0]).includes('navigator.credentials')) return result;
+        const running = execute(...args);
+        if (!String(args[0]).includes('navigator.credentials')) return running;
+        if (interrupt) {
+          // Queue a barrier in the same frame after the real credential call.
+          // Presence is withheld, so the call must still be waiting for input.
+          let settled = false;
+          void running.then(() => { settled = true; }, () => { settled = true; });
+          await execute('undefined');
+          assert.equal(settled, false);
+          notifyStarted();
+          if (interrupt !== 'disconnect') return running;
+          // Exercise a lost renderer reply separately from ordinary cancellation.
+          return new Promise(() => {});
+        }
+        const result = await running;
         const value = await contents.debugger.sendCommand('WebAuthn.getCredentials', { authenticatorId });
         if (value.credentials.length) credentials = value.credentials;
         return result;
@@ -95,7 +121,7 @@ async function native() {
         localDebugger = contents.debugger;
         localDebugger.attach('1.3');
         await localDebugger.sendCommand('WebAuthn.enable');
-        ({ authenticatorId } = await localDebugger.sendCommand('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport, hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }));
+        ({ authenticatorId } = await localDebugger.sendCommand('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport, hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: !interrupt } }));
         for (const credential of credentials) await localDebugger.sendCommand('WebAuthn.addCredential', { authenticatorId, credential });
         return load(...args);
       };
@@ -166,6 +192,19 @@ async function native() {
     await relay.complete(canceled.metadata.id, await broker.run(owner, canceled.options, new AbortController().signal));
     assert.equal((await page.evaluate(() => window.outcome)).error, 'NotAllowedError');
     consent = 1;
+    for (interrupt of ['cancel', 'escape', 'close', 'disconnect']) {
+      lifetime = new AbortController();
+      interrupted = undefined;
+      started = new Promise(resolve => { notifyStarted = resolve; });
+      const held = await begin('create');
+      const result = await broker.run(owner, held.options, lifetime.signal);
+      assert.ok(interrupted && Date.now() - interrupted < 2000, interrupt + ' must promptly release the sheet');
+      assert.equal(result.error?.name, 'NotAllowedError');
+      await relay.complete(held.metadata.id, result);
+      assert.equal((await page.evaluate(() => window.outcome)).error, 'NotAllowedError');
+      assert.equal(owner.isDestroyed(), false);
+    }
+    interrupt = undefined;
     const secureOptions = JSON.parse(registration.options.optionsJson);
     secureOptions.rp.id = 'example.test';
     const secure = await broker.run(owner, { ...registration.options, origin: 'https://login.example.test', optionsJson: JSON.stringify(secureOptions) }, new AbortController().signal);
@@ -180,7 +219,7 @@ async function native() {
     assert.ok(phases.some(phase => phase.startsWith('failed:Couldn’t create a passkey for login.example.test')), phases.join(', '));
     const output = join(__dirname, '../../../artifacts/webauthn');
     await mkdir(output, { recursive: true });
-    await writeFile(join(output, 'native-result.json'), JSON.stringify({ verified: true, registration: true, hybrid: true, assertionSignature: true, originalOrigin: true, nativeCredential: true, cancellation: true, sheetPhases: phases, authenticator: 'test-only virtual', platform: process.platform }, null, 2));
+    await writeFile(join(output, 'native-result.json'), JSON.stringify({ verified: true, registration: true, hybrid: true, assertionSignature: true, originalOrigin: true, nativeCredential: true, cancellation: true, cancelDuringPresence: true, sheetPhases: phases, authenticator: 'test-only virtual', platform: process.platform }, null, 2));
     console.log('WebAuthn: remote Chromium → native broker → original page; registration, signed assertion and cancellation verified');
   } finally {
     answering = false; await person;

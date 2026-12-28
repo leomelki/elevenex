@@ -1,4 +1,4 @@
-import type { BrowserWebAuthnRequest } from '@elevenex/shared';
+import type { BrowserWebAuthnOptions, BrowserWebAuthnRequest } from '@elevenex/shared';
 
 /** What the authentication sheet shows. Pure data: the fixed in-page controller
  * writes these strings with `textContent`, never as markup. */
@@ -22,7 +22,7 @@ export interface PromptView {
   readonly announce: string;
 }
 export interface AuthenticatorAccount { readonly displayName?: string; readonly name?: string }
-export type PromptPlatform = 'win32' | 'touchID' | 'other';
+export type PromptPlatform = 'win32' | 'touchID' | 'mac' | 'other';
 
 const MAX_LABEL = 120;
 const bounded = (value: string) => value.length > MAX_LABEL ? value.slice(0, MAX_LABEL - 1) + '…' : value;
@@ -34,33 +34,60 @@ export function promptHost(origin: string): string {
 }
 
 export function promptPlatform(platform: NodeJS.Platform): PromptPlatform {
-  return platform === 'win32' ? 'win32' : 'other';
+  return platform === 'win32' ? 'win32' : platform === 'darwin' ? 'mac' : 'other';
 }
 
-export function confirmView(request: BrowserWebAuthnRequest): PromptView {
+/** Attachment is a requirement on creation. Transports on existing credentials
+ * are only hints, so never use them to rule out an authenticator. */
+export function attachmentFor(request: BrowserWebAuthnOptions): 'platform' | 'cross-platform' | undefined {
+  if (request.operation !== 'create') return;
+  const options: unknown = JSON.parse(request.optionsJson);
+  if (!options || typeof options !== 'object' || !('authenticatorSelection' in options)) return;
+  const selection = options.authenticatorSelection;
+  if (!selection || typeof selection !== 'object' || !('authenticatorAttachment' in selection)) return;
+  const attachment = selection.authenticatorAttachment;
+  return attachment === 'platform' || attachment === 'cross-platform' ? attachment : undefined;
+}
+
+type Attachment = ReturnType<typeof attachmentFor>;
+
+function methodDetail(platform: PromptPlatform, attachment: Attachment): string {
+  if (platform === 'win32') {
+    if (attachment === 'platform') return 'Continue with Windows Hello on this PC.';
+    if (attachment === 'cross-platform') return 'Choose a security key or a nearby phone if Windows offers it.';
+    return 'Choose Windows Hello, a security key or a nearby phone in Windows Security. Options depend on this PC and the site.';
+  }
+  if (platform === 'touchID' && attachment !== 'cross-platform') {
+    return attachment === 'platform' ? 'Use Touch ID on this Mac.' : 'Use Touch ID on this Mac or a connected security key.';
+  }
+  if (attachment === 'platform') return 'This site requires a passkey on this computer. Choose another sign-in method on the site.';
+  if (platform === 'mac') return 'This Mac build supports security keys only. Touch ID and phone sign-in are unavailable.';
+  return 'Use a connected security key. Phone sign-in is unavailable here.';
+}
+
+export function confirmView(request: BrowserWebAuthnRequest, platform: PromptPlatform, attachment?: Attachment): PromptView {
   const host = promptHost(request.origin);
   const title = request.operation === 'create' ? 'Create a passkey for ' + host : 'Sign in to ' + host;
+  const touch = platform === 'touchID' && attachment !== 'cross-platform';
+  const unavailable = attachment === 'platform' && platform !== 'win32' && !touch;
+  const detail = methodDetail(platform, attachment);
+  const label = platform === 'win32' ? 'Open Windows Security' : touch ? 'Continue' : 'Use security key';
   return {
-    phase: 'confirm', title, origin: request.origin,
-    detail: request.operation === 'create'
-      ? 'A page in this task’s browser wants to create a passkey with your device or security key.'
-      : 'A page in this task’s browser wants you to sign in with your passkey or security key.',
-    note: 'Your device does the signing and the key never leaves it. Agents can’t use it.',
-    status: '', primary: { label: 'Continue', choice: 'continue' }, secondary: 'Cancel', accounts: [],
+    phase: 'confirm', title, origin: request.origin, detail,
+    note: unavailable ? 'The remote computer’s sign-in methods are never used.' : 'You approve on this device. Your private key stays with your authenticator.',
+    status: '', primary: unavailable ? null : { label, choice: 'continue' }, secondary: unavailable ? 'Close' : 'Cancel', accounts: [],
     announce: title,
   };
 }
 
-export function waitingView(request: BrowserWebAuthnRequest, platform: PromptPlatform): PromptView {
-  const title = platform === 'other' ? 'Touch your security key' : 'Follow your device’s prompt';
+export function waitingView(request: BrowserWebAuthnRequest, platform: PromptPlatform, attachment?: Attachment): PromptView {
+  const keyOnly = platform === 'other' || platform === 'mac' || (platform === 'touchID' && attachment === 'cross-platform');
+  const title = keyOnly ? 'Touch your security key' : 'Follow your device’s prompt';
   return {
     phase: 'waiting', title, origin: request.origin,
-    detail: platform === 'win32'
-      ? 'Use Windows Hello, a security key or a nearby phone if Windows offers it.'
-      : platform === 'touchID' ? 'Use Touch ID on this Mac when prompted, or touch your security key.'
-      : 'Insert it if it isn’t plugged in, then touch it when it blinks.',
-    note: platform === 'win32' ? 'For a phone, turn on Bluetooth on both devices and scan the QR code shown by Windows.' : '',
-    status: platform === 'win32' ? 'Waiting for Windows…' : platform === 'touchID' ? 'Waiting for your Mac…' : 'Waiting for your key…',
+    detail: keyOnly ? 'Insert it if it isn’t plugged in, then touch it when it blinks.' : methodDetail(platform, attachment),
+    note: platform === 'win32' && attachment !== 'platform' ? 'For a phone, turn on Bluetooth on both devices and scan the QR code shown by Windows.' : '',
+    status: keyOnly ? 'Waiting for your key…' : platform === 'win32' ? 'Waiting for Windows…' : 'Waiting for your Mac…',
     primary: null, secondary: 'Cancel', accounts: [], announce: title,
   };
 }

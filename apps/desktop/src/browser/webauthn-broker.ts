@@ -6,7 +6,7 @@ import type { BrowserWebAuthnOptions, BrowserWebAuthnRequest, BrowserWebAuthnRes
 import { PROMPT_WIDTH, promptBackground, promptDocument, type PromptAssets } from './webauthn-prompt-document';
 import { PlatformAvailability } from './webauthn-platform';
 import { WebAuthnPrompt } from './webauthn-prompt';
-import { accountsView, confirmView, failedView, promptPlatform, waitingView, type PromptPlatform } from './webauthn-prompt-view';
+import { accountsView, attachmentFor, confirmView, failedView, promptPlatform, waitingView, type PromptPlatform, type PromptView } from './webauthn-prompt-view';
 
 const brokerPath = '/.elevenex-webauthn';
 const CEREMONY_TIMEOUT_MS = 120000;
@@ -22,7 +22,7 @@ export async function loadPromptAssets(): Promise<PromptAssets> {
 }
 
 type Outcome = { readonly ok: true; readonly json: string } | { readonly ok: false; readonly name: string };
-interface Ceremony { readonly url: string; readonly request: BrowserWebAuthnRequest; readonly abort: () => void; window?: BrowserWindow; prompt?: WebAuthnPrompt; document?: { html: string; policy: string } }
+interface Ceremony { readonly url: string; readonly request: BrowserWebAuthnRequest; readonly abort: () => void; window?: BrowserWindow; prompt?: WebAuthnPrompt; waiting?: PromptView; document?: { html: string; policy: string } }
 
 /** Application-owned authenticator profile, independent of website/renderer
  * profiles. It executes only fixed trusted code, never downloads an RP page.
@@ -68,12 +68,19 @@ export class WebAuthnBroker {
     const denied: BrowserWebAuthnResult = { error: { name: 'NotAllowedError', message: 'Authentication was canceled or is unavailable.' } };
     return await this.withSheet<BrowserWebAuthnResult>(parent, request, signal, async (active, window, prompt, lifetime) => {
       // Consent comes first and nothing touches the authenticator before it.
-      await prompt.render(confirmView(request));
-      if (await prompt.choice() !== 'continue' || lifetime.aborted) return denied;
+      prompt.onCancel(active.abort);
+      const attachment = attachmentFor(request);
+      const consent = confirmView(request, this.platform, attachment);
+      await prompt.render(consent);
+      if (await prompt.choice() !== 'continue' || !consent.primary || lifetime.aborted) return denied;
       active.prompt = prompt;
+      active.waiting = waitingView(request, this.platform, attachment);
       for (;;) {
-        const outcome = await this.attempt(active, prompt, window, request);
+        await prompt.render(active.waiting);
         if (lifetime.aborted) return denied;
+        const result = await window.webContents.executeJavaScript(authenticationScript(request), true);
+        const outcome = parseOutcome(result);
+        if (lifetime.aborted || (!outcome.ok && outcome.name === 'AbortError')) return denied;
         if (outcome.ok) return outcome.json.length > 65536 ? denied : { responseJson: outcome.json };
         // The site keeps waiting while the person reads why and may retry the
         // same consented request; the ceremony timeout still bounds it.
@@ -101,12 +108,16 @@ export class WebAuthnBroker {
     signal.addEventListener('abort', active.abort, { once: true });
     const timer = setTimeout(active.abort, CEREMONY_TIMEOUT_MS);
     const abortWindow = () => { if (active.window && !active.window.isDestroyed()) active.window.destroy(); };
-    controller.signal.addEventListener('abort', abortWindow, { once: true });
+    // A destroyed renderer may never resolve a pending executeJavaScript.
+    // Always release the broker on cancellation, even during setup or consent.
+    const canceled = new Promise<undefined>(resolve => {
+      controller.signal.addEventListener('abort', () => resolve(undefined), { once: true });
+    });
     parent.once('closed', active.abort);
     try {
       this.assets ??= this.loadAssets();
-      const assets = await this.assets;
-      if (controller.signal.aborted) return;
+      const assets = await Promise.race([this.assets, canceled]);
+      if (!assets || controller.signal.aborted) return;
       active.document = promptDocument(assets, randomBytes(18).toString('base64'));
       const window = new BrowserWindow({
         parent, modal: true, show: false, useContentSize: true, width: PROMPT_WIDTH, height: 240,
@@ -122,17 +133,20 @@ export class WebAuthnBroker {
       window.webContents.on('will-navigate', event => event.preventDefault());
       window.webContents.on('will-redirect', event => event.preventDefault());
       window.webContents.on('will-attach-webview', event => event.preventDefault());
-      await window.loadURL(active.url);
+      window.webContents.once('render-process-gone', active.abort);
+      await Promise.race([window.loadURL(active.url), canceled]);
       if (controller.signal.aborted) return;
       const prompt = new WebAuthnPrompt(window);
-      await prompt.install();
-      const result = await interact(active, window, prompt, controller.signal);
+      await Promise.race([prompt.install(), canceled]);
+      if (controller.signal.aborted) return;
+      const result = await Promise.race([interact(active, window, prompt, controller.signal), canceled]);
       return controller.signal.aborted ? undefined : result;
     } catch { return; }
     finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', active.abort);
       parent.removeListener('closed', active.abort);
+      active.window?.removeListener('closed', active.abort);
       abortWindow();
       if (this.active === active) this.active = undefined;
     }
@@ -145,30 +159,17 @@ export class WebAuthnBroker {
     this.profile.off('select-webauthn-account', this.selectRemoteAccount);
   }
 
-  /** One authenticator call. Cancel in the sheet (or Esc) aborts the ceremony,
-   * which destroys the window and rejects the pending call. */
-  private async attempt(active: Ceremony, prompt: WebAuthnPrompt, window: BrowserWindow, request: BrowserWebAuthnOptions): Promise<Outcome> {
-    await prompt.render(waitingView(active.request, this.platform));
-    let watching = true;
-    void (async () => {
-      while (watching) if (await prompt.choice() === 'cancel' && watching) active.abort();
-    })();
-    try {
-      return outcome(await window.webContents.executeJavaScript(authenticationScript(request), true));
-    } finally { watching = false; }
-  }
-
   private async chooseAccount(active: Ceremony, accounts: readonly Electron.WebAuthnAccount[], prompt: WebAuthnPrompt): Promise<string | undefined> {
     await prompt.render(accountsView(active.request, accounts));
     const choice = await prompt.choice();
     if (this.active !== active || !choice.startsWith('account:')) return undefined;
     const credential = accounts[Number(choice.slice('account:'.length))]?.credentialId;
-    if (active.prompt) await prompt.render(waitingView(active.request, this.platform));
+    if (active.waiting) await prompt.render(active.waiting);
     return credential;
   }
 }
 
-function outcome(value: unknown): Outcome {
+function parseOutcome(value: unknown): Outcome {
   if (typeof value === 'object' && value !== null) {
     if ('json' in value && typeof value.json === 'string') return { ok: true, json: value.json };
     if ('name' in value && typeof value.name === 'string') return { ok: false, name: value.name.slice(0, 64) };
@@ -183,7 +184,7 @@ export function authenticationScript(request: BrowserWebAuthnOptions): string {
     try {
       const options = JSON.parse(${JSON.stringify(request.optionsJson)});
       const publicKey = PublicKeyCredential.${request.operation === 'create' ? 'parseCreationOptionsFromJSON' : 'parseRequestOptionsFromJSON'}(options);
-      const credential = await navigator.credentials.${request.operation}({publicKey});
+      const credential = await navigator.credentials.${request.operation}({publicKey, signal: window.elevenexPrompt.signal});
       if (!(credential instanceof PublicKeyCredential)) return { name: 'NotSupportedError' };
       return { json: JSON.stringify(credential.toJSON()) };
     } catch (error) {

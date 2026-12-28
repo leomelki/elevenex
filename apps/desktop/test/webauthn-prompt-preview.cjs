@@ -30,8 +30,11 @@ async function preview() {
   const create = { ...get, origin: 'https://github.com', operation: 'create' };
   const accounts = [{ displayName: 'Léo Martin', name: 'leo@example.com' }, { displayName: 'Build bot', name: 'ci@example.com' }, { name: 'admin' }];
   const phases = {
-    'confirm-sign-in': views.confirmView(get),
-    'confirm-create': views.confirmView(create),
+    'confirm-sign-in': views.confirmView(get, 'win32'),
+    'confirm-create': views.confirmView(create, 'touchID'),
+    'confirm-mac': views.confirmView(get, 'mac'),
+    'confirm-linux': views.confirmView(get, 'other'),
+    'confirm-platform-only': views.confirmView(create, 'mac', 'platform'),
     'waiting': views.waitingView(get, 'other'),
     'waiting-windows': views.waitingView(get, 'win32'),
     'waiting-mac': views.waitingView(get, 'touchID'),

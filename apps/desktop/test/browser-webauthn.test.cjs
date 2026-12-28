@@ -58,11 +58,11 @@ const prompt = require('../dist/browser/webauthn-prompt-view');
 const promptDocumentModule = require('../dist/browser/webauthn-prompt-document');
 
 test('the sheet names the exact origin, keeps lookalike hosts in punycode and offers retry on failure', () => {
-  const signIn = prompt.confirmView({ id: 'a', origin: 'https://login.example.test:8443', operation: 'get' });
+  const signIn = prompt.confirmView({ id: 'a', origin: 'https://login.example.test:8443', operation: 'get' }, 'touchID');
   assert.equal(signIn.title, 'Sign in to login.example.test:8443');
   assert.equal(signIn.origin, 'https://login.example.test:8443');
   assert.deepEqual(signIn.primary, { label: 'Continue', choice: 'continue' });
-  assert.equal(prompt.confirmView({ id: 'a', origin: 'https://аpple.com', operation: 'create' }).title, 'Create a passkey for xn--pple-43d.com');
+  assert.equal(prompt.confirmView({ id: 'a', origin: 'https://аpple.com', operation: 'create', optionsJson: '{}' }, 'other').title, 'Create a passkey for xn--pple-43d.com');
   assert.equal(prompt.waitingView(signIn, 'win32').title, 'Follow your device’s prompt');
   assert.equal(prompt.waitingView(signIn, 'other').primary, null);
   const timedOut = prompt.failedView(signIn, 'NotAllowedError');
@@ -72,6 +72,25 @@ test('the sheet names the exact origin, keeps lookalike hosts in punycode and of
   const accounts = prompt.accountsView(signIn, [{ displayName: 'Léo', name: 'leo@example.test' }, { name: 'admin' }, {}]);
   assert.deepEqual(accounts.accounts.map(account => [account.name, account.detail, account.initial]), [['Léo', 'leo@example.test', 'L'], ['admin', '', 'A'], ['Account', '', 'A']]);
   assert.equal(prompt.accountsView(signIn, [{ displayName: 'x'.repeat(500) }]).accounts[0].name.length, 120);
+});
+
+test('consent names the viewer methods before starting and respects required attachment', () => {
+  const request = pending();
+  assert.match(prompt.confirmView(request, 'win32').detail, /Windows Hello.*phone/);
+  assert.match(prompt.confirmView(request, 'touchID').detail, /Touch ID/);
+  assert.match(prompt.confirmView(request, 'mac').detail, /Touch ID and phone sign-in are unavailable/);
+  assert.equal(prompt.confirmView(request, 'other').primary.label, 'Use security key');
+  const create = attachment => ({ ...request, operation: 'create', optionsJson: JSON.stringify({ authenticatorSelection: { authenticatorAttachment: attachment } }) });
+  for (const view of [prompt.confirmView, prompt.waitingView]) {
+    const local = create('platform'), roaming = create('cross-platform');
+    assert.doesNotMatch(view(local, 'win32', prompt.attachmentFor(local)).detail, /phone/);
+    assert.doesNotMatch(view(roaming, 'touchID', prompt.attachmentFor(roaming)).detail, /Touch ID/);
+    assert.doesNotMatch(view(roaming, 'win32', prompt.attachmentFor(roaming)).detail, /Hello/);
+  }
+  for (const platform of ['mac', 'other']) {
+    const local = create('platform');
+    assert.equal(prompt.confirmView(local, platform, prompt.attachmentFor(local)).primary, null);
+  }
 });
 
 test('sheet choices are allow-listed and accounts are bounded by the rendered list', () => {

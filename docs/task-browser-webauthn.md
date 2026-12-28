@@ -80,10 +80,18 @@ message boxes and the unstyled waiting window.
   that document) and drives it with JSON views from `webauthn-prompt-view.ts`.
   Strings, including authenticator account names, are written with
   `textContent` and bounded. Choices come back as allow-listed strings.
-- Nothing calls `navigator.credentials` before Continue. Proceeding choices are
+- Before consent the sheet names the viewer’s available provider. Windows opens
+  Windows Security, while a Mac without Touch ID provisioning and Linux offer
+  a security key. Registration that requires a platform authenticator on a
+  key-only client shows an explanation and Close. Credential transport hints
+  never exclude a method by themselves.
+- Nothing calls `navigator.credentials` before approval. Proceeding choices are
   ignored for 500 ms after the sheet appears or regains focus, so input aimed at
   the page underneath cannot approve it. Cancel, Esc and closing the window abort
-  the ceremony, which destroys the window and rejects the pending call.
+  the ceremony. The sheet uses one cancellation signal across retries and
+  account selection. Cancel and Esc abort the local credential call directly.
+  Main independently releases the sheet on cancellation, even when a closed
+  renderer never returns a pending reply.
 - A failed attempt shows the DOMException's meaning and keeps the consented
   request open for Try again; the two-minute ceremony timeout still applies.
   Results returned to the site keep their existing `NotAllowedError` mapping.
@@ -164,7 +172,7 @@ origin serialization, RP spoofing, navigation and viewer loss in Chromium.
 After building both applications, run
 `node apps/desktop/test/browser-webauthn-native.cjs` for native Electron + remote
 Chromium registration, discoverable-account choice, signed platform and hybrid assertions, denied
-consent and the failure phase. Only the test process installs a virtual
+consent, interruption during device presence, recovery and the failure phase. Only the test process installs a virtual
 authenticator and clicks the real sheet after its input guard. It checks genuine returned credential objects, the original
 origin, challenge, RP hash and assertion signature. It does not verify a physical
 key, platform biometrics, packaged signing or another host OS. Per-run evidence
