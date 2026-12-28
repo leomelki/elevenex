@@ -12,7 +12,8 @@ gzip -dc "$packed" > "$engine"
 chmod 700 "$engine"
 "$engine" version
 # The bridge starts an engine, says that it is ready and leaves with its input.
-said=$( (sleep 3) | "$engine" bridge | tr -c '[:print:]' ' ')
+# BusyBox has no names for kinds of characters.
+said=$( (sleep 3) | "$engine" bridge | LC_ALL=C tr '\000-\037\177-\377' ' ')
 case "$said" in *'"news":"ready"'*) ;; *) echo "The bridge said: $said" >&2; exit 1;; esac
 [ -S "$HOME/.elevenex/server/run/engine.sock" ]
 "$engine" uninstall --with-data
