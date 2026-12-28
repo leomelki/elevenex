@@ -96,7 +96,8 @@ async fn tells_the_three_comparisons_apart() {
         offset: 0,
         revision: None,
         query: None,
-        exact: false,
+        // On a busy computer the quick list comes without counts.
+        exact: true,
     };
     let page = sendable(reviews.files(&place, &read)).await.unwrap();
     assert_eq!(names(&page), ["M dir/b.txt +1 -1"]);

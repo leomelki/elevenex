@@ -67,8 +67,10 @@ fn cards(value: &Value, found: &mut Vec<Value>) {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_desktop_understands_the_answers() {
     let world = World::new().await;
-    let work =
-        json!({ "requestId": "1", "prompt": "Run the tests", "name": "Tests", "effort": "low" });
+    // Held until somebody waits for it. Otherwise its result would come as a
+    // message of its own, with a turn after the one these cards are in.
+    let prompt = "hold, then run the tests";
+    let work = json!({ "requestId": "1", "prompt": prompt, "name": "Tests", "effort": "low" });
     let made = world.recorded("create_session", work).await;
     let child = session(&made["data"]["sessionId"]);
     let card = world.card().await;
@@ -78,12 +80,16 @@ async fn the_desktop_understands_the_answers() {
     assert_eq!(card["result"]["session"]["selection"]["effort"], "low");
     assert_eq!(card["result"]["delivery"], "queued");
 
-    world.recorded("await_session_event", json!({ "sessionIds": [child] })).await;
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        world.fake.release.notify_waiters();
+    };
+    tokio::join!(world.recorded("await_session_event", json!({ "sessionIds": [child] })), release);
     let card = world.card().await;
     assert_eq!(card["operation"]["type"], "wait", "{card:#}");
     assert_eq!(card["result"]["status"], "completed");
     assert_eq!(card["result"]["event"], "completed");
-    assert_eq!(card["result"]["reply"]["text"], "Done: Run the tests");
+    assert_eq!(card["result"]["reply"]["text"], format!("Done: {prompt}"));
     assert!(card["result"]["assignmentId"].is_number());
 
     let more = json!({ "requestId": "2", "sessionId": child, "message": "hold again" });

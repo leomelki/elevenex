@@ -228,8 +228,9 @@ async fn what_was_printed_out_of_sight_is_marked_until_somebody_looks() {
     let (row, mut window) =
         at_prompt(&desk, Create { profile: git_bash(), ..Create::default() }).await;
     let unread = async || desk.terminals.list(task()).await.terminals[0].unread;
-    window.type_text("sleep 0.5; echo later\r");
+    window.type_text("sleep 3; echo later\r");
     window.until("the command", |window| window.row().status == Status::Running).await;
+    window.until("its echo", |window| window.viewer.has_everything()).await;
     let mut events = desk.events();
     drop(window);
     assert!(!unread().await, "all of it was on screen");

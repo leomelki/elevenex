@@ -180,8 +180,7 @@ async fn a_refused_decision_notification_is_still_owed() {
     world.until(p.caller, |now| now.error.is_some()).await;
     world.send(p.caller, "Signed in").await;
     p.boss.turn("Ready").await;
-    settle().await;
-    let Call::Send(prompt, _) = p.boss.calls.try_recv().unwrap() else { panic!() };
+    let Call::Send(prompt, _) = p.boss.next().await else { panic!() };
     assert_eq!(news(&prompt.text)[0].outcome, Outcome::Decision);
 }
 
