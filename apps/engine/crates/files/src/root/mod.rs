@@ -161,7 +161,7 @@ impl Root {
             return Ok((PathBuf::new(), false));
         }
         let asked = place.under(&self.0.folder);
-        let real = std::fs::canonicalize(&asked).explain()?;
+        let real = canonical(&asked)?;
         // Checks the real names too: a link or a short name can lead to `.git`.
         let inside = self.place(&real)?.under(Path::new(""));
         let link = real != asked
@@ -199,7 +199,7 @@ impl Root {
             Ok(entry) if entry.is_symlink() => link = true,
             Ok(_) => {
                 // The spelling on disk, so that another one cannot hide `.git`.
-                let real = std::fs::canonicalize(folder.at(&name)).explain()?;
+                let real = canonical(&folder.at(&name))?;
                 let real = real.file_name().ok_or_else(moved)?;
                 TreePath::from_disk(Path::new(real))?;
                 name = real.to_owned();
@@ -209,6 +209,32 @@ impl Root {
         }
         Ok(Spot { folder, name: Some(name), link })
     }
+}
+
+/// Where a path really leads.
+///
+/// A file that is replaced while somebody has it open is in neither place for a
+/// moment: Windows reports it among the deleted ones. The name leads to its
+/// successor by then, so look again.
+fn canonical(path: &Path) -> Result<PathBuf> {
+    for _ in 0..50 {
+        let real = std::fs::canonicalize(path).explain()?;
+        if !was_deleted(&real) {
+            return Ok(real);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    Err(moved())
+}
+
+/// NTFS keeps deleted files that are still open in `\$Extend\$Deleted`.
+fn was_deleted(real: &Path) -> bool {
+    use std::path::Component;
+    let first = real.components().find_map(|part| match part {
+        Component::Normal(name) => Some(name),
+        _ => None,
+    });
+    cfg!(windows) && first.is_some_and(|name| name.eq_ignore_ascii_case("$Extend"))
 }
 
 /// What makes a folder the same folder, beyond its path.
@@ -256,5 +282,19 @@ pub(crate) fn plain(path: &Path) -> PathBuf {
         // `MAX_PATH` counts the final NUL. Longer paths only work in long form.
         Some(short) if short.len() < 260 && short.as_bytes().get(1) == Some(&b':') => short.into(),
         _ => path.to_owned(),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_where_windows_keeps_deleted_files() {
+        let deleted = r"\\?\C:\$Extend\$Deleted\0012000000013A5B5F7D7F8E";
+        assert!(was_deleted(Path::new(deleted)));
+        for usual in [r"\\?\C:\work\$Extend\a", r"C:\work\a", r"\\?\UNC\server\share\a"] {
+            assert!(!was_deleted(Path::new(usual)), "{usual}");
+        }
     }
 }
