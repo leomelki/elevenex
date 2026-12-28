@@ -75,25 +75,18 @@ async fn interrupted_project_save(name_taken: bool) {
             .unwrap();
     });
     ready.await.unwrap();
-    let save = world.create("Lost reply", vec![source]);
-    let cloned = async {
-        while !folder.join("a.txt").is_file() {
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    };
+    world.stop_at("saving-project");
     tokio::select! {
-        result = save => panic!("{result:?}"),
-        result = tokio::time::timeout(super::world::SOON, cloned) => result.unwrap(),
+        result = world.create("Lost reply", vec![source]) => panic!("{result:?}"),
+        () = world.reached() => {}
     }
     if name_taken {
         world.commit(&folder, "local.txt");
     }
     release.send(()).unwrap();
     writer.await.unwrap();
-    world.store.write(|_| Ok(())).await.unwrap();
-    assert_eq!(world.count("SELECT count(*) FROM repo").await, i64::from(!name_taken));
     assert!(world.work.close(super::world::SOON).await);
+    assert_eq!(world.count("SELECT count(*) FROM repo").await, i64::from(!name_taken));
     assert!(folder.join("a.txt").is_file());
     if name_taken {
         assert!(folder.join("local.txt").is_file());

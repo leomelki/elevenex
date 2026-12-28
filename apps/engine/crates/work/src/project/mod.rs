@@ -253,6 +253,7 @@ impl Work {
             work.0.bus.publish(Topic::Projects);
             Ok(detail)
         });
+        self.0.reach("saving-project").await;
         saved
             .await
             .map_err(|error| Error::internal("Saving the project stopped.").source_error(error))?
