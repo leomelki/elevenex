@@ -577,6 +577,9 @@ async fn history_that_cannot_be_read_is_an_error_and_not_an_empty_page() {
     talk.ends().await;
     reader.sync(&mut viewer, &mut talk).await;
     assert_eq!((reader.resets, &reader.row(&said.id)["text"]), (1, &json!("Hi there")));
+    // Explicit reads still need a fresh answer while this viewer keeps the feed alive.
+    let error = world.chat.open(TASK, id, None).await.unwrap_err();
+    assert_eq!(error.message(), "The disk is gone.");
     drop(viewer);
     while !world.chat.held().is_empty() {
         tokio::time::sleep(Duration::from_millis(1)).await;

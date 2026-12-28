@@ -6,7 +6,7 @@
 //! so that the tail can let go of what is saved, and when a reader opens the
 //! conversation. As `session` asks for, the tail is always read first.
 
-use super::{Feed, Setting, Status, model::Running};
+use super::{Feed, Refresh, Setting, Status, model::Running};
 use crate::{
     changes::TurnChanges,
     command::is_delivery_id,
@@ -23,7 +23,7 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 use tokio::{
-    sync::{mpsc, oneshot, watch},
+    sync::{mpsc, watch},
     task::{JoinError, JoinSet},
     time::{Instant, sleep_until},
 };
@@ -38,7 +38,7 @@ struct Keeper {
     bus: base::Feed,
     catalogs: watch::Receiver<()>,
     users: watch::Receiver<usize>,
-    asks: mpsc::Receiver<oneshot::Sender<()>>,
+    asks: mpsc::Receiver<Refresh>,
     chores: JoinSet<Done>,
 
     /// How far the model has come in the tail.
@@ -53,8 +53,8 @@ struct Keeper {
     /// The tail has gone on without us. Only history can close the gap.
     lost: bool,
     /// Who waits for the read under way, and who for the one after it.
-    waiting: Vec<oneshot::Sender<()>>,
-    waiting_next: Vec<oneshot::Sender<()>>,
+    waiting: Vec<Refresh>,
+    waiting_next: Vec<Refresh>,
 
     snapshot: Arc<Snapshot>,
     harness: Arc<dyn Harness>,
@@ -79,7 +79,7 @@ struct Keeper {
 enum Event {
     Changed(Result<()>),
     Done(Box<Result<Done, JoinError>>),
-    Asked(oneshot::Sender<()>),
+    Asked(Refresh),
     Topic(Option<Topic>),
     Catalogs,
     Look,
@@ -110,7 +110,7 @@ struct History {
 pub async fn start(
     context: Arc<Context>,
     mut ending: Ending,
-    asks: mpsc::Receiver<oneshot::Sender<()>>,
+    asks: mpsc::Receiver<Refresh>,
     retire: impl Fn(&Arc<Feed>) -> bool,
 ) {
     let kept = match Keeper::load(context, ending.feed.clone(), asks).await {
@@ -143,7 +143,7 @@ impl Keeper {
     async fn load(
         context: Arc<Context>,
         feed: Arc<Feed>,
-        asks: mpsc::Receiver<oneshot::Sender<()>>,
+        asks: mpsc::Receiver<Refresh>,
     ) -> Result<Self> {
         let id = feed.session;
         // Before the first look, so that nothing falls in between.
@@ -297,13 +297,15 @@ impl Keeper {
             Ok(Done::History(Ok(history))) => self.adopt(history),
             Ok(Done::History(Err(error))) => {
                 self.reading = false;
+                for reply in self.waiting.drain(..) {
+                    let _ = reply.send(Err(error.duplicate()));
+                }
                 if self.lost {
                     // What is shown may be wrong by now, so say that it is over.
                     // Readers come back, and the next feed tries again.
                     return Err(error);
                 }
                 tracing::warn!(session = %self.feed.session, ?error, "could not read history");
-                self.waiting.clear();
                 self.read_on();
             }
             // Two reads can overtake each other.
@@ -450,7 +452,7 @@ impl Keeper {
         }
         for reply in self.waiting.drain(..) {
             // Whoever asked may have gone.
-            let _ = reply.send(());
+            let _ = reply.send(Ok(()));
         }
         self.read_on();
     }

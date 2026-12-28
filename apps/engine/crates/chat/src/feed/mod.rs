@@ -27,13 +27,15 @@ use std::{
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 
+type Refresh = oneshot::Sender<Result<()>>;
+
 pub struct Feed {
     pub session: SessionId,
     pub shown: Mutex<Shown>,
     pub rows: Mutex<Cache>,
     status: watch::Sender<Status>,
     users: watch::Sender<usize>,
-    asks: mpsc::Sender<oneshot::Sender<()>>,
+    asks: mpsc::Sender<Refresh>,
     /// Bytes of history held.
     weight: AtomicUsize,
     /// Its place is needed. Ignored while somebody reads.
@@ -61,7 +63,7 @@ enum Status {
 }
 
 impl Feed {
-    pub fn new(session: SessionId) -> (Arc<Self>, mpsc::Receiver<oneshot::Sender<()>>) {
+    pub fn new(session: SessionId) -> (Arc<Self>, mpsc::Receiver<Refresh>) {
         let (asks, asked) = mpsc::channel(16);
         let shown = Shown {
             model: Model::new(base::uuid().into()),
@@ -113,10 +115,8 @@ impl Feed {
     /// because someone went on with the conversation in a terminal.
     async fn look_again(&self) -> Result<()> {
         let (reply, done) = oneshot::channel();
-        // Without a keeper there is nothing newer to wait for.
-        if self.asks.send(reply).await.is_ok() {
-            drop(done.await);
-        }
+        self.asks.send(reply).await.map_err(|_| gone())?;
+        done.await.map_err(|_| gone())??;
         self.ready().await
     }
 }
