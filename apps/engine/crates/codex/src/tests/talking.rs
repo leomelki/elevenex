@@ -496,4 +496,14 @@ async fn a_conversation_can_be_opened_while_codex_creates_its_file() {
     assert!(lost.has_code("missing-history"), "{lost:?}");
     fake.on("thread/read", |_| vec![Do::Fail(-32603, "disk")]);
     assert!(codex.history(saved("t1"), None).await.unwrap_err().has_code("codex-failed"));
+
+    // A little later it knows the conversation and still refuses its turns.
+    fake.on("thread/read", |params| {
+        let thread = about(params["threadId"].as_str().unwrap());
+        vec![Do::Reply(json!({ "thread": thread }))]
+    });
+    fake.on("thread/turns/list", |_| vec![Do::Fail(-32600, "list_turns is not supported yet")]);
+    assert!(codex.history(saved("t1"), None).await.unwrap().items.is_empty());
+    let refused = codex.history(saved("other"), None).await.unwrap_err();
+    assert!(refused.has_code("codex-refused"), "{refused:?}");
 }

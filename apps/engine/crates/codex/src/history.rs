@@ -111,6 +111,8 @@ pub async fn read(
     }
 
     let lease = server.lease().await?;
+    let begins =
+        memory.fresh || live.is_some() && bookmark.is_none_or(|mark| mark.turns.is_empty());
     let thread = match thread(&lease, &saved.native_id).await {
         Ok(thread) => thread,
         Err(error) if is_missing(&error) => {
@@ -118,7 +120,6 @@ pub async fn read(
             return if memory.fresh { Ok(Timeline::empty()) } else { Err(missing()) };
         }
         Err(error) if is_unwritten(&error) => {
-            let begins = memory.fresh || live.is_some();
             return if begins { Ok(Timeline::empty()) } else { Err(missing()) };
         }
         Err(error) => return Err(error),
@@ -130,7 +131,10 @@ pub async fn read(
     };
     let known = bookmark.map_or(&[][..], |mark| &mark.turns);
     let late = live.as_ref().map(|live| live.late.lock().clone()).unwrap_or_default();
-    let mut turns = turns(&lease, &saved.native_id, known, &late).await?;
+    let mut turns = match turns(&lease, &saved.native_id, known, &late).await {
+        Err(error) if begins && is_unwritten(&error) => return Ok(Timeline::empty()),
+        turns => turns?,
+    };
     if turns.is_empty() && !thread.preview.is_empty() {
         index(&lease, &saved.native_id).await?;
         turns = self::turns(&lease, &saved.native_id, &[], &[]).await?;
@@ -178,10 +182,15 @@ pub fn is_missing(error: &Error) -> bool {
 }
 
 /// With the first prompt Codex creates a conversation's file a moment before it
-/// writes the first line, and fails to read it in between.
+/// writes the first line. In between it fails to read the file, or says that it
+/// cannot list turns yet. Both only mean "nothing" where a conversation begins.
 fn is_unwritten(error: &Error) -> bool {
     let words = error.message();
-    error.has_code("codex-failed") && words.contains("rollout at") && words.ends_with("is empty")
+    match error.code_str() {
+        Some("codex-failed") => words.contains("rollout at") && words.ends_with("is empty"),
+        Some("codex-refused") => words.contains("list_turns is not supported yet"),
+        _ => false,
+    }
 }
 
 /// Rebuild the index of a conversation it does not cover, such as one copied
@@ -230,8 +239,7 @@ async fn turns(
             Err(error) => {
                 let error = Error::from(error);
                 // Loaded, and not yet given anything to save.
-                let nothing = is_missing(&error) || is_unwritten(&error);
-                return if nothing { Ok(Vec::new()) } else { Err(error) };
+                return if is_missing(&error) { Ok(Vec::new()) } else { Err(error) };
             }
         };
         cursor = page.next_cursor;
