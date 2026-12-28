@@ -136,8 +136,11 @@ impl Worktree {
         })
         .await?;
 
+        // A newly skipped file may still have its previous version in the
+        // private index. Restore it from the real index, never from disk.
         let current = matches!(state.source, Some((from, at))
-            if from == source && at.elapsed() < SHELF_LIFE && index.is_file());
+            if from == source && at.elapsed() < SHELF_LIFE && index.is_file())
+            && !skipped.iter().any(|path| state.applied.contains_key(path));
         if !current {
             let (from, to) = (self.git_dir.join("index"), index.clone());
             blocking(move || {

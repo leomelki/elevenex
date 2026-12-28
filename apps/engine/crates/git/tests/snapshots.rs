@@ -27,6 +27,23 @@ async fn compare(worktree: &Worktree, old: Oid, new: Oid) -> Arc<Comparison> {
 }
 
 #[tokio::test]
+async fn a_previously_read_file_that_grows_too_large_reverts_to_the_index() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    let worktree = sandbox.worktree(&root).await;
+    let staged = worktree.staged_tree().await.unwrap();
+    write(&root, "a.txt", "small");
+    assert_ne!(worktree.snapshot().await.unwrap().tree, staged);
+    std::fs::File::create(root.join("a.txt"))
+        .unwrap()
+        .set_len(git::Snapshot::LARGEST_FILE + 1)
+        .unwrap();
+    let next = worktree.snapshot().await.unwrap();
+    assert_eq!(next.skipped, ["a.txt"]);
+    assert_eq!(next.tree, staged);
+}
+
+#[tokio::test]
 async fn is_what_a_commit_of_everything_would_be() {
     let sandbox = Sandbox::with(&[], "[core]\n\tautocrlf = true\n");
     let root = sandbox.repo("repo");
