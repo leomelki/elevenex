@@ -28,6 +28,7 @@ term = { path = "crates/term" }
 files = { path = "crates/files" }
 apps = { path = "crates/apps" }
 browser = { path = "crates/browser" }
+remote = { path = "crates/remote" }
 mcp = { path = "crates/mcp" }
 import = { path = "crates/import" }
 testkit = { path = "crates/testkit" }

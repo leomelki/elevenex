@@ -2,10 +2,10 @@
 
 use crate::{
     app::App,
-    config::is_token,
     web::{Access, Answer, Body, Call, Principal, Route, clients::Role},
 };
 use base::{Error, Millis, Result, TaskId};
+use remote::is_token;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -30,12 +30,17 @@ struct Info<'a> {
     backend_sha: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     machine_id: Option<&'a str>,
+    /// What came over from the earlier version, if there was one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    imported: Option<import::Report>,
 }
 
 async fn info(app: Arc<App>, call: Call) -> Result<Answer> {
+    let is_known = !matches!(call.who, Principal::Anyone);
     Answer::json(&Info {
         backend_sha: &app.version,
-        machine_id: (!matches!(call.who, Principal::Anyone)).then_some(&app.machine),
+        machine_id: is_known.then_some(&app.machine),
+        imported: if is_known { import::Report::read(&app.store).await? } else { None },
     })
 }
 

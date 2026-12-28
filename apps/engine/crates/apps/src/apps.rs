@@ -362,6 +362,14 @@ impl Apps {
         }
     }
 
+    /// How many run, in all tasks. What waits to be allowed does not.
+    pub fn live(&self) -> usize {
+        let live = self.0.live.lock();
+        let runs = live.runs.values().map(|run| run.state());
+        runs.filter(|state| matches!(state, State::Starting | State::Running | State::Stopping))
+            .count()
+    }
+
     /// Newest first.
     pub async fn list(&self, task: TaskId) -> Result<Vec<Row>> {
         let live: Vec<_> =

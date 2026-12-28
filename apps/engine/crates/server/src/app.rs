@@ -1,8 +1,7 @@
 //! What a handler can reach.
 
 use crate::{
-    config::Key,
-    glue::{Editors, Lookers, Uploads},
+    glue::{Desktops, Editors, Lookers, Uploads},
     web::{Table, clients::Clients},
 };
 use apps::Apps;
@@ -13,16 +12,25 @@ use files::{Artefacts, Attachments, Search, Staging};
 use git::Git;
 use harness::Harness;
 use mcp::Tools;
+use remote::Key;
 use review::Reviews;
 use session::Sessions;
 use std::sync::Arc;
 use store::Store;
 use term::Terminals;
 use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
 use work::Work;
 
 pub struct App {
     pub version: String,
+    /// The name of its folder, if other computers use it.
+    pub engine: Option<String>,
+    /// On Windows: started while nobody was signed in, so apps have no screen.
+    pub background: bool,
+    pub desktops: Desktops,
+    /// Somebody asked the engine to stop.
+    pub stop: CancellationToken,
     /// Names this installation for as long as its data exists.
     pub machine: String,
     pub key: Key,

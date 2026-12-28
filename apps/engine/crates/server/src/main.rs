@@ -6,32 +6,48 @@
 //!  owner ◄── stdout ─  one line when the engine can be used
 //!  owner ◄── stderr ─  the log, and why it did not start
 //! ```
+//!
+//! That is the engine of a desktop. The same program has two more uses on
+//! machines that desktops reach from elsewhere (see the `remote` crate):
+//!
+//! - `serve`: the engine of the folder it was installed in. It belongs to
+//!   nobody and stops when it has not been used for a while.
+//! - `bridge`: connects a desktop at the other end of stdin and stdout to that
+//!   engine, and starts it if necessary. With `--exact` no other version will
+//!   do. `bridge --shared` connects it to the engine that the first line names:
+//!   a desktop shares its own with other computers.
 
-use serde::Serialize;
+use base::Error;
+use remote::{Home, Key, Place, Wanted};
+use serde::{Deserialize, Serialize};
 use server::{Config, Engine, log};
 use std::{
     io::{self, Write},
     process::ExitCode,
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+    runtime::{Builder, Runtime},
+    sync::watch,
+};
 
 fn main() -> ExitCode {
-    let started = Config::read(io::stdin().lock()).and_then(|config| {
-        log::start(&config.data);
-        proc::adopt_engine()?;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            // Nearly all time is spent waiting; the work is in agents and Git.
-            .worker_threads(std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4)))
-            .max_blocking_threads(32)
-            .thread_keep_alive(Duration::from_secs(5))
-            .enable_all()
-            .build()?;
-        let ended = runtime.block_on(run(config));
-        runtime.shutdown_timeout(Duration::from_millis(200));
-        ended
-    });
-    match started {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let done = match arguments[..] {
+        [] => Config::read(io::stdin().lock()).and_then(|config| {
+            log::start(&config.data, true);
+            run(config, true)
+        }),
+        ["serve"] => serve(false),
+        ["serve", "--background"] => serve(true),
+        ["bridge"] => bridge(false),
+        ["bridge", "--exact"] => bridge(true),
+        ["bridge", "--shared"] => share(),
+        _ => Err(Error::invalid("The engine is started by the Elevenex app.")),
+    };
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // Whoever started the engine shows this to a person.
@@ -42,15 +58,86 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(config: Config) -> base::Result<()> {
+fn runtime(threads: usize) -> io::Result<Runtime> {
+    Builder::new_multi_thread()
+        .worker_threads(threads)
+        .max_blocking_threads(32)
+        .thread_keep_alive(Duration::from_secs(5))
+        .enable_all()
+        .build()
+}
+
+fn run(config: Config, owned: bool) -> base::Result<()> {
+    proc::adopt_engine()?;
+    // Nearly all time is spent waiting; the work is in agents and Git.
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 4));
+    let runtime = runtime(threads)?;
+    let ended = runtime.block_on(live(config, owned));
+    runtime.shutdown_timeout(Duration::from_millis(200));
+    ended
+}
+
+fn serve(background: bool) -> base::Result<()> {
+    let (home, engine) = Home::of_this_program()?;
+    let served = Config::of(&home, engine, background).and_then(|config| {
+        log::start(&config.data, false);
+        run(config, false)
+    });
+    // Nobody listens. Whoever started it looks here.
+    served.inspect_err(|error| {
+        let _ = std::fs::write(home.run("failed"), error.message());
+    })
+}
+
+fn bridge(exact: bool) -> base::Result<()> {
+    let (home, own) = Home::of_this_program()?;
+    let wanted = Wanted::Home { home, own, exact };
+    let runtime = runtime(2)?;
+    runtime.block_on(remote::run(tokio::io::stdin(), tokio::io::stdout(), wanted));
+    // A read from standard input cannot be called off.
+    runtime.shutdown_background();
+    Ok(())
+}
+
+fn share() -> base::Result<()> {
+    #[derive(Deserialize)]
+    struct Orders {
+        port: u16,
+        key: String,
+    }
+    let runtime = runtime(2)?;
+    let shared = runtime.block_on(async {
+        let mut input = BufReader::new(tokio::io::stdin());
+        let mut line = String::new();
+        (&mut input).take(1024).read_line(&mut line).await?;
+        // The line holds the key, and an error of the parser may quote it.
+        let orders: Option<Orders> = serde_json::from_str(&line).ok();
+        let orders = orders.and_then(|orders| Some((orders.port, Key::new(orders.key)?)));
+        let Some((port, key)) = orders else {
+            return Err(Error::invalid("The engine did not understand what it was told."));
+        };
+        let wanted = Wanted::Running { place: Place::Port(port), key };
+        remote::run(input, tokio::io::stdout(), wanted).await;
+        Ok(())
+    });
+    runtime.shutdown_background();
+    shared
+}
+
+async fn live(config: Config, owned: bool) -> base::Result<()> {
     let version = config.version.clone();
-    let mut owner = (!config.stay).then(watch_owner);
+    let mut owner = owned.then(watch_owner);
     let engine = tokio::select! {
         engine = Engine::start(config) => engine?,
         () = told_to_stop(owner.as_mut()) => return Ok(()),
     };
-    announce(&engine, &version)?;
-    told_to_stop(owner.as_mut()).await;
+    if owned {
+        announce(&engine, &version)?;
+    }
+    tokio::select! {
+        () = told_to_stop(owner.as_mut()) => {}
+        () = engine.until_over() => {}
+    }
     engine.close().await;
     Ok(())
 }

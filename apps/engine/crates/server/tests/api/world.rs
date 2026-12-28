@@ -9,8 +9,9 @@ use hyper_util::{
     client::legacy::{Client, connect::HttpConnector},
     rt::TokioExecutor,
 };
+use remote::{Key, Place};
 use serde_json::{Value, json};
-use server::{Config, Engine, Key, Listen};
+use server::{Config, Engine};
 use std::{
     io::Read,
     path::{Path, PathBuf},
@@ -59,9 +60,10 @@ impl Reply {
 pub fn config(data: &Path, agent: &Arc<Echo>) -> Config {
     Config {
         data: data.to_owned(),
-        listen: Listen::Port(0),
+        listen: Place::Port(0),
         key: Key::new(KEY).unwrap(),
-        stay: true,
+        engine: None,
+        background: false,
         version: "1234567890".repeat(4),
         browser: None,
         apps: None,

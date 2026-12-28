@@ -1,0 +1,347 @@
+//! What a desktop starts on another machine: it finds the engine there, or
+//! starts one, and connects the two until one of them is gone.
+
+use crate::{
+    PROTOCOL,
+    destination::{self, Target},
+    home::{Home, Version},
+    key::Key,
+    mux::{self, Connect, Link},
+    reach::{self, About, As, Following, Place, Stream, Usage},
+    start::start,
+};
+use base::{Error, Result};
+use bytes::Bytes;
+use futures_util::{FutureExt, future::BoxFuture};
+use serde::{Deserialize, Serialize};
+use std::{
+    pin::pin,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::mpsc,
+    time::{Instant, sleep, timeout},
+};
+
+/// Told to the desktop. It connects to nothing before `ready`, and hangs up
+/// after `failed`.
+#[derive(Serialize)]
+#[serde(tag = "news", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum News<'a> {
+    /// Somebody uses an engine that is too old for this desktop.
+    Waiting {
+        usage: Usage,
+    },
+    Ready {
+        protocol: u32,
+        version: &'a str,
+        background: bool,
+    },
+    /// Nobody is signed in to Windows, so nothing was restarted.
+    SignedOut,
+    Failed {
+        code: &'a str,
+        message: &'a str,
+    },
+}
+
+/// What a person decided at the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "order", rename_all = "camelCase")]
+enum Order {
+    /// Do not wait for whoever uses the old engine.
+    Update,
+    /// On Windows: start the engine again where it has a screen.
+    ToScreen,
+}
+
+/// Which engine is wanted.
+pub enum Wanted {
+    /// The one of a home. `exact` is for development, where the engine that was
+    /// just built is wanted and not one that would do.
+    Home { home: Home, own: Version, exact: bool },
+    /// One that runs already: a desktop shares its own.
+    Running { place: Place, key: Key },
+}
+
+pub async fn run(input: impl AsyncRead + Unpin, output: impl AsyncWrite + Unpin, wanted: Wanted) {
+    let link = Link::default();
+    let doors = Arc::new(Doors::default());
+    let (told, orders) = mpsc::unbounded_channel();
+    let mut reading = pin!(mux::read(input, &link, doors.clone(), told));
+    let mut writing = pin!(link.write(output));
+    let working = work(&link, &doors, wanted, orders);
+    let failed = tokio::select! {
+        ended = &mut reading => return report("the desktop", ended),
+        _ = &mut writing => return,
+        worked = working => worked,
+    };
+    let Err(error) = failed else { return };
+    report("the bridge", Err(error.duplicate()));
+    let code = error.code_str().unwrap_or("engine-failed");
+    if link.news(&News::Failed { code, message: error.message() }).is_err() {
+        return;
+    }
+    let hung_up = async {
+        tokio::select! {
+            _ = reading => {}
+            _ = writing => {}
+        }
+    };
+    let _ = timeout(Duration::from_secs(5), hung_up).await;
+}
+
+fn report(who: &str, ended: Result<()>) {
+    if let Err(error) = ended {
+        tracing::warn!(?error, "{who} ended the connection");
+    }
+}
+
+/// Ends when the engine is gone. The desktop connects again and gets a new one.
+async fn work(
+    link: &Link,
+    doors: &Doors,
+    wanted: Wanted,
+    mut orders: mpsc::UnboundedReceiver<Bytes>,
+) -> Result<()> {
+    #[cfg(unix)]
+    let _agent = match &wanted {
+        Wanted::Home { home, .. } => crate::agent::Lent::new(home),
+        Wanted::Running { .. } => None,
+    };
+    let (place, key, (mut following, about)) = match wanted {
+        Wanted::Running { place, key } => {
+            let stream = place.connect(&key).await?.ok_or_else(gone)?;
+            let found = Following::begin(stream, As::Desktop).await?;
+            (place, key, found)
+        }
+        Wanted::Home { home, own, exact } => {
+            let key = home.prepare()?;
+            let place = home.place(&key)?;
+            let search = Search { home: &home, own: &own, exact, place: &place, key: &key };
+            let found = search.find(link, &mut orders).await?;
+            let running = found.1.engine.as_deref().and_then(|name| name.parse().ok());
+            let keep: Vec<&Version> = std::iter::once(&own).chain(&running).collect();
+            home.tidy(&keep);
+            (place, key, found)
+        }
+    };
+    // Once.
+    let _ = doors.0.set((place.clone(), key.clone()));
+    let About { protocol, version, background, .. } = &about;
+    link.news(&News::Ready { protocol: *protocol, version, background: *background })?;
+    loop {
+        tokio::select! {
+            changed = following.next() => match changed? {
+                Some(_) => {}
+                None => return Ok(()),
+            },
+            order = next(&mut orders) => match order {
+                Order::ToScreen if about.background => {
+                    if !signed_in().await {
+                        link.news(&News::SignedOut)?;
+                    } else if let Some(stream) = place.connect(&key).await? {
+                        reach::stop(stream, true).await?;
+                    }
+                }
+                // Too late to matter, or not for this system.
+                Order::ToScreen | Order::Update => {}
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+use crate::start::signed_in;
+#[cfg(unix)]
+async fn signed_in() -> bool {
+    true
+}
+
+/// Orders of another version that this one does not know change nothing.
+async fn next(orders: &mut mpsc::UnboundedReceiver<Bytes>) -> Order {
+    while let Some(order) = orders.recv().await {
+        if let Ok(order) = serde_json::from_slice(&order) {
+            return order;
+        }
+    }
+    std::future::pending().await
+}
+
+fn gone() -> Error {
+    Error::unavailable("The engine on this machine has stopped.").code("engine-gone")
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Verdict {
+    /// Use the engine that runs.
+    Join,
+    /// Take the place of the engine if nobody uses it, and join it otherwise.
+    Refresh,
+    /// The desktop cannot talk to it.
+    Replace,
+    /// The desktop is the one that is too old.
+    Refuse,
+}
+
+/// What to do about an engine that runs already. An engine never makes place for
+/// an older one, which could not read its data.
+fn judge(own: &Version, exact: bool, best: &Version, about: &About) -> Verdict {
+    let running: Option<Version> = about.engine.as_deref().and_then(|name| name.parse().ok());
+    if running.as_ref() == Some(own) {
+        return Verdict::Join;
+    }
+    let newer = running.as_ref().is_some_and(|running| running.age(own).is_gt());
+    match (about.protocol == own.protocol, newer) {
+        (false, true) => Verdict::Refuse,
+        (false, false) => Verdict::Replace,
+        (true, false) if exact => Verdict::Replace,
+        (true, _) if running.is_some_and(|running| best.age(&running).is_gt()) => Verdict::Refresh,
+        (true, _) => Verdict::Join,
+    }
+}
+
+struct Search<'a> {
+    home: &'a Home,
+    own: &'a Version,
+    exact: bool,
+    place: &'a Place,
+    key: &'a Key,
+}
+
+impl Search<'_> {
+    async fn find(
+        &self,
+        link: &Link,
+        orders: &mut mpsc::UnboundedReceiver<Bytes>,
+    ) -> Result<(Following, About)> {
+        // An engine that stops while it is looked at is met again a moment later.
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            match self.look(link, orders).await {
+                Ok(Some(found)) => return Ok(found),
+                Err(error) if error.code_str() == Some("engine-failed") => return Err(error),
+                Err(error) if Instant::now() > deadline || error.has_code("too-old") => {
+                    return Err(error);
+                }
+                Ok(None) | Err(_) => sleep(Duration::from_millis(30)).await,
+            }
+        }
+    }
+
+    /// `None` if things have changed and somebody has to look again.
+    async fn look(
+        &self,
+        link: &Link,
+        orders: &mut mpsc::UnboundedReceiver<Bytes>,
+    ) -> Result<Option<(Following, About)>> {
+        let best = if self.exact { self.own.clone() } else { self.home.best(self.own) };
+        let Some(stream) = self.place.connect(self.key).await? else {
+            start(self.home, &best, self.place, self.key).await?;
+            return Ok(None);
+        };
+        let (mut following, mut about) = Following::begin(stream, As::Onlooker).await?;
+        let verdict = judge(self.own, self.exact, &best, &about);
+        if verdict == Verdict::Refuse {
+            return Err(Error::conflict(
+                "This machine runs a newer version of Elevenex. Update Elevenex on this computer to use it.",
+            )
+            .code("too-old"));
+        }
+        let mut anyway = false;
+        while verdict != Verdict::Join && !(verdict == Verdict::Refresh && !about.usage.is_none()) {
+            if anyway || about.usage.is_none() {
+                let Some(stream) = self.place.connect(self.key).await? else { return Ok(None) };
+                if reach::stop(stream, anyway).await? {
+                    // It gives its agents time to save.
+                    let _ = timeout(Duration::from_secs(10), async {
+                        while let Ok(Some(_)) = following.next().await {}
+                    })
+                    .await;
+                    return Ok(None);
+                }
+            }
+            link.news(&News::Waiting { usage: about.usage })?;
+            tokio::select! {
+                changed = following.next() => match changed? {
+                    Some(changed) => about = changed,
+                    None => return Ok(None),
+                },
+                order = next(orders) => anyway |= order == Order::Update,
+            }
+        }
+        drop(following);
+        let Some(stream) = self.place.connect(self.key).await? else { return Ok(None) };
+        Following::begin(stream, As::Desktop).await.map(Some)
+    }
+}
+
+/// What the desktop's channels lead to.
+#[derive(Default)]
+struct Doors(OnceLock<(Place, Key)>);
+
+impl Connect for Doors {
+    fn connect(&self, target: String) -> BoxFuture<'static, Result<Stream>> {
+        let engine = self.0.get().cloned();
+        async move {
+            Ok(match Target::parse(&target)? {
+                Target::Engine => {
+                    let (place, key) = engine.ok_or_else(gone)?;
+                    place.connect(&key).await?.ok_or_else(gone)?
+                }
+                Target::Local(address) => Box::new(destination::local(address).await?),
+                Target::Web(host, port) => Box::new(destination::web(&host, port).await?),
+            })
+        }
+        .boxed()
+    }
+}
+
+/// What this program would say if it were asked, for whoever installs it.
+pub fn describe(version: &str) -> String {
+    serde_json::json!({ "version": version, "protocol": PROTOCOL }).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_engine_makes_place_only_for_a_newer_one() {
+        let version = |protocol: u32, built: u64, digit: char| Version {
+            protocol,
+            built,
+            digest: digit.to_string().repeat(16),
+        };
+        let about = |version: &Version| About {
+            version: String::new(),
+            protocol: version.protocol,
+            engine: Some(version.to_string()),
+            background: false,
+            usage: Usage::default(),
+        };
+        let own = version(2, 20, 'a');
+        let twin = version(2, 20, 'b');
+        for (running, exact, verdict) in [
+            (&own, false, Verdict::Join),
+            (&own, true, Verdict::Join),
+            // Of the same commit, but not the one that was just built.
+            (&twin, false, Verdict::Join),
+            (&twin, true, Verdict::Replace),
+            (&version(2, 10, 'c'), false, Verdict::Refresh),
+            (&version(2, 10, 'c'), true, Verdict::Replace),
+            (&version(2, 30, 'c'), false, Verdict::Join),
+            (&version(2, 30, 'c'), true, Verdict::Join),
+            (&version(1, 10, 'c'), false, Verdict::Replace),
+            (&version(3, 30, 'c'), false, Verdict::Refuse),
+        ] {
+            assert_eq!(judge(&own, exact, &own, &about(running)), verdict, "{running} {exact}");
+        }
+        // Another desktop left a newer one that this one can use.
+        let best = version(2, 40, 'd');
+        assert_eq!(judge(&own, false, &best, &about(&own)), Verdict::Join);
+        assert_eq!(judge(&own, false, &best, &about(&version(2, 30, 'c'))), Verdict::Refresh);
+    }
+}

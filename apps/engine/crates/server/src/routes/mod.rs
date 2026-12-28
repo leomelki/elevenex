@@ -14,6 +14,7 @@ mod events;
 mod info;
 mod mcp;
 mod projects;
+mod server;
 mod sessions;
 mod stream;
 mod tasks;
@@ -24,6 +25,7 @@ use crate::web::Table;
 pub fn table() -> Table {
     let parts = [
         info::routes(),
+        server::routes(),
         events::routes(),
         projects::routes(),
         branches::routes(),

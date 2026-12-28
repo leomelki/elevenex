@@ -13,6 +13,7 @@ mod media;
 mod parts;
 mod place;
 mod uploads;
+mod usage;
 
 pub use self::files::{CheckoutFiles, Watcher};
 pub use activity::{Activity, activity};
@@ -26,3 +27,4 @@ pub use media::MediaIn;
 pub use parts::Parts;
 pub use place::Checkouts;
 pub use uploads::Uploads;
+pub use usage::{Desktop, Desktops, changed, until_unused, usage};

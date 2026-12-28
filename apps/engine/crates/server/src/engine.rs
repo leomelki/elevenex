@@ -2,10 +2,11 @@
 
 use crate::{
     app::{App, Gates},
-    config::{Config, Listen},
+    config::Config,
     glue::{
-        AppTools, BrowserTools, CheckoutFiles, Checkouts, Editors, Lookers, MediaIn, Recorded,
-        Talk, TasksForApps, TasksForBrowsers, Uploads, Watcher, tell_when_idle,
+        AppTools, BrowserTools, CheckoutFiles, Checkouts, Desktops, Editors, Lookers, MediaIn,
+        Recorded, Talk, TasksForApps, TasksForBrowsers, Uploads, Watcher, tell_when_idle,
+        until_unused,
     },
     listen::Door,
     lock::Lock,
@@ -21,6 +22,7 @@ use futures_util::future::join_all;
 use git::Git;
 use harness::Harness;
 use proc::Environments;
+use remote::Place;
 use review::{Reviews, Turns};
 use session::{Sessions, Workplace};
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
@@ -32,11 +34,16 @@ use work::{Hooks, Work};
 const AGENTS: Duration = Duration::from_millis(3000);
 const CHANGES: Duration = Duration::from_millis(1000);
 const REST: Duration = Duration::from_millis(500);
+/// Starting again takes a moment, so there is little reason to stay. It is
+/// longer than a connection that is about to come back needs.
+const UNUSED: Duration = Duration::from_secs(10 * 60);
 
 pub struct Engine {
     app: Arc<App>,
     life: Life,
     address: Option<SocketAddr>,
+    /// How long an engine that belongs to nobody waits for somebody.
+    unused: Option<Duration>,
     _lock: Lock,
 }
 
@@ -45,13 +52,11 @@ impl Engine {
     /// in the middle of continues in the background.
     pub async fn start(config: Config) -> Result<Self> {
         let lock = Lock::take(&config.data).await?;
-        let door = Door::open(&config.listen, &config.key).await?;
+        let door = Door::open(&config.listen).await?;
         let agents_door = match &config.listen {
-            Listen::Port(_) => None,
+            Place::Port(_) => None,
             // Their tools speak HTTP to an address.
-            Listen::Socket(_) | Listen::Pipe(_) => {
-                Some(Door::open(&Listen::Port(0), &config.key).await?)
-            }
+            Place::Socket(_) | Place::Pipe(_) => Some(Door::open(&Place::Port(0)).await?),
         };
         let mcp = agents_door.as_ref().unwrap_or(&door).address();
 
@@ -68,12 +73,23 @@ impl Engine {
             door.serve(app.clone());
         }
         tracing::info!(version = %app.version, ?address, "the engine is ready");
-        Ok(Self { app, life, address, _lock: lock })
+        Ok(Self { app, life, address, unused: config.engine.map(|_| UNUSED), _lock: lock })
     }
 
     /// `None` when it is reached over a private socket.
     pub fn address(&self) -> Option<SocketAddr> {
         self.address
+    }
+
+    /// Until somebody asked it to stop, or nobody needs it any more.
+    pub async fn until_over(&self) {
+        let Some(patience) = self.unused else { return self.app.stop.cancelled().await };
+        tokio::select! {
+            () = self.app.stop.cancelled() => {}
+            () = until_unused(&self.app, patience) => {
+                tracing::info!("nobody needs the engine");
+            }
+        }
     }
 
     /// Finish what is being changed, let agents save, and stop. Returns within
@@ -127,6 +143,7 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
         None => Environments::new(),
     };
     let git = Git::new(environments.clone(), life.child());
+    import::take_over(&store, &git, data).await?;
     let harnesses = match &config.agents {
         Some(agents) => agents.clone(),
         None => installed(life, &environments),
@@ -247,6 +264,10 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
 
     Ok(App {
         version: config.version.clone(),
+        engine: config.engine.as_ref().map(ToString::to_string),
+        background: config.background,
+        desktops: Desktops::default(),
+        stop: life.token().child_token(),
         key: config.key.clone(),
         table: routes::table(),
         editors,

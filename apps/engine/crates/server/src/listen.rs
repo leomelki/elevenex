@@ -1,13 +1,10 @@
 //! Connections, however they arrive.
 
-use crate::{
-    app::App,
-    config::{Key, Listen},
-    web,
-};
+use crate::{app::App, web};
 use base::{Error, Result};
 use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use remote::Place;
 use std::{
     convert::Infallible,
     io,
@@ -33,7 +30,7 @@ const HEADERS: Duration = Duration::from_secs(75);
 /// A query may have 64 KiB.
 const HEAD_BYTES: usize = 128 * 1024;
 
-trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 /// Ends a connection whose peer stopped reading. What waits to be written holds
@@ -104,6 +101,9 @@ impl<T: Stream> AsyncWrite for Attentive<T> {
 
 /// Where connections come in. Bound before anything else is opened, so that a
 /// port in use is known at once and early callers wait instead of being refused.
+///
+/// Sockets and pipes belong to desktops alone: both sides prove that they know
+/// the key before anything is said, and need not repeat it.
 pub enum Door {
     Tcp(TcpListener),
     #[cfg(unix)]
@@ -113,9 +113,9 @@ pub enum Door {
 }
 
 impl Door {
-    pub async fn open(listen: &Listen, key: &Key) -> Result<Self> {
-        match listen {
-            Listen::Port(port) => {
+    pub async fn open(place: &Place) -> Result<Self> {
+        match place {
+            Place::Port(port) => {
                 let address = SocketAddr::from((Ipv4Addr::LOCALHOST, *port));
                 TcpListener::bind(address).await.map(Self::Tcp).map_err(|error| {
                     Error::unavailable(format!("Elevenex cannot listen on {address}."))
@@ -123,14 +123,14 @@ impl Door {
                 })
             }
             #[cfg(unix)]
-            Listen::Socket(path) => unix::Socket::bind(path).map(Self::Unix),
+            Place::Socket(path) => unix::Socket::bind(path).map(Self::Unix),
             #[cfg(windows)]
-            Listen::Pipe(name) => windows::Pipe::open(name, key.clone()).map(Self::Pipe),
+            Place::Pipe(name) => windows::Pipe::open(name).map(Self::Pipe),
             // `Config` offers each only where it exists.
             #[cfg(unix)]
-            Listen::Pipe(_) => Err(Error::invalid("Named pipes exist on Windows only.")),
+            Place::Pipe(_) => Err(Error::invalid("Named pipes exist on Windows only.")),
             #[cfg(windows)]
-            Listen::Socket(_) => Err(Error::invalid("Private sockets do not exist on Windows.")),
+            Place::Socket(_) => Err(Error::invalid("Private sockets do not exist on Windows.")),
         }
     }
 
@@ -145,19 +145,20 @@ impl Door {
     }
 
     async fn accept(&mut self) -> io::Result<Arrival> {
-        let (stream, key): (Box<dyn Stream>, _) = match self {
+        Ok(match self {
             Self::Tcp(listener) => {
                 let (stream, _) = listener.accept().await?;
                 // Frames are small and somebody waits for each of them.
                 stream.set_nodelay(true)?;
-                (Box::new(stream), None)
+                Arrival { stream: Box::new(stream), greets: false }
             }
             #[cfg(unix)]
-            Self::Unix(socket) => (Box::new(socket.accept().await?), None),
+            Self::Unix(socket) => {
+                Arrival { stream: Box::new(socket.accept().await?), greets: true }
+            }
             #[cfg(windows)]
-            Self::Pipe(pipe) => (Box::new(pipe.accept().await?), Some(pipe.key.clone())),
-        };
-        Ok(Arrival { stream, key })
+            Self::Pipe(pipe) => Arrival { stream: Box::new(pipe.accept().await?), greets: true },
+        })
     }
 
     /// Answer until the app's life ends.
@@ -171,7 +172,7 @@ impl Door {
                     Ok(arrival) => {
                         let app = app.clone();
                         life.spawn_graceful(async move {
-                            converse(app, arrival).await;
+                            welcome(app, arrival).await;
                             drop(place);
                         });
                     }
@@ -188,26 +189,30 @@ impl Door {
 
 struct Arrival {
     stream: Box<dyn Stream>,
-    /// Both sides have to know it before anything is said.
-    key: Option<Key>,
+    greets: bool,
 }
 
-async fn converse(app: Arc<App>, arrival: Arrival) {
-    let Arrival { mut stream, key } = arrival;
-    let life = app.life.clone();
-    if let Some(key) = key {
+async fn welcome(app: Arc<App>, Arrival { mut stream, greets }: Arrival) {
+    if greets {
         let agreed = tokio::select! {
-            agreed = greeting::serve(&mut stream, &key) => agreed,
-            () = life.until_end() => return,
+            agreed = remote::receive(&mut stream, &app.key) => agreed,
+            () = app.life.until_end() => return,
         };
         if let Err(error) = agreed {
             tracing::warn!(%error, "somebody without the key was refused");
             return;
         }
     }
+    converse(app, stream, greets).await;
+}
+
+/// Answer requests until one side has enough. `greeted` if the other end has
+/// proved that it is the desktop.
+pub async fn converse(app: Arc<App>, stream: impl Stream + 'static, greeted: bool) {
+    let life = app.life.clone();
     let service = service_fn(move |request| {
         let app = app.clone();
-        async move { Ok::<_, Infallible>(web::entry::answer(app, request).await) }
+        async move { Ok::<_, Infallible>(web::entry::answer(app, greeted, request).await) }
     });
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
@@ -229,125 +234,27 @@ async fn converse(app: Arc<App>, arrival: Arrival) {
     }
 }
 
-/// Who is at the other end of a pipe. Its name is public, and on Windows any
-/// program can take it first, so each side proves that it knows the key before
-/// the other says anything:
-///
-/// ```text
-///  engine                                        desktop
-///    ── 32 random bytes `a` ──────────────────────►
-///    ◄── 32 random bytes `b`, mac("desktop", a, b) ──
-///    ── mac("engine", a, b) ──────────────────────►
-///
-///  mac(who, a, b) = HMAC-SHA256(key, who ‖ a ‖ b)
-/// ```
-///
-/// Nothing is encrypted. The kernel carries a pipe from one process to one
-/// other, and `a` and `b` make every greeting valid once.
-mod greeting {
-    use crate::config::Key;
-    use sha2::{Digest, Sha256};
-    use std::{io, time::Duration};
-    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-
-    const PATIENCE: Duration = Duration::from_secs(5);
-
-    pub async fn serve(
-        stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-        key: &Key,
-    ) -> io::Result<()> {
-        let greeting = async {
-            let ours: [u8; 32] = Sha256::digest(base::hex_token(32)).into();
-            stream.write_all(&ours).await?;
-            let mut theirs = [0; 64];
-            stream.read_exact(&mut theirs).await?;
-            let (theirs, proof) = theirs.split_at(32);
-            if !same(proof, &mac(key, b"desktop", &ours, theirs)) {
-                return Err(io::Error::from(io::ErrorKind::PermissionDenied));
-            }
-            stream.write_all(&mac(key, b"engine", &ours, theirs)).await?;
-            stream.flush().await
-        };
-        tokio::time::timeout(PATIENCE, greeting).await?
-    }
-
-    fn mac(key: &Key, who: &[u8], ours: &[u8], theirs: &[u8]) -> [u8; 32] {
-        // The key is 64 bytes of text, exactly one block.
-        let pad = |with: u8| key.bytes().map(|byte| byte ^ with).collect::<Vec<_>>();
-        let inner = Sha256::new().chain_update(pad(0x36)).chain_update(who);
-        let inner = inner.chain_update(ours).chain_update(theirs).finalize();
-        Sha256::new().chain_update(pad(0x5c)).chain_update(inner).finalize().into()
-    }
-
-    fn same(a: &[u8], b: &[u8]) -> bool {
-        a.len() == b.len() && a.iter().zip(b).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        async fn greet(key: &Key, claimed: &Key) -> (io::Result<()>, bool) {
-            let (mut engine, mut desktop) = tokio::io::duplex(256);
-            let desktop = async {
-                let mut ours = [0; 32];
-                desktop.read_exact(&mut ours).await.unwrap();
-                let theirs = [7; 32];
-                desktop.write_all(&theirs).await.unwrap();
-                desktop.write_all(&mac(claimed, b"desktop", &ours, &theirs)).await.unwrap();
-                let mut proof = [0; 32];
-                let answered = desktop.read_exact(&mut proof).await.is_ok();
-                answered && proof == mac(claimed, b"engine", &ours, &theirs)
-            };
-            let engine = async move { serve(&mut engine, key).await };
-            tokio::join!(engine, desktop)
-        }
-
-        #[tokio::test]
-        async fn both_have_to_know_the_key() {
-            let (key, other) = ("ab".repeat(32), "cd".repeat(32));
-            let (key, other) = (Key::new(key).unwrap(), Key::new(other).unwrap());
-            let (served, proven) = greet(&key, &key).await;
-            assert!(served.is_ok() && proven);
-            let (served, proven) = greet(&key, &other).await;
-            assert!(served.is_err() && !proven);
-        }
-
-        #[test]
-        fn is_the_hmac_everybody_has() {
-            // RFC 4231 has no key of 64 bytes; this value is from Node:
-            // createHmac('sha256', 'ab'.repeat(32)).update('desktop').digest('hex')
-            let key = Key::new("ab".repeat(32)).unwrap();
-            let hex: String =
-                mac(&key, b"desktop", b"", b"").iter().map(|byte| format!("{byte:02x}")).collect();
-            assert_eq!(hex, "1c69c0c1533118b8610560d2c556ca0d4b9a405568edc9042e7ce93decc8e7ba");
-        }
-    }
-}
-
 #[cfg(windows)]
 mod windows {
-    use crate::config::Key;
     use base::{Error, Result};
     use std::io;
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 
     pub struct Pipe {
         name: String,
-        pub key: Key,
         /// Waits for the next client. There is always one, so that nobody finds
         /// the name free.
         next: NamedPipeServer,
     }
 
     impl Pipe {
-        pub fn open(name: &str, key: Key) -> Result<Self> {
+        pub fn open(name: &str) -> Result<Self> {
             let next = ServerOptions::new().first_pipe_instance(true).create(name);
             let next = next.map_err(|error| {
                 Error::unavailable("Another program has taken the name of the engine's pipe.")
                     .source_error(error)
             })?;
-            Ok(Self { name: name.to_owned(), key, next })
+            Ok(Self { name: name.to_owned(), next })
         }
         pub async fn accept(&mut self) -> io::Result<NamedPipeServer> {
             self.next.connect().await?;

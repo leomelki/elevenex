@@ -5,7 +5,7 @@ use super::{
     reply::{refuse, refuse_with, with_status},
     route::Params,
 };
-use crate::{app::App, config::is_token};
+use crate::app::App;
 use axum::body::Body;
 use axum::body::HttpBody;
 use base::{Context, Error, Kind, Result};
@@ -15,6 +15,7 @@ use http::{
     HeaderMap, HeaderName, HeaderValue, Method, Response, StatusCode, header, request::Parts,
 };
 use http_body_util::{BodyExt, Limited};
+use remote::is_token;
 use std::{panic::AssertUnwindSafe, sync::Arc, time::Duration};
 
 /// The desktop's windows are served from here. Other pages have no business
@@ -29,7 +30,8 @@ const QUERY: usize = 64 * 1024;
 const UPLOAD: Duration = Duration::from_secs(60);
 const READ_ANYWAY: usize = 8 << 20;
 
-pub async fn answer<B>(app: Arc<App>, request: http::Request<B>) -> Response<Body>
+/// `greeted` says that the connection began with a proof of the key.
+pub async fn answer<B>(app: Arc<App>, greeted: bool, request: http::Request<B>) -> Response<Body>
 where
     B: HttpBody<Data = Bytes> + Send + 'static,
     B::Error: std::error::Error + Send + Sync + 'static,
@@ -39,7 +41,7 @@ where
     let mut response = if parts.uri.path().starts_with(WINDOW_ROUTES) {
         from_window(app, parts, body).await
     } else {
-        from_machine(app, parts, body).await
+        from_machine(app, greeted, parts, body).await
     };
     let headers = response.headers_mut();
     headers.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
@@ -49,8 +51,8 @@ where
 
 /// The desktop's main process, an agent, or somebody who wants to know whether
 /// the engine is up.
-async fn from_machine(app: Arc<App>, parts: Parts, body: Body) -> Response<Body> {
-    let mut who = Principal::of_machine(&app.key, &parts.headers);
+async fn from_machine(app: Arc<App>, greeted: bool, parts: Parts, body: Body) -> Response<Body> {
+    let mut who = Principal::of_machine(&app.key, greeted, &parts.headers);
     let Some((route, params)) = app.table.find(&parts.method, parts.uri.path()) else {
         return refuse_with(StatusCode::NOT_FOUND, None, &who);
     };
@@ -204,6 +206,18 @@ async fn execute(
         return Err(Error::unavailable("Elevenex is handling too many requests.").code("busy"));
     };
     let body = receive(route.body, &parts.headers, body).await?;
+    // A window may have closed or an agent stopped during the upload. Once
+    // dispatched, a mutation survives disconnection, so check before dispatch.
+    let ended = match who {
+        Principal::Client(client) => client.is_over(),
+        Principal::Agent(id) => {
+            !matches!(agent(app, &parts.headers).await?, Principal::Agent(now) if now == *id)
+        }
+        _ => false,
+    };
+    if ended {
+        return Err(Error::forbidden("This credential has expired."));
+    }
     for name in ["authorization", "cookie", super::principal::KEY] {
         parts.headers.remove(HeaderName::from_static(name));
     }

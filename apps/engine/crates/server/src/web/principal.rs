@@ -1,9 +1,9 @@
 //! Who is asking.
 
 use super::clients::Client;
-use crate::config::Key;
 use base::SessionId;
 use http::{HeaderMap, header};
+use remote::Key;
 use std::sync::Arc;
 
 pub const KEY: &str = "x-elevenex-key";
@@ -22,12 +22,16 @@ pub enum Principal {
 }
 
 impl Principal {
-    /// `Native` only with the key. How the request arrived proves nothing:
-    /// agents run as the same user and reach every socket the desktop reaches.
-    pub fn of_machine(key: &Key, headers: &HeaderMap) -> Self {
+    /// `Native` only with the key, in this request or in the greeting its
+    /// connection began with. Where it came in proves nothing: agents run as the
+    /// same user and reach every socket the desktop reaches.
+    pub fn of_machine(key: &Key, greeted: bool, headers: &HeaderMap) -> Self {
         // A page in a browser cannot leave these out. The desktop never sends them.
         if headers.contains_key(header::ORIGIN) || headers.contains_key("sec-fetch-site") {
             return Self::Anyone;
+        }
+        if greeted {
+            return Self::Native;
         }
         let mut offered = headers.get_all(KEY).iter();
         match (offered.next(), offered.next()) {

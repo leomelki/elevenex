@@ -12,10 +12,11 @@ use tracing_subscriber::{EnvFilter, Layer, fmt, layer::SubscriberExt, util::Subs
 
 const FILE_BYTES: u64 = 4 << 20;
 /// Dependencies speak up only when something is wrong.
-const LEVELS: &str = "warn,server=info,work=info,session=info,chat=info";
+const LEVELS: &str = "warn,server=info,remote=info,work=info,session=info,chat=info";
 
-/// Start logging for this process. Without a usable directory there is no file.
-pub fn start(data: &Path) {
+/// Start logging for this process, also on standard error if somebody listens
+/// there. Without a usable directory there is no file.
+pub fn start(data: &Path, heard: bool) {
     let levels =
         || EnvFilter::try_from_env("ELEVENEX_LOG").unwrap_or_else(|_| EnvFilter::new(LEVELS));
     let file = Rotating::open(data.join("logs").join("engine.log"), FILE_BYTES)
@@ -24,7 +25,8 @@ pub fn start(data: &Path) {
         let file = file.clone();
         fmt::layer().with_ansi(false).with_writer(move || file.clone()).with_filter(levels())
     });
-    let to_stderr = fmt::layer().with_ansi(false).with_writer(io::stderr).with_filter(levels());
+    let to_stderr =
+        heard.then(|| fmt::layer().with_ansi(false).with_writer(io::stderr).with_filter(levels()));
     let started = tracing_subscriber::registry().with(to_file).with(to_stderr).try_init();
     if let (Ok(()), Err(error)) = (started, file) {
         tracing::warn!(%error, "no log file");

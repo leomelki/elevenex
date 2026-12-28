@@ -121,6 +121,12 @@ impl Terminals {
         })))
     }
 
+    /// How many run, in all tasks.
+    pub fn live(&self) -> usize {
+        let tabs = self.0.tabs.lock();
+        tabs.open.values().filter(|terminal| terminal.end_state().is_none()).count()
+    }
+
     /// End every terminal. Call before closing the store.
     pub async fn shutdown(&self) {
         let all: Vec<_> = {

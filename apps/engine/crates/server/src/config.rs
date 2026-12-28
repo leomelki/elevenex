@@ -13,9 +13,13 @@
 //! Not the environment and not arguments: every program of the same user can
 //! read those of a running process, and an agent that has the key can approve
 //! its own requests.
+//!
+//! An engine that other computers use is told nothing. It finds what it needs in
+//! the folder it was installed in, see `remote::Home`.
 
 use base::{Context, Error, Kind, Result};
 use harness::Harness;
+use remote::{Home, Key, Place, Version, is_hex};
 use serde::Deserialize;
 use std::{io::BufRead, path::PathBuf, sync::Arc};
 
@@ -25,13 +29,16 @@ const LINE: u64 = 64 * 1024;
 pub struct Config {
     /// Everything the engine keeps. One engine at a time may use it.
     pub data: PathBuf,
-    pub listen: Listen,
+    pub listen: Place,
     /// What the desktop proves itself with, however it is connected.
     pub key: Key,
-    /// Go on when whoever started the engine closes its standard input.
-    pub stay: bool,
     /// The commit this engine was built from, 40 lowercase hex digits.
     pub version: String,
+    /// Which engine of its home this is, if other computers use it. Such an
+    /// engine belongs to nobody and stops when it is not used any more.
+    pub engine: Option<Version>,
+    /// On Windows: it was started while nobody was signed in.
+    pub background: bool,
     /// What runs browsers in the background, if this installation has it.
     pub browser: Option<browser::Program>,
     /// What runs and shows apps of tasks, if this installation has it.
@@ -42,51 +49,6 @@ pub struct Config {
     pub environment: Option<proc::Environment>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Listen {
-    /// On loopback. 0 takes any free one.
-    Port(u16),
-    /// A Unix socket in a directory only this user can enter.
-    Socket(PathBuf),
-    /// A named pipe on Windows. Both ends greet each other with the key.
-    Pipe(String),
-}
-
-/// A 256-bit secret in lowercase hex. Never printed.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Key(String);
-
-impl std::fmt::Debug for Key {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Key(…)")
-    }
-}
-
-/// Whether this can be one of our tokens: 64 lowercase hex digits.
-pub(crate) fn is_token(text: &str) -> bool {
-    text.len() == 64 && is_hex(text)
-}
-fn is_hex(text: &str) -> bool {
-    text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-impl Key {
-    pub fn new(text: impl Into<String>) -> Option<Self> {
-        let text = text.into();
-        is_token(&text).then_some(Self(text))
-    }
-    pub(crate) fn bytes(&self) -> impl Iterator<Item = u8> {
-        self.0.bytes()
-    }
-    /// Takes as long for a wrong key as for the right one.
-    pub(crate) fn opens(&self, offered: &[u8]) -> bool {
-        let own = self.0.as_bytes();
-        own.len() == offered.len()
-            && own.iter().zip(offered).fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
-    }
-}
-
 impl Config {
     /// Read the first line of `input` and nothing after it.
     pub fn read(input: impl BufRead) -> Result<Self> {
@@ -95,9 +57,7 @@ impl Config {
         struct Orders {
             data: PathBuf,
             key: String,
-            listen: Listen,
-            #[serde(default)]
-            stay: bool,
+            listen: Place,
             /// A program that is a Node.js: the desktop is one itself.
             node: Option<PathBuf>,
         }
@@ -115,14 +75,32 @@ impl Config {
         if !orders.data.is_absolute() {
             return Err(Error::invalid("The data directory must be an absolute path."));
         }
-        orders.listen.check()?;
+        check(&orders.listen)?;
         Ok(Self {
             data: orders.data,
             listen: orders.listen,
             key: Key::new(orders.key).ok_or_else(|| Error::invalid("The key is not valid."))?,
-            stay: orders.stay,
             version: built_from(),
+            engine: None,
+            background: false,
             browser: browser_host(orders.node),
+            apps: app_host(),
+            agents: None,
+            environment: None,
+        })
+    }
+
+    /// For the engine of a home.
+    pub fn of(home: &Home, engine: Version, background: bool) -> Result<Self> {
+        let key = home.prepare()?;
+        Ok(Self {
+            data: home.data(),
+            listen: home.place(&key)?,
+            key,
+            version: built_from(),
+            engine: Some(engine),
+            background,
+            browser: browser_host(None),
             apps: app_host(),
             agents: None,
             environment: None,
@@ -147,24 +125,22 @@ fn app_host() -> Option<apps::Program> {
 }
 
 /// Set by whoever builds an engine that is to be recognised later.
-fn built_from() -> String {
+pub fn built_from() -> String {
     let commit = option_env!("ELEVENEX_ENGINE_SHA").filter(|sha| sha.len() == 40 && is_hex(sha));
     commit.map_or_else(|| "0".repeat(40), str::to_owned)
 }
 
-impl Listen {
-    fn check(&self) -> Result<()> {
-        let usable = match self {
-            Self::Port(_) => true,
-            // Longer ones do not fit into the kernel's address on some systems.
-            Self::Socket(path) => cfg!(unix) && path.is_absolute() && path.as_os_str().len() <= 100,
-            Self::Pipe(name) => {
-                let id = name.strip_prefix(r"\\.\pipe\elevenex-engine-");
-                cfg!(windows) && id.is_some_and(|id| id.len() == 32 && is_hex(id))
-            }
-        };
-        usable.then_some(()).ok_or_else(|| Error::invalid("The engine cannot listen there."))
-    }
+fn check(place: &Place) -> Result<()> {
+    let usable = match place {
+        Place::Port(_) => true,
+        // Longer ones do not fit into the kernel's address on some systems.
+        Place::Socket(path) => cfg!(unix) && path.is_absolute() && path.as_os_str().len() <= 100,
+        Place::Pipe(name) => {
+            let id = name.strip_prefix(r"\\.\pipe\elevenex-engine-");
+            cfg!(windows) && id.is_some_and(|id| id.len() == 32 && is_hex(id))
+        }
+    };
+    usable.then_some(()).ok_or_else(|| Error::invalid("The engine cannot listen there."))
 }
 
 #[cfg(test)]
@@ -183,8 +159,7 @@ mod tests {
     #[test]
     fn understands_what_the_desktop_says() {
         let config = read(json!({})).unwrap();
-        assert_eq!(config.listen, Listen::Port(0));
-        assert!(!config.stay);
+        assert_eq!(config.listen, Place::Port(0));
         assert!(config.key.opens("ab".repeat(32).as_bytes()));
         assert!(!config.key.opens("cd".repeat(32).as_bytes()));
         assert!(!format!("{:?}", config.key).contains("abab"));

@@ -110,16 +110,3 @@ async fn the_binary_belongs_to_whoever_started_it() {
     let ended = tokio::time::timeout(Duration::from_secs(5), engine.wait()).await;
     assert!(ended.expect("5 seconds are over").unwrap().success());
 }
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn one_that_is_to_stay_outlives_whoever_started_it() {
-    let folder = testkit::folder().unwrap();
-    let mut orders = orders(folder.path());
-    orders["stay"] = true.into();
-    let mut engine = start(orders).await;
-    ready(&mut engine).await;
-    drop(engine.stdin.take());
-    let ended = tokio::time::timeout(Duration::from_millis(500), engine.wait()).await;
-    assert!(ended.is_err(), "it left with its owner");
-    engine.kill().await.unwrap();
-}

@@ -4,6 +4,7 @@
 mod access;
 mod agent;
 mod apps;
+mod bridge;
 mod browser;
 mod chat;
 mod desktop;
