@@ -295,6 +295,22 @@ fn a_reader_with_folded_turns_starts_anew_when_one_changes() {
 }
 
 #[test]
+fn withdrawing_a_comparison_invalidates_live_and_cached_rows() {
+    let mut bench = Bench::new();
+    bench.say(item("p", 0, user("Go")));
+    bench.say(item("c", 1, call("c", ToolKind::Shell, &json!({ "command": "ls" }))));
+    bench.say(item("a", 2, answer("Finished")));
+    bench.load(3, 0, on_record("p", "gone.rs"));
+    bench.open(None);
+    assert!(bench.readers[0].rows[0].1.contains("gone.rs"));
+    bench.load(3, 0, TurnChanges::default());
+    bench.read(0);
+    assert!(!bench.readers[0].rows[0].1.contains("gone.rs"));
+    bench.open(None);
+    assert!(!bench.readers[1].rows[0].1.contains("gone.rs"));
+}
+
+#[test]
 fn updates_nobody_read_take_one_place_in_the_log() {
     let mut bench = Bench::new();
     bench.say(item("p", 0, user("Go")));

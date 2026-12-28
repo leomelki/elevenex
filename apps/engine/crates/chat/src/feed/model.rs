@@ -355,8 +355,14 @@ impl Model {
             self.stale(0);
             return;
         }
-        let new = self.changes.iter().filter(|(id, summary)| before.get(*id) != Some(*summary));
-        let places = new.filter_map(|(id, _)| self.view.position(id));
+        let changed = self
+            .changes
+            .iter()
+            .filter_map(|(id, summary)| (before.get(id) != Some(summary)).then_some(id));
+        // A vanished comparison also invalidates its folded row. A reader
+        // holding the old marker will need an opening to remove it.
+        let removed = before.keys().filter(|id| !self.changes.contains_key(*id));
+        let places = changed.chain(removed).filter_map(|id| self.view.position(id));
         let mut starts: Vec<_> = places.map(|index| self.view.exchange_start(index)).collect();
         starts.sort_unstable();
         starts.dedup();
