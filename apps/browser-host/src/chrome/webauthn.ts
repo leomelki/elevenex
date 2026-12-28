@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import type {
   BrowserContext,
   Worker,
-  Page,
   Frame,
   Request,
 } from 'patchright-core';
@@ -18,6 +17,7 @@ const requests = z
     z
       .object({
         requestId: z.number().int(),
+        viewer: z.number().int().nonnegative(),
         operation: z.enum(['create', 'get']),
         optionsJson: z.string().max(65536),
       })
@@ -40,10 +40,11 @@ export class WebAuthnRelay {
   private disposed = false;
   private enabled = false;
   private platform = false;
+  private viewer = 0;
   private readonly consumed = new Set<number>();
   private following?: Promise<void>;
   private context?: BrowserContext;
-  private readonly pages = new Map<Page, () => void>();
+  private stopWatching?: () => void;
   constructor(
     private readonly changed: () => void,
     private readonly presented: (origin: string) => boolean,
@@ -60,24 +61,23 @@ export class WebAuthnRelay {
   async start(context: BrowserContext, extension: string): Promise<void> {
     if (this.disposed) throw new Error('Browser task closed');
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('WebAuthn attachment timed out')), 5000);
+    });
     try {
-      const worker = await Promise.race([
-        this.attach(context, extension),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('WebAuthn attachment timed out')), 5000);
-        }),
-      ]);
+      const worker = await Promise.race([this.attach(context, extension), timeout]);
       if (this.disposed) throw new Error('Browser task closed');
       this.context = context;
-      context.on('page', this.observePage);
-      for (const page of context.pages()) this.observePage(page);
       this.worker = worker;
       this.consumed.clear();
       worker.once('close', () => this.lost(worker));
-      await this.configure(this.enabled, this.platform);
+      await Promise.race([this.configure(this.enabled, this.platform), timeout]);
       if (this.worker !== worker || this.disposed) throw new Error('WebAuthn relay closed');
       this.changed();
       this.following = this.follow(worker).finally(() => { this.following = undefined; });
+    } catch (error) {
+      if (this.context === context && this.worker) this.lost(this.worker);
+      throw error;
     } finally { clearTimeout(timer); }
   }
   private async attach(context: BrowserContext, extension: string): Promise<Worker> {
@@ -97,71 +97,65 @@ export class WebAuthnRelay {
     this.worker = undefined;
     this.clear();
     const context = this.context;
-    this.releasePages();
+    this.context = undefined;
     // Never let a task page silently switch to the server's authenticators.
     void context?.close().catch(() => undefined);
     this.changed();
   }
-  private releasePages(): void {
-    this.context?.off('page', this.observePage);
-    this.context = undefined;
-    for (const release of this.pages.values()) release();
-    this.pages.clear();
+  // A ceremony can only belong to a frame already at its origin. Keep the
+  // request and navigation listeners off the hot path of ordinary browsing.
+  private watchOrigin(origin: string): () => void {
+    const stops: Array<() => void> = [];
+    for (const page of this.context?.pages() ?? []) {
+      // Cross-origin ancestors are rejected before reaching the viewer.
+      try { if (new URL(page.url()).origin !== origin) continue; } catch { continue; }
+      const frames = new Set(page.frames().filter(frame => {
+        try { return new URL(frame.url()).origin === origin; } catch { return false; }
+      }));
+      if (!frames.size) continue;
+      const cancel = () => this.clear();
+      const changed = (frame: Frame) => { if (frames.has(frame)) cancel(); };
+      const navigation = (request: Request) => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) cancel();
+      };
+      page.on('request', navigation);
+      page.on('framenavigated', changed);
+      page.on('framedetached', changed);
+      page.on('close', cancel);
+      page.on('crash', cancel);
+      stops.push(() => {
+        page.off('request', navigation);
+        page.off('framenavigated', changed);
+        page.off('framedetached', changed);
+        page.off('close', cancel);
+        page.off('crash', cancel);
+      });
+    }
+    return () => { for (const stop of stops) stop(); };
   }
-  private readonly observePage = (page: Page): void => {
-    if (this.disposed || this.pages.has(page)) return;
-    const origins = new WeakMap<Frame, string>();
-    const origin = (frame: Frame): string => {
-      try {
-        return new URL(frame.url()).origin;
-      } catch {
-        return '';
-      }
-    };
-    for (const frame of page.frames()) origins.set(frame, origin(frame));
-    const invalidate = (value: string | undefined) => {
-      if (value && value === this.pending?.origin) this.clear();
-    };
-    const navigated = (frame: Frame) => {
-      invalidate(origins.get(frame));
-      origins.set(frame, origin(frame));
-    };
-    const detached = (frame: Frame) => invalidate(origins.get(frame));
-    const navigation = (request: Request) => {
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame())
-        invalidate(origins.get(page.mainFrame()));
-    };
-    const stopped = () => {
-      invalidate(origins.get(page.mainFrame()));
-      release();
-      this.pages.delete(page);
-    };
-    const release = () => {
-      page.off('request', navigation);
-      page.off('framenavigated', navigated);
-      page.off('framedetached', detached);
-      page.off('close', stopped);
-      page.off('crash', stopped);
-    };
-    page.on('request', navigation);
-    page.on('framenavigated', navigated);
-    page.on('framedetached', detached);
-    page.on('close', stopped);
-    page.on('crash', stopped);
-    this.pages.set(page, release);
-  };
+  private takePending() {
+    const pending = this.pending;
+    this.pending = undefined;
+    this.stopWatching?.();
+    this.stopWatching = undefined;
+    return pending;
+  }
   async configure(enabled: boolean, platform: boolean): Promise<void> {
     this.enabled = enabled;
     this.platform = platform;
-    if (!enabled) this.clear();
+    if (!enabled) {
+      // A worker notification may already be in flight when the next
+      // desktop takes the viewer lease. Never offer it the previous request.
+      this.viewer++;
+      this.clear();
+    }
     const worker = this.worker;
     if (worker) await worker.evaluate(
-      `globalThis.elevenexWebAuthn.configure(${JSON.stringify({ enabled, platform })})`,
+      `globalThis.elevenexWebAuthn.configure(${JSON.stringify({ enabled, platform, viewer: this.viewer })})`,
     ).catch(() => this.lost(worker));
   }
   clear(): void {
-    const pending = this.pending;
-    this.pending = undefined;
+    const pending = this.takePending();
     if (pending) {
       void this.finish(pending.requestId, denied);
       this.changed();
@@ -193,7 +187,7 @@ export class WebAuthnRelay {
     )
       this.clear();
     for (const item of items) {
-      if (item.requestId === this.pending?.requestId) continue;
+      if (item.viewer !== this.viewer || item.requestId === this.pending?.requestId) continue;
       if (this.consumed.has(item.requestId)) continue;
       this.consumed.add(item.requestId);
       if (this.consumed.size > 64) {
@@ -228,6 +222,7 @@ export class WebAuthnRelay {
           !this.presented(origin.origin)
         )
           throw new Error('Unavailable origin');
+        this.stopWatching = this.watchOrigin(origin.origin);
         this.pending = { ...item, id: randomUUID(), origin: origin.origin };
         this.changed();
       } catch {
@@ -253,9 +248,8 @@ export class WebAuthnRelay {
   }
   async complete(id: string, result: BrowserWebAuthnResult): Promise<void> {
     this.read(id);
-    const item = this.pending!;
     // Consume before awaiting: uncertain completion is never retried.
-    this.pending = undefined;
+    const item = this.takePending()!;
     this.changed();
     await this.finish(item.requestId, result);
   }
@@ -271,7 +265,7 @@ export class WebAuthnRelay {
   }
   async destroy(): Promise<void> {
     this.disposed = true;
-    this.releasePages();
+    this.context = undefined;
     this.enabled = false;
     this.clear();
     await this.worker
