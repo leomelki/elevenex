@@ -55,7 +55,7 @@ impl Folder {
     }
     /// Open a child for reading. A link is refused, never followed.
     pub fn open(&self, name: &OsStr) -> io::Result<(File, Metadata)> {
-        open_unlinked(&self.at(name))
+        again(|| open_unlinked(&self.at(name)))
     }
     /// Make a rename in this folder survive a power cut, where that is possible.
     pub fn sync(&self) {
@@ -64,6 +64,20 @@ impl Folder {
             tracing::debug!(%error, "a folder could not be flushed");
         }
     }
+}
+
+/// Windows denies access to a file that is just being replaced. Those who may not
+/// have it at all learn that a moment later.
+pub(crate) fn again<T>(mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for _ in 0..20 {
+        match attempt() {
+            Err(error) if cfg!(windows) && error.kind() == io::ErrorKind::PermissionDenied => {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            outcome => return outcome,
+        }
+    }
+    attempt()
 }
 
 /// Open for reading unless the last name is a link.

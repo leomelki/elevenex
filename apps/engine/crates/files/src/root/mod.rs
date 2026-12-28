@@ -214,11 +214,11 @@ impl Root {
 /// Where a path really leads.
 ///
 /// A file that is replaced while somebody has it open is in neither place for a
-/// moment: Windows reports it among the deleted ones. The name leads to its
-/// successor by then, so look again.
+/// moment: Windows reports it among the deleted ones, or denies access to it. The
+/// name leads to its successor by then, so look again.
 fn canonical(path: &Path) -> Result<PathBuf> {
     for _ in 0..50 {
-        let real = std::fs::canonicalize(path).explain()?;
+        let real = pin::again(|| std::fs::canonicalize(path)).explain()?;
         if !was_deleted(&real) {
             return Ok(real);
         }
