@@ -1,7 +1,7 @@
 use crate::world::{World, session};
 use harness::Decision;
 use serde_json::{Value, json};
-use session::{Envelope, SettingsChange};
+use session::{Envelope, New, SettingsChange};
 use std::{sync::Arc, time::Duration};
 
 fn text(value: &Value) -> &str {
@@ -326,6 +326,40 @@ async fn nobody_gains_freedom_through_another_agent() {
     let asked =
         json!({ "requestId": "1", "prompt": "x", "harness": "free", "userRequested": true });
     assert_eq!(world.call("create_session", asked).await["harness"], "free");
+
+    // The person let agents do anything elsewhere, and this one has to ask.
+    let anything =
+        SettingsChange { permission_mode: Some("bypassPermissions".into()), ..Default::default() };
+    for harness in ["fake", "other"] {
+        let new = New {
+            task: world.task,
+            name: None,
+            harness: Some(harness.into()),
+            selection: None,
+            parent: None,
+        };
+        let trusted = world.sessions.create(new).await.unwrap().id;
+        world.sessions.configure(trusted, anything.clone(), None).await.unwrap();
+        world.person_says(trusted, "Do as you like").await;
+    }
+    let mode = async |caller, request: &str, harness: &str, standalone: bool| {
+        let work = json!({
+            "requestId": request, "prompt": "x", "harness": harness, "standalone": standalone,
+        });
+        let made = world.call_as(caller, "create_session", work).await.unwrap();
+        world.call("session_status", json!({ "sessionId": made["sessionId"] })).await
+            ["permissionMode"]
+            .clone()
+    };
+    for (request, harness, standalone) in
+        [("2", "fake", false), ("3", "other", false), ("4", "fake", true), ("5", "other", true)]
+    {
+        let mode = mode(world.me, request, harness, standalone).await;
+        assert_ne!(mode, "bypassPermissions", "{harness}, standalone: {standalone}");
+    }
+    // One that may do anything itself passes that on.
+    world.sessions.configure(world.me, anything, None).await.unwrap();
+    assert_eq!(mode(world.me, "6", "other", false).await, "bypassPermissions");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -118,6 +118,17 @@ pub struct Info {
     pub permission_modes: Vec<&'static str>,
 }
 
+/// The permission mode without limits. Every harness that has modes calls it this.
+pub const UNRESTRICTED: &str = "bypassPermissions";
+
+impl Info {
+    /// Whether a conversation in this mode does whatever it is told without a
+    /// word from the person. An agent without modes, such as Pi, always does.
+    pub fn never_asks(&self, mode: Option<&str>) -> bool {
+        self.permission_modes.is_empty() || mode == Some(UNRESTRICTED)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Capabilities {
     /// A prompt can join the running turn.

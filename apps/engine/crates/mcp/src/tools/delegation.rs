@@ -1,6 +1,6 @@
 //! Conversations that work for each other: launching and telling them.
 
-use super::{Me, REQUEST, Seconds, check_request, person::never_asks, seconds, shape::yes};
+use super::{Me, REQUEST, Seconds, check_request, seconds, shape::yes};
 use crate::{
     args::{args, words, wrong},
     tool::{Effect, Tool},
@@ -104,7 +104,7 @@ async fn create(me: Me, args: Create) -> Result<Value> {
         let info = me.engine.harness(harness)?.info();
         let own = me.authority().await?;
         // Nobody gets more done by asking another than they may do themselves.
-        if never_asks(info) && !own.unrestricted && !own.asked {
+        if info.never_asks(None) && !own.unrestricted && !own.asked {
             let what = format!("Starting {}, which never asks before it acts,", info.label);
             me.needs_person(args.user_requested, &what).await?;
         }
@@ -204,7 +204,7 @@ impl Me {
         let (me, request) = (self.clone(), new.request);
         self.carry_out(async move {
             let sessions = &me.engine.sessions;
-            let make = async { Ok(sessions.create(create).await?.id) };
+            let make = async { Ok(sessions.create_by(me.id, create).await?.id) };
             let id = me.engine.made.run(me.id, &request, digest, make).await?;
             let mut shown = launched(&sessions.row(id).await?);
             if let Some(text) = new.prompt {

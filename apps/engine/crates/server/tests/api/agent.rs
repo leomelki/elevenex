@@ -49,8 +49,8 @@ impl Echo {
             fork: true,
             agents: true,
         };
-        let info =
-            Info { id: "claude", label: "Echo", can, permission_modes: vec!["default", "auto"] };
+        let permission_modes = vec!["default", "auto", "bypassPermissions"];
+        let info = Info { id: "claude", label: "Echo", can, permission_modes };
         Arc::new(Self { info, inner: Arc::default() })
     }
     /// Let one paused answer go on.

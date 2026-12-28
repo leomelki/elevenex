@@ -217,7 +217,7 @@ async fn assemble(config: &Config, life: &Life, mcp: Option<SocketAddr>) -> Resu
             Arc::new(apps.clone()),
             Arc::new(editors.clone()),
         ],
-        conversations: Arc::new(Talk(sessions.clone())),
+        conversations: Arc::new(Talk { sessions: sessions.clone(), work: work.clone() }),
         watcher: Some(Arc::new(Watcher { watches, life: life.child() })),
     });
     tell_when_idle(life, &bus, sessions.clone(), work.clone());

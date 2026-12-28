@@ -26,7 +26,7 @@ pub use item::{
 pub use json::Json;
 pub use run::{
     AgentPage, Capabilities, Catalog, Command, Conversation, Cut, Fork, Harness, Info, Launch, Mcp,
-    Model, OneShot, Prompt, PromptImage, Saved, Selection, SendError, Timeline,
+    Model, OneShot, Prompt, PromptImage, Saved, Selection, SendError, Timeline, UNRESTRICTED,
 };
 pub use tool::ToolKind;
 

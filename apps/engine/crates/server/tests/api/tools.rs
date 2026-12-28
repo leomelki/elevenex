@@ -1,7 +1,10 @@
 //! What works in a checkout beside conversations: terminals, the editor and
 //! documents.
 
-use crate::world::{KEY, World};
+use crate::{
+    browser::Agent,
+    world::{KEY, World},
+};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use http::Method;
 use serde_json::{Value, json};
@@ -281,5 +284,39 @@ async fn a_task_is_closed_after_the_conversation_that_asked_for_it() {
     assert_eq!(counts["activity"]["running"], 1, "{counts}");
     world.agent.go_on();
     world.until(task, "finished").await;
+    world.close().await;
+}
+
+/// The person let agents do anything elsewhere. One that has to ask makes a task
+/// and could write to its first conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_task_an_agent_makes_is_no_freer_than_the_agent() {
+    let mut world = World::new().await;
+    let (_, repo) = world.project("Limits").await;
+    let task = world.task(repo, "Limits").await;
+    let (agent, _) = Agent::start(&world, task).await;
+    let another = async || {
+        let made = world.post("/api/desktop-workspace/sessions", json!({ "taskId": task })).await;
+        made.ok()["id"].as_i64().unwrap()
+    };
+    let trusted = another().await;
+    let chat = format!("/api/desktop-workspace/tasks/{task}/sessions/{trusted}/chat");
+    let anything = json!({ "type": "permission-mode", "mode": "bypassPermissions" });
+    world.post(&chat, anything).await.ok();
+    let say =
+        json!({ "type": "send", "text": "hi", "queue": false, "deliveryId": crate::chat::uuid() });
+    world.post(&chat, say).await.ok();
+
+    let mode = async |session: Value| {
+        let look = json!({ "sessionId": session });
+        agent.call(&world, "session_status", look).await.unwrap()["permissionMode"].clone()
+    };
+    assert_eq!(mode(trusted.into()).await, "bypassPermissions");
+    let new = json!({ "requestId": "1", "name": "Beside" });
+    let made = agent.call(&world, "create_task", new).await.unwrap();
+    assert_eq!(made["state"], "ready", "{made}");
+    assert_ne!(mode(made["sessions"][0]["sessionId"].clone()).await, "bypassPermissions");
+    // What a person makes begins as they last chose.
+    assert_eq!(mode(another().await.into()).await, "bypassPermissions");
     world.close().await;
 }

@@ -23,15 +23,12 @@ pub fn may_run(now: &Snapshot, harness: &Info) -> bool {
     authority.unrestricted || authority.asked
 }
 
-/// The mode without limits. Every harness that has modes calls it this.
-const UNRESTRICTED: &str = "bypassPermissions";
-
 impl Authority {
     pub fn of(now: &Snapshot, harness: &Info) -> Self {
         let mode = now.reported.permission_mode.as_ref().or(now.settings.permission_mode.as_ref());
         Self {
             planning: now.reported.plan.unwrap_or(now.settings.plan),
-            unrestricted: mode.is_some_and(|mode| mode == UNRESTRICTED) || never_asks(harness),
+            unrestricted: harness.never_asks(mode.map(String::as_str)),
             // Codex and OpenCode are told to let our tools pass, because they
             // could not ask well. Antigravity may or may not ask.
             asked: harness.id == "claude",
@@ -43,11 +40,6 @@ impl Authority {
     pub fn may_answer(ask: &Ask) -> bool {
         matches!(ask.kind, AskKind::Questions { .. })
     }
-}
-
-/// An agent without modes, such as Pi, does whatever it is told.
-pub(super) fn never_asks(harness: &Info) -> bool {
-    harness.permission_modes.is_empty()
 }
 
 impl Me {

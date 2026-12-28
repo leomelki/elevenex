@@ -4,7 +4,7 @@ use crate::{
     Draft, Limits, ListQuery, Live, NamedBy, Options, Origin, Outline, Page, Preferences, Presets,
     Receipt, Row, Settings, SettingsChange, Snapshot, Status,
     actor::{Command, saved},
-    choice::{self, PRESETS, UsedSettings},
+    choice::{self, PRESETS, Start, UsedSettings},
     hub::Hub,
     prefs,
     prompt::{self, NewPrompt},
@@ -67,10 +67,20 @@ impl Sessions {
     // Rows.
 
     pub async fn create(&self, new: New) -> Result<Row> {
+        let start = self.0.start_with(new.harness.as_deref()).await?;
+        self.create_with(new, start).await
+    }
+
+    /// The same for one that an agent wants. It may do no more than the agent's own.
+    pub async fn create_by(&self, caller: SessionId, new: New) -> Result<Row> {
+        let start = self.start_by(caller, new.harness.as_deref()).await?;
+        self.create_with(new, start).await
+    }
+
+    async fn create_with(&self, new: New, start: Start) -> Result<Row> {
         let hub = &self.0;
         // Refuse now what could not start later.
         hub.place(new.task).await?;
-        let start = hub.start_with(new.harness.as_deref()).await?;
         if let Some(selection) = &new.selection {
             choice::check(hub.harness(&start.harness)?, selection).await?;
         }

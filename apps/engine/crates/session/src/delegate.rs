@@ -79,26 +79,22 @@ impl Sessions {
         if let Some(earlier) = self.requested(caller, &new.request, &digest).await? {
             return Ok(earlier);
         }
-        let (from, facts) = self.sender(caller).await?;
+        let (from, plan) = self.sender(caller).await?;
         not_cancelling(hub, &[caller])?;
-        if facts.plan {
+        if plan {
             return Err(Error::conflict(
                 "This conversation is in plan mode. Delegating needs an approved plan.",
             )
             .code("plan-mode"));
         }
         hub.place(from.task).await?;
-        let mut start = hub.start_with(new.harness.as_deref()).await?;
+        let mut start = self.start_by(caller, new.harness.as_deref()).await?;
         if new.model.is_some() {
             // Another model's effort says nothing about this one.
             start.selection = Selection { model: new.model, ..Selection::default() };
         }
         start.selection.effort = new.effort.or(start.selection.effort);
         choice::check(hub.harness(&start.harness)?, &start.selection).await?;
-        if start.harness == from.harness {
-            // The person decided how far agents may go here.
-            start.permission_mode = facts.permission_mode.or(start.permission_mode);
-        }
         let id = derived_id([&*caller.to_string(), "delegate", &new.request]);
         let mut prompt = self
             .compose(&from, caller, id, Purpose::Assignment, new.text, Mode::Queue, new.mentions)
@@ -307,14 +303,41 @@ impl Sessions {
             .await
     }
 
-    async fn sender(&self, caller: SessionId) -> Result<(Row, SenderFacts)> {
+    /// What a conversation begins with that this one starts. The person decided
+    /// how far this one may go, so it gets no further by starting another.
+    pub(crate) async fn start_by(
+        &self,
+        caller: SessionId,
+        harness: Option<&str>,
+    ) -> Result<choice::Start> {
+        let hub = &self.0;
+        let own = hub.store.read(move |db| Facts::load(db, caller)).await?;
+        let mode = own.settings.permission_mode;
+        let never_asks = |harness: &str, mode: Option<&str>| {
+            Ok::<_, Error>(hub.harness(harness)?.info().never_asks(mode))
+        };
+        let is_free = never_asks(&own.harness, mode.as_deref())?;
+        let mut start = hub.start_with(harness).await?;
+        if !is_free && harness.is_none() && never_asks(&start.harness, None)? {
+            start = hub.start_with(Some(&own.harness)).await?;
+        }
+        if start.harness == own.harness {
+            start.permission_mode = mode.or(start.permission_mode);
+        }
+        if !is_free && never_asks(&start.harness, start.permission_mode.as_deref())? {
+            start.permission_mode = None;
+        }
+        Ok(start)
+    }
+
+    /// The caller, and whether it is only planning.
+    async fn sender(&self, caller: SessionId) -> Result<(Row, bool)> {
         let row = self.row(caller).await?;
         if row.archived_at.is_some() {
             return Err(Error::conflict("This conversation is archived.").code("archived"));
         }
         let settings = self.0.store.read(move |db| Ok(Facts::load(db, caller)?.settings)).await?;
-        let facts = SenderFacts { plan: settings.plan, permission_mode: settings.permission_mode };
-        Ok((row, facts))
+        Ok((row, settings.plan))
     }
 
     async fn own_delegate(&self, caller: SessionId, child: SessionId) -> Result<()> {
@@ -359,11 +382,6 @@ impl Sessions {
         let draft = Draft { id, envelope, images: vec![], mode };
         NewPrompt::prepare(&self.0.images, scope, draft, text, Origin::Agent, Some(from.id)).await
     }
-}
-
-struct SenderFacts {
-    plan: bool,
-    permission_mode: Option<String>,
 }
 
 /// Conversations whose work is being cancelled take and give no more.
