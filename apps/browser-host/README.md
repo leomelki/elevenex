@@ -33,6 +33,7 @@ the engine passes them on unread. `src/main.ts` lists every order. The first is
 `<data>/tasks/<id>/profile` (cookies and storage of a task), `tabs.json` beside
 it, `chromium/` (a downloaded browser, and which versions were seen) and
 `downloads/` (emptied at every start). One host at a time may use a folder.
+The engine keeps a `node-v…/` there for machines without a Node.js.
 
 It uses a Chromium of its own or of Playwright if there is one, else the
 installed Chrome, on Windows Edge, else it downloads Chromium. At most four tasks

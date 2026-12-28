@@ -56,7 +56,7 @@ pub struct World {
     pub folder: tempfile::TempDir,
 }
 
-fn beside(name: &str) -> PathBuf {
+pub fn beside(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
 }
 
@@ -86,6 +86,7 @@ impl World {
                 node: None,
                 ffmpeg: None,
                 source: None,
+                runtime: None,
             }),
             own_ports: vec![4999],
             limits: Limits::default(),

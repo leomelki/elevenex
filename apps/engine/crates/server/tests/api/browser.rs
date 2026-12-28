@@ -44,7 +44,14 @@ async fn world() -> World {
         .unwrap();
     // Node does not know Windows' longest way to write a path.
     let script = script.to_str().unwrap().trim_start_matches(r"\\?\").into();
-    World::with_browser(browser::Program { script, node: None, ffmpeg: None, source: None }).await
+    World::with_browser(browser::Program {
+        script,
+        node: None,
+        ffmpeg: None,
+        source: None,
+        runtime: None,
+    })
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

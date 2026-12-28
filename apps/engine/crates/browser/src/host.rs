@@ -1,12 +1,13 @@
 //! Starting the host when it is first needed, and stopping it when it is not.
 
 use crate::{
-    delivery::{Source, deliver},
+    delivery::{Source, deliver, deliver_node},
     process::{Listener, Order, Process, Pump},
+    runtime::Runtime,
 };
 use base::{Context, Error, Kind, Life, Result};
 use parking_lot::Mutex;
-use proc::{Child, Environments, Spec, StderrTail};
+use proc::{Child, Environment, Environments, Spec, StderrTail};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -25,6 +26,8 @@ pub struct Program {
     pub ffmpeg: Option<PathBuf>,
     /// Where it can be had if it is not here yet.
     pub source: Option<Source>,
+    /// What to fetch if this machine has no `node` that is new enough.
+    pub runtime: Option<Runtime>,
 }
 
 pub(crate) struct Host {
@@ -82,19 +85,42 @@ impl Host {
             return Err(not_installed());
         }
         let environment = self.environments.login().await;
-        let node = match &program.node {
-            Some(node) => node.clone(),
-            None => environment.find("node").await.ok_or_else(no_node)?,
-        };
         if let (false, Some(source), Some(folder)) =
             (is_here, &program.source, program.script.parent())
         {
-            deliver(source, folder, &environment).await?;
+            Box::pin(deliver(source, folder, &environment)).await?;
         }
         tokio::fs::create_dir_all(&self.data)
             .await
             .context(Kind::Unavailable, "The browser's folder cannot be used.")?;
-        let spec = Spec::new(&node, &self.data, environment)
+
+        if let Some(node) = &program.node {
+            return self.start_with(program, node, environment).await;
+        }
+        let Some(runtime) = &program.runtime else {
+            let node = environment.find("node").await.ok_or_else(no_node)?;
+            return self.start_with(program, &node, environment).await;
+        };
+        let own = runtime.program(&self.data);
+        if !tokio::fs::metadata(&own).await.is_ok_and(|node| node.is_file()) {
+            if let Some(node) = environment.find("node").await {
+                match self.start_with(program, &node, environment.clone()).await {
+                    Err(error) if error.has_code("no-node") => {}
+                    started => return started,
+                }
+            }
+            Box::pin(deliver_node(runtime, &self.data, &environment)).await?;
+        }
+        self.start_with(program, &own, environment).await
+    }
+
+    async fn start_with(
+        &self,
+        program: &Program,
+        node: &Path,
+        environment: Arc<Environment>,
+    ) -> Result<Process> {
+        let spec = Spec::new(node, &self.data, environment)
             .arg(&program.script)
             // Electron is a Node with this, and Node ignores it.
             .env("ELECTRON_RUN_AS_NODE", "1")
@@ -125,7 +151,7 @@ impl Host {
         tokio::select! {
             () = process.until_ready() => Ok(process),
             exit = process.until_gone() => Err(match exit {
-                Some(TOO_OLD) => too_old(&node),
+                Some(TOO_OLD) => too_old(node),
                 _ => did_not_start(),
             }),
             () = tokio::time::sleep(START) => {

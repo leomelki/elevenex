@@ -22,6 +22,7 @@ mod host;
 mod outcome;
 mod process;
 mod requests;
+mod runtime;
 mod view;
 
 pub use browsers::{Browsers, Later, Limits, Options, World};
@@ -30,6 +31,7 @@ pub use desk::Desk;
 pub use host::Program;
 pub use outcome::{Failure, Outcome, Picture, Place};
 pub use requests::{Asked, Request, Status};
+pub use runtime::Runtime;
 pub use view::{Packet, Viewer};
 
 /// What an agent has to know before it writes code.

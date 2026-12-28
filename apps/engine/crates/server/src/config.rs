@@ -119,7 +119,9 @@ fn browser_host(
     let own = folder.join(if cfg!(windows) { "node.exe" } else { "node" });
     let node = node.or_else(|| own.is_file().then_some(own));
     let is_there = script.is_file() || source.is_some();
-    is_there.then_some(browser::Program { script, node, ffmpeg: None, source })
+    // A server may have no Node.js. A desktop is one.
+    let runtime = source.as_ref().and_then(|_| browser::Runtime::published());
+    is_there.then_some(browser::Program { script, node, ffmpeg: None, source, runtime })
 }
 
 /// The browser host that was published with this engine: `<url> <digest>`.

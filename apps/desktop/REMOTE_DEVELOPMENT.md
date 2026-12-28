@@ -141,9 +141,14 @@ screen. That interrupts running agents, terminals and other connected computers.
 ### Browser and apps
 
 An agent that asks for a browser makes the engine fetch the
-[browser host](../browser-host/README.md) that was published with it, about 4 MB. That
-needs Node.js 22 or newer on the server, and Chromium its libraries. If something is
-missing the agent gets one sentence with what to install. [Task apps](../../docs/task-apps.md)
+[browser host](../browser-host/README.md) that was published with it, about 4 MB. It
+runs on the server's Node.js if that is 22 or newer. Otherwise the engine fetches one
+from nodejs.org, about 60 MB, of a fixed version and checksum (`crates/browser/src/runtime.rs`),
+and keeps it beside the browser's data. Nothing is installed for the user. Alpine and
+others without glibc need a Node.js of their own.
+
+Chromium needs a few libraries that small Linux servers do not have. The agent then gets
+one sentence with the command that installs them, which needs an administrator. [Task apps](../../docs/task-apps.md)
 work on Linux servers with `python3`, `xvfb`, `dbus` and `ffmpeg`, and not yet on macOS
 and Windows servers.
 

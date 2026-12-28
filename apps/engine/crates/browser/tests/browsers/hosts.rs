@@ -1,9 +1,12 @@
 //! The background browser: when its program runs, and what is said when it does not.
 
-use crate::world::{ME, OTHER, SECOND, TASK, World, soon};
+use crate::world::{ME, OTHER, SECOND, TASK, World, beside, soon};
 use base::{SessionId, TaskId, TaskResource};
-use browser::{Packet, Place, Program, Source, Status};
-use std::{path::PathBuf, time::Duration};
+use browser::{Packet, Place, Program, Runtime, Source, Status};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 async fn text(viewer: &mut browser::Viewer) -> String {
     match soon(viewer.next()).await {
@@ -116,7 +119,7 @@ async fn the_reason_reaches_the_agent() {
     let script = |options: &mut browser::Options, node: Option<PathBuf>| {
         let script =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/browsers/scripted-host.cjs");
-        options.program = Some(Program { script, node, ffmpeg: None, source: None });
+        options.program = Some(Program { script, node, ffmpeg: None, source: None, runtime: None });
     };
     let missing = World::with(None, |options| script(options, Some("/no/such/node".into())));
     assert!(soon(missing.run("say hi")).await.unwrap_err().has_code("no-node"));
@@ -148,35 +151,147 @@ async fn serve(file: Vec<u8>) -> String {
     url
 }
 
+fn pack(folder: &Path, what: &str) {
+    let mut tar = std::process::Command::new("tar");
+    let packed = tar.args(["-czf", "host.tar.gz", what]).current_dir(folder).status();
+    assert!(packed.unwrap().success());
+}
+
+/// Not the engine's own function: whoever publishes these files has another one.
+fn digest(file: &Path) -> String {
+    let sum = "require('crypto').createHash('sha256').update(require('fs').readFileSync(process.argv[1])).digest('hex')";
+    let sum = std::process::Command::new("node").args(["-p", sum]).arg(file).output().unwrap();
+    let digest = String::from_utf8(sum.stdout).unwrap().trim().to_owned();
+    assert_eq!(digest.len(), 64, "{}", String::from_utf8_lossy(&sum.stderr));
+    digest
+}
+
+/// A machine with little more than what downloads and unpacks.
+fn bare(folder: &Path) -> proc::Environment {
+    let here = proc::Environment::current();
+    #[cfg(windows)]
+    let path = {
+        let _ = folder;
+        PathBuf::from(here.get("SystemRoot").unwrap()).join("System32")
+    };
+    #[cfg(unix)]
+    let path = {
+        let (path, all) = (folder.join("programs"), here.get("PATH").unwrap().to_owned());
+        std::fs::create_dir_all(&path).unwrap();
+        for name in ["curl", "tar", "gzip"] {
+            let program = std::env::split_paths(&all).map(|folder| folder.join(name));
+            let program = program.into_iter().find(|program| program.is_file()).unwrap();
+            std::os::unix::fs::symlink(program, path.join(name)).unwrap();
+        }
+        path
+    };
+    let kept = ["SystemRoot", "TEMP"]
+        .iter()
+        .filter_map(|name| Some((std::ffi::OsString::from(name), here.get(name)?.to_owned())));
+    proc::Environment::from_vars(kept.chain([("PATH".into(), path.into_os_string())]))
+}
+
+/// What is published is this machine's own Node.js here.
+async fn node(folder: &Path) -> Runtime {
+    let node = std::process::Command::new("node").args(["-p", "process.execPath"]).output();
+    let node = String::from_utf8(node.unwrap().stdout).unwrap();
+    #[cfg(windows)]
+    let (file, member) = {
+        let _ = folder;
+        (PathBuf::from(node.trim()), None)
+    };
+    #[cfg(unix)]
+    let (file, member) = {
+        std::fs::create_dir_all(folder.join("node-v24-here/bin")).unwrap();
+        std::os::unix::fs::symlink(node.trim(), folder.join("node-v24-here/bin/node")).unwrap();
+        pack(folder, "node-v24-here");
+        (folder.join("host.tar.gz"), Some("node-v24-here/bin/node".to_owned()))
+    };
+    let url = serve(std::fs::read(&file).unwrap()).await;
+    let source = Source { url, digest: digest(&file) };
+    Runtime { name: "node-v24".into(), source, member }
+}
+
+#[tokio::test]
+async fn a_machine_without_node_gets_one_and_keeps_it() {
+    let folder = testkit::folder().unwrap();
+    let (runtime, environment) = (node(folder.path()).await, bare(folder.path()));
+    let with = |runtime: Runtime| {
+        World::with(Some(beside("tests/browsers/scripted-host.cjs")), |options| {
+            options.environments = proc::Environments::fixed(environment.clone());
+            options.data = folder.path().join("browser");
+            options.program.as_mut().unwrap().runtime = Some(runtime);
+        })
+    };
+    let data = folder.path().join("browser");
+    std::fs::create_dir_all(data.join("node-v22/bin")).unwrap();
+
+    let source = Source { digest: "0".repeat(64), ..runtime.source.clone() };
+    let wrong = with(Runtime { source, ..runtime.clone() });
+    let error = soon(wrong.run("say hi")).await.unwrap_err();
+    assert!(error.has_code("no-node") && error.message().contains("install Node.js"), "{error:?}");
+    assert!(!data.join("node-v24").exists() && data.join("node-v22").exists());
+
+    let world = with(runtime.clone());
+    assert_eq!(soon(world.run("say hello")).await.unwrap().value.as_str(), Some("hello"));
+    assert!(!data.join("node-v22").exists(), "only one is kept");
+
+    // The next engine has it already.
+    let source = Source { url: "http://127.0.0.1:9/".into(), ..runtime.source.clone() };
+    let next = with(Runtime { source, ..runtime });
+    assert_eq!(soon(next.run("say again")).await.unwrap().value.as_str(), Some("again"));
+}
+
+/// `cargo test -p browser -- --ignored published`, after changing its version.
+#[tokio::test]
+#[ignore = "downloads 60 MB from nodejs.org"]
+async fn the_published_node_runs_here() {
+    let folder = testkit::folder().unwrap();
+    let world = World::with(Some(beside("tests/browsers/scripted-host.cjs")), |options| {
+        options.environments = proc::Environments::fixed(bare(folder.path()));
+        options.program.as_mut().unwrap().runtime = Runtime::published();
+    });
+    let outcome = tokio::time::timeout(300 * SECOND, world.run("say hello")).await.unwrap();
+    assert_eq!(outcome.unwrap().value.as_str(), Some("hello"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_old_node_is_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = testkit::folder().unwrap();
+    let (runtime, environment) = (node(folder.path()).await, bare(folder.path()));
+    let old = folder.path().join("programs/node");
+    std::fs::write(&old, "#!/bin/sh\nexit 69\n").unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let world = World::with(Some(beside("tests/browsers/scripted-host.cjs")), |options| {
+        options.environments = proc::Environments::fixed(environment);
+        options.program.as_mut().unwrap().runtime = Some(runtime);
+    });
+    assert_eq!(soon(world.run("say hello")).await.unwrap().value.as_str(), Some("hello"));
+}
+
 #[tokio::test]
 async fn a_machine_without_the_program_gets_it_when_it_is_needed() {
     let folder = testkit::folder().unwrap();
     let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/browsers/scripted-host.cjs");
     std::fs::copy(from, folder.path().join("main.cjs")).unwrap();
-    let packed = std::process::Command::new("tar")
-        .args(["-czf", "host.tar.gz", "main.cjs"])
-        .current_dir(folder.path())
-        .status();
-    assert!(packed.unwrap().success());
+    pack(folder.path(), "main.cjs");
     let packed = std::fs::read(folder.path().join("host.tar.gz")).unwrap();
-    // Not the engine's own function: the script that publishes it has another one.
-    let sum =
-        "require('crypto').createHash('sha256').update(require('fs').readFileSync('host.tar.gz'))";
-    let sum = std::process::Command::new("node")
-        .args(["-p", &format!("{sum}.digest('hex')")])
-        .current_dir(folder.path())
-        .output()
-        .unwrap();
-    let digest = String::from_utf8(sum.stdout).unwrap().trim().to_owned();
-    assert_eq!(digest.len(), 64, "{}", String::from_utf8_lossy(&sum.stderr));
+    let digest = digest(&folder.path().join("host.tar.gz"));
     let url = serve(packed).await;
     let place = folder.path().join("engine/browser-host");
     std::fs::create_dir_all(place.parent().unwrap()).unwrap();
     let with = |digest: String| {
         let (script, source) = (place.join("main.cjs"), Source { url: url.clone(), digest });
         World::with(None, |options| {
-            options.program =
-                Some(Program { script, node: None, ffmpeg: None, source: Some(source) });
+            options.program = Some(Program {
+                script,
+                node: None,
+                ffmpeg: None,
+                source: Some(source),
+                runtime: None,
+            });
         })
     };
     let wrong = with("0".repeat(64));
