@@ -72,7 +72,7 @@ fn settle(db: &Transaction<'_>) -> Outcome<()> {
         params![now, doubt],
     )?;
     db.execute(
-        "UPDATE session SET running_since = NULL, completed_kind = 'interrupted',
+        "UPDATE session SET running_since = NULL, completed_kind = 'interrupted', completed_error = NULL,
                 completed_at = max(?1, coalesce(completed_at, 0) + 1), updated_at = ?1
          WHERE running_since IS NOT NULL",
         [now],

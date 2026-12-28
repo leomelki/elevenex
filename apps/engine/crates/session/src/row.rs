@@ -127,6 +127,8 @@ pub(crate) struct Facts {
     pub named: bool,
     pub paused: bool,
     pub completion: Option<Completion>,
+    /// Why the last turn failed, if it did.
+    pub failure: Option<String>,
     pub archived: bool,
     pub delegated: bool,
     /// It handed work to others, or still has to hear about some.
@@ -141,7 +143,8 @@ impl Facts {
                         selection, permission_mode, plan, started_at IS NOT NULL,
                         name IS NOT NULL, queue_paused, completed_at, completed_kind, seen_at,
                         archived_at IS NOT NULL, delegated_by IS NOT NULL,
-                        EXISTS (SELECT 1 FROM delegation WHERE caller_id = session.id)
+                        EXISTS (SELECT 1 FROM delegation WHERE caller_id = session.id),
+                        completed_error
                  FROM session WHERE id = ?1",
             )?
             .query_row([id.get()], |row| {
@@ -164,6 +167,7 @@ impl Facts {
                     archived: row.get(15)?,
                     delegated: row.get(16)?,
                     delegates: row.get(17)?,
+                    failure: row.get(18)?,
                 })
             })?)
     }

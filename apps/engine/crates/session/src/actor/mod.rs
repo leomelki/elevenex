@@ -250,6 +250,7 @@ impl Actor {
         };
         hub.joined(id, facts.task);
         let actor = Self {
+            error: facts.failure.as_deref().map(Into::into),
             publisher: Publisher::new(state, hub.limits.publish),
             relief: hub.limits.tail,
             news: facts.delegates && !facts.paused,
@@ -280,7 +281,6 @@ impl Actor {
             reported: harness::Settings::default(),
             quota: None,
             catalog: None,
-            error: None,
             change: None,
             changes: VecDeque::new(),
             rewrite: None,

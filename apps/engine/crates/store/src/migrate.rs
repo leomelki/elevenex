@@ -3,11 +3,14 @@ use rusqlite::{Connection, TransactionBehavior};
 
 /// Applied in order, each exactly once, tracked by `PRAGMA user_version`.
 /// Append only: a released entry never changes.
-const MIGRATIONS: &[&[&str]] = &[&[
-    include_str!("../schema/work.sql"),
-    include_str!("../schema/session.sql"),
-    include_str!("../schema/tools.sql"),
-]];
+const MIGRATIONS: &[&[&str]] = &[
+    &[
+        include_str!("../schema/work.sql"),
+        include_str!("../schema/session.sql"),
+        include_str!("../schema/tools.sql"),
+    ],
+    &[include_str!("../schema/2-failure.sql")],
+];
 
 pub fn run(connection: &mut Connection) -> Result<()> {
     let failed = "The Elevenex database could not be updated.";

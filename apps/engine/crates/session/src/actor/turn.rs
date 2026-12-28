@@ -474,7 +474,7 @@ impl Actor {
         let callers = self
             .write(move |db| {
                 rest(db, session, paused, true)?;
-                complete(db, session, completion)?;
+                complete(db, session, completion, &ended)?;
                 match ended {
                     // Background work will wake the agent; that is not the end.
                     Outcome::Done if busy => {
@@ -770,16 +770,22 @@ fn complete(
     db: &Transaction<'_>,
     session: SessionId,
     completion: Completion,
+    outcome: &Outcome,
 ) -> store::Outcome<()> {
+    let error = match outcome {
+        Outcome::Failed { message } => Some(message.as_str()),
+        _ => None,
+    };
     db.prepare_cached(
-        "UPDATE session SET completed_at = ?2, completed_kind = ?3, updated_at = ?2,
+        "UPDATE session SET completed_at = ?2, completed_kind = ?3, completed_error = ?5, updated_at = ?2,
                 seen_at = CASE WHEN ?4 THEN ?2 ELSE seen_at END WHERE id = ?1",
     )?
     .execute(params![
         session.get(),
         completion.at.0,
         completion.kind.as_str(),
-        completion.seen
+        completion.seen,
+        error
     ])?;
     Ok(())
 }

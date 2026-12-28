@@ -157,6 +157,21 @@ async fn an_agent_that_ignores_a_stop_can_be_ended() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn whoever_comes_later_learns_why_a_turn_failed() {
+    let world = World::new().await;
+    let (id, agent) = running(&world).await;
+    let message = "The limit of this plan is reached.";
+    agent.fails(message).await;
+    world.idle(id).await;
+    let world = world.crash().await;
+    let mut chat = world.sessions.watch(id).await.unwrap();
+    let now = until(&mut chat, |now| now.completion.is_some()).await;
+    assert_eq!(now.error.as_deref(), Some(message));
+    world.send(id, "Again").await;
+    until(&mut chat, |now| now.error.is_none()).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_agent_that_dies_fails_the_turn_and_keeps_the_queue() {
     let world = World::new().await;
     let (id, mut agent) = running(&world).await;
