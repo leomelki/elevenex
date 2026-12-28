@@ -116,7 +116,8 @@ impl Inner {
         let (Ok(answer), Ok(()), Ok(()), Ok(missing_tools)) = greeted else {
             return Err(self.why_not(shared, greeted).await);
         };
-        let greeting = Greeting::read(&answer)
+        let greeting = answer
+            .read::<Greeting>()
             .ok_or_else(|| start_error("It answered in a way this version does not know."))?;
         check_version(greeting.claude_code_version.as_deref())?;
         if greeting.is_signed_out() {

@@ -123,7 +123,7 @@ impl Shared {
 
     async fn deliver(&self, prompt: Prompt, steer: bool) -> Result<(), SendError> {
         let (receipt, received) = oneshot::channel();
-        let message = UserMessage::new(&prompt, steer);
+        let message = user_message(&prompt, steer);
         let id = prompt.id.clone();
         {
             let mut state = self.state.lock();
@@ -275,8 +275,8 @@ impl Shared {
         };
         // An agent that was waiting is running again.
         self.nudge.notify_one();
-        let response = json!({ "subtype": "success", "request_id": id });
-        let message = Answered { kind: "control_response", response: Success { response, answer } };
+        let response = Success { subtype: "success", request_id: id, response: answer };
+        let message = Answered { kind: "control_response", response };
         self.link.write(&message).await.map_err(|NotSent| stopped())
     }
 
@@ -338,54 +338,43 @@ fn finished() -> Error {
     Error::conflict("This has already finished.").code("work-finished")
 }
 
-/// A prompt as Claude Code reads it.
-#[derive(Serialize)]
-struct UserMessage {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    /// Kept by Claude Code in its receipts and its transcript.
-    uuid: Arc<str>,
-    session_id: &'static str,
-    parent_tool_use_id: Option<()>,
-    /// `next` joins a running turn between two steps without stopping it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    priority: Option<&'static str>,
-    message: Value,
-}
-impl UserMessage {
-    fn new(prompt: &Prompt, steer: bool) -> Self {
-        let text = json!({ "type": "text", "text": prompt.text });
-        let images = prompt.images.iter().map(|image| {
-            let source =
-                json!({ "type": "base64", "media_type": &*image.mime, "data": &*image.data });
-            json!({ "type": "image", "source": source })
-        });
-        // An empty text block is an error.
-        let text = (!prompt.text.is_empty()).then_some(text);
-        let content: Vec<Value> = text.into_iter().chain(images).collect();
-        Self {
-            kind: "user",
-            uuid: prompt.id.clone(),
-            session_id: "",
-            parent_tool_use_id: None,
-            priority: steer.then_some("next"),
-            message: json!({ "role": "user", "content": content }),
-        }
+/// Claude Code keeps the UUID in its receipts and transcript. Build the
+/// content once, since images can be several megabytes each.
+fn user_message(prompt: &Prompt, steer: bool) -> Value {
+    let mut message = json!({
+        "type": "user", "uuid": prompt.id, "session_id": "", "parent_tool_use_id": null,
+        "message": { "role": "user" }
+    });
+    if steer {
+        // Join the running turn between steps without stopping it.
+        message["priority"] = "next".into();
     }
+    let mut content = Vec::new();
+    // An empty text block is an error.
+    if !prompt.text.is_empty() {
+        content.push(json!({ "type": "text", "text": prompt.text }));
+    }
+    content.extend(prompt.images.iter().map(|image| {
+        json!({
+            "type": "image",
+            "source": { "type": "base64", "media_type": image.mime, "data": image.data }
+        })
+    }));
+    message["message"]["content"] = Value::Array(content);
+    message
 }
 
 #[derive(Serialize)]
-struct Answered {
+struct Answered<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
-    response: Success,
+    response: Success<'a>,
 }
 #[derive(Serialize)]
-struct Success {
-    #[serde(flatten)]
-    response: Value,
-    #[serde(rename = "response")]
-    answer: Json,
+struct Success<'a> {
+    subtype: &'static str,
+    request_id: &'a str,
+    response: Json,
 }
 
 /// What `session` holds. Dropping it ends the process.

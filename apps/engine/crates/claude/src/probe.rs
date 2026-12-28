@@ -127,9 +127,7 @@ impl Inner {
             let requests = [Some(json!({ "subtype": "initialize" })), also];
             let requests: Vec<Value> = requests.into_iter().flatten().collect();
             for (id, request) in requests.iter().enumerate() {
-                let id = id.to_string();
-                let line =
-                    json!({ "type": "control_request", "request_id": id, "request": request });
+                let line = crate::link::envelope(&id.to_string(), request);
                 write_json_line(&mut stdin, &line).await?;
             }
             let (mut answers, said) = answers(stdout, requests.len()).await?;
@@ -137,9 +135,10 @@ impl Inner {
             drop(stdin);
             let _ = child.stop(Duration::from_secs(2)).await;
             let more = if answers.len() > 1 { answers.pop() } else { None };
-            let greeting = answers.pop().as_ref().and_then(Greeting::read).ok_or_else(|| {
-                start_error(if said.is_empty() { words.text() } else { said }.as_str())
-            })?;
+            let greeting =
+                answers.pop().and_then(|answer| answer.read::<Greeting>()).ok_or_else(|| {
+                    start_error(if said.is_empty() { words.text() } else { said }.as_str())
+                })?;
             check_version(greeting.claude_code_version.as_deref())?;
             Ok((greeting, more))
         };

@@ -2,7 +2,7 @@
 //! that asking again rarely needs a process.
 
 use crate::live::Shared;
-use harness::{Catalog, Command, Json, Model};
+use harness::{Catalog, Command, Model};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
@@ -92,9 +92,6 @@ impl Defaults {
 }
 
 impl Greeting {
-    pub fn read(answer: &Json) -> Option<Self> {
-        answer.read()
-    }
     pub fn is_signed_out(&self) -> bool {
         let account = &self.account;
         let none =
@@ -126,20 +123,17 @@ impl Greeting {
         .collect()
     }
     fn commands(self) -> Vec<Command> {
-        commands(self.commands)
+        self.commands
+            .into_iter()
+            .map(|row| Command {
+                name: row.name,
+                description: base::clip(&row.description, 2000).text.to_owned(),
+                argument_hint: row.argument_hint.filter(|hint| !hint.is_empty()),
+                // Claude Code no longer tells commands and skills apart.
+                kind: if row.builtin == Some(true) { "builtin" } else { "skill" },
+            })
+            .collect()
     }
-}
-
-fn commands(rows: Vec<CommandRow>) -> Vec<Command> {
-    rows.into_iter()
-        .map(|row| Command {
-            name: row.name,
-            description: base::clip(&row.description, 2000).text.to_owned(),
-            argument_hint: row.argument_hint.filter(|hint| !hint.is_empty()),
-            // Claude Code no longer tells commands and skills apart.
-            kind: if row.builtin == Some(true) { "builtin" } else { "skill" },
-        })
-        .collect()
 }
 
 impl Known {

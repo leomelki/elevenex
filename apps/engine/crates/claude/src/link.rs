@@ -7,10 +7,7 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{
-    sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
-};
+use std::time::Duration;
 use tokio::{
     io::AsyncWriteExt,
     process::ChildStdin,
@@ -23,7 +20,6 @@ const PATIENCE: Duration = Duration::from_secs(30);
 pub struct Link {
     lines: mpsc::Sender<Outgoing>,
     waiting: Mutex<Waiting>,
-    next: AtomicU64,
 }
 
 enum Outgoing {
@@ -34,6 +30,7 @@ enum Outgoing {
 
 #[derive(Default)]
 struct Waiting {
+    next: u64,
     ended: bool,
     requests: FxHashMap<String, Waiter>,
 }
@@ -75,7 +72,7 @@ impl Link {
                 let _ = written.send(());
             }
         });
-        Self { lines, waiting: Mutex::default(), next: AtomicU64::new(1) }
+        Self { lines, waiting: Mutex::default() }
     }
 
     pub async fn write(&self, message: &impl Serialize) -> std::result::Result<(), NotSent> {
@@ -87,39 +84,29 @@ impl Link {
 
     /// Ask for something and wait for the answer.
     pub async fn ask(&self, request: Value) -> Result<Json> {
-        match self.reply(request, PATIENCE).await? {
-            Ok(answer) => Ok(answer),
-            Err(refusal) => {
-                let kind = match refusal.code.as_deref() {
-                    Some("not_found") => base::Kind::NotFound,
-                    _ => base::Kind::Invalid,
-                };
-                let message = base::clip(&refusal.message, 600).text.to_owned();
-                Err(Error::new(kind, message).code("agent-refused"))
-            }
-        }
-    }
-
-    async fn reply(&self, request: Value, patience: Duration) -> Result<Reply> {
         let (answered, answer) = oneshot::channel();
         let id = self.expect(Waiter::Caller(answered)).ok_or_else(stopped)?;
         // Forgets the request when the caller gives up.
         let _forget = Forget { link: self, id: &id };
-        self.write(&envelope(&id, request)).await.map_err(|NotSent| stopped())?;
-        match tokio::time::timeout(patience, answer).await {
-            Ok(Ok(reply)) => Ok(reply),
-            Ok(Err(_)) => Err(stopped()),
-            Err(_) => {
-                Err(Error::timeout("Claude Code did not answer in time.").code("agent-silent"))
-            }
-        }
+        self.write(&envelope(&id, &request)).await.map_err(|NotSent| stopped())?;
+        let reply = tokio::time::timeout(PATIENCE, answer).await.map_err(|_| {
+            Error::timeout("Claude Code did not answer in time.").code("agent-silent")
+        })?;
+        reply.map_err(|_| stopped())?.map_err(|refusal| {
+            let kind = match refusal.code.as_deref() {
+                Some("not_found") => base::Kind::NotFound,
+                _ => base::Kind::Invalid,
+            };
+            let message = base::clip(&refusal.message, 600).text.to_owned();
+            Error::new(kind, message).code("agent-refused")
+        })
     }
 
     /// Ask without waiting; the reader gets the answer. Skipped when the pipe
     /// is busy, since everything asked this way is asked again later.
     pub fn ask_for(&self, topic: Topic, request: Value) {
         let Some(id) = self.expect(Waiter::Reader(topic)) else { return };
-        let sent = line(&envelope(&id, request)).is_some_and(|line| {
+        let sent = line(&envelope(&id, &request)).is_some_and(|line| {
             self.lines.try_send(Outgoing::Line(line, oneshot::channel().0)).is_ok()
         });
         if !sent {
@@ -128,11 +115,12 @@ impl Link {
     }
 
     fn expect(&self, waiter: Waiter) -> Option<String> {
-        let id = format!("engine-{}", self.next.fetch_add(1, Ordering::Relaxed));
         let mut waiting = self.waiting.lock();
         if waiting.ended {
             return None;
         }
+        waiting.next += 1;
+        let id = format!("engine-{}", waiting.next);
         waiting.requests.insert(id.clone(), waiter);
         Some(id)
     }
@@ -174,7 +162,7 @@ pub fn stopped() -> Error {
     Error::unavailable("Claude Code is no longer running.").code("agent-stopped")
 }
 
-fn envelope(id: &str, request: Value) -> Value {
+pub fn envelope(id: &str, request: &Value) -> Value {
     json!({ "type": "control_request", "request_id": id, "request": request })
 }
 fn line(message: &impl Serialize) -> Option<Vec<u8>> {
