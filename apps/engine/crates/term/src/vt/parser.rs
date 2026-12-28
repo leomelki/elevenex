@@ -9,6 +9,9 @@ const STRING_LIMIT: usize = 64 * 1024;
 /// What the stream asks for. `at` is the absolute offset just after the bytes
 /// that caused the call.
 pub trait Act {
+    /// Signal detection can skip straight to ESC between sequences.
+    const ESCAPES_ONLY: bool = false;
+
     /// A run of printable ASCII.
     fn text(&mut self, run: &[u8], at: u64);
     fn print(&mut self, c: char, at: u64);
@@ -21,8 +24,9 @@ pub trait Act {
     fn dcs(&mut self, header: &[u8], payload: &[u8], at: u64);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum State {
+    #[default]
     Ground,
     Escape,
     EscapeIntermediate,
@@ -120,6 +124,7 @@ impl Csi {
     }
 }
 
+#[derive(Default)]
 pub struct Parser {
     state: State,
     /// Bytes consumed so far.
@@ -134,21 +139,6 @@ pub struct Parser {
     partial: Vec<u8>,
 }
 
-impl Default for Parser {
-    fn default() -> Self {
-        Self {
-            state: State::Ground,
-            at: 0,
-            begun: 0,
-            csi: Csi::default(),
-            header: Vec::new(),
-            string: Vec::new(),
-            too_long: false,
-            partial: Vec::new(),
-        }
-    }
-}
-
 impl Parser {
     pub fn at(&self) -> u64 {
         self.at
@@ -159,20 +149,19 @@ impl Parser {
         if self.is_ground() { self.at } else { self.begun }
     }
     /// Between sequences, where only an escape can change more than text.
-    pub fn is_ground(&self) -> bool {
+    fn is_ground(&self) -> bool {
         self.state == State::Ground && self.partial.is_empty()
     }
-    /// Count bytes that the caller knows to be plain text.
-    pub fn skip(&mut self, bytes: usize) {
-        debug_assert!(self.is_ground());
-        self.at += bytes as u64;
-    }
-
-    pub fn feed(&mut self, bytes: &[u8], act: &mut impl Act) {
+    pub fn feed<A: Act>(&mut self, bytes: &[u8], act: &mut A) {
         let mut rest = bytes;
         while let Some(&byte) = rest.first() {
             if self.is_ground() {
-                let run = rest.iter().position(|b| !matches!(b, 0x20..=0x7e)).unwrap_or(rest.len());
+                let end = if A::ESCAPES_ONLY {
+                    memchr::memchr(0x1b, rest)
+                } else {
+                    rest.iter().position(|b| !matches!(b, 0x20..=0x7e))
+                };
+                let run = end.unwrap_or(rest.len());
                 if run > 0 {
                     self.at += run as u64;
                     act.text(&rest[..run], self.at);
@@ -365,6 +354,8 @@ impl Parser {
     fn dcs_header(&mut self, byte: u8) {
         use State::*;
         match byte {
+            // No supported header needs more than a prefix, an intermediate and a final.
+            _ if self.header.len() >= 3 => self.state = DcsIgnore,
             0x40..=0x7e => {
                 self.header.push(byte);
                 self.state = DcsPayload;
@@ -502,5 +493,7 @@ mod tests {
         assert_eq!(parse(&[&many]).0.len(), 1);
         let long = [b"\x1b]52;c;".as_slice(), &vec![b'x'; STRING_LIMIT * 2], b"\x07ok"].concat();
         assert_eq!(parse(&[&long]).0, ["'ok"]);
+        let header = [b"\x1bP".as_slice(), &vec![b'$'; STRING_LIMIT], b"qm\x1b\\ok"].concat();
+        assert_eq!(parse(&[&header]).0, ["esc 0 \\", "'ok"]);
     }
 }

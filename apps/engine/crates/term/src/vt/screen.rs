@@ -167,7 +167,7 @@ pub struct Screen {
     pub(super) clusters: Table<Box<str>>,
     sweep_at: usize,
     conpty: Option<Conpty>,
-    parser: Option<Parser>,
+    parser: Parser,
 }
 
 impl Screen {
@@ -192,24 +192,23 @@ impl Screen {
             clusters: Table::new(),
             sweep_at: 8192,
             conpty,
-            parser: Some(Parser::default()),
+            parser: Parser::default(),
         }
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
         // The parser drives us, so it steps outside for the duration.
-        if let Some(mut parser) = self.parser.take() {
-            parser.feed(bytes, self);
-            self.parser = Some(parser);
-        }
+        let mut parser = std::mem::take(&mut self.parser);
+        parser.feed(bytes, self);
+        self.parser = parser;
     }
     /// Bytes consumed so far.
     pub fn at(&self) -> u64 {
-        self.parser.as_ref().map_or(0, Parser::at)
+        self.parser.at()
     }
     /// Offset up to which everything has taken effect. See [`Parser::settled`].
     pub fn settled(&self) -> u64 {
-        self.parser.as_ref().map_or(0, Parser::settled)
+        self.parser.settled()
     }
     pub fn size(&self) -> Size {
         Size { cols: self.normal.columns as u16, rows: self.normal.rows as u16 }

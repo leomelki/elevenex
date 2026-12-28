@@ -89,7 +89,7 @@ impl History {
         if excess > 0 {
             // Interpret in larger steps than are dropped.
             let step = excess.max(RAW / 4).min(self.raw.len());
-            self.catch_up(self.start + step as u64);
+            self.screen_at(self.start + step as u64);
             self.raw.drain(..step);
             self.start += step as u64;
             // The one in force at the start stays.
@@ -108,7 +108,7 @@ impl History {
         if self.sizes.len() > SIZES {
             // Views that far back will need a snapshot.
             if let Some((at, _)) = self.sizes.get(1).copied() {
-                self.catch_up(at);
+                self.screen_at(at);
             }
             self.drop_size();
         }
@@ -119,8 +119,8 @@ impl History {
         self.dropped += 1;
     }
 
-    /// Interpret output up to the absolute offset `to`.
-    fn catch_up(&mut self, to: u64) {
+    /// Interpret output up to `to`, which must not precede an earlier request.
+    pub fn screen_at(&mut self, to: u64) -> &Screen {
         let screen = self.screen.get_or_insert_with(|| {
             let size = self.sizes.front().map_or_else(Size::default, |(_, size)| *size);
             Box::new(Screen::new(size, self.rows_kept, self.conpty))
@@ -134,7 +134,7 @@ impl History {
                     self.screen_sizes += 1;
                     continue;
                 }
-                _ if at >= to => return,
+                _ if at >= to => return screen,
                 _ => {}
             }
             let until = next.map_or(to, |(from, _)| to.min(*from));
@@ -148,13 +148,6 @@ impl History {
     /// The screen after everything that was printed.
     pub fn screen(&mut self) -> &Screen {
         self.screen_at(self.end())
-    }
-    /// The screen when the output had reached `at`, which must not lie before
-    /// an offset asked for earlier.
-    pub fn screen_at(&mut self, at: u64) -> &Screen {
-        self.catch_up(at);
-        let Self { screen, rows_kept, conpty, .. } = self;
-        screen.get_or_insert_with(|| Box::new(Screen::new(Size::default(), *rows_kept, *conpty)))
     }
 
     /// Where a view is that has drawn everything before `at`.

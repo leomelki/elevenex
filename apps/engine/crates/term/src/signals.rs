@@ -48,23 +48,14 @@ impl Signals {
     }
 
     /// Signals in these bytes, each with the offset just after it.
-    pub fn feed(&mut self, mut bytes: &[u8]) -> Vec<(u64, Signal)> {
-        while !bytes.is_empty() {
-            if self.parser.is_ground() {
-                let text = memchr::memchr(0x1b, bytes).unwrap_or(bytes.len());
-                self.parser.skip(text);
-                bytes = &bytes[text..];
-            }
-            if let Some((first, rest)) = bytes.split_at_checked(1) {
-                self.parser.feed(first, &mut self.found);
-                bytes = rest;
-            }
-        }
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<(u64, Signal)> {
+        self.parser.feed(bytes, &mut self.found);
         std::mem::take(&mut self.found.signals)
     }
 }
 
 impl Act for Found {
+    const ESCAPES_ONLY: bool = true;
     fn text(&mut self, _: &[u8], _: u64) {}
     fn print(&mut self, _: char, _: u64) {}
     fn control(&mut self, _: u8, _: u64) {}
