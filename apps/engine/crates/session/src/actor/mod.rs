@@ -463,7 +463,7 @@ impl Actor {
             self.publisher.due(),
             self.idle_since.filter(|_| self.agent.is_ready()).map(|since| since + limits.idle),
             self.agent.until(),
-            self.stop.as_ref().filter(|stop| !stop.waiting.is_empty()).map(|stop| stop.until),
+            self.stop_deadline(),
             self.turn.as_ref().and_then(|turn| turn.until),
             self.given_until,
             self.comparing.map(|(_, until)| until),
@@ -485,8 +485,8 @@ impl Actor {
         if due(self.agent.until()) {
             self.kill("The agent did not exit in time.").await;
         }
-        if due(self.stop.as_ref().map(|stop| stop.until)) {
-            self.stop_overdue();
+        if due(self.stop_deadline()) {
+            self.stop_overdue().await;
         }
         if due(self.turn.as_ref().and_then(|turn| turn.until)) {
             self.turn_overdue().await;

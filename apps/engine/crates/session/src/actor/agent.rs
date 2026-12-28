@@ -330,8 +330,9 @@ impl Actor {
             let error = Error::conflict("This background work already finished.").code("work-over");
             return self.answer(reply, Err(error));
         };
+        let limit = self.hub.limits.send;
         self.calls.spawn(async move {
-            drop(reply.send(guarded(call(talk, id)).await.flatten()));
+            drop(reply.send(within(limit, guarded(call(talk, id))).await));
             Done::Nothing
         });
     }

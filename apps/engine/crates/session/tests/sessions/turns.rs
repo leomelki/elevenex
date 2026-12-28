@@ -430,6 +430,28 @@ async fn a_turn_ends_at_the_limit_a_person_set() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_turn_limit_holds_even_if_the_agent_ignores_or_refuses_the_stop() {
+    for refuses in [false, true] {
+        let world = World::new().await;
+        let limit = session::Preferences { turn_limit_hours: 1.0 };
+        world.sessions.save_preferences(limit, 0).await.unwrap();
+        let (id, mut agent) = running(&world).await;
+        world.sessions.send(id, queued("later")).await.unwrap();
+        pass(Duration::from_secs(3600)).await;
+        let Call::Interrupt(reply) = agent.next().await else { panic!() };
+        if refuses {
+            reply.send(Err(Error::conflict("Cannot stop."))).unwrap();
+        }
+        pass(world.limits.interrupt).await;
+        assert!(!agent.is_alive());
+        let now = world.idle(id).await;
+        assert_eq!(now.completion.unwrap().kind, CompletionKind::Failed);
+        assert!(now.error.as_deref().unwrap().contains("time limit"));
+        assert!(now.paused && now.queue.len() == 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_adapter_that_panics_fails_one_call() {
     let world = World::new().await;
     let (id, mut agent) = running(&world).await;
@@ -468,6 +490,13 @@ async fn background_work_can_be_stopped_while_it_runs() {
     agent.emit(Event::Work(vec![work])).await;
     let now = world.until(id, |now| !now.work.is_empty()).await;
     assert_eq!(now.commands(), 1);
+    let (late, ()) = tokio::join!(world.sessions.stop_work(id, "w"), async {
+        let Call::StopWork(_, reply) = agent.next().await else { panic!() };
+        pass(world.limits.send).await;
+        let _ = reply.send(Ok(()));
+    });
+    assert!(late.unwrap_err().has_code("agent-timeout"));
+    assert_eq!(world.sessions.snapshot(id).await.unwrap().commands(), 1);
     let (stopped, ()) = tokio::join!(world.sessions.stop_work(id, "w"), async {
         let Call::StopWork(work, reply) = agent.next().await else { panic!() };
         assert_eq!(&*work, "w");

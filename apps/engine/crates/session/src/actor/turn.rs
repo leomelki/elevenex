@@ -588,7 +588,7 @@ impl Actor {
     pub(super) fn stop_answered(&mut self, result: Result<()>) {
         if let Err(error) = result
             && self.turn.is_some()
-            && let Some(stop) = self.stop.take()
+            && let Some(stop) = self.stop.take_if(|stop| stop.why.is_none())
         {
             for reply in stop.waiting {
                 self.answer(reply, Err(error.duplicate()));
@@ -596,7 +596,17 @@ impl Actor {
         }
     }
 
-    pub(super) fn stop_overdue(&mut self) {
+    pub(super) fn stop_deadline(&self) -> Option<Instant> {
+        let stop = self.stop.as_ref()?;
+        // A time limit has no caller waiting to ask a second time.
+        (!stop.waiting.is_empty() || (stop.why.is_some() && self.agent.is_ready()))
+            .then_some(stop.until)
+    }
+
+    pub(super) async fn stop_overdue(&mut self) {
+        if self.stop.as_ref().is_some_and(|stop| stop.why.is_some()) && self.agent.is_ready() {
+            return self.kill("The agent exceeded the turn limit and did not stop.").await;
+        }
         let waiting = self.stop.as_mut().map(|stop| std::mem::take(&mut stop.waiting));
         for reply in waiting.into_iter().flatten() {
             let error = Error::timeout("The agent is still stopping. Stop again to end it.");
@@ -618,7 +628,9 @@ impl Actor {
             turn.until = None;
             let why = "The time limit for one turn was reached. Send a message to continue.";
             self.pause(!self.queue.is_empty()).await;
-            if self.stop.is_none() {
+            if let Some(stop) = &mut self.stop {
+                stop.why = Some(why.to_owned());
+            } else {
                 self.begin_stop(By::Person, Some(why.to_owned()), vec![]);
             }
         }
