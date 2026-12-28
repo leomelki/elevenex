@@ -2,6 +2,7 @@
 
 use crate::words;
 use base::{Error, Millis, Result};
+use harness::form::{Field, Input};
 use harness::{Answer, Ask, AskKind, Choice, Decision, Json, Question, tool};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json, value::RawValue};
@@ -196,7 +197,7 @@ fn elicitation(id: &str, request: Elicitation<'_>) -> Pending {
             }
             ("form", None, Some(schema)) => match fields(&schema, request.property_order) {
                 Some(fields) if !fields.is_empty() => {
-                    let questions = fields.iter().map(Field::question).collect();
+                    let questions = fields.iter().map(|field| field.question.clone()).collect();
                     (
                         AskKind::Questions { message, questions, blocking: true },
                         Form::Fields(fields),
@@ -220,26 +221,6 @@ fn elicitation(id: &str, request: Elicitation<'_>) -> Pending {
         };
     let ask = Ask { id: id.into(), at: Millis::now(), kind, call_id: None, agent_id: None };
     Pending { ask, reply }
-}
-
-/// One value a tool server asks for.
-struct Field {
-    id: String,
-    text: String,
-    required: bool,
-    value: Kind,
-}
-enum Kind {
-    Text,
-    Number,
-    Integer,
-    Bool,
-    One(Vec<Offer>),
-    Many(Vec<Offer>),
-}
-struct Offer {
-    label: String,
-    value: Value,
 }
 
 /// `None` if any part of the form cannot be shown as a list of questions.
@@ -274,108 +255,8 @@ fn fields(schema: &Value, order: Option<Vec<String>>) -> Option<Vec<Field>> {
     }
     names
         .into_iter()
-        .map(|name| Field::read(name, &properties[name], required.contains(&name.as_str())))
-        .collect()
-}
-
-impl Field {
-    fn read(id: &str, schema: &Value, required: bool) -> Option<Self> {
-        let value = match schema["type"].as_str()? {
-            "string" => match offers(schema)? {
-                offers if offers.is_empty() => Kind::Text,
-                offers => Kind::One(offers),
-            },
-            "number" => Kind::Number,
-            "integer" => Kind::Integer,
-            "boolean" => Kind::Bool,
-            "array" => Kind::Many(offers(&schema["items"]).filter(|offers| !offers.is_empty())?),
-            _ => return None,
-        };
-        let title = schema["title"].as_str().unwrap_or(id);
-        let text = match schema["description"].as_str() {
-            Some(description) if description != title => format!("{title}: {description}"),
-            _ => title.to_owned(),
-        };
-        Some(Self { id: id.to_owned(), text, required, value })
-    }
-
-    fn question(&self) -> Question {
-        let choice = |label: &str| Choice { label: label.to_owned(), detail: String::new() };
-        let choices = match &self.value {
-            Kind::Bool => vec![choice("Yes"), choice("No")],
-            Kind::One(offers) | Kind::Many(offers) => {
-                offers.iter().map(|offer| choice(&offer.label)).collect()
-            }
-            Kind::Text | Kind::Number | Kind::Integer => vec![],
-        };
-        Question {
-            id: self.id.clone(),
-            text: self.text.clone(),
-            multiple: matches!(self.value, Kind::Many(_)),
-            choices,
-        }
-    }
-
-    /// `None` when it was left empty.
-    fn answer(&self, given: &[String]) -> Result<Option<Value>> {
-        let given: Vec<&str> =
-            given.iter().map(|value| value.trim()).filter(|value| !value.is_empty()).collect();
-        let Some(first) = given.first() else {
-            if self.required {
-                return Err(Error::invalid(format!("Answer “{}” first.", self.text)));
-            }
-            return Ok(None);
-        };
-        let wrong = |wanted: &str| Error::invalid(format!("“{}” needs {wanted}.", self.text));
-        let pick = |offers: &[Offer], label: &str| {
-            let offer = offers.iter().find(|offer| offer.label == label);
-            offer.map(|offer| offer.value.clone()).ok_or_else(|| wrong("one of the choices"))
-        };
-        Ok(Some(match &self.value {
-            Kind::Text => json!(given.join("\n")),
-            Kind::Integer => json!(first.parse::<i64>().map_err(|_| wrong("a whole number"))?),
-            Kind::Number => {
-                let number = first.parse::<f64>().ok().filter(|number| number.is_finite());
-                json!(number.ok_or_else(|| wrong("a number"))?)
-            }
-            Kind::Bool => match first.to_ascii_lowercase().as_str() {
-                "yes" | "true" => json!(true),
-                "no" | "false" => json!(false),
-                _ => return Err(wrong("yes or no")),
-            },
-            Kind::One(offers) => pick(offers, first)?,
-            Kind::Many(offers) => {
-                given.iter().map(|label| pick(offers, label)).collect::<Result<Value>>()?
-            }
-        }))
-    }
-}
-
-/// The values a string may have, if they are listed. `None` for forms of
-/// listing we do not know.
-fn offers(schema: &Value) -> Option<Vec<Offer>> {
-    if let Some(values) = schema.get("enum") {
-        let names = schema.get("enumNames").and_then(Value::as_array);
-        return values
-            .as_array()?
-            .iter()
-            .enumerate()
-            .map(|(index, value)| {
-                let label = names.and_then(|names| names.get(index)?.as_str()).or(value.as_str())?;
-                Some(Offer { label: label.to_owned(), value: value.clone() })
-            })
-            .collect();
-    }
-    let Some(options) = schema.get("oneOf").or_else(|| schema.get("anyOf")) else {
-        return Some(vec![]);
-    };
-    options
-        .as_array()?
-        .iter()
-        .map(|option| {
-            let value = option.get("const")?;
-            let label = option["title"].as_str().or(value.as_str())?;
-            Some(Offer { label: label.to_owned(), value: value.clone() })
+        .map(|name| {
+            Field::read(name, &properties[name], required.contains(&name.as_str()), Input::Lines)
         })
         .collect()
 }
@@ -413,14 +294,7 @@ impl Pending {
                 deny(reason, "The user declined to answer.")
             }
             (Form::Fields(fields), Decision::Answers(answers)) => {
-                let mut content = Map::new();
-                for field in fields {
-                    let given = answers.iter().find(|answer| answer.question == field.id);
-                    let given = given.map(|answer| answer.values.as_slice()).unwrap_or_default();
-                    if let Some(value) = field.answer(given)? {
-                        content.insert(field.id.clone(), value);
-                    }
-                }
+                let content = harness::form::content(fields, answers)?;
                 json!({ "action": "accept", "content": content })
             }
             (Form::Consent, Decision::Approve { .. }) => {

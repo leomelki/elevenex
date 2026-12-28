@@ -294,7 +294,7 @@ impl Shape {
                 json!({ "action": "accept", "content": {}, "_meta": meta })
             }
             (Self::Server { fields, .. }, Decision::Answers(answers)) => {
-                let content = form::content(fields, |id| values(answers, id))?;
+                let content = harness::form::content(fields, answers)?;
                 json!({ "action": "accept", "content": content, "_meta": null })
             }
             (Self::Server { .. }, Decision::Decline | Decision::Deny { .. }) => {
