@@ -237,6 +237,10 @@ Window state is saved asynchronously in `window-state.json` in the Electron
 profile described under [data locations](#data-locations).
 Shift+Cmd+N on macOS, or Shift+Ctrl+N elsewhere, opens another window.
 
+**View → Toggle Developer Tools** inspects the focused window, in installed apps too.
+The shortcut is Option+Cmd+I on macOS and Ctrl+Shift+I elsewhere, where windows show
+no menu bar. Pages in the task browser and sign-in windows keep developer tools off.
+
 ### Window controls
 
 Windows are frameless and each route draws its own title strip. The buttons stay

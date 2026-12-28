@@ -163,7 +163,6 @@ function createWindow(launchSelection?: EnvironmentSelection | null, editorConte
       webSecurity: true,
       allowRunningInsecureContent: false,
       webviewTag: companion !== 'review',
-      devTools: !app.isPackaged,
     },
   });
   windowChrome.attach(window, chromeKind);
@@ -373,8 +372,7 @@ void app.whenReady().then(async () => {
     ] },
     { role: 'editMenu' },
     { label: 'View', submenu: [
-      { role: 'reload' },
-      ...(!app.isPackaged ? [{ role: 'toggleDevTools' as const }] : []),
+      { role: 'reload' }, { role: 'toggleDevTools' }, { type: 'separator' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'togglefullscreen' },
     ] },
     { role: 'windowMenu' },

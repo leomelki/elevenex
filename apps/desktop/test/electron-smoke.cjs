@@ -1,5 +1,6 @@
 const { createRequire } = require('node:module');
 const { execFileSync } = require('node:child_process');
+const { once } = require('node:events');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { dirname, join } = require('node:path');
 const assert = require('node:assert/strict');
@@ -317,6 +318,13 @@ void (async () => {
   assert.equal(await window.webContents.executeJavaScript('window.smokeThemeReady'), theme);
   await window.webContents.executeJavaScript('window.smokeUnsubscribe()');
   nativeTheme.themeSource = 'system';
+
+  const devTools = Menu.getApplicationMenu().items.find(item => item.label === 'View').submenu.items.find(item => item.role === 'toggledevtools');
+  for (const change of ['devtools-opened', 'devtools-closed']) {
+    const changed = once(window.webContents, change);
+    devTools.click({}, window, window.webContents);
+    await changed;
+  }
 
   const secondWindow = nextWindow();
   const newWindow = Menu.getApplicationMenu().items.find(item => item.label === 'File').submenu.items.find(item => item.label === 'New Window');
