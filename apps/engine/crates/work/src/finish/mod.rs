@@ -98,8 +98,10 @@ impl Work {
             row.check_project()?;
         }
         self.check_running(&row, because)?;
-        if let Because::Creator(creator) = because {
-            self.check_temporary(&row, *creator).await?;
+        if let Because::Creator(creator) = because
+            && (!row.temporary || row.created_by != Some(*creator) || row.state != State::Ready)
+        {
+            return Err(needs_person());
         }
         let turn = self.0.turn(id);
         // Preparing stops where it is.
@@ -121,6 +123,10 @@ impl Work {
     }
 
     async fn claim_alone(&self, id: TaskId, because: &Because) -> Result<bool> {
+        // A writer holding the task open can still save changes while we wait.
+        if let Because::Creator(creator) = because {
+            self.check_temporary(&self.row(id).await?, *creator).await?;
+        }
         let expected = because.clone();
         let write = self.0.store.write(move |db| {
             let row = Row::load(db, id)?;
@@ -134,7 +140,11 @@ impl Work {
                         return Ok(None);
                     }
                 }
-                Because::Creator(_) if !row.temporary || row.state != State::Ready => {
+                Because::Creator(_)
+                    if !row.temporary
+                        || row.state != State::Ready
+                        || row.finish_request.is_some() =>
+                {
                     return Err(needs_person().into());
                 }
                 _ => {}

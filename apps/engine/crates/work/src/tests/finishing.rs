@@ -308,6 +308,30 @@ async fn a_temporary_task_belongs_to_its_creator_until_a_person_keeps_it() {
 }
 
 #[tokio::test]
+async fn temporary_cleanup_checks_for_edits_after_the_last_writer_finishes() {
+    let world = World::new().await;
+    let (repo, _) = world.repo().await;
+    let creator = SessionId::from_row(7);
+    let new = NewTask { creator: Some(creator), temporary: true, ..new_task(repo, "Helper") };
+    let id = world.work.create_task(new).await.unwrap().id;
+    world.ready(id).await;
+    let folder = world.root(id).await;
+    let writing = world.work.hold(id).unwrap();
+    let last_save = async {
+        while world.work.hold(id).is_ok() {
+            tokio::task::yield_now().await;
+        }
+        write(&folder, "late.txt", "look at this");
+        drop(writing);
+    };
+    let close = world.work.finish_temporary(id, creator);
+    let (result, ()) =
+        tokio::time::timeout(SOON, async { tokio::join!(close, last_save) }).await.unwrap();
+    assert!(result.unwrap_err().has_code("local-changes"));
+    assert_eq!(world.ready(id).await.state, State::Ready);
+}
+
+#[tokio::test]
 async fn a_running_commit_is_not_interrupted() {
     let limits = crate::Limits {
         git_action: std::time::Duration::from_millis(100),
