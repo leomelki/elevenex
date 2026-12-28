@@ -48,7 +48,8 @@ for (const way of ['upload', 'download', 'damaged']) test(`a server without the 
   const root = await temporary(t), home = join(root, 'home'), bin = join(root, 'bin');
   await mkdir(home); await mkdir(bin);
   const packed = gzipSync(program), path = join(root, 'engine.gz');
-  await writeFile(path, way === 'damaged' ? packed.subarray(1) : packed);
+  // As long as it should be, because the server waits for every byte.
+  await writeFile(path, way === 'damaged' ? Buffer.from(packed).fill(0, 20, 30) : packed);
   // The server has the file from "the internet", or something else from there.
   await writeFile(join(bin, 'curl'), `#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\n${way === 'download' ? `cp '${path}' "$2"` : 'echo "<html>" > "$2"'}\n`);
   await chmod(join(bin, 'curl'), 0o755);
