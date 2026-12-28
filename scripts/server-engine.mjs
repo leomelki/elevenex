@@ -26,7 +26,7 @@ export async function buildServerEngine(root, target, { release = false, directo
   if (!platform) throw new Error(`There are no engines for ${target}. Use ${Object.keys(serverTargets).join(', ')}.`);
   let options = {};
   if (platform === 'linux') {
-    options = await muslEnvironment(join(root, 'apps/engine/target/musl'), arch);
+    options = await muslEnvironment(join(process.env['CARGO_TARGET_DIR'] ?? join(root, 'apps/engine/target'), 'musl'), arch);
     // It travels, and it waits more than it computes.
     Object.assign(options.env, release ? { CARGO_PROFILE_RELEASE_OPT_LEVEL: 's' } : { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_DEV_STRIP: 'symbols' });
   } else if (platform !== process.platform) throw new Error(`The engine for ${target} can only be built on that system.`);

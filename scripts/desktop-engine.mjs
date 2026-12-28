@@ -1,10 +1,12 @@
 import { execFile, spawn } from 'node:child_process';
 import { constants } from 'node:fs';
-import { access, copyFile, cp, mkdir, readdir, rename, rm, stat, symlink } from 'node:fs/promises';
+import { access, copyFile, cp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { gunzip, gzip } from 'node:zlib';
 import { buildAppHost } from './app-host.mjs';
 
 const execute = promisify(execFile);
@@ -95,16 +97,29 @@ async function linkAppHost(root, link) {
   } catch (error) { console.warn(`Agents cannot start apps with this engine. ${error.message}`); }
 }
 
-/** What electron-builder puts beside the app. `args` are its own. */
+/**
+ * What electron-builder puts beside the app. `args` are its own. A release has
+ * compiled the engine already: `ELEVENEX_PACKAGED_ENGINE` is that file, packed.
+ */
 export async function stagePackagedEngine(root, args) {
   const systems = { '--mac': 'darwin', '--linux': 'linux', '--win': 'win32' };
   if (args.some(arg => systems[arg] && systems[arg] !== process.platform))
     throw new Error('The engine is native code. Package the app on the system it is for.');
   const arch = ['arm64', 'x64'].find(arch => args.includes('--' + arch)) ?? process.arch;
-  const built = await compileEngine(root, { release: true, ...(arch === process.arch ? {} : { triple: triples[process.platform][arch] }) });
+  const ready = process.env['ELEVENEX_PACKAGED_ENGINE'];
+  const program = await (ready ? readFile(ready).then(promisify(gunzip))
+    : compileEngine(root, { release: true, ...(arch === process.arch ? {} : { triple: triples[process.platform][arch] }) }).then(path => readFile(path)));
   const directory = join(root, 'apps/desktop/.stage/packaged-engine');
   await rm(directory, { recursive: true, force: true });
   await mkdir(directory, { recursive: true });
-  await copyFile(built, join(directory, name));
+  await writeFile(join(directory, name), program, { mode: 0o755 });
   await cp(await buildAppHost(root, arch), join(directory, 'app-host'), { recursive: true });
+}
+
+// `node scripts/desktop-engine.mjs <file.gz>` compiles the engine of a release for this system.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const file = resolve(process.argv[2] ?? 'elevenex-engine.gz');
+  const program = await readFile(await compileEngine(fileURLToPath(new URL('../', import.meta.url)), { release: true }));
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, await promisify(gzip)(program));
 }
