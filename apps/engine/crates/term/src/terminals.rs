@@ -416,13 +416,12 @@ impl Terminals {
         let (me, cwd) = (self.clone(), cwd.to_owned());
         let old = replacing.cloned();
         let work = async move {
-            let environment = me.0.environments.login().await;
             let token = base::uuid();
             let owner = create.owner;
             let (kind, title, launch, integration) = match create.script {
                 Some(name) => {
                     let manager = scripts::manager_for(&cwd, &name).await?;
-                    let launch = shell::script(&environment, &manager, &name, &cwd).await?;
+                    let launch = shell::script(&me.0.environments, &manager, &name, &cwd).await?;
                     let command = format!("{manager} run {name}");
                     (
                         Kind::Script { name: name.clone(), command },
@@ -433,7 +432,7 @@ impl Terminals {
                 }
                 None => {
                     let shell = shell::interactive(
-                        &environment,
+                        &me.0.environments,
                         create.profile.as_ref(),
                         &cwd,
                         create.integration.unwrap_or(true),

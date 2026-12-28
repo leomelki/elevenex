@@ -212,11 +212,11 @@ impl Terminals {
             }
             return Ok(known.id);
         }
-        let environment = self.0.environments.login().await;
         let token = base::uuid();
         // An unknown program is a failed run, not a failed request: the agent
         // may repeat this and must get the same answer.
-        let plan = shell::for_agent(&environment, &program, &cwd, &token, &self.0.assets).await;
+        let plan =
+            shell::for_agent(&self.0.environments, &program, &cwd, &token, &self.0.assets).await;
         let title = title
             .and_then(|title| crate::signals::label(&title))
             .or_else(|| match &program {

@@ -28,6 +28,7 @@ impl Inner {
         if refresh {
             // A probe under way may still be asking the version before an
             // update.
+            self.cli.environments.refresh().await;
             self.catalogs.forget(&());
         }
         let inner = self.clone();
@@ -47,7 +48,7 @@ impl Inner {
     }
 
     async fn models(&self) -> Result<Catalog> {
-        let program = self.cli.find().await?;
+        let program = self.cli.find(None).await?;
         // Not a project, so that no project's settings apply.
         let settings = json!({ "subtype": "get_settings" });
         let folder = std::env::temp_dir();
@@ -67,7 +68,7 @@ impl Inner {
     }
 
     pub async fn commands(self: &Arc<Self>, cwd: PathBuf) -> Result<Vec<Command>> {
-        let environment = self.cli.environment().await;
+        let environment = self.cli.environments.at(Some(&cwd)).await;
         let config = Home::of(&environment, &cwd)?.folder;
         let (known, folder, place) = (self.known.clone(), cwd.clone(), config.clone());
         let found = crate::blocking(move || Ok(known.commands(&folder, &place))).await?;
@@ -76,7 +77,7 @@ impl Inner {
         }
         let (inner, folder) = (self.clone(), cwd.clone());
         let commands = self.commands.run(cwd, || async move {
-            let program = inner.cli.find().await?;
+            let program = inner.cli.find(Some(&folder)).await?;
             let (greeting, _) = inner.greet_once(&program, &folder, None).await?;
             let known = inner.known.clone();
             crate::blocking(move || Ok(known.learn_commands(&folder, &config, greeting))).await
@@ -90,7 +91,7 @@ impl Inner {
             is_error: Option<bool>,
             result: Option<String>,
         }
-        let program = self.cli.find().await?;
+        let program = self.cli.find(Some(&request.cwd)).await?;
         let model = request.model.as_deref().unwrap_or("haiku");
         let spec = program.one_shot(&request.cwd, model);
         let output = run_with_input(&spec, request.prompt.into(), 4 << 20, request.limit).await?;

@@ -22,7 +22,7 @@ const STARTING: Duration = Duration::from_secs(60);
 
 impl Inner {
     pub async fn start(&self, launch: Launch, events: Events) -> Result<Arc<dyn Conversation>> {
-        let program = self.cli.find().await?;
+        let program = self.cli.find(Some(&launch.cwd)).await?;
         let home = Home::of(&program.environment, &launch.cwd)?;
         let resume = match launch.saved.clone() {
             Some(saved) => self.resumable(saved, &home).await?,

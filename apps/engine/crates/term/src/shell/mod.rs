@@ -2,7 +2,7 @@
 
 use crate::{Program, pty::Launch};
 use base::{Context, Error, Kind, Result, clip};
-use proc::Environment;
+use proc::{Environment, Environments};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -114,7 +114,7 @@ impl Assets {
 /// The person's shell, or the one in their profile. `token` marks what the
 /// integration reports, so that other output cannot pretend to be it.
 pub async fn interactive(
-    environment: &Environment,
+    environments: &Environments,
     profile: Option<&Profile>,
     cwd: &Path,
     integrate: bool,
@@ -124,11 +124,15 @@ pub async fn interactive(
     if let Some(profile) = profile {
         profile.check()?;
     }
-    let mut vars = variables(environment, profile);
-    let program = match profile {
-        Some(profile) => find(environment, &profile.executable).await?,
-        None => default_shell(environment).await?,
+    let (environment, program) = match profile {
+        Some(profile) => find(environments, cwd, &profile.executable).await?,
+        None => {
+            let environment = environments.at(Some(cwd)).await;
+            let program = default_shell(&environment).await?;
+            (environment, program)
+        }
     };
+    let mut vars = variables(&environment, profile);
     let mut args: Vec<OsString> = Vec::new();
     if let Some(profile) = profile {
         args.extend(profile.login.then(|| "-l".into()));
@@ -171,14 +175,14 @@ fn integrated(
 
 /// Only an interactive shell gets the shell integration.
 pub async fn for_agent(
-    environment: &Environment,
+    environments: &Environments,
     program: &Program,
     cwd: &Path,
     token: &str,
     assets: &Assets,
 ) -> Result<Shell> {
-    let (program, args) = match program {
-        Program::Shell => return interactive(environment, None, cwd, true, token, assets).await,
+    let (environment, program, args) = match program {
+        Program::Shell => return interactive(environments, None, cwd, true, token, assets).await,
         Program::Line(line) if cfg!(windows) => {
             // Without this PowerShell reports 1 for every failure of a program
             // and prints what is not ASCII in the console's old encoding.
@@ -187,13 +191,17 @@ pub async fn for_agent(
                  if ($?) {{ exit 0 }} elseif ($LASTEXITCODE) {{ exit $LASTEXITCODE }} else {{ exit 1 }}"
             );
             let args = ["-NoLogo", "-NoProfile", "-Command", &script].map(OsString::from);
-            (windows_powershell(environment), args.to_vec())
+            let env = environments.at(Some(cwd)).await;
+            let shell = windows_powershell(&env);
+            (env, shell, args.to_vec())
         }
-        Program::Line(line) => ("/bin/sh".into(), vec!["-c".into(), line.into()]),
+        Program::Line(line) => {
+            (environments.at(Some(cwd)).await, "/bin/sh".into(), vec!["-c".into(), line.into()])
+        }
         Program::Vector(words) => {
             let (program, args) =
                 words.split_first().ok_or_else(|| Error::invalid("No program."))?;
-            let found = find(environment, program).await?;
+            let (environment, found) = find(environments, cwd, program).await?;
             let is_script = found.extension().is_some_and(|kind| {
                 kind.eq_ignore_ascii_case("cmd") || kind.eq_ignore_ascii_case("bat")
             });
@@ -207,29 +215,31 @@ pub async fn for_agent(
                 ))
                 .code("unsafe-argument"));
             }
-            (found, args.iter().map(Into::into).collect())
+            (environment, found, args.iter().map(Into::into).collect())
         }
     };
-    let vars = variables(environment, None);
+    let vars = variables(&environment, None);
     let launch = Launch { program, args, cwd: cwd.to_owned(), vars };
     Ok(Shell { launch, integration: Integration::Unsupported })
 }
 
 /// Run a script of the project's package manager.
 pub async fn script(
-    environment: &Environment,
+    environments: &Environments,
     manager: &str,
     name: &str,
     cwd: &Path,
 ) -> Result<Launch> {
-    let vars = variables(environment, None);
-    let (program, args) = if cfg!(windows) {
+    let (environment, program) =
+        find(environments, cwd, if cfg!(windows) { "cmd" } else { manager }).await?;
+    let vars = variables(&environment, None);
+    let args = if cfg!(windows) {
         // Package managers are batch files there. The name was checked to be
         // plain, so this line needs no quoting.
         let line = format!("chcp 65001 >nul & {manager} run {name}");
-        (find(environment, "cmd").await?, ["/d", "/s", "/c", &line].map(OsString::from).to_vec())
+        ["/d", "/s", "/c", &line].map(OsString::from).to_vec()
     } else {
-        (find(environment, manager).await?, ["run", name].map(OsString::from).to_vec())
+        ["run", name].map(OsString::from).to_vec()
     };
     Ok(Launch { program, args, cwd: cwd.to_owned(), vars })
 }
@@ -251,8 +261,6 @@ fn variables(environment: &Environment, profile: Option<&Profile>) -> BTreeMap<O
     ] {
         remove(&mut vars, stale);
     }
-    #[cfg(windows)]
-    add_new_programs(&mut vars);
     #[cfg(unix)]
     if !["LC_ALL", "LC_CTYPE", "LANG"].iter().any(|key| vars.contains_key(OsStr::new(key))) {
         // An app started from the Dock has none, and then nothing prints UTF-8.
@@ -283,28 +291,6 @@ fn remove(vars: &mut BTreeMap<OsString, OsString>, key: &str) {
     }
 }
 
-/// Whatever was installed since the engine started is on the `Path` in the
-/// registry, but not on ours.
-#[cfg(windows)]
-fn add_new_programs(vars: &mut BTreeMap<OsString, OsString>) {
-    // This happens to read the registry.
-    let registered = portable_pty::CommandBuilder::new("");
-    let Some(registered) = registered.get_env("Path") else { return };
-    let Some(path) = vars.iter_mut().find(|(name, _)| name.eq_ignore_ascii_case("path")) else {
-        return;
-    };
-    let mut folders: Vec<PathBuf> = std::env::split_paths(path.1).collect();
-    for folder in std::env::split_paths(registered) {
-        let known = |old: &PathBuf| old.as_os_str().eq_ignore_ascii_case(folder.as_os_str());
-        if folder.is_absolute() && !folders.iter().any(known) {
-            folders.push(folder);
-        }
-    }
-    if let Ok(joined) = std::env::join_paths(folders) {
-        *path.1 = joined;
-    }
-}
-
 async fn default_shell(environment: &Environment) -> Result<PathBuf> {
     if cfg!(windows) {
         return Ok(match environment.find("pwsh").await {
@@ -326,17 +312,26 @@ fn windows_powershell(environment: &Environment) -> PathBuf {
     root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe")
 }
 
-async fn find(environment: &Environment, program: &str) -> Result<PathBuf> {
+async fn find(
+    environments: &Environments,
+    cwd: &Path,
+    program: &str,
+) -> Result<(std::sync::Arc<Environment>, PathBuf)> {
     let path = Path::new(program);
     let found = if path.is_absolute() {
-        tokio::fs::metadata(path).await.is_ok_and(|file| file.is_file()).then(|| path.to_owned())
+        let environment = environments.at(Some(cwd)).await;
+        tokio::fs::metadata(path)
+            .await
+            .is_ok_and(|file| file.is_file())
+            .then(|| (environment, path.to_owned()))
     } else if path.components().count() > 1 {
         // It would depend on a directory, and there are several to choose from.
         None
     } else {
         // `find` adds the extension itself.
         let name = if cfg!(windows) { clip_extension(program) } else { program };
-        environment.find(name).await
+        let (environment, found) = environments.program(name, Some(cwd)).await;
+        found.map(|path| (environment, path))
     };
     found.ok_or_else(|| {
         let program = clip(program, 200).text;

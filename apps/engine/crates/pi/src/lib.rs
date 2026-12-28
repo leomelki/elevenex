@@ -20,7 +20,11 @@ use harness::{
 use parking_lot::RwLock;
 use proc::Environments;
 use process::{Session, Setup};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 pub struct Pi {
     info: Info,
@@ -55,17 +59,19 @@ impl Pi {
     }
 
     /// `None` when Pi is not installed.
-    async fn probe(environments: Environments, life: Life) -> Option<Probe> {
-        let environment = environments.login().await;
-        let program = environment.find("pi").await?;
-        Some(Probe { environment, program, life })
+    async fn probe(environments: Environments, life: Life, cwd: Option<&Path>) -> Option<Probe> {
+        let (environment, program) = environments.program("pi", cwd).await;
+        Some(Probe { environment, program: program?, life })
     }
-    async fn installed(&self) -> Result<Probe> {
-        let probe = Self::probe(self.environments.clone(), self.life.clone()).await;
+    async fn installed(&self, cwd: &Path) -> Result<Probe> {
+        let probe = Self::probe(self.environments.clone(), self.life.clone(), Some(cwd)).await;
         probe.ok_or_else(|| Error::unavailable(catalog::INSTALL).code("missing-program"))
     }
 
     async fn models(&self, refresh: bool) -> Result<Arc<Catalog>> {
+        if refresh {
+            self.environments.refresh().await;
+        }
         let known = self.catalog.read().clone();
         // Being signed out or missing is worth checking again each time.
         if let Some(known) = known.filter(|known| !refresh && known.unavailable.is_none()) {
@@ -73,7 +79,7 @@ impl Pi {
         }
         let (environments, life) = (self.environments.clone(), self.life.clone());
         let found = self.catalogs.run((), || async move {
-            let catalog = match Self::probe(environments, life).await {
+            let catalog = match Self::probe(environments, life, None).await {
                 Some(probe) => probe.catalog().await?,
                 None => {
                     Catalog { unavailable: Some(catalog::INSTALL.into()), ..Catalog::default() }
@@ -113,7 +119,7 @@ impl Harness for Pi {
 
     fn commands(&self, cwd: PathBuf) -> Later<'_, Result<Vec<Command>>> {
         Box::pin(async move {
-            let probe = self.installed().await?;
+            let probe = self.installed(&cwd).await?;
             let read = self
                 .commands
                 .run(cwd.clone(), || async move { probe.commands(&cwd).await.map(Arc::new) });
@@ -127,7 +133,7 @@ impl Harness for Pi {
                 let message = "Pi has neither a plan mode nor permission modes.";
                 return Err(Error::invalid(message).code("unsupported"));
             }
-            let Probe { environment, program, .. } = self.installed().await?;
+            let Probe { environment, program, .. } = self.installed(&launch.cwd).await?;
             let session = match &launch.saved {
                 Some(saved) => Session {
                     id: saved.native_id.clone(),
@@ -175,7 +181,7 @@ impl Harness for Pi {
 
     fn complete(&self, request: OneShot) -> Later<'_, Result<String>> {
         Box::pin(async move {
-            let probe = self.installed().await?;
+            let probe = self.installed(&request.cwd).await?;
             let model = match &request.model {
                 Some(model) => Some(model.clone()),
                 None => catalog::small_model(&*self.models(false).await?),

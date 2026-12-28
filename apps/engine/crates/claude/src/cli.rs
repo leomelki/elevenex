@@ -35,7 +35,7 @@ const INHERITED: [&str; 16] = [
 
 #[derive(Clone)]
 pub struct Cli {
-    environments: Environments,
+    pub environments: Environments,
     program: Option<PathBuf>,
 }
 
@@ -55,13 +55,12 @@ impl Cli {
     }
     /// Looked up every time, because it can be installed, moved or updated
     /// while the engine runs.
-    pub async fn find(&self) -> Result<Program> {
-        let environment = self.environment().await;
-        let path = match &self.program {
-            Some(program) => program.clone(),
-            None => environment.find("claude").await.ok_or_else(not_installed)?,
+    pub async fn find(&self, cwd: Option<&Path>) -> Result<Program> {
+        let (environment, path) = match &self.program {
+            Some(path) => (self.environments.at(cwd).await, Some(path.clone())),
+            None => self.environments.program("claude", cwd).await,
         };
-        Ok(Program { path, environment })
+        Ok(Program { path: path.ok_or_else(not_installed)?, environment })
     }
 }
 
