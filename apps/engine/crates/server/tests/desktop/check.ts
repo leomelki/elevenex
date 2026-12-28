@@ -241,10 +241,12 @@ assert.equal(git.files, 1);
 await eventually('the edit is announced', async () => news.some(change => change.git?.files === 1));
 const list = await ok('review', api.taskReviewList(scope, { taskId, comparison: 'uncommitted', requestId: randomUUID(), offset: 0 }));
 const exact = await ok('exact review', api.taskReviewList(scope, { taskId, comparison: 'uncommitted', requestId: randomUUID(), offset: 0, exact: true }));
-assert.deepEqual([exact.revision, exact.settling ?? false, exact.uncounted ?? 0], [list.revision, false, 0]);
+assert.deepEqual([exact.settling ?? false, exact.uncounted ?? 0], [false, 0]);
+// A list that still settles may get another revision, on a busy computer.
+if (!list.settling) assert.equal(exact.revision, list.revision);
 for (const comparison of ['last-commit', 'branch'] as const)
   await ok(comparison, api.taskReviewList(scope, { taskId, comparison, requestId: randomUUID(), offset: 0 }));
-await ok('review file', api.taskReviewFile(scope, { taskId, comparison: 'uncommitted', requestId: randomUUID(), offset: 0, revision: list.revision, path: 'edited.txt' }));
+await ok('review file', api.taskReviewFile(scope, { taskId, comparison: 'uncommitted', requestId: randomUUID(), offset: 0, revision: exact.revision, path: 'edited.txt' }));
 const selection = { includeUnstaged: true, excluded: [], includedSecrets: [] };
 const preview = await ok('commit preview', api.workspaceCommitPreview(scope, { taskId, ...selection, query: '' }));
 const commit = { taskId, type: 'commit', message: 'Edit', selection, revision: preview.revision } as const;
