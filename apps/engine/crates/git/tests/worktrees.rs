@@ -63,6 +63,21 @@ async fn creates_reuses_and_removes_a_worktree() {
 }
 
 #[tokio::test]
+async fn cleanup_does_not_claim_a_sibling_by_its_name() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    sandbox.run(&root, &["worktree", "add", "--quiet", "../task"]);
+    let worktree = sandbox.worktree(&sandbox.path("task")).await;
+    let repository = worktree.repository();
+    let sibling = sandbox.path("task.removed-1234abcd");
+    write(&sibling, "notes", "mine");
+    let turn = turn(repository).await;
+    repository.remove_worktree(&turn, &worktree, false).await.unwrap();
+    assert!(sandbox.life.close(Duration::from_secs(10)).await);
+    assert_eq!(read(&sibling, "notes"), "mine");
+}
+
+#[tokio::test]
 async fn follows_a_remote_branch() {
     let sandbox = Sandbox::new();
     let (_, root) = sandbox.cloned();

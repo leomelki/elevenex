@@ -243,7 +243,9 @@ impl Repository {
                 return Err(error);
             }
             repository.forget_worktree(&worktree.git_dir);
-            repository.repo.host.life.spawn_graceful(empty_trash(aside));
+            // A sibling with a similar name may belong to somebody else, or
+            // still be waiting for its own removal to succeed or roll back.
+            repository.repo.host.life.spawn_graceful(discard_folder(aside));
             Ok(())
         };
         self.repo.host.finish(work).await
@@ -403,35 +405,12 @@ impl Worktree {
     }
 }
 
-const TRASH: &str = ".removed-";
-
 /// Next to the worktree, so that moving there is instant and all or nothing.
 fn trash_name(root: &Path) -> PathBuf {
     let mut name = root.as_os_str().to_owned();
-    name.push(TRASH);
+    name.push(".removed-");
     name.push(base::hex_token(4));
     name.into()
-}
-
-/// Delete a removed worktree, and what an earlier engine did not finish.
-async fn empty_trash(aside: PathBuf) {
-    let work = blocking(move || {
-        let old: Vec<PathBuf> = std::fs::read_dir(aside.parent().unwrap_or(&aside))?
-            .flatten()
-            .filter(|entry| {
-                let name = entry.file_name();
-                let token = name.to_str().and_then(|name| name.rsplit_once(TRASH));
-                token.is_some_and(|(_, id)| {
-                    id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-            })
-            .map(|entry| entry.path())
-            .collect();
-        old.iter().try_for_each(|folder| remove_folder(folder)).map_err(Error::from)
-    });
-    if let Err(error) = work.await {
-        tracing::warn!(?error, "a removed worktree could not be deleted completely");
-    }
 }
 
 /// Virus scanners and closing programs hold files for a moment. Blocking.
