@@ -202,6 +202,7 @@ impl Repository {
         discard: bool,
     ) -> Result<()> {
         self.repo.turn.check(turn)?;
+        worktree.repo().turn.check(turn)?;
         let lead = "The worktree could not be removed.";
         if !worktree.is_linked() {
             return Err(Error::conflict("The repository's own checkout cannot be removed.")
@@ -221,11 +222,12 @@ impl Repository {
             let _turn = turn;
             // Reads end first: their working directory is the one to remove.
             let _alone = worktree.own.in_use.write().await;
-            let root = worktree.root.clone();
-            let aside = trash_name(&root);
+            let source = worktree.clone();
+            let aside = trash_name(&source.root);
             let to = aside.clone();
             blocking(move || {
-                move_to(&root, &to).map_err(|error| {
+                source.verify_location()?;
+                move_to(&source.root, &to).map_err(|error| {
                     Error::conflict(format!(
                         "{lead} Some of its files are open in another program."
                     ))

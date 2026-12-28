@@ -344,8 +344,24 @@ impl Worktree {
         args: impl IntoIterator<Item = A>,
         deadline: Duration,
     ) -> Result<Call> {
+        let worktree = self.clone();
+        blocking(move || worktree.verify_location()).await?;
         let call = Call::change(self.repo().toolchain.clone(), &self.root, deadline);
         self.without_new_monitor(self.contained(call).args(args)).await
+    }
+
+    /// A handle can outlive the checkout. The ceiling alone cannot stop a
+    /// replacement repository at the very same path from receiving a write.
+    pub(crate) fn verify_location(&self) -> Result<()> {
+        let layout = discover(&self.root)?;
+        if layout.root.as_ref() != Some(&self.root)
+            || layout.git_dir != self.git_dir
+            || layout.common != self.repo().common
+        {
+            return Err(Error::conflict("This folder is no longer the same checkout.")
+                .code("broken-worktree"));
+        }
+        Ok(())
     }
     /// If the checkout lost its `.git`, Git must fail rather than find and
     /// change a repository further up. `--git-dir` would prevent that too, but

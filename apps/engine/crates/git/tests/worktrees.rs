@@ -63,6 +63,27 @@ async fn creates_reuses_and_removes_a_worktree() {
 }
 
 #[tokio::test]
+async fn stale_handles_cannot_switch_or_remove_a_replacement_repository() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    sandbox.run(&root, &["worktree", "add", "--quiet", "../task"]);
+    let path = sandbox.path("task");
+    let worktree = sandbox.worktree(&path).await;
+    let repository = worktree.repository();
+    let turn = turn(repository).await;
+    std::fs::rename(&path, sandbox.path("away")).unwrap();
+    sandbox.repo("task");
+    write(&path, "important", "mine");
+    let tip = sandbox.commit_all(&path, "private work");
+    let switch = worktree.switch(&turn, Target::Commit(tip)).await;
+    let remove = repository.remove_worktree(&turn, &worktree, false).await;
+    assert!(remove.is_err(), "removed an unrelated repository");
+    assert!(switch.is_err());
+    assert_eq!(sandbox.run(&path, &["branch", "--show-current"]), "main");
+    assert_eq!(read(&path, "important"), "mine");
+}
+
+#[tokio::test]
 async fn cleanup_does_not_claim_a_sibling_by_its_name() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo("repo");
