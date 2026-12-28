@@ -66,6 +66,63 @@ async fn a_failed_or_panicking_write_undoes_only_itself() {
 }
 
 #[tokio::test]
+async fn a_rollback_of_the_whole_transaction_cannot_commit_later_failed_jobs() {
+    let (_dir, store) = open().await;
+    let (release, wait) = std::sync::mpsc::channel();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let holding = store.write(move |_| {
+        started.send(()).unwrap();
+        wait.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        Ok(())
+    });
+    tokio::pin!(holding);
+    futures_poll_once(holding.as_mut()).await;
+    ready.await.unwrap();
+    // Both writes now enter the next batch. A constraint can roll back all
+    // savepoints, just as a disk error can.
+    let abort = store.write(|db| {
+        add_project(db, "duplicate")?;
+        db.execute_batch("INSERT OR ROLLBACK INTO project (name, created_at, updated_at) VALUES ('duplicate', 0, 0)")?;
+        Ok(())
+    });
+    let later = store.write(|db| add_project(db, "later"));
+    tokio::pin!(abort, later);
+    futures_poll_once(abort.as_mut()).await;
+    futures_poll_once(later.as_mut()).await;
+    release.send(()).unwrap();
+    holding.await.unwrap();
+    assert!(abort.await.is_err());
+    let saved = later.await.is_ok();
+    assert_eq!(count(&store).await, i64::from(saved));
+}
+
+#[tokio::test]
+async fn cancelled_reads_still_count_while_their_queries_run() {
+    let (_dir, store) = open().await;
+    let (started, mut ready) = tokio::sync::mpsc::unbounded_channel();
+    let mut releases = Vec::new();
+    for _ in 0..4 {
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        releases.push(release);
+        let started = started.clone();
+        let read = store.read(move |_| {
+            started.send(()).unwrap();
+            let _ = wait.recv_timeout(std::time::Duration::from_secs(5));
+            Ok(())
+        });
+        tokio::pin!(read);
+        futures_poll_once(read.as_mut()).await;
+        ready.recv().await.unwrap();
+    }
+    let next = store.read(|_| Ok(()));
+    tokio::pin!(next);
+    let early = tokio::time::timeout(std::time::Duration::from_millis(100), next.as_mut()).await;
+    drop(releases);
+    assert!(early.is_err(), "a fifth query ran while four were still busy");
+    next.await.unwrap();
+}
+
+#[tokio::test]
 async fn duplicates_and_missing_rows_have_their_own_errors() {
     let (_dir, store) = open().await;
     store.write(|db| add_project(db, "Same")).await.unwrap();

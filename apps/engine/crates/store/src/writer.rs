@@ -74,6 +74,12 @@ fn isolated<T>(
             .execute_batch(statement)
             .context(Kind::Internal, "The database operation failed.")
     };
+    // SQLite can roll back the entire batch on a constraint or disk error.
+    // In autocommit mode RELEASE would commit the next job on its own, even
+    // though the batch's final COMMIT would report failure to every caller.
+    if transaction.is_autocommit() {
+        return Err(Error::internal("The database rolled back this batch of changes."));
+    }
     sql("SAVEPOINT caller")?;
     let outcome = match catch_unwind(AssertUnwindSafe(|| work(transaction))) {
         Ok(outcome) => outcome.map_err(Error::from),

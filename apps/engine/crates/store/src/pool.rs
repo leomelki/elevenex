@@ -1,7 +1,7 @@
 use crate::{Fault, Outcome};
 use base::{Context, Error, Kind, Result};
 use rusqlite::{Connection, OpenFlags};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use tokio::sync::Semaphore;
 
 /// Enough for the UI's parallel reads. SQLite reads take microseconds, so more
@@ -10,24 +10,34 @@ const READERS: usize = 4;
 
 pub struct Readers {
     path: PathBuf,
-    permits: Semaphore,
+    permits: Arc<Semaphore>,
     idle: parking_lot::Mutex<Vec<Connection>>,
 }
 
 impl Readers {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, permits: Semaphore::new(READERS), idle: parking_lot::Mutex::default() }
+        Self {
+            path,
+            permits: Arc::new(Semaphore::new(READERS)),
+            idle: parking_lot::Mutex::default(),
+        }
     }
 
-    pub async fn run<T, F>(self: &std::sync::Arc<Self>, work: F) -> Result<T>
+    pub async fn run<T, F>(self: &Arc<Self>, work: F) -> Result<T>
     where
         T: Send + 'static,
         F: FnOnce(&Connection) -> Outcome<T> + Send + 'static,
     {
-        let _permit =
-            self.permits.acquire().await.context(Kind::Unavailable, "The database is closed.")?;
+        let permit = self
+            .permits
+            .clone()
+            .acquire_owned()
+            .await
+            .context(Kind::Unavailable, "The database is closed.")?;
         let readers = self.clone();
         tokio::task::spawn_blocking(move || {
+            // Cancelling the caller cannot stop a query already on this thread.
+            let _permit = permit;
             let idle = readers.idle.lock().pop();
             let connection = match idle {
                 Some(connection) => connection,
