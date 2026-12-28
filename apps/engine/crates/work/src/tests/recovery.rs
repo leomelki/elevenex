@@ -72,6 +72,19 @@ async fn a_persons_own_checkout_is_used_only_with_consent_and_never_changed() {
 }
 
 #[tokio::test]
+async fn consent_to_use_a_checkout_does_not_follow_the_branch_to_another_folder() {
+    let world = World::new().await;
+    let (repo, root) = world.repo().await;
+    let task = world.on(repo, "Mine", StartWith::Branch("main".into())).await;
+    assert_eq!(world.failed(task.id).await.workspace_path.as_deref(), root.to_str());
+    world.git(&root, &["checkout", "--detach"]);
+    let other = world.path("other");
+    world.git(&root, &["worktree", "add", other.to_str().unwrap(), "main"]);
+    world.work.retry_task(task.id, with(Recovery::UseExisting)).await.unwrap();
+    assert_eq!(world.failed(task.id).await.workspace_path.as_deref(), other.to_str());
+}
+
+#[tokio::test]
 async fn one_more_checkout_than_the_limit_needs_a_person() {
     let world = World::with(Limits { checkouts: 1, ..Limits::default() }).await;
     let (repo, _) = world.repo().await;

@@ -63,9 +63,9 @@ pub(crate) struct Setup {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Allowed {
-    /// Work in the person's own checkout that has the branch.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub external: bool,
+    /// Only the checkout the person was shown. A branch can move elsewhere.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_path: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub over_limit: bool,
     /// Give up a folder that is not the task's checkout any more.

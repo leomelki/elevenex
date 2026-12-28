@@ -134,7 +134,7 @@ impl<'a> Attempt<'a> {
         if head.branch.as_ref() != Some(&branch) && worktree.operation().await?.is_none() {
             return Err(unreachable().into());
         }
-        if !self.row.setup.consent.external {
+        if self.row.setup.consent.external_path.as_ref() != Some(&path) {
             return Err(Issue::External { branch, path }.into());
         }
         self.claim().await?;

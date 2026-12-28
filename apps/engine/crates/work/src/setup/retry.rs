@@ -122,7 +122,11 @@ fn again(row: &Row, recovery: Option<&Recovery>, start: Option<Start>) -> Result
             _ => None,
         };
         match recovery {
-            Recovery::UseExisting => setup.consent.external = true,
+            Recovery::UseExisting => {
+                if let Some(crate::task::Issue::External { path, .. }) = &row.issue {
+                    setup.consent.external_path = Some(path.clone());
+                }
+            }
             Recovery::ExceedWorktreeLimit => setup.consent.over_limit = true,
             Recovery::NewWorkspace => setup.consent.leave_folder = true,
             Recovery::UseSavedRef { .. } => setup.consent.saved = commit(),
@@ -140,9 +144,7 @@ fn again(row: &Row, recovery: Option<&Recovery>, start: Option<Start>) -> Result
         }
     }
     if let Some(start) = start {
-        setup = Setup { start, ..setup };
-        setup.consent.saved = None;
-        setup.plan = None;
+        setup = Setup::new(start);
     }
     // Look at the remote again, unless a checkout is already being changed
     // for the commit that was decided.
