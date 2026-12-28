@@ -326,6 +326,7 @@ jobs:
         if: runner.os != 'Windows' || runner.environment == 'github-hosted'
         env:
           EXECUTABLE: apps/desktop/release/${{ matrix.executable }}
+          ELEVENEX_SERVER_ENGINES: ${{ inputs.release-tag != '' && format('{0}/server-engines', github.workspace) || '' }}
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             # Match the DEB installer's sandbox setup on hosts without user namespaces.
@@ -433,4 +434,6 @@ jobs:
         shell: bash --noprofile --norc -eo pipefail "{0}"
         run: pnpm --filter @elevenex/desktop... install --frozen-lockfile --ignore-scripts
       - name: Launch packaged desktop
+        env:
+          ELEVENEX_SERVER_ENGINES: ${{ inputs.release-tag != '' && 'expected' || '' }}
         run: node .github/scripts/smoke-packaged-desktop.cjs 'apps/desktop/release/win-unpacked/Elevenex Desktop.exe'
