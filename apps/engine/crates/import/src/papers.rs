@@ -1,12 +1,15 @@
 //! Files: the documents agents published, and what people attached to messages.
 
 use crate::earlier::{Paper, papers};
-use base::{Context, Error, Kind, Result, hex_token};
+use base::{Context, Kind, Result, hex_token};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use files::Digest;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 use store::{Connection, Outcome, Transaction, params};
 
 /// A revision whose files are in place already.
@@ -83,7 +86,7 @@ fn keep(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     let unfinished = path.with_file_name(format!("new-{}", hex_token(8)));
     let written = fs::write(&unfinished, bytes).and_then(|()| fs::rename(&unfinished, path));
-    written.context(Kind::Unavailable, "An earlier artefact could not be saved.")
+    written.context(Kind::Unavailable, "An earlier artefact or attachment could not be saved.")
 }
 
 pub fn insert(db: &Transaction<'_>, papers: Vec<Saved>, tasks: &FxHashSet<i64>) -> Outcome<usize> {
@@ -130,42 +133,70 @@ pub fn insert(db: &Transaction<'_>, papers: Vec<Saved>, tasks: &FxHashSet<i64>) 
     Ok(count)
 }
 
+#[derive(Default)]
+pub struct Attachments {
+    pub copied: usize,
+    pub unreadable: usize,
+}
+
 /// Copy the attachments of these conversations: `<conversation>/<id>/<name>` in
-/// both versions. The originals stay, because agents remember their paths. Blocking.
-pub fn attachments(from: &Path, to: &Path, talks: &FxHashSet<i64>) -> Result<usize> {
-    let failed = |error: io::Error| {
-        Error::unavailable("An attachment of an earlier message could not be copied.")
-            .source_error(error)
-    };
-    let mut count = 0;
+/// both versions. The originals stay, because agents remember their paths. What
+/// an attempt that was cut off has copied is there already. Blocking.
+pub fn attachments(from: &Path, to: &Path, talks: &FxHashSet<i64>) -> Result<Attachments> {
+    let mut found = Attachments::default();
     for talk in talks {
-        let from = from.join(talk.to_string());
-        for upload in entries(&from).map_err(failed)? {
-            for file in entries(&upload.path()).map_err(failed)? {
+        let talk = talk.to_string();
+        for upload in found.entries(&from.join(&talk)) {
+            let folder = to.join(&talk).join(upload.file_name());
+            for file in found.entries(&upload.path()) {
                 // What was still being uploaded has a hidden name.
                 let is_whole = !file.file_name().to_string_lossy().starts_with('.');
-                if !is_whole || !file.file_type().map_err(failed)?.is_file() {
+                if !is_whole || !file.file_type().is_ok_and(|kind| kind.is_file()) {
                     continue;
                 }
-                let folder = to.join(talk.to_string()).join(upload.file_name());
-                fs::create_dir_all(&folder).map_err(failed)?;
-                fs::copy(file.path(), folder.join(file.file_name())).map_err(failed)?;
-                count += 1;
+                let copy = folder.join(file.file_name());
+                let size = |of: io::Result<fs::Metadata>| of.ok().map(|known| known.len());
+                let copied = size(fs::metadata(&copy));
+                if copied.is_none() || copied != size(file.metadata()) {
+                    let Some(bytes) = found.readable(&file.path(), fs::read) else { continue };
+                    fs::create_dir_all(&folder).context(
+                        Kind::Unavailable,
+                        "The attachments folder could not be created.",
+                    )?;
+                    keep(&copy, &bytes)?;
+                }
+                found.copied += 1;
             }
         }
     }
-    Ok(count)
+    Ok(found)
 }
 
-/// Nothing for a folder that does not exist, or is a file.
-fn entries(folder: &Path) -> io::Result<Vec<fs::DirEntry>> {
-    match fs::read_dir(folder) {
-        Ok(entries) => entries.collect(),
-        Err(error)
-            if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) =>
-        {
-            Ok(Vec::new())
-        }
-        Err(error) => Err(error),
+impl Attachments {
+    /// One that cannot be read is no reason to leave everything else behind.
+    fn readable<T>(&mut self, path: &Path, read: fn(PathBuf) -> io::Result<T>) -> Option<T> {
+        let read = read(path.to_owned());
+        read.inspect_err(|error| {
+            tracing::warn!(%error, ?path, "an attachment of an earlier message was not read");
+            self.unreadable += 1;
+        })
+        .ok()
+    }
+
+    /// Nothing for a folder that does not exist, or is a file.
+    fn entries(&mut self, folder: &Path) -> Vec<fs::DirEntry> {
+        let entries = |folder| match fs::read_dir(folder) {
+            Ok(entries) => entries.collect(),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(Vec::new())
+            }
+            Err(error) => Err(error),
+        };
+        self.readable(folder, entries).unwrap_or_default()
     }
 }

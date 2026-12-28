@@ -127,6 +127,16 @@ pub struct Task {
     pub stage: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TalkKind {
+    /// Of a task.
+    Coding,
+    /// With the assistant that managed several tasks.
+    Assistant,
+    /// About one plan or one change, beside a conversation.
+    Aside,
+}
+
 pub struct Talk {
     pub id: i64,
     pub task: Option<i64>,
@@ -136,8 +146,7 @@ pub struct Talk {
     /// Where its saved history was started.
     pub cwd: Option<String>,
     pub name: Option<String>,
-    /// Of a task, and not of the assistant that managed several.
-    pub is_coding: bool,
+    pub kind: TalkKind,
     pub temporary: bool,
     pub archived: bool,
     /// Archived because its task was closed, or to come back when it is reopened.
@@ -322,7 +331,11 @@ impl Earlier {
                     .map_or_else(|| filled(row, "worktree_path"), |cwd| Ok(Some(cwd)))?,
                 with_task: is(row, "archived_by_task")?,
                 name: filled(row, "name")?,
-                is_coding: filled(row, "surface")?.is_none_or(|surface| surface == "session"),
+                kind: match filled(row, "surface")?.as_deref() {
+                    None | Some("session") => TalkKind::Coding,
+                    Some("agent" | "agent_query") => TalkKind::Assistant,
+                    Some(_) => TalkKind::Aside,
+                },
                 temporary: is(row, "is_temporary")?,
                 archived: text(row, "status")? == "archived",
                 plan: is(row, "plan_mode")?,

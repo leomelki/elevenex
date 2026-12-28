@@ -161,8 +161,12 @@ async fn bring(
     })
     .await?;
 
-    let mut report =
-        Report { from: folder.to_owned(), at: Millis::now().0, attachments, ..Report::default() };
+    let mut report = Report {
+        from: folder.to_owned(),
+        at: Millis::now().0,
+        attachments: attachments.copied,
+        ..Report::default()
+    };
     let write = store.write(move |new| {
         let sorted = talks::sort(&earlier);
         let mut talked_in: FxHashMap<i64, i64> = FxHashMap::default();
@@ -188,10 +192,12 @@ async fn bring(
         let of_other = sorted.kept.len() - report.conversations;
         let left = [
             ("conversations with the earlier assistant for several tasks", sorted.of_assistant),
+            ("side discussions of plans and changes", sorted.asides),
             ("conversations whose task was deleted", sorted.without_task + of_other),
             ("temporary conversations", sorted.temporary),
             ("conversations with agents that are not supported any more", sorted.unknown_agent),
             ("artefacts whose contents are damaged", damaged),
+            ("attachments that could not be read", attachments.unreadable),
         ];
         let left = left.into_iter().chain(earlier.dropped.iter().copied());
         report.left = left

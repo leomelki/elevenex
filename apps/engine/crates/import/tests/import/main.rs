@@ -243,6 +243,7 @@ async fn conversations_arrive_with_all_that_belongs_to_them() {
     old.talk(30, 1, None, json!({ "claude_session_id": "c-30" }));
     old.talk(31, 3, None, json!({ "surface": "agent" }));
     old.talk(32, 1, task(11), json!({ "is_temporary": 1 }));
+    old.talk(34, 1, task(11), json!({ "surface": "embedded_review_chat" }));
     old.talk(33, 1, task(11), json!({ "active_agent_provider": "retired-agent" }));
     old.add("scratchpad_sections", json!({ "project_id": 1, "name": "n", "content": "text", "created_at": at(0), "updated_at": at(0) }));
     old.stop();
@@ -255,6 +256,7 @@ async fn conversations_arrive_with_all_that_belongs_to_them() {
         left,
         [
             ("conversations with the earlier assistant for several tasks", 1),
+            ("side discussions of plans and changes", 1),
             ("conversations whose task was deleted", 1),
             ("temporary conversations", 1),
             ("conversations with agents that are not supported any more", 1),
@@ -316,9 +318,9 @@ async fn conversations_arrive_with_all_that_belongs_to_them() {
     let outside = column(&store, outside.into()).await;
     assert_eq!(outside, format!("Conversations outside of tasks finished {}", ms(29)));
 
-    // 33 stayed behind, and no new one is mistaken for it.
+    // 34 stayed behind, and no new one is mistaken for it.
     let next = "SELECT seq FROM sqlite_sequence WHERE name = 'session'";
-    assert_eq!(column(&store, next.into()).await, 33);
+    assert_eq!(column(&store, next.into()).await, 34);
 
     let presets: store::Setting<session::Presets> = store.setting("session.presets").await.unwrap();
     let names: Vec<_> = presets.value.presets.iter().map(|preset| &*preset.name).collect();
@@ -472,4 +474,58 @@ async fn a_file_that_is_no_database_does_not_stop_the_engine() {
     let report = Report::read(&store).await.unwrap().unwrap();
     assert!(report.failed.is_some());
     store.close().await;
+}
+
+/// Many attachments take longer than whoever starts the engine waits, so an
+/// attempt goes on where the last one was cut off. A file nobody can read is no
+/// reason to leave everything else behind.
+#[tokio::test(flavor = "multi_thread")]
+async fn attachments_are_copied_once_and_none_holds_up_the_rest() {
+    let mut old = Old::new(VERSIONS[2].1);
+    a_full_life(&old);
+    old.talk(20, 1, Some(11), json!({ "claude_session_id": "c-20" }));
+    let upload = old.path("data/chat-attachments/20/one");
+    fs::create_dir_all(&upload).unwrap();
+    for name in ["copied.txt", "cut-off.txt", "locked.txt"] {
+        fs::write(upload.join(name), "from before").unwrap();
+    }
+    let copies = old.path("engine/attachments/20/one");
+    fs::create_dir_all(&copies).unwrap();
+    // The first attempt got this far. A copy cannot be written a second time.
+    let copied = copies.join("copied.txt");
+    fs::write(&copied, "from before").unwrap();
+    let mut only_read = fs::metadata(&copied).unwrap().permissions();
+    only_read.set_readonly(true);
+    fs::set_permissions(&copied, only_read).unwrap();
+    fs::write(copies.join("cut-off.txt"), "from b").unwrap();
+    let _lock = out_of_reach(&upload.join("locked.txt"));
+    old.stop();
+
+    let store = old.take_over().await.unwrap();
+    let report = Report::read(&store).await.unwrap().unwrap();
+    assert_eq!((report.failed, report.projects, report.attachments), (None, 2, 2));
+    let left: Vec<_> = report.left.iter().map(|left| (left.what.as_str(), left.count)).collect();
+    assert_eq!(left, [("attachments that could not be read", 1)]);
+    assert_eq!(fs::read_to_string(copies.join("cut-off.txt")).unwrap(), "from before");
+    assert_eq!(fs::read_dir(&copies).unwrap().count(), 2);
+    store.close().await;
+    #[expect(clippy::permissions_set_readonly_false, reason = "it is about to be deleted")]
+    let writable = {
+        let mut permissions = fs::metadata(&copied).unwrap().permissions();
+        permissions.set_readonly(false);
+        permissions
+    };
+    fs::set_permissions(&copied, writable).unwrap();
+}
+
+/// Nobody can read the file for as long as the result exists.
+#[cfg(windows)]
+fn out_of_reach(file: &std::path::Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    fs::OpenOptions::new().read(true).share_mode(0).open(file).unwrap()
+}
+#[cfg(unix)]
+fn out_of_reach(file: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(file, fs::Permissions::from_mode(0)).unwrap();
 }

@@ -3,7 +3,7 @@
 
 use crate::{
     choices::Defaults,
-    earlier::{Earlier, HARNESSES, Talk},
+    earlier::{Earlier, HARNESSES, Talk, TalkKind},
     tasks::line,
 };
 use harness::Selection;
@@ -17,6 +17,7 @@ use store::{Outcome, Transaction, params};
 pub struct Sorted<'a> {
     pub kept: Vec<&'a Talk>,
     pub of_assistant: usize,
+    pub asides: usize,
     pub without_task: usize,
     pub temporary: usize,
     pub unknown_agent: usize,
@@ -27,8 +28,10 @@ pub fn sort<'a>(earlier: &'a Earlier) -> Sorted<'a> {
         earlier.tasks.iter().filter(|task| !task.is_other).map(|task| task.id).collect();
     let mut sorted = Sorted::default();
     for talk in &earlier.talks {
-        if !talk.is_coding {
+        if talk.kind == TalkKind::Assistant {
             sorted.of_assistant += 1;
+        } else if talk.kind == TalkKind::Aside {
+            sorted.asides += 1;
         } else if talk.temporary {
             sorted.temporary += 1;
         } else if !talk.task.is_some_and(|task| tasks.contains(&task)) {
