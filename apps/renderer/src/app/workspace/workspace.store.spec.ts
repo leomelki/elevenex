@@ -312,6 +312,33 @@ describe('what the engine tells', () => {
     expect([store.selected()?.sessionId, store.loading(), store.readings()]).toEqual([5, false, 2]);
   });
 
+  it('reads after a gap as soon as nothing else is being read, and again if that fails', async () => {
+    const { store, bridge, engine, start, followed, projects } = setup();
+    await start(); await followed();
+    // Somebody goes through the projects while the window hears of the gap.
+    const page = deferred<Awaited<ReturnType<BackendApi['workspaceTasks']>>>();
+    bridge.workspaceTasks.mockImplementationOnce(() => page.promise);
+    const going = store.selectProject('1');
+    await settle();
+    expect(store.loading()).toBe(true);
+    projects([{ ...project, name: 'Renamed' }]);
+    engine.announce({ reset: true });
+    page.resolve(engine.readTasks({ projectId: 1, state: 'active', limit: 50 }));
+    await going; TestBed.tick(); await settle();
+    expect(store.projects().map(item => item.name)).toEqual(['Renamed']);
+
+    vi.useFakeTimers();
+    projects([{ ...project, name: 'Renamed again' }]);
+    bridge.workspaceProjects.mockResolvedValueOnce({ ok: false, error: { code: 'transport', message: 'No connection.' } });
+    engine.announce({ projects: true });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(store.projects().map(item => item.name)).toEqual(['Renamed']);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(store.projects().map(item => item.name)).toEqual(['Renamed again']);
+    const reads = bridge.workspaceProjects.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(bridge.workspaceProjects.mock.calls).toHaveLength(reads);
+  });
   it('follows nothing while the window cannot be seen, and goes on where it was', async () => {
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
     const { store, bridge, engine, start, followed } = setup();

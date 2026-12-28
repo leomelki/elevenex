@@ -281,6 +281,8 @@ export class WorkspaceStore {
         if (next) void this.refresh();
       });
     });
+    // A gap that was heard of while something else was being read.
+    effect(() => { if (!this.loading() && !this.restoring()) untracked(() => void this.reread()); });
     // What the window shows is what it follows.
     effect(() => {
       const scope = this.scopeId(), task = this.taskSelection()?.taskId;
@@ -304,7 +306,7 @@ export class WorkspaceStore {
     inject(DestroyRef).onDestroy(() => {
       this.saveBeforeExit();
       this.taskOutbox.dispose(); this.sessionOutbox.dispose(); this.sessionCreation.dispose();
-      this.disposed = true; this.revision++; this.listRevision++;
+      this.disposed = true; this.revision++; this.listRevision++; clearTimeout(this.rereadTimer);
       for (const subject of [this.requestedPanel, this.terminalNews, this.appNews, this.taskNews]) subject.complete();
       this.follower.close(); this.stopBranchSearch();
     });
@@ -315,7 +317,7 @@ export class WorkspaceStore {
     const scope = this.scopeId();
     if (!scope || !this.valid(scope)) return;
     // Everything may be different. Names of projects are shown in many places.
-    if (change.reset || change.projects) void this.reread();
+    if (change.reset || change.projects) { this.unread++; void this.reread(); }
     if (change.activity) this.activity.set(change.activity);
     this.outline.apply(change);
     this.keepSelection(change);
@@ -464,11 +466,13 @@ export class WorkspaceStore {
       }
     }
     const saved = this.restoring() ? this.resumeContext : null;
+    const { unread } = this;
     const wanted = this.chosen() ?? (this.pendingTaskId() !== null ? { taskId: this.pendingTaskId()!, sessionId: null }
       : saved?.taskId ? { taskId: saved.taskId, sessionId: saved.sessionId } : this.closed() || this.selectedCreation() ? null : this.rememberedSession(this.activeProject()) ?? null);
     const done = await this.readWorkspace(scope, revision, wanted);
     if (!this.current(scope, revision)) return;
     if (done) {
+      if (this.unread === unread) this.unread = 0;
       const selected = this.chosen();
       if (saved && selected?.taskId === saved.taskId && this.panelOpen()) this.wideReview.set(!!saved.workspace?.wideReview);
       this.resumeContext = null; this.restoring.set(false); this.asOf.set(null);
@@ -478,11 +482,20 @@ export class WorkspaceStore {
     this.loading.set(false);
   }
 
+  /** Changes that the stream did not bring in full. It goes on behind them, so nobody
+   * tells of them again: they are owed until everything was read. */
+  private unread = 0;
+  private rereadTimer?: ReturnType<typeof setTimeout>;
   /** After a gap in the stream, without disturbing what the person does. */
   private async reread(): Promise<void> {
-    const scope = this.scopeId();
-    if (!scope || this.loading() || this.restoring()) return;
-    await this.readWorkspace(scope, this.revision, this.chosen() ?? (this.pendingTaskId() === null ? null : { taskId: this.pendingTaskId()!, sessionId: null }), true);
+    clearTimeout(this.rereadTimer);
+    const scope = this.scopeId(), { unread } = this;
+    if (!scope || !unread || this.loading() || this.restoring()) return;
+    const done = await this.readWorkspace(scope, this.revision, this.chosen() ?? (this.pendingTaskId() === null ? null : { taskId: this.pendingTaskId()!, sessionId: null }), true);
+    // A later change is being read already.
+    if (!this.valid(scope) || this.unread !== unread) return;
+    if (done) this.unread = 0;
+    else this.rereadTimer = setTimeout(() => void this.reread(), 5000);
   }
 
   /** Projects and tasks in one go. `wanted` is shown again if it still exists. */
