@@ -126,8 +126,11 @@ async fn a_refused_prompt_keeps_its_text_and_can_be_retried() {
     let world = World::new().await;
     let id = world.session().await;
     world.fake.refuse.lock().push_back(Some(Error::unavailable("Sign in to Fake first.")));
+    // Someone looks at it. Otherwise it is put away as soon as nothing is left to do,
+    // and only the reason beside the prompt is kept.
+    let mut chat = world.sessions.watch(id).await.unwrap();
     let receipt = world.send(id, "Important words").await;
-    let now = world.until(id, |now| !now.undelivered.is_empty()).await;
+    let now = crate::world::until(&mut chat, |now| !now.undelivered.is_empty()).await;
     assert_eq!(now.turn.phase, Phase::Idle);
     assert_eq!(now.undelivered[0].state, PromptState::Failed);
     assert_eq!(&*now.undelivered[0].prompt.text, "Important words");
