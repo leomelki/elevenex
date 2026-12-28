@@ -90,7 +90,8 @@ opt-level = 1
 debug = false
 
 [profile.release]
-lto = "fat"
+# "fat" takes 1.7 times as long, also when little changed, for a file 3 % smaller.
+lto = "thin"
 codegen-units = 1
 panic = "unwind"
 strip = "symbols"
