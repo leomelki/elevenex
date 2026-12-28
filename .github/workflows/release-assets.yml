@@ -19,8 +19,8 @@ on:
       - 'pnpm-workspace.yaml'
       - '.github/scripts/**'
       - '.github/workflows/release-assets.yml'
-      - '.github/workflows/reusable-build-*.yml'
-      - '.github/actions/setup-js/**'
+      - '.github/workflows/reusable-*.yml'
+      - '.github/actions/**'
   workflow_dispatch:
     inputs:
       pull_request:
@@ -71,6 +71,17 @@ jobs:
           script: |
             await require('./.github/scripts/resolve-release.cjs')({ github, context, core });
 
+  # `prepare` only lets a pull request through whose branch is in this repository,
+  # so everything here may run on our own runners.
+  checks:
+    needs: prepare
+    if: ${{ !cancelled() && (!inputs.pull_request || needs.prepare.result == 'success') }}
+    name: Check
+    uses: ./.github/workflows/reusable-check-desktop.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
+      allow-custom-runner: true
+
   build-engines:
     needs: prepare
     if: ${{ !cancelled() && (!inputs.pull_request || needs.prepare.result == 'success') }}
@@ -79,6 +90,15 @@ jobs:
     with:
       source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
       release-tag: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
+      allow-custom-runner: true
+
+  try-engines:
+    needs: [prepare, build-engines]
+    if: ${{ !cancelled() && needs.build-engines.result == 'success' }}
+    name: Try engines for servers
+    uses: ./.github/workflows/reusable-try-engines.yml
+    with:
+      source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
 
   # An app knows the exact engines that it brings to servers.
   build-desktop:
@@ -89,7 +109,7 @@ jobs:
     with:
       source-sha: ${{ needs.prepare.outputs.sha || github.sha }}
       release-tag: ${{ needs.prepare.outputs.tag || format('runtime-{0}', github.sha) }}
-      allow-custom-runner: ${{ !inputs.pull_request }}
+      allow-custom-runner: true
     secrets:
       APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
       APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
@@ -104,10 +124,12 @@ jobs:
     name: Publish release assets
     needs:
       - prepare
+      - checks
       - build-engines
+      - try-engines
       - build-desktop
     if: >-
-      ${{ !cancelled() && needs.build-engines.result == 'success' && needs.build-desktop.result == 'success'
+      ${{ !cancelled() && needs.checks.result == 'success' && needs.try-engines.result == 'success' && needs.build-desktop.result == 'success'
           && (!inputs.pull_request || needs.prepare.result == 'success') }}
     permissions:
       contents: write

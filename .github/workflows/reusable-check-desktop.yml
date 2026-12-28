@@ -1,0 +1,39 @@
+name: Reusable desktop checks
+
+on:
+  workflow_call:
+    inputs:
+      source-sha:
+        description: Exact commit to check
+        type: string
+        required: true
+      allow-custom-runner:
+        description: Whether this commit may run on runners of our own
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint and test desktop and renderer
+    runs-on: ${{ inputs.allow-custom-runner && vars.BUILD_RUNNER_LABEL || 'ubuntu-22.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-js
+      - run: node --test .github/scripts/*.test.cjs
+      - uses: actions/cache@v4
+        if: runner.environment == 'github-hosted'
+        with:
+          path: ${{ runner.temp }}/elevenex-electron
+          key: electron-ubuntu-22.04-${{ runner.arch }}-${{ hashFiles('apps/desktop/package.json') }}
+      - run: pnpm --filter @elevenex/desktop... --filter @elevenex/renderer... --filter @elevenex/browser-host... install --frozen-lockfile --ignore-scripts
+      - run: pnpm desktop:lint
+      - run: xvfb-run -a pnpm desktop:test
+        env:
+          electron_config_cache: ${{ runner.environment == 'github-hosted' && format('{0}/elevenex-electron', runner.temp) || '' }}
