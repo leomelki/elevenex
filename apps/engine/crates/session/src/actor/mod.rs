@@ -150,7 +150,7 @@ enum Done {
     Compared(u64),
     Sent(Arc<str>, Result<(), SendError>),
     Steered(Arc<str>, Result<(), SendError>),
-    Stopped(Result<()>),
+    Stopped(u64, Result<()>),
     Decided(Arc<str>, Result<()>, Reply<()>),
     Applied(Result<()>),
     Forked(Result<Saved>),
@@ -443,7 +443,11 @@ impl Actor {
             }
             Done::Sent(id, result) => self.sent(&id, result).await,
             Done::Steered(id, result) => self.steered(&id, result).await,
-            Done::Stopped(result) => self.stop_answered(result),
+            Done::Stopped(turn, result) => {
+                if turn == self.turns {
+                    self.stop_answered(result);
+                }
+            }
             Done::Decided(id, result, reply) => self.decided(&id, result, reply).await,
             Done::Applied(result) => self.applied(result).await,
             Done::Forked(saved) => self.forked(saved).await,

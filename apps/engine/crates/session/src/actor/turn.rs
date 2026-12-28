@@ -571,8 +571,15 @@ impl Actor {
 
     fn call_stop(&mut self) {
         if let Some(talk) = self.agent.talk().cloned() {
+            let (turn, limit) = (self.turns, self.hub.limits.interrupt);
             self.calls.spawn(async move {
-                Done::Stopped(guarded(async { talk.interrupt().await }).await.flatten())
+                // TurnEnded can precede this answer. Only a timely refusal
+                // for this turn matters, the actor owns the stop deadline.
+                let call = guarded(async { talk.interrupt().await });
+                match timeout(limit, call).await {
+                    Ok(result) => Done::Stopped(turn, result.flatten()),
+                    Err(_) => Done::Nothing,
+                }
             });
         }
     }

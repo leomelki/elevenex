@@ -96,6 +96,30 @@ async fn a_stop_that_races_completion_still_stops_what_comes_next() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_late_interrupt_refusal_cannot_cancel_the_next_stop() {
+    let world = World::new().await;
+    let (id, mut agent) = running(&world).await;
+    let (first, late) = tokio::join!(world.sessions.interrupt(id, By::Person), async {
+        let Call::Interrupt(reply) = agent.next().await else { panic!() };
+        agent.ends().await;
+        reply
+    });
+    first.unwrap();
+    world.send(id, "Again").await;
+    let prompt = agent.takes().await;
+    agent.starts(&prompt).await;
+    world.until(id, |now| now.turn.phase == Phase::Running).await;
+    let (second, ()) = tokio::join!(world.sessions.interrupt(id, By::Person), async {
+        let Call::Interrupt(reply) = agent.next().await else { panic!() };
+        let _ = late.send(Err(Error::conflict("Previous turn already ended.")));
+        settle().await;
+        reply.send(Ok(())).unwrap();
+        agent.emit(Event::TurnEnded { outcome: Outcome::Interrupted }).await;
+    });
+    second.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stop_before_the_agent_is_up_takes_the_prompt_back() {
     let world = World::new().await;
     let id = world.session().await;
@@ -354,13 +378,14 @@ async fn observers_see_the_checkout_before_and_after() {
     assert_eq!(*watcher.seen.lock(), [format!("before {}", receipt.id)]);
     let item = agent.starts(&prompt).await;
     agent.ends().await;
-    world.idle(id).await;
+    let first = world.idle(id).await.completion;
     settle().await;
     assert_eq!(watcher.seen.lock()[1], format!("after {} {item}", receipt.id));
     // A turn of its own is observed too, under a name of its own.
     agent.emit(Event::TurnStarted { prompt: None }).await;
     agent.says("The tests passed.").await;
     agent.ends().await;
+    world.until(id, |now| now.completion != first).await;
     settle().await;
     let seen = watcher.seen.lock();
     assert_eq!(seen.len(), 4);
