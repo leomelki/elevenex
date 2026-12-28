@@ -42,6 +42,47 @@ async fn a_project_is_made_from_folders_new_repositories_and_clones() {
 }
 
 #[tokio::test]
+async fn losing_the_reply_to_a_project_save_keeps_its_clone() {
+    let world = World::new().await;
+    let origin = world.folder("existing");
+    let folder = world.path("cloned");
+    let source = Source { clone: Some(origin.to_str().unwrap().into()), ..source(&folder) };
+    // Let cloning finish but hold back the database commit until the caller
+    // has left. The already queued save must own the clone until it settles.
+    let (release, wait) = std::sync::mpsc::channel();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let store = world.store.clone();
+    let writer = tokio::spawn(async move {
+        store
+            .write(move |_| {
+                started.send(()).unwrap();
+                wait.recv_timeout(super::world::SOON).unwrap();
+                Ok(())
+            })
+            .await
+            .unwrap();
+    });
+    ready.await.unwrap();
+    let save = world.create("Lost reply", vec![source]);
+    let cloned = async {
+        while !folder.join("a.txt").is_file() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    };
+    tokio::select! {
+        result = save => panic!("{result:?}"),
+        result = tokio::time::timeout(super::world::SOON, cloned) => result.unwrap(),
+    }
+    release.send(()).unwrap();
+    writer.await.unwrap();
+    world.store.write(|_| Ok(())).await.unwrap();
+    assert_eq!(world.count("SELECT count(*) FROM repo").await, 1);
+    assert!(world.work.close(super::world::SOON).await);
+    assert!(folder.join("a.txt").is_file());
+}
+
+#[tokio::test]
 async fn a_project_that_fails_leaves_nothing_behind() {
     let world = World::new().await;
     let existing = world.folder("existing");

@@ -119,36 +119,24 @@ impl Work {
         }
         // Not detached: cloning stops, and cleans up, when the caller goes away.
         let linked = source::prepare(self, new.sources).await?;
-        let (repositories, clones) = linked.into_parts();
-        let work = self.clone();
-        let saved = self.detached(async move {
-            let write = work.0.store.write(move |db| {
-                if !is_free(db, &name)? {
-                    return Err(name_taken(&name).into());
-                }
-                let now = Millis::now().0;
-                db.execute(
-                    "INSERT INTO project (name, appearance, image, created_at, updated_at)
+        self.save_linked(linked, move |db| {
+            if !is_free(db, &name)? {
+                return Err(name_taken(&name).into());
+            }
+            let now = Millis::now().0;
+            db.execute(
+                "INSERT INTO project (name, appearance, image, created_at, updated_at)
                      VALUES (?1, ?2, ?3, ?4, ?4)",
-                    params![
-                        name,
-                        new.appearance.to_stored()?,
-                        new.appearance.image.as_ref().and_then(Option::as_ref).map(Image::bytes),
-                        now
-                    ],
-                )?;
-                let id = ProjectId::from_row(db.last_insert_rowid());
-                for repository in &repositories {
-                    link(db, id, repository)?;
-                }
-                detail(db, id)
-            });
-            write.await
-        });
-        let detail = saved.await?;
-        clones.keep();
-        self.0.bus.publish(Topic::Projects);
-        Ok(detail)
+                params![
+                    name,
+                    new.appearance.to_stored()?,
+                    new.appearance.image.as_ref().and_then(Option::as_ref).map(Image::bytes),
+                    now
+                ],
+            )?;
+            Ok(ProjectId::from_row(db.last_insert_rowid()))
+        })
+        .await
     }
 
     /// In the order they were created. Instructions are left out.
@@ -235,22 +223,39 @@ impl Work {
     /// Link another folder to a project.
     pub async fn add_repository(&self, id: ProjectId, source: Source) -> Result<ProjectDetail> {
         self.0.store.read(move |db| check_active(db, id)).await?;
-        let (repositories, clones) = source::prepare(self, vec![source]).await?.into_parts();
+        let linked = source::prepare(self, vec![source]).await?;
+        self.save_linked(linked, move |db| {
+            check_active(db, id)?;
+            Ok(id)
+        })
+        .await
+    }
+
+    /// Once the write is queued it can outlive the caller. The same task must
+    /// own the clones until SQLite confirms whether the project owns them.
+    async fn save_linked(
+        &self,
+        linked: source::Prepared,
+        project: impl FnOnce(&Transaction<'_>) -> Outcome<ProjectId> + Send + 'static,
+    ) -> Result<ProjectDetail> {
+        let (repositories, clones) = linked.into_parts();
         let work = self.clone();
-        let saved = self.detached(async move {
+        let saved = self.0.life.spawn_graceful(async move {
             let write = work.0.store.write(move |db| {
-                check_active(db, id)?;
+                let id = project(db)?;
                 for repository in &repositories {
                     link(db, id, repository)?;
                 }
                 detail(db, id)
             });
-            write.await
+            let detail = write.await?;
+            clones.keep();
+            work.0.bus.publish(Topic::Projects);
+            Ok(detail)
         });
-        let detail = saved.await?;
-        clones.keep();
-        self.0.bus.publish(Topic::Projects);
-        Ok(detail)
+        saved
+            .await
+            .map_err(|error| Error::internal("Saving the project stopped.").source_error(error))?
     }
 
     /// The branch new tasks of a repository start from. `None` leaves it to the
