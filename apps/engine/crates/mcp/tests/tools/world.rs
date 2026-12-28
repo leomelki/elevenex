@@ -171,7 +171,7 @@ impl World {
             workplace,
             changes: Arc::new(Nothing),
             media: Arc::new(Nothing),
-            uploads: dir.join("uploads"),
+            uploads: vec![dir.join("uploads")],
             limits: chat::Limits::default(),
         });
         work.start(Hooks {
