@@ -203,7 +203,7 @@ impl Chat {
         session: SessionId,
         command: Command,
     ) -> Result<Reply> {
-        let sessions = &self.context().sessions;
+        let sessions = &self.0.options.sessions;
         let now = sessions.snapshot(session).await?;
         if now.task != task {
             return Err(
@@ -314,7 +314,7 @@ impl Chat {
         {
             return Err(Error::invalid("Invalid conversation delivery ID."));
         }
-        let can = self.context().harness(&now.harness)?.info().can;
+        let can = self.0.options.harness(&now.harness)?.info().can;
         let images = if can.images { self.uploaded(now.session, &text).await? } else { vec![] };
         let mentions = self.mentions(now.session, mentioned).await?;
         Ok(Draft {
@@ -332,11 +332,11 @@ impl Chat {
 
     /// Pictures among the files that a message names, for the agent to see.
     async fn uploaded(&self, session: SessionId, text: &str) -> Result<Vec<PromptImage>> {
-        let shown = Shown::named(text, &[], &self.context().uploads);
+        let shown = Shown::named(text, &[], &self.0.options.uploads);
         let mut images = Vec::new();
         for path in shown.images() {
             let Source::Path(path) = path else { continue };
-            let file = self.context().media.open(session, path).await?;
+            let file = self.0.options.media.open(session, path).await?;
             if file.content_type.starts_with("image/") {
                 let data = BASE64_STANDARD.encode(&file.bytes).into();
                 images.push(PromptImage { mime: file.content_type.into(), data });
@@ -348,10 +348,10 @@ impl Chat {
     /// Send, and say how it went if that is known soon. A message that waits
     /// behind others is safe with the engine, so there is nothing to wait for.
     async fn send(&self, session: SessionId, draft: Draft) -> Result<()> {
-        let sessions = &self.context().sessions;
+        let sessions = &self.0.options.sessions;
         let mut live = sessions.watch(session).await?;
         let receipt = sessions.send(session, draft).await?;
-        let outcome = tokio::time::timeout(self.context().limits.delivery, async {
+        let outcome = tokio::time::timeout(self.0.options.limits.delivery, async {
             loop {
                 let now = live.snapshot()?;
                 match self.progress(&now, &receipt.id).await? {
@@ -399,7 +399,7 @@ impl Chat {
             return Ok(if held { PromptState::Queued } else { PromptState::Pending });
         }
         // The snapshot can lag a receipt, even while the prompt is in flight.
-        let receipt = self.context().sessions.receipt(id).await?;
+        let receipt = self.0.options.sessions.receipt(id).await?;
         Ok(receipt
             .map(|receipt| receipt.state)
             .filter(|state| state.settled())
@@ -413,7 +413,7 @@ impl Chat {
         session: SessionId,
         delivery_id: String,
     ) -> Result<Delivery> {
-        let sessions = &self.context().sessions;
+        let sessions = &self.0.options.sessions;
         let receipt = sessions.receipt(&delivery_id).await?;
         let status = match receipt.filter(|receipt| receipt.session == session) {
             None => None,

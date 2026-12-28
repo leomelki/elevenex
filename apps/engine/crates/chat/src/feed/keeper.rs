@@ -10,8 +10,8 @@ use super::{Feed, Refresh, Setting, Status, model::Running};
 use crate::{
     changes::TurnChanges,
     command::is_delivery_id,
-    context::Context,
-    state::{self, Agents, Family, Inputs, Progress, Signal},
+    context::{Catalogs, Context},
+    state::{self, Agents, Family, Inputs, Progress},
 };
 use base::{Error, Result, SessionId, Topic, digest_hex};
 use harness::{Body, Harness, Saved, Timeline};
@@ -36,7 +36,7 @@ struct Keeper {
     feed: Arc<Feed>,
     live: Live,
     bus: base::Feed,
-    catalogs: watch::Receiver<()>,
+    catalogs: watch::Receiver<Catalogs>,
     users: watch::Receiver<usize>,
     asks: mpsc::Receiver<Refresh>,
     chores: JoinSet<Done>,
@@ -66,25 +66,11 @@ struct Keeper {
     relate_again: bool,
     /// When to look at what delegates are doing.
     look: Option<Instant>,
-    signals: Vec<Signal>,
     agents: Agents,
     settled: Option<String>,
     /// Names the history shown.
     token: Option<String>,
-    /// Since when nobody reads.
-    unused: Option<Instant>,
     announced: u64,
-}
-
-enum Event {
-    Changed(Result<()>),
-    Done(Box<Result<Done, JoinError>>),
-    Asked(Refresh),
-    Topic(Option<Topic>),
-    Catalogs,
-    Look,
-    Users,
-    Unused,
 }
 
 enum Done {
@@ -105,37 +91,32 @@ struct History {
     changes: TurnChanges,
 }
 
-/// Run until nobody has read for a while, or the conversation is over. `retire`
-/// takes the feed out of the registry, unless someone has just come back.
-pub async fn start(
-    context: Arc<Context>,
-    mut ending: Ending,
-    asks: mpsc::Receiver<Refresh>,
-    retire: impl Fn(&Arc<Feed>) -> bool,
-) {
-    let kept = match Keeper::load(context, ending.feed.clone(), asks).await {
-        Ok(mut keeper) => keeper.run(&retire).await,
-        Err(error) => Err(error),
-    };
-    ending.error = kept.err();
-}
-
 /// Tells readers that nothing more will come. Made before the keeper, so that
 /// they hear of it even if the engine stops and drops the keeper half-way or
 /// never runs it.
 pub struct Ending {
+    context: Arc<Context>,
     feed: Arc<Feed>,
     error: Option<Error>,
 }
 impl Ending {
-    pub fn new(feed: Arc<Feed>) -> Self {
-        Self { feed, error: None }
+    pub fn new(context: Arc<Context>, feed: Arc<Feed>) -> Self {
+        Self { context, feed, error: None }
+    }
+
+    pub async fn run(mut self, asks: mpsc::Receiver<Refresh>) {
+        let keeper = Keeper::load(self.context.clone(), self.feed.clone(), asks).await;
+        self.error = match keeper {
+            Ok(mut keeper) => keeper.run().await.err(),
+            Err(error) => Some(error),
+        };
     }
 }
 impl Drop for Ending {
     fn drop(&mut self) {
         let error = self.error.take().unwrap_or_else(super::gone);
         self.feed.status.send_replace(Status::Over(Arc::new(error)));
+        self.context.retire(&self.feed);
     }
 }
 
@@ -147,21 +128,21 @@ impl Keeper {
     ) -> Result<Self> {
         let id = feed.session;
         // Before the first look, so that nothing falls in between.
-        let (bus, catalogs) = (context.bus.subscribe(), context.catalogs.news());
-        let mut live = context.sessions.watch(id).await?;
+        let (bus, catalogs) = (context.options.bus.subscribe(), context.catalogs.subscribe());
+        let mut live = context.options.sessions.watch(id).await?;
         let snapshot = live.snapshot()?;
-        let harness = context.harness(&snapshot.harness)?.clone();
+        let harness = context.options.harness(&snapshot.harness)?.clone();
         let (history, presets, family) = tokio::join!(
             read_history(context.clone(), id, live.clone(), None),
             read_presets(context.clone()),
-            Family::read(&context.sessions, id),
+            Family::read(&context.options.sessions, id),
         );
         let history = history?;
         // Where it is saved says where it takes place. A new one is not saved.
         let root = match &history.saved {
             Some(saved) => saved.cwd.clone(),
             None => {
-                let place = context.workplace.place(snapshot.task).await;
+                let place = context.options.workplace.place(snapshot.task).await;
                 place.map(|place| place.cwd).unwrap_or_default()
             }
         };
@@ -194,11 +175,9 @@ impl Keeper {
             relating: false,
             relate_again: false,
             look: None,
-            signals: vec![],
             agents: Agents::default(),
             settled: None,
             token: None,
-            unused: None,
             announced: 0,
             context,
             feed,
@@ -209,68 +188,60 @@ impl Keeper {
         Ok(keeper)
     }
 
-    async fn run(&mut self, retire: &impl Fn(&Arc<Feed>) -> bool) -> Result<()> {
-        loop {
-            self.announce();
-            match self.next().await {
-                Event::Changed(changed) => {
-                    changed?;
-                    self.follow()?;
-                }
-                Event::Done(done) => self.finished(*done)?,
-                Event::Asked(reply) => {
-                    self.waiting_next.push(reply);
-                    self.read_history();
-                }
-                Event::Topic(topic) => self.heard(topic),
-                Event::Catalogs => self.refresh(),
-                Event::Look => {
-                    self.look = None;
-                    let (sessions, ids) = (self.context.sessions.clone(), self.family.running());
-                    self.chores
-                        .spawn(async move { Done::Progress(Family::look(&sessions, ids).await) });
-                }
-                Event::Users => {}
-                Event::Unused => {
-                    if retire(&self.feed) {
-                        return Ok(());
-                    }
-                    self.unused = None;
-                }
-            }
-        }
-    }
-
-    async fn next(&mut self) -> Event {
-        let used = *self.users.borrow_and_update() > 0;
-        let since = if used { None } else { Some(*self.unused.get_or_insert_with(Instant::now)) };
-        self.unused = since;
-        let unused = since.map(|since| since + self.context.limits.linger);
+    async fn run(&mut self) -> Result<()> {
         let at = |when: Option<Instant>| async move {
             match when {
                 Some(when) => sleep_until(when).await,
                 None => std::future::pending().await,
             }
         };
-        let (id, task) = (self.feed.session, self.snapshot.task);
-        let children = self.family.running();
-        let ours = |topic| match topic {
-            Topic::Settings => true,
-            Topic::Session(changed, _) => changed == task,
-            Topic::History(changed) | Topic::Changes(changed) => changed == id,
-            Topic::Chat(changed) => children.contains(&changed),
-            _ => false,
-        };
-        tokio::select! {
-            changed = self.live.changed() => Event::Changed(changed),
-            Some(done) = self.chores.join_next() => Event::Done(Box::new(done)),
-            Some(reply) = self.asks.recv() => Event::Asked(reply),
-            change = self.bus.wait(ours) => Event::Topic(change.map(|change| change.topic)),
-            Ok(()) = self.catalogs.changed() => Event::Catalogs,
-            () = at(self.look) => Event::Look,
-            Ok(()) = self.users.changed() => Event::Users,
-            () = at(unused) => Event::Unused,
-            () = self.feed.dismissed.notified(), if !used => Event::Unused,
+        let mut unused = None;
+        loop {
+            self.announce();
+            if *self.users.borrow_and_update() > 0 {
+                unused = None;
+            } else {
+                unused.get_or_insert_with(|| Instant::now() + self.context.options.limits.linger);
+            }
+            let (id, task) = (self.feed.session, self.snapshot.task);
+            let children = self.family.running();
+            let ours = |topic| match topic {
+                Topic::Settings => true,
+                Topic::Session(changed, _) => changed == task,
+                Topic::History(changed) | Topic::Changes(changed) => changed == id,
+                Topic::Chat(changed) => children.contains(&changed),
+                _ => false,
+            };
+            tokio::select! {
+                changed = self.live.changed() => {
+                    changed?;
+                    self.follow()?;
+                }
+                Some(done) = self.chores.join_next() => self.finished(done)?,
+                Some(reply) = self.asks.recv() => {
+                    self.waiting_next.push(reply);
+                    self.read_history();
+                }
+                change = self.bus.wait(ours) => self.heard(change.map(|change| change.topic)),
+                Ok(()) = self.catalogs.changed() => self.refresh(),
+                () = at(self.look) => {
+                    self.look = None;
+                    let sessions = self.context.options.sessions.clone();
+                    self.chores.spawn(async move { Done::Progress(Family::look(&sessions, children).await) });
+                }
+                Ok(()) = self.users.changed() => {}
+                () = async {
+                    tokio::select! {
+                        () = at(unused) => {}
+                        () = self.feed.dismissed.notified() => {}
+                    }
+                }, if unused.is_some() => {
+                    if self.context.retire(&self.feed) {
+                        return Ok(());
+                    }
+                    unused = None;
+                }
+            }
         }
     }
 
@@ -288,7 +259,7 @@ impl Keeper {
             self.read_history();
         }
         if is(|topic| matches!(topic, Topic::Chat(_))) && self.look.is_none() {
-            self.look = Some(Instant::now() + self.context.limits.progress);
+            self.look = Some(Instant::now() + self.context.options.limits.progress);
         }
     }
 
@@ -347,7 +318,7 @@ impl Keeper {
         let before = std::mem::replace(&mut self.snapshot, now);
         let now = self.snapshot.clone();
         if now.harness != before.harness {
-            self.harness = self.context.harness(&now.harness)?.clone();
+            self.harness = self.context.options.harness(&now.harness)?.clone();
             self.read_catalog();
         }
         let mut matters = state::differs(&before, &now);
@@ -464,7 +435,7 @@ impl Keeper {
             self.relate_again = true;
             return;
         }
-        let (sessions, id) = (self.context.sessions.clone(), self.feed.session);
+        let (sessions, id) = (self.context.options.sessions.clone(), self.feed.session);
         self.chores.spawn(async move { Done::Family(Family::read(&sessions, id).await) });
     }
 
@@ -472,7 +443,7 @@ impl Keeper {
         let (context, harness) = (self.context.clone(), self.harness.clone());
         self.chores.spawn(async move {
             // It arrives as news, for every feed of this harness.
-            if let Err(error) = context.catalogs.read(&*harness, false).await {
+            if let Err(error) = context.catalog(&*harness, false).await {
                 tracing::warn!(harness = harness.info().id, ?error, "could not read models");
             }
             Done::Nothing
@@ -493,27 +464,27 @@ impl Keeper {
         let view = model.view();
         let recent = view.len().saturating_sub(SIGNALS)..view.len();
         let exchange = view.exchange_start(view.len()).max(recent.start);
-        self.signals = state::signals(view.range(exchange..recent.end));
+        let mut signals = state::signals(view.range(exchange..recent.end));
         self.agents.see(&now.work);
-        self.agents.complete(&now.work, &mut self.signals);
+        self.agents.complete(&now.work, &mut signals);
         let active = model.active().cloned();
         let state = state::state(&Inputs {
             snapshot: now,
-            harnesses: &self.context.harnesses,
+            harnesses: &self.context.options.harnesses,
             info: self.harness.info(),
             catalog: now
                 .catalog
                 .clone()
-                .or_else(|| self.context.catalogs.get(&now.harness))
+                .or_else(|| self.catalogs.borrow().get(&*now.harness).cloned())
                 .as_deref(),
             presets: &self.presets.0,
             presets_revision: self.presets.1,
             family: &self.family,
-            signals: &self.signals,
+            signals: &signals,
             active: active.as_deref(),
             history: self.token.as_deref(),
             settled: self.settled.as_deref(),
-            uploads: &self.context.uploads,
+            uploads: &self.context.options.uploads,
         });
         shown.task = Some(now.task);
         shown.archived = now.archived;
@@ -556,15 +527,15 @@ async fn read_history(
         Read::Tail(entries) => entries,
         Read::Changes(_) => return Err(Error::internal("The whole tail was asked for.")),
     };
-    let (harness, saved) = context.sessions.saved(id).await?;
+    let (harness, saved) = context.options.sessions.saved(id).await?;
     let timeline = async {
         let Some(saved) = saved.clone() else { return Ok(Timeline::empty()) };
         // Only the same history can be read on from where we were.
         let before = before.filter(|(known, _)| known.as_ref() == Some(&saved));
         let previous = before.map(|(_, timeline)| timeline);
-        context.harness(&harness)?.history(saved, previous).await
+        context.options.harness(&harness)?.history(saved, previous).await
     };
-    let (timeline, changes) = tokio::join!(timeline, context.changes.turns(id));
+    let (timeline, changes) = tokio::join!(timeline, context.options.changes.turns(id));
     let timeline = timeline?;
     let changes = changes.unwrap_or_else(|error| {
         tracing::warn!(session = %id, ?error, "could not read what turns changed");
@@ -576,12 +547,15 @@ async fn read_history(
 }
 
 async fn read_presets(context: Arc<Context>) -> Result<(Presets, i64)> {
-    let presets = context.sessions.presets().await?;
+    let presets = context.options.sessions.presets().await?;
     Ok((presets.value, presets.revision))
 }
 
 /// Bring a copy of the tail up to date.
 fn catch_up(entries: &mut Vec<Entry>, news: Vec<Change>) {
+    if news.is_empty() {
+        return;
+    }
     let mut places: FxHashMap<harness::ItemId, usize> =
         (0..).zip(&*entries).map(|(at, entry)| (entry.item.id.clone(), at)).collect();
     for change in news {

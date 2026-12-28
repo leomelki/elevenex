@@ -8,7 +8,7 @@ mod keeper;
 mod model;
 mod viewer;
 
-pub use keeper::{Ending, start};
+pub use keeper::Ending;
 pub use model::{Cursor, News, Shape, Since};
 pub use viewer::{Event, Page, Update, Viewer, archived, blank, window};
 
@@ -102,37 +102,25 @@ impl Feed {
         self.weight.load(Ordering::Relaxed)
     }
 
-    async fn ready(&self) -> Result<()> {
+    /// An opening also checks for work saved outside the engine. A feed
+    /// that is still loading already has that read in progress.
+    pub async fn ready(&self, latest: bool) -> Result<()> {
         let mut status = self.status.subscribe();
+        if latest && matches!(*status.borrow(), Status::Live) {
+            let (reply, done) = oneshot::channel();
+            self.asks.send(reply).await.map_err(|_| gone())?;
+            done.await.map_err(|_| gone())??;
+        }
         match status.wait_for(|status| !matches!(status, Status::Loading)).await.as_deref() {
             Ok(Status::Over(error)) => Err(error.duplicate()),
             Ok(_) => Ok(()),
             Err(_) => Err(gone()),
         }
     }
-
-    /// Look whether the agent's files have more than we know, for example
-    /// because someone went on with the conversation in a terminal.
-    async fn look_again(&self) -> Result<()> {
-        let (reply, done) = oneshot::channel();
-        self.asks.send(reply).await.map_err(|_| gone())?;
-        done.await.map_err(|_| gone())??;
-        self.ready().await
-    }
 }
 
 /// A claim on a feed. It stays for a while after the last one is dropped.
 pub struct Lease(Arc<Feed>);
-impl Lease {
-    /// Wait until there is something to show. `latest` also makes sure that it
-    /// is what the agent has saved by now.
-    pub async fn ready(&self, latest: bool) -> Result<()> {
-        let loading = matches!(*self.0.status.borrow(), Status::Loading);
-        self.0.ready().await?;
-        // A feed that has just been loaded is as new as it gets.
-        if latest && !loading { self.0.look_again().await } else { Ok(()) }
-    }
-}
 impl std::ops::Deref for Lease {
     type Target = Arc<Feed>;
     fn deref(&self) -> &Arc<Feed> {
@@ -171,8 +159,8 @@ pub fn projector<'a>(context: &'a Context, setting: &'a Setting) -> Projector<'a
     Projector {
         harness: info.id,
         can_edit: info.can.fork,
-        uploads: &context.uploads,
-        changes: &*context.changes,
+        uploads: &context.options.uploads,
+        changes: &*context.options.changes,
         root: &setting.root,
     }
 }

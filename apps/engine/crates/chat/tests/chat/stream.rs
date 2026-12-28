@@ -629,4 +629,11 @@ async fn readers_learn_that_the_engine_stops() {
     Reader::default().take(&mut viewer).await;
     let (ended, closed) = tokio::join!(viewer.next(), world.life.close(LIMIT));
     assert!(ended.is_err() && closed);
+    tokio::time::timeout(LIMIT, async {
+        while !world.chat.held().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("shutdown releases the feed even with a viewer alive");
 }

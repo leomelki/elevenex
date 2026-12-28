@@ -93,7 +93,7 @@ impl Chat {
         }
         let saved = saved.ok_or_else(unavailable)?;
         let page = harness.agent(saved, agent_id.as_str().into(), cursor.page.clone()).await?;
-        reply(projector(self.context(), &setting), page, &cursor, agent_id)
+        reply(projector(&self.0, &setting), page, &cursor, agent_id)
     }
 }
 

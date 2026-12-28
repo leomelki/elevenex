@@ -70,8 +70,6 @@ pub struct Viewer {
     after: Option<String>,
     /// The state the reader has. `None` until it was sent once.
     state: Option<Arc<RawValue>>,
-    /// Sent as an opening, for which the reader may have rows already.
-    opening: bool,
     known: Option<Known>,
 }
 
@@ -88,7 +86,6 @@ impl Viewer {
             context,
             lease,
             task,
-            opening: after.is_none(),
             after: after.as_ref().map(ToString::to_string),
             cursor: after,
             state: None,
@@ -171,15 +168,15 @@ impl Viewer {
         let update = Update { after: self.after.replace(page.cursor.clone()), page };
         self.cursor = Some(cursor);
         self.state = state.or(self.state.take());
-        self.opening = false;
         self.known = None;
         Ok(Some(update))
     }
 
     async fn open(&self, feed: &Arc<Feed>) -> Result<(Page, Cursor)> {
-        let limits = if self.opening { OPENING } else { PAGE };
+        let opening = self.cursor.is_none();
+        let limits = if opening { OPENING } else { PAGE };
         let opened = window(&self.context, feed, Edge::End, limits).await?;
-        Ok(opened.page(self.blank(), self.opening, self.known.as_ref()))
+        Ok(opened.page(self.blank(), opening, self.known.as_ref()))
     }
 
     fn blank(&self) -> Page {

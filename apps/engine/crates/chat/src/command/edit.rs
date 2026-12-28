@@ -103,12 +103,12 @@ impl Chat {
         check_length(&text)?;
         let envelope = Envelope { text, note: theme.map(Theme::note), ..original.envelope.clone() };
         let draft = Draft { id: base::uuid().into(), envelope, images: kept, mode: Mode::Auto };
-        self.context().sessions.edit(session, original.item.id.clone(), draft).await?;
+        self.0.options.sessions.edit(session, original.item.id.clone(), draft).await?;
         Ok(())
     }
 
     async fn original(&self, task: TaskId, session: SessionId, item_id: &str) -> Result<Original> {
-        let now = self.context().sessions.snapshot(session).await?;
+        let now = self.0.options.sessions.snapshot(session).await?;
         if now.archived {
             return Err(crate::feed::archived());
         }
@@ -124,12 +124,12 @@ impl Chat {
         let gone = || Error::conflict("This message can no longer be edited.").code("not-editable");
         let at = view.position(item_id).ok_or_else(gone)?;
         let item = view.get(at).ok_or_else(gone)?.clone();
-        if !projector(self.context(), setting).message(&item, 1).editable {
+        if !projector(&self.0, setting).message(&item, 1).editable {
             return Err(gone());
         }
         let Body::User(message) = &item.body else { return Err(gone()) };
         let envelope = Prompt::of(message).envelope;
-        let (text, added) = take_apart(&envelope.text, &self.context().uploads);
+        let (text, added) = take_apart(&envelope.text, &self.0.options.uploads);
         check_length(&text)?;
         Ok(Original {
             revision: revision(shown.saved.as_ref(), view, &item),

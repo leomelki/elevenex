@@ -1,8 +1,8 @@
 //! The service: finding feeds and reading from them.
 
 use crate::{
-    context::{Catalogs, Context, Limits},
-    feed::{self, Cursor, Ending, Feed, Lease, Page, Viewer, archived, blank, exchange_of, window},
+    context::{Context, Limits},
+    feed::{Cursor, Ending, Feed, Lease, Page, Viewer, archived, blank, exchange_of, window},
     ports::{Changes, MediaFiles},
     reuse::Known,
     transcript::Transcript,
@@ -33,29 +33,16 @@ pub struct Options {
 
 /// Conversations as the desktop shows them. Cheap to clone.
 #[derive(Clone)]
-pub struct Chat(pub(crate) Arc<Inner>);
-
-pub(crate) struct Inner {
-    pub context: Arc<Context>,
-    /// Every conversation in use, those used last at the end.
-    feeds: Mutex<Vec<Arc<Feed>>>,
-}
+pub struct Chat(pub(crate) Arc<Context>);
 
 impl Chat {
-    pub fn new(options: Options) -> Self {
-        let context = Context {
-            sessions: options.sessions,
-            bus: options.bus,
-            life: options.life.child(),
-            harnesses: options.harnesses,
-            workplace: options.workplace,
-            changes: options.changes,
-            media: options.media,
-            uploads: options.uploads,
-            limits: options.limits,
-            catalogs: Catalogs::default(),
-        };
-        Self(Arc::new(Inner { context: Arc::new(context), feeds: Mutex::default() }))
+    pub fn new(mut options: Options) -> Self {
+        options.life = options.life.child();
+        Self(Arc::new(Context {
+            options,
+            catalogs: tokio::sync::watch::channel(FxHashMap::default()).0,
+            feeds: Mutex::default(),
+        }))
     }
 
     /// The end of a conversation, with as much before it as opens quickly.
@@ -69,7 +56,7 @@ impl Chat {
     ) -> Result<Page> {
         let known = known.map(Known::parse).transpose()?;
         let feed = self.feed(task, session, true).await?;
-        let opened = window(self.context(), &feed, Edge::End, OPENING).await?;
+        let opened = window(&self.0, &feed, Edge::End, OPENING).await?;
         Ok(opened.page(blank(task, session), true, known.as_ref()).0)
     }
 
@@ -106,7 +93,7 @@ impl Chat {
         let edge = edge.ok_or_else(|| {
             Error::invalid("History changed. Return to the latest messages.").code("history-moved")
         })?;
-        let opened = window(self.context(), &feed, edge, PAGE).await?;
+        let opened = window(&self.0, &feed, edge, PAGE).await?;
         let (page, _) = opened.page(blank(task, session), false, None);
         Ok(Page { reset: false, ..page })
     }
@@ -125,7 +112,7 @@ impl Chat {
         if feed.shown.lock().archived {
             return Err(archived());
         }
-        Ok(Viewer::new(self.context().clone(), feed, task, after, known))
+        Ok(Viewer::new(self.0.clone(), feed, task, after, known))
     }
 
     /// Everything that was said and done, saved or not.
@@ -133,10 +120,6 @@ impl Chat {
         let feed = self.lease(session);
         feed.ready(true).await?;
         Ok(feed.shown.lock().model.view().clone())
-    }
-
-    pub(crate) fn context(&self) -> &Arc<Context> {
-        &self.0.context
     }
 
     /// The feed of a conversation of this task, ready to read.
@@ -161,24 +144,11 @@ impl Chat {
         }
         let (feed, asks) = Feed::new(session);
         feeds.push(feed.clone());
-        make_room(&feeds, self.context().limits.idle_history);
+        make_room(&feeds, self.0.options.limits.idle_history);
         let lease = feed.lease();
-        let inner = self.0.clone();
-        let retire = move |feed: &Arc<Feed>| {
-            // Under the lock that hands out leases, so nobody gets a dead one.
-            let mut feeds = inner.feeds.lock();
-            let unused = !feed.is_used();
-            if unused {
-                feeds.retain(|known| !Arc::ptr_eq(known, feed));
-            }
-            unused
-        };
-        let (context, inner) = (self.context().clone(), self.0.clone());
-        let ending = Ending::new(feed.clone());
-        self.context().life.spawn(async move {
-            feed::start(context, ending, asks, retire).await;
-            inner.feeds.lock().retain(|known| !Arc::ptr_eq(known, &feed));
-        });
+        drop(feeds);
+        let ending = Ending::new(self.0.clone(), feed);
+        self.0.options.life.spawn(ending.run(asks));
         lease
     }
 

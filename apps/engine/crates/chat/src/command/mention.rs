@@ -29,7 +29,7 @@ impl Chat {
             if session == from {
                 return Err(Error::invalid("A conversation cannot mention itself."));
             }
-            let row = self.context().sessions.row(session).await?;
+            let row = self.0.options.sessions.row(session).await?;
             let view = self.transcript(session).await?;
             let title = row.name.as_deref().and_then(|name| line(name, 300));
             let title = title.unwrap_or_else(|| format!("Session {session}"));

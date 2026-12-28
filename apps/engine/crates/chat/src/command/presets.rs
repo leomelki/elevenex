@@ -69,7 +69,7 @@ impl Chat {
         now: &Snapshot,
         action: Action,
     ) -> Result<Reply> {
-        let sessions = &self.context().sessions;
+        let sessions = &self.0.options.sessions;
         let saved = sessions.presets().await?;
         let (mut presets, revision) = (saved.value, saved.revision);
         let before = defaults(&presets, revision);
@@ -151,7 +151,7 @@ impl Chat {
             }
             Action::PresetReorder { ids, expected_revision } => {
                 current(&expected_revision)?;
-                reorder(&mut presets, &ids, |harness| self.context().harness(harness).is_ok())?;
+                reorder(&mut presets, &ids, |harness| self.0.options.harness(harness).is_ok())?;
             }
             Action::PresetDelete { id, expected_revision } => {
                 current(&expected_revision)?;

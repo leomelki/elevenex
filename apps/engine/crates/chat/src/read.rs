@@ -128,7 +128,7 @@ impl Chat {
         offset: usize,
     ) -> Result<TurnActivity> {
         let (frame, setting) = self.look(task, session).await?;
-        let context = self.context().clone();
+        let context = self.0.clone();
         let read = move || {
             let project = projector(&context, &setting);
             let folded = folded(&frame.view, &turn, &revision).ok_or_else(changed)?;
@@ -181,7 +181,7 @@ impl Chat {
             (Body::Result(_), None) => None,
             _ => return Err(changed()),
         };
-        let project = projector(self.context(), &setting);
+        let project = projector(&self.0, &setting);
         let evidence = |asked: ToolRef, item: &Item| -> Result<Evidence> {
             let record = project.evidence(item, call).ok_or_else(changed)?;
             Ok(Evidence { id: asked.id, revision: asked.revision, record: to_raw_value(&record)? })
@@ -217,7 +217,7 @@ impl Chat {
             (Body::Result(result), Part::Text) => result.text.as_str().into(),
             (_, Part::Input) | (Body::Call(_), Part::Text) => "".into(),
             _ => {
-                let record = projector(self.context(), &setting).message(item, usize::MAX);
+                let record = projector(&self.0, &setting).message(item, usize::MAX);
                 let Record { text, .. } = record;
                 text
             }
@@ -265,7 +265,7 @@ impl Chat {
             (item.ok_or_else(missing)?, shown.setting()?.clone(), shown.saved.clone())
         };
         let index = media_id.parse().map_err(|_| missing())?;
-        let source = projector(self.context(), &setting).shown(&item).source(index);
+        let source = projector(&self.0, &setting).shown(&item).source(index);
         let source = match source.ok_or_else(missing)? {
             Source::Path(path) => self.file(session, path).await?,
             Source::Image(index) => {
@@ -301,7 +301,7 @@ impl Chat {
             Image::Inline { mime, data } => Ok((mime.clone(), data.clone())),
             Image::File { path, .. } => {
                 let path = path.to_string_lossy().into_owned();
-                let file = self.context().media.open(session, path).await?;
+                let file = self.0.options.media.open(session, path).await?;
                 Ok((file.content_type.into(), encode(file.bytes).await?.into()))
             }
             Image::Saved { mime, index } => {
@@ -313,7 +313,7 @@ impl Chat {
     }
 
     async fn file(&self, session: SessionId, path: String) -> Result<String> {
-        let file = self.context().media.open(session, path).await?;
+        let file = self.0.options.media.open(session, path).await?;
         let content_type = match file.content_type {
             // The same container. The contract does not know the other name.
             "video/quicktime" => "video/mp4",
@@ -348,7 +348,7 @@ impl Chat {
             edits: edits(view, range.clone(), &Links::within(view, range)).collect(),
             root: setting.root.to_path_buf(),
         };
-        let page = self.context().changes.page(session, exchange, read).await?;
+        let page = self.0.options.changes.page(session, exchange, read).await?;
         Ok(TurnChangesPage { turn_id: turn, page })
     }
 

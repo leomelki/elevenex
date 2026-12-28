@@ -39,14 +39,14 @@ impl Chat {
         session: SessionId,
         provider: &str,
     ) -> Result<Commands> {
-        let now = self.context().sessions.snapshot(session).await?;
+        let now = self.0.options.sessions.snapshot(session).await?;
         if now.task != task || now.archived || *now.harness != *provider {
             return Err(
                 Error::conflict("The conversation or its agent changed.").code("stale-harness")
             );
         }
-        let harness = self.context().harness(provider)?;
-        let place = self.context().workplace.place(task).await?;
+        let harness = self.0.options.harness(provider)?;
+        let place = self.0.options.workplace.place(task).await?;
         let mut seen = FxHashSet::default();
         let mut items = Vec::new();
         for command in harness.commands(place.cwd).await? {
@@ -77,9 +77,9 @@ impl Chat {
 
     /// The models a harness offers. `refresh` asks the agent itself again.
     pub async fn catalog(&self, provider: &str, refresh: bool) -> Result<CatalogReply> {
-        let harness = self.context().harness(provider)?;
-        let catalog = self.context().catalogs.read(&**harness, refresh).await?;
-        let presets = self.context().sessions.presets().await?.value;
+        let harness = self.0.options.harness(provider)?;
+        let catalog = self.0.catalog(&**harness, refresh).await?;
+        let presets = self.0.options.sessions.presets().await?.value;
         let preset = presets.defaults.get(provider).and_then(|id| presets.get(id));
         let start = preset.map(|preset| &preset.selection);
         Ok(state::catalog(&**harness, &catalog, start))

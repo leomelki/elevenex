@@ -1,25 +1,18 @@
 //! What everything in this crate shares.
 
-use crate::ports::{Changes, MediaFiles};
-use base::{Bus, Error, Life, Result};
+use crate::{chat::Options, feed::Feed};
+use base::{Error, Result};
 use harness::{Catalog, Harness};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
-use session::{Sessions, Workplace};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::sync::watch;
 
 pub struct Context {
-    pub sessions: Sessions,
-    pub bus: Bus,
-    pub life: Life,
-    pub harnesses: Vec<Arc<dyn Harness>>,
-    pub workplace: Arc<dyn Workplace>,
-    pub changes: Arc<dyn Changes>,
-    pub media: Arc<dyn MediaFiles>,
-    pub uploads: Vec<PathBuf>,
-    pub limits: Limits,
-    pub catalogs: Catalogs,
+    pub options: Options,
+    pub catalogs: watch::Sender<Catalogs>,
+    /// Every conversation in use, those used last at the end.
+    pub feeds: Mutex<Vec<Arc<Feed>>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,8 +37,8 @@ impl Default for Limits {
     }
 }
 
-impl Context {
-    pub fn harness(&self, id: &str) -> Result<&Arc<dyn Harness>> {
+impl Options {
+    pub(crate) fn harness(&self, id: &str) -> Result<&Arc<dyn Harness>> {
         self.harnesses.iter().find(|harness| harness.info().id == id).ok_or_else(|| {
             Error::unavailable("This agent is not available in this version of Elevenex.")
                 .code("no-harness")
@@ -55,28 +48,24 @@ impl Context {
 
 /// The models of each harness as last heard. Asking can start the agent, so a
 /// conversation opens without them and gets them when they are there.
-pub struct Catalogs {
-    known: Mutex<FxHashMap<&'static str, Arc<Catalog>>>,
-    news: watch::Sender<()>,
-}
-impl Default for Catalogs {
-    fn default() -> Self {
-        Self { known: Mutex::default(), news: watch::channel(()).0 }
-    }
-}
-impl Catalogs {
-    pub fn get(&self, harness: &str) -> Option<Arc<Catalog>> {
-        self.known.lock().get(harness).cloned()
-    }
-    pub fn news(&self) -> watch::Receiver<()> {
-        self.news.subscribe()
-    }
-    pub async fn read(&self, harness: &dyn Harness, refresh: bool) -> Result<Arc<Catalog>> {
+pub type Catalogs = FxHashMap<&'static str, Arc<Catalog>>;
+
+impl Context {
+    pub async fn catalog(&self, harness: &dyn Harness, refresh: bool) -> Result<Arc<Catalog>> {
         let catalog = harness.catalog(refresh).await?;
-        let before = self.known.lock().insert(harness.info().id, catalog.clone());
-        if before.as_deref() != Some(&*catalog) {
-            self.news.send_replace(());
-        }
+        self.catalogs.send_if_modified(|known| {
+            known.insert(harness.info().id, catalog.clone()).as_ref() != Some(&catalog)
+        });
         Ok(catalog)
+    }
+
+    /// Check under the lock that hands out leases, so nobody gets a dead one.
+    pub fn retire(&self, feed: &Arc<Feed>) -> bool {
+        let mut feeds = self.feeds.lock();
+        if feed.is_used() && !feed.is_over() {
+            return false;
+        }
+        feeds.retain(|known| !Arc::ptr_eq(known, feed));
+        true
     }
 }
