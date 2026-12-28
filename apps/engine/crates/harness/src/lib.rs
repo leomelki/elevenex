@@ -11,6 +11,7 @@ pub mod driver;
 mod event;
 mod item;
 mod json;
+pub mod jsonl;
 mod run;
 mod servers;
 pub mod shell;

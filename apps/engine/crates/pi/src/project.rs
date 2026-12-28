@@ -5,6 +5,7 @@
 //! an id is the message's role and its own timestamp.
 
 use base::{Millis, digest_hex};
+use harness::jsonl::Row;
 use harness::{
     Body, Execution, Image, Item, ItemId, Json, Notice, NoticeKind, Phase, Tone, ToolCall,
     ToolResult, UserMessage, tool::Classified,
@@ -109,19 +110,6 @@ impl Message<'_> {
             Value::String(text) => Millis::parse(text),
             _ => None,
         }
-    }
-}
-
-/// One item, and whether it takes the place of an earlier one.
-#[derive(Debug)]
-pub struct Row {
-    pub item: Item,
-    pub replaces: bool,
-}
-
-impl From<Item> for Row {
-    fn from(item: Item) -> Self {
-        Self { item, replaces: false }
     }
 }
 

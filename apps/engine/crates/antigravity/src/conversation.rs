@@ -22,7 +22,7 @@ use tokio::{
 use crate::{
     asks::{self, Permission, Reply},
     connection::{Failure, Fault, Inbox, Incoming, gone, text},
-    history::{Lines, parse},
+    history::{self, parse},
     options::{Options, Select},
     quota::exhaustion,
     server::Server,
@@ -754,11 +754,11 @@ impl Driver {
         let log = self.log.clone();
         let read = tokio::task::spawn_blocking(move || {
             let mut last = None;
-            let Some(mut lines) = Lines::open(&log, 0)? else { return Ok((0, None)) };
-            while let Some(line) = lines.next()? {
+            let Some(mut lines) = history::open(&log, 0)? else { return Ok((0, None)) };
+            while let Some((_, line)) = lines.read()? {
                 last = parse(line).map(|step| step.step_index).or(last);
             }
-            Ok((lines.offset, last))
+            Ok((lines.offset(), last))
         });
         let read = read.await.unwrap_or_else(|_| Err(Error::internal("Reading a log failed.")));
         (self.offset, self.logged) = read?;
@@ -770,11 +770,11 @@ impl Driver {
         let (log, offset) = (self.log.clone(), self.offset);
         let read = tokio::task::spawn_blocking(move || -> Result<_> {
             let mut found: Vec<Vec<u8>> = Vec::new();
-            let Some(mut lines) = Lines::open(&log, offset)? else { return Ok((found, offset)) };
-            while let Some(line) = lines.next()? {
+            let Some(mut lines) = history::open(&log, offset)? else { return Ok((found, offset)) };
+            while let Some((_, line)) = lines.read()? {
                 found.push(line.to_owned());
             }
-            Ok((found, lines.offset))
+            Ok((found, lines.offset()))
         });
         let (lines, offset) = match read.await {
             Ok(Ok(read)) => read,

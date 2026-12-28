@@ -4,17 +4,13 @@
 //! entry back to the root; other entries are branches the person abandoned.
 //! Pi only ever appends, except when it upgrades a file from an old version.
 
-use base::{Context, Error, Kind, Millis, Result};
+use base::{Error, Millis, Result};
+use harness::jsonl::{Lines, Row};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Deserializer};
-use std::{
-    borrow::Cow,
-    fs::File,
-    io::{BufRead, BufReader, Seek, SeekFrom},
-    path::Path,
-};
+use std::{borrow::Cow, path::Path};
 
-use crate::project::{self, Message, Projector, Row};
+use crate::project::{self, Message, Projector};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,31 +71,8 @@ impl Entry<'_> {
     }
 }
 
-/// Reads whole lines and knows where each began. A line still being written
-/// has no newline yet and is left for the next read.
-pub struct Lines {
-    file: BufReader<File>,
-    pub offset: u64,
-    line: Vec<u8>,
-}
-
-impl Lines {
-    pub fn open(path: &Path, offset: u64) -> Result<Self> {
-        let mut file = File::open(path).map_err(explain)?;
-        file.seek(SeekFrom::Start(offset))?;
-        Ok(Self { file: BufReader::with_capacity(256 * 1024, file), offset, line: Vec::new() })
-    }
-    /// The next complete line and its position.
-    pub fn next(&mut self) -> Result<Option<(u64, &[u8])>> {
-        self.line.clear();
-        self.file.read_until(b'\n', &mut self.line)?;
-        if self.line.last() != Some(&b'\n') {
-            return Ok(None);
-        }
-        let start = self.offset;
-        self.offset += self.line.len() as u64;
-        Ok(Some((start, &self.line)))
-    }
+pub fn open(path: &Path, offset: u64) -> Result<Lines> {
+    Lines::open(path, offset).map_err(explain)
 }
 
 pub fn explain(error: std::io::Error) -> Error {
@@ -136,12 +109,12 @@ pub struct Walk {
 /// Follow the parents from the last entry. `visit` sees each entry in file
 /// order until a branch appears, which spares linear files a second read.
 pub fn walk(path: &Path, mut visit: impl FnMut(&Entry)) -> Result<Walk> {
-    let mut lines = Lines::open(path, 0)?;
+    let mut lines = open(path, 0)?;
     let mut nodes: Vec<Node> = Vec::new();
     let mut ids: FxHashMap<String, u32> = FxHashMap::default();
     let mut branch = 0u64;
     let mut leaf = None;
-    while let Some((at, line)) = lines.next()? {
+    while let Some((at, line)) = lines.read()? {
         let Some(entry) = parse(line) else { continue };
         if entry.r#type == "session" {
             continue;
@@ -174,23 +147,20 @@ pub fn walk(path: &Path, mut visit: impl FnMut(&Entry)) -> Result<Walk> {
         next = node.parent;
     }
     entries.reverse();
-    Ok(Walk { entries, branch, leaf, end: lines.offset })
+    Ok(Walk { entries, branch, leaf, end: lines.offset() })
 }
 
 /// Read the entries at these positions, in order.
 pub fn read_at(path: &Path, at: &[u64], mut visit: impl FnMut(usize, &[u8])) -> Result<()> {
-    let mut lines = Lines::open(path, 0)?;
+    let mut lines = open(path, 0)?;
     for (index, start) in at.iter().enumerate() {
-        if lines.offset != *start {
-            let skip = i64::try_from(*start as i128 - i128::from(lines.offset))
-                .context(Kind::Internal, "Pi's saved conversation is too large.")?;
-            // Relative, to keep what is already buffered.
-            lines.file.seek_relative(skip)?;
-            lines.offset = *start;
-        }
-        if let Some((_, line)) = lines.next()? {
-            visit(index, line);
-        }
+        lines.seek(*start)?;
+        let Some((_, line)) = lines.read()? else {
+            return Err(Error::conflict(
+                "Pi's saved conversation changed while it was being read.",
+            ));
+        };
+        visit(index, line);
     }
     Ok(())
 }

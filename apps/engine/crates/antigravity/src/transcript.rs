@@ -9,6 +9,7 @@
 //! Steps that failed before producing anything are numbered but not logged.
 
 use base::Millis;
+use harness::jsonl::Row;
 use harness::{
     Body, Delivery, Execution, Image, Inbound, Item, Json, NativeAgent, Notice, NoticeKind, Phase,
     Tone, ToolCall, ToolResult, UserMessage, Work, WorkKind, WorkStatus,
@@ -77,12 +78,6 @@ impl Step<'_> {
     }
 }
 
-#[derive(Debug)]
-pub struct Row {
-    pub item: Item,
-    pub replaces: bool,
-}
-
 /// A tool call of the newest reply.
 #[derive(Clone)]
 struct Call {
@@ -143,7 +138,14 @@ impl Projector {
             }
             ("PLANNER_RESPONSE", _) => self.reply(step, at),
             ("CHECKPOINT", _) => {
-                vec![notice(number, at, NoticeKind::Compaction, Tone::Info, "Context compacted", "")]
+                vec![notice(
+                    number,
+                    at,
+                    NoticeKind::Compaction,
+                    Tone::Info,
+                    "Context compacted",
+                    "",
+                )]
             }
             ("SYSTEM_MESSAGE", _) => self.told(number, at, &step.content),
             (_, "MODEL") => self.result(step, at),
@@ -185,7 +187,7 @@ impl Projector {
                 agent: None,
             });
             let item = Item { id, at, body };
-            rows.push(Row { item: item.clone(), replaces: false });
+            rows.push(item.clone().into());
             let name = call.name.clone();
             if self.unclaimed.len() == UNCLAIMED {
                 self.unclaimed.pop_front();
@@ -233,7 +235,7 @@ impl Projector {
             detail: None,
         };
         let item = Item { id: format!("{id}:result").into(), at, body: Body::Result(result) };
-        let mut rows = vec![Row { item: item.clone(), replaces: false }];
+        let mut rows = vec![item.clone().into()];
         if let Some(text) = call.plan.take().filter(|_| !failed) {
             let body = Body::Assistant { text, phase: None, plan: true };
             rows.push(add(format!("{id}:plan"), at, body));
@@ -255,7 +257,8 @@ impl Projector {
         {
             let native = native.trim().trim_matches('"').to_owned();
             if let Body::Call(tool) = &mut call.item.body {
-                let title = tool.input.value()["description"].as_str().unwrap_or_default().to_owned();
+                let title =
+                    tool.input.value()["description"].as_str().unwrap_or_default().to_owned();
                 tool.agent = Some(NativeAgent {
                     id: native.as_str().into(),
                     model: None,
@@ -279,7 +282,8 @@ impl Projector {
 
     /// Messages the runtime puts in front of the agent.
     fn told(&mut self, number: u64, at: Millis, content: &str) -> Vec<Row> {
-        let content = between(content, "<SYSTEM_MESSAGE>\n", "\n</SYSTEM_MESSAGE>").unwrap_or(content);
+        let content =
+            between(content, "<SYSTEM_MESSAGE>\n", "\n</SYSTEM_MESSAGE>").unwrap_or(content);
         let sender = between(content, " sender=", " ").unwrap_or_default();
         let text = content.split_once(" content=").map_or(content, |(_, text)| text);
 
@@ -300,9 +304,11 @@ impl Projector {
             let title = "Background work was stopped when Antigravity restarted";
             return vec![notice(number, at, NoticeKind::Background, Tone::Warning, title, "")];
         }
-        let idle = text.strip_prefix("Subagent ").and_then(|rest| rest.split_once(" has gone idle"));
+        let idle =
+            text.strip_prefix("Subagent ").and_then(|rest| rest.split_once(" has gone idle"));
         let from = idle.map_or(sender, |(native, _)| native);
-        if let Some((native, role)) = self.agents.iter().find(|(native, _)| native == from).cloned() {
+        if let Some((native, role)) = self.agents.iter().find(|(native, _)| native == from).cloned()
+        {
             let (delivery, title, detail) = match idle {
                 Some((_, rest)) => {
                     self.running.retain(|run| run.native != native);
@@ -382,7 +388,7 @@ pub fn step_of(item: &str) -> Option<u64> {
 }
 
 fn add(id: String, at: Millis, body: Body) -> Row {
-    Row { item: Item { id: id.into(), at, body }, replaces: false }
+    Item { id: id.into(), at, body }.into()
 }
 fn notice(step: u64, at: Millis, kind: NoticeKind, tone: Tone, title: &str, detail: &str) -> Row {
     told(format!("s{step}"), at, kind, tone, title, detail, None)

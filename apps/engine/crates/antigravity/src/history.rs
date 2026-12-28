@@ -13,14 +13,13 @@ use harness::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    fs::File,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::Arc,
     time::SystemTime,
 };
 
-use crate::transcript::{Projector, Row, Step, step_of};
+use crate::transcript::{Projector, Step, step_of};
+use harness::jsonl::{self, Lines, apply};
 
 const IMAGE_LIMIT: u64 = 32 * 1024 * 1024;
 const PAGE: usize = 100;
@@ -58,36 +57,13 @@ pub fn log(brain: &Path, id: &str) -> Result<PathBuf> {
     Ok(folder(brain, id)?.join(".system_generated").join("logs").join("transcript_full.jsonl"))
 }
 
-/// Reads whole lines. One still being written has no newline yet and is left.
-pub struct Lines {
-    file: BufReader<File>,
-    pub offset: u64,
-    line: Vec<u8>,
-}
-
-impl Lines {
-    /// `None` if there is no log. The CLI creates it with the first step.
-    pub fn open(path: &Path, offset: u64) -> Result<Option<Self>> {
-        let mut file = match File::open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
-                let text = "Antigravity's saved conversation could not be read.";
-                return Err(Error::internal(text).source_error(error));
-            }
-        };
-        file.seek(SeekFrom::Start(offset))?;
-        let file = BufReader::with_capacity(128 * 1024, file);
-        Ok(Some(Self { file, offset, line: Vec::new() }))
-    }
-    pub fn next(&mut self) -> Result<Option<&[u8]>> {
-        self.line.clear();
-        self.file.read_until(b'\n', &mut self.line)?;
-        if self.line.last() != Some(&b'\n') {
-            return Ok(None);
-        }
-        self.offset += self.line.len() as u64;
-        Ok(Some(&self.line))
+/// The CLI creates the log with the first step.
+pub fn open(path: &Path, offset: u64) -> Result<Option<Lines>> {
+    match Lines::open(path, offset) {
+        Ok(lines) => Ok(Some(lines)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::internal("Antigravity's saved conversation could not be read.")
+            .source_error(error)),
     }
 }
 
@@ -97,14 +73,7 @@ pub fn parse(line: &[u8]) -> Option<Step<'_>> {
     step.inspect_err(|error| tracing::warn!(%error, "skipped a damaged Antigravity step")).ok()
 }
 
-struct Bookmark {
-    path: PathBuf,
-    modified: Option<SystemTime>,
-    offset: u64,
-    /// The last bytes before `offset`. If they changed, the log was rewritten.
-    seam: Vec<u8>,
-    projector: Projector,
-}
+type Bookmark = jsonl::Bookmark<Projector>;
 
 pub fn read(brain: &Path, saved: &Saved, previous: Option<Arc<Timeline>>) -> Result<Arc<Timeline>> {
     let path = log(brain, &saved.native_id)?;
@@ -114,22 +83,22 @@ pub fn read(brain: &Path, saved: &Saved, previous: Option<Arc<Timeline>>) -> Res
     let mark = previous.as_ref().and_then(|timeline| timeline.bookmark.downcast_ref::<Bookmark>());
     let mark = mark.filter(|mark| mark.path == path);
     if let (Some(previous), Some(mark)) = (&previous, mark) {
-        if (mark.offset, mark.modified) == (length, modified) {
+        if mark.unchanged(length, modified) {
             return Ok(previous.clone());
         }
-        if length >= mark.offset && seam(&path, mark.offset)? == mark.seam {
-            let (items, projector) = (previous.items.clone(), mark.projector.clone());
+        if mark.continues(length)? {
+            let (items, projector) = (previous.items.clone(), mark.state.clone());
             return follow(path, modified, mark.offset, items, projector, previous.epoch);
         }
     }
     let mut items = Vec::new();
     let mut projector = Projector::default();
     for part in lineage(saved) {
-        let mut lines = Lines::open(&log(brain, &part.id)?, 0)?;
-        if lines.is_none() {
+        let Some(mut lines) = open(&log(brain, &part.id)?, 0)? else {
             items.push(Arc::new(missing(&part)));
-        }
-        while let Some(line) = lines.as_mut().map(Lines::next).transpose()?.flatten() {
+            continue;
+        };
+        while let Some((_, line)) = lines.read()? {
             let Some(step) = parse(line) else { continue };
             if step.step_index >= part.before {
                 break;
@@ -150,40 +119,15 @@ fn follow(
     epoch: u64,
 ) -> Result<Arc<Timeline>> {
     let mut end = offset;
-    if let Some(mut lines) = Lines::open(&path, offset)? {
-        while let Some(line) = lines.next()? {
+    if let Some(mut lines) = open(&path, offset)? {
+        while let Some((_, line)) = lines.read()? {
             if let Some(step) = parse(line) {
                 apply(&mut items, projector.step(&step));
             }
         }
-        end = lines.offset;
+        end = lines.offset();
     }
-    let seam = seam(&path, end)?;
-    let bookmark = Bookmark { path, modified, offset: end, seam, projector };
-    // A log only grows within an epoch, and each change grows it.
-    let bookmark = Box::new(bookmark);
-    Ok(Arc::new(Timeline { items, epoch, revision: end, bookmark }))
-}
-
-fn apply(items: &mut Vec<Arc<Item>>, rows: Vec<Row>) {
-    for row in rows {
-        let earlier = row.replaces.then(|| items.iter().rposition(|item| item.id == row.item.id));
-        match earlier.flatten() {
-            Some(position) => items[position] = Arc::new(row.item),
-            None => items.push(Arc::new(row.item)),
-        }
-    }
-}
-
-fn seam(path: &Path, offset: u64) -> Result<Vec<u8>> {
-    let length = usize::try_from(offset).unwrap_or(64).min(64);
-    let mut bytes = vec![0; length];
-    if length > 0 {
-        let mut file = File::open(path)?;
-        file.seek(SeekFrom::Start(offset - length as u64))?;
-        file.read_exact(&mut bytes)?;
-    }
-    Ok(bytes)
+    Bookmark::timeline(path, modified, end, projector, items, epoch)
 }
 
 fn missing(part: &Part) -> Item {
@@ -211,8 +155,8 @@ pub fn plan(brain: &Path, fork: &Fork) -> Result<Copy> {
     // Prompts are the only places the CLI can cut, and the only ones asked for.
     let (mut prompts, mut last) = (Vec::new(), None);
     for part in &parts {
-        let mut lines = Lines::open(&log(brain, &part.id)?, 0)?;
-        while let Some(line) = lines.as_mut().map(Lines::next).transpose()?.flatten() {
+        let Some(mut lines) = open(&log(brain, &part.id)?, 0)? else { continue };
+        while let Some((_, line)) = lines.read()? {
             let Some(step) = parse(line).filter(|step| step.step_index < part.before) else {
                 continue;
             };
@@ -259,8 +203,8 @@ pub fn image(brain: &Path, saved: &Saved, item: &str, index: usize) -> Result<Ve
     let own = Part { id: saved.native_id.clone(), before: u64::MAX };
     let parts = lineage(saved).into_iter().chain([own]);
     let part = parts.into_iter().find(|part| wanted < part.before).ok_or_else(gone)?;
-    let mut lines = Lines::open(&log(brain, &part.id)?, 0)?.ok_or_else(gone)?;
-    while let Some(line) = lines.next()? {
+    let mut lines = open(&log(brain, &part.id)?, 0)?.ok_or_else(gone)?;
+    while let Some((_, line)) = lines.read()? {
         let Some(step) = parse(line).filter(|step| step.step_index == wanted) else { continue };
         let media = step.media.get(index).ok_or_else(gone)?;
         // The log names a path. Only files the CLI filed with this
@@ -290,8 +234,8 @@ pub fn agent(
     let record = record.ok_or_else(refused)?;
     let mut projector = Projector::default();
     let (mut items, mut prompt, mut ended, mut failed) = (Vec::new(), None, false, false);
-    let mut lines = Lines::open(&log(brain, id)?, 0)?;
-    while let Some(line) = lines.as_mut().map(Lines::next).transpose()?.flatten() {
+    let mut lines = open(&log(brain, id)?, 0)?;
+    while let Some((_, line)) = lines.as_mut().map(Lines::read).transpose()?.flatten() {
         let Some(step) = parse(line) else { continue };
         ended = step.is_last();
         failed = ended && step.is_failed();

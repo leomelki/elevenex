@@ -2,20 +2,23 @@
 
 use base::{Context, Error, Kind, Millis, Result, uuid};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use harness::{Cut, Fork, Item, Json, Saved, Timeline};
+use harness::{
+    Cut, Fork, Json, Saved, Timeline,
+    jsonl::{self, apply},
+};
 use memchr::memmem;
 use serde_json::{Value, json};
 use std::{
     fs::File,
-    io::{BufWriter, Read, Seek, SeekFrom, Write},
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::Arc,
     time::SystemTime,
 };
 
 use crate::{
-    file::{self, Lines},
-    project::{Message, Projector, Row},
+    file,
+    project::{Message, Projector},
 };
 
 /// Where Pi keeps this conversation. It is told to us when one starts.
@@ -28,17 +31,12 @@ pub fn state(path: &Path) -> Json {
     Json::from_value(&json!({ "file": path }))
 }
 
-struct Bookmark {
-    path: PathBuf,
-    modified: Option<SystemTime>,
-    offset: u64,
-    /// The last bytes before `offset`. If they changed, the file was rewritten.
-    seam: Vec<u8>,
+type Bookmark = jsonl::Bookmark<Branch>;
+
+struct Branch {
     leaf: Option<String>,
     projector: Projector,
 }
-
-const SEAM: usize = 64;
 
 pub fn read(path: PathBuf, previous: Option<Arc<Timeline>>) -> Result<Arc<Timeline>> {
     let metadata = match std::fs::metadata(&path) {
@@ -61,11 +59,10 @@ pub fn read(path: PathBuf, previous: Option<Arc<Timeline>>) -> Result<Arc<Timeli
     let modified = metadata.modified().ok();
     let mark = previous.as_ref().and_then(|timeline| timeline.bookmark.downcast_ref::<Bookmark>());
     if let (Some(previous), Some(mark)) = (&previous, mark.filter(|mark| mark.path == path)) {
-        if mark.offset == metadata.len() && mark.modified == modified {
+        if mark.unchanged(metadata.len(), modified) {
             return Ok(previous.clone());
         }
-        if metadata.len() >= mark.offset
-            && seam(&path, mark.offset)? == mark.seam
+        if mark.continues(metadata.len())?
             && let Some(timeline) = extend(previous, mark, modified)?
         {
             return Ok(timeline);
@@ -85,20 +82,8 @@ pub fn read(path: PathBuf, previous: Option<Arc<Timeline>>) -> Result<Arc<Timeli
     }
     // Not reached when lines were merely added, so a reader must start over.
     let epoch = previous.filter(|old| old.epoch >= walked.branch).map(|old| old.epoch + 1);
-    let bookmark = Bookmark {
-        seam: seam(&path, walked.end)?,
-        path,
-        modified,
-        offset: walked.end,
-        leaf: walked.leaf,
-        projector,
-    };
-    Ok(Arc::new(Timeline {
-        items,
-        epoch: epoch.unwrap_or(walked.branch),
-        revision: walked.end,
-        bookmark: Box::new(bookmark),
-    }))
+    let branch = Branch { leaf: walked.leaf, projector };
+    Bookmark::timeline(path, modified, walked.end, branch, items, epoch.unwrap_or(walked.branch))
 }
 
 /// Add what was appended. `None` if the conversation took another branch.
@@ -107,11 +92,11 @@ fn extend(
     mark: &Bookmark,
     modified: Option<SystemTime>,
 ) -> Result<Option<Arc<Timeline>>> {
-    let mut lines = Lines::open(&mark.path, mark.offset)?;
-    let mut projector = mark.projector.clone();
-    let mut leaf = mark.leaf.clone();
+    let mut lines = file::open(&mark.path, mark.offset)?;
+    let mut projector = mark.state.projector.clone();
+    let mut leaf = mark.state.leaf.clone();
     let mut items = previous.items.clone();
-    while let Some((_, line)) = lines.next()? {
+    while let Some((_, line)) = lines.read()? {
         let Some(entry) = file::parse(line) else { continue };
         if let Some(parent) = &entry.parent_id
             && parent.as_deref() != leaf.as_deref()
@@ -121,41 +106,9 @@ fn extend(
         apply(&mut items, entry.rows(&mut projector));
         leaf = entry.id.map(|id| id.into_owned());
     }
-    let offset = lines.offset;
-    let bookmark = Bookmark {
-        path: mark.path.clone(),
-        modified,
-        offset,
-        seam: seam(&mark.path, offset)?,
-        leaf,
-        projector,
-    };
-    Ok(Some(Arc::new(Timeline {
-        items,
-        epoch: previous.epoch,
-        // The file only grows within an epoch, and each change grows it.
-        revision: offset,
-        bookmark: Box::new(bookmark),
-    })))
-}
-
-fn apply(items: &mut Vec<Arc<Item>>, rows: Vec<Row>) {
-    for row in rows {
-        let earlier = row.replaces.then(|| items.iter().rposition(|item| item.id == row.item.id));
-        match earlier.flatten() {
-            Some(position) => items[position] = Arc::new(row.item),
-            None => items.push(Arc::new(row.item)),
-        }
-    }
-}
-
-fn seam(path: &Path, offset: u64) -> Result<Vec<u8>> {
-    let length = SEAM.min(usize::try_from(offset).unwrap_or(SEAM));
-    let mut file = File::open(path).map_err(file::explain)?;
-    file.seek(SeekFrom::Start(offset - length as u64))?;
-    let mut bytes = vec![0; length];
-    file.read_exact(&mut bytes)?;
-    Ok(bytes)
+    let branch = Branch { leaf, projector };
+    Bookmark::timeline(mark.path.clone(), modified, lines.offset(), branch, items, previous.epoch)
+        .map(Some)
 }
 
 /// Copy the conversation up to the cut into a file of its own.
@@ -258,8 +211,8 @@ pub fn image(path: &Path, item: &str, index: usize) -> Result<Vec<u8>> {
     let role = if message.starts_with('u') { "user" } else { "assistant" };
     let mut wanted = time.to_owned();
     let mut call: Option<String> = None;
-    let mut lines = Lines::open(path, 0)?;
-    while let Some((_, line)) = lines.next()? {
+    let mut lines = file::open(path, 0)?;
+    while let Some((_, line)) = lines.read()? {
         if memmem::find(line, wanted.as_bytes()).is_none() {
             continue;
         }
