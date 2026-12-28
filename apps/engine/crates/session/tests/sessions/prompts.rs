@@ -181,6 +181,41 @@ async fn queued_prompts_run_in_order_and_can_be_rearranged() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn failed_queue_writes_leave_the_original_prompts_and_order_visible() {
+    let world = World::new().await;
+    let id = world.session().await;
+    world.send(id, "first").await;
+    let mut agent = world.fake.next().await;
+    let first = agent.takes().await;
+    agent.starts(&first).await;
+    let a = world.sessions.send(id, draft("a", Mode::Queue)).await.unwrap();
+    let b = world.sessions.send(id, draft("b", Mode::Queue)).await.unwrap();
+    world
+        .store
+        .write(|db| {
+            db.execute_batch(
+                "CREATE TRIGGER refused BEFORE UPDATE ON prompt
+            BEGIN SELECT RAISE(FAIL, 'write failed'); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let order = vec![b.id.clone(), a.id.clone()];
+    assert!(world.sessions.reorder(id, order).await.is_err());
+    assert!(world.sessions.promote(id, &b.id).await.is_err());
+    assert!(world.sessions.discard(id, &a.id).await.is_err());
+    let now = world.sessions.snapshot(id).await.unwrap();
+    assert_eq!(now.queue.iter().map(|p| &*p.text).collect::<Vec<_>>(), ["a", "b"]);
+    assert_eq!(world.state(&a).await, "queued");
+    assert_eq!(world.state(&b).await, "queued");
+    world.store.write(|db| Ok(db.execute_batch("DROP TRIGGER refused")?)).await.unwrap();
+    world.sessions.discard(id, &a.id).await.unwrap();
+    agent.ends().await;
+    assert_eq!(agent.turn("ok").await.id, b.id);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_message_joins_the_running_turn_and_counts_once_it_is_read() {
     let world = World::new().await;
     let id = world.session().await;

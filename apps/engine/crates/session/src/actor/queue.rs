@@ -228,35 +228,38 @@ impl Actor {
         if self.sending.as_ref().is_some_and(|sending| *sending.prompt.id == *id) {
             self.recall().await;
         }
-        let queued = self.queue.iter().position(|waiting| *waiting.prompt.id == *id);
-        let dead = self.undelivered.iter().position(|entry| *entry.prompt.id == *id);
-        let prompt = match (queued, dead) {
-            (Some(at), _) => self.queue.remove(at).map(|waiting| waiting.prompt),
-            (None, Some(at)) => Some(self.undelivered.remove(at).prompt),
-            (None, None) => None,
-        };
-        let Some(prompt) = prompt else {
+        let queued = self.queue.iter().map(|waiting| &waiting.prompt);
+        let dead = self.undelivered.iter().map(|entry| &entry.prompt);
+        let Some(prompt) = queued.chain(dead).find(|prompt| *prompt.id == *id) else {
             return Err(Error::conflict("This message was already sent.").code("already-sent"));
         };
-        self.withdraw(vec![prompt], None).await;
+        self.withdraw(vec![prompt.clone()], None).await?;
+        self.queue.retain(|waiting| *waiting.prompt.id != *id);
+        self.undelivered.retain(|entry| *entry.prompt.id != *id);
         self.stopped();
         Ok(())
     }
 
     /// Withdraw everything that waits, on behalf of `by`.
-    pub(super) async fn clear(&mut self, by: By) {
-        let all = self.queue.drain(..).map(|waiting| waiting.prompt).collect();
+    pub(super) async fn clear(&mut self, by: By) -> Result<()> {
+        let all = self.queue.iter().map(|waiting| waiting.prompt.clone()).collect();
         let knows = match by {
             By::Person => None,
             By::Agent(session) => Some(session),
         };
-        self.withdraw(all, knows).await;
+        self.withdraw(all, knows).await?;
+        self.queue.clear();
+        Ok(())
     }
 
-    async fn withdraw(&mut self, prompts: Vec<Arc<Queued>>, knows: Option<SessionId>) {
+    async fn withdraw(
+        &mut self,
+        prompts: Vec<Arc<Queued>>,
+        knows: Option<SessionId>,
+    ) -> Result<()> {
         let session = self.id;
         let ids: Vec<_> = prompts.iter().map(|prompt| prompt.id.clone()).collect();
-        let callers = self.write(move |db| {
+        let callers = self.hub.store.write(move |db| {
             let mut callers = Vec::new();
             for id in ids {
                 prompt::discard(db, &id)?;
@@ -265,12 +268,13 @@ impl Actor {
             }
             Ok(callers)
         });
-        let callers = callers.await;
+        let callers = callers.await?;
         for prompt in prompts {
             Images::discard(&prompt.images);
         }
         self.publisher.listed();
-        self.tell_callers(callers);
+        self.tell_callers(Some(callers));
+        Ok(())
     }
 
     pub(super) async fn retry(&mut self, id: &str, anyway: bool) -> Result<()> {
@@ -303,10 +307,12 @@ impl Actor {
     pub(super) async fn promote(&mut self, id: &str) -> Result<()> {
         self.writable()?;
         let at = self.position(id)?;
+        let mut ids: Vec<_> = self.queue.iter().map(|waiting| waiting.prompt.id.clone()).collect();
+        ids[..=at].rotate_right(1);
+        self.hub.store.write(move |db| prompt::order(db, &ids)).await?;
         if let Some(waiting) = self.queue.remove(at) {
             self.queue.push_front(Waiting { now: true, joins: true, alone: None, ..waiting });
         }
-        self.save_order().await;
         Ok(())
     }
 
@@ -320,8 +326,9 @@ impl Actor {
         if seen.len() != self.queue.len() || ids.len() != self.queue.len() {
             return Err(Error::conflict("The queue changed in the meantime.").code("stale-queue"));
         }
+        let order = ids.to_vec();
+        self.hub.store.write(move |db| prompt::order(db, &order)).await?;
         self.queue.make_contiguous().sort_by_key(rank);
-        self.save_order().await;
         Ok(())
     }
 
@@ -342,11 +349,6 @@ impl Actor {
             .iter()
             .position(|waiting| *waiting.prompt.id == *id)
             .ok_or_else(|| Error::conflict("This message was already sent.").code("already-sent"))
-    }
-
-    async fn save_order(&self) {
-        let ids: Vec<_> = self.queue.iter().map(|waiting| waiting.prompt.id.clone()).collect();
-        self.write(move |db| prompt::order(db, &ids)).await;
     }
 }
 

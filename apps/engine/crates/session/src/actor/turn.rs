@@ -537,8 +537,9 @@ impl Actor {
     pub(super) async fn interrupt(&mut self, by: By, clear: bool, reply: Reply<()>) {
         let active = self.turn.is_some() || self.sending.is_some();
         self.recall().await;
-        if clear {
-            self.clear(by).await;
+        if clear && let Err(error) = self.clear(by).await {
+            self.pause(true).await;
+            return self.answer(reply, Err(error));
         }
         if active {
             // A person who stops wants quiet. An agent goes on to say what next.
