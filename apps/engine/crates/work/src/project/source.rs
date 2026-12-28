@@ -2,12 +2,11 @@
 
 use crate::{Work, task::path_text};
 use base::{Context, Error, Kind, Life, Result};
-use futures_util::future::try_join_all;
+use futures_util::future::{join_all, try_join_all};
 use git::{Git, Opened};
 use serde::Deserialize;
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
     time::Duration,
 };
 
@@ -58,12 +57,16 @@ pub(super) async fn prepare(work: &Work, sources: Vec<Source>) -> Result<Prepare
         return Err(Error::invalid("The same repository was chosen twice.").code("duplicate-path"));
     }
 
-    let clones = Clones { made: Arc::default(), git: git.clone(), life: work.0.life.clone() };
+    let clones = Clones { made: Default::default(), git: git.clone(), life: work.0.life.clone() };
     let cloning = choices.iter().filter_map(|choice| match choice {
         Choice::Clone { url, folder } => Some(clones.make(url, folder)),
         _ => None,
     });
-    try_join_all(cloning).await?;
+    // Let each concurrent clone report whether it published a folder. Dropping
+    // one between publication and registration would strand it on disk.
+    for result in join_all(cloning).await {
+        result?;
+    }
 
     let mut repositories = Vec::new();
     for choice in &choices {
@@ -193,7 +196,7 @@ async fn is_empty_or_missing(folder: &Path) -> bool {
 /// Clones made for something that is not saved yet. Dropped before that, it
 /// removes them again: trying once more would otherwise find them in the way.
 pub(super) struct Clones {
-    made: Arc<parking_lot::Mutex<Vec<(PathBuf, bool)>>>,
+    made: parking_lot::Mutex<Vec<(PathBuf, bool, git::Head)>>,
     git: Git,
     life: Life,
 }
@@ -201,14 +204,14 @@ pub(super) struct Clones {
 impl Clones {
     async fn make(&self, url: &str, folder: &Path) -> Result<()> {
         let existed = tokio::fs::try_exists(folder).await?;
-        // Before it begins: it may be done at the moment this is given up, and
-        // then neither side would feel responsible.
-        self.made.lock().push((folder.to_path_buf(), existed));
-        let cloned = self.git.clone_repository(url, folder, None).await;
-        if cloned.is_err() {
-            self.made.lock().retain(|(made, _)| made != folder);
+        // Git owns the staging folder until publication. A requested path
+        // alone is no proof that a repository found there is ours.
+        let opened = self.git.clone_repository(url, folder, None).await?;
+        if let Some(clone) = opened.worktree {
+            let head = clone.head().await?;
+            self.made.lock().push((clone.root().to_owned(), existed, head));
         }
-        cloned.map(drop)
+        Ok(())
     }
     pub fn keep(self) {
         self.made.lock().clear();
@@ -217,35 +220,38 @@ impl Clones {
 
 impl Drop for Clones {
     fn drop(&mut self) {
-        for (folder, existed) in std::mem::take(&mut *self.made.lock()) {
+        for (folder, existed, start) in self.made.get_mut().drain(..) {
             let git = self.git.clone();
             self.life.spawn_graceful(async move {
-                // It may still be ending, and virus scanners hold new files for
-                // a moment.
-                let mut untouched = false;
-                for wait in [0, 50, 200, 800, 3200] {
-                    tokio::time::sleep(Duration::from_millis(wait)).await;
-                    untouched = untouched || is_untouched(&git, &folder).await;
-                    if untouched {
-                        let _ = tokio::fs::remove_dir_all(&folder).await;
-                    }
-                    if tokio::fs::try_exists(&folder).await.is_ok_and(|exists| !exists) {
-                        if existed {
-                            let _ = tokio::fs::create_dir(&folder).await;
-                        }
-                        return;
-                    }
+                if !is_untouched(&git, &folder, &start).await {
+                    return;
                 }
-                tracing::warn!(?folder, "a clone that nobody uses was left behind");
+                // Never retry deletion at a destination that may already
+                // belong to the next attempt.
+                let aside =
+                    folder.with_file_name(format!(".elevenex-clone-{}", base::hex_token(12)));
+                if let Err(error) = tokio::fs::rename(&folder, &aside).await {
+                    tracing::warn!(?error, ?folder, "a clone was left behind");
+                    return;
+                }
+                if existed {
+                    let _ = tokio::fs::create_dir(&folder).await;
+                }
+                if let Err(error) = tokio::fs::remove_dir_all(&aside).await {
+                    tracing::warn!(?error, ?aside, "a clone was left behind");
+                }
             });
         }
     }
 }
 
 /// A whole clone that nobody has begun to use.
-async fn is_untouched(git: &Git, folder: &Path) -> bool {
-    match git.worktree(folder).await {
-        Ok(clone) => clone.status().await.is_ok_and(|status| status.is_clean()),
-        Err(_) => false,
-    }
+async fn is_untouched(git: &Git, folder: &Path, start: &git::Head) -> bool {
+    let Ok(clone) = git.worktree(folder).await else { return false };
+    clone.root() == folder
+        && !clone.is_linked()
+        && clone
+            .safety()
+            .await
+            .is_ok_and(|now| now.is_disposable() && now.unpushed == 0 && &now.head == start)
 }

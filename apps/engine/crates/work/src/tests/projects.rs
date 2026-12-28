@@ -43,6 +43,15 @@ async fn a_project_is_made_from_folders_new_repositories_and_clones() {
 
 #[tokio::test]
 async fn losing_the_reply_to_a_project_save_keeps_its_clone() {
+    interrupted_project_save(false).await;
+}
+
+#[tokio::test]
+async fn a_failed_project_save_does_not_remove_local_commits_in_the_clone() {
+    interrupted_project_save(true).await;
+}
+
+async fn interrupted_project_save(name_taken: bool) {
     let world = World::new().await;
     let origin = world.folder("existing");
     let folder = world.path("cloned");
@@ -54,9 +63,12 @@ async fn losing_the_reply_to_a_project_save_keeps_its_clone() {
     let store = world.store.clone();
     let writer = tokio::spawn(async move {
         store
-            .write(move |_| {
+            .write(move |db| {
                 started.send(()).unwrap();
                 wait.recv_timeout(super::world::SOON).unwrap();
+                if name_taken {
+                    db.execute("INSERT INTO project (name, created_at, updated_at) VALUES ('Lost reply', 0, 0)", [])?;
+                }
                 Ok(())
             })
             .await
@@ -74,12 +86,18 @@ async fn losing_the_reply_to_a_project_save_keeps_its_clone() {
         result = save => panic!("{result:?}"),
         result = tokio::time::timeout(super::world::SOON, cloned) => result.unwrap(),
     }
+    if name_taken {
+        world.commit(&folder, "local.txt");
+    }
     release.send(()).unwrap();
     writer.await.unwrap();
     world.store.write(|_| Ok(())).await.unwrap();
-    assert_eq!(world.count("SELECT count(*) FROM repo").await, 1);
+    assert_eq!(world.count("SELECT count(*) FROM repo").await, i64::from(!name_taken));
     assert!(world.work.close(super::world::SOON).await);
     assert!(folder.join("a.txt").is_file());
+    if name_taken {
+        assert!(folder.join("local.txt").is_file());
+    }
 }
 
 #[tokio::test]
