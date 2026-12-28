@@ -10,6 +10,7 @@ use crate::{
     hub::Lease,
     items::{self, View},
     model::*,
+    wire::Wire,
 };
 use base::{Error, Kind, Millis, Result};
 use harness::{AgentPage, ContextUsage, Item, Timeline, WorkStatus};
@@ -23,7 +24,7 @@ const AGENT_PAGE: usize = 60;
 /// V2 puts this line in front of an agent's assignment.
 const PREAMBLE: &str = "You are a subagent spawned by another session.\n";
 
-pub async fn session(wire: &dyn Wire, id: &str) -> Result<Session> {
+pub async fn session(wire: &Wire, id: &str) -> Result<Session> {
     wire.session(id).await.map_err(|failure| {
         if failure.is_missing() {
             return Error::not_found("OpenCode no longer has this conversation.")
@@ -34,7 +35,7 @@ pub async fn session(wire: &dyn Wire, id: &str) -> Result<Session> {
 }
 
 /// A page, with as many of `limit` messages as fit in one reply.
-async fn page(wire: &dyn Wire, id: &str, before: Option<&str>, limit: usize) -> Result<Page> {
+async fn page(wire: &Wire, id: &str, before: Option<&str>, limit: usize) -> Result<Page> {
     let mut limit = limit;
     loop {
         match wire.page(id, before, limit).await {
@@ -49,7 +50,7 @@ async fn page(wire: &dyn Wire, id: &str, before: Option<&str>, limit: usize) -> 
 }
 
 /// The messages after `edge`, or all of them.
-pub async fn since(wire: &dyn Wire, id: &str, edge: Option<&(Id, Millis)>) -> Result<Vec<Message>> {
+pub async fn since(wire: &Wire, id: &str, edge: Option<&(Id, Millis)>) -> Result<Vec<Message>> {
     let mut found = Vec::new();
     let mut before = None;
     loop {
@@ -170,7 +171,7 @@ pub async fn timeline(
 }
 
 /// Agents can start agents, so the conversation may be further up.
-async fn descends_from(wire: &dyn Wire, agent: &Session, root: &str) -> Result<bool> {
+async fn descends_from(wire: &Wire, agent: &Session, root: &str) -> Result<bool> {
     let mut parent = agent.parent.clone();
     for _ in 0..16 {
         match parent {
@@ -278,7 +279,7 @@ pub async fn agent(
 }
 
 /// The bytes of a saved picture.
-pub async fn picture(wire: &dyn Wire, id: &str, item: &str, index: usize) -> Result<Vec<u8>> {
+pub async fn picture(wire: &Wire, id: &str, item: &str, index: usize) -> Result<Vec<u8>> {
     use base64::Engine as _;
     let missing = || Error::not_found("This image is no longer in the conversation.");
     let message = wire

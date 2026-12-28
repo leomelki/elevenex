@@ -7,18 +7,15 @@
 //! task's checkout can be reused or deleted.
 
 use crate::{
-    http::{EventStream, Failure, Http, Reply},
+    http::{EventStream, Failure, Http},
     model::*,
     rules::Rule,
-    v1::V1,
-    v2::V2,
+    wire::Wire,
 };
 use base::{Context, Error, Flight, Kind, Life, Result, hex_token};
-use harness::Later;
 use parking_lot::Mutex;
 use proc::{Child, Environments, Lines, Spec, StderrTail};
 use rustc_hash::FxHashMap;
-use serde::Deserialize;
 use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener},
     path::{Path, PathBuf},
@@ -221,41 +218,39 @@ impl Drop for Scratch {
     }
 }
 
+pub enum NewSession {
+    Empty(Vec<Rule>),
+    Fork { id: String, before: Option<String> },
+}
+
 impl Lease {
-    /// Make a session with `request`, to be deleted unless it is kept.
+    /// Make a session, to be deleted unless it is kept.
     ///
     /// The request runs to its end even if the caller gives up. Otherwise the
     /// server could have made a session whose id nobody ever learned. A result
     /// nobody takes is dropped, and so deleted.
-    async fn scratch<F>(&self, request: F) -> Result<Scratch>
-    where
-        F: for<'a> FnOnce(&'a dyn Wire) -> Later<'a, Reply<Id>> + Send + 'static,
-    {
+    pub async fn create(&self, request: NewSession) -> Result<Scratch> {
+        let directory = self.directory.clone();
         let (hub, server) = (self.place.hub.clone(), self.server.clone());
         let life = hub.life.clone();
         let made = life.spawn_graceful(async move {
-            let id = request(server.wire.as_ref()).await?;
+            let id = match request {
+                // A title stops OpenCode from spending a model call on its own.
+                NewSession::Empty(rules) => {
+                    server.wire.create(&directory, "Elevenex", &rules).await?
+                }
+                NewSession::Fork { id, before } => server.wire.fork(&id, before.as_deref()).await?,
+            };
             Ok::<_, Failure>(Scratch { hub, server, id, kept: false })
         });
         let made = made.await.context(Kind::Internal, "A conversation could not be created.")?;
         Ok(made?)
     }
-    pub async fn create(&self, title: &'static str, rules: Vec<Rule>) -> Result<Scratch> {
-        let directory = self.directory.clone();
-        self.scratch(move |wire| {
-            Box::pin(async move { wire.create(&directory, title, &rules).await })
-        })
-        .await
-    }
-    pub async fn fork(&self, id: String, before: Option<String>) -> Result<Scratch> {
-        self.scratch(move |wire| Box::pin(async move { wire.fork(&id, before.as_deref()).await }))
-            .await
-    }
     pub fn life(&self) -> Life {
         self.place.hub.life.child()
     }
-    pub fn wire(&self) -> &dyn Wire {
-        self.server.wire.as_ref()
+    pub fn wire(&self) -> &Wire {
+        &self.server.wire
     }
     /// Names of the tool servers the person configured for this directory.
     pub async fn tool_servers(&self) -> Result<Vec<String>> {
@@ -269,7 +264,7 @@ impl Lease {
 }
 
 pub struct Server {
-    pub wire: Box<dyn Wire>,
+    pub wire: Wire,
     /// Ends when the process does.
     life: Life,
     fault: Mutex<Option<Error>>,
@@ -448,11 +443,8 @@ impl Server {
                 Err(error) => tracing::debug!(?error, "OpenCode lost its port, trying another"),
             }
         };
-        let http = Http::new(address, &password)?;
-        let wire = identify(http.clone()).await?;
-        let mut events = http.events(wire.events()).await?;
-        // The first event says that nothing after it will be missed.
-        events.next().await?;
+        let wire = Wire::identify(Http::new(address, &password)?).await?;
+        let events = wire.events().await?;
         let server = Arc::new(Self {
             wire,
             life: hub.life.child(),
@@ -460,7 +452,7 @@ impl Server {
             routes: Mutex::default(),
         });
         let supervised = server.clone();
-        server.life.spawn_graceful(supervised.supervise(child, stderr, http, events));
+        server.life.spawn_graceful(supervised.supervise(child, stderr, events));
         Ok(server)
     }
 
@@ -512,7 +504,6 @@ impl Server {
         self: Arc<Self>,
         mut child: Child,
         stderr: StderrTail,
-        http: Http,
         mut events: EventStream,
     ) {
         let fault = tokio::select! {
@@ -522,7 +513,7 @@ impl Server {
                 let detail = format!("exit code {code:?}: {}", stderr.text());
                 Some(Error::unavailable("OpenCode stopped unexpectedly.").source_error(detail))
             }
-            error = self.follow(&http, &mut events) => Some(error),
+            error = self.follow(&mut events) => Some(error),
         };
         if let Some(fault) = &fault {
             tracing::warn!(?fault, "lost the OpenCode server");
@@ -535,7 +526,7 @@ impl Server {
     }
 
     /// Pass on events until the server cannot be reached any more.
-    async fn follow(&self, http: &Http, events: &mut EventStream) -> Error {
+    async fn follow(&self, events: &mut EventStream) -> Error {
         loop {
             let mut error = loop {
                 match events.next().await {
@@ -553,7 +544,7 @@ impl Server {
             let mut wait = Duration::from_millis(50);
             loop {
                 tracing::debug!(?error, "reconnecting to OpenCode's events");
-                match reopen(http, self.wire.events()).await {
+                match self.wire.events().await {
                     Ok(reopened) => {
                         *events = reopened;
                         break;
@@ -570,33 +561,6 @@ impl Server {
     }
 }
 
-async fn reopen(http: &Http, path: &str) -> Result<EventStream> {
-    let mut events = http.events(path).await?;
-    events.next().await?;
-    Ok(events)
-}
-
 fn free_port() -> Result<u16> {
     Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port())
-}
-
-/// Ask the server for its version. Asking the program would start it twice.
-async fn identify(http: Http) -> Result<Box<dyn Wire>> {
-    #[derive(Deserialize)]
-    struct Version {
-        version: String,
-    }
-    // V2 answers unknown paths with a web page, which is not a version.
-    if http.get::<Version>("/global/health").await.is_ok() {
-        return Ok(Box::new(V1(http)));
-    }
-    let found = http.get::<Version>("/api/info").await;
-    match found {
-        Ok(Version { version }) if !version.starts_with("1.") => Ok(Box::new(V2(http))),
-        Ok(_) | Err(Failure::Refused { .. } | Failure::Lost(_)) => Err(Error::unavailable(
-            "This version of OpenCode is not supported. Update it to 1.18 or later.",
-        )
-        .code("unsupported-version")),
-        Err(Failure::Unsent(error)) => Err(error),
-    }
 }

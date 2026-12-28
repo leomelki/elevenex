@@ -4,10 +4,9 @@
 //! [`crate::v1`] and [`crate::v2`] translate to this and back. Nothing else in
 //! the crate knows which version is running.
 
-use crate::{http::Reply, rules::Rule};
 use base::Millis;
-use harness::{Answer, Catalog, Command, Later, Mcp, Outcome};
-use rustc_hash::{FxHashMap, FxHashSet};
+use harness::{Catalog, Outcome};
+use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
@@ -313,96 +312,6 @@ pub enum Verdict {
     Once,
     Always,
     Reject,
-}
-
-/// The requests this crate makes, in the words of one version of the server.
-pub trait Wire: Send + Sync {
-    /// Path of the event stream. It covers every directory.
-    fn events(&self) -> &'static str;
-    fn decode(&self, event: &[u8]) -> base::Result<Signal>;
-
-    fn create<'a>(
-        &'a self,
-        directory: &'a str,
-        title: &'a str,
-        rules: &'a [Rule],
-    ) -> Later<'a, Reply<Id>>;
-    fn session<'a>(&'a self, id: &'a str) -> Later<'a, Reply<Session>>;
-    fn children<'a>(&'a self, id: &'a str) -> Later<'a, Reply<Vec<Session>>>;
-    fn rename<'a>(&'a self, id: &'a str, title: &'a str) -> Later<'a, Reply<()>>;
-    fn remove<'a>(&'a self, id: &'a str) -> Later<'a, Reply<()>>;
-    /// Continue the session in another directory.
-    fn relocate<'a>(&'a self, id: &'a str, directory: &'a str) -> Later<'a, Reply<()>>;
-    /// Copy the messages before `before`, or all of them.
-    fn fork<'a>(&'a self, id: &'a str, before: Option<&'a str>) -> Later<'a, Reply<Id>>;
-    /// Make `rules` the only ones in force on top of the agent's own.
-    fn permit<'a>(
-        &'a self,
-        id: &'a str,
-        directory: &'a str,
-        plan: bool,
-        rules: &'a [Rule],
-    ) -> Later<'a, Reply<()>>;
-    /// Standing instructions, where they belong to the session.
-    fn instruct<'a>(&'a self, id: &'a str, text: &'a str) -> Later<'a, Reply<()>>;
-
-    /// How to run what [`Wire::commands`] listed.
-    fn action(&self, command: Command, arguments: String) -> Action {
-        Action::Command { name: command.name, arguments }
-    }
-    fn dispatch<'a>(&'a self, dispatch: &'a Dispatch) -> Later<'a, Reply<Taken>>;
-    fn abort<'a>(&'a self, id: &'a str) -> Later<'a, Reply<()>>;
-    /// Let running agents continue without the turn waiting for them.
-    fn background<'a>(&'a self, id: &'a str) -> Later<'a, Reply<()>>;
-    fn can_background<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<bool>>;
-    /// The sessions at work in this directory.
-    fn active<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<FxHashSet<Id>>>;
-
-    /// The newest messages, or those before a cursor.
-    fn page<'a>(
-        &'a self,
-        id: &'a str,
-        before: Option<&'a str>,
-        limit: usize,
-    ) -> Later<'a, Reply<Page>>;
-    fn message<'a>(&'a self, session: &'a str, id: &'a str) -> Later<'a, Reply<Message>>;
-    /// The message a session began with.
-    fn opening<'a>(&'a self, session: &'a Session) -> Later<'a, Reply<Option<Message>>>;
-    /// Whether the server has this prompt, read by the model or not.
-    fn has_prompt<'a>(&'a self, session: &'a str, id: &'a str) -> Later<'a, Reply<bool>>;
-
-    fn requests<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Vec<(Id, Request)>>>;
-    fn permission<'a>(
-        &'a self,
-        session: &'a str,
-        directory: &'a str,
-        id: &'a str,
-        verdict: Verdict,
-        reason: Option<&'a str>,
-    ) -> Later<'a, Reply<()>>;
-    /// `None` dismisses the form.
-    fn answer<'a>(
-        &'a self,
-        session: &'a str,
-        directory: &'a str,
-        id: &'a str,
-        fields: &'a [Field],
-        answers: Option<&'a [Answer]>,
-    ) -> Later<'a, Reply<()>>;
-
-    fn models<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Models>>;
-    fn commands<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Vec<Command>>>;
-    /// Names of the tool servers the person configured.
-    fn tool_servers<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Vec<String>>>;
-    /// Connect our tools for one conversation, or disconnect them.
-    fn attach<'a>(
-        &'a self,
-        directory: &'a str,
-        name: &'a str,
-        mcp: Option<&'a Mcp>,
-    ) -> Later<'a, Reply<()>>;
-    /// Drop everything held for a directory: watchers, tool servers, caches.
-    fn release<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<()>>;
 }
 
 /// A fingerprint of a message as the server sent it.

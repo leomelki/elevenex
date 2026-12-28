@@ -17,7 +17,7 @@ use crate::{
     v1::{Tokens, millis},
 };
 use base::Error;
-use harness::{Answer, Choice, Command, Later, Mcp, Model, Outcome};
+use harness::{Answer, Choice, Command, Mcp, Model, Outcome};
 use http::Method;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{
@@ -637,12 +637,8 @@ impl ModelInfo {
     }
 }
 
-impl Wire for V2 {
-    fn events(&self) -> &'static str {
-        "/api/event"
-    }
-
-    fn decode(&self, event: &[u8]) -> base::Result<Signal> {
+impl V2 {
+    pub fn decode(&self, event: &[u8]) -> base::Result<Signal> {
         let Envelope { kind, created, data } = serde_json::from_slice(event)?;
         let Some(data) = data.map(RawValue::get) else { return Ok(Signal::Nothing) };
         let (session, fact) = match kind {
@@ -675,388 +671,287 @@ impl Wire for V2 {
         Ok(Signal::Fact(session, fact))
     }
 
-    fn create<'a>(
-        &'a self,
-        directory: &'a str,
-        title: &'a str,
-        rules: &'a [Rule],
-    ) -> Later<'a, Reply<Id>> {
-        Box::pin(async move {
-            let body = json!({
-                "location": { "directory": directory },
-                "title": title,
-                "permissions": raw_rules(rules),
-            });
-            Ok(self.0.post::<Data<RawSession>>("/api/session", &body).await?.data.id)
-        })
+    pub async fn create(&self, directory: &str, title: &str, rules: &[Rule]) -> Reply<Id> {
+        let body = json!({
+            "location": { "directory": directory },
+            "title": title,
+            "permissions": raw_rules(rules),
+        });
+        Ok(self.0.post::<Data<RawSession>>("/api/session", &body).await?.data.id)
     }
 
-    fn session<'a>(&'a self, id: &'a str) -> Later<'a, Reply<Session>> {
-        Box::pin(async move { Ok(self.raw_session(id).await?.into()) })
+    pub async fn session(&self, id: &str) -> Reply<Session> {
+        Ok(self.raw_session(id).await?.into())
     }
 
-    fn children<'a>(&'a self, id: &'a str) -> Later<'a, Reply<Vec<Session>>> {
-        Box::pin(async move {
-            // The newest are the ones that may still run.
-            let path = format!("/api/session?limit=200&parentID={}", encode(id));
-            let children: Vec<RawSession> = self.data(&path).await?;
-            Ok(children.into_iter().map(Session::from).collect())
-        })
+    pub async fn children(&self, id: &str) -> Reply<Vec<Session>> {
+        // The newest are the ones that may still run.
+        let path = format!("/api/session?limit=200&parentID={}", encode(id));
+        let children: Vec<RawSession> = self.data(&path).await?;
+        Ok(children.into_iter().map(Session::from).collect())
     }
 
-    fn rename<'a>(&'a self, id: &'a str, title: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = format!("/api/session/{}", encode(id));
-            self.0.send(Method::PATCH, &path, &json!({ "title": title })).await
-        })
+    pub async fn relocate(&self, id: &str, directory: &str) -> Reply<()> {
+        let path = format!("/api/session/{}/move", encode(id));
+        self.0.send(Method::POST, &path, &json!({ "directory": directory })).await
     }
 
-    fn remove<'a>(&'a self, id: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move { self.0.delete(&format!("/api/session/{}", encode(id))).await })
+    pub async fn fork(&self, id: &str, before: Option<&str>) -> Reply<Id> {
+        let path = format!("/api/session/{}/fork", encode(id));
+        let body = json!({ "before": before });
+        Ok(self.0.post::<Data<RawSession>>(&path, &body).await?.data.id)
     }
 
-    fn relocate<'a>(&'a self, id: &'a str, directory: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = format!("/api/session/{}/move", encode(id));
-            self.0.send(Method::POST, &path, &json!({ "directory": directory })).await
-        })
-    }
-
-    fn fork<'a>(&'a self, id: &'a str, before: Option<&'a str>) -> Later<'a, Reply<Id>> {
-        Box::pin(async move {
-            let path = format!("/api/session/{}/fork", encode(id));
-            let body = json!({ "before": before });
-            Ok(self.0.post::<Data<RawSession>>(&path, &body).await?.data.id)
-        })
-    }
-
-    fn permit<'a>(
-        &'a self,
-        id: &'a str,
-        _: &'a str,
-        _: bool,
-        rules: &'a [Rule],
-    ) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let wanted = raw_rules(rules);
-            if self.raw_session(id).await?.permissions == wanted {
-                return Ok(());
-            }
-            let path = format!("/api/session/{}", encode(id));
-            self.0.send(Method::PATCH, &path, &json!({ "permissions": wanted })).await
-        })
-    }
-
-    fn instruct<'a>(&'a self, id: &'a str, text: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path =
-                format!("/api/experimental/session/{}/instructions/entries/elevenex", encode(id));
-            self.0.send(Method::PUT, &path, &json!({ "value": text })).await
-        })
-    }
-
-    fn action(&self, command: Command, arguments: String) -> Action {
-        match command.kind {
-            "skill" => Action::Skill(command.name),
-            _ => Action::Command { name: command.name, arguments },
+    pub async fn permit(&self, id: &str, _: &str, _: bool, rules: &[Rule]) -> Reply<()> {
+        let wanted = raw_rules(rules);
+        if self.raw_session(id).await?.permissions == wanted {
+            return Ok(());
         }
+        let path = format!("/api/session/{}", encode(id));
+        self.0.send(Method::PATCH, &path, &json!({ "permissions": wanted })).await
     }
 
-    fn dispatch<'a>(&'a self, dispatch: &'a Dispatch) -> Later<'a, Reply<Taken>> {
-        Box::pin(async move {
-            self.configure(dispatch).await?;
-            let session = format!("/api/session/{}", encode(&dispatch.session));
-            let mut text = "";
-            let mut files = Vec::new();
-            for part in &dispatch.parts {
-                match &part.kind {
-                    PartKind::Text(prompt) => text = prompt,
-                    PartKind::Picture(picture) => files.push(json!({ "uri": picture.to_url() })),
-                    _ => {}
-                }
+    pub async fn instruct(&self, id: &str, text: &str) -> Reply<()> {
+        let path =
+            format!("/api/experimental/session/{}/instructions/entries/elevenex", encode(id));
+        self.0.send(Method::PUT, &path, &json!({ "value": text })).await
+    }
+
+    pub async fn dispatch(&self, dispatch: &Dispatch) -> Reply<Taken> {
+        self.configure(dispatch).await?;
+        let session = format!("/api/session/{}", encode(&dispatch.session));
+        let mut text = "";
+        let mut files = Vec::new();
+        for part in &dispatch.parts {
+            match &part.kind {
+                PartKind::Text(prompt) => text = prompt,
+                PartKind::Picture(picture) => files.push(json!({ "uri": picture.to_url() })),
+                _ => {}
             }
-            let mut body = json!({ "id": dispatch.message, "text": text, "files": files });
-            match &dispatch.action {
-                Action::Prompt => {}
-                Action::Skill(id) => body["skills"] = json!([{ "id": id }]),
-                Action::Command { name, arguments } => {
-                    let body = json!({ "name": name, "text": arguments, "files": files });
-                    // Some commands work before they answer.
-                    self.0.outlast(&format!("{session}/command"), &body).await?;
-                    return Ok(Taken::Yes);
-                }
-                Action::Compact => {
-                    self.0.send(Method::POST, &format!("{session}/compact"), &json!({})).await?;
-                    return Ok(Taken::Yes);
-                }
+        }
+        let mut body = json!({ "id": dispatch.message, "text": text, "files": files });
+        match &dispatch.action {
+            Action::Prompt => {}
+            Action::Skill(id) => body["skills"] = json!([{ "id": id }]),
+            Action::Command { name, arguments } => {
+                let body = json!({ "name": name, "text": arguments, "files": files });
+                // Some commands work before they answer.
+                self.0.outlast(&format!("{session}/command"), &body).await?;
+                return Ok(Taken::Yes);
             }
-            self.0.send(Method::POST, &format!("{session}/prompt"), &body).await?;
-            Ok(Taken::Yes)
-        })
-    }
-
-    fn abort<'a>(&'a self, id: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = format!("/api/session/{}/interrupt", encode(id));
-            self.0.send(Method::POST, &path, &json!({})).await
-        })
-    }
-
-    fn background<'a>(&'a self, id: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = format!("/api/session/{}/background", encode(id));
-            self.0.send(Method::POST, &path, &json!({})).await
-        })
-    }
-
-    fn can_background<'a>(&'a self, _: &'a str) -> Later<'a, Reply<bool>> {
-        Box::pin(async { Ok(true) })
-    }
-
-    fn active<'a>(&'a self, _: &'a str) -> Later<'a, Reply<FxHashSet<Id>>> {
-        Box::pin(async move {
-            let all: FxHashMap<Id, Value> = self.data("/api/session/active").await?;
-            Ok(all.into_keys().collect())
-        })
-    }
-
-    fn page<'a>(
-        &'a self,
-        id: &'a str,
-        before: Option<&'a str>,
-        limit: usize,
-    ) -> Later<'a, Reply<Page>> {
-        Box::pin(async move {
-            let mut path = format!("/api/session/{}/message?limit={limit}", encode(id));
-            match before {
-                Some(before) => path.push_str(&format!("&cursor={}", encode(before))),
-                None => path.push_str("&order=desc"),
+            Action::Compact => {
+                self.0.send(Method::POST, &format!("{session}/compact"), &json!({})).await?;
+                return Ok(Taken::Yes);
             }
-            #[derive(Deserialize)]
-            struct Listing<'a> {
-                #[serde(borrow)]
-                data: Vec<&'a RawValue>,
-                cursor: Cursor,
-            }
-            #[derive(Deserialize)]
-            struct Cursor {
-                next: Option<String>,
-            }
-            let body = self.0.fetch(&path).await?.body;
-            let page = crate::blocking(body, move |body| {
-                let Listing { data, cursor } = serde_json::from_slice(body)?;
-                // The oldest page has a cursor too, to an empty one.
-                let before = cursor.next.filter(|_| data.len() >= limit);
-                let messages = data.into_iter().rev().map(|raw| {
-                    let message = serde_json::from_str::<RawMessage>(raw.get())?.message();
-                    Ok((fingerprint(raw.get()), message))
-                });
-                Ok(Page { messages: messages.collect::<serde_json::Result<_>>()?, before })
+        }
+        self.0.send(Method::POST, &format!("{session}/prompt"), &body).await?;
+        Ok(Taken::Yes)
+    }
+
+    pub async fn can_background(&self, _: &str) -> Reply<bool> {
+        Ok(true)
+    }
+
+    pub async fn active(&self, _: &str) -> Reply<FxHashSet<Id>> {
+        let all: FxHashMap<Id, Value> = self.data("/api/session/active").await?;
+        Ok(all.into_keys().collect())
+    }
+
+    pub async fn page(&self, id: &str, before: Option<&str>, limit: usize) -> Reply<Page> {
+        let mut path = format!("/api/session/{}/message?limit={limit}", encode(id));
+        match before {
+            Some(before) => path.push_str(&format!("&cursor={}", encode(before))),
+            None => path.push_str("&order=desc"),
+        }
+        #[derive(Deserialize)]
+        struct Listing<'a> {
+            #[serde(borrow)]
+            data: Vec<&'a RawValue>,
+            cursor: Cursor,
+        }
+        #[derive(Deserialize)]
+        struct Cursor {
+            next: Option<String>,
+        }
+        let body = self.0.fetch(&path).await?.body;
+        let page = crate::blocking(body, move |body| {
+            let Listing { data, cursor } = serde_json::from_slice(body)?;
+            // The oldest page has a cursor too, to an empty one.
+            let before = cursor.next.filter(|_| data.len() >= limit);
+            let messages = data.into_iter().rev().map(|raw| {
+                let message = serde_json::from_str::<RawMessage>(raw.get())?.message();
+                Ok((fingerprint(raw.get()), message))
             });
-            page.await
-        })
+            Ok(Page { messages: messages.collect::<serde_json::Result<_>>()?, before })
+        });
+        page.await
     }
 
-    fn message<'a>(&'a self, session: &'a str, id: &'a str) -> Later<'a, Reply<Message>> {
-        Box::pin(async move {
-            let path = format!("/api/session/{}/message/{}", encode(session), encode(id));
-            let body = self.0.fetch(&path).await?.body;
-            crate::blocking(body, |body| {
-                Ok(serde_json::from_slice::<Data<RawMessage>>(body)?.data.message())
-            })
-            .await
+    pub async fn message(&self, session: &str, id: &str) -> Reply<Message> {
+        let path = format!("/api/session/{}/message/{}", encode(session), encode(id));
+        let body = self.0.fetch(&path).await?.body;
+        crate::blocking(body, |body| {
+            Ok(serde_json::from_slice::<Data<RawMessage>>(body)?.data.message())
         })
+        .await
     }
 
-    fn opening<'a>(&'a self, session: &'a Session) -> Later<'a, Reply<Option<Message>>> {
-        Box::pin(async move {
-            let id = encode(&session.id);
-            let path = format!("/api/session/{id}/message?limit=1&order=asc&type=user");
-            let first: Vec<RawMessage> = self.data(&path).await?;
-            Ok(first.into_iter().next().map(RawMessage::message))
-        })
+    pub async fn opening(&self, session: &Session) -> Reply<Option<Message>> {
+        let id = encode(&session.id);
+        let path = format!("/api/session/{id}/message?limit=1&order=asc&type=user");
+        let first: Vec<RawMessage> = self.data(&path).await?;
+        Ok(first.into_iter().next().map(RawMessage::message))
     }
 
-    fn has_prompt<'a>(&'a self, session: &'a str, id: &'a str) -> Later<'a, Reply<bool>> {
-        Box::pin(async move {
-            #[derive(Deserialize)]
-            struct Waiting {
-                id: Id,
-            }
-            // It leaves the inbox when it becomes a message, so look there first.
-            let path = format!("/api/session/{}/inbox", encode(session));
-            let inbox: Vec<Waiting> = self.data(&path).await?;
-            if inbox.iter().any(|waiting| *waiting.id == *id) {
-                return Ok(true);
-            }
-            match self.message(session, id).await {
-                Ok(_) => Ok(true),
-                Err(failure) if failure.is_missing() => Ok(false),
-                Err(failure) => Err(failure),
-            }
-        })
+    pub async fn in_inbox(&self, session: &str, id: &str) -> Reply<bool> {
+        #[derive(Deserialize)]
+        struct Waiting {
+            id: Id,
+        }
+        let path = format!("/api/session/{}/inbox", encode(session));
+        let inbox: Vec<Waiting> = self.data(&path).await?;
+        Ok(inbox.iter().any(|waiting| *waiting.id == *id))
     }
 
-    fn requests<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Vec<(Id, Request)>>> {
-        Box::pin(async move {
-            let permissions: Vec<RawRequest> =
-                self.data(&at("/api/permission/request", directory)).await?;
-            let forms: Vec<RawForm> = self.data(&at("/api/form", directory)).await?;
-            let permissions = permissions.into_iter().map(RawRequest::request);
-            Ok(permissions.chain(forms.into_iter().map(RawForm::request)).collect())
-        })
+    pub async fn requests(&self, directory: &str) -> Reply<Vec<(Id, Request)>> {
+        let permissions: Vec<RawRequest> =
+            self.data(&at("/api/permission/request", directory)).await?;
+        let forms: Vec<RawForm> = self.data(&at("/api/form", directory)).await?;
+        let permissions = permissions.into_iter().map(RawRequest::request);
+        Ok(permissions.chain(forms.into_iter().map(RawForm::request)).collect())
     }
 
-    fn permission<'a>(
-        &'a self,
-        session: &'a str,
-        _: &'a str,
-        id: &'a str,
+    pub async fn permission(
+        &self,
+        session: &str,
+        _: &str,
+        id: &str,
         verdict: Verdict,
-        reason: Option<&'a str>,
-    ) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let decision = match verdict {
-                Verdict::Once => "once",
-                Verdict::Always => "always",
-                Verdict::Reject => "reject",
-            };
-            let path = format!("/api/session/{}/permission/{}/reply", encode(session), encode(id));
-            let body = json!({ "decision": decision, "message": reason });
-            self.0.send(Method::POST, &path, &body).await
-        })
+        reason: Option<&str>,
+    ) -> Reply<()> {
+        let decision = match verdict {
+            Verdict::Once => "once",
+            Verdict::Always => "always",
+            Verdict::Reject => "reject",
+        };
+        let path = format!("/api/session/{}/permission/{}/reply", encode(session), encode(id));
+        let body = json!({ "decision": decision, "message": reason });
+        self.0.send(Method::POST, &path, &body).await
     }
 
-    fn answer<'a>(
-        &'a self,
-        session: &'a str,
-        _: &'a str,
-        id: &'a str,
-        fields: &'a [Field],
-        answers: Option<&'a [Answer]>,
-    ) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = format!("/api/session/{}/form/{}", encode(session), encode(id));
-            let Some(answers) = answers else { return self.0.delete(&path).await };
-            let mut answer = Map::new();
-            for field in fields {
-                if field.kind == FieldKind::Link {
-                    answer.insert(field.key.clone(), true.into());
-                    continue;
+    pub async fn answer(
+        &self,
+        session: &str,
+        _: &str,
+        id: &str,
+        fields: &[Field],
+        answers: Option<&[Answer]>,
+    ) -> Reply<()> {
+        let path = format!("/api/session/{}/form/{}", encode(session), encode(id));
+        let Some(answers) = answers else { return self.0.delete(&path).await };
+        let mut answer = Map::new();
+        for field in fields {
+            if field.kind == FieldKind::Link {
+                answer.insert(field.key.clone(), true.into());
+                continue;
+            }
+            let given = answers.iter().find(|answer| answer.question == field.key);
+            let Some(values) = given.map(|answer| &answer.values) else { continue };
+            let first = values.first().map(String::as_str);
+            let value = match field.kind {
+                FieldKind::Many => json!(values),
+                FieldKind::Boolean => json!(first == Some("Yes")),
+                FieldKind::Number => {
+                    let number = first.and_then(|text| text.trim().parse::<f64>().ok());
+                    let Some(number) = number else {
+                        let error = Error::invalid("Enter a number.");
+                        return Err(crate::http::Failure::Unsent(error));
+                    };
+                    // An integer field refuses `3.0`.
+                    #[expect(clippy::cast_possible_truncation, reason = "checked to be whole")]
+                    if number.fract() == 0.0 { json!(number as i64) } else { json!(number) }
                 }
-                let given = answers.iter().find(|answer| answer.question == field.key);
-                let Some(values) = given.map(|answer| &answer.values) else { continue };
-                let first = values.first().map(String::as_str);
-                let value = match field.kind {
-                    FieldKind::Many => json!(values),
-                    FieldKind::Boolean => json!(first == Some("Yes")),
-                    FieldKind::Number => {
-                        let number = first.and_then(|text| text.trim().parse::<f64>().ok());
-                        let Some(number) = number else {
-                            let error = Error::invalid("Enter a number.");
-                            return Err(crate::http::Failure::Unsent(error));
-                        };
-                        // An integer field refuses `3.0`.
-                        #[expect(clippy::cast_possible_truncation, reason = "checked to be whole")]
-                        if number.fract() == 0.0 { json!(number as i64) } else { json!(number) }
-                    }
-                    _ => match first {
-                        Some(text) => text.into(),
-                        None => continue,
-                    },
-                };
-                answer.insert(field.key.clone(), value);
-            }
-            self.0.send(Method::POST, &format!("{path}/reply"), &json!({ "answer": answer })).await
-        })
-    }
-
-    fn models<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Models>> {
-        Box::pin(async move {
-            #[derive(Deserialize)]
-            struct Provider {
-                id: String,
-                name: String,
-            }
-            self.settled(directory).await?;
-            let default: Option<ModelInfo> =
-                self.data(&at("/api/model/default", directory)).await?;
-            let models: Vec<ModelInfo> = self.data(&at("/api/model", directory)).await?;
-            let providers: Vec<Provider> = self.data(&at("/api/provider", directory)).await?;
-            let mut found = Builder::default();
-            for model in models {
-                if !model.enabled || model.status == "deprecated" {
-                    continue;
-                }
-                let provider = providers.iter().find(|provider| provider.id == model.provider);
-                let provider = provider.map_or(&model.provider, |provider| &provider.name);
-                found.add(Entry {
-                    model: Model {
-                        id: model.name(),
-                        label: format!("{provider} · {}", model.name),
-                        efforts: Some(model.variants.into_iter().map(|v| v.id).collect()),
-                        ..Model::default()
-                    },
-                    family: model.family.unwrap_or_default(),
-                    released: format!("{:015.0}", model.time.released),
-                    context: model.limit.context,
-                });
-            }
-            Ok(found.finish(default.map(|model| model.name()), None))
-        })
-    }
-
-    fn commands<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Vec<Command>>> {
-        Box::pin(async move {
-            #[derive(Deserialize)]
-            struct Named {
-                name: String,
-                description: Option<String>,
-            }
-            #[derive(Deserialize)]
-            struct Skill {
-                id: String,
-                description: Option<String>,
-            }
-            self.settled(directory).await?;
-            let commands: Vec<Named> = self.data(&at("/api/command", directory)).await?;
-            let skills: Vec<Skill> = self.data(&at("/api/skill", directory)).await?;
-            let command = |name, description: Option<String>, kind| Command {
-                name,
-                description: description.unwrap_or_default(),
-                argument_hint: None,
-                kind,
+                _ => match first {
+                    Some(text) => text.into(),
+                    None => continue,
+                },
             };
-            Ok(commands
-                .into_iter()
-                .map(|found| command(found.name, found.description, "command"))
-                .chain(
-                    skills.into_iter().map(|found| command(found.id, found.description, "skill")),
-                )
-                .collect())
-        })
+            answer.insert(field.key.clone(), value);
+        }
+        self.0.send(Method::POST, &format!("{path}/reply"), &json!({ "answer": answer })).await
     }
 
-    fn tool_servers<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Vec<String>>> {
-        Box::pin(async move {
-            let config = self.config(directory).await?;
-            let servers = config
-                .iter()
-                .filter_map(|entry| entry.pointer("/info/mcp/servers")?.as_object().map(Map::keys));
-            Ok(servers.flatten().cloned().collect())
-        })
+    pub async fn models(&self, directory: &str) -> Reply<Models> {
+        #[derive(Deserialize)]
+        struct Provider {
+            id: String,
+            name: String,
+        }
+        self.settled(directory).await?;
+        let default: Option<ModelInfo> = self.data(&at("/api/model/default", directory)).await?;
+        let models: Vec<ModelInfo> = self.data(&at("/api/model", directory)).await?;
+        let providers: Vec<Provider> = self.data(&at("/api/provider", directory)).await?;
+        let mut found = Builder::default();
+        for model in models {
+            if !model.enabled || model.status == "deprecated" {
+                continue;
+            }
+            let provider = providers.iter().find(|provider| provider.id == model.provider);
+            let provider = provider.map_or(&model.provider, |provider| &provider.name);
+            found.add(Entry {
+                model: Model {
+                    id: model.name(),
+                    label: format!("{provider} · {}", model.name),
+                    efforts: Some(model.variants.into_iter().map(|v| v.id).collect()),
+                    ..Model::default()
+                },
+                family: model.family.unwrap_or_default(),
+                released: format!("{:015.0}", model.time.released),
+                context: model.limit.context,
+            });
+        }
+        Ok(found.finish(default.map(|model| model.name()), None))
     }
 
-    fn attach<'a>(
-        &'a self,
-        directory: &'a str,
-        name: &'a str,
-        mcp: Option<&'a Mcp>,
-    ) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = at(&format!("/api/experimental/mcp/{}", encode(name)), directory);
-            let Some(mcp) = mcp else { return self.0.delete(&path).await };
-            let body = json!({ "config": {
+    pub async fn commands(&self, directory: &str) -> Reply<Vec<Command>> {
+        #[derive(Deserialize)]
+        struct Named {
+            name: String,
+            description: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Skill {
+            id: String,
+            description: Option<String>,
+        }
+        self.settled(directory).await?;
+        let commands: Vec<Named> = self.data(&at("/api/command", directory)).await?;
+        let skills: Vec<Skill> = self.data(&at("/api/skill", directory)).await?;
+        let command = |name, description: Option<String>, kind| Command {
+            name,
+            description: description.unwrap_or_default(),
+            argument_hint: None,
+            kind,
+        };
+        Ok(commands
+            .into_iter()
+            .map(|found| command(found.name, found.description, "command"))
+            .chain(skills.into_iter().map(|found| command(found.id, found.description, "skill")))
+            .collect())
+    }
+
+    pub async fn tool_servers(&self, directory: &str) -> Reply<Vec<String>> {
+        let config = self.config(directory).await?;
+        let servers = config
+            .iter()
+            .filter_map(|entry| entry.pointer("/info/mcp/servers")?.as_object().map(Map::keys));
+        Ok(servers.flatten().cloned().collect())
+    }
+
+    pub async fn attach(&self, directory: &str, name: &str, mcp: Option<&Mcp>) -> Reply<()> {
+        let path = at(&format!("/api/experimental/mcp/{}", encode(name)), directory);
+        let Some(mcp) = mcp else { return self.0.delete(&path).await };
+        let body = json!({ "config": {
                 "type": "remote",
                 "url": mcp.url,
                 "headers": { "Authorization": format!("Bearer {}", mcp.token) },
@@ -1065,12 +960,11 @@ impl Wire for V2 {
                 // inside programs it writes.
                 "codemode": false,
             } });
-            self.0.send(Method::PUT, &path, &body).await
-        })
+        self.0.send(Method::PUT, &path, &body).await
     }
 
-    fn release<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move { self.0.delete(&at("/api/debug/location", directory)).await })
+    pub async fn release(&self, directory: &str) -> Reply<()> {
+        self.0.delete(&at("/api/debug/location", directory)).await
     }
 }
 

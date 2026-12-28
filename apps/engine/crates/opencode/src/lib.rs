@@ -17,9 +17,10 @@ mod rules;
 mod turn;
 mod v1;
 mod v2;
+mod wire;
 
 use crate::{
-    hub::{Delivery, Hub},
+    hub::{Delivery, Hub, NewSession},
     model::{Action, Broke, Dispatch, Fact, Models, Part, PartKind, Role},
 };
 use base::{Error, Life, Millis, Result};
@@ -130,7 +131,7 @@ impl OpenCode {
         }
         let wire = lease.wire();
         // Deletes the session on every way out, cancellation included.
-        let scratch = lease.create("Elevenex", rules::nothing()).await?;
+        let scratch = lease.create(NewSession::Empty(rules::nothing())).await?;
         let id = scratch.id().clone();
         let mut mail = lease.server.listen(&id);
         let part = Part { id: "prt_0".into(), kind: PartKind::Text(request.prompt.clone()) };
@@ -248,7 +249,7 @@ impl Harness for OpenCode {
             let wire = lease.wire();
             let before = self.fork_before(&lease, &fork).await?;
             let scratch =
-                lease.fork(fork.from.native_id.clone(), before.map(|id| id.to_string())).await?;
+                lease.create(NewSession::Fork { id: fork.from.native_id, before }).await?;
             let copy = scratch.id().clone();
             let directory = wire.session(&copy).await?.directory;
             let wanted = fork.cwd.to_string_lossy();

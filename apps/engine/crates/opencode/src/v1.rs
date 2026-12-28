@@ -18,7 +18,7 @@ use crate::{
 };
 use base::{Error, Millis};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use harness::{Answer, Choice, Command, Later, Mcp, Model};
+use harness::{Answer, Choice, Command, Mcp, Model};
 use http::Method;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
@@ -390,12 +390,8 @@ fn has_stack_trace(message: &str) -> bool {
     message.contains("\n    at ")
 }
 
-impl Wire for V1 {
-    fn events(&self) -> &'static str {
-        "/global/event"
-    }
-
-    fn decode(&self, event: &[u8]) -> base::Result<Signal> {
+impl V1 {
+    pub fn decode(&self, event: &[u8]) -> base::Result<Signal> {
         let Payload { kind, properties } = serde_json::from_slice::<Envelope<'_>>(event)?.payload;
         let Some(properties) = properties.map(RawValue::get) else { return Ok(Signal::Nothing) };
         let loose = || serde_json::from_str::<Loose>(properties);
@@ -480,423 +476,326 @@ impl Wire for V1 {
         Ok(Signal::Fact(session, fact))
     }
 
-    fn create<'a>(
-        &'a self,
-        directory: &'a str,
-        title: &'a str,
-        rules: &'a [Rule],
-    ) -> Later<'a, Reply<Id>> {
-        Box::pin(async move {
-            // With a title of ours it does not spend a model call on its own.
-            let body = json!({ "title": title, "permission": raw_rules(rules) });
-            let session: RawSession = self.0.post(&within("/session", directory), &body).await?;
-            Ok(session.id)
-        })
+    pub async fn create(&self, directory: &str, title: &str, rules: &[Rule]) -> Reply<Id> {
+        let body = json!({ "title": title, "permission": raw_rules(rules) });
+        let session: RawSession = self.0.post(&within("/session", directory), &body).await?;
+        Ok(session.id)
     }
 
-    fn session<'a>(&'a self, id: &'a str) -> Later<'a, Reply<Session>> {
-        Box::pin(async move { Ok(self.raw_session(id).await?.into()) })
+    pub async fn session(&self, id: &str) -> Reply<Session> {
+        Ok(self.raw_session(id).await?.into())
     }
 
-    fn children<'a>(&'a self, id: &'a str) -> Later<'a, Reply<Vec<Session>>> {
-        Box::pin(async move {
-            let path = format!("/session/{}/children", encode(id));
-            let children: Vec<RawSession> = self.0.get(&path).await?;
-            Ok(children.into_iter().map(Session::from).collect())
-        })
+    pub async fn children(&self, id: &str) -> Reply<Vec<Session>> {
+        let path = format!("/session/{}/children", encode(id));
+        let children: Vec<RawSession> = self.0.get(&path).await?;
+        Ok(children.into_iter().map(Session::from).collect())
     }
 
-    fn rename<'a>(&'a self, id: &'a str, title: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = format!("/session/{}", encode(id));
-            self.0.send(Method::PATCH, &path, &json!({ "title": title })).await
-        })
+    pub async fn relocate(&self, id: &str, directory: &str) -> Reply<()> {
+        let body = json!({
+            "sessionID": id,
+            "destination": { "directory": directory },
+            "moveChanges": false,
+        });
+        let path = "/experimental/control-plane/move-session";
+        self.0.send(Method::POST, path, &body).await
     }
 
-    fn remove<'a>(&'a self, id: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move { self.0.delete(&format!("/session/{}", encode(id))).await })
+    pub async fn fork(&self, id: &str, before: Option<&str>) -> Reply<Id> {
+        // An unknown message would silently copy everything.
+        if let Some(before) = before {
+            self.message(id, before).await?;
+        }
+        let body = before.map_or_else(|| json!({}), |before| json!({ "messageID": before }));
+        let path = format!("/session/{}/fork", encode(id));
+        Ok(self.0.post::<RawSession>(&path, &body).await?.id)
     }
 
-    fn relocate<'a>(&'a self, id: &'a str, directory: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let body = json!({
-                "sessionID": id,
-                "destination": { "directory": directory },
-                "moveChanges": false,
-            });
-            let path = "/experimental/control-plane/move-session";
-            self.0.send(Method::POST, path, &body).await
-        })
-    }
-
-    fn fork<'a>(&'a self, id: &'a str, before: Option<&'a str>) -> Later<'a, Reply<Id>> {
-        Box::pin(async move {
-            // An unknown message would silently copy everything.
-            if let Some(before) = before {
-                self.message(id, before).await?;
-            }
-            let body = before.map_or_else(|| json!({}), |before| json!({ "messageID": before }));
-            let path = format!("/session/{}/fork", encode(id));
-            Ok(self.0.post::<RawSession>(&path, &body).await?.id)
-        })
-    }
-
-    fn permit<'a>(
-        &'a self,
-        id: &'a str,
-        directory: &'a str,
-        plan: bool,
-        rules: &'a [Rule],
-    ) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let current = self.raw_session(id).await?.permission;
-            let wanted = raw_rules(rules);
-            if current == wanted {
-                return Ok(());
-            }
-            // Rules can only be added, so earlier ones are overruled by
-            // repeating what the agent starts with.
-            let mut added = if current.is_empty() {
-                vec![]
-            } else {
-                self.agent(directory, plan).await?.map(|agent| agent.permission).unwrap_or_default()
-            };
-            added.extend(wanted);
-            if current.ends_with(&added) {
-                return Ok(());
-            }
-            let path = format!("/session/{}", encode(id));
-            self.0.send(Method::PATCH, &path, &json!({ "permission": added })).await
-        })
+    pub async fn permit(&self, id: &str, directory: &str, plan: bool, rules: &[Rule]) -> Reply<()> {
+        let current = self.raw_session(id).await?.permission;
+        let wanted = raw_rules(rules);
+        if current == wanted {
+            return Ok(());
+        }
+        // Rules can only be added, so earlier ones are overruled by
+        // repeating what the agent starts with.
+        let mut added = if current.is_empty() {
+            vec![]
+        } else {
+            self.agent(directory, plan).await?.map(|agent| agent.permission).unwrap_or_default()
+        };
+        added.extend(wanted);
+        if current.ends_with(&added) {
+            return Ok(());
+        }
+        let path = format!("/session/{}", encode(id));
+        self.0.send(Method::PATCH, &path, &json!({ "permission": added })).await
     }
 
     /// Sent along with every prompt instead.
-    fn instruct<'a>(&'a self, _: &'a str, _: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async { Ok(()) })
+    pub async fn instruct(&self, _: &str, _: &str) -> Reply<()> {
+        Ok(())
     }
 
-    fn dispatch<'a>(&'a self, dispatch: &'a Dispatch) -> Later<'a, Reply<Taken>> {
-        Box::pin(async move {
-            let session = format!("/session/{}", encode(&dispatch.session));
-            let default = match dispatch.model {
-                Some(_) => None,
-                None => self.default_model(dispatch).await?,
-            };
-            let model = dispatch.model.as_deref().or(default.as_deref());
-            let mut body = Map::new();
-            body.insert("messageID".into(), dispatch.message.as_ref().into());
-            if dispatch.plan {
-                body.insert("agent".into(), "plan".into());
-            }
-            if let Some(effort) = &dispatch.effort {
-                body.insert("variant".into(), effort.as_str().into());
-            }
-            let parts = dispatch.parts.iter().filter_map(raw_part);
-            match &dispatch.action {
-                Action::Prompt | Action::Skill(_) => {
-                    if let Some((provider, model)) = model.and_then(split) {
-                        let model = json!({ "providerID": provider, "modelID": model });
-                        body.insert("model".into(), model);
-                    }
-                    if let Some(instructions) = &dispatch.instructions {
-                        body.insert("system".into(), instructions.as_str().into());
-                    }
-                    body.insert("parts".into(), parts.collect());
-                    self.0.send(Method::POST, &format!("{session}/prompt_async"), &body).await?;
-                    Ok(Taken::Unproven)
+    pub async fn dispatch(&self, dispatch: &Dispatch) -> Reply<Taken> {
+        let session = format!("/session/{}", encode(&dispatch.session));
+        let default = match dispatch.model {
+            Some(_) => None,
+            None => self.default_model(dispatch).await?,
+        };
+        let model = dispatch.model.as_deref().or(default.as_deref());
+        let mut body = Map::new();
+        body.insert("messageID".into(), dispatch.message.as_ref().into());
+        if dispatch.plan {
+            body.insert("agent".into(), "plan".into());
+        }
+        if let Some(effort) = &dispatch.effort {
+            body.insert("variant".into(), effort.as_str().into());
+        }
+        let parts = dispatch.parts.iter().filter_map(raw_part);
+        match &dispatch.action {
+            Action::Prompt | Action::Skill(_) => {
+                if let Some((provider, model)) = model.and_then(split) {
+                    let model = json!({ "providerID": provider, "modelID": model });
+                    body.insert("model".into(), model);
                 }
-                Action::Command { name, arguments } => {
-                    body.insert("command".into(), name.as_str().into());
-                    body.insert("arguments".into(), arguments.as_str().into());
-                    if let Some(model) = model {
-                        body.insert("model".into(), model.into());
-                    }
-                    // The text is in the arguments; only files are parts.
-                    let files = parts.filter(|part| part["type"] == "file");
-                    body.insert("parts".into(), files.collect());
-                    self.0.outlast(&format!("{session}/command"), &body).await?;
-                    Ok(Taken::Yes)
+                if let Some(instructions) = &dispatch.instructions {
+                    body.insert("system".into(), instructions.as_str().into());
                 }
-                Action::Compact => {
-                    let Some((provider, model)) = model.and_then(split) else {
-                        let error = Error::invalid("Choose a model before compacting.");
-                        return Err(Failure::Unsent(error));
-                    };
-                    let body = json!({ "providerID": provider, "modelID": model });
-                    self.0.outlast(&format!("{session}/summarize"), &body).await?;
-                    Ok(Taken::Yes)
+                body.insert("parts".into(), parts.collect());
+                self.0.send(Method::POST, &format!("{session}/prompt_async"), &body).await?;
+                Ok(Taken::Unproven)
+            }
+            Action::Command { name, arguments } => {
+                body.insert("command".into(), name.as_str().into());
+                body.insert("arguments".into(), arguments.as_str().into());
+                if let Some(model) = model {
+                    body.insert("model".into(), model.into());
                 }
+                // The text is in the arguments; only files are parts.
+                let files = parts.filter(|part| part["type"] == "file");
+                body.insert("parts".into(), files.collect());
+                self.0.outlast(&format!("{session}/command"), &body).await?;
+                Ok(Taken::Yes)
             }
-        })
-    }
-
-    fn abort<'a>(&'a self, id: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = format!("/session/{}/abort", encode(id));
-            self.0.send(Method::POST, &path, &json!({})).await
-        })
-    }
-
-    fn background<'a>(&'a self, id: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = format!("/experimental/session/{}/background", encode(id));
-            self.0.send(Method::POST, &path, &json!({})).await
-        })
-    }
-
-    fn can_background<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<bool>> {
-        Box::pin(async move {
-            let path = within("/experimental/capabilities", directory);
-            Ok(self.0.get::<Value>(&path).await?["backgroundSubagents"] == true)
-        })
-    }
-
-    fn active<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<FxHashSet<Id>>> {
-        Box::pin(async move {
-            let path = within("/session/status", directory);
-            let all: FxHashMap<Id, RawStatus> = self.0.get(&path).await?;
-            Ok(all
-                .into_iter()
-                .filter(|(_, status)| status.kind != "idle")
-                .map(|(id, _)| id)
-                .collect())
-        })
-    }
-
-    fn page<'a>(
-        &'a self,
-        id: &'a str,
-        before: Option<&'a str>,
-        limit: usize,
-    ) -> Later<'a, Reply<Page>> {
-        Box::pin(async move {
-            let mut path = format!("/session/{}/message?limit={limit}", encode(id));
-            if let Some(before) = before {
-                path.push_str(&format!("&before={}", encode(before)));
+            Action::Compact => {
+                let Some((provider, model)) = model.and_then(split) else {
+                    let error = Error::invalid("Choose a model before compacting.");
+                    return Err(Failure::Unsent(error));
+                };
+                let body = json!({ "providerID": provider, "modelID": model });
+                self.0.outlast(&format!("{session}/summarize"), &body).await?;
+                Ok(Taken::Yes)
             }
-            let response = self.0.fetch(&path).await?;
-            let messages = crate::blocking(response.body, |body| {
-                let raw: Vec<&RawValue> = serde_json::from_slice(body)?;
-                raw.into_iter()
-                    .map(|raw| {
-                        let message = whole_message(&serde_json::from_str(raw.get())?)?;
-                        Ok((fingerprint(raw.get()), message))
-                    })
-                    .collect()
-            });
-            Ok(Page { messages: messages.await?, before: response.next })
-        })
+        }
     }
 
-    fn message<'a>(&'a self, session: &'a str, id: &'a str) -> Later<'a, Reply<Message>> {
-        Box::pin(async move {
-            let path = format!("/session/{}/message/{}", encode(session), encode(id));
-            let body = self.0.fetch(&path).await?.body;
-            crate::blocking(body, |body| whole_message(&serde_json::from_slice(body)?)).await
-        })
+    pub async fn can_background(&self, directory: &str) -> Reply<bool> {
+        let path = within("/experimental/capabilities", directory);
+        Ok(self.0.get::<Value>(&path).await?["backgroundSubagents"] == true)
     }
 
-    fn opening<'a>(&'a self, session: &'a Session) -> Later<'a, Reply<Option<Message>>> {
-        Box::pin(async move {
-            // Pages only go backwards. An agent's assignment is written right
-            // after its session, so a cursor just behind that finds it. The
-            // page says whether anything is older.
-            let cursor = json!({ "id": "msg_~", "time": session.created.0 + 2000 }).to_string();
-            let cursor = URL_SAFE_NO_PAD.encode(cursor);
-            let page = self.page(&session.id, Some(&cursor), 5).await?;
-            let first = page.messages.into_iter().next().map(|(_, message)| message);
-            Ok(first.filter(|_| page.before.is_none()))
-        })
+    pub async fn active(&self, directory: &str) -> Reply<FxHashSet<Id>> {
+        let path = within("/session/status", directory);
+        let all: FxHashMap<Id, RawStatus> = self.0.get(&path).await?;
+        Ok(all.into_iter().filter(|(_, status)| status.kind != "idle").map(|(id, _)| id).collect())
     }
 
-    fn has_prompt<'a>(&'a self, session: &'a str, id: &'a str) -> Later<'a, Reply<bool>> {
-        Box::pin(async move {
-            match self.message(session, id).await {
-                Ok(_) => Ok(true),
-                Err(failure) if failure.is_missing() => Ok(false),
-                Err(failure) => Err(failure),
-            }
-        })
+    pub async fn page(&self, id: &str, before: Option<&str>, limit: usize) -> Reply<Page> {
+        let mut path = format!("/session/{}/message?limit={limit}", encode(id));
+        if let Some(before) = before {
+            path.push_str(&format!("&before={}", encode(before)));
+        }
+        let response = self.0.fetch(&path).await?;
+        let messages = crate::blocking(response.body, |body| {
+            let raw: Vec<&RawValue> = serde_json::from_slice(body)?;
+            raw.into_iter()
+                .map(|raw| {
+                    let message = whole_message(&serde_json::from_str(raw.get())?)?;
+                    Ok((fingerprint(raw.get()), message))
+                })
+                .collect()
+        });
+        Ok(Page { messages: messages.await?, before: response.next })
     }
 
-    fn requests<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Vec<(Id, Request)>>> {
-        Box::pin(async move {
-            let mut all: Vec<RawRequest> = self.0.get(&within("/permission", directory)).await?;
-            all.extend(self.0.get::<Vec<RawRequest>>(&within("/question", directory)).await?);
-            Ok(all.into_iter().map(RawRequest::request).collect())
-        })
+    pub async fn message(&self, session: &str, id: &str) -> Reply<Message> {
+        let path = format!("/session/{}/message/{}", encode(session), encode(id));
+        let body = self.0.fetch(&path).await?.body;
+        crate::blocking(body, |body| whole_message(&serde_json::from_slice(body)?)).await
     }
 
-    fn permission<'a>(
-        &'a self,
-        _: &'a str,
-        directory: &'a str,
-        id: &'a str,
+    pub async fn opening(&self, session: &Session) -> Reply<Option<Message>> {
+        // Pages only go backwards. An agent's assignment is written right
+        // after its session, so a cursor just behind that finds it. The
+        // page says whether anything is older.
+        let cursor = json!({ "id": "msg_~", "time": session.created.0 + 2000 }).to_string();
+        let cursor = URL_SAFE_NO_PAD.encode(cursor);
+        let page = self.page(&session.id, Some(&cursor), 5).await?;
+        let first = page.messages.into_iter().next().map(|(_, message)| message);
+        Ok(first.filter(|_| page.before.is_none()))
+    }
+
+    pub async fn requests(&self, directory: &str) -> Reply<Vec<(Id, Request)>> {
+        let mut all: Vec<RawRequest> = self.0.get(&within("/permission", directory)).await?;
+        all.extend(self.0.get::<Vec<RawRequest>>(&within("/question", directory)).await?);
+        Ok(all.into_iter().map(RawRequest::request).collect())
+    }
+
+    pub async fn permission(
+        &self,
+        _: &str,
+        directory: &str,
+        id: &str,
         verdict: Verdict,
-        reason: Option<&'a str>,
-    ) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let mut body = json!({ "reply": match verdict {
+        reason: Option<&str>,
+    ) -> Reply<()> {
+        let mut body = json!({ "reply": match verdict {
                 Verdict::Once => "once",
                 Verdict::Always => "always",
                 Verdict::Reject => "reject",
             } });
-            if let Some(reason) = reason {
-                body["message"] = reason.into();
-            }
-            let path = within(&format!("/permission/{}/reply", encode(id)), directory);
-            self.0.send(Method::POST, &path, &body).await
-        })
+        if let Some(reason) = reason {
+            body["message"] = reason.into();
+        }
+        let path = within(&format!("/permission/{}/reply", encode(id)), directory);
+        self.0.send(Method::POST, &path, &body).await
     }
 
-    fn answer<'a>(
-        &'a self,
-        _: &'a str,
-        directory: &'a str,
-        id: &'a str,
-        fields: &'a [Field],
-        answers: Option<&'a [Answer]>,
-    ) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let path = |verb| within(&format!("/question/{}/{verb}", encode(id)), directory);
-            let Some(answers) = answers else {
-                return self.0.send(Method::POST, &path("reject"), &json!({})).await;
-            };
-            let in_order: Vec<&[String]> = fields
-                .iter()
-                .map(|field| {
-                    let given = answers.iter().find(|answer| answer.question == field.key);
-                    given.map_or(&[][..], |answer| &answer.values)
-                })
-                .collect();
-            self.0.send(Method::POST, &path("reply"), &json!({ "answers": in_order })).await
-        })
+    pub async fn answer(
+        &self,
+        _: &str,
+        directory: &str,
+        id: &str,
+        fields: &[Field],
+        answers: Option<&[Answer]>,
+    ) -> Reply<()> {
+        let path = |verb| within(&format!("/question/{}/{verb}", encode(id)), directory);
+        let Some(answers) = answers else {
+            return self.0.send(Method::POST, &path("reject"), &json!({})).await;
+        };
+        let in_order: Vec<&[String]> = fields
+            .iter()
+            .map(|field| {
+                let given = answers.iter().find(|answer| answer.question == field.key);
+                given.map_or(&[][..], |answer| &answer.values)
+            })
+            .collect();
+        self.0.send(Method::POST, &path("reply"), &json!({ "answers": in_order })).await
     }
 
-    fn models<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Models>> {
-        Box::pin(async move {
-            #[derive(Deserialize)]
-            struct Listing {
-                providers: Vec<Provider>,
-            }
-            #[derive(Deserialize)]
-            struct Provider {
-                id: String,
-                name: String,
-                models: BTreeMap<String, Offer>,
-            }
-            #[derive(Deserialize)]
-            struct Offer {
-                name: String,
-                #[serde(default)]
-                family: Option<String>,
-                #[serde(default)]
-                status: String,
-                #[serde(default)]
-                release_date: String,
-                limit: Limit,
-                #[serde(default)]
-                variants: BTreeMap<String, Value>,
-            }
-            #[derive(Deserialize)]
-            struct Limit {
-                context: f64,
-            }
-            // Only what can be used. `/provider` lists every provider there is,
-            // nine megabytes of them.
-            let listing = within("/config/providers", directory);
-            let (listing, config) =
-                tokio::try_join!(self.0.get::<Listing>(&listing), self.config(directory),)?;
-            let mut found = Builder::default();
-            for provider in listing.providers {
-                for (id, model) in provider.models {
-                    if model.status == "deprecated" {
-                        continue;
-                    }
-                    found.add(Entry {
-                        model: Model {
-                            id: format!("{}/{id}", provider.id),
-                            label: format!("{} · {}", provider.name, model.name),
-                            efforts: Some(
-                                model
-                                    .variants
-                                    .into_iter()
-                                    .filter(|(_, variant)| variant["disabled"] != true)
-                                    .map(|(name, _)| name)
-                                    .collect(),
-                            ),
-                            ..Model::default()
-                        },
-                        family: model.family.unwrap_or_default(),
-                        released: model.release_date,
-                        context: model.limit.context,
-                    });
+    pub async fn models(&self, directory: &str) -> Reply<Models> {
+        #[derive(Deserialize)]
+        struct Listing {
+            providers: Vec<Provider>,
+        }
+        #[derive(Deserialize)]
+        struct Provider {
+            id: String,
+            name: String,
+            models: BTreeMap<String, Offer>,
+        }
+        #[derive(Deserialize)]
+        struct Offer {
+            name: String,
+            #[serde(default)]
+            family: Option<String>,
+            #[serde(default)]
+            status: String,
+            #[serde(default)]
+            release_date: String,
+            limit: Limit,
+            #[serde(default)]
+            variants: BTreeMap<String, Value>,
+        }
+        #[derive(Deserialize)]
+        struct Limit {
+            context: f64,
+        }
+        // Only what can be used. `/provider` lists every provider there is,
+        // nine megabytes of them.
+        let listing = within("/config/providers", directory);
+        let (listing, config) =
+            tokio::try_join!(self.0.get::<Listing>(&listing), self.config(directory),)?;
+        let mut found = Builder::default();
+        for provider in listing.providers {
+            for (id, model) in provider.models {
+                if model.status == "deprecated" {
+                    continue;
                 }
+                found.add(Entry {
+                    model: Model {
+                        id: format!("{}/{id}", provider.id),
+                        label: format!("{} · {}", provider.name, model.name),
+                        efforts: Some(
+                            model
+                                .variants
+                                .into_iter()
+                                .filter(|(_, variant)| variant["disabled"] != true)
+                                .map(|(name, _)| name)
+                                .collect(),
+                        ),
+                        ..Model::default()
+                    },
+                    family: model.family.unwrap_or_default(),
+                    released: model.release_date,
+                    context: model.limit.context,
+                });
             }
-            Ok(found.finish(config.model, config.small_model))
-        })
+        }
+        Ok(found.finish(config.model, config.small_model))
     }
 
-    fn commands<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Vec<Command>>> {
-        Box::pin(async move {
-            #[derive(Deserialize)]
-            struct RawCommand {
-                name: String,
-                description: Option<String>,
-                #[serde(default)]
-                source: String,
-                #[serde(default)]
-                hints: Vec<String>,
-            }
-            let all: Vec<RawCommand> = self.0.get(&within("/command", directory)).await?;
-            Ok(all
-                .into_iter()
-                .map(|command| Command {
-                    name: command.name,
-                    description: command.description.unwrap_or_default(),
-                    argument_hint: (!command.hints.is_empty()).then(|| command.hints.join(" ")),
-                    kind: if command.source == "skill" { "skill" } else { "command" },
-                })
-                .collect())
-        })
+    pub async fn commands(&self, directory: &str) -> Reply<Vec<Command>> {
+        #[derive(Deserialize)]
+        struct RawCommand {
+            name: String,
+            description: Option<String>,
+            #[serde(default)]
+            source: String,
+            #[serde(default)]
+            hints: Vec<String>,
+        }
+        let all: Vec<RawCommand> = self.0.get(&within("/command", directory)).await?;
+        Ok(all
+            .into_iter()
+            .map(|command| Command {
+                name: command.name,
+                description: command.description.unwrap_or_default(),
+                argument_hint: (!command.hints.is_empty()).then(|| command.hints.join(" ")),
+                kind: if command.source == "skill" { "skill" } else { "command" },
+            })
+            .collect())
     }
 
-    fn tool_servers<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<Vec<String>>> {
-        Box::pin(async move { Ok(self.config(directory).await?.mcp.into_keys().collect()) })
+    pub async fn tool_servers(&self, directory: &str) -> Reply<Vec<String>> {
+        Ok(self.config(directory).await?.mcp.into_keys().collect())
     }
 
-    fn attach<'a>(
-        &'a self,
-        directory: &'a str,
-        name: &'a str,
-        mcp: Option<&'a Mcp>,
-    ) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            let Some(mcp) = mcp else {
-                let path = format!("/mcp/{}/disconnect", encode(name));
-                return self.0.send(Method::POST, &within(&path, directory), &json!({})).await;
-            };
-            let body = json!({ "name": name, "config": {
+    pub async fn attach(&self, directory: &str, name: &str, mcp: Option<&Mcp>) -> Reply<()> {
+        let Some(mcp) = mcp else {
+            let path = format!("/mcp/{}/disconnect", encode(name));
+            return self.0.send(Method::POST, &within(&path, directory), &json!({})).await;
+        };
+        let body = json!({ "name": name, "config": {
                 "type": "remote",
                 "url": mcp.url,
                 "headers": { "Authorization": format!("Bearer {}", mcp.token) },
                 "oauth": false,
             } });
-            let status: Value = self.0.post(&within("/mcp", directory), &body).await?;
-            if status[name]["status"] == "connected" {
-                return Ok(());
-            }
-            let reason = status[name]["error"].as_str().unwrap_or("no reason given").to_owned();
-            Err(Failure::Lost(Error::unavailable(format!(
-                "OpenCode could not connect to Elevenex's tools: {reason}"
-            ))))
-        })
+        let status: Value = self.0.post(&within("/mcp", directory), &body).await?;
+        if status[name]["status"] == "connected" {
+            return Ok(());
+        }
+        let reason = status[name]["error"].as_str().unwrap_or("no reason given").to_owned();
+        Err(Failure::Lost(Error::unavailable(format!(
+            "OpenCode could not connect to Elevenex's tools: {reason}"
+        ))))
     }
 
-    fn release<'a>(&'a self, directory: &'a str) -> Later<'a, Reply<()>> {
-        Box::pin(async move {
-            self.0.send(Method::POST, &within("/instance/dispose", directory), &json!({})).await
-        })
+    pub async fn release(&self, directory: &str) -> Reply<()> {
+        self.0.send(Method::POST, &within("/instance/dispose", directory), &json!({})).await
     }
 }
 

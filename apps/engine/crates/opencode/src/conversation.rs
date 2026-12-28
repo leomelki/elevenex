@@ -2,10 +2,11 @@
 
 use crate::{
     http::{Failure, Reply},
-    hub::{Delivery, Lease, Mail},
+    hub::{Delivery, Lease, Mail, NewSession},
     model::*,
     rules,
     turn::{Conclusion, Next, Setup, Turn, Using},
+    wire::Wire,
 };
 use base::{Error, Life, Millis, Result};
 use harness::{
@@ -85,7 +86,7 @@ pub async fn start(lease: Lease, launch: Launch, events: Events) -> Result<Live>
     let mut fresh = None;
     let root = match &launch.saved {
         None => {
-            let made = lease.create("Elevenex", rules).await?;
+            let made = lease.create(NewSession::Empty(rules)).await?;
             fresh.insert(made).id().clone()
         }
         Some(saved) => {
@@ -213,7 +214,7 @@ async fn run(inner: Arc<Inner>, mut mail: Mail) {
 }
 
 impl Inner {
-    fn wire(&self) -> &dyn Wire {
+    fn wire(&self) -> &Wire {
         self.lease.wire()
     }
 
