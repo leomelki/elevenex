@@ -22,8 +22,17 @@ impl<R: AsyncRead + Unpin> Lines<R> {
     /// A final line without a newline is returned. Cancel-safe.
     pub async fn next(&mut self) -> Result<Option<Bytes>> {
         loop {
-            if let Some(found) = memchr(b'\n', &self.buffer[self.searched..]) {
-                let mut line = self.buffer.split_to(self.searched + found + 1);
+            let newline = memchr(b'\n', &self.buffer[self.searched..]).map(|at| self.searched + at);
+            let end = newline.unwrap_or(self.buffer.len());
+            // Count payload bytes, including when CR and LF arrive separately.
+            if self.buffer[..end].strip_suffix(b"\r").unwrap_or(&self.buffer[..end]).len()
+                > self.limit
+            {
+                return Err(Error::too_large("A process sent a message that is too large.")
+                    .code("line-too-large"));
+            }
+            if let Some(found) = newline {
+                let mut line = self.buffer.split_to(found + 1);
                 self.searched = 0;
                 line.truncate(line.len() - 1);
                 if let Some(line) = Self::trimmed(line) {
@@ -32,10 +41,6 @@ impl<R: AsyncRead + Unpin> Lines<R> {
                 continue;
             }
             self.searched = self.buffer.len();
-            if self.buffer.len() > self.limit {
-                return Err(Error::too_large("A process sent a message that is too large.")
-                    .code("line-too-large"));
-            }
             self.buffer.reserve(16 * 1024);
             let read = self
                 .source
@@ -84,6 +89,13 @@ mod tests {
             seen.push(String::from_utf8(line.to_vec()).unwrap());
         }
         assert_eq!(seen, ["{\"a\":1}", "{}", "tail"]);
+    }
+
+    #[tokio::test]
+    async fn a_newline_in_the_same_read_cannot_hide_an_oversized_message() {
+        let mut lines = Lines::new(&b"1234\r\n12345\n"[..], 4);
+        assert_eq!(lines.next().await.unwrap().unwrap(), "1234");
+        assert!(lines.next().await.unwrap_err().has_code("line-too-large"));
     }
 
     #[tokio::test]
