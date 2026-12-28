@@ -81,16 +81,16 @@ impl<'a> Attempt<'a> {
             && let Found::Ours(worktree) =
                 self.work.find_checkout(&slot.path, &self.row.common_dir).await
         {
-            if worktree.status_including_submodules().await?.is_clean() {
+            let status = worktree.status_including_submodules().await?;
+            if status.is_clean() {
                 return Ok(Some(slot.path));
             }
             // After a restart no timestamp distinguishes a restored file from
             // one Git failed to replace. Leave both the files and branch alone.
-            return Err(Error::conflict(format!(
-                "The interrupted checkout at {} has changes. Inspect them before retrying.",
-                slot.path.display()
-            ))
-            .code("checkout-incomplete")
+            return Err(Issue::Interrupted {
+                path: path_text(&slot.path)?,
+                commit: status.head.commit.unwrap_or(self.plan.commit).to_string(),
+            }
             .into());
         } else {
             self.work.give_up(&slot, self.repository, &self.turn).await?;
@@ -113,7 +113,8 @@ impl<'a> Attempt<'a> {
         if let Some(owner) = owner {
             return Err(in_use(branch, owner).into());
         }
-        let unreachable = || Issue::Unreachable { branch: branch.clone(), path: path.clone() };
+        let unreachable =
+            || Issue::Unreachable { branch: branch.clone(), path: path.clone(), commit: None };
         if entry.missing {
             // Ours can be forgotten. Anything else may be on a disk that is
             // not connected right now.

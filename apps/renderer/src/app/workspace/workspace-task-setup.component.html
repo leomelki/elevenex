@@ -1,4 +1,5 @@
 <section [attr.aria-label]="task().setupIssue?.closeFailed ? 'Task close recovery' : 'Task workspace preparation'">
+  @let blocked = busy() || disabled();
   <ex-icon name="workspace" [size]="28" />
   <h1>{{ task().name }}</h1>
   @if (task().state !== 'finished' && branch()) {
@@ -10,12 +11,12 @@
     <p role="alert">{{ task().setupIssue?.message }}</p>
     @if (uncertain()) {
       <p role="status">Refresh the task to check whether it closed.</p>
-      <button exButton [disabled]="busy()" (click)="refreshRequested.emit()">Refresh task</button>
+      <button exButton [disabled]="blocked" (click)="refreshRequested.emit()">Refresh task</button>
     } @else {
       @if (error() && error() !== task().setupIssue?.message) {
         <p class="error" role="alert">{{ error() }}</p>
       }
-      <button exButton variant="primary" [disabled]="busy()" (click)="closeRequested.emit()">Retry close</button>
+      <button exButton variant="primary" [disabled]="blocked" (click)="closeRequested.emit()">Retry close</button>
     }
   } @else if (task().state === 'failed') {
     @let issue = task().setupIssue;
@@ -29,37 +30,37 @@
     }
     @if (uncertain()) {
       <p role="status">The setup change could not be confirmed. Refresh this saved task before trying again.</p>
-      <button exButton [disabled]="busy()" (click)="refreshRequested.emit()">{{ busy() ? 'Checking…' : 'Refresh setup' }}</button>
+      <button exButton [disabled]="blocked" (click)="refreshRequested.emit()">{{ busy() ? 'Checking…' : 'Refresh setup' }}</button>
     } @else {
       @if (error() && error() !== issue?.message) {
         <p class="error" role="alert">{{ error() }}</p>
-        <button exButton variant="ghost" class="refresh" [disabled]="busy()" (click)="refreshRequested.emit()">{{ busy() ? 'Checking…' : 'Refresh setup' }}</button>
+        <button exButton variant="ghost" class="refresh" [disabled]="blocked" (click)="refreshRequested.emit()">{{ busy() ? 'Checking…' : 'Refresh setup' }}</button>
       }
       <div class="actions" [attr.aria-busy]="busy()">
         @if (issue?.canExceedWorktreeLimit) {
-          <button exButton variant="primary" [disabled]="busy()" (click)="retryRequested.emit('exceed-worktree-limit')">Create workspace anyway</button>
+          <button exButton variant="primary" [disabled]="blocked" (click)="retryRequested.emit('exceed-worktree-limit')">Create workspace anyway</button>
         }
         @if (issue?.code === 'external-checkout') {
-          <button exButton variant="primary" [disabled]="busy()" (click)="retryRequested.emit('use-existing')">Use existing workspace</button>
+          <button exButton variant="primary" [disabled]="blocked" (click)="retryRequested.emit('use-existing')">Use existing workspace</button>
         }
         @if (issue?.canUseSavedRef) {
-          <button exButton [disabled]="busy()" (click)="retryRequested.emit('use-saved-ref')">Use saved revision</button>
+          <button exButton [disabled]="blocked" (click)="retryRequested.emit('use-saved-ref')">Use saved revision</button>
         }
         @if (issue?.canUseSnapshot) {
-          <button exButton [disabled]="busy()" (click)="retryRequested.emit('snapshot')">Use committed revision</button>
+          <button exButton [disabled]="blocked" (click)="retryRequested.emit('snapshot')">Use committed revision</button>
         }
         @if (issue?.workspaceRecovery === 'restore-branch') {
-          <button exButton variant="primary" [disabled]="busy()" (click)="retryRequested.emit('restore-branch')">Restore branch</button>
+          <button exButton variant="primary" [disabled]="blocked" (click)="retryRequested.emit('restore-branch')">Restore branch</button>
         } @else if (issue?.workspaceRecovery === 'new-workspace') {
-          <button exButton variant="primary" [disabled]="busy()" (click)="retryRequested.emit('new-workspace')">Prepare separate workspace</button>
+          <button exButton variant="primary" [disabled]="blocked" (click)="retryRequested.emit('new-workspace')">Prepare separate workspace</button>
         } @else if (issue?.code !== 'external-checkout') {
-          <button exButton [variant]="issue?.workspaceRecovery === 'prepare' ? 'primary' : 'secondary'" [disabled]="busy()" (click)="retryRequested.emit(undefined)">{{ issue?.workspaceRecovery === 'prepare' ? 'Prepare workspace' : 'Retry setup' }}</button>
+          <button exButton [variant]="issue?.workspaceRecovery === 'prepare' ? 'primary' : 'secondary'" [disabled]="blocked" (click)="retryRequested.emit(undefined)">{{ issue?.workspaceRecovery === 'prepare' ? 'Prepare workspace' : 'Retry setup' }}</button>
         }
       </div>
       @if (busy()) { <span class="working" role="status">Preparing workspace…</span> }
     }
   } @else if (steps(); as steps) {
-    <p>Setting up a workspace for this task. Its first session opens when it’s ready.</p>
+    <p>Setting up a workspace for this task. Your session opens when it’s ready.</p>
     <ex-step-list class="steps" [steps]="steps" label="Workspace setup" />
     <p class="visually-hidden" role="status">{{ announcement() }}</p>
     <p class="note">Setup keeps going if you switch to another task.</p>

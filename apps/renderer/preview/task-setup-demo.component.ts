@@ -5,7 +5,7 @@ import { TaskListComponent, type TaskOutline } from '../src/app/tasks';
 import { WorkspaceTaskSetupComponent, workspaceTaskSignal } from '../src/app/workspace';
 import { previewTask } from './workspace-rows-fixture';
 
-type SetupMoment = 'queued' | 'fetching' | 'waiting' | 'checkout' | 'sessions' | 'failed' | 'accepted';
+type SetupMoment = 'queued' | 'fetching' | 'waiting' | 'checkout' | 'sessions' | 'failed' | 'interrupted' | 'offline' | 'accepted';
 
 const base = previewTask(1, 1, 'Retry refund webhooks', 'leo/refund-webhooks', { state: 'preparing' });
 
@@ -18,10 +18,14 @@ const base = previewTask(1, 1, 'Retry refund webhooks', 'leo/refund-webhooks', {
   styleUrl: './task-setup-demo.component.css',
 })
 export class TaskSetupDemoComponent {
-  protected readonly moments: readonly SetupMoment[] = ['queued', 'fetching', 'waiting', 'checkout', 'sessions', 'failed', 'accepted'];
+  protected readonly moments: readonly SetupMoment[] = ['queued', 'fetching', 'waiting', 'checkout', 'sessions', 'failed', 'interrupted', 'offline', 'accepted'];
   protected readonly moment = signal<SetupMoment>('checkout');
   protected readonly task = computed<WorkspaceTask>(() => {
     const moment = this.moment();
+    if (moment === 'interrupted' || moment === 'offline') return { ...base, state: 'failed', setupStep: 'checkout', setupIssue: {
+      code: 'other', canUseSnapshot: true, workspacePath: '/projects/.worktrees/payments-api/payments-api-3',
+      message: 'Setup stopped with changes in the workspace. Review those files before retrying, or open the committed revision in a separate workspace. Your changes will stay in the original folder.',
+    } };
     if (moment === 'failed') return { ...base, state: 'failed', setupStep: 'checkout', setupIssue: {
       code: 'branch-in-use', canUseSnapshot: true,
       message: 'Another task is using this branch. Use its committed revision in a separate workspace, or retry after that task finishes.',

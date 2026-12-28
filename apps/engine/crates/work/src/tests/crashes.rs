@@ -2,7 +2,7 @@
 //! nothing but the disk and the database.
 
 use super::world::{World, new_task, write};
-use crate::{Consent, StartWith, State, Step};
+use crate::{Consent, Recovery, Retry, StartWith, State, Step};
 use std::path::PathBuf;
 
 async fn reserved_path(world: &World) -> PathBuf {
@@ -131,8 +131,18 @@ async fn recovery_keeps_edits_even_when_their_timestamps_predate_reservation() {
         .unwrap();
     world.restart().await;
     let recovered = world.settled(task.id).await;
-    assert_eq!(std::fs::read_to_string(notes).unwrap(), "precious");
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "precious");
     assert_eq!(recovered.state, State::Failed);
+    assert!(recovered.setup_issue.unwrap().can_use_snapshot);
+    let retry = Retry { recovery: Some(Recovery::Snapshot), start: None };
+    world.work.retry_task(task.id, retry).await.unwrap();
+    world.ready(task.id).await;
+    let separate = world.root(task.id).await;
+    assert_ne!(separate, path);
+    assert_eq!(world.branch(&separate), "");
+    assert!(!separate.join("notes.txt").exists());
+    assert_eq!(world.branch(&path), "second");
+    assert_eq!(std::fs::read_to_string(notes).unwrap(), "precious");
 }
 
 #[tokio::test]

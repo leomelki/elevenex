@@ -15,6 +15,7 @@ import { WindowVisibilityService } from '../shell/window-visibility.service';
 export class WorkspaceTaskSetupComponent {
   readonly task = input.required<WorkspaceTask>();
   readonly busy = input(false);
+  readonly disabled = input(false);
   readonly uncertain = input(false);
   readonly error = input<string | null>(null);
   readonly retryRequested = output<WorkspaceTaskRecovery | undefined>();

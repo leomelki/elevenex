@@ -524,6 +524,21 @@ describe('setting up a task', () => {
     expect(bridge.workspaceCreateTask).toHaveBeenCalledTimes(1);
   });
 
+  it('returns to the same conversation after recovery and ignores retries during preparation', async () => {
+    const { store, engine, bridge, start, followed } = setup();
+    engine.sessions = [session, workspaceSession(6, 3)];
+    await start(); await followed();
+    store.selectSession({ taskId: '3', sessionId: '5' });
+    engine.patchTask(3, failed);
+    store.openEmptyTask('3');
+    await store.retryPreparation('snapshot');
+    await store.retryPreparation();
+    expect(bridge.workspaceRetryTask).toHaveBeenCalledTimes(1);
+    engine.patchTask(3, { state: 'ready' }); TestBed.tick();
+    expect(store.selected()?.sessionId).toBe(5);
+    expect(bridge.workspaceCreateSession).not.toHaveBeenCalled();
+  });
+
   it('does not repeat a setup whose outcome is unknown before it was looked at', async () => {
     const { store, bridge, engine, start, followed } = setup(); await start(); await followed();
     await store.openNewTask(); await store.createTask(draft); TestBed.tick(); await followed();

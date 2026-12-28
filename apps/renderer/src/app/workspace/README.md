@@ -111,8 +111,12 @@ was mounted with. A refusal offers another try; an unknown outcome offers to loo
 
 A new task shows its preparation from the row's `setupStep` and `setupIssue`, which arrive like any
 other change. `workspace-task-progress.ts` presents them; it never guesses a step from the time that
-has passed. The first conversation opens when the task is ready. Ways out of a failed setup are
-those that the engine offers in `setupIssue`, for the same task.
+has passed. New tasks open their first conversation. After reviewing setup from a conversation,
+the window returns to it if it is still available. `WorkspaceTaskSetupComponent` shows the choices
+offered in `setupIssue` for the same task. Set `disabled` while offline or refreshing and `busy`
+while submitting a choice. Only a plain retry sends an empty request. A committed revision opens
+a separate, detached checkout. Local edits in an external or interrupted checkout stay there,
+and locked workspaces keep their Git registration.
 
 Branches and folders are searched on the engine, 160 ms after the last key and at most 50 at a
 time. Closing the dialog or typing on cancels the search. A folder picker takes a path, a folder

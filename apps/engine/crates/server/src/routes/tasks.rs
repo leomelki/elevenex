@@ -226,17 +226,18 @@ async fn keep_open(app: Arc<App>, call: Call) -> Result<Answer> {
 }
 
 async fn retry(app: Arc<App>, call: Call) -> Result<Answer> {
+    // Recovery owns the whole object, including its "recovery" tag. Only an
+    // empty request may retry without a choice, never an unrecognised choice.
     #[derive(Deserialize)]
-    struct Again {
-        #[serde(flatten)]
-        recovery: Option<Recovery>,
-        #[serde(rename = "recovery")]
-        named: Option<String>,
+    #[serde(untagged, deny_unknown_fields)]
+    enum Again {
+        Chosen(Recovery),
+        Plain {},
     }
-    let Again { recovery, named } = call.json()?;
-    if named.is_some() && recovery.is_none() {
-        return Err(Error::invalid("This version of Elevenex cannot do that."));
-    }
+    let recovery = match call.json()? {
+        Again::Chosen(recovery) => Some(recovery),
+        Again::Plain {} => None,
+    };
     Answer::json(&app.work.retry_task(call.task()?, Retry { recovery, start: None }).await?)
 }
 

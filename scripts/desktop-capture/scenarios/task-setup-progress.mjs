@@ -29,9 +29,17 @@ export default async function* (capture) {
     assert.deepEqual(await steps(), ['done', 'failed', 'todo']);
     assert.ok(await capture.evaluate(() => !!document.querySelector('ex-task-setup-demo [role="alert"]')));
     yield { name: `${theme}-failed`, inspect };
-    await moment('legacy');
+    await moment('interrupted');
+    const buttons = 'ex-workspace-task-setup .actions button';
+    assert.deepEqual(await capture.evaluate(selector => Array.from(document.querySelectorAll(selector), button =>
+      button.textContent.trim()), buttons), ['Use committed revision', 'Retry setup']);
+    yield { name: `${theme}-interrupted`, inspect: [...inspect, buttons] };
+    await moment('offline');
+    assert.equal(await capture.evaluate(selector => document.querySelectorAll(selector + ':disabled').length, buttons), 2);
+    yield { name: `${theme}-offline`, inspect: [...inspect, buttons] };
+    await moment('accepted');
     assert.ok(await capture.evaluate(() => !document.querySelector('ex-task-setup-demo ex-step-list') && !!document.querySelector('ex-task-setup-demo ex-workspace-task-setup ex-progress-line')));
-    yield { name: `${theme}-older-runtime`, inspect };
+    yield { name: `${theme}-accepted`, inspect };
   }
 
   // Sidebar labels never overlap or push the title off its row.
@@ -39,7 +47,7 @@ export default async function* (capture) {
     const title = header.querySelector('.title')?.getBoundingClientRect(), signal = header.querySelector('ex-task-signal')?.getBoundingClientRect();
     return { text: header.querySelector('ex-task-signal')?.textContent?.trim() ?? '', overlap: !!title && !!signal && title.right > signal.left + 1 && signal.width > 0, height: header.getBoundingClientRect().height };
   }));
-  assert.ok(rows.some(row => row.text.includes('Needs setup')) && rows.some(row => row.text.includes('Close failed')) && rows.some(row => row.text.includes('No workspace')));
+  assert.ok(rows.some(row => row.text.includes('Needs setup')) && rows.some(row => row.text.includes('Close failed')) && rows.some(row => row.text.includes('Closing')));
   assert.ok(rows.every(row => !row.overlap && row.height <= 36), JSON.stringify(rows));
 
   await capture.theme('light'); await capture.reducedMotion(true); await capture.viewport(420, 820);

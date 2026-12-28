@@ -75,6 +75,18 @@ describe('Saved task setup recovery', () => {
     buttons.find(button => button.textContent?.includes('Use committed revision'))?.click();
     expect(retry).toHaveBeenLastCalledWith('snapshot');
   });
+  it('keeps recovery choices visible while offline without reporting a write in progress', () => {
+    const fixture = TestBed.createComponent(WorkspaceTaskSetupComponent);
+    fixture.componentRef.setInput('task', failed);
+    fixture.componentRef.setInput('disabled', true);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelectorAll('button:disabled')).toHaveLength(2);
+    expect(root.querySelector('[role="status"]')).toBeNull();
+    fixture.componentRef.setInput('disabled', false);
+    fixture.detectChanges();
+    expect(root.querySelectorAll('button:enabled')).toHaveLength(2);
+  });
   it('disables recovery while busy and offers only reconciliation after an uncertain write', () => {
     const fixture = TestBed.createComponent(WorkspaceTaskSetupComponent);
     fixture.componentRef.setInput('task', failed); fixture.componentRef.setInput('busy', true); fixture.detectChanges();
