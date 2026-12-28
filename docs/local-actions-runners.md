@@ -28,3 +28,5 @@ Node, pnpm and Rust are installed by the workflows in the pinned versions, in th
 - **Mac:** install the Xcode command-line tools, start the runner from a logged-in session, and use a path without spaces. Jobs remove what they generated in the checkout and report the free disk space. Keep about 15 GB free. A Mac shared between repositories needs a runner for each.
 
 To verify a machine, dispatch **Desktop CI** on a branch with **Build and try the engines for servers as well as desktop installers** and look at the runner names in the logs.
+
+GitHub does not let a workflow publish a release for a commit outside the default branch that itself changes a workflow. Building and checking still work there. To publish from such a branch, let another commit follow.
