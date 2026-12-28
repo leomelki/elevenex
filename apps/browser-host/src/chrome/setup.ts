@@ -7,7 +7,7 @@ import { runHostStep } from './host-command.js';
 import { managedBrowserExecutable, playwrightInstaller } from './install.js';
 import { browserLaunchOptions } from './launch.js';
 import { provisionLinuxBrowserHost } from './linux-setup.js';
-import { setupCommand } from './setup-command.js';
+import { setUpFor, setupCommand } from './setup-command.js';
 import { BrowserStartError, diagnoseBrowserStartFailure } from './start-error.js';
 
 const USAGE = `Usage: node main.cjs setup --data <folder> [--check | --system]
@@ -60,6 +60,7 @@ async function draws(executable: string, signal: AbortSignal): Promise<string> {
 export async function setUp(args: readonly string[], signal: AbortSignal): Promise<void> {
   const orders = readOrders(args);
   if (!orders) { console.log(USAGE); return; }
+  setUpFor(orders.data);
   const { chromium } = await import('patchright-core');
   const folder = join(orders.data, 'chromium');
   const executable = managedBrowserExecutable(folder, chromium.executablePath());
