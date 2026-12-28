@@ -166,6 +166,14 @@ impl Worktree {
         let call = with_index(call.await?, index).input(commit.message);
         let (ended, _) = call.settle(cancel).await?;
         let head = self.head().await?;
+        // The index lock does not prevent an independent update-ref. After
+        // a failed command a changed HEAD alone cannot identify our commit.
+        if head != status.head && (ended.stopped.is_some() || !ended.exit.success()) {
+            return Err(Error::conflict(
+                "HEAD moved while Git was committing. Check the latest commit before trying again.",
+            )
+            .code("commit-unconfirmed"));
+        }
         let id = match head.commit.filter(|id| Some(*id) != status.head.commit) {
             Some(id) => id,
             None if ended.stopped.is_some() || ended.exit.success() => {

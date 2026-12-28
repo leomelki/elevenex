@@ -182,6 +182,26 @@ async fn refuses_to_commit_what_nobody_saw() {
 }
 
 #[tokio::test]
+async fn a_ref_move_during_a_rejected_commit_is_not_proof_of_success() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    let worktree = sandbox.worktree(&root).await;
+    write(&root, "a.txt", "chosen\n");
+    let index = std::fs::read(root.join(".git/index")).unwrap();
+    // Another writer moves the branch without touching the locked index.
+    hook(
+        &root,
+        "pre-commit",
+        "other=$(git commit-tree HEAD^{tree} -p HEAD -m unrelated) && git update-ref HEAD \"$other\"\nexit 1",
+    );
+    let error = commit(&worktree, vec![file("a.txt")]).await.unwrap_err();
+    assert!(error.has_code("commit-unconfirmed"), "{error:?}");
+    assert_eq!(sandbox.run(&root, &["log", "-1", "--format=%s"]), "unrelated");
+    assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), index);
+    assert_eq!(read(&root, "a.txt"), "chosen\n");
+}
+
+#[tokio::test]
 async fn hooks_can_refuse_and_change_a_commit() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo("repo");
