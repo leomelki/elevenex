@@ -3,21 +3,12 @@
 
 use base::{Error, Life, Result};
 use parking_lot::Mutex;
-use proc::{Child, Lines, StderrTail};
+use proc::{Child, Lines, StderrTail, write_json_line};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
-use serde_json::{Value, json, value::RawValue};
-use std::{
-    borrow::Cow,
-    pin::pin,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use serde_json::{Value, json};
+use std::{pin::pin, sync::Arc, time::Duration};
 use tokio::{
-    io::AsyncWriteExt,
     process::{ChildStdin, ChildStdout},
     sync::{mpsc, oneshot},
     time::timeout,
@@ -34,9 +25,16 @@ const INBOX: usize = 1024;
 #[derive(Debug)]
 pub enum Incoming {
     Update(Value),
-    Request { id: Value, method: String, params: Value },
+    Request {
+        id: Value,
+        method: String,
+        params: Value,
+    },
     /// A prompt was answered, which means its turn is over.
-    Answer { ticket: u64, outcome: Result<Value, Fault> },
+    Answer {
+        ticket: u64,
+        outcome: Result<Value, Fault>,
+    },
 }
 pub type Inbox = mpsc::Receiver<Incoming>;
 
@@ -90,6 +88,7 @@ enum Waiting {
 
 #[derive(Default)]
 struct Routes {
+    last_id: u64,
     waiting: FxHashMap<u64, Waiting>,
     inboxes: FxHashMap<String, mpsc::Sender<Incoming>>,
     ended: bool,
@@ -97,9 +96,8 @@ struct Routes {
 
 /// Dropping it closes the agent's input, which makes it save and leave.
 pub struct Connection {
-    output: mpsc::UnboundedSender<Vec<u8>>,
+    output: mpsc::UnboundedSender<Value>,
     routes: Arc<Mutex<Routes>>,
-    last_id: AtomicU64,
 }
 
 impl Connection {
@@ -145,24 +143,29 @@ impl Connection {
             drop(child);
             after().await;
         });
-        Ok(Self { output, routes, last_id: AtomicU64::new(0) })
+        Ok(Self { output, routes })
     }
 
     pub fn ended(&self) -> bool {
         self.routes.lock().ended
     }
 
-    fn write(&self, message: &Value) {
+    fn write(&self, message: Value) {
         // If the agent is gone, whoever waits hears it from the routes.
-        let _ = self.output.send(format!("{message}\n").into_bytes());
+        let _ = self.output.send(message);
     }
-    fn expect(&self, waiting: Waiting) -> Result<u64, Failure> {
-        let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
+    fn send(&self, method: &str, params: Value, waiting: Waiting) -> Result<u64, Failure> {
         let mut routes = self.routes.lock();
         if routes.ended {
             return Err(Failure::Lost(gone()));
         }
+        routes.last_id += 1;
+        let id = routes.last_id;
         routes.waiting.insert(id, waiting);
+        drop(routes);
+        let mut message = json!({ "jsonrpc": "2.0", "id": id, "method": method });
+        message["params"] = params;
+        self.write(message);
         Ok(id)
     }
 
@@ -173,8 +176,7 @@ impl Connection {
         session: Option<(Option<String>, mpsc::Sender<Incoming>)>,
     ) -> Result<Value, Failure> {
         let (reply, answer) = oneshot::channel();
-        let id = self.expect(Waiting::Call(reply, session))?;
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+        let id = self.send(method, params, Waiting::Call(reply, session))?;
         match timeout(REPLY_LIMIT, answer).await {
             Ok(Ok(outcome)) => outcome.map_err(Failure::Fault),
             Ok(Err(_)) => Err(Failure::Lost(gone())),
@@ -190,7 +192,11 @@ impl Connection {
     }
 
     /// Create, copy or resume a session and receive what is sent to it.
-    pub async fn open(&self, method: &str, params: Value) -> Result<(String, Value, Inbox), Failure> {
+    pub async fn open(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(String, Value, Inbox), Failure> {
         let (sender, inbox) = mpsc::channel(INBOX);
         // A copy gets an id of its own. Only resuming keeps the one we name.
         let known = (method == "session/resume").then(|| text(&params["sessionId"]));
@@ -202,29 +208,33 @@ impl Connection {
 
     /// Write a prompt. The answer arrives in the session's inbox.
     pub fn prompt(&self, session: &str, blocks: Vec<Value>) -> Result<u64, Failure> {
-        let id = self.expect(Waiting::Prompt(session.to_owned()))?;
-        let params = json!({ "sessionId": session, "prompt": blocks });
-        let method = "session/prompt";
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
-        Ok(id)
+        let mut params = json!({ "sessionId": session });
+        params["prompt"] = Value::Array(blocks);
+        self.send("session/prompt", params, Waiting::Prompt(session.to_owned()))
     }
     pub fn notify(&self, method: &str, params: Value) {
-        self.write(&json!({ "jsonrpc": "2.0", "method": method, "params": params }));
+        self.write(json!({ "jsonrpc": "2.0", "method": method, "params": params }));
     }
     pub fn respond(&self, id: &Value, result: Value) {
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+        self.write(json!({ "jsonrpc": "2.0", "id": id, "result": result }));
     }
     /// For requests we did not say we support.
     pub fn decline(&self, id: &Value) {
         let error = json!({ "code": -32601, "message": "Not supported." });
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "error": error }));
+        self.write(json!({ "jsonrpc": "2.0", "id": id, "error": error }));
     }
     /// End a session and stop listening to it, without waiting.
     pub fn leave(&self, session: &str) {
-        self.routes.lock().inboxes.remove(session);
-        let id = self.last_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let id = {
+            let mut routes = self.routes.lock();
+            routes.inboxes.remove(session);
+            routes.last_id += 1;
+            routes.last_id
+        };
         let params = json!({ "sessionId": session });
-        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": "session/close", "params": params }));
+        self.write(
+            json!({ "jsonrpc": "2.0", "id": id, "method": "session/close", "params": params }),
+        );
     }
 }
 
@@ -233,67 +243,72 @@ pub fn text(value: &Value) -> String {
 }
 
 /// Ends when the connection is dropped, which closes the agent's input.
-async fn write(mut stdin: ChildStdin, mut queued: mpsc::UnboundedReceiver<Vec<u8>>) {
+async fn write(mut stdin: ChildStdin, mut queued: mpsc::UnboundedReceiver<Value>) {
     while let Some(line) = queued.recv().await {
-        if stdin.write_all(&line).await.is_err() || stdin.flush().await.is_err() {
+        if write_json_line(&mut stdin, &line).await.is_err() {
             // Reading goes on: the agent may still have something to say.
             return std::future::pending().await;
         }
     }
 }
 
-#[derive(Deserialize)]
-struct Frame<'a> {
-    #[serde(default)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Frame {
     id: Option<Value>,
-    #[serde(borrow, default)]
-    method: Option<Cow<'a, str>>,
-    #[serde(borrow, default)]
-    params: Option<&'a RawValue>,
-    #[serde(borrow, default)]
-    result: Option<&'a RawValue>,
-    #[serde(default)]
+    method: Option<String>,
+    params: Value,
+    result: Value,
     error: Option<Fault>,
 }
 
 struct Router {
     routes: Arc<Mutex<Routes>>,
-    reply: mpsc::WeakUnboundedSender<Vec<u8>>,
+    reply: mpsc::WeakUnboundedSender<Value>,
 }
 
 impl Router {
     async fn read(&self, mut lines: Lines<ChildStdout>) {
         loop {
-            match lines.next().await {
-                Ok(Some(line)) => match serde_json::from_slice::<Frame>(&line) {
-                    Ok(frame) => self.route(frame).await,
-                    Err(_) => tracing::debug!("Antigravity wrote a line that is not a message"),
-                },
+            let line = match lines.next().await {
+                Ok(Some(line)) => line,
                 Ok(None) => return,
                 Err(error) => return tracing::warn!(?error, "lost Antigravity's output"),
+            };
+            let frame = if line.len() > 256 * 1024 {
+                let read = tokio::task::spawn_blocking(move || serde_json::from_slice(&line));
+                match read.await {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        return tracing::warn!(?error, "could not read Antigravity's output");
+                    }
+                }
+            } else {
+                serde_json::from_slice(&line)
+            };
+            match frame {
+                Ok(frame) => self.route(frame).await,
+                Err(_) => tracing::debug!("Antigravity wrote a line that is not a message"),
             }
         }
     }
 
-    async fn route(&self, frame: Frame<'_>) {
-        let read = |raw: Option<&RawValue>| {
-            raw.and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok()).unwrap_or_default()
-        };
+    async fn route(&self, frame: Frame) {
         let Some(method) = frame.method else {
             let Some(id) = frame.id.as_ref().and_then(Value::as_u64) else { return };
             let outcome = match frame.error {
                 Some(fault) => Err(fault),
-                None => Ok(read(frame.result)),
+                None => Ok(frame.result),
             };
             return self.answer(id, outcome).await;
         };
-        let mut params = read(frame.params);
-        let session = text(&params["sessionId"]);
-        let inbox = self.routes.lock().inboxes.get(&session).cloned();
-        let message = match (frame.id.clone(), method.as_ref()) {
+        let mut params = frame.params;
+        let session = params["sessionId"].as_str().unwrap_or_default();
+        let inbox = self.routes.lock().inboxes.get(session).cloned();
+        let message = match (frame.id.clone(), method.as_str()) {
             (None, "session/update") => Incoming::Update(params["update"].take()),
             (None, _) => return,
-            (Some(id), _) => Incoming::Request { id, method: method.into_owned(), params },
+            (Some(id), _) => Incoming::Request { id, method, params },
         };
         let delivered = match inbox {
             Some(inbox) => inbox.send(message).await.is_ok(),
@@ -301,8 +316,7 @@ impl Router {
         };
         if let (false, Some(id), Some(reply)) = (delivered, frame.id, self.reply.upgrade()) {
             let error = json!({ "code": -32602, "message": "This session is closed." });
-            let line = format!("{}\n", json!({ "jsonrpc": "2.0", "id": id, "error": error }));
-            let _ = reply.send(line.into_bytes());
+            let _ = reply.send(json!({ "jsonrpc": "2.0", "id": id, "error": error }));
         }
     }
 

@@ -38,6 +38,13 @@ fn run(index: u64, more: Value) -> Value {
 
 #[tokio::test]
 async fn a_turn_streams_and_takes_its_final_form_from_the_log() {
+    // The driver answers requests in stream order. Wait for its rejection
+    // before letting the log catch up, even on a busy machine.
+    let barrier = || {
+        send(json!({ "jsonrpc": "2.0", "id": "$id", "method": "test/barrier",
+                     "params": { "sessionId": ID } }))
+    };
+    let answered = || wait(json!({ "error": { "code": -32601 } }));
     let fake = Fake::new(|home| {
         let log = |line| logged(home, line);
         vec![script(vec![
@@ -47,15 +54,17 @@ async fn a_turn_streams_and_takes_its_final_form_from_the_log() {
             json!({ "pause": 60 }),
             log(user(0, "go")),
             chunk(1, "look."),
+            barrier(),
+            answered(),
             call("n1", "in_progress"),
-            json!({ "pause": 30 }),
             log(planner(1, json!({ "content": "Let me look.", "tool_calls": [
                 { "name": "run_command", "args": { "CommandLine": "ls" } }] }))),
             call("n1", "completed"),
             json!({ "pause": 30 }),
             log(tool(2, json!({ "content": "Created At: 1\nCompleted At: 2\nhi", "exit_code": 0 }))),
             chunk(3, "\n\nDone"),
-            json!({ "pause": 60 }),
+            barrier(),
+            answered(),
             end("end_turn"),
             log(planner(3, json!({ "content": "Done" }))),
         ])]

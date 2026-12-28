@@ -3,18 +3,17 @@
 //! It starts with the first need for it and ends a little after the last.
 //! Sharing matters: a process takes about 120 MB, a session in it about 5.
 
-use base::{Error, Flight, Life, Result};
+use base::{Error, Flight, Life, Result, Weighted};
 use harness::Command;
 use parking_lot::Mutex;
 use proc::{Environments, Spec, StderrTail, run};
-use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Weak},
     time::Duration,
 };
-use tokio::{sync::watch, task::AbortHandle, time::timeout};
+use tokio::{task::AbortHandle, time::timeout};
 
 use crate::{
     connection::{Connection, Failure, text},
@@ -26,8 +25,6 @@ const LINGER: Duration = Duration::from_secs(30);
 const START_LIMIT: Duration = Duration::from_secs(30);
 const CLEAN_LIMIT: Duration = Duration::from_secs(20);
 
-pub type Commands = Arc<Vec<Command>>;
-
 pub struct Server {
     pub connection: Connection,
     pub quotas: Arc<Quotas>,
@@ -35,7 +32,7 @@ pub struct Server {
     /// Sessions opened to look something up. Deleted when the process ends.
     scratch: Arc<Mutex<Vec<String>>>,
     /// What each directory offers, as last announced.
-    commands: Mutex<FxHashMap<PathBuf, watch::Sender<Option<Commands>>>>,
+    commands: Mutex<Weighted<PathBuf, Arc<Vec<Command>>>>,
 }
 
 impl Server {
@@ -44,13 +41,12 @@ impl Server {
     pub fn can_cut(&self) -> bool {
         self.version >= (1, 5, 28)
     }
-    pub fn commands(&self, cwd: &Path) -> watch::Receiver<Option<Commands>> {
-        let mut commands = self.commands.lock();
-        commands.entry(cwd.to_owned()).or_default().subscribe()
+    pub fn commands(&self, cwd: &Path) -> Option<Arc<Vec<Command>>> {
+        self.commands.lock().get(cwd).cloned()
     }
     pub fn announce(&self, cwd: &Path, list: &Value) {
         let commands = Arc::new(read_commands(list));
-        self.commands.lock().entry(cwd.to_owned()).or_default().send_replace(Some(commands));
+        self.commands.lock().insert(cwd.to_owned(), commands, 1);
     }
     /// Remember to delete this session. The process keeps its files open.
     pub fn discard(&self, session: String) {
@@ -177,7 +173,9 @@ async fn start(environments: &Environments, life: &Life, quotas: Arc<Quotas>) ->
     let mut numbers = greeted["agentInfo"]["version"].as_str().unwrap_or_default().split('.');
     let mut number = || numbers.next().and_then(|n| n.parse().ok()).unwrap_or(0);
     let version = (number(), number(), number());
-    Ok(Server { connection, quotas, version, scratch, commands: Mutex::default() })
+    // A long-lived CLI sees many checkouts. Keep the 64 most recent lists.
+    let commands = Mutex::new(Weighted::new(64));
+    Ok(Server { connection, quotas, version, scratch, commands })
 }
 
 pub fn outdated() -> Error {

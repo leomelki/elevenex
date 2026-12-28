@@ -6,7 +6,7 @@
 
 use base::{Error, Life, Millis, Result, clip};
 use harness::{
-    Ask, Body, ContextUsage, Conversation, Decision, Event, Events, Item, ItemId, Later,
+    Ask, Body, ContextUsage, Conversation, Decision, Event, Events, Item, ItemId, Later, Launch,
     ModelQuota, Outcome, Prompt, Selection, SendError, Settings, Work,
 };
 use parking_lot::Mutex;
@@ -30,7 +30,7 @@ use crate::{
 
 /// Runs every tool without asking. Ours, not the CLI's: it is the default mode
 /// with each request granted once.
-pub const FULL_ACCESS: &str = "bypassPermissions";
+pub const FULL_ACCESS: &str = harness::UNRESTRICTED;
 const DEFAULT: &str = "default";
 const PLAN: &str = "plan";
 
@@ -172,27 +172,6 @@ impl Watch {
 
 /// Ids of the conversations that are open, for judging a subagent's state.
 pub type Live = Arc<Mutex<FxHashSet<String>>>;
-struct Listed(Live, String);
-impl Drop for Listed {
-    fn drop(&mut self) {
-        self.0.lock().remove(&self.1);
-    }
-}
-
-pub struct Opening {
-    pub server: Arc<Server>,
-    pub id: String,
-    pub inbox: Inbox,
-    pub options: Options,
-    pub log: PathBuf,
-    pub cwd: PathBuf,
-    pub selection: Selection,
-    pub mode: String,
-    pub plan: bool,
-    pub live: Live,
-    pub life: Life,
-    pub events: Events,
-}
 
 struct Driver {
     server: Arc<Server>,
@@ -223,51 +202,104 @@ struct Driver {
     watch: Option<Watch>,
     stop_by: Option<Instant>,
     closing: Option<oneshot::Sender<()>>,
-    _listed: Listed,
+    live: Live,
 }
 
-pub async fn start(opening: Opening) -> Result<Handle> {
-    let Opening { server, id, inbox, options, log, cwd, selection, mode, plan, .. } = opening;
-    let (sender, requests) = mpsc::channel(32);
-    opening.live.lock().insert(id.clone());
-    let mut driver = Driver {
-        quota: server.quotas.watch(),
-        _listed: Listed(opening.live, id.clone()),
-        server,
-        id,
-        inbox,
-        requests,
-        events: opening.events,
-        log,
-        offset: 0,
-        logged: None,
-        stopped: true,
-        projector: Projector::default(),
-        cwd,
-        options,
-        wanted: selection,
-        mode,
-        plan,
-        turn: None,
-        outgoing: Vec::new(),
-        stream: None,
-        calls: FxHashMap::default(),
-        asks: FxHashMap::default(),
-        work: Vec::new(),
-        watch: None,
-        stop_by: None,
-        closing: None,
-    };
-    driver.skip_history().await?;
-    driver.report_defaults().await;
-    let quota = driver.quota.borrow_and_update().clone();
-    if let Some(quota) = quota {
-        driver.emit(Event::ModelQuota(quota)).await;
+impl Drop for Driver {
+    fn drop(&mut self) {
+        self.live.lock().remove(&self.id);
     }
-    let life = opening.life;
-    // Graceful, so that ending the engine closes the session first.
-    life.clone().spawn_graceful(driver.run(life));
-    Ok(Handle(sender))
+}
+
+impl crate::Antigravity {
+    pub(super) async fn open(
+        &self,
+        launch: Launch,
+        events: Events,
+    ) -> Result<Arc<dyn Conversation>> {
+        let mode = launch.permission_mode.unwrap_or_else(|| DEFAULT.into());
+        if !self.info.permission_modes.contains(&mode.as_str()) {
+            return Err(
+                Error::invalid(format!("Antigravity has no mode {mode}.")).code("unknown-mode")
+            );
+        }
+        let brain = self.servers.brain().await?;
+        let server = self.servers.get().await?;
+        let mut params = crate::session(&launch.cwd);
+        if let Some(mcp) = &launch.mcp {
+            let bearer = format!("Bearer {}", mcp.token);
+            params["mcpServers"] = json!([{
+                "type": "http", "name": "elevenex", "url": mcp.url,
+                "headers": [{ "name": "Authorization", "value": bearer }],
+            }]);
+        }
+        if !launch.extra_dirs.is_empty() {
+            params["additionalDirectories"] = json!(launch.extra_dirs);
+        }
+        if let Some(instructions) = &launch.instructions {
+            params["_meta"] =
+                json!({ "antigravity": { "systemPrompt": { "append": instructions } } });
+        }
+        let method = match &launch.saved {
+            Some(saved) => {
+                params["sessionId"] = saved.native_id.as_str().into();
+                "session/resume"
+            }
+            None => "session/new",
+        };
+        let opened = server.connection.open(method, params).await;
+        let (id, opened, inbox) = opened.map_err(|failure| {
+            // A conversation it does not have is reported as unreadable.
+            match failure {
+                Failure::Fault(fault) if fault.message.contains("Failed to read session") => {
+                    Failure::Fault(Fault { code: -32002, ..fault }).into()
+                }
+                failure => crate::refused(&self.servers, failure),
+            }
+        })?;
+        let state = launch.saved.and_then(|saved| saved.state);
+        events.send(Event::Bound { native_id: id.clone(), state }).await;
+        let log = crate::history::log(&brain, &id)?;
+        let (sender, requests) = mpsc::channel(32);
+        self.live.lock().insert(id.clone());
+        let mut driver = Driver {
+            quota: server.quotas.watch(),
+            live: self.live.clone(),
+            options: crate::observe(&server, &opened),
+            server,
+            id,
+            inbox,
+            requests,
+            events,
+            log,
+            offset: 0,
+            logged: None,
+            stopped: true,
+            projector: Projector::default(),
+            cwd: launch.cwd,
+            wanted: launch.selection,
+            mode,
+            plan: launch.plan,
+            turn: None,
+            outgoing: Vec::new(),
+            stream: None,
+            calls: FxHashMap::default(),
+            asks: FxHashMap::default(),
+            work: Vec::new(),
+            watch: None,
+            stop_by: None,
+            closing: None,
+        };
+        driver.skip_history().await?;
+        driver.report_defaults().await;
+        let quota = driver.quota.borrow_and_update().clone();
+        if let Some(quota) = quota {
+            driver.events.send(Event::ModelQuota(quota)).await;
+        }
+        // Graceful, so that ending the engine closes the session first.
+        self.life.spawn_graceful(driver.run(self.life.clone()));
+        Ok(Arc::new(Handle(sender)))
+    }
 }
 
 impl Driver {
@@ -292,7 +324,7 @@ impl Driver {
                 changed = self.quota.changed() => {
                     let quota = self.quota.borrow_and_update().clone();
                     if let (Ok(()), Some(quota)) = (changed, quota) {
-                        self.emit(Event::ModelQuota(quota)).await;
+                        self.events.send(Event::ModelQuota(quota)).await;
                     }
                 }
                 () = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
@@ -320,7 +352,7 @@ impl Driver {
                 tracing::debug!(?error, "Antigravity did not close a session");
             }
         }
-        self.emit(Event::Closed(outcome)).await;
+        self.events.send(Event::Closed(outcome)).await;
         if let Some(done) = self.closing.take() {
             let _ = done.send(());
         }
@@ -346,13 +378,6 @@ impl Driver {
     fn lost(&self) -> Result<()> {
         let busy = self.turn.is_some() || !self.outgoing.is_empty() || !self.work.is_empty();
         if busy { Err(gone()) } else { Ok(()) }
-    }
-
-    async fn emit(&self, event: Event) {
-        self.events.send(event).await;
-    }
-    async fn item(&self, item: Item) {
-        self.events.item(item).await;
     }
 
     // Requests from the engine.
@@ -412,9 +437,11 @@ impl Driver {
 
     fn prompt(&mut self, prompt: Prompt, reply: oneshot::Sender<Sent>) {
         let mut blocks = vec![json!({ "type": "text", "text": prompt.text })];
-        blocks.extend(prompt.images.iter().map(
-            |image| json!({ "type": "image", "mimeType": image.mime, "data": image.data }),
-        ));
+        blocks.extend(
+            prompt.images.iter().map(
+                |image| json!({ "type": "image", "mimeType": image.mime, "data": image.data }),
+            ),
+        );
         match self.server.connection.prompt(&self.id, blocks) {
             Ok(ticket) => self.outgoing.push(Outgoing {
                 ticket,
@@ -514,7 +541,7 @@ impl Driver {
     async fn withdraw(&mut self) {
         for (id, ask) in std::mem::take(&mut self.asks) {
             self.server.connection.respond(&ask.request, asks::cancelled(&ask.reply));
-            self.emit(Event::Withdrawn { id }).await;
+            self.events.send(Event::Withdrawn { id }).await;
         }
     }
 
@@ -524,7 +551,7 @@ impl Driver {
         let stopping = self.stop_by.is_some();
         self.turn = Some(Turn { stopping, own: prompt.is_none() });
         self.stopped = false;
-        self.emit(Event::TurnStarted { prompt }).await;
+        self.events.send(Event::TurnStarted { prompt }).await;
     }
 
     /// The agent reacted, so it has every prompt written before this.
@@ -548,7 +575,7 @@ impl Driver {
         self.projector.settle(outcome == Outcome::Interrupted);
         self.report_work().await;
         if self.turn.take().is_some() {
-            self.emit(Event::TurnEnded { outcome }).await;
+            self.events.send(Event::TurnEnded { outcome }).await;
         }
     }
 
@@ -580,7 +607,8 @@ impl Driver {
             return;
         }
         self.wait_for(|driver| {
-            let written = |stream: &Stream| stream.step.is_none_or(|step| driver.logged >= Some(step));
+            let written =
+                |stream: &Stream| stream.step.is_none_or(|step| driver.logged >= Some(step));
             driver.stream.as_ref().is_none_or(written)
                 && driver.outgoing.iter().all(|sent| sent.seen || sent.command)
         })
@@ -605,7 +633,7 @@ impl Driver {
         let text = stream.text.trim().strip_prefix('⚠')?.trim_start_matches('\u{fe0f}').trim();
         let text = clip(text, 4000).text.to_owned();
         let body = Body::Error { text: text.clone() };
-        self.item(Item { id: stream.id, at: Millis::now(), body }).await;
+        self.events.item(Item { id: stream.id, at: Millis::now(), body }).await;
         Some(text)
     }
 
@@ -649,7 +677,7 @@ impl Driver {
             "usage_update" => {
                 let (tokens, limit) = (update["used"].as_u64(), update["size"].as_u64());
                 if let (Some(tokens), Some(limit @ 1..)) = (tokens, limit) {
-                    self.emit(Event::Context(ContextUsage { tokens, limit })).await;
+                    self.events.send(Event::Context(ContextUsage { tokens, limit })).await;
                 }
                 self.sync().await;
             }
@@ -706,7 +734,8 @@ impl Driver {
         if let Some(stream) = self.stream.as_mut().filter(|stream| same(stream)) {
             stream.text.push_str(chunk);
             let (id, text) = (stream.id.clone(), chunk.to_owned());
-            return self.emit(Event::Append { id, text }).await;
+            self.events.send(Event::Append { id, text }).await;
+            return;
         }
         // Separates replies for clients that show them as one text.
         chunk = chunk.strip_prefix("\n\n").unwrap_or(chunk);
@@ -722,7 +751,7 @@ impl Driver {
         } else {
             Body::Assistant { text, phase: None, plan: false }
         };
-        self.item(Item { id, at: Millis::now(), body }).await;
+        self.events.item(Item { id, at: Millis::now(), body }).await;
     }
 
     async fn called(&mut self, update: &Value) {
@@ -783,7 +812,9 @@ impl Driver {
         let call_id = self.calls.get(&native).cloned();
         let id: Arc<str> = base::uuid().into();
         self.asks.insert(id.clone(), OpenAsk { request, reply });
-        self.emit(Event::Asked(Ask { id, at: Millis::now(), kind, call_id, agent_id })).await;
+        self.events
+            .send(Event::Asked(Ask { id, at: Millis::now(), kind, call_id, agent_id }))
+            .await;
     }
 
     // The log.
@@ -837,11 +868,11 @@ impl Driver {
                 let prompt = self.outgoing[index].prompt.clone();
                 if let Some(row) = rows.first() {
                     let item = row.item.id.clone();
-                    self.emit(Event::PromptSeen { prompt, item }).await;
+                    self.events.send(Event::PromptSeen { prompt, item }).await;
                 }
             }
             for row in rows {
-                self.item(row.item).await;
+                self.events.item(row.item).await;
             }
         }
         if !lines.is_empty() {
@@ -884,7 +915,7 @@ impl Driver {
         let work = self.projector.work();
         if work != self.work {
             self.work = work.clone();
-            self.emit(Event::Work(work)).await;
+            self.events.send(Event::Work(work)).await;
         }
     }
 
@@ -899,7 +930,7 @@ impl Driver {
             ..Settings::default()
         };
         if settings != Settings::default() {
-            self.emit(Event::Settings(settings)).await;
+            self.events.send(Event::Settings(settings)).await;
         }
     }
 
@@ -923,7 +954,7 @@ impl Driver {
             }
         }
         if settings != Settings::default() {
-            self.emit(Event::Settings(settings)).await;
+            self.events.send(Event::Settings(settings)).await;
         }
     }
 }

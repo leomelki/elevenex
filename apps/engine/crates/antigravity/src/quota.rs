@@ -9,13 +9,8 @@ use harness::{ModelQuota, Quota};
 use tokio::sync::watch;
 
 /// Shared by all conversations, which are told when it changes.
+#[derive(Default)]
 pub struct Quotas(watch::Sender<Option<ModelQuota>>);
-
-impl Default for Quotas {
-    fn default() -> Self {
-        Self(watch::Sender::new(None))
-    }
-}
 
 impl Quotas {
     pub fn watch(&self) -> watch::Receiver<Option<ModelQuota>> {
@@ -61,7 +56,8 @@ impl Quotas {
     /// A finished turn proves that the model is usable.
     pub fn usable(&self, model: &str) {
         // Checked first, because this is the common case.
-        let known = self.0.borrow().as_ref().is_some_and(|q| q.models.iter().any(|m| m.model == model));
+        let known =
+            self.0.borrow().as_ref().is_some_and(|q| q.models.iter().any(|m| m.model == model));
         if known {
             self.change(|quota| {
                 quota.models.retain(|known| known.model != model);

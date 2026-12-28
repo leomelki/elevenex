@@ -15,10 +15,10 @@ mod transcript;
 
 use base::{Error, Flight, Life, Result, hex_token};
 use connection::{Failure, Inbox, Incoming};
-use conversation::{FULL_ACCESS, Live, Opening};
+use conversation::{FULL_ACCESS, Live};
 use harness::{
-    AgentPage, Capabilities, Catalog, Command, Conversation, Event, Events, Fork, Harness, Info,
-    ItemId, Later, Launch, OneShot, Saved, Timeline,
+    AgentPage, Capabilities, Catalog, Command, Conversation, Events, Fork, Harness, Info, ItemId,
+    Later, Launch, OneShot, Saved, Timeline,
 };
 use options::Options;
 use parking_lot::RwLock;
@@ -81,7 +81,7 @@ impl Antigravity {
         let opened = server.connection.open("session/new", params).await;
         let (id, opened, inbox) = opened.map_err(|failure| refused(servers, failure))?;
         let options = observe(&server, &opened);
-        Ok(Scratch { server, id, options, inbox, cwd: cwd.to_owned() })
+        Ok(Scratch { server, id, options, inbox })
     }
 
     async fn models(&self, refresh: bool) -> Result<Arc<Catalog>> {
@@ -115,9 +115,7 @@ impl Antigravity {
 
     async fn offered(&self, cwd: PathBuf) -> Result<Vec<Command>> {
         let server = self.servers.get().await?;
-        let mut announced = server.commands(&cwd);
-        let known = announced.borrow_and_update().clone();
-        if let Some(known) = known {
+        if let Some(known) = server.commands(&cwd) {
             return Ok(known.as_ref().clone());
         }
         let mut scratch = Self::scratch(&self.servers, &cwd, Value::Null).await?;
@@ -127,72 +125,13 @@ impl Antigravity {
                     && update["sessionUpdate"] == "available_commands_update"
                 {
                     let list = &update["availableCommands"];
-                    scratch.server.announce(&scratch.cwd, list);
+                    scratch.server.announce(&cwd, list);
                     return;
                 }
             }
         };
         let _ = timeout(COMMANDS_LIMIT, listen).await;
-        let known = scratch.server.commands(&cwd).borrow().clone();
-        Ok(known.map(|known| known.as_ref().clone()).unwrap_or_default())
-    }
-
-    async fn open(&self, launch: Launch, events: Events) -> Result<Arc<dyn Conversation>> {
-        let mode = launch.permission_mode.unwrap_or_else(|| "default".into());
-        if !self.info.permission_modes.contains(&mode.as_str()) {
-            return Err(Error::invalid(format!("Antigravity has no mode {mode}.")).code("unknown-mode"));
-        }
-        let brain = self.servers.brain().await?;
-        let server = self.servers.get().await?;
-        let mut params = session(&launch.cwd);
-        if let Some(mcp) = &launch.mcp {
-            let bearer = format!("Bearer {}", mcp.token);
-            params["mcpServers"] = json!([{
-                "type": "http", "name": "elevenex", "url": mcp.url,
-                "headers": [{ "name": "Authorization", "value": bearer }],
-            }]);
-        }
-        if !launch.extra_dirs.is_empty() {
-            params["additionalDirectories"] = json!(launch.extra_dirs);
-        }
-        if let Some(instructions) = &launch.instructions {
-            params["_meta"] =
-                json!({ "antigravity": { "systemPrompt": { "append": instructions } } });
-        }
-        let method = match &launch.saved {
-            Some(saved) => {
-                params["sessionId"] = saved.native_id.as_str().into();
-                "session/resume"
-            }
-            None => "session/new",
-        };
-        let opened = server.connection.open(method, params).await;
-        let (id, opened, inbox) = opened.map_err(|failure| {
-            // A conversation it does not have is reported as unreadable.
-            match failure {
-                Failure::Fault(fault) if fault.message.contains("Failed to read session") => {
-                    Failure::Fault(connection::Fault { code: -32002, ..fault }).into()
-                }
-                failure => refused(&self.servers, failure),
-            }
-        })?;
-        let state = launch.saved.and_then(|saved| saved.state);
-        events.send(Event::Bound { native_id: id.clone(), state }).await;
-        let handle = conversation::start(Opening {
-            options: observe(&server, &opened),
-            log: history::log(&brain, &id)?,
-            server,
-            id,
-            inbox,
-            cwd: launch.cwd,
-            selection: launch.selection,
-            mode,
-            plan: launch.plan,
-            live: self.live.clone(),
-            life: self.life.clone(),
-            events,
-        });
-        Ok(Arc::new(handle.await?))
+        Ok(scratch.server.commands(&cwd).as_deref().cloned().unwrap_or_default())
     }
 
     async fn copy(&self, fork: Fork) -> Result<Saved> {
@@ -244,7 +183,8 @@ impl Antigravity {
             };
             let id = &select.id;
             let params = json!({ "sessionId": scratch.id, "configId": id, "value": value });
-            let set = scratch.server.connection.request("session/set_config_option", params).await?;
+            let set =
+                scratch.server.connection.request("session/set_config_option", params).await?;
             scratch.options.update(&set["configOptions"]);
         }
         let blocks = vec![json!({ "type": "text", "text": request.prompt })];
@@ -290,7 +230,6 @@ struct Scratch {
     id: String,
     options: Options,
     inbox: Inbox,
-    cwd: PathBuf,
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -391,9 +330,8 @@ impl Harness for Antigravity {
         Box::pin(async move {
             let brain = self.servers.brain().await?;
             let running = self.live.lock().contains(&saved.native_id);
-            let read = move || {
-                history::agent(&brain, &saved, &agent_id, before.as_deref(), running)
-            };
+            let read =
+                move || history::agent(&brain, &saved, &agent_id, before.as_deref(), running);
             blocking(read).await
         })
     }
