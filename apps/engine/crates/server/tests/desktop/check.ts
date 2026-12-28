@@ -216,9 +216,13 @@ const call = (activity as any).timeline.find((row: any) => row?.kind === 'call')
 assert.deepEqual([call.toolName, call.label], ['Write', 'edited.txt']);
 const evidence = { turnId, item: { id: call.id, revision: turn['revision'] }, result: { id: call.resultId, revision: turn['revision'] } };
 await ok('tool details', api.sessionChatToolDetails(scope, { ...chat(), ...evidence } as never));
-const changes = await ok('changes', api.sessionChatChanges(scope, { ...chat(), turnId, offset: 0 }));
-assert.deepEqual(changes.files.map(file => file.path), ['edited.txt']);
-const lines = await ok('lines', api.sessionChatChanges(scope, { ...chat(), turnId, offset: 0, path: 'edited.txt', revision: changes.revision }));
+// Just after a turn, what the checkout shows takes the place of what the agent reported.
+const lines = await eventually('the changes of a turn hold still', async () => {
+  const changes = await ok('changes', api.sessionChatChanges(scope, { ...chat(), turnId, offset: 0 }));
+  assert.deepEqual(changes.files.map(file => file.path), ['edited.txt']);
+  const reply = await api.sessionChatChanges(scope, { ...chat(), turnId, offset: 0, path: 'edited.txt', revision: changes.revision });
+  return (reply.ok || reply.error.reason !== 'changes-moved') && ok('lines', Promise.resolve(reply));
+});
 assert.equal(lines.content?.lines.length, 1);
 await ok('reported', api.sessionChatChanges(scope, { ...chat(), turnId, offset: 0, source: 'provider' }));
 const catalog = await ok('catalog', api.sessionChatCatalog(scope, { ...chat(), provider: 'claude', refresh: true }));

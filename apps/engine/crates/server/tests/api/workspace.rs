@@ -183,20 +183,26 @@ async fn changes_arrive_as_rows() {
     assert_eq!(states[0], "preparing");
     let session = sessions[0]["id"].as_i64().unwrap();
 
-    // A turn, seen from the list.
+    // A turn, seen from the list. It lasts until it is told to go on: a short
+    // one can be over before its beginning is told.
     let chat = format!("{ROOT}/tasks/{task}/sessions/{session}/chat");
-    let say =
-        json!({ "type": "send", "text": "hi", "queue": false, "deliveryId": crate::chat::uuid() });
+    let id = crate::chat::uuid();
+    let say = json!({ "type": "send", "text": "hi, wait", "queue": false, "deliveryId": id });
     world.post(&chat, say).await.ok();
-    let (mut statuses, mut running) = (vec![], vec![]);
-    while statuses.last() != Some(&json!("review")) {
-        let change = changes.next().await;
-        for row in change["sessions"].as_array().into_iter().flatten() {
-            statuses.push(row["status"].clone());
+    let mut running = vec![];
+    for (status, waits) in [("running", true), ("review", false)] {
+        let mut now = json!(null);
+        while now != status {
+            let change = changes.next().await;
+            if let Some(row) = change["sessions"].as_array().and_then(|rows| rows.last()) {
+                now = row["status"].clone();
+            }
+            running.extend(change.get("activity").map(|activity| activity["running"].clone()));
         }
-        running.extend(change.get("activity").map(|activity| activity["running"].clone()));
+        if waits {
+            world.agent.go_on();
+        }
     }
-    assert!(statuses.contains(&json!("running")), "{statuses:?}");
     assert_eq!(running, [json!(1), json!(0)], "counts are told when they change");
 
     // A window that was away hears of everything once.

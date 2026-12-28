@@ -1,5 +1,5 @@
 use super::world::{World, new_task, write};
-use crate::{IssueCode, NewTask, StartWith, State, Step};
+use crate::{IssueCode, NewTask, StartWith, State};
 
 #[tokio::test]
 async fn a_new_task_has_its_own_branch_folder_and_conversation() {
