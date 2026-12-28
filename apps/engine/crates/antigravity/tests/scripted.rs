@@ -188,6 +188,27 @@ async fn steering_hands_the_turn_over_and_stop_ends_all_of_it() {
 }
 
 #[tokio::test]
+async fn a_late_answer_to_the_first_prompt_cannot_override_the_last() {
+    let fake = Fake::new(|home| {
+        vec![script(vec![
+            prompted(),
+            logged(home, user(0, "go")),
+            chunk(1, "one"),
+            prompted(),
+            logged(home, planner(1, json!({ "content": "one" }))),
+            logged(home, user(2, "also")),
+            end("cancelled"),
+            send(json!({ "jsonrpc": "2.0", "id": 3, "result": { "stopReason": "end_turn" } })),
+        ])]
+    });
+    let (agy, mut events) = fake.open(launch(fake.path())).await;
+    agy.send(prompt("a", "go")).await.unwrap();
+    events.until(SOON, started).await;
+    agy.steer(prompt("b", "also")).await.unwrap();
+    assert_eq!(*outcome(events.until(SOON, ended).await), Outcome::Interrupted);
+}
+
+#[tokio::test]
 async fn a_daemon_outlives_the_turn_and_wakes_the_agent() {
     let task = format!("{ID}/task-2");
     let running = format!("Tool is running as a background task with task id: {task}\nTask Description: serve\n");

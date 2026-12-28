@@ -127,8 +127,8 @@ struct Outgoing {
     reply: Option<oneshot::Sender<Sent>>,
     /// Its step is in the log.
     seen: bool,
-    /// Its answer is still to come.
-    open: bool,
+    /// Replies can arrive in a different order from the prompts.
+    outcome: Option<Outcome>,
     /// Commands of the CLI may leave no trace in the log.
     command: bool,
 }
@@ -422,7 +422,7 @@ impl Driver {
                 prompt: prompt.id,
                 reply: Some(reply),
                 seen: false,
-                open: true,
+                outcome: None,
             }),
             Err(failure) => drop(reply.send(Err(SendError::Refused(failure.into())))),
         }
@@ -495,7 +495,7 @@ impl Driver {
     /// The stop took too long. False if only closing the session can end it.
     async fn give_up(&mut self) -> bool {
         self.stop_by = None;
-        let answered = self.outgoing.iter().all(|outgoing| !outgoing.open);
+        let answered = self.outgoing.iter().all(|outgoing| outgoing.outcome.is_some());
         if answered {
             self.end(Outcome::Interrupted).await;
         }
@@ -556,7 +556,6 @@ impl Driver {
         let Some(position) = self.outgoing.iter().position(|sent| sent.ticket == ticket) else {
             return;
         };
-        self.outgoing[position].open = false;
         let answer = match outcome {
             Ok(answer) => answer,
             Err(fault) => {
@@ -569,10 +568,15 @@ impl Driver {
                 return self.end(Outcome::Failed { message }).await;
             }
         };
+        self.outgoing[position].outcome = Some(match answer["stopReason"].as_str() {
+            Some("cancelled") => Outcome::Interrupted,
+            Some("refusal") => Outcome::Failed { message: "The model declined to answer.".into() },
+            _ => Outcome::Done,
+        });
         // Also when it answers an earlier prompt: that is how the agent takes
         // one that joins the turn.
         self.arrived().await;
-        if self.outgoing.iter().any(|sent| sent.open) {
+        if self.outgoing.iter().any(|sent| sent.outcome.is_none()) {
             return;
         }
         self.wait_for(|driver| {
@@ -581,16 +585,15 @@ impl Driver {
                 && driver.outgoing.iter().all(|sent| sent.seen || sent.command)
         })
         .await;
-        let failure = self.failure().await;
-        let outcome = if answer["stopReason"] == "cancelled" {
-            Outcome::Interrupted
-        } else if let Some(message) = failure {
-            Outcome::Failed { message }
-        } else if answer["stopReason"] == "refusal" {
-            Outcome::Failed { message: "The model declined to answer.".into() }
-        } else {
-            Outcome::Done
+        let Some(mut outcome) = self.outgoing.last_mut().and_then(|sent| sent.outcome.take())
+        else {
+            return;
         };
+        if let Some(message) = self.failure().await
+            && outcome != Outcome::Interrupted
+        {
+            outcome = Outcome::Failed { message };
+        }
         self.judge_quota(&outcome);
         self.end(outcome).await;
     }
