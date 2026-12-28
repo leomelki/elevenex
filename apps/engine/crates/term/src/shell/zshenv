@@ -1,0 +1,18 @@
+# Zsh looks for its files in ZDOTDIR, which leads here first. Each of the user's
+# own files is read from where it would have been.
+_elevenex_zdotdir=$ZDOTDIR
+if [[ -n $ELEVENEX_TERMINAL_ZDOTDIR ]]; then
+  ZDOTDIR=$ELEVENEX_TERMINAL_ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+[[ -r ${ZDOTDIR:-$HOME}/.zshenv ]] && builtin source ${ZDOTDIR:-$HOME}/.zshenv
+ELEVENEX_TERMINAL_ZDOTDIR=${ZDOTDIR-}
+if [[ -o rcs ]]; then
+  ZDOTDIR=$_elevenex_zdotdir
+else
+  # The user's file asked for no further ones. Ours is one of those.
+  builtin printf '\033]133;X;%s\007' "$ELEVENEX_TERMINAL_TOKEN"
+  unset ELEVENEX_TERMINAL_TOKEN ELEVENEX_TERMINAL_CWD ELEVENEX_TERMINAL_ZDOTDIR
+fi
+unset _elevenex_zdotdir

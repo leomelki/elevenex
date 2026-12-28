@@ -1,0 +1,470 @@
+//! Creating, reusing and removing worktrees.
+
+use crate::{
+    Exclusive, Head, Oid, Operation, Registered, Repository, Worktree,
+    call::Call,
+    path::canonical_or_missing,
+    refs::{HEADS, REMOTES, missing},
+    repository::blocking,
+};
+use base::{Context, Error, Kind, Result};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio_util::sync::CancellationToken;
+
+/// What a worktree should be on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// A new branch at `start`. It follows no other branch until it is pushed.
+    NewBranch { name: String, start: Oid },
+    /// An existing local branch.
+    Branch(String),
+    /// A new local branch `name` that follows a remote one, given by its full
+    /// name `refs/remotes/…`.
+    Tracking { name: String, remote: String },
+    /// A commit without a branch.
+    Commit(Oid),
+}
+
+/// Why a worktree should not be removed or reused without asking.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Safety {
+    pub head: Head,
+    /// Changed and new files. Ignored files are not counted.
+    pub uncommitted: usize,
+    pub conflicts: usize,
+    pub operation: Option<Operation>,
+    /// Commits no remote branch has, counted up to [`Safety::MOST_UNPUSHED`].
+    /// They stay on their branch; without one, removing the worktree loses them.
+    pub unpushed: usize,
+    pub locked: Option<String>,
+}
+
+impl Safety {
+    pub const MOST_UNPUSHED: usize = 1000;
+
+    /// Nothing here exists only in this worktree.
+    pub fn is_disposable(&self) -> bool {
+        self.uncommitted == 0
+            && self.operation.is_none()
+            && self.locked.is_none()
+            && (self.head.branch.is_some() || self.unpushed == 0)
+    }
+}
+
+/// Writing a large checkout to a slow disk takes minutes.
+const CHECKOUT: Duration = Duration::from_secs(45 * 60);
+const SHORT: Duration = Duration::from_secs(120);
+
+impl Repository {
+    /// Create a worktree at `path`, which must not exist yet or be empty. If
+    /// it fails or the caller goes away, everything it created is removed.
+    pub async fn add_worktree(
+        &self,
+        turn: &Exclusive,
+        path: &Path,
+        target: Target,
+    ) -> Result<Worktree> {
+        self.repo.turn.check(turn)?;
+        self.check_target(&target, None).await?;
+        let folder = path.to_path_buf();
+        let path = blocking(move || {
+            let empty = match std::fs::read_dir(&folder) {
+                Ok(mut entries) => entries.next().is_none(),
+                Err(error) => missing(&error),
+            };
+            if !empty {
+                return Err(Error::conflict(format!("“{}” already exists.", folder.display()))
+                    .code("path-exists"));
+            }
+            if let Some(parent) = folder.parent() {
+                std::fs::create_dir_all(parent)
+                    .context(Kind::Conflict, "The folder for the worktree could not be created.")?;
+            }
+            Ok(canonical_or_missing(&folder))
+        })
+        .await?;
+        let (repository, turn) = (self.clone(), turn.clone());
+        let work = |cancel| async move {
+            let _turn = turn;
+            let added = repository.add_now(&path, &target, &cancel).await;
+            if let Err(error) = &added {
+                // A branch of that name appeared in the meantime. It is not ours.
+                let foreign_branch = error.has_code("branch-exists");
+                repository.undo_add(&path, (!foreign_branch).then_some(&target)).await;
+            }
+            added
+        };
+        self.repo.host.attend(work).await
+    }
+
+    async fn add_now(
+        &self,
+        path: &Path,
+        target: &Target,
+        cancel: &CancellationToken,
+    ) -> Result<Worktree> {
+        let add = ["worktree", "add", "--quiet", "--no-guess-remote"];
+        let call = self.change(add, CHECKOUT).config("core.fsmonitor=false");
+        let call = match target {
+            Target::NewBranch { name, start } => {
+                call.args(["--no-track", "-b", name]).arg(path).arg(start.to_string())
+            }
+            Target::Branch(name) => call.arg(path).arg(name),
+            Target::Tracking { name, remote } => {
+                call.args(["--track", "-b", name]).arg(path).arg(remote)
+            }
+            Target::Commit(id) => call.arg("--detach").arg(path).arg(id.to_string()),
+        };
+        call.settle_ok(cancel, "The worktree could not be created.").await?;
+        let listed = self.worktrees().await?;
+        let found = listed
+            .iter()
+            .find(|entry| entry.root == path)
+            .ok_or_else(|| Error::internal("Git created a worktree but does not list it."))?;
+        let worktree = self.at(found);
+        // All files were written within the index's own clock tick, so every
+        // scan would read them again until this is saved once.
+        if let Err(error) = worktree.warm_index().await {
+            tracing::debug!(?error, "the new worktree starts with slow scans");
+        }
+        Ok(worktree)
+    }
+
+    /// Remove what an unfinished `add_now` left. The path was free before, so
+    /// all of it is ours.
+    async fn undo_add(&self, path: &Path, target: Option<&Target>) {
+        let listed = self.worktrees().await.unwrap_or_default();
+        let created = listed.iter().find(|entry| entry.root == path);
+        let (path, git_dir) = (path.to_path_buf(), created.map(|entry| entry.git_dir.clone()));
+        let removed = blocking(move || {
+            remove_folder(&path)?;
+            Ok(git_dir.map_or(Ok(()), |git_dir| remove_folder(&git_dir))?)
+        });
+        if let Err(error) = removed.await {
+            tracing::warn!(?error, "a worktree that could not be created left files behind");
+        }
+        // Git creates the branch first. Nothing can have been committed on it.
+        if let Some(Target::NewBranch { name, .. } | Target::Tracking { name, .. }) = target {
+            let delete = self.change(["branch", "-D", "--", name], SHORT);
+            let _ = delete.bytes("The unused branch could not be deleted.").await;
+        }
+    }
+
+    /// Fail early, with a better explanation than Git has.
+    async fn check_target(&self, target: &Target, here: Option<&Worktree>) -> Result<()> {
+        match target {
+            Target::NewBranch { name, .. } => self.check_new_branch(name).await,
+            Target::Tracking { name, remote } => {
+                if !remote.starts_with(REMOTES) || self.find_ref(remote).await?.is_none() {
+                    return Err(
+                        Error::not_found(format!("“{remote}” does not exist.")).code("missing-ref")
+                    );
+                }
+                self.check_new_branch(name).await
+            }
+            Target::Branch(name) => {
+                if self.find_ref(&format!("{HEADS}{name}")).await?.is_none() {
+                    return Err(Error::not_found(format!("The branch “{name}” does not exist."))
+                        .code("missing-ref"));
+                }
+                let listed = self.worktrees().await?;
+                let elsewhere = |entry: &&Registered| {
+                    entry.holds.as_ref() == Some(name)
+                        && here.is_none_or(|here| here.root != entry.root)
+                };
+                match listed.iter().find(elsewhere) {
+                    None => Ok(()),
+                    Some(entry) => Err(Error::conflict(format!(
+                        "“{name}” is checked out in {}.",
+                        entry.root.display()
+                    ))
+                    .code("branch-in-use")),
+                }
+            }
+            Target::Commit(_) => Ok(()),
+        }
+    }
+
+    /// Remove a linked worktree and its files, including ignored ones. Refuses
+    /// while there is uncommitted work, unless `discard` says that the person
+    /// agreed to lose it. Commits and branches stay.
+    ///
+    /// Either nothing changes, for example because a program has a file open
+    /// on Windows, or the worktree is gone. Its files are moved aside first and
+    /// deleted after this returns.
+    pub async fn remove_worktree(
+        &self,
+        turn: &Exclusive,
+        worktree: &Worktree,
+        discard: bool,
+    ) -> Result<()> {
+        self.repo.turn.check(turn)?;
+        let lead = "The worktree could not be removed.";
+        if !worktree.is_linked() {
+            return Err(Error::conflict("The repository's own checkout cannot be removed.")
+                .code("main-worktree"));
+        }
+        let safety = worktree.safety().await?;
+        if let Some(reason) = safety.locked {
+            let reason = if reason.is_empty() { String::new() } else { format!(": {reason}") };
+            return Err(Error::conflict(format!("{lead} It is locked{reason}.")).code("locked"));
+        }
+        if !discard && (safety.uncommitted > 0 || safety.operation.is_some()) {
+            return Err(Error::conflict(format!("{lead} It has uncommitted changes."))
+                .code("local-changes"));
+        }
+        let (repository, worktree, turn) = (self.clone(), worktree.clone(), turn.clone());
+        let work = |cancel| async move {
+            let _turn = turn;
+            // Reads end first: their working directory is the one to remove.
+            let _alone = worktree.own.in_use.write().await;
+            let root = worktree.root.clone();
+            let aside = trash_name(&root);
+            let to = aside.clone();
+            blocking(move || {
+                move_to(&root, &to).map_err(|error| {
+                    Error::conflict(format!(
+                        "{lead} Some of its files are open in another program."
+                    ))
+                    .code("files-in-use")
+                    .source_error(error)
+                })
+            })
+            .await?;
+            // Git deletes only the registration of a worktree that is missing.
+            let forget = ["worktree", "remove", "--force"];
+            let call = repository.change(forget, SHORT).arg(&worktree.root);
+            if let Err(error) = call.settle_ok(&cancel, lead).await {
+                let (root, aside) = (worktree.root.clone(), aside.clone());
+                blocking(move || Ok(move_to(&aside, &root)?)).await?;
+                return Err(error);
+            }
+            repository.forget_worktree(&worktree.git_dir);
+            repository.repo.host.life.spawn_graceful(empty_trash(aside));
+            Ok(())
+        };
+        self.repo.host.finish(work).await
+    }
+
+    /// Forget one worktree whose folder is gone, so that its branch and path
+    /// are free again. Others stay registered, unlike with `worktree prune`.
+    pub async fn forget_missing(&self, turn: &Exclusive, root: &Path) -> Result<()> {
+        self.repo.turn.check(turn)?;
+        let lead = "The missing worktree could not be forgotten.";
+        let root = canonical_or_missing(root);
+        let listed = self.worktrees().await?;
+        let Some(entry) = listed.into_iter().find(|entry| entry.root == root) else {
+            return Ok(());
+        };
+        if !entry.missing || entry.is_main {
+            return Err(
+                Error::conflict(format!("{lead} Its folder still exists.")).code("worktree-exists")
+            );
+        }
+        if entry.locked.is_some() {
+            return Err(Error::conflict(format!("{lead} It is locked.")).code("locked"));
+        }
+        let call = self.change(["worktree", "remove", "--force"], SHORT).arg(&root);
+        let (repository, turn) = (self.clone(), turn.clone());
+        let work = |cancel| async move {
+            let _turn = turn;
+            call.settle_ok(&cancel, lead).await?;
+            repository.forget_worktree(&entry.git_dir);
+            Ok(())
+        };
+        self.repo.host.finish(work).await
+    }
+
+    /// Keep a commit from being garbage collected, under a name such as
+    /// `tasks/12`. Replaces what the name kept before.
+    pub async fn pin(&self, name: &str, commit: Oid) -> Result<()> {
+        let id = commit.to_string();
+        self.change(["update-ref", "--no-deref", &pinned(name), &id], SHORT)
+            .bytes("The commit could not be kept.")
+            .await
+            .map(drop)
+    }
+    pub async fn unpin(&self, name: &str) -> Result<()> {
+        self.change(["update-ref", "--no-deref", "-d", &pinned(name)], SHORT)
+            .bytes("The commit could not be released.")
+            .await
+            .map(drop)
+    }
+}
+
+fn pinned(name: &str) -> String {
+    format!("refs/elevenex/{name}")
+}
+
+impl Worktree {
+    /// What would be lost or interrupted by removing or reusing this checkout.
+    pub async fn safety(&self) -> Result<Safety> {
+        let (status, git_dir) = (self.status().await?, self.git_dir.clone());
+        let unpushed = match status.head.commit {
+            Some(commit) => self.repository().unpushed(commit, Safety::MOST_UNPUSHED).await?,
+            None => 0,
+        };
+        let locked = blocking(move || {
+            Ok(crate::refs::read_small(&git_dir.join("locked"))?
+                .map(|reason| String::from_utf8_lossy(&reason).trim().to_owned()))
+        });
+        Ok(Safety {
+            head: status.head.clone(),
+            uncommitted: status.total,
+            conflicts: status.conflicts,
+            operation: status.operation,
+            unpushed,
+            locked: locked.await?,
+        })
+    }
+
+    /// Put a clean, idle checkout on something else. Git only rewrites the
+    /// files that differ, so this is much cheaper than a new worktree.
+    ///
+    /// Refuses if there is anything uncommitted or unfinished, or if an ignored
+    /// file would be overwritten. A failure before files were touched leaves
+    /// the checkout as it was; one after that has the code
+    /// `checkout-incomplete`, and the checkout should not be used.
+    pub async fn switch(&self, turn: &Exclusive, target: Target) -> Result<Head> {
+        self.repo().turn.check(turn)?;
+        self.repository().check_target(&target, Some(self)).await?;
+        let status = self.status().await?;
+        if let Some(operation) = status.operation {
+            return Err(Error::conflict(format!(
+                "The worktree is in the middle of a {}.",
+                operation.name()
+            ))
+            .code("operation-in-progress"));
+        }
+        if !status.is_clean() {
+            return Err(
+                Error::conflict("The worktree has uncommitted changes.").code("local-changes")
+            );
+        }
+        let call = self.change(["checkout", "--quiet", "--no-overwrite-ignore"], CHECKOUT).await?;
+        let call = match &target {
+            Target::NewBranch { name, start } => {
+                call.args(["--no-track", "-b", name, &start.to_string()])
+            }
+            Target::Branch(name) => call.args(["--no-guess", name]),
+            Target::Tracking { name, remote } => call.args(["--track", "-b", name, remote]),
+            Target::Commit(id) => call.args(["--detach", &id.to_string()]),
+        };
+        // `--` ends the revision, so a file of the same name is not meant.
+        let (worktree, turn, call) = (self.clone(), turn.clone(), call.arg("--"));
+        let work = |cancel| async move {
+            let _turn = turn;
+            worktree.switch_now(call, &target, &cancel).await
+        };
+        self.repo().host.finish(work).await
+    }
+
+    async fn switch_now(
+        &self,
+        call: Call,
+        target: &Target,
+        cancel: &CancellationToken,
+    ) -> Result<Head> {
+        let (ended, _) = call.settle(cancel).await?;
+        let failed = ended.check("The worktree could not be switched.");
+        if ended.stopped.is_some() {
+            // Killed, so its lock may be left. Nobody else works here.
+            let lock = self.git_dir.join("index.lock");
+            let _ = tokio::fs::remove_file(lock).await;
+        }
+        let head = self.head().await?;
+        let arrived = match target {
+            Target::Commit(id) => head.branch.is_none() && head.commit == Some(*id),
+            Target::Branch(name)
+            | Target::NewBranch { name, .. }
+            | Target::Tracking { name, .. } => head.branch.as_ref() == Some(name),
+        };
+        // HEAD moves last. A failing `post-checkout` hook comes after that and
+        // does not undo anything.
+        if arrived && ended.stopped.is_none() {
+            if let Err(error) = self.warm_index().await {
+                tracing::debug!(?error, "the switched worktree starts with slow scans");
+            }
+            return Ok(head);
+        }
+        let error = match failed {
+            Err(error) => error,
+            Ok(()) => Error::internal("Git did not switch the worktree."),
+        };
+        if self.status().await.is_ok_and(|status| status.is_clean()) {
+            return Err(error);
+        }
+        Err(Error::conflict(format!("{} Some files may already have changed.", error.message()))
+            .code("checkout-incomplete")
+            .source_error(error))
+    }
+}
+
+const TRASH: &str = ".removed-";
+
+/// Next to the worktree, so that moving there is instant and all or nothing.
+fn trash_name(root: &Path) -> PathBuf {
+    let mut name = root.as_os_str().to_owned();
+    name.push(TRASH);
+    name.push(base::hex_token(4));
+    name.into()
+}
+
+/// Delete a removed worktree, and what an earlier engine did not finish.
+async fn empty_trash(aside: PathBuf) {
+    let work = blocking(move || {
+        let old: Vec<PathBuf> = std::fs::read_dir(aside.parent().unwrap_or(&aside))?
+            .flatten()
+            .filter(|entry| {
+                let name = entry.file_name();
+                let token = name.to_str().and_then(|name| name.rsplit_once(TRASH));
+                token.is_some_and(|(_, id)| {
+                    id.len() == 8 && id.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+            })
+            .map(|entry| entry.path())
+            .collect();
+        old.iter().try_for_each(|folder| remove_folder(folder)).map_err(Error::from)
+    });
+    if let Err(error) = work.await {
+        tracing::warn!(?error, "a removed worktree could not be deleted completely");
+    }
+}
+
+/// Virus scanners and closing programs hold files for a moment. Blocking.
+fn patiently(mut attempt: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    let mut wait = Duration::from_millis(20);
+    loop {
+        match attempt() {
+            Err(error) if !missing(&error) && wait < Duration::from_secs(1) => {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+/// Blocking.
+pub(crate) fn move_to(from: &Path, to: &Path) -> std::io::Result<()> {
+    patiently(|| std::fs::rename(from, to))
+}
+
+/// Does not follow links or junctions out of the folder. Blocking.
+fn remove_folder(path: &Path) -> std::io::Result<()> {
+    match patiently(|| std::fs::remove_dir_all(path)) {
+        Err(error) if missing(&error) => Ok(()),
+        outcome => outcome,
+    }
+}
+
+/// Shared with `clone`, which also owns the folder it creates.
+pub(crate) async fn discard_folder(path: PathBuf) {
+    let removed = blocking(move || Ok(remove_folder(&path)?));
+    if let Err(error) = removed.await {
+        tracing::warn!(?error, "an unfinished folder could not be removed");
+    }
+}

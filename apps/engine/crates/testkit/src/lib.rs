@@ -1,0 +1,92 @@
+//! What the tests of several crates need.
+
+use std::{
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+    sync::OnceLock,
+};
+use tempfile::TempDir;
+
+/// A folder for one test, deleted when dropped.
+///
+/// Windows refuses to delete what is still open, and a test's background tasks
+/// can outlive its folder by a moment. So every folder of a test process lives
+/// under one root, and the next run removes the roots of processes that ended.
+///
+/// # Errors
+/// If the folder cannot be created.
+pub fn folder() -> io::Result<TempDir> {
+    named("t")
+}
+
+/// The same with a name that starts like this, to test paths with spaces and
+/// letters beyond ASCII.
+///
+/// # Errors
+/// If the folder cannot be created.
+pub fn named(prefix: &str) -> io::Result<TempDir> {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    let root = match ROOT.get() {
+        Some(root) => root,
+        None => {
+            let all = std::env::temp_dir().join("elevenex-tests");
+            fs::create_dir_all(&all)?;
+            sweep(&all);
+            let own = own_root(&all)?;
+            ROOT.get_or_init(|| own)
+        }
+    };
+    tempfile::Builder::new().prefix(prefix).rand_bytes(5).tempdir_in(root)
+}
+
+/// A new root, locked for as long as this process lives.
+fn own_root(all: &Path) -> io::Result<PathBuf> {
+    let root = tempfile::Builder::new().prefix("").rand_bytes(5).tempdir_in(all)?.keep();
+    let lock = File::create(root.with_extension("lock"))?;
+    lock.lock()?;
+    // The system releases it when the process ends, however it ends.
+    std::mem::forget(lock);
+    Ok(root)
+}
+
+/// Remove what ended processes left. Failing to is no reason to fail a test.
+fn sweep(all: &Path) {
+    for entry in fs::read_dir(all).into_iter().flatten().flatten() {
+        let lock = entry.path();
+        if lock.extension().is_none_or(|extension| extension != "lock") {
+            continue;
+        }
+        let ended = File::open(&lock).is_ok_and(|file| file.try_lock().is_ok());
+        if ended && remove(&lock.with_extension("")).is_ok() {
+            let _ = fs::remove_file(&lock);
+        }
+    }
+}
+
+/// Git marks its objects read-only, which stops Windows from deleting them.
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweeps_what_an_ended_process_left_and_nothing_in_use() {
+        let all = tempfile::tempdir().unwrap();
+        let mine = own_root(all.path()).unwrap();
+        let left = all.path().join("ended");
+        fs::create_dir_all(left.join("deep")).unwrap();
+        fs::write(left.join("deep/file"), "x").unwrap();
+        fs::write(all.path().join("ended.lock"), "").unwrap();
+        sweep(all.path());
+        assert!(!left.exists() && !all.path().join("ended.lock").exists());
+        assert!(mine.exists());
+        assert!(folder().unwrap().path().exists());
+    }
+}
