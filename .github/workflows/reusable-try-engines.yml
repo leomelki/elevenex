@@ -34,8 +34,18 @@ jobs:
         with:
           name: elevenex-engine-${{ matrix.target }}
           path: engines
+      - uses: actions/download-artifact@v4
+        with:
+          name: elevenex-browser-host
+          path: engines
       - name: Install, start, reach and remove it as a desktop does
         run: sh scripts/try-server-engine.sh engines/elevenex-engine-${{ matrix.target }}.gz
       - name: On a distribution without glibc
         if: runner.os == 'Linux'
         run: docker run --rm -v "$PWD:/work:ro" -w /work alpine:3 sh scripts/try-server-engine.sh engines/elevenex-engine-${{ matrix.target }}.gz
+      # Hosted Ubuntu does not let Chromium have its sandbox, and has its libraries.
+      # The images have neither, and one of them not even the same C library.
+      - name: Open a page as an agent does
+        run: >-
+          sh scripts/try-browser.sh engines/elevenex-engine-${{ matrix.target }}.gz engines/elevenex-browser-host.tar.gz
+          ${{ runner.os == 'Linux' && 'alpine:3 debian:13-slim ubuntu:22.04 almalinux:8 amazonlinux:2 fedora:latest' || '' }}
