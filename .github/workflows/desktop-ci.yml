@@ -20,16 +20,17 @@ concurrency:
 # Our own runners only get code from people who can push to this repository. A
 # fork could do anything to them, so its pull requests run on hosted ones.
 jobs:
-  checks:
-    name: Check
-    uses: ./.github/workflows/reusable-check-desktop.yml
+  # First, because it has the most steps that wait for each other.
+  desktop:
+    name: Package
+    uses: ./.github/workflows/reusable-build-desktop.yml
     with:
       source-sha: ${{ github.sha }}
       allow-custom-runner: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
 
-  desktop:
-    name: Package
-    uses: ./.github/workflows/reusable-build-desktop.yml
+  checks:
+    name: Check
+    uses: ./.github/workflows/reusable-check-desktop.yml
     with:
       source-sha: ${{ github.sha }}
       allow-custom-runner: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}

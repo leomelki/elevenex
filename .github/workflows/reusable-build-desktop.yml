@@ -42,6 +42,38 @@ env:
   ELEVENEX_RELEASE_TAG: ${{ inputs.release-tag || format('runtime-{0}', inputs.source-sha) }}
 
 jobs:
+  # Linux compiles it, because Smart App Control does not let our own Windows run
+  # what Rust compiles and runs while it builds.
+  windows-engine:
+    name: Engine for windows-x64
+    if: inputs.release-tag == ''
+    runs-on: ${{ inputs.allow-custom-runner && vars.BUILD_RUNNER_LABEL || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache: quick-windows-x64
+          target: x86_64-pc-windows-gnullvm
+          compiler: windows
+      - run: node scripts/server-engine.mjs windows-x64 --release quick-engine
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quick-engine-windows-x64
+          path: quick-engine/*.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   desktop:
     name: ${{ matrix.target }}
     runs-on: ${{ inputs.allow-custom-runner && matrix.local-runner || matrix.runner }}
@@ -379,38 +411,6 @@ jobs:
         run: |
           git clean -fdx
           df -h .
-
-  # Linux compiles it, because Smart App Control does not let our own Windows run
-  # what Rust compiles and runs while it builds.
-  windows-engine:
-    name: Engine for windows-x64
-    if: inputs.release-tag == ''
-    runs-on: ${{ inputs.allow-custom-runner && vars.BUILD_RUNNER_LABEL || 'ubuntu-24.04' }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source-sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.22.3
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache: quick-windows-x64
-          target: x86_64-pc-windows-gnullvm
-          compiler: windows
-      - run: node scripts/server-engine.mjs windows-x64 --release quick-engine
-        env:
-          CARGO_PROFILE_RELEASE_LTO: 'off'
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: quick-engine-windows-x64
-          path: quick-engine/*.gz
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
 
   # Apart from the others, which would wait for that engine too.
   windows:
