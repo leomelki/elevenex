@@ -2,7 +2,7 @@
 
 The lazy application route composes the existing MachineHome, MachineLaunch,
 AddMachine, title island and NewProject components. Their supplied-data APIs
-remain usable independently. The legacy frontend is unchanged.
+remain usable independently.
 
 | Owner | Responsibility |
 | --- | --- |

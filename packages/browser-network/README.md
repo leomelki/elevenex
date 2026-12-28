@@ -1,6 +1,6 @@
 # Task browser network boundary
 
-Internal Node-only package shared by Electron main and the backend Chromium host.
+Internal Node-only package shared by Electron main and the Chromium browser host.
 It implements bounded SOCKS5 TCP forwarding and canonical public/loopback address
 checks. Callers own destination grants, DNS resolution, activity checks and teardown.
 An optional tunnel adapter hands accepted sockets to the SSH channel owner rather
@@ -17,5 +17,5 @@ so an unavailable address can fall back without introducing a rebinding window.
 
 This package is never imported by the renderer or serializable shared contracts.
 It exposes neither a generic app HTTP bridge nor transport credentials. Build it
-before backend/main compilation with `pnpm --dir packages/browser-network build`;
-the existing desktop runner and backend build scripts do this automatically.
+with `pnpm --dir packages/browser-network build`. The desktop and browser host
+build scripts compile it automatically.

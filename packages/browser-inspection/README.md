@@ -1,7 +1,7 @@
 # Browser source inspection
 
 Framework-aware source resolution shared by Electron's task browser and the
-backend's Chromium runtime. This package owns executable inspection; `shared`
+browser host's Chromium instance. This package owns executable inspection. `shared`
 owns only the serializable `BrowserSourceResolution` contract. The renderer
 formats the result without importing the resolver or framework runtimes.
 
@@ -149,7 +149,7 @@ To add a framework, add a pure adapter and register it in `sourceProbeExpression
 Do not add an overlay runtime, global hook or renderer bridge operation. Validate
 precision and coordinate conventions against real compiler output, and add
 failure/cancellation/compatibility tests. Tests run through the existing desktop
-Node suite, backend browser integration suite and Angular runner; native captures
+Node suite, browser host integration suite and Angular runner. Native captures
 verify source display and human review. Fixtures and per-run evidence live in
 ignored `artifacts/`.
 

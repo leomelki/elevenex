@@ -55,9 +55,9 @@ run (`sender.startsTurn`). The disclosure in the prompt lane shows the
 sender and a preview. Expand it to read the message and open the sender's
 conversation. Live steering and older messages without a recorded boundary
 stay in the current turn.
-`startsChatTurn` in `session-chat-turn-boundary.ts` is the renderer's only
-turn boundary; the engine's `desktop-chat-turn-boundary.ts` applies the same
-rule to compact turns, history windows, change spans and `activePromptId`.
+The renderer uses `startsChatTurn` in `session-chat-turn-boundary.ts`.
+The engine determines turn boundaries in
+[`chat/src/project/sender.rs`](../../../../engine/crates/chat/src/project/sender.rs).
 
 A same-turn message is a quoted event in the timeline. It reads **X sent a message**, **X
 finished**, **X failed** or **X needs you** for each child in a delegation update, with the
@@ -559,7 +559,8 @@ still listed, its live record supplies the split title/role and the reported usa
 tools) for the header. See [cross-harness Activity
 design](../../../../../docs/session-activity.md) for provider support and feature boundaries.
 
-Run the standard desktop checks and the backend `desktop-chat.service.spec.ts`.
+Run the standard desktop checks from the repository root. For the engine's
+transcript tests, run `cargo test -p chat` from `apps/engine`.
 The preview-only `SessionChatFixture` powers the connected workspace and
 `scripts/desktop-capture/scenarios/session-chat.mjs`; it never enters the
 production import graph. It verifies themes, tools, decisions, responsive typing,
