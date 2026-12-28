@@ -54,9 +54,18 @@ impl Fake {
         // One that ended before its first beat has no file.
         let beat = self.script.with_extension("json.beat");
         let size = || std::fs::metadata(&beat).map_or(0, |beat| beat.len());
-        let before = size();
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        size() > before
+        // Windows may tell the size of a file only after its process ended, so it
+        // can grow once more. One that is alive goes on.
+        let mut before = size();
+        for _ in 0..10 {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let now = size();
+            if now == before {
+                return false;
+            }
+            before = now;
+        }
+        true
     }
 }
 
