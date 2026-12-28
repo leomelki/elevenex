@@ -40,7 +40,9 @@ pub fn main(what: &str, arguments: &[OsString]) -> io::Result<()> {
     let rest = &arguments[1..];
     match (what, rest) {
         ("loader", [loader]) => return set_loader(Path::new(program), Path::new(loader)),
-        ("person", _) => become_a_person()?,
+        // In the words of Chromium, which the host knows.
+        ("person", _) => become_a_person()
+            .map_err(|error| io::Error::other(format!("No usable sandbox! {error}")))?,
         ("page", _) => confine(Path::new(program))?,
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     }
