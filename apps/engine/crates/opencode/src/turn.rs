@@ -630,6 +630,9 @@ impl Turn {
             _ if self.stopping => Outcome::Interrupted,
             (_, Some(failure), _) => failed(failure),
             (.., Some(End { broke: Some(broke), .. })) => from(broke),
+            _ if step.is_some() && end.is_none() => {
+                failed("OpenCode stopped before finishing its reply.")
+            }
             _ => Outcome::Done,
         });
         self.end(outcome);

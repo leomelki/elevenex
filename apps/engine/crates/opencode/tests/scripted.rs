@@ -42,6 +42,7 @@ const TESTS: &[(&str, Test)] = tests![
     a_reader_that_falls_behind_still_gets_everything,
     a_crash_is_reported_and_the_next_start_works,
     a_prompt_that_joins_too_late_is_run_after_all,
+    idle_with_an_unfinished_reply_is_not_success,
     a_stopped_run_ends_with_its_last_words,
     nothing_outlives_a_dropped_conversation,
     a_cancelled_start_leaves_no_session,
@@ -594,6 +595,18 @@ async fn a_prompt_that_joins_too_late_is_run_after_all() {
     fake.status("idle");
     assert_eq!(ended(&mut recorder).await, Outcome::Done);
     assert_eq!(said(&recorder), ["Hi", "Hello", "Wait", "Yes?"]);
+}
+
+async fn idle_with_an_unfinished_reply_is_not_success() {
+    let world = World::new().await;
+    let fake = &world.fake;
+    let (conversation, mut recorder) = world.start().await;
+    conversation.send(prompt("Hi")).await.unwrap();
+    fake.begin_reply("msg_z", &fake.last_prompt());
+    fake.say("msg_z", "Part of an answer");
+    recorder.until(LIMIT, |event| matches!(event, Event::PromptSeen { .. })).await;
+    fake.status("idle");
+    assert!(matches!(ended(&mut recorder).await, Outcome::Failed { .. }));
 }
 
 async fn a_stopped_run_ends_with_its_last_words() {
