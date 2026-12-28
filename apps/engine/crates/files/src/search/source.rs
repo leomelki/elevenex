@@ -1,6 +1,7 @@
 use super::{index::Index, walk::Walk};
 use crate::path::join;
 use rustc_hash::FxHashSet;
+use std::ops::Range;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -22,7 +23,27 @@ impl View {
     pub fn len(&self) -> usize {
         self.base.len() + self.extra.len()
     }
-    pub fn is_hidden_folder(&self, folder: &str) -> bool {
+    /// One slice of the index, including any recent additions. Only the
+    /// original index needs to check individual names against deletions.
+    pub fn folders(
+        &self,
+        files: Range<usize>,
+    ) -> impl Iterator<Item = (&Index, &str, Range<usize>, Option<&View>)> {
+        let base = self.base.len();
+        let old = files.start.min(base)..files.end.min(base);
+        let new = files.start.saturating_sub(base)..files.end.saturating_sub(base);
+        let hidden = (!self.hidden.is_empty()).then_some(self);
+        let old = self
+            .base
+            .folders(old)
+            .filter(|(folder, _)| !self.is_hidden_folder(folder))
+            .map(move |(folder, files)| (&*self.base, folder, files, hidden));
+        let new =
+            self.extra.folders(new).map(|(folder, files)| (&*self.extra, folder, files, None));
+        old.chain(new)
+    }
+
+    fn is_hidden_folder(&self, folder: &str) -> bool {
         !self.hidden.is_empty()
             && std::iter::successors(Some(folder), |path| path.rsplit_once('/').map(|(up, _)| up))
                 .any(|path| self.hidden.contains(path))
@@ -59,23 +80,12 @@ impl Files {
                     if start >= view.len() {
                         return;
                     }
-                    let (end, base) = (start + PIECE, view.base.len());
-                    let old = start.min(base)..end.min(base);
-                    for (folder, files) in view.base.folders(old) {
-                        if view.is_hidden_folder(folder) {
-                            continue;
-                        }
+                    for (index, folder, files, hidden) in view.folders(start..start + PIECE) {
                         names.clear();
-                        names.extend(files.map(|file| view.base.name(file)));
-                        names.retain(|name| !view.is_hidden_file(folder, name));
-                        if !visit(folder, &names) {
-                            return;
+                        names.extend(files.map(|file| index.name(file)));
+                        if let Some(view) = hidden {
+                            names.retain(|name| !view.is_hidden_file(folder, name));
                         }
-                    }
-                    let new = start.max(base) - base..end.clamp(base, view.len()) - base;
-                    for (folder, files) in view.extra.folders(new) {
-                        names.clear();
-                        names.extend(files.map(|file| view.extra.name(file)));
                         if !visit(folder, &names) {
                             return;
                         }

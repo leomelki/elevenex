@@ -106,34 +106,29 @@ impl Search {
     pub async fn names(&self, root: &Root, mut query: NameQuery) -> Result<Names> {
         query.limit = query.limit.clamp(1, 1000);
         let filter = Filter::new(&query.include, &query.exclude)?;
-        let root = root.clone();
-        if query.ignored {
+        let search = Arc::new(names::Search { root: root.clone(), query, filter });
+        if search.query.ignored {
             // Stops the walk when the caller gives up.
             let wanted = Arc::new(());
             let caller = Arc::downgrade(&wanted);
             let names = blocking(move || {
-                let walk = Walk::new(root.real(), query.folder.as_str());
-                let search = names::Search { root: &root, query: &query, filter: &filter };
+                let walk = Walk::new(search.root.real(), search.query.folder.as_str());
                 Ok(search.walked(&walk, || caller.strong_count() > 0))
             })
             .await;
             drop(wanted);
             return names;
         }
-        let search = Arc::new((root, query, filter));
         let look = |view: View| {
             let search = search.clone();
-            blocking(move || {
-                let (root, query, filter) = &*search;
-                Ok(names::Search { root, query, filter }.listed(&view))
-            })
+            blocking(move || Ok(search.listed(&view)))
         };
-        let names = look(self.view(&search.0, PATIENCE).await?).await?;
+        let names = look(self.view(root, PATIENCE).await?).await?;
         if !names.paths.is_empty() || !names.listing {
             return Ok(names);
         }
         // "There is no such file" has to be true, so this waits for all of them.
-        look(self.view(&search.0, WHOLE).await?).await
+        look(self.view(root, WHOLE).await?).await
     }
 
     /// Start looking through the contents of files.
@@ -371,12 +366,7 @@ impl Recent {
         self.files.extend(files);
         let listed = listed.split(|byte| *byte == 0).filter(|path| !path.is_empty());
         self.files.extend(listed.filter_map(|path| String::from_utf8(path.to_vec()).ok()));
-        let mut packed = Vec::new();
-        for file in &self.files {
-            packed.extend_from_slice(file.as_bytes());
-            packed.push(0);
-        }
-        self.extra = Arc::new(Index::build(&[packed.into()]));
+        self.extra = Arc::new(Index::from_paths(self.files.iter().map(String::as_str)));
         Ok(())
     }
 }

@@ -21,6 +21,9 @@ impl Filter {
     }
     /// An excluded folder excludes everything in it.
     pub fn allows(&self, path: &str) -> bool {
+        if self.is_empty() {
+            return true;
+        }
         let names: Vec<&str> = path.split('/').collect();
         (self.include.is_empty() || self.include.iter().any(|glob| glob.matches(&names, false)))
             && !self.exclude.iter().any(|glob| glob.matches(&names, true))

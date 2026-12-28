@@ -58,12 +58,15 @@ const MOST: usize = 4_000_000;
 impl Index {
     /// From lists of paths that each end with a NUL.
     pub fn build(lists: &[Bytes]) -> Self {
+        let paths = lists.iter().flat_map(|list| list.split(|byte| *byte == 0));
+        // A name that is not text cannot be asked for.
+        Self::from_paths(paths.filter_map(|path| std::str::from_utf8(path).ok()))
+    }
+
+    pub fn from_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Self {
         let mut ids: FxHashMap<&str, u32> = FxHashMap::default();
         let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
         let mut last = ("", u32::MAX);
-        let paths = lists.iter().flat_map(|list| list.split(|byte| *byte == 0));
-        // A name that is not text cannot be asked for.
-        let paths = paths.filter_map(|path| std::str::from_utf8(path).ok());
         for path in paths.filter(|path| !path.is_empty()).take(MOST) {
             let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
             if last.1 == u32::MAX || last.0 != folder {
