@@ -4,8 +4,7 @@ use crate::{
     Conpty, SCROLLBACK, Size,
     commands::Commands,
     history::History,
-    os::Listener,
-    pty::{Launch, Pty, Sink},
+    pty::{Launch, Pty},
     services::{OVERLAP, Service, Services},
     shell::Integration,
     signals::{Signal, Signals},
@@ -232,8 +231,6 @@ pub struct Terminal {
     wake: watch::Sender<()>,
     /// Held while looking for ports.
     looking: tokio::sync::Mutex<()>,
-    /// Ourselves, for work that outlives a call.
-    me: std::sync::Weak<Self>,
 }
 
 pub struct Setup {
@@ -254,7 +251,7 @@ impl Terminal {
         let agent = setup.access.is_some();
         let rows = if agent { AGENT_ROWS } else { SCROLLBACK };
         let recorded = !matches!(identity.kind, Kind::Run { .. });
-        Arc::new_cyclic(|me| Self {
+        Arc::new(Self {
             identity,
             runtime: Handle::current(),
             bus,
@@ -292,7 +289,6 @@ impl Terminal {
             }),
             wake: watch::Sender::new(()),
             looking: tokio::sync::Mutex::default(),
-            me: me.clone(),
         })
     }
 
@@ -303,12 +299,12 @@ impl Terminal {
         self.wake.subscribe()
     }
     /// Let everyone who waits look again, and tell lists if they would differ.
-    pub fn changed(&self) {
+    pub fn changed(self: &Arc<Self>) {
         self.wake.send_replace(());
         self.announce();
     }
 
-    fn announce(&self) {
+    fn announce(self: &Arc<Self>) {
         let mut state = self.state();
         let row = self.row(&state);
         if state.gone || state.announcing || state.announced.as_ref() == Some(&row) {
@@ -325,15 +321,14 @@ impl Terminal {
         // Another change may follow at once. Tell about all of them together.
         state.announcing = true;
         drop(state);
-        if let Some(me) = self.me.upgrade() {
-            // This may be one of the terminal's own threads.
-            let _runtime = self.runtime.enter();
-            self.life.spawn(async move {
-                tokio::time::sleep(wait).await;
-                me.state().announcing = false;
-                me.announce();
-            });
-        }
+        let me = self.clone();
+        // This may be one of the terminal's own threads.
+        let _runtime = self.runtime.enter();
+        self.life.spawn(async move {
+            tokio::time::sleep(wait).await;
+            me.state().announcing = false;
+            me.announce();
+        });
     }
 
     pub fn current_row(&self) -> TerminalRow {
@@ -427,7 +422,7 @@ impl Terminal {
 
     /// The program runs, at the given size. If it was told to stop meanwhile,
     /// `false`.
-    pub fn started(&self, pty: Pty, size: Size) -> bool {
+    pub fn started(self: &Arc<Self>, pty: Pty, size: Size) -> bool {
         let wanted = {
             let mut state = self.state();
             state.phase = Phase::Running(pty);
@@ -439,7 +434,7 @@ impl Terminal {
         self.changed();
         wanted
     }
-    pub fn ended(&self, how: RunState, code: Option<i32>, detail: Option<String>) {
+    pub fn ended(self: &Arc<Self>, how: RunState, code: Option<i32>, detail: Option<String>) {
         let old = self.state().end(how, code, detail);
         self.changed();
         // This may close a console, which can wait for output to be read.
@@ -467,7 +462,7 @@ impl Terminal {
 
     /// End the program and everything it started. Resolves once it is gone, and
     /// must not be given up on half-way.
-    pub async fn stop(&self) -> Result<()> {
+    pub async fn stop(self: &Arc<Self>) -> Result<()> {
         let running = {
             let mut state = self.state();
             state.stopping = true;
@@ -516,7 +511,7 @@ impl Terminal {
         Ok(position)
     }
 
-    pub fn resize(&self, size: Size) {
+    pub fn resize(self: &Arc<Self>, size: Size) {
         {
             let mut state = self.state();
             match &state.phase {
@@ -535,8 +530,8 @@ impl Terminal {
     /// Tell the program about the size it should have, in the background: while
     /// a console on Windows starts, this blocks until our answer to its first
     /// question has arrived.
-    fn apply_size(&self) {
-        let Some(me) = self.me.upgrade() else { return };
+    fn apply_size(self: &Arc<Self>) {
+        let me = self.clone();
         {
             let mut state = self.state();
             let running = matches!(state.phase, Phase::Running(_));
@@ -574,7 +569,7 @@ impl Terminal {
 
     /// Look which ports are open. Callers that ask while someone else is
     /// already at it wait for a look that began after they asked.
-    pub async fn look_for_services(&self) -> Result<()> {
+    pub async fn look_for_services(self: &Arc<Self>) -> Result<()> {
         let asked = Instant::now();
         let _one = self.looking.lock().await;
         let began = Instant::now();
@@ -585,12 +580,10 @@ impl Terminal {
                 _ => return Ok(()),
             }
         };
-        let found = tokio::task::spawn_blocking(move || pty.listeners()).await;
-        let found: Vec<Listener> = match found {
-            Ok(Ok(found)) => found,
-            Ok(Err(error)) => return Err(unknown_ports(error)),
-            Err(error) => return Err(unknown_ports(error)),
-        };
+        let found = tokio::task::spawn_blocking(move || pty.listeners())
+            .await
+            .map_err(unknown_ports)?
+            .map_err(unknown_ports)?;
         {
             let mut state = self.state();
             state.looked = Some(began);
@@ -617,8 +610,8 @@ impl Terminal {
 
     /// Watch for ports while someone looks at this terminal. Nothing happens
     /// while it is quiet.
-    pub fn watch_services(&self) {
-        let Some(me) = self.me.upgrade() else { return };
+    pub fn watch_services(self: &Arc<Self>) {
+        let me = self.clone();
         if std::mem::replace(&mut self.state().watching, true) {
             return;
         }
@@ -639,7 +632,7 @@ impl Terminal {
             }
         });
     }
-    async fn follow_services(&self) -> Infallible {
+    async fn follow_services(self: &Arc<Self>) -> Infallible {
         loop {
             let end = self.state().history.end();
             let began = tokio::time::Instant::now();
@@ -684,8 +677,8 @@ fn unknown_ports(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> 
         .source_error(error)
 }
 
-impl Sink for Terminal {
-    fn output(&self, bytes: &[u8]) {
+impl Terminal {
+    pub fn output(self: &Arc<Self>, bytes: &[u8]) {
         let plain = {
             let mut state = self.state();
             state.quiet_since = Instant::now();
@@ -722,11 +715,9 @@ impl Sink for Terminal {
             self.changed();
         }
     }
-    fn wrote(&self) {
-        // What was typed can also change what may be done next.
-        self.changed();
-    }
-    fn exited(&self, code: Option<i32>, left: Option<Pty>) {
+    /// Called after draining output. A signal leaves no exit code. Keep the
+    /// PTY if any descendants survived, so a later stop can try again.
+    pub fn exited(self: &Arc<Self>, code: Option<i32>, left: Option<Pty>) {
         if left.is_some() {
             tracing::warn!(id = self.identity.id, "something in a terminal did not end");
         }

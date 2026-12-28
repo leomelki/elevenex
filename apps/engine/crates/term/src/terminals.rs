@@ -30,7 +30,6 @@ use std::{
     time::Duration,
 };
 use store::Store;
-use tokio::runtime::Handle;
 
 /// Tabs per task, and terminals in all.
 pub const PER_TASK: usize = 16;
@@ -541,14 +540,8 @@ impl Terminals {
             terminal.ended(RunState::Stopped, None, None);
             return Err(closed());
         }
-        let (runtime, starting) = (Handle::current(), terminal.clone());
-        let started = tokio::task::spawn_blocking(move || {
-            let started = pty::start(&launch, size, runtime)?;
-            let pty = started.pty();
-            let wanted = starting.started(started.pty(), size);
-            started.run(starting)?;
-            Ok((pty, wanted))
-        });
+        let starting = terminal.clone();
+        let started = tokio::task::spawn_blocking(move || pty::start(&launch, size, starting));
         let started = started.await.unwrap_or_else(|error| {
             Err(Error::internal("The terminal could not be opened.").source_error(error))
         });

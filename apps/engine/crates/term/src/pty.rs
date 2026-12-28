@@ -4,7 +4,7 @@
 //! writing input. The first two have a small thread each for as long as the
 //! program runs; input borrows one only while there is something to write.
 
-use crate::{Size, os::Tree};
+use crate::{Size, os::Tree, terminal::Terminal};
 use base::{Context, Error, Kind, Result};
 use parking_lot::Mutex;
 use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -13,7 +13,7 @@ use std::{
     ffi::OsString,
     io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, OnceLock, Weak, mpsc},
+    sync::{Arc, Weak, mpsc},
     time::Duration,
 };
 use tokio::runtime::Handle;
@@ -38,16 +38,6 @@ pub struct Launch {
     pub vars: BTreeMap<OsString, OsString>,
 }
 
-/// Told what happens, on the terminal's own threads.
-pub trait Sink: Send + Sync + 'static {
-    fn output(&self, bytes: &[u8]);
-    /// Some input has reached the program's terminal.
-    fn wrote(&self);
-    /// All output was delivered before this. `code` is `None` when a signal
-    /// ended it. `left` is given if something that it started is still running.
-    fn exited(&self, code: Option<i32>, left: Option<Pty>);
-}
-
 #[derive(Clone)]
 pub struct Pty {
     console: Arc<Console>,
@@ -70,18 +60,9 @@ impl Console {
     }
 }
 
-/// A started program whose output nobody reads yet.
-pub struct Started {
-    pty: Pty,
-    reader: Box<dyn Read + Send>,
-    /// Dropped once the program has ended, for `reader` to end too.
-    #[cfg(unix)]
-    stop: std::os::unix::net::UnixStream,
-    child: Box<dyn portable_pty::Child + Send + Sync>,
-}
-
-/// Start the program. Takes tens of milliseconds, so not on an async thread.
-pub fn start(launch: &Launch, size: Size, runtime: Handle) -> Result<Started> {
+/// Start and connect the program before returning. If a stop raced the
+/// launch, the caller must close the new PTY. Runs on a blocking thread.
+pub fn start(launch: &Launch, size: Size, terminal: Arc<Terminal>) -> Result<(Pty, bool)> {
     if !launch.cwd.is_dir() {
         return Err(
             Error::not_found("The working directory no longer exists.").code("missing-directory")
@@ -116,38 +97,40 @@ pub fn start(launch: &Launch, size: Size, runtime: Handle) -> Result<Started> {
     let writer = pair.master.take_writer().context(Kind::Internal, failed)?;
     let console = Arc::new(Console { master: Mutex::new(Some(pair.master)), tree });
     let pending = Pending { queue: Vec::new(), written: 0, writer: Some(writer), open: true };
-    let input = Arc::new(Input { pending: Mutex::new(pending), sink: OnceLock::new(), runtime });
-    Ok(Started {
-        pty: Pty { console, input },
+    let input = Arc::new(Input {
+        pending: Mutex::new(pending),
+        terminal: Arc::downgrade(&terminal),
+        runtime: terminal.runtime.clone(),
+    });
+    let pty = Pty { console, input };
+    let wanted = terminal.started(pty.clone(), size);
+    pty.watch(
+        terminal,
         reader,
+        child,
         #[cfg(unix)]
         stop,
-        child,
-    })
+    )
+    .inspect_err(|_| {
+        // Nobody would notice how it goes on.
+        pty.console.tree.kill(KILL);
+        pty.console.close();
+    })?;
+    Ok((pty, wanted))
 }
 
-impl Started {
-    pub fn pty(&self) -> Pty {
-        self.pty.clone()
-    }
-
-    /// Begin delivering output. The program may already wait for an answer.
-    pub fn run(self, sink: Arc<dyn Sink>) -> Result<()> {
-        let pty = self.pty();
-        self.watch(sink).inspect_err(|_| {
-            // Nobody would notice how it goes on.
-            pty.console.tree.kill(KILL);
-            pty.console.close();
-        })
-    }
-
-    fn watch(self, sink: Arc<dyn Sink>) -> Result<()> {
-        let Self { pty, mut reader, mut child, .. } = self;
+impl Pty {
+    fn watch(
+        &self,
+        terminal: Arc<Terminal>,
+        mut reader: Box<dyn Read + Send>,
+        mut child: Box<dyn portable_pty::Child + Send + Sync>,
+        #[cfg(unix)] stop: std::os::unix::net::UnixStream,
+    ) -> Result<()> {
+        let pty = self.clone();
         let failed = "A terminal thread could not start.";
-        // It owns us, not the other way round.
-        let _ = pty.input.sink.set(Arc::downgrade(&sink));
         let (drained, finished) = mpsc::channel::<()>();
-        let output = sink.clone();
+        let output = terminal.clone();
         std::thread::Builder::new()
             .name("terminal-output".into())
             .stack_size(256 * 1024)
@@ -170,20 +153,18 @@ impl Started {
                 pty.input.close();
                 pty.console.close();
                 #[cfg(unix)]
-                drop(self.stop);
+                drop(stop);
                 let _ = finished.recv_timeout(DRAIN);
                 let code = match status {
                     Ok(status) if status.signal().is_none() => Some(status.exit_code() as i32),
                     _ => None,
                 };
-                sink.exited(code, (!gone).then_some(pty));
+                terminal.exited(code, (!gone).then_some(pty));
             })
             .context(Kind::Internal, failed)?;
         Ok(())
     }
-}
 
-impl Pty {
     /// Queue input. Returns the position in the input stream it ends at, which
     /// [`Pty::written`] passes once it was handed over.
     pub fn write(&self, bytes: &[u8]) -> Result<u64> {
@@ -219,7 +200,7 @@ impl Pty {
     }
 
     /// Close the terminal as if its window was closed, then insist. Resolves
-    /// once this has been asked for; the end itself is reported to the sink.
+    /// once this has been asked for; the end itself is reported to the terminal.
     pub async fn close(&self, ended: impl Future<Output = ()>) {
         let console = self.console.clone();
         // Not waited for, as this may take until the programs have reacted.
@@ -247,7 +228,7 @@ impl Pty {
 
 struct Input {
     pending: Mutex<Pending>,
-    sink: OnceLock<Weak<dyn Sink>>,
+    terminal: Weak<Terminal>,
     runtime: Handle,
 }
 
@@ -280,8 +261,8 @@ impl Input {
                     pending.queue.clear();
                 }
             }
-            if let Some(sink) = self.sink.get().and_then(Weak::upgrade) {
-                sink.wrote();
+            if let Some(terminal) = self.terminal.upgrade() {
+                terminal.changed();
             }
         }
     }

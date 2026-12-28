@@ -2,7 +2,6 @@
 //! `cargo test --release -p term tests::measure -- --ignored --nocapture --test-threads 1`
 
 use super::*;
-use crate::pty::Sink;
 
 /// Private memory of this process, without the programs in the terminals.
 fn memory() -> f64 {
