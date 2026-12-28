@@ -93,7 +93,8 @@ impl Root {
         if !metadata.is_dir() {
             return Err(Error::conflict("This is not a folder.").code("not-a-folder"));
         }
-        Ok(Self(Arc::new(Grant { folder, only: None, identity: Identity::of(&metadata) })))
+        let identity = Identity::of(&folder).explain()?;
+        Ok(Self(Arc::new(Grant { folder, only: None, identity })))
     }
     pub(crate) fn file_now(path: &Path) -> Result<Self> {
         let path = std::fs::canonicalize(path).explain()?;
@@ -106,7 +107,9 @@ impl Root {
         Ok(Self(Arc::new(Grant {
             folder: folder.to_owned(),
             only: Some(name.to_owned()),
-            identity: Identity::of(&metadata),
+            // Saving a file usually puts a new one in its place, so what has to
+            // stay the same is the folder it is in.
+            identity: Identity::of(folder).explain()?,
         })))
     }
 
@@ -137,8 +140,8 @@ impl Root {
 
     /// Refuse to continue in a folder that merely has the same path.
     pub(crate) fn check(&self) -> Result<()> {
-        match std::fs::symlink_metadata(self.granted()) {
-            Ok(now) if Identity::of(&now) == self.0.identity => Ok(()),
+        match Identity::of(self.real()) {
+            Ok(now) if now == self.0.identity => Ok(()),
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 Err(crate::fault::explain(error))
             }
@@ -214,16 +217,32 @@ struct Identity(u64, u64);
 
 impl Identity {
     #[cfg(unix)]
-    fn of(metadata: &Metadata) -> Self {
+    fn of(folder: &Path) -> std::io::Result<Self> {
         use std::os::unix::fs::MetadataExt;
-        Self(metadata.dev(), metadata.ino())
+        let metadata = std::fs::symlink_metadata(folder)?;
+        Ok(Self(metadata.dev(), metadata.ino()))
     }
-    /// The file number is not available without `unsafe`. The creation time is
-    /// exact to 100 ns, and survives everything but deliberate forgery.
+    /// The creation time would not do: Windows gives a new folder the one of a
+    /// folder that had the same name seconds before.
     #[cfg(windows)]
-    fn of(metadata: &Metadata) -> Self {
-        use std::os::windows::fs::MetadataExt;
-        Self(metadata.creation_time(), 0)
+    #[allow(unsafe_code)]
+    fn of(folder: &Path) -> std::io::Result<Self> {
+        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_READ_ATTRIBUTES, GetFileInformationByHandle,
+        };
+        let opened = std::fs::File::options()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(folder)?;
+        let mut found = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: the handle is open and `found` is valid for the whole call.
+        if unsafe { GetFileInformationByHandle(opened.as_raw_handle(), &raw mut found) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let index = u64::from(found.nFileIndexHigh) << 32 | u64::from(found.nFileIndexLow);
+        Ok(Self(u64::from(found.dwVolumeSerialNumber), index))
     }
 }
 

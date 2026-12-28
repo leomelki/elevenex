@@ -318,7 +318,7 @@ async fn a_replaced_root_is_not_the_folder_that_was_granted() {
     place.put("a", "1");
     fs::rename(place.task(), place.dir.path().join("moved")).unwrap();
     assert!(place.root.stat(&at("a")).await.unwrap_err().has_code("root-changed"));
-    // Longer than NTFS hands the creation time of a deleted name to a new one.
+    // NTFS hands it the creation time of the one that had the name before.
     fs::create_dir(place.dir.path().join("other")).unwrap();
     fs::rename(place.dir.path().join("other"), place.task()).unwrap();
     place.put("a", "2");
