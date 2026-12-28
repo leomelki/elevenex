@@ -3,11 +3,11 @@
 use base::{Context, Error, Kind, Life, Result, hex_token};
 use bytes::Bytes;
 use harness::{Mcp, Selection};
-use proc::{Child, Environment, Lines, Spec, StderrTail};
+use proc::{Child, Environment, Lines, Spec, StderrTail, write_json_line};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
 use std::{borrow::Cow, path::PathBuf, sync::Arc, time::Duration};
-use tokio::{io::AsyncWriteExt, process::ChildStdout, sync::mpsc, time::timeout};
+use tokio::{process::ChildStdout, sync::mpsc, time::timeout};
 use tokio_util::sync::DropGuard;
 
 /// A run's closing event repeats every message in it, images included.
@@ -19,8 +19,7 @@ const STOP_LIMIT: Duration = Duration::from_secs(5);
 pub struct Process {
     child: Child,
     lines: Lines<ChildStdout>,
-    /// Taken to end the input, which asks Pi to leave.
-    input: Option<mpsc::UnboundedSender<Vec<u8>>>,
+    input: mpsc::UnboundedSender<Value>,
     writer: tokio::task::JoinHandle<Option<()>>,
     errors: StderrTail,
     last_id: u64,
@@ -32,13 +31,12 @@ pub struct Process {
 pub struct Head<'a> {
     #[serde(borrow)]
     pub r#type: Cow<'a, str>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     id: Option<Cow<'a, str>>,
     #[serde(default)]
     success: bool,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     data: Option<&'a RawValue>,
-    #[serde(default)]
     error: Option<String>,
 }
 
@@ -59,29 +57,27 @@ impl Process {
         let errors = StderrTail::default();
         life.spawn(errors.drain(stderr));
         // A writer of its own, so that a full pipe never stops us reading.
-        let (input, mut queued) = mpsc::unbounded_channel::<Vec<u8>>();
+        let (input, mut queued) = mpsc::unbounded_channel::<Value>();
         let writer = life.spawn(async move {
             while let Some(line) = queued.recv().await {
-                if stdin.write_all(&line).await.is_err() || stdin.flush().await.is_err() {
+                if write_json_line(&mut stdin, &line).await.is_err() {
                     break;
                 }
             }
         });
         let lines = Lines::new(stdout, LINE_LIMIT);
         let _tasks = life.end_on_drop();
-        Ok(Self { child, lines, input: Some(input), writer, errors, last_id: 0, _tasks })
+        Ok(Self { child, lines, input, writer, errors, last_id: 0, _tasks })
     }
 
     /// Queue a message. If Pi is gone the end of its output says so.
-    pub fn send(&self, message: &Value) {
-        if let Some(input) = &self.input {
-            let _ = input.send(format!("{message}\n").into_bytes());
-        }
+    pub fn send(&self, message: Value) {
+        let _ = self.input.send(message);
     }
     pub fn request(&mut self, mut command: Value) -> u64 {
         self.last_id += 1;
         command["id"] = self.last_id.to_string().into();
-        self.send(&command);
+        self.send(command);
         self.last_id
     }
 
@@ -142,7 +138,7 @@ impl Process {
 
     /// Close its input, which makes it save and leave, then insist.
     pub async fn stop(mut self) {
-        self.input = None;
+        drop(self.input);
         // On Windows the closed pipe is the only request to leave.
         let _ = timeout(Duration::from_secs(1), &mut self.writer).await;
         if let Err(error) = self.child.stop(STOP_LIMIT).await {
@@ -274,7 +270,15 @@ impl PrivateFolder {
     fn new() -> Result<Self> {
         let path = std::env::temp_dir().join(format!("elevenex-pi-{}", hex_token(12)));
         // Fails if it exists, so nobody can have prepared it.
-        private_folder(&path).context(Kind::Internal, "Pi's extension could not be written.")?;
+        #[cfg(unix)]
+        let created = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&path)
+        };
+        // The user's temporary folder is already private on Windows.
+        #[cfg(not(unix))]
+        let created = std::fs::create_dir(&path);
+        created.context(Kind::Internal, "Pi's extension could not be written.")?;
         Ok(Self(path))
     }
     fn write(&self, name: &str, text: &str) -> Result<PathBuf> {
@@ -284,17 +288,6 @@ impl PrivateFolder {
         Ok(path)
     }
 }
-#[cfg(unix)]
-fn private_folder(path: &std::path::Path) -> std::io::Result<()> {
-    use std::os::unix::fs::DirBuilderExt;
-    std::fs::DirBuilder::new().mode(0o700).create(path)
-}
-/// The user's temporary folder is already private on Windows.
-#[cfg(not(unix))]
-fn private_folder(path: &std::path::Path) -> std::io::Result<()> {
-    std::fs::create_dir(path)
-}
-
 impl Drop for PrivateFolder {
     fn drop(&mut self) {
         if let Err(error) = std::fs::remove_dir_all(&self.0) {

@@ -10,7 +10,7 @@ use tokio::time::timeout;
 
 use crate::{
     process::{Incoming, Process, model_id, refusal},
-    project::{Message, failure},
+    project::{Told, failure},
 };
 
 const PROBE_LIMIT: Duration = Duration::from_secs(30);
@@ -96,9 +96,7 @@ impl Probe {
                         return Err(refusal(text));
                     }
                     Some(Incoming::Event(kind, line)) if kind == "message_end" => {
-                        let event: Value = serde_json::from_slice(&line)?;
-                        let message = event["message"].to_string();
-                        let message: Message = serde_json::from_str(&message)?;
+                        let Told { message } = serde_json::from_slice(&line)?;
                         if message.role == "assistant" {
                             answer = match message.stop_reason.as_deref() {
                                 Some("error" | "aborted") => {
@@ -113,7 +111,7 @@ impl Probe {
                     Some(Incoming::Event(kind, line)) if kind == "extension_ui_request" => {
                         let event: Value = serde_json::from_slice(&line)?;
                         let id = &event["id"];
-                        pi.send(&json!({
+                        pi.send(json!({
                             "type": "extension_ui_response", "id": id, "cancelled": true,
                         }));
                     }

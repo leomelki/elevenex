@@ -13,6 +13,13 @@ use serde::{Deserialize, Deserializer, de};
 use serde_json::{Value, json, value::RawValue};
 use std::{borrow::Cow, fmt, sync::Arc};
 
+/// A message as carried by both the streaming and one-shot RPCs.
+#[derive(Deserialize)]
+pub struct Told<'a> {
+    #[serde(borrow)]
+    pub message: Message<'a>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message<'a> {
@@ -20,26 +27,18 @@ pub struct Message<'a> {
     pub role: Cow<'a, str>,
     #[serde(borrow, default)]
     pub content: Blocks<'a>,
-    #[serde(default)]
     pub timestamp: Option<Value>,
-    #[serde(default)]
     pub stop_reason: Option<String>,
-    #[serde(default)]
     pub error_message: Option<String>,
-    #[serde(default)]
     pub tool_call_id: Option<String>,
-    #[serde(default)]
     pub tool_name: Option<String>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     pub details: Option<&'a RawValue>,
     #[serde(default)]
     pub is_error: bool,
     /// The next three belong to commands the person ran with `!` in a terminal.
-    #[serde(default)]
     pub command: Option<String>,
-    #[serde(default)]
     pub output: Option<String>,
-    #[serde(default)]
     pub exit_code: Option<i64>,
 }
 
@@ -48,23 +47,20 @@ pub struct Message<'a> {
 pub struct Blocks<'a>(pub Vec<Block<'a>>);
 
 #[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct Block<'a> {
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     pub r#type: Cow<'a, str>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     pub text: Cow<'a, str>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     pub thinking: Cow<'a, str>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     pub data: Cow<'a, str>,
-    #[serde(borrow, default)]
+    #[serde(borrow)]
     pub mime_type: Cow<'a, str>,
-    #[serde(default)]
     pub id: Option<String>,
-    #[serde(default)]
     pub name: Option<String>,
-    #[serde(default)]
     pub arguments: Value,
 }
 

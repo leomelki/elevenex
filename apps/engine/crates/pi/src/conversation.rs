@@ -19,7 +19,7 @@ use crate::{
     asks::{self, Reply},
     history,
     process::{Incoming, Process, Ready, Session, Setup, refusal},
-    project::{self, Block, Blocks, Message, Projector, notice},
+    project::{self, Block, Blocks, Message, Projector, Told, notice},
 };
 
 /// How long a stopped turn may take to settle before the process is ended. A
@@ -243,7 +243,7 @@ impl Driver {
         if let Some(process) = self.process.take() {
             process.stop().await;
         }
-        self.emit(Event::Closed(outcome)).await;
+        self.events.send(Event::Closed(outcome)).await;
         if let Some(done) = self.closing.take() {
             let _ = done.send(());
         }
@@ -278,13 +278,7 @@ impl Driver {
         if busy { Err(error) } else { Ok(()) }
     }
 
-    async fn emit(&self, event: Event) {
-        self.events.send(event).await;
-    }
-    async fn item(&self, item: Item) {
-        self.events.item(item).await;
-    }
-    fn write(&self, message: &Value) {
+    fn write(&self, message: Value) {
         if let Some(process) = &self.process {
             process.send(message);
         }
@@ -378,7 +372,7 @@ impl Driver {
             ..Settings::default()
         };
         if settings != Settings::default() {
-            self.emit(Event::Settings(settings)).await;
+            self.events.send(Event::Settings(settings)).await;
         }
         if let Some(reason) = &ready.without_tools {
             let title = "Elevenex tools are not available to Pi";
@@ -399,7 +393,7 @@ impl Driver {
         for id in self.asks.keys().cloned().collect::<Vec<_>>() {
             self.withdraw(&id).await;
         }
-        self.write(&json!({ "type": "abort" }));
+        self.write(json!({ "type": "abort" }));
         Ok(())
     }
 
@@ -408,14 +402,14 @@ impl Driver {
         let ask = self.asks.get(id).ok_or_else(gone)?;
         let answer = asks::answer(id, &ask.reply, decision)?;
         self.asks.remove(id);
-        self.write(&answer);
+        self.write(answer);
         Ok(())
     }
 
     async fn withdraw(&mut self, id: &Arc<str>) {
         if self.asks.remove(id).is_some() {
-            self.write(&asks::cancelled(id));
-            self.emit(Event::Withdrawn { id: id.clone() }).await;
+            self.write(asks::cancelled(id));
+            self.events.send(Event::Withdrawn { id: id.clone() }).await;
         }
     }
 
@@ -486,7 +480,7 @@ impl Driver {
                 let (tokens, limit) = (usage["tokens"].as_u64(), usage["contextWindow"].as_u64());
                 // Unknown right after a compaction.
                 if let (Some(tokens), Some(limit)) = (tokens, limit) {
-                    self.emit(Event::Context(ContextUsage { tokens, limit })).await;
+                    self.events.send(Event::Context(ContextUsage { tokens, limit })).await;
                 }
             }
             (Pending::Started | Pending::Stats, _) => {}
@@ -502,9 +496,9 @@ impl Driver {
         let unseen = prompt.is_some();
         let stopping = std::mem::take(&mut self.stop_early);
         self.turn = Some(Turn { prompt: prompt.clone(), unseen, stopping, trouble: None });
-        self.emit(Event::TurnStarted { prompt }).await;
+        self.events.send(Event::TurnStarted { prompt }).await;
         if stopping {
-            self.write(&json!({ "type": "abort" }));
+            self.write(json!({ "type": "abort" }));
         }
     }
 
@@ -516,7 +510,7 @@ impl Driver {
             self.withdraw(&id).await;
         }
         if self.turn.take().is_some() {
-            self.emit(Event::TurnEnded { outcome }).await;
+            self.events.send(Event::TurnEnded { outcome }).await;
         }
     }
 
@@ -545,7 +539,7 @@ impl Driver {
                     self.begin(prompt).await;
                 }
                 // A steered message Pi had queued keeps it going after an abort.
-                Some(turn) if turn.stopping => self.write(&json!({ "type": "abort" })),
+                Some(turn) if turn.stopping => self.write(json!({ "type": "abort" })),
                 Some(_) => {}
             },
             "agent_settled" => {
@@ -558,7 +552,7 @@ impl Driver {
             }
             "auto_retry_start" => {
                 if let Some(item) = self.projector.retrying() {
-                    self.item(item).await;
+                    self.events.item(item).await;
                 }
             }
             "queue_update" | "thinking_level_changed" | "extension_error"
@@ -590,7 +584,7 @@ impl Driver {
                 let prompt = self.recognize(&message.content.text());
                 if let (Some(prompt), Some(row)) = (prompt, rows.first()) {
                     let item = row.item.id.clone();
-                    self.emit(Event::PromptSeen { prompt, item }).await;
+                    self.events.send(Event::PromptSeen { prompt, item }).await;
                 }
             }
             "assistant" => {
@@ -613,7 +607,7 @@ impl Driver {
             _ => {}
         }
         for row in rows {
-            self.item(row.item).await;
+            self.events.item(row.item).await;
         }
     }
 
@@ -636,7 +630,8 @@ impl Driver {
             "text_delta" | "thinking_delta" => {
                 if let Some(id) = stream.items.get(&index) {
                     let id = id.clone();
-                    return self.emit(Event::Append { id, text }).await;
+                    self.events.send(Event::Append { id, text }).await;
+                    return;
                 }
                 let body = if update.r#type == "text_delta" {
                     Body::Assistant { text, phase: None, plan: false }
@@ -652,7 +647,7 @@ impl Driver {
             _ => return,
         };
         stream.items.insert(index, item.id.clone());
-        self.item(item).await;
+        self.events.item(item).await;
     }
 
     async fn drop_stream(&mut self) {
@@ -662,7 +657,7 @@ impl Driver {
     }
     async fn remove(&self, stream: Stream) {
         for id in stream.items.into_values() {
-            self.emit(Event::Remove { id }).await;
+            self.events.send(Event::Remove { id }).await;
         }
     }
 
@@ -675,7 +670,7 @@ impl Driver {
         let result = execution.result.unwrap_or_default();
         let result = (&result.content, result.details, execution.is_error);
         let item = self.projector.result(id, &execution.tool_name, result, Millis::now());
-        self.item(item).await;
+        self.events.item(item).await;
     }
 
     async fn other(&mut self, kind: &str, event: Value) {
@@ -695,7 +690,7 @@ impl Driver {
             }
             "thinking_level_changed" => {
                 let effort = Some(event["level"].as_str().map(str::to_owned));
-                self.emit(Event::Settings(Settings { effort, ..Settings::default() })).await;
+                self.events.send(Event::Settings(Settings { effort, ..Settings::default() })).await;
             }
             "extension_error" => {
                 let title = "A Pi extension failed";
@@ -724,7 +719,7 @@ impl Driver {
                 let result = &event["result"];
                 if let Some(summary) = result["summary"].as_str() {
                     let before = result["tokensBefore"].as_u64();
-                    self.item(project::compaction(summary, before, Millis::now())).await;
+                    self.events.item(project::compaction(summary, before, Millis::now())).await;
                 } else if event["aborted"] != true {
                     let title = "The context could not be compacted";
                     let reason = text("errorMessage");
@@ -741,7 +736,7 @@ impl Driver {
         };
         let id: Arc<str> = id.into();
         if self.turn.as_ref().is_some_and(|turn| turn.stopping) {
-            return self.write(&asks::cancelled(&id));
+            return self.write(asks::cancelled(&id));
         }
         let expires = request["timeout"].as_u64().filter(|limit| *limit > 0);
         let expires = expires.map(|limit| Instant::now() + Duration::from_millis(limit));
@@ -749,13 +744,15 @@ impl Driver {
         let ask = OpenAsk { reply: asked.reply, call: asked.call, expires };
         self.asks.insert(id.clone(), ask);
         let kind = asked.kind;
-        self.emit(Event::Asked(Ask { id, at: Millis::now(), kind, call_id, agent_id: None })).await;
+        self.events
+            .send(Event::Asked(Ask { id, at: Millis::now(), kind, call_id, agent_id: None }))
+            .await;
     }
 
     /// Something Pi reports once and does not save.
     async fn tell(&self, kind: NoticeKind, tone: Tone, title: &str, detail: &str) {
         let id = format!("n{}", base::uuid());
-        self.item(notice(id, Millis::now(), kind, tone, title, detail)).await;
+        self.events.item(notice(id, Millis::now(), kind, tone, title, detail)).await;
     }
 
     fn measure(&mut self) {
@@ -802,12 +799,6 @@ fn command(prompt: &Prompt) -> Value {
 fn compact(text: &str) -> Option<&str> {
     let rest = text.trim().strip_prefix("/compact")?;
     (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
-}
-
-#[derive(Deserialize)]
-struct Told<'a> {
-    #[serde(borrow)]
-    message: Message<'a>,
 }
 
 #[derive(Deserialize)]
