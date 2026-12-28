@@ -12,7 +12,8 @@ const UPLOAD: &str = "20/0b0e3f4e-0000-4000-8000-000000000001";
 fn earlier(data: &Path) {
     let root = data.join("app");
     fs::create_dir_all(&root).unwrap();
-    let begin = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+    let begin =
+        ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
     for args in [&["init", "-q"][..], &["commit", "-q", "--allow-empty", "-m", "Begin"]] {
         let git = Command::new("git").current_dir(&root).args(begin).args(args).output().unwrap();
         assert!(git.status.success(), "{git:?}");
@@ -57,13 +58,17 @@ async fn conversations_from_before_go_on() {
     let before = world.folder.path().join("data/chat-attachments");
     fs::remove_dir_all(&before).unwrap();
     let text = format!("Look\n\n[a.png](<{}>)", before.join(UPLOAD).join("a.png").display());
-    let prompt = json!({ "type": "send", "text": text, "queue": false, "deliveryId": base::uuid() });
+    let prompt =
+        json!({ "type": "send", "text": text, "queue": false, "deliveryId": base::uuid() });
     world.post(chat, prompt).await.ok();
     let message = loop {
         let page = world.get(chat).await.ok();
         let items = page["items"].as_array().unwrap().clone();
         if items.iter().any(|item| item["text"].as_str().is_some_and(|t| t.starts_with("Echo: "))) {
-            break items.into_iter().find(|item| item["media"].is_array()).expect("a message with a file");
+            break items
+                .into_iter()
+                .find(|item| item["media"].is_array())
+                .expect("a message with a file");
         }
     };
     let launch = &world.agent.launches()[0];
