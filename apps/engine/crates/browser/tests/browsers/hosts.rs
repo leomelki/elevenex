@@ -2,7 +2,7 @@
 
 use crate::world::{ME, OTHER, SECOND, TASK, World, soon};
 use base::{SessionId, TaskId, TaskResource};
-use browser::{Packet, Place, Program, Status};
+use browser::{Packet, Place, Program, Source, Status};
 use std::{path::PathBuf, time::Duration};
 
 async fn text(viewer: &mut browser::Viewer) -> String {
@@ -116,7 +116,7 @@ async fn the_reason_reaches_the_agent() {
     let script = |options: &mut browser::Options, node: Option<PathBuf>| {
         let script =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/browsers/scripted-host.cjs");
-        options.program = Some(Program { script, node, ffmpeg: None });
+        options.program = Some(Program { script, node, ffmpeg: None, source: None });
     };
     let missing = World::with(None, |options| script(options, Some("/no/such/node".into())));
     assert!(soon(missing.run("say hi")).await.unwrap_err().has_code("no-node"));
@@ -126,6 +126,62 @@ async fn the_reason_reaches_the_agent() {
     });
     let error = soon(empty.run("say hi")).await.unwrap_err();
     assert!(error.has_code("no-node") && error.message().contains("nodejs.org"), "{error:?}");
+}
+
+/// Serves one file to everybody who asks.
+async fn serve(file: Vec<u8>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/host.tar.gz", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut asked = [0; 4096];
+            let _ = stream.read(&mut asked).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                file.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(&file).await;
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn a_machine_without_the_program_gets_it_when_it_is_needed() {
+    let folder = testkit::folder().unwrap();
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/browsers/scripted-host.cjs");
+    std::fs::copy(from, folder.path().join("main.cjs")).unwrap();
+    let packed = std::process::Command::new("tar")
+        .args(["-czf", "host.tar.gz", "main.cjs"])
+        .current_dir(folder.path())
+        .status();
+    assert!(packed.unwrap().success());
+    let packed = std::fs::read(folder.path().join("host.tar.gz")).unwrap();
+    let digest = base::digest_hex([&*packed]);
+    let url = serve(packed).await;
+    let place = folder.path().join("engine/browser-host");
+    std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+    let with = |digest: String| {
+        let (script, source) = (place.join("main.cjs"), Source { url: url.clone(), digest });
+        World::with(None, |options| {
+            options.program =
+                Some(Program { script, node: None, ffmpeg: None, source: Some(source) });
+        })
+    };
+    let wrong = with("0".repeat(64));
+    let error = soon(wrong.run("say hi")).await.unwrap_err();
+    assert!(
+        error.has_code("no-browser") && error.message().contains("something else"),
+        "{error:?}"
+    );
+    let left = std::fs::read_dir(place.parent().unwrap()).unwrap().count();
+    assert_eq!(left, 0, "nothing of it stays");
+
+    let world = with(digest);
+    assert_eq!(soon(world.run("say hello")).await.unwrap().value.as_str(), Some("hello"));
+    assert!(place.join("main.cjs").is_file() && !place.join("packed.tar.gz").exists());
 }
 
 #[tokio::test]

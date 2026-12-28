@@ -34,6 +34,15 @@ pub struct Program {
 }
 
 impl Program {
+    /// The helper for Linux is one script, so the engine brings it along.
+    #[cfg(target_os = "linux")]
+    pub fn unpack(folder: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(folder)?;
+        let new = folder.join(format!("app-host.{}", std::process::id()));
+        std::fs::write(&new, include_bytes!("../native/linux/app-host.py"))?;
+        std::fs::rename(new, folder.join("app-host.py"))
+    }
+
     /// What is delivered in `folder`, if anything is.
     pub fn installed(folder: &Path, ffmpeg: Option<PathBuf>) -> Option<Self> {
         let (system, file) = if cfg!(windows) {

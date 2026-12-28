@@ -81,7 +81,12 @@ impl World {
             environments: proc::Environments::fixed(proc::Environment::current()),
             world: known.clone(),
             data: folder.path().join("browser"),
-            program: script.map(|script| Program { script, node: None, ffmpeg: None }),
+            program: script.map(|script| Program {
+                script,
+                node: None,
+                ffmpeg: None,
+                source: None,
+            }),
             own_ports: vec![4999],
             limits: Limits::default(),
         };

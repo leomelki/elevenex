@@ -1,6 +1,9 @@
 //! Starting the host when it is first needed, and stopping it when it is not.
 
-use crate::process::{Listener, Order, Process, Pump};
+use crate::{
+    delivery::{Source, deliver},
+    process::{Listener, Order, Process, Pump},
+};
 use base::{Context, Error, Kind, Life, Result};
 use parking_lot::Mutex;
 use proc::{Child, Environments, Spec, StderrTail};
@@ -20,6 +23,8 @@ pub struct Program {
     pub node: Option<PathBuf>,
     /// For viewers on slow connections. The host may have its own.
     pub ffmpeg: Option<PathBuf>,
+    /// Where it can be had if it is not here yet.
+    pub source: Option<Source>,
 }
 
 pub(crate) struct Host {
@@ -71,7 +76,9 @@ impl Host {
             return Err(Error::unavailable("Elevenex is closing.").code("closing"));
         }
         let program = self.program.as_ref().ok_or_else(not_installed)?;
-        if !tokio::fs::metadata(&program.script).await.is_ok_and(|script| script.is_file()) {
+        let is_here =
+            tokio::fs::metadata(&program.script).await.is_ok_and(|script| script.is_file());
+        if !is_here && program.source.is_none() {
             return Err(not_installed());
         }
         let environment = self.environments.login().await;
@@ -79,6 +86,11 @@ impl Host {
             Some(node) => node.clone(),
             None => environment.find("node").await.ok_or_else(no_node)?,
         };
+        if let (false, Some(source), Some(folder)) =
+            (is_here, &program.source, program.script.parent())
+        {
+            deliver(source, folder, &environment).await?;
+        }
         tokio::fs::create_dir_all(&self.data)
             .await
             .context(Kind::Unavailable, "The browser's folder cannot be used.")?;

@@ -16,6 +16,7 @@
 //! how the code ended, the caller hears that the outcome is unknown.
 
 mod browsers;
+mod delivery;
 mod desk;
 mod host;
 mod outcome;
@@ -24,6 +25,7 @@ mod requests;
 mod view;
 
 pub use browsers::{Browsers, Later, Limits, Options, World};
+pub use delivery::Source;
 pub use desk::Desk;
 pub use host::Program;
 pub use outcome::{Failure, Outcome, Picture, Place};

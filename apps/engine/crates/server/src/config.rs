@@ -19,7 +19,7 @@
 
 use base::{Context, Error, Kind, Result};
 use harness::Harness;
-use remote::{Home, Key, Place, Version, is_hex};
+use remote::{Home, Key, Place, Version, is_hex, is_token};
 use serde::Deserialize;
 use std::{io::BufRead, path::PathBuf, sync::Arc};
 
@@ -83,7 +83,7 @@ impl Config {
             version: built_from(),
             engine: None,
             background: false,
-            browser: browser_host(orders.node),
+            browser: browser_host(orders.node, None),
             apps: app_host(),
             agents: None,
             environment: None,
@@ -100,7 +100,7 @@ impl Config {
             version: built_from(),
             engine: Some(engine),
             background,
-            browser: browser_host(None),
+            browser: browser_host(None, published_browser_host()),
             apps: app_host(),
             agents: None,
             environment: None,
@@ -108,20 +108,40 @@ impl Config {
     }
 }
 
-/// It is delivered beside the engine, perhaps with a Node.js of its own.
-fn browser_host(node: Option<PathBuf>) -> Option<browser::Program> {
+/// It is delivered beside the engine, perhaps with a Node.js of its own. A
+/// server gets it when it is needed.
+fn browser_host(
+    node: Option<PathBuf>,
+    source: Option<browser::Source>,
+) -> Option<browser::Program> {
     let folder = std::env::current_exe().ok()?.parent()?.join("browser-host");
     let script = folder.join("main.cjs");
     let own = folder.join(if cfg!(windows) { "node.exe" } else { "node" });
     let node = node.or_else(|| own.is_file().then_some(own));
-    script.is_file().then_some(browser::Program { script, node, ffmpeg: None })
+    let is_there = script.is_file() || source.is_some();
+    is_there.then_some(browser::Program { script, node, ffmpeg: None, source })
+}
+
+/// The browser host that was published with this engine: `<url> <digest>`.
+fn published_browser_host() -> Option<browser::Source> {
+    let (url, digest) = option_env!("ELEVENEX_BROWSER_HOST")?.split_once(' ')?;
+    let source = browser::Source { url: url.to_owned(), digest: digest.to_owned() };
+    is_token(digest).then_some(source)
 }
 
 fn app_host() -> Option<apps::Program> {
     let beside = std::env::current_exe().ok()?.parent()?.to_owned();
     // The browser host brings one for the same purpose.
     let ffmpeg = beside.join("browser-host/node_modules/ffmpeg-static/ffmpeg");
-    apps::Program::installed(&beside.join("app-host"), ffmpeg.is_file().then_some(ffmpeg))
+    let ffmpeg = ffmpeg.is_file().then_some(ffmpeg);
+    let folder = beside.join("app-host");
+    #[cfg(target_os = "linux")]
+    if !folder.exists()
+        && let Err(error) = apps::Program::unpack(&folder)
+    {
+        tracing::warn!(%error, "apps cannot be shown on this machine");
+    }
+    apps::Program::installed(&folder, ffmpeg)
 }
 
 /// Set by whoever builds an engine that is to be recognised later.
