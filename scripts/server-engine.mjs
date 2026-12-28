@@ -18,8 +18,8 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 /**
  * Build the engine for a kind of machine and pack it. Engines for Linux are built
- * on every system, the others only on their own. Returns what the desktop has to
- * know, `EngineFile` in `apps/desktop/src/remote/release.ts`.
+ * on every system, those for Windows also with llvm-mingw, and those for macOS only
+ * there. Returns what the desktop has to know, `EngineFile` in `apps/desktop/src/remote/release.ts`.
  */
 export async function buildServerEngine(root, target, { release = false, directory = join(root, 'apps/desktop/.stage/server-engines') } = {}) {
   const [platform, arch] = serverTargets[target] ?? [];
@@ -29,7 +29,8 @@ export async function buildServerEngine(root, target, { release = false, directo
     options = await muslEnvironment(join(process.env['CARGO_TARGET_DIR'] ?? join(root, 'apps/engine/target'), 'musl'), arch);
     // It travels, and it waits more than it computes.
     Object.assign(options.env, release ? { CARGO_PROFILE_RELEASE_OPT_LEVEL: 's' } : { CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_DEV_STRIP: 'symbols' });
-  } else if (platform !== process.platform) throw new Error(`The engine for ${target} can only be built on that system.`);
+  } else if (platform === 'win32' && process.platform !== 'win32') options = windowsEnvironment(arch);
+  else if (platform !== process.platform) throw new Error(`The engine for ${target} can only be built on that system.`);
   else if (arch !== process.arch) options = { triple: triples[platform][arch] };
   if (release) options.env = { ...options.env, ...await browserHost(directory) };
   const program = await compileEngine(root, { release, ...options });
@@ -42,6 +43,14 @@ export async function buildServerEngine(root, target, { release = false, directo
     digest: digest(bytes), packed: digest(packed), bytes: packed.length, path,
     built: release ? await committedAt(root) : Math.round((await stat(program)).mtimeMs / 1000),
   };
+}
+
+/** Compile for Windows on another system. `ELEVENEX_LLVM_MINGW` is where llvm-mingw was unpacked, if it is not on the PATH. */
+function windowsEnvironment(arch) {
+  const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch], triple = `${cpu}-pc-windows-gnullvm`, variable = triple.replaceAll('-', '_');
+  const directory = process.env['ELEVENEX_LLVM_MINGW'], tool = name => directory ? join(directory, 'bin', name) : name;
+  const clang = tool(`${cpu}-w64-mingw32-clang`);
+  return { triple, env: { [`CC_${variable}`]: clang, [`AR_${variable}`]: tool('llvm-ar'), [`CARGO_TARGET_${variable.toUpperCase()}_LINKER`]: clang } };
 }
 
 /** What `browser-host.mjs` packed into the same folder, and where it will be published. */
