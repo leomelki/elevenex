@@ -1,10 +1,6 @@
 # Elevenex
 
-Development targets the Angular renderer in `apps/renderer` and the Electron
-shell in `apps/desktop`. The previous frontend in `apps/frontend` and its shell
-in `apps/electron` are slated for removal. See the [desktop setup guide](apps/desktop/README.md).
-
-If your current setup is part tab cemetery, part terminal zoo, and part "wait, which repo was this note even for?", Elevenex is the cleanup pass. It keeps your terminals, sessions, notes, browser flows, and repo context structured around the actual project they belong to, so you can stay locked in instead of rebuilding your mental state every time you switch tasks.
+If your current setup is part tab cemetery, part terminal zoo, and part "wait, which repo was this note even for?", Elevenex is the cleanup pass. It keeps your terminals, sessions, documents, browser flows, and repo context structured around the actual project they belong to, so you can stay locked in instead of rebuilding your mental state every time you switch tasks.
 
 It is built to replace the usual pile of editor windows, terminal tabs, browser tabs, sticky-note docs, and scattered git tools with one project-centered workspace that does not fry your focus.
 
@@ -15,21 +11,20 @@ It is built to replace the usual pile of editor windows, terminal tabs, browser 
 - Creates named tasks for implementation, investigation, or review, starting from a new branch or an existing local or remote branch.
 - Chooses a clean environment automatically, keeping concurrent tasks isolated. Task names can change independently of their branches.
 - Finishes and reopens tasks without losing their branches or conversations. Checkouts with local edits remain reserved; clean managed checkouts can be reused.
-- Adds a dedicated Claude Code workspace so AI sessions feel like a first-class part of the app instead of just another terminal tab.
+- Talks to Claude Code, Codex, OpenCode, Pi and Antigravity, so agent sessions feel like a first-class part of the app instead of just another terminal tab.
 - Brings code editing, terminal access, git context, and browser-based workflows into one place instead of scattering them across five apps.
-- Makes it easier to review diffs, manage commits, inspect GitHub state, and stay on top of branch-level work while you code.
-- Includes built-in scratchpad and todo panels for the small notes, prompts, and loose ends that usually disappear into tabs or text files.
+- Makes it easier to review diffs, manage commits, and stay on top of branch-level work while you code.
 - Keeps browser-based flows contained inside the app, with isolation designed to avoid leaking the wrong cookies or auth state between contexts.
-- Stores workspace state locally so your projects, sessions, and app state remain fast and close to the machine where the work happens.
+- Stores workspace state on the machine where the work happens. Conversations stay in the files of each agent, so one you continue in a terminal still shows up.
 
-## Claude Code Workspace
+## Conversations
 
-Claude is now a core part of the workspace instead of a raw terminal bolted onto the side.
+Agents are a core part of the workspace instead of a raw terminal bolted onto the side. Elevenex uses the agents you have installed, with their own sign-ins.
 
-- Chat with Claude in a cleaner workspace view without losing access to the underlying terminal when you need it.
-- Follow long-running work more easily with a readable conversation view, live status, and clearer summaries of what Claude is doing.
-- Keep project context closer to the conversation with prompt helpers, skills, and workspace-aware session setup.
-- Inspect agent activity, tasks, and connected tools from inside the same session instead of jumping between separate surfaces.
+- Follow long-running work with a readable conversation view, live status, and clear summaries of what the agent is doing.
+- Queue, edit and steer prompts. A prompt whose delivery is not certain is never sent twice.
+- Inspect subagents, background work and what each turn changed from inside the same session.
+- Let agents use Elevenex themselves over MCP: tasks, other sessions, terminals, the browser, and apps of the task.
 
 ## Browser Isolation
 
@@ -40,26 +35,23 @@ Elevenex also has a built-in browser surface for coding-adjacent flows that do n
 
 ## Architecture
 
-Elevenex is a pnpm monorepo.
+Elevenex is a pnpm monorepo with a Cargo workspace in it.
 
 - `apps/renderer` owns the Angular workspace UI, routing, and view state.
-- `apps/desktop` owns the Electron shell, the typed preload bridge, local and remote backend connections, and OS integration.
-- `apps/backend` owns the NestJS REST and WebSocket APIs, project and task data, Git, files, terminal processes, and agent sessions.
+- `apps/desktop` owns the Electron shell, the typed preload bridge, connections to local and remote engines, and OS integration.
+- `apps/engine` is the engine: one native program, written in Rust, that owns projects, tasks, checkouts, conversations, terminals and task apps on each machine you work on. Start with [its architecture](apps/engine/ARCHITECTURE.md).
+- `apps/browser-host` runs task browsers that no window shows. The engine starts it when it is needed.
 - `packages/shared` defines serializable domain types and IPC contracts.
 
 ## Build From Source
 
 ### Prerequisites
 
-- A supported Node.js version and a toolchain capable of building native modules. See the [desktop setup guide](apps/desktop/README.md#run).
+- A supported Node.js version. See the [desktop setup guide](apps/desktop/README.md#run).
 - `pnpm` for workspace installs and scripts.
-- Git 2.25 or newer on each backend host; see [Git compatibility](docs/git-compatibility.md).
-- `claude` available on your `PATH` if you want to use the in-app Claude Code workspace.
-- Native build support required by dependencies such as `better-sqlite3` and `node-pty`.
-
-Local backends launch terminals and actions directly with `node-pty`; they do
-not detect, require, or invoke `tmux`. Remote POSIX backends use `tmux` to keep
-processes alive across SSH disconnects and backend restarts.
+- [Rust](https://rustup.rs), stable 1.95 or newer, and a C compiler for the bundled SQLite.
+- Git 2.25 or newer on every machine you work on; see [Git compatibility](docs/git-compatibility.md).
+- At least one agent on your `PATH`, for example `claude` or `codex`.
 
 ### Install
 
@@ -71,7 +63,7 @@ pnpm install
 
 ### Run In Development
 
-Start Electron, the Angular dev server, and the checkout's local backend from
+Start Electron, the Angular dev server, and the engine of this checkout from
 the repository root.
 
 ```bash
@@ -85,9 +77,6 @@ open `http://127.0.0.1:4310`.
 pnpm desktop:preview
 ```
 
-The legacy development commands include `pnpm dev`, `pnpm dev:tmux` and
-`pnpm frontend:dev`. Run `pnpm assets:icons` to regenerate legacy icons.
-
 ### Build And Package
 
 Build and package the desktop from the repository root.
@@ -97,46 +86,23 @@ pnpm desktop:build
 pnpm desktop:package
 ```
 
-For platform targets and backend runtime packaging, see the [desktop setup guide](apps/desktop/README.md).
+For platform targets and signing, see the [desktop setup guide](apps/desktop/README.md).
 
 ## Remote Servers
 
-Elevenex connects over SSH and prepares a versioned backend with bundled Node
-on supported Linux and macOS hosts. For host requirements and backend
-lifecycle, see the [remote development guide](apps/desktop/REMOTE_DEVELOPMENT.md).
+Elevenex connects over SSH and prepares what it needs on supported Linux and
+macOS hosts. For host requirements and how updates work, see the
+[remote development guide](apps/desktop/REMOTE_DEVELOPMENT.md).
 
-## Paired Desktop Port Forwarding (legacy frontend)
+## Data
 
-When connected to a paired desktop, open a project's **Port forwarding** tab and
-choose **New forward**. Enter the service's port and save; Elevenex forwards it to
-the same port at `127.0.0.1` on your computer using the existing encrypted link.
-No SSH credentials or additional router setup are needed. **Copy local address**
-puts the host and port on your clipboard. Forwarding carries TCP traffic, including HTTP,
-HTTPS, WebSockets, and database connections; UDP is not supported.
+The engine keeps its state in one SQLite database on the machine it runs on; see [data locations](apps/desktop/README.md#data-locations). The schema is in `apps/engine/crates/store/schema/` and is applied when the engine starts. A released migration never changes: add the next one in `crates/store/src/migrate.rs`.
 
-**Advanced settings** let you use a different local port when one is occupied or
-change the remote host and port. Local listeners stay on loopback. `localhost`
-on the paired desktop reaches both IPv4 and IPv6 services. Active forwards keep
-their local ports through connection loss and resume when the desktop reconnects;
-existing connections need to reconnect. Stopping a forward or disconnecting the
-desktop releases its local ports and connections. Definitions are saved per
-project and paired desktop, with a prompt to start them again after reopening.
-Both desktops need a version of Elevenex that supports port forwarding.
-
-## Database And Schema Changes
-
-Elevenex uses a local SQLite database in the backend, with Drizzle ORM on top of `better-sqlite3`.
-
-- Database schema files live in `apps/backend/src/database/schema/`.
-- SQL migrations live in `apps/backend/drizzle/`.
-- The backend creates the database and applies migrations automatically on startup.
-- For schema changes, run `pnpm drizzle-kit generate` from `apps/backend/` and commit the generated migration file.
-
-Tracked migrations are the workflow here. `drizzle-kit push` is not part of the project flow.
+On its first start the engine takes over the projects, tasks and conversations of earlier versions. Their files are only read.
 
 ## Project Status
 
-Elevenex is active and evolving. The core workspace model, session UX, editor embedding, terminal plumbing, and local persistence are all present in the repo today.
+Elevenex is active and evolving. The core workspace model, conversations, editor, terminals, browser, and local persistence are all present in the repo today.
 
 Some surfaces are still getting polished.
 
