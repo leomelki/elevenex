@@ -129,7 +129,13 @@ impl Work {
     ) -> Result<()> {
         let working = self.working(id, Phase::Committing);
         let turn = worktree.repository().exclusive("committing", PATIENCE).await?;
-        worktree.commit(&turn, commit).await?;
+        let saved = worktree.commit(&turn, commit).await?;
+        if !saved.index_updated {
+            return Err(Error::conflict(format!(
+                "Commit {} was saved, but the index could not be updated. Check staged changes before continuing.",
+                saved.id.short()
+            )).code("commit-saved-index-failed"));
+        }
         drop(turn);
         if push {
             working.enter(Phase::Pushing);

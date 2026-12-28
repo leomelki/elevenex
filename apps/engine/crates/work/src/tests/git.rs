@@ -129,6 +129,23 @@ async fn a_push_from_elsewhere_is_noticed() {
 }
 
 #[tokio::test]
+#[cfg(windows)]
+async fn a_commit_that_could_not_publish_its_index_says_what_was_saved() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let world = World::new().await;
+    let (repo, _) = world.repo().await;
+    let task = world.task(repo, "Locked").await;
+    let folder = world.root(task.id).await;
+    let index = world.git(&folder, &["rev-parse", "--git-path", "index"]);
+    let _held = std::fs::File::options().read(true).share_mode(1).open(folder.join(index)).unwrap();
+    write(&folder, "a.txt", "saved\n");
+    let error = world.work.commit_all(task.id, "Save once".into(), false).await.unwrap_err();
+    assert!(error.has_code("commit-saved-index-failed"), "{error:?}");
+    assert_eq!(world.git(&folder, &["show", "HEAD:a.txt"]), "saved");
+    assert_eq!(world.git(&folder, &["show", ":a.txt"]), "one\ntwo");
+}
+
+#[tokio::test]
 async fn commits_pushes_and_syncs_from_the_task_bar() {
     let world = World::new().await;
     let (repo, _, seed) = world.cloned().await;
