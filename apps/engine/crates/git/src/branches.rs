@@ -1,11 +1,11 @@
 use crate::{
-    Exclusive, Oid, Repository, Worktree,
+    Exclusive, Oid, Registered, Repository, Worktree,
     names::{branch_slug, check_branch_name},
     refs::{HEADS, REMOTES, Refs},
     repository::blocking,
 };
 use base::{Error, Result};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 use std::{collections::BTreeSet, path::PathBuf, time::Duration};
 
@@ -65,35 +65,58 @@ impl Repository {
         query: BranchQuery,
         from: Option<&Worktree>,
     ) -> Result<BranchPage> {
-        let default = self.default_base().await?;
-        let worktrees = self.worktrees().await?;
+        let (default, worktrees) = tokio::try_join!(self.default_base(), self.worktrees())?;
+        self.branch_page(query, from, default.as_deref(), &worktrees).await
+    }
+
+    /// Search with the same default and worktree assignments across pages
+    /// (for example, the local and remote halves of the branch picker).
+    pub async fn branch_page(
+        &self,
+        query: BranchQuery,
+        from: Option<&Worktree>,
+        default: Option<&str>,
+        worktrees: &[Registered],
+    ) -> Result<BranchPage> {
+        let default = default.map(str::to_owned);
         let current = from
             .and_then(|from| worktrees.iter().find(|entry| entry.root == from.root))
             .and_then(|entry| entry.holds.clone())
             .map(|name| format!("{HEADS}{name}"));
         let held: FxHashMap<String, PathBuf> = worktrees
-            .into_iter()
-            .filter_map(|entry| Some((format!("{HEADS}{}", entry.holds?), entry.root)))
+            .iter()
+            .filter_map(|entry| {
+                Some((format!("{HEADS}{}", entry.holds.as_ref()?), entry.root.clone()))
+            })
             .collect();
         let refs = self.refs().await?;
         blocking(move || {
+            let text = query.text.trim().to_lowercase();
             let mut matches: Vec<(u8, usize, String)> = names(&refs, query.place)
                 .into_iter()
                 .filter_map(|full| {
                     let shown = shown(&full);
                     let special = query.text.is_empty()
                         && (current.as_ref() == Some(&full) || default.as_ref() == Some(&full));
-                    let rank = if special { 0 } else { rank(shown, &full, query.text.trim())? };
+                    let rank = if special { 0 } else { rank(shown, &full, &text)? };
                     let length = if query.text.is_empty() { 0 } else { shown.len() };
                     Some((rank, length, full))
                 })
                 .collect();
-            matches.sort_unstable();
             let total = matches.len();
             let limit = query.limit.clamp(1, LONGEST_PAGE);
-            let mut branches = Vec::new();
-            let page = matches.into_iter().skip(query.skip).take(limit);
-            for full in page.map(|(_, _, full)| full) {
+            let end = query.skip.saturating_add(limit);
+            // Partition by the complete ordering, but sort only this page.
+            if end < total {
+                matches.select_nth_unstable(end);
+                matches.truncate(end);
+            }
+            if query.skip > 0 && query.skip < matches.len() {
+                matches.select_nth_unstable(query.skip);
+            }
+            matches[query.skip.min(total)..].sort_unstable();
+            let mut branches = Vec::with_capacity(limit);
+            for (_, _, full) in matches.into_iter().skip(query.skip) {
                 // Deleted since its name was read.
                 let Some(commit) = refs.find(&full)? else { continue };
                 branches.push(Branch {
@@ -106,7 +129,6 @@ impl Repository {
                     full,
                 });
             }
-            let end = query.skip.saturating_add(limit);
             Ok(BranchPage { branches, total, next: (end < total).then_some(end) })
         })
         .await
@@ -117,20 +139,20 @@ impl Repository {
     /// name. `None` in an empty or unusual repository.
     pub async fn default_base(&self) -> Result<Option<String>> {
         let refs = self.refs().await?;
-        if !refs.are_files() {
-            for remote in ["origin", "upstream"] {
-                let name = format!("{REMOTES}{remote}/HEAD");
-                let (ended, target) =
-                    self.read(["symbolic-ref", "--quiet", &name]).output(16 * 1024).await?;
-                let target = String::from_utf8_lossy(&target).trim().to_owned();
-                if ended.exit.success() && self.find_ref(&target).await?.is_some() {
-                    return Ok(Some(target));
-                }
-            }
-        }
         blocking(move || {
             let exists = |name: String| Ok::<_, Error>(refs.find(&name)?.map(|_| name));
             let mut remotes = vec!["origin".to_owned(), "upstream".to_owned()];
+            // Preserve reftable's preference for either explicit remote HEAD
+            // over guessing a conventional branch name.
+            if !refs.are_files() {
+                for remote in &remotes {
+                    if let Some(head) = refs.symbolic(&format!("{REMOTES}{remote}/HEAD"))?
+                        && let Some(found) = exists(head)?
+                    {
+                        return Ok(Some(found));
+                    }
+                }
+            }
             let mut tried = 0;
             loop {
                 while let Some(remote) = remotes.get(tried) {
@@ -243,18 +265,18 @@ impl Repository {
 }
 
 /// Names of local or remote branches without aliases such as `origin/HEAD`.
-fn names(refs: &Refs, place: Where) -> BTreeSet<String> {
+fn names(refs: &Refs, place: Where) -> FxHashSet<String> {
     let prefixes: &[&str] = match place {
         Where::Everywhere => &[HEADS, REMOTES],
         Where::Local => &[HEADS],
         Where::Remote => &[REMOTES],
     };
-    let mut names = BTreeSet::new();
+    let mut names = FxHashSet::default();
     for prefix in prefixes {
         // Files first: packing moves a ref from a file to `packed`.
         names.extend(refs.loose_names(prefix));
-        let packed = refs.packed.starting_with(prefix);
-        names.extend(packed.filter_map(|(name, _)| String::from_utf8(name.to_vec()).ok()));
+        let packed = refs.packed.names(prefix);
+        names.extend(packed.filter_map(|name| String::from_utf8(name.to_vec()).ok()));
     }
     names.retain(|name| !(name.starts_with(REMOTES) && name.ends_with("/HEAD")));
     names
@@ -270,7 +292,7 @@ fn rank(shown: &str, full: &str, text: &str) -> Option<u8> {
     if text.is_empty() {
         return Some(1);
     }
-    let (name, text) = (shown.to_lowercase(), text.to_lowercase());
+    let name = shown.to_lowercase();
     let short = match full.starts_with(REMOTES) {
         true => name.split_once('/').map_or(name.as_str(), |(_, rest)| rest),
         false => &name,
@@ -278,10 +300,10 @@ fn rank(shown: &str, full: &str, text: &str) -> Option<u8> {
     if name == text || short == text {
         return Some(0);
     }
-    if name.starts_with(&text) || short.starts_with(&text) {
+    if name.starts_with(text) || short.starts_with(text) {
         return Some(1);
     }
-    let mut places = name.match_indices(&text).map(|(at, _)| at).peekable();
+    let mut places = name.match_indices(text).map(|(at, _)| at).peekable();
     places.peek()?;
     let starts_word = |at: usize| name[..at].ends_with(['/', '-', '_', '.']);
     Some(if places.any(starts_word) { 2 } else { 3 })
@@ -335,7 +357,7 @@ mod tests {
     #[test]
     fn ranks_exact_then_start_then_word_then_anywhere() {
         let local = |name: &str, text: &str| rank(name, &format!("{HEADS}{name}"), text);
-        assert_eq!(local("login", "Login"), Some(0));
+        assert_eq!(local("Login", "login"), Some(0));
         assert_eq!(local("login-fix", "login"), Some(1));
         assert_eq!(local("fix/login", "login"), Some(2));
         assert_eq!(local("prologins", "login"), Some(3));

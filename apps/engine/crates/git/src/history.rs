@@ -1,8 +1,7 @@
-//! Questions about commits. An answer that depends only on commit ids never
-//! changes, so those are kept.
+//! Commit metadata and shared ancestry walks, keyed by tips and shallow boundary.
 
-use crate::{Oid, Repository, Worktree, discover::line, refs::read_small, repository::blocking};
-use base::{Error, Millis, Result, clip};
+use crate::{Oid, Repository, discover::line, refs::Stamp, repository::blocking};
+use base::{Error, Flight, Millis, Result, clip};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -26,51 +25,78 @@ pub struct Commit {
     pub subject: String,
 }
 
-/// One entry of a worktree's reflog.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HeadMove {
-    /// `None` for the first commit.
-    pub from: Option<Oid>,
-    pub to: Oid,
-    /// Git's note, such as `rebase (finish): returning to refs/heads/x`.
-    pub action: String,
-}
-
 #[derive(Default)]
 pub(crate) struct History {
-    bases: Mutex<FxHashMap<(Oid, Oid), Option<Oid>>>,
-    divergence: Mutex<FxHashMap<(Oid, Oid), Divergence>>,
+    bases: Mutex<FxHashMap<Pair, Option<Oid>>>,
+    divergence: Mutex<FxHashMap<Pair, Divergence>>,
+    finding: Flight<Pair, Option<Oid>>,
+    counting: Flight<Pair, Divergence>,
+    tips: Mutex<FxHashMap<(Oid, String), Oid>>,
 }
 
-/// Entries are a hundred bytes. Starting over is cheaper than bookkeeping.
+/// A fetch can deepen a shallow clone without changing either commit id.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Pair {
+    left: Oid,
+    right: Oid,
+    shallow: Option<Stamp>,
+}
+
+impl Pair {
+    fn new(a: Oid, b: Oid, shallow: Option<Stamp>) -> Self {
+        Self { left: a.min(b), right: a.max(b), shallow }
+    }
+
+    fn oriented(self, first: Oid, counts: Divergence) -> Divergence {
+        if self.left == first {
+            counts
+        } else {
+            Divergence { ahead: counts.behind, behind: counts.ahead }
+        }
+    }
+}
+
+/// Starting over is cheaper than bookkeeping.
 const KEPT: usize = 4096;
 
-fn keep<V>(known: &Mutex<FxHashMap<(Oid, Oid), V>>, pair: (Oid, Oid), value: V) {
+fn keep<K: std::hash::Hash + Eq, V>(known: &Mutex<FxHashMap<K, V>>, key: K, value: V) {
     let mut known = known.lock();
     if known.len() >= KEPT {
         known.clear();
     }
-    known.insert(pair, value);
+    known.insert(key, value);
 }
 
 impl Repository {
+    async fn boundary(&self) -> Result<Option<Stamp>> {
+        let path = self.repo.common.join("shallow");
+        blocking(move || Ok(Stamp::read(&path))).await
+    }
+
     /// The commit two histories last had in common, `None` if they never met.
     pub async fn merge_base(&self, a: Oid, b: Oid) -> Result<Option<Oid>> {
         if a == b {
             return Ok(Some(a));
         }
-        let pair = (a.min(b), a.max(b));
+        let pair = Pair::new(a, b, self.boundary().await?);
         if let Some(known) = self.repo.history.bases.lock().get(&pair) {
             return Ok(*known);
         }
-        let call = self.read(["merge-base".to_owned(), a.to_string(), b.to_string()]);
-        let (ended, stdout) = call.output(1024).await?;
-        if ended.exit.code != Some(1) {
-            ended.check("The common history of two commits could not be found.")?;
-        }
-        let base = Oid::from_hex(line(&stdout));
-        keep(&self.repo.history.bases, pair, base);
-        Ok(base)
+        let repository = self.clone();
+        self.repo
+            .history
+            .finding
+            .run(pair, move || async move {
+                let call = repository.read(["merge-base".to_owned(), a.to_string(), b.to_string()]);
+                let (ended, stdout) = call.output(1024).await?;
+                if ended.exit.code != Some(1) {
+                    ended.check("The common history of two commits could not be found.")?;
+                }
+                let base = Oid::from_hex(line(&stdout));
+                keep(&repository.repo.history.bases, pair, base);
+                Ok(base)
+            })
+            .await
     }
 
     /// Commits only in `ours` and only in `theirs`.
@@ -78,9 +104,73 @@ impl Repository {
         if ours == theirs {
             return Ok(Divergence::default());
         }
-        if let Some(known) = self.repo.history.divergence.lock().get(&(ours, theirs)) {
-            return Ok(*known);
+        let pair = Pair::new(ours, theirs, self.boundary().await?);
+        self.count(ours, pair).await
+    }
+
+    /// Keep a starting point for each local commit tracking this upstream.
+    /// A faster worktree must not advance the starting point of a slower one.
+    pub(crate) async fn upstream_divergence(
+        &self,
+        ours: Oid,
+        full: &str,
+        theirs: Oid,
+    ) -> Result<Divergence> {
+        if ours == theirs {
+            return Ok(Divergence::default());
         }
+        let shallow = self.boundary().await?;
+        let pair = Pair::new(ours, theirs, shallow);
+        let history = &self.repo.history;
+        if let Some(known) = self.counted(ours, pair) {
+            return Ok(known);
+        }
+        // Only nested reachable sets have additive counts, even with merges.
+        // Share the walk of just the new commits across different worktrees.
+        // Rewrites, local commits or a pruned old tip need a full comparison.
+        let tracking = (ours, full.to_owned());
+        let previous = history.tips.lock().get(&tracking).copied();
+        let found = if let Some(old) = previous.filter(|old| *old != theirs)
+            && let Some(before) = self.counted(ours, Pair::new(ours, old, shallow))
+            && before.ahead == 0
+            && let Ok(delta) = self.count(old, Pair::new(old, theirs, shallow)).await
+            && delta.ahead == 0
+        {
+            let total = Divergence { ahead: 0, behind: before.behind + delta.behind };
+            keep(&history.divergence, pair, pair.oriented(ours, total));
+            total
+        } else {
+            self.count(ours, pair).await?
+        };
+        if previous != Some(theirs) {
+            keep(&history.tips, tracking, theirs);
+        }
+        Ok(found)
+    }
+
+    fn counted(&self, ours: Oid, pair: Pair) -> Option<Divergence> {
+        self.repo.history.divergence.lock().get(&pair).map(|known| pair.oriented(ours, *known))
+    }
+
+    async fn count(&self, ours: Oid, pair: Pair) -> Result<Divergence> {
+        if let Some(known) = self.counted(ours, pair) {
+            return Ok(known);
+        }
+        let repository = self.clone();
+        let found = self
+            .repo
+            .history
+            .counting
+            .run(pair, move || async move {
+                let counts = repository.rev_count(pair.left, pair.right).await?;
+                keep(&repository.repo.history.divergence, pair, counts);
+                Ok(counts)
+            })
+            .await?;
+        Ok(pair.oriented(ours, found))
+    }
+
+    async fn rev_count(&self, ours: Oid, theirs: Oid) -> Result<Divergence> {
         let lead = "The commits could not be compared.";
         let range = format!("{ours}...{theirs}");
         let text = self.read(["rev-list", "--left-right", "--count", &range]).text(lead).await?;
@@ -88,9 +178,7 @@ impl Repository {
         let (Some(Ok(ahead)), Some(Ok(behind))) = (counts.next(), counts.next()) else {
             return Err(Error::internal(lead));
         };
-        let found = Divergence { ahead, behind };
-        keep(&self.repo.history.divergence, (ours, theirs), found);
-        Ok(found)
+        Ok(Divergence { ahead, behind })
     }
 
     /// How many commits of `commit` no remote branch has, counted up to `limit`.
@@ -161,71 +249,6 @@ fn parse_commit(id: Oid, text: &[u8]) -> Result<Commit> {
         committed_at: Millis(at.ok_or_else(odd)?.saturating_mul(1000)),
         subject: clip(subject.trim(), 500).text.to_owned(),
     })
-}
-
-impl Worktree {
-    /// How HEAD got from `since` to where it is, oldest first. `None` when the
-    /// reflog does not reach back to `since`, for example because it is off.
-    ///
-    /// This tells commits made here from history that a rebase or pull
-    /// brought in.
-    pub async fn moves_since(&self, since: Oid) -> Result<Option<Vec<HeadMove>>> {
-        const FURTHEST: usize = 1000;
-        let log = if self.repository().refs().await?.are_files() {
-            let file = self.git_dir.join("logs").join("HEAD");
-            blocking(move || Ok(read_small(&file)?.unwrap_or_default())).await?
-        } else {
-            let format = "--format=%H %H x <x> 0 +0000%x09%gs";
-            let newest_first = self
-                .read(["reflog", "show", format, "-n", "1001", "HEAD"])
-                .bytes("The history of this worktree could not be read.")
-                .await?;
-            oldest_first(&newest_first)
-        };
-        let mut moves = Vec::new();
-        for entry in log.split(|byte| *byte == b'\n').rev().filter(|line| !line.is_empty()) {
-            let Some(found) = parse_move(entry) else { return Ok(None) };
-            if found.to == since {
-                moves.reverse();
-                return Ok(Some(moves));
-            }
-            let started_here = found.from == Some(since);
-            moves.push(found);
-            if started_here {
-                moves.reverse();
-                return Ok(Some(moves));
-            }
-            if moves.len() == FURTHEST {
-                break;
-            }
-        }
-        Ok(None)
-    }
-}
-
-/// `git reflog` prints only where each move went. The previous entry says
-/// where it came from.
-fn oldest_first(newest_first: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut from: Option<Vec<u8>> = None;
-    for entry in newest_first.split(|byte| *byte == b'\n').rev().filter(|line| !line.is_empty()) {
-        let Some(space) = memchr::memchr(b' ', entry) else { continue };
-        let to = &entry[..space];
-        out.extend_from_slice(&from.unwrap_or_else(|| vec![b'0'; to.len()]));
-        out.extend_from_slice(&entry[space..]);
-        out.push(b'\n');
-        from = Some(to.to_vec());
-    }
-    out
-}
-
-/// `<from> <to> <who> <when>\t<action>`
-fn parse_move(entry: &[u8]) -> Option<HeadMove> {
-    let tab = memchr::memchr(b'\t', entry).unwrap_or(entry.len());
-    let mut words = entry[..tab].split(|byte| *byte == b' ');
-    let (from, to) = (Oid::from_hex(words.next()?)?, Oid::from_hex(words.next()?)?);
-    let action = String::from_utf8_lossy(entry.get(tab + 1..).unwrap_or_default());
-    Some(HeadMove { from: (!from.is_zero()).then_some(from), to, action: action.into_owned() })
 }
 
 #[cfg(test)]

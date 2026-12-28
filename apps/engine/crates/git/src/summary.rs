@@ -127,8 +127,19 @@ impl Worktree {
 
     /// [`Worktree::status`] and [`Worktree::line_totals`] in one call.
     pub async fn summary(&self) -> Result<(Arc<Status>, LineTotals)> {
-        let status = self.status().await?;
-        let totals = self.line_totals(&status).await?;
+        let mut status = self.local_status().await?;
+        // Counting local edits and walking upstream history are independent.
+        // Join before updating the shared status to avoid copying its file list.
+        let totals = if let Some(mut upstream) = status.upstream.clone() {
+            let (_, totals) = tokio::try_join!(
+                self.refresh_upstream(&mut upstream, status.head.commit),
+                self.line_totals(&status)
+            )?;
+            Arc::make_mut(&mut status).upstream = Some(upstream);
+            totals
+        } else {
+            self.line_totals(&status).await?
+        };
         Ok((status, totals))
     }
 }

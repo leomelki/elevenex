@@ -9,12 +9,12 @@ use crate::{
     path::from_git,
     repository::{Repository, blocking},
 };
-use base::{Error, Result};
+use base::{Error, Flight, Result};
 use parking_lot::Mutex;
 use std::{
     fs::Metadata,
     io::{self, ErrorKind},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -63,12 +63,19 @@ impl Stamp {
 
 /// Read a file Git may be replacing right now. `None` when it does not exist.
 pub(crate) fn read_small(path: &Path) -> Result<Option<Vec<u8>>> {
+    read_git_file(path, || std::fs::read(path))
+}
+
+pub(crate) fn read_git_file<T>(
+    path: &Path,
+    mut read: impl FnMut() -> io::Result<T>,
+) -> Result<Option<T>> {
     for attempt in 1.. {
-        match std::fs::read(path) {
+        match read() {
             Ok(bytes) => return Ok(Some(bytes)),
+            Err(error) if missing(&error) => return Ok(None),
             // `a` is no ref while `a/b` is one.
             Err(_) if path.is_dir() => return Ok(None),
-            Err(error) if missing(&error) => return Ok(None),
             // On Windows a file cannot be opened while it is being replaced.
             Err(error) if error.kind() == ErrorKind::PermissionDenied && attempt < 6 => {
                 std::thread::sleep(Duration::from_millis(attempt * 2));
@@ -84,15 +91,18 @@ pub(crate) fn missing(error: &io::Error) -> bool {
 }
 
 #[derive(Default)]
-pub(crate) struct PackedCache(Mutex<Option<(Stamp, Arc<Packed>)>>);
+pub(crate) struct PackedCache {
+    kept: Mutex<Option<(Stamp, Arc<Packed>)>>,
+    loading: Flight<Stamp, Arc<Packed>>,
+}
 
 impl PackedCache {
     fn get(&self, stamp: Stamp) -> Option<Arc<Packed>> {
-        self.0.lock().as_ref().filter(|(of, _)| *of == stamp).map(|(_, packed)| packed.clone())
+        self.kept.lock().as_ref().filter(|(of, _)| *of == stamp).map(|(_, packed)| packed.clone())
     }
     fn put(&self, stamp: Stamp, packed: Packed) -> Arc<Packed> {
         let packed = Arc::new(packed);
-        *self.0.lock() = Some((stamp, packed.clone()));
+        *self.kept.lock() = Some((stamp, packed.clone()));
         packed
     }
 }
@@ -112,23 +122,30 @@ impl Packed {
         Self { bytes, sorted }
     }
 
-    pub fn find(&self, name: &str) -> Option<Oid> {
-        let mut found = self.starting_with(name);
+    fn lookup(&self, name: &str) -> Option<RefLine<'_>> {
         // A name sorts directly before the names it is the beginning of.
         let limit = if self.sorted { 1 } else { usize::MAX };
-        found.by_ref().take(limit).find(|(at, _)| *at == name.as_bytes()).map(|(_, id)| id)
+        self.starting_with(name).take(limit).find(|entry| entry.name == name.as_bytes())
+    }
+
+    fn find(&self, name: &str) -> Option<Oid> {
+        Oid::from_hex(self.lookup(name)?.hex)
+    }
+
+    pub fn names(&self, prefix: &str) -> impl Iterator<Item = &[u8]> {
+        self.starting_with(prefix).filter(|entry| entry.target.is_none()).map(|entry| entry.name)
     }
 
     /// Every ref whose name starts with `prefix`, without reading the others
     /// when the file is sorted.
-    pub fn starting_with(&self, prefix: &str) -> impl Iterator<Item = (&[u8], Oid)> {
+    fn starting_with(&self, prefix: &str) -> impl Iterator<Item = RefLine<'_>> {
         let (prefix, sorted) = (prefix.as_bytes(), self.sorted);
         let start = if sorted { self.lower_bound(prefix) } else { 0 };
         self.bytes[start..]
             .split(|b| *b == b'\n')
             .filter_map(entry)
-            .take_while(move |(name, _)| !sorted || name.starts_with(prefix))
-            .filter(move |(name, _)| name.starts_with(prefix))
+            .take_while(move |entry| !sorted || entry.name.starts_with(prefix))
+            .filter(move |entry| sorted || entry.name.starts_with(prefix))
     }
 
     /// Offset of the first line whose name is not below `name`.
@@ -145,9 +162,9 @@ impl Packed {
                 Some(b'#') => true,
                 Some(b'^') => {
                     let tag = line_start(start.saturating_sub(1));
-                    entry(&self.bytes[tag..start - 1]).is_some_and(|(found, _)| found < name)
+                    entry(&self.bytes[tag..start - 1]).is_some_and(|found| found.name < name)
                 }
-                _ => entry(line(&self.bytes[start..end])).is_some_and(|(found, _)| found < name),
+                _ => entry(line(&self.bytes[start..end])).is_some_and(|found| found.name < name),
             };
             if below { low = end } else { high = start }
         }
@@ -159,9 +176,24 @@ fn has_word(line: &[u8], word: &[u8]) -> bool {
     line.split(u8::is_ascii_whitespace).any(|found| found == word)
 }
 
-fn entry(line: &[u8]) -> Option<(&[u8], Oid)> {
+/// Leave the object id encoded until a caller actually needs its value.
+struct RefLine<'a> {
+    hex: &'a [u8],
+    name: &'a [u8],
+    target: Option<&'a [u8]>,
+}
+
+fn entry(line: &[u8]) -> Option<RefLine<'_>> {
     let space = memchr::memchr(b' ', line)?;
-    Some((&line[space + 1..], Oid::from_hex(&line[..space])?))
+    if !matches!(space, 40 | 64) {
+        return None;
+    }
+    let rest = &line[space + 1..];
+    let (name, target) = match memchr::memchr(0, rest) {
+        Some(at) => (&rest[..at], Some(&rest[at + 1..])),
+        None => (rest, None),
+    };
+    Some(RefLine { hex: &line[..space], name, target })
 }
 
 /// All refs of a repository at one moment.
@@ -196,12 +228,20 @@ impl Repository {
         let packed = match (packed, stamp) {
             (Some(packed), _) => packed,
             (None, Some(stamp)) if reftable => {
-                let format = "--format=%(if)%(symref)%(then)%(else)%(objectname) %(refname)%(end)";
-                let bytes = self
-                    .read(["for-each-ref", format])
-                    .bytes("The branches could not be read.")
-                    .await?;
-                self.repo.packed.put(stamp, Packed { bytes, sorted: false })
+                let repository = self.clone();
+                self.repo.packed.loading.run(stamp, move || async move {
+                    if let Some(known) = repository.repo.packed.get(stamp) {
+                        return Ok(known);
+                    }
+                    // Keep aliases in sort order too. Empty lines would break
+                    // binary search at every symbolic ref.
+                    let format = "--format=%(objectname) %(refname)%(if)%(symref)%(then)%00%(symref)%(end)";
+                    let bytes = repository
+                        .read(["for-each-ref", "--sort=refname", format])
+                        .bytes("The branches could not be read.")
+                        .await?;
+                    Ok(repository.repo.packed.put(stamp, Packed { bytes, sorted: true }))
+                }).await?
             }
             _ => Arc::default(),
         };
@@ -212,6 +252,23 @@ impl Repository {
     pub async fn find_ref(&self, name: &str) -> Result<Option<Oid>> {
         let (refs, name) = (self.refs().await?, name.to_owned());
         blocking(move || refs.find(&name)).await
+    }
+
+    /// Where to watch for updates to a tracking ref. With packed refs its
+    /// loose parent may not exist yet, so watch the nearest existing folder.
+    pub async fn ref_folder(&self, name: &str) -> Result<Option<PathBuf>> {
+        if !crate::names::is_ref(name) {
+            return Ok(None);
+        }
+        let (common, name) = (self.repo.common.clone(), name.to_owned());
+        blocking(move || {
+            if uses_reftable(&common)? {
+                return Ok(Some(common.join("reftable")));
+            }
+            let mut folders = Path::new(&name).ancestors().skip(1).map(|above| common.join(above));
+            Ok(folders.find(|folder| folder.is_dir()))
+        })
+        .await
     }
 
     /// The commit any revision means, or `missing-ref`. Starts a process; use
@@ -278,9 +335,12 @@ impl Refs {
         Ok(packed.and_then(|packed| packed.find(name)))
     }
 
-    /// What a symbolic ref such as `refs/remotes/origin/HEAD` names. Only for
-    /// the `files` format, where such refs are never packed. Blocking.
+    /// What a symbolic ref such as `refs/remotes/origin/HEAD` names. Blocking.
     pub fn symbolic(&self, name: &str) -> Result<Option<String>> {
+        if !self.loose {
+            let target = self.packed.lookup(name).and_then(|entry| entry.target);
+            return Ok(target.map(|target| String::from_utf8_lossy(target).into_owned()));
+        }
         let text = read_small(&self.repository.repo.common.join(name))?;
         Ok(text.and_then(|text| {
             let target = line(&text).strip_prefix(b"ref: ")?;

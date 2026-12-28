@@ -126,6 +126,14 @@ impl Worktree {
     /// Ignored files are never listed. A submodule counts as changed when it
     /// is on another commit, not when files inside it are edited.
     pub async fn status(&self) -> Result<Arc<Status>> {
+        let mut status = self.local_status().await?;
+        self.add_tracking(&mut status).await?;
+        Ok(status)
+    }
+
+    /// Share the expensive filesystem scan independently of any history
+    /// walk. A review only needs the checkout, even on a long-lived branch.
+    pub(crate) async fn local_status(&self) -> Result<Arc<Status>> {
         let worktree = self.clone();
         let read = self.own.statuses.read(move || async move {
             let _reading = worktree.own.in_use.read().await;
@@ -135,11 +143,23 @@ impl Worktree {
         Box::pin(read).await
     }
 
+    pub(crate) async fn add_tracking(&self, status: &mut Arc<Status>) -> Result<()> {
+        if let Some(mut upstream) = status.upstream.clone() {
+            self.refresh_upstream(&mut upstream, status.head.commit).await?;
+            Arc::make_mut(status).upstream = Some(upstream);
+        }
+        Ok(())
+    }
+
     /// Before releasing or reusing the checkout, edits in a submodule matter
     /// just as much as edits to the files tracked by the parent repository.
     pub async fn status_including_submodules(&self) -> Result<Status> {
         let _reading = self.own.in_use.read().await;
-        self.read_status(true).await
+        let mut status = self.read_status(true).await?;
+        if let Some(upstream) = &mut status.upstream {
+            self.refresh_upstream(upstream, status.head.commit).await?;
+        }
+        Ok(status)
     }
 
     async fn read_status(&self, submodule_edits: bool) -> Result<Status> {
@@ -163,27 +183,35 @@ impl Worktree {
         };
         let lead = "The changes in this worktree could not be read.";
         let mut parser = Parser::default();
-        let mut outcome = call.records(lead, |record| parser.record(record)).await;
-        if copied && outcome.is_err() {
-            self.abandon_copy();
+        if let Err(error) = call.records(lead, |record| parser.record(record)).await {
+            if copied {
+                self.abandon_copy();
+            }
+            // A timeout already consumed the scan budget. Retrying the same
+            // walk would run straight into the request deadline.
+            if !copied || error.has_code("git-timeout") {
+                return Err(error);
+            }
             parser = Parser::default();
             let call = whole_folders(self.read(args)).config("core.fsmonitor=false");
-            outcome = call.records(lead, |record| parser.record(record)).await;
+            call.records(lead, |record| parser.record(record)).await?;
         }
-        outcome?;
         let mut status = parser.finish()?;
         let git_dir = self.git_dir.clone();
         status.operation = blocking(move || Ok(Operation::of(&git_dir))).await?;
-        if let Some(upstream) = &mut status.upstream {
-            self.compare_with(upstream, status.head.commit).await?;
-        }
         Ok(status)
     }
 
-    async fn compare_with(&self, upstream: &mut Upstream, ours: Option<Oid>) -> Result<()> {
+    /// Refresh just the tracking ref and its counts while the checkout and
+    /// tracking configuration are known to be unchanged.
+    pub async fn refresh_upstream(&self, upstream: &mut Upstream, ours: Option<Oid>) -> Result<()> {
         let refs = self.repository().refs().await?;
         let name = upstream.name.clone();
+        let known = upstream.full.clone();
         let found = blocking(move || {
+            if let Some(full) = known {
+                return Ok(refs.find(&full)?.map(|id| (full, id)));
+            }
             // Git leaves out as much of the full name as is unambiguous.
             for prefix in [REMOTES, HEADS, "refs/"] {
                 let full = format!("{prefix}{name}");
@@ -194,12 +222,14 @@ impl Worktree {
             Ok(None)
         })
         .await?;
-        if let Some((full, theirs)) = found {
-            upstream.full = Some(full);
-            if let Some(ours) = ours {
-                upstream.divergence = Some(self.repository().divergence(ours, theirs).await?);
+        let divergence = match (ours, &found) {
+            (Some(ours), Some((full, theirs))) => {
+                Some(self.repository().upstream_divergence(ours, full, *theirs).await?)
             }
-        }
+            _ => None,
+        };
+        upstream.full = found.map(|(full, _)| full);
+        upstream.divergence = divergence;
         Ok(())
     }
 

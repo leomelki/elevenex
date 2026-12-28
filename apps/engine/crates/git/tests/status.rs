@@ -150,6 +150,53 @@ async fn follows_the_upstream_without_counting_twice() {
 }
 
 #[tokio::test]
+async fn deepening_a_clone_changes_counts_and_merge_bases_without_moving_tips() {
+    let sandbox = Sandbox::new();
+    let seed = sandbox.repo("seed");
+    let base = sandbox.id(&seed, "HEAD");
+    sandbox.run(&seed, &["branch", "older"]);
+    sandbox.commit_all(&seed, "middle");
+    let tip = sandbox.commit_all(&seed, "tip");
+    let root = sandbox.path("shallow");
+    sandbox.run(
+        &sandbox.path(""),
+        &["clone", "-q", "--no-local", "--depth=1", "--no-single-branch", "seed", "shallow"],
+    );
+    let worktree = sandbox.worktree(&root).await;
+    let repository = worktree.repository();
+    assert_eq!(repository.merge_base(base, tip).await.unwrap(), None);
+    assert_eq!(repository.divergence(base, tip).await.unwrap(), Divergence { ahead: 1, behind: 1 });
+    sandbox.run(&root, &["fetch", "--unshallow"]);
+    assert_eq!(repository.merge_base(base, tip).await.unwrap(), Some(base));
+    assert_eq!(repository.divergence(base, tip).await.unwrap(), Divergence { ahead: 0, behind: 2 });
+}
+
+#[tokio::test]
+async fn counts_moving_upstreams_across_merges_and_rewrites() {
+    let sandbox = Sandbox::new();
+    let (_, root) = sandbox.cloned();
+    let linked = sandbox.path("producer");
+    sandbox.run(&root, &["worktree", "add", "-q", "-b", "stream", linked.to_str().unwrap()]);
+    let worktree = sandbox.worktree(&root).await;
+    let ours = sandbox.id(&root, "HEAD");
+    let mut tracking = worktree.status().await.unwrap().upstream.clone().unwrap();
+    let first = sandbox.commit_all(&linked, "first");
+    sandbox.run(&linked, &["checkout", "-q", "-b", "side"]);
+    let side = sandbox.commit_all(&linked, "on side");
+    sandbox.run(&linked, &["checkout", "-q", "stream"]);
+    let second = sandbox.commit_all(&linked, "second");
+    sandbox.run(&linked, &["merge", "-q", "--no-edit", "side"]);
+    let merged = sandbox.id(&linked, "HEAD");
+    for (tip, behind) in [(first, 1), (second, 2), (merged, 4), (side, 2), (ours, 0)] {
+        sandbox.run(&root, &["update-ref", "refs/remotes/origin/main", &tip.to_string()]);
+        worktree.refresh_upstream(&mut tracking, Some(ours)).await.unwrap();
+        assert_eq!(tracking.divergence, Some(Divergence { ahead: 0, behind }));
+        let reversed = worktree.repository().divergence(tip, ours).await.unwrap();
+        assert_eq!(reversed, Divergence { ahead: behind, behind: 0 });
+    }
+}
+
+#[tokio::test]
 async fn sees_what_was_written_before_the_call_under_constant_change() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo("repo");

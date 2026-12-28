@@ -78,6 +78,23 @@ mod tests {
     }
 
     #[test]
+    fn checkout_reads_allow_a_cold_scan_but_end_before_the_desktop_lease() {
+        let routes = table();
+        for (method, tail) in [
+            (Method::GET, "git"),
+            (Method::GET, "review/files"),
+            (Method::GET, "review/file"),
+            (Method::POST, "commit-preview"),
+            (Method::GET, "close-preview"),
+        ] {
+            let path = format!("/api/desktop-workspace/tasks/7/{tail}");
+            let (route, _) = routes.find(&method, &path).unwrap();
+            let seconds = route.within.limit().unwrap().as_secs();
+            assert!((121..180).contains(&seconds), "{path}");
+        }
+    }
+
+    #[test]
     fn nobody_gets_more_than_the_table_says() {
         let table = table();
         let task = TaskId::from_row(7);

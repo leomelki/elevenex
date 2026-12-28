@@ -5,6 +5,7 @@ use crate::{
     discover::{Layout, discover},
     exclusive::{Exclusive, Turn},
     fetch::Fetches,
+    head::TableHead,
     history::History,
     latest::Latest,
     limit::{Limiter, Priority},
@@ -108,6 +109,7 @@ pub(crate) struct Own {
     /// Windows cannot delete a folder a process is working in.
     pub in_use: RwLock<()>,
     pub statuses: Latest<Arc<Status>>,
+    pub table_head: Mutex<Option<TableHead>>,
     pub plan: OnceCell<Plan>,
     pub copied: Copied,
     /// Where our private files for this worktree go.

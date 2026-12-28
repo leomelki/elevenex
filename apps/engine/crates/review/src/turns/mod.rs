@@ -167,7 +167,7 @@ impl Inner {
     async fn save(&self, turn: &Arc<Marker>, worktree: &Worktree) {
         let root = worktree.root().to_owned();
         let nothing = Before { root, tree: None, head: None, merging: false, skipped: Vec::new() };
-        let (start, before) = match worktree.snapshot().await {
+        let (start, before) = match worktree.local_snapshot().await {
             Ok(snapshot) => {
                 let before = Before {
                     tree: Some(snapshot.tree),
@@ -279,7 +279,7 @@ impl Inner {
             Start::Pending | Start::Late => return Ok(unknown(LATE.into())),
         };
         let worktree = self.git.worktree(&root).await?.background();
-        let after = worktree.snapshot().await?;
+        let after = worktree.local_snapshot().await?;
         let beside = self.close(turn);
         let mut finding = net::compare(&worktree, &before, &after).await?;
         if finding.files.is_some() && !finding.is_empty() {

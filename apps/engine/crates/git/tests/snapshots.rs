@@ -27,6 +27,29 @@ async fn compare(worktree: &Worktree, old: Oid, new: Oid) -> Arc<Comparison> {
 }
 
 #[tokio::test]
+async fn review_uses_one_local_scan_and_rechecks_a_moving_head() {
+    let sandbox = Sandbox::new();
+    let (_, root) = sandbox.cloned();
+    let worktree = sandbox.worktree(&root).await;
+    write(&root, "note", "first\n");
+    let scan = worktree.prepare_snapshot().await.unwrap();
+    let status = scan.status().clone();
+    let snapshot = scan.finish().await.unwrap();
+    assert!(Arc::ptr_eq(&status, &snapshot.status));
+    assert_eq!(snapshot.tree.to_string(), expected(&sandbox, &root));
+    assert!(status.upstream.as_ref().unwrap().divergence.is_none());
+
+    let scan = worktree.prepare_snapshot().await.unwrap();
+    let new = sandbox.commit_all(&root, "committed during review");
+    write(&root, "note", "second\n");
+    let changed = scan.finish().await.unwrap();
+    assert_eq!(changed.status.head.commit, Some(new));
+    assert_eq!(changed.tree.to_string(), expected(&sandbox, &root));
+    let full = worktree.snapshot().await.unwrap();
+    assert_eq!(full.status.upstream.as_ref().unwrap().divergence.unwrap().ahead, 1);
+}
+
+#[tokio::test]
 async fn sweeping_old_objects_does_not_follow_links_or_remove_unrelated_files() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo("repo");

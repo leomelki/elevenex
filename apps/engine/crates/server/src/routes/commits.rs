@@ -15,16 +15,22 @@ use work::Phase;
 
 /// Hooks and signing may take their time. The desktop waits three minutes.
 const COMMITTING: Within = Within::Seconds(175);
+/// A cold status scan alone can run for 120 seconds. Leave time for the
+/// comparison and a margin for transport before the client's 180 s deadline.
+pub(super) const CHECKOUT_READ: Within = Within::Seconds(165);
 const WRITING: Duration = Duration::from_secs(60);
 
 pub fn routes() -> Vec<Route> {
     let every = Access::Workspace;
     vec![
-        Route::get("/api/desktop-workspace/tasks/{task}/git", every, summary),
+        Route::get("/api/desktop-workspace/tasks/{task}/git", every, summary).within(CHECKOUT_READ),
         Route::post("/api/desktop-workspace/tasks/{task}/git", every, act).within(COMMITTING),
-        Route::post("/api/desktop-workspace/tasks/{task}/commit-preview", every, preview),
-        Route::get("/api/desktop-workspace/tasks/{task}/review/files", Access::Review, files),
-        Route::get("/api/desktop-workspace/tasks/{task}/review/file", Access::Review, file),
+        Route::post("/api/desktop-workspace/tasks/{task}/commit-preview", every, preview)
+            .within(CHECKOUT_READ),
+        Route::get("/api/desktop-workspace/tasks/{task}/review/files", Access::Review, files)
+            .within(CHECKOUT_READ),
+        Route::get("/api/desktop-workspace/tasks/{task}/review/file", Access::Review, file)
+            .within(CHECKOUT_READ),
     ]
 }
 

@@ -6,7 +6,7 @@ use crate::{
     task::path_text,
 };
 use base::{RepoId, Result};
-use git::{BranchQuery, Repository, Where};
+use git::{BranchQuery, Registered, Repository, Where};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -90,27 +90,30 @@ impl Work {
             })
             .await?;
         let here = self.0.git.open(path).await.ok().and_then(|opened| opened.worktree);
-        let default = match base {
-            Some(base) => Some(base),
-            None => repository.default_base().await?,
-        };
-        let query = |place| BranchQuery { text: search.text.clone(), place, skip: 0, limit };
-        let found = match (search.remote, search.text.trim().is_empty()) {
-            (false, _) => repository.branches(query(Where::Local), here.as_ref()).await?.branches,
-            (true, false) => {
-                repository.branches(query(Where::Everywhere), here.as_ref()).await?.branches
+        let default = async {
+            match base {
+                Some(base) => Ok(Some(base)),
+                None => repository.default_base().await,
             }
+        };
+        let remotes =
+            async { if search.remote { repository.remotes().await } else { Ok(Vec::new()) } };
+        let (default, listed, remotes) =
+            tokio::try_join!(default, repository.worktrees(), remotes)?;
+        let page = |place| {
+            let query = BranchQuery { text: search.text.clone(), place, skip: 0, limit };
+            repository.branch_page(query, here.as_ref(), default.as_deref(), &listed)
+        };
+        let found = match (search.remote, search.text.trim().is_empty()) {
+            (false, _) => page(Where::Local).await?.branches,
+            (true, false) => page(Where::Everywhere).await?.branches,
             (true, true) => {
                 self.warm(&repository, default.as_deref());
-                let (local, remote) = tokio::try_join!(
-                    repository.branches(query(Where::Local), here.as_ref()),
-                    repository.branches(query(Where::Remote), here.as_ref()),
-                )?;
+                let (local, remote) = tokio::try_join!(page(Where::Local), page(Where::Remote))?;
                 taking_turns(local.branches, remote.branches)
             }
         };
-        let remotes = if search.remote { repository.remotes().await? } else { Vec::new() };
-        let holders = self.holders(&repository).await?;
+        let holders = self.holders(&repository, listed).await?;
         let mut choices: Vec<BranchChoice> = found
             .into_iter()
             .filter(|branch| branch.name.len() <= LONGEST_BRANCH)
@@ -137,9 +140,18 @@ impl Work {
     }
 
     /// Task names by the branch they claim or really have.
-    async fn holders(&self, repository: &Repository) -> Result<FxHashMap<String, String>> {
+    async fn holders(
+        &self,
+        repository: &Repository,
+        listed: Vec<Registered>,
+    ) -> Result<FxHashMap<String, String>> {
         let common = path_text(repository.common_dir())?;
-        let listed = repository.worktrees().await?;
+        let checked_out: FxHashMap<_, _> = listed
+            .into_iter()
+            .filter_map(|entry| {
+                Some((entry.root.into_os_string().into_string().ok()?, entry.holds))
+            })
+            .collect();
         let read = self.0.store.read(move |db| {
             let mut select = db.prepare_cached(
                 "SELECT t.name, t.branch, t.path, t.finished_at IS NOT NULL FROM repo r
@@ -151,12 +163,10 @@ impl Work {
             while let Some(row) = rows.next()? {
                 let (name, branch): (String, String) = (row.get(0)?, row.get(1)?);
                 let place: Option<String> = row.get(2)?;
-                let real = place.and_then(|path| {
-                    listed.iter().find(|entry| entry.root.to_str() == Some(path.as_str()))
-                });
+                let real = place.and_then(|path| checked_out.get(&path));
                 // What is checked out counts, not what was last seen.
                 let holds = match real {
-                    Some(entry) => entry.holds.clone(),
+                    Some(holds) => holds.clone(),
                     None => Some(branch).filter(|branch| !branch.is_empty()),
                 };
                 holders.extend(holds.map(|branch| (branch, name)));
@@ -182,13 +192,11 @@ impl Work {
     /// there is no remote to ask any more.
     pub(crate) async fn refresh(&self, repository: &Repository, full: &str) -> Result<()> {
         let key = (repository.common_dir().to_path_buf(), full.to_owned());
-        if self.0.fresh.is_fresh(&key, self.0.limits.fresh)
-            || repository.split_remote_ref(full).await?.is_none()
+        if !self.0.fresh.is_fresh(&key, self.0.limits.fresh)
+            && repository.fetch_if_configured(full, FETCH).await?.is_some()
         {
-            return Ok(());
+            self.0.fresh.note(key);
         }
-        repository.fetch(full, FETCH).await?;
-        self.0.fresh.note(key);
         Ok(())
     }
 }

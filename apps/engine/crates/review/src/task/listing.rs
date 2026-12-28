@@ -18,7 +18,10 @@ use futures_util::{
     future::{BoxFuture, Shared},
     stream,
 };
-use git::{Change, ChangeKind, Entry, FileChange, Head, Oid, RepoPath, Status, TextDiff, Worktree};
+use git::{
+    Change, ChangeKind, Entry, FileChange, Head, Oid, PendingSnapshot, RepoPath, Status, TextDiff,
+    Worktree,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
@@ -79,34 +82,48 @@ pub enum What {
 impl Listing {
     /// Compare completely.
     pub async fn exact(checkout: Checkout, comparison: Comparison) -> Result<Self> {
+        if comparison != Comparison::LastCommit {
+            let scan = checkout.worktree.prepare_snapshot().await?;
+            return Self::from_scan(checkout, comparison, scan).await;
+        }
         let worktree = checkout.worktree;
         let repository = worktree.repository().clone();
-        if comparison == Comparison::LastCommit {
-            let head = worktree.head().await?;
-            let (old, new) = match head.commit {
-                None => (repository.empty_tree(), repository.empty_tree()),
-                Some(id) => {
-                    let commit = repository.commit(id).await?;
-                    let parent = commit.and_then(|commit| commit.parents.first().copied());
-                    (parent.unwrap_or(repository.empty_tree()), id)
-                }
-            };
-            let compared = repository.compare(old, new).await?;
-            let parts = [old, new].map(|id| id.to_string());
-            let mut listing = Self::new(worktree, comparison, head, &parts, None);
-            listing.fill(compared.total, || compared.files.iter().cloned().map(Row::compared));
+        let head = worktree.head().await?;
+        let (old, new) = match head.commit {
+            None => (repository.empty_tree(), repository.empty_tree()),
+            Some(id) => {
+                let commit = repository.commit(id).await?;
+                let parent = commit.and_then(|commit| commit.parents.first().copied());
+                (parent.unwrap_or(repository.empty_tree()), id)
+            }
+        };
+        let compared = repository.compare(old, new).await?;
+        let parts = [old, new].map(|id| id.to_string());
+        let mut listing = Self::new(worktree, comparison, head, &parts, None);
+        listing.fill(compared.total, || compared.files.iter().cloned().map(Row::compared));
+        Ok(listing)
+    }
+
+    pub async fn from_scan(
+        checkout: Checkout,
+        comparison: Comparison,
+        scan: PendingSnapshot,
+    ) -> Result<Self> {
+        let worktree = checkout.worktree;
+        let repository = worktree.repository().clone();
+        let status = scan.status();
+        if status.total > status.changes.len() {
+            let mut listing = Self::new(
+                worktree,
+                comparison,
+                status.head.clone(),
+                &[status.total.to_string()],
+                None,
+            );
+            listing.too_many = Some(status.total);
             return Ok(listing);
         }
-        let snapshot = match worktree.snapshot().await {
-            Err(error) if error.has_code("too-many-changes") => {
-                let status = worktree.status().await?;
-                let (head, count) = (status.head.clone(), status.total.to_string());
-                let mut listing = Self::new(worktree, comparison, head, &[count], None);
-                listing.too_many = Some(status.total);
-                return Ok(listing);
-            }
-            snapshot => snapshot?,
-        };
+        let snapshot = scan.finish().await?;
         let head = snapshot.status.head.clone();
         let sides = checkout.base.sides(&worktree, comparison, head.commit).await?;
         let compared = repository.compare(sides.old, snapshot.tree).await?;
@@ -143,10 +160,10 @@ impl Listing {
     pub async fn quick(
         checkout: Checkout,
         comparison: Comparison,
+        status: Arc<Status>,
         settling: Settling,
     ) -> Result<Self> {
         let worktree = checkout.worktree;
-        let status = worktree.status().await?;
         let head = status.head.clone();
         let sides = checkout.base.sides(&worktree, comparison, head.commit).await?;
         let committed = match head.commit {

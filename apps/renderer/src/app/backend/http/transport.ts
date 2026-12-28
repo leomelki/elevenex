@@ -48,6 +48,10 @@ export async function requestBackendJson(
   } catch (error) {
     // Only retry an interrupted read or temporary gateway failure. Never retry
     // POST previews, commands, malformed replies, rejected grants or rate limits.
+    // An engine deadline already spent most of this request's budget.
+    // Retrying the whole scan would hide the original error behind a timeout.
+    if (error instanceof BackendRequestError && error.detail.status === 504 &&
+        ['git-timeout', 'still-running'].includes(error.detail.reason ?? '')) throw error;
     const transient = error instanceof TypeError ||
       (error instanceof BackendRequestError && error.detail.code === 'http' &&
         [502, 503, 504].includes(error.detail.status ?? 0));

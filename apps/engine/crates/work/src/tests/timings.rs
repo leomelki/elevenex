@@ -40,8 +40,6 @@ async fn timings() {
         world.work.git_summary(task.id).await.unwrap();
         let scan = asked.elapsed();
         let _follow = world.work.follow(task.id).await;
-        // The second time knows the upstream, the third time costs nothing.
-        world.work.git_summary(task.id).await.unwrap();
         world.work.git_summary(task.id).await.unwrap();
         let asked = Instant::now();
         world.work.git_summary(task.id).await.unwrap();
@@ -51,4 +49,70 @@ async fn timings() {
         world.finish(task.id).await;
         println!("  closed {:?}", asked.elapsed());
     }
+}
+
+/// Two active tasks tracking the same busy branch. Keep setup and the cost of
+/// moving the remote-tracking ref outside the measured interval.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "builds a disposable monorepo with a long upstream history"]
+async fn moving_upstream() {
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+    };
+
+    let world = World::new().await;
+    let (repo, root, _) = world.cloned().await;
+    let mut import = Command::new("git")
+        .args(["fast-import", "--quiet"])
+        .current_dir(&root)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = std::io::BufWriter::new(import.stdin.take().unwrap());
+    for n in 0..=10_000 {
+        writeln!(
+            input,
+            "commit refs/heads/stream\ncommitter A <a@b> {} +0000\ndata 1\nx",
+            1_700_000_000 + n
+        )
+        .unwrap();
+        if n == 0 {
+            writeln!(input, "from refs/heads/main").unwrap();
+            for file in 0..12_000 {
+                writeln!(input, "M 100644 inline src/m{}/f{file}.ts\ndata 2\nx\n", file / 50)
+                    .unwrap();
+            }
+        }
+        writeln!(input).unwrap();
+    }
+    input.flush().unwrap();
+    drop(input);
+    assert!(import.wait().unwrap().success());
+    world.git(&root, &["push", "--quiet", "origin", "stream~10000:refs/heads/main"]);
+    let first = world.task(repo, "First").await.id;
+    let second = world.task(repo, "Second").await.id;
+    let mut follows = Vec::new();
+    for task in [first, second] {
+        let folder = world.root(task).await;
+        world.git(&folder, &["branch", "--set-upstream-to=origin/main"]);
+        assert!(folder.join("src/m0/f0.ts").is_file());
+        write(&folder, "local.txt", "in progress\n");
+        follows.push(world.work.follow(task).await);
+        assert_eq!(world.work.git_summary(task).await.unwrap().files, 1);
+    }
+    let mut times = Vec::new();
+    for skip in (0..11).rev() {
+        world.git(&root, &["update-ref", "refs/remotes/origin/main", &format!("stream~{skip}")]);
+        let started = Instant::now();
+        let (a, b) =
+            tokio::try_join!(world.work.git_summary(first), world.work.git_summary(second))
+                .unwrap();
+        times.push(started.elapsed());
+        for summary in [a, b] {
+            assert_eq!((summary.files, summary.ahead, summary.behind), (1, 0, 10_000 - skip));
+        }
+    }
+    times.sort();
+    println!("12,000 files, 10,000 incoming commits, two worktrees, median {:?}", times[5]);
 }

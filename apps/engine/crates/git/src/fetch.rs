@@ -1,11 +1,7 @@
 //! Talking to remotes without ever asking anybody anything.
 
 use crate::{
-    Commit, Oid, Repository,
-    call::Call,
-    names,
-    refs::{REMOTES, read_small},
-    repository::blocking,
+    Commit, Oid, Repository, call::Call, names, reflog, refs::REMOTES, repository::blocking,
 };
 use base::{Error, Flight, Millis, Result};
 use std::{ffi::OsString, time::Duration};
@@ -81,18 +77,29 @@ impl Repository {
     /// that the next caller finds it done. A caller who goes away stops it,
     /// unless others are waiting.
     pub async fn fetch(&self, full: &str, patience: Duration) -> Result<Fetched> {
-        let missing = || {
+        self.fetch_if_configured(full, patience).await?.ok_or_else(|| {
             Error::not_found(format!("“{full}” is not a branch of a configured remote."))
                 .code("missing-remote")
-        };
-        let (remote, branch) = self.split_remote_ref(full).await?.ok_or_else(missing)?;
-        if !names::is_ref(full) {
-            return Err(missing());
+        })
+    }
+
+    /// Like `fetch`, but a tracking ref left by a removed remote needs no
+    /// refresh. Resolve the remote once inside the shared request.
+    pub async fn fetch_if_configured(
+        &self,
+        full: &str,
+        patience: Duration,
+    ) -> Result<Option<Fetched>> {
+        if !full.starts_with(REMOTES) || !names::is_ref(full) {
+            return Ok(None);
         }
         let (repository, name) = (self.clone(), full.to_owned());
-        let refspec = format!("+refs/heads/{branch}:{full}");
-        let lead = format!("Could not fetch {remote}/{branch}.");
         let work = move || async move {
+            let Some((remote, branch)) = repository.split_remote_ref(&name).await? else {
+                return Ok(None);
+            };
+            let refspec = format!("+refs/heads/{branch}:{name}");
+            let lead = format!("Could not fetch {remote}/{branch}.");
             let before = repository.find_ref(&name).await?;
             repository.fetch_now(&remote, Some(refspec), lead.clone()).await?;
             let after = repository.find_ref(&name).await?;
@@ -102,8 +109,7 @@ impl Repository {
             }
             Ok(Some(Fetched { before, after }))
         };
-        let fetched = self.shared_fetch(full.to_owned(), work, patience).await?;
-        fetched.ok_or_else(|| Error::internal("A fetch ended without a result."))
+        self.shared_fetch(full.to_owned(), work, patience).await
     }
 
     /// Bring all branches of a remote up to date, as its configuration says.
@@ -225,21 +231,9 @@ impl Repository {
         let Some(id) = self.find_ref(full).await? else { return Ok(None) };
         let Some(commit) = self.commit(id).await? else { return Ok(None) };
         let log = self.repo.common.join("logs").join(full);
-        let updated_at = blocking(move || {
-            let log = read_small(&log)?.unwrap_or_default();
-            let last = log.trim_ascii_end().rsplit(|byte| *byte == b'\n').next();
-            Ok(last.and_then(reflog_time))
-        });
-        Ok(Some(Saved { commit, updated_at: updated_at.await? }))
+        let updated_at = blocking(move || reflog::updated_at(&log)).await?;
+        Ok(Some(Saved { commit, updated_at }))
     }
-}
-
-/// `<from> <to> <who> <seconds> <zone>\t<action>`
-fn reflog_time(entry: &[u8]) -> Option<Millis> {
-    let entry = String::from_utf8_lossy(entry);
-    let (_, after) = entry.split('\t').next()?.rsplit_once("> ")?;
-    let seconds: i64 = after.split(' ').next()?.parse().ok()?;
-    Some(Millis(seconds.saturating_mul(1000)))
 }
 
 /// Wait for one of the few connections.
@@ -287,12 +281,5 @@ mod tests {
         for other in ["plink -batch", "ssh-wrapper", "/opt/sshpass -e ssh", ""] {
             assert!(!is_openssh(other), "{other}");
         }
-    }
-
-    #[test]
-    fn reads_when_a_branch_last_moved() {
-        let entry = b"0 1 A > B <a@b> 1700000000 +0100\tfetch origin: x > y";
-        assert_eq!(reflog_time(entry), Some(Millis(1_700_000_000_000)));
-        assert_eq!(reflog_time(b""), None);
     }
 }

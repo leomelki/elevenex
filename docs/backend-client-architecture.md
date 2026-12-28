@@ -192,8 +192,16 @@ and mutation deadlines stay fixed. A remote chat opening allows 30 seconds for
 headers and 180 seconds for a complete first page. Silence after headers still
 triggers reconnection after 40 seconds.
 
+Git summaries, close and commit previews, and both task review reads can wait
+for a filesystem scan before any response bytes arrive. Their engine deadline
+is 165 seconds, followed by a fixed 180-second client deadline within the
+desktop's 190-second lease. Scope changes and explicit review cancellation
+still end the client request immediately.
+
 A remote JSON GET can retry once after a transport interruption or a 502, 503
-or 504. The retry shares the original deadline, uses a fresh request ID, waits
+or 504. An explicit `git-timeout` or `still-running` response from the engine
+ends the request so the client preserves the cause and avoids starting the
+same work again. The retry shares the original deadline, uses a fresh request ID, waits
 300 to 749 ms with jitter and participates in a per-scope budget of four retries
 per five seconds. Cancellation interrupts that wait. POST previews, writes,
 invalid replies, rate limits and authorization failures are never retried by

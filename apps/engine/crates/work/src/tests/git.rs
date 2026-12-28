@@ -111,6 +111,23 @@ async fn a_push_from_elsewhere_is_noticed() {
     let Watched::Refs(refs_folder) = place else { panic!() };
     assert!(refs_folder.join("ship").is_file());
 
+    // Nothing locally was reported yet. A ref-only refresh must not scan
+    // these files, even on the first update after discovering the upstream.
+    write(&folder, "b.txt", "pending\n");
+    world.git(&folder, &["update-ref", "refs/remotes/origin/ship", "HEAD~1"]);
+    refs(Moved::Refs);
+    let rewound = summary().await;
+    assert_eq!((rewound.files, rewound.ahead, rewound.behind), (0, 1, 0));
+    assert_eq!(rewound.changes_revision, pushed.changes_revision);
+    world.git(&folder, &["update-ref", "-d", "refs/remotes/origin/ship"]);
+    assert_eq!(summary().await.ahead, 1, "falls back to the task start");
+    world.git(&folder, &["update-ref", "refs/remotes/origin/ship", "HEAD"]);
+    assert_eq!(summary().await, pushed, "the upstream was recreated");
+    checkout(Moved::Checkout);
+    let edited = summary().await;
+    assert_eq!(edited.files, 1);
+    assert_ne!(edited.changes_revision, pushed.changes_revision);
+
     write(&folder, "b.txt", "newer\n");
     world.git(&folder, &["commit", "--quiet", "-am", "two"]);
     checkout(Moved::Checkout);
@@ -243,10 +260,11 @@ async fn the_picker_shows_who_has_a_branch() {
     let free = world.work.branches(repo, search("feature", false)).await.unwrap();
     assert_eq!(free[0].held_task_name, None);
 
-    let chosen = world.work.set_default_base(repo, Some("local-07".into())).await.unwrap();
-    assert_eq!(chosen.default_base.as_deref(), Some("refs/heads/local-07"));
+    // The chosen default would fall outside the page in alphabetical order.
+    let chosen = world.work.set_default_base(repo, Some("local-27".into())).await.unwrap();
+    assert_eq!(chosen.default_base.as_deref(), Some("refs/heads/local-27"));
     let first = &world.work.branches(repo, search("", true)).await.unwrap()[0];
-    assert_eq!(first.name, "local-07");
+    assert_eq!(first.name, "local-27");
     assert!(world.work.set_default_base(repo, Some("nope".into())).await.is_err());
     let unknown = world.work.remove_checkout(repo, WorktreeId::from_row(99)).await;
     assert!(unknown.unwrap_err().has_code("workspace-in-use"));

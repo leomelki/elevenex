@@ -3,6 +3,7 @@ import {
   WORKSPACE_PROJECT_IMAGE_LIMIT, type BackendResult, type WorkspaceApi, type WorkspaceRepositorySetup,
 } from '@elevenex/shared';
 import type { HttpClient } from './client';
+import { checkoutReadMs } from './request-lifetime';
 import { invalidResponse, requestBackendJson } from './transport';
 import {
   accepted, appearance, archiveAgents, boolean, commitPreview, commitSelection, count, detail,
@@ -36,9 +37,9 @@ function projectFor(value: unknown, projectId: number) {
 
 /** Scope-bound domain requests. The transport owns cancellation and in-flight reads. */
 export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
-  function read<T>(scope: string, path: string, parse: (value: unknown) => T, limit = defaultLimit): Promise<BackendResult<T>> {
+  function read<T>(scope: string, path: string, parse: (value: unknown) => T, limit = defaultLimit, timeoutMs?: number): Promise<BackendResult<T>> {
     return client.execute(scope, path, false, async (endpoint, signal) =>
-      parse(await requestBackendJson(endpoint, { path, limit }, signal)));
+      parse(await requestBackendJson(endpoint, { path, limit }, signal)), timeoutMs);
   }
 
   function write<T>(
@@ -76,6 +77,8 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
             uncommitted: count(raw['uncommitted']),
           };
         },
+        defaultLimit,
+        checkoutReadMs,
       );
     },
 
@@ -90,7 +93,7 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
         const result = commitPreview(await requestBackendJson(endpoint, { path, method: 'POST', body, limit: defaultLimit }, signal));
         if (result.taskId !== taskId) throw invalidResponse();
         return result;
-      }, 30000);
+      }, checkoutReadMs);
     },
 
     workspaceGit(scope, input) {
@@ -99,7 +102,7 @@ export function createWorkspaceApi(client: HttpClient): WorkspaceApi {
         const result = gitSummary(value);
         if (result.taskId !== taskId) throw invalidResponse();
         return result;
-      });
+      }, defaultLimit, checkoutReadMs);
     },
 
     workspaceGitAction(scope, input) {

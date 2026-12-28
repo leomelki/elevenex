@@ -108,6 +108,10 @@ async fn says_why_a_fetch_failed() {
     assert_eq!(missing, "missing-ref");
     assert_eq!(message, "Could not fetch origin/nope. It does not exist on the server.");
     assert_eq!(code("refs/remotes/other/main").await.0, "missing-remote");
+    assert_eq!(
+        repository.fetch_if_configured("refs/remotes/other/main", SOON).await.unwrap(),
+        None
+    );
     assert_eq!(code("refs/heads/main").await.0, "missing-remote");
     sandbox.run(&root, &["remote", "set-url", "origin", "http://127.0.0.1:1/x.git"]);
     assert_eq!(code(MAIN).await.0, "git-offline");

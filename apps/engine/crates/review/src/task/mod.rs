@@ -258,12 +258,21 @@ impl Reviews {
 
     /// The checkout as it is now, exactly if that is quick enough.
     async fn open(&self, place: &Place, comparison: Comparison) -> Result<Arc<Listing>> {
+        // A checkout scan cannot approximate the difference between commits.
+        if comparison == Comparison::LastCommit {
+            return self.exact(place, comparison).await;
+        }
         if let Some(listing) = self.0.unchanged(place, comparison) {
             return Ok(listing);
         }
         let checkout = self.checkout(place).await?;
-        let mut exact = Listing::exact(checkout.clone(), comparison).boxed();
-        if let Ok(listing) = tokio::time::timeout(PATIENCE, &mut exact).await {
+        // A cold scan can itself exceed PATIENCE. Keep it cancellable and
+        // reuse the result rather than queueing a second scan behind it.
+        let until = tokio::time::Instant::now() + PATIENCE;
+        let scan = checkout.worktree.prepare_snapshot().await?;
+        let status = scan.status().clone();
+        let mut exact = Listing::from_scan(checkout.clone(), comparison, scan).boxed();
+        if let Ok(listing) = tokio::time::timeout_at(until, &mut exact).await {
             return Ok(self.0.found(place, listing?));
         }
         // From here on it is finished in any case. Stopping would only make the
@@ -276,7 +285,7 @@ impl Reviews {
             .map(move |done| done.ok().flatten().ok_or_else(stopped)?.map_err(Arc::new))
             .boxed()
             .shared();
-        let quick = Listing::quick(checkout, comparison, settling.clone()).boxed();
+        let quick = Listing::quick(checkout, comparison, status, settling.clone()).boxed();
         match futures_util::future::select(settling.clone(), quick).await {
             Either::Left((exact, _)) => exact.map_err(|error| error.duplicate()),
             Either::Right((quick, _)) => Ok(self.0.keep(quick?)),

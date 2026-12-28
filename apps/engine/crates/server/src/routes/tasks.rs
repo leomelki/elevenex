@@ -22,7 +22,8 @@ pub fn routes() -> Vec<Route> {
         Route::get("/api/desktop-workspace/tasks/{task}", every, one),
         Route::patch("/api/desktop-workspace/tasks/{task}", every, rename),
         Route::patch("/api/desktop-workspace/tasks/{task}/stage", every, set_stage),
-        Route::get("/api/desktop-workspace/tasks/{task}/close-preview", every, close_preview),
+        Route::get("/api/desktop-workspace/tasks/{task}/close-preview", every, close_preview)
+            .within(super::commits::CHECKOUT_READ),
         Route::post("/api/desktop-workspace/tasks/{task}/finish", every, finish)
             .within(Within::Seconds(90)),
         Route::post("/api/desktop-workspace/tasks/{task}/keep-open", every, keep_open),

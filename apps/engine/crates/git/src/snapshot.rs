@@ -68,18 +68,52 @@ pub(crate) struct Shelf {
 const SHELF_LIFE: Duration = Duration::from_secs(12 * 3600);
 const SWEEP_EVERY: Duration = Duration::from_secs(24 * 3600);
 
-impl Worktree {
-    /// Freeze the checkout as it is now.
-    pub async fn snapshot(&self) -> Result<Snapshot> {
-        for _ in 0..3 {
-            let status = self.status().await?;
-            let (tree, skipped) = self.write_snapshot(&status).await?;
+/// One local scan for both an early file list and its eventual exact tree.
+/// Only the originating checkout can finish it, and only once.
+pub struct PendingSnapshot {
+    worktree: Worktree,
+    status: Arc<Status>,
+}
+
+impl PendingSnapshot {
+    /// Local changes only. Tracking counts are not computed for reviews.
+    pub fn status(&self) -> &Arc<Status> {
+        &self.status
+    }
+
+    pub async fn finish(self) -> Result<Snapshot> {
+        let Self { worktree, mut status } = self;
+        for attempt in 0..3 {
+            if attempt != 0 {
+                status = worktree.local_status().await?;
+            }
+            let (tree, skipped) = worktree.write_snapshot(&status).await?;
             // A commit in between would pair the new files with the old HEAD.
-            if self.head().await?.commit == status.head.commit {
+            if worktree.head().await?.commit == status.head.commit {
                 return Ok(Snapshot { tree, status, skipped });
             }
         }
         Err(Error::conflict("The worktree is changing too quickly. Try again.").code("git-locked"))
+    }
+}
+
+impl Worktree {
+    /// Start a review without waiting for upstream history or file contents.
+    pub async fn prepare_snapshot(&self) -> Result<PendingSnapshot> {
+        Ok(PendingSnapshot { worktree: self.clone(), status: self.local_status().await? })
+    }
+
+    /// Freeze just the checkout. Comparing an agent's edits does not need
+    /// the tracking branch or its ahead/behind counts.
+    pub async fn local_snapshot(&self) -> Result<Snapshot> {
+        self.prepare_snapshot().await?.finish().await
+    }
+
+    /// Freeze the checkout as it is now.
+    pub async fn snapshot(&self) -> Result<Snapshot> {
+        let mut snapshot = self.local_snapshot().await?;
+        self.add_tracking(&mut snapshot.status).await?;
+        Ok(snapshot)
     }
 
     /// The index as a tree: what is staged. Fails while there are conflicts.

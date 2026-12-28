@@ -80,6 +80,13 @@ impl Operation {
 #[serde(transparent)]
 pub struct Fingerprint(String);
 
+/// A linked worktree stores its HEAD in its own reftable, but the branch
+/// commit lives in the shared one. Cache only the equivalent of a HEAD file.
+pub(crate) struct TableHead {
+    tables: Vec<u8>,
+    head: Vec<u8>,
+}
+
 impl std::fmt::Display for Fingerprint {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -94,20 +101,34 @@ impl Worktree {
         if refs.are_files() {
             return blocking(move || read_head(&git_dir, &refs)).await;
         }
+        let head = self.table_head().await?;
+        parse_head(&head, &refs)
+    }
+
+    async fn table_head(&self) -> Result<Vec<u8>> {
+        let list = self.git_dir.join("reftable/tables.list");
+        let tables = blocking(move || read_small(&list)).await?;
+        if let Some(tables) = &tables
+            && let Some(known) = self.own.table_head.lock().as_ref()
+            && known.tables == *tables
+        {
+            return Ok(known.head.clone());
+        }
         let lead = "The current branch could not be read.";
         let (ended, name) =
             self.read(["symbolic-ref", "--quiet", "HEAD"]).output(16 * 1024).await?;
-        if ended.exit.success() {
-            let name = String::from_utf8_lossy(line(&name)).into_owned();
-            let branch = name.strip_prefix(HEADS).map(str::to_owned);
-            let commit = blocking(move || refs.find(&name)).await?;
-            return Ok(Head { branch, commit });
+        let head = if ended.exit.success() {
+            [b"ref: ", name.as_slice()].concat()
+        } else {
+            if ended.exit.code != Some(1) {
+                ended.check(lead)?;
+            }
+            self.read(["rev-parse", "--verify", "HEAD"]).bytes(lead).await?
+        };
+        if let Some(tables) = tables {
+            *self.own.table_head.lock() = Some(TableHead { tables, head: head.clone() });
         }
-        if ended.exit.code != Some(1) {
-            ended.check(lead)?;
-        }
-        let id = self.read(["rev-parse", "--verify", "HEAD"]).bytes(lead).await?;
-        Ok(Head { branch: None, commit: Oid::from_hex(line(&id)) })
+        Ok(head)
     }
 
     /// What Git is in the middle of here.
@@ -122,11 +143,13 @@ impl Worktree {
     pub async fn fingerprint(&self, refs: &[&str]) -> Result<Fingerprint> {
         let names: Vec<String> = refs.iter().map(|name| (*name).to_owned()).collect();
         let (git_dir, refs) = (self.git_dir.clone(), self.repository().refs().await?);
+        let table_head = if refs.are_files() { None } else { Some(self.table_head().await?) };
         blocking(move || {
-            let head = read_small(&git_dir.join("HEAD"))?.unwrap_or_default();
-            // A reftable's own list of tables stands in for the refs in it.
-            let tables = read_small(&git_dir.join("reftable/tables.list"))?.unwrap_or_default();
-            let mut parts = vec![head, tables, index_version(&git_dir.join("index"))];
+            let head = match table_head {
+                Some(head) => head,
+                None => read_small(&git_dir.join("HEAD"))?.unwrap_or_default(),
+            };
+            let mut parts = vec![head, index_version(&git_dir.join("index"))];
             parts.push(format!("{:?}", Operation::of(&git_dir)).into_bytes());
             let own = line(&parts[0]).strip_prefix(b"ref: ").map(String::from_utf8_lossy);
             for name in own.map(String::from).into_iter().chain(names) {
@@ -144,7 +167,11 @@ pub(crate) fn read_head(git_dir: &Path, refs: &Refs) -> Result<Head> {
     let text = read_small(&git_dir.join("HEAD"))?.ok_or_else(|| {
         Error::not_found("The worktree no longer exists.").code("missing-directory")
     })?;
-    match line(&text).strip_prefix(b"ref: ") {
+    parse_head(&text, refs)
+}
+
+fn parse_head(text: &[u8], refs: &Refs) -> Result<Head> {
+    match line(text).strip_prefix(b"ref: ") {
         Some(name) => {
             let name = String::from_utf8_lossy(name).trim().to_owned();
             let commit = refs.find(&name)?;

@@ -93,6 +93,39 @@ describe('remote connection interruptions', () => {
     return { ...fixture, id };
   }
 
+  it('lets cold checkout reads wait for Git, with cancellation and a hard deadline', async () => {
+    const { api, fetch, id } = remote();
+    fetch.mockImplementation((_url, options) => new Promise((_, reject) =>
+      options?.signal?.addEventListener('abort', () => reject(new Error()))));
+    const input = { taskId: 1, comparison: 'uncommitted' as const, offset: 0 };
+    const requestId = crypto.randomUUID();
+    const list = api.taskReviewList(id, { ...input, requestId });
+    const pending = [
+      api.workspaceGit(id, 1),
+      api.workspaceClosePreview(id, 1),
+      api.workspaceCommitPreview(id, { taskId: 1, includeUnstaged: true, excluded: [], includedSecrets: [] }),
+      api.taskReviewFile(id, { ...input, requestId: crypto.randomUUID(), revision: 'a'.repeat(64), path: 'a.txt' }),
+    ];
+    await vi.advanceTimersByTimeAsync(120_001);
+    expect(fetch.mock.calls.every(([, options]) => options?.signal?.aborted === false)).toBe(true);
+    await api.taskReviewCancel(id, requestId);
+    expect((await list).ok).toBe(false);
+    expect(fetch.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    for (const result of await Promise.all(pending))
+      expect(result).toMatchObject({ error: { code: 'timeout' } });
+    expect(fetch).toHaveBeenCalledTimes(5);
+  });
+
+  it('returns an engine Git timeout without replaying the expensive scan', async () => {
+    const { api, fetch, id } = remote();
+    fetch.mockResolvedValue(Response.json({ code: 'git-timeout', message: 'Git did not finish in time.' }, { status: 504 }));
+    const read = api.workspaceGit(id, 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(await read).toMatchObject({ error: { reason: 'git-timeout', status: 504 } });
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it('coalesces a dropped read through one jittered retry with a new transport identity', async () => {
     const { api, fetch, id, observe } = remote();
     fetch.mockRejectedValueOnce(new TypeError('network lost')).mockResolvedValueOnce(Response.json({ backendSha }));

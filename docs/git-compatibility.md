@@ -29,11 +29,48 @@ their repository (`Exclusive`), shared by all of its worktrees.
 HEAD and refs are read from the disk, because a process costs 20 to 40 ms on Windows.
 Repositories with `reftable` are read through Git instead. Object ids may be SHA-256.
 
+## Busy repositories
+
+For a watched task, the checkout fingerprint covers its own HEAD, index and
+unfinished operation. File and configuration notifications invalidate the local
+summary. A change to the tracking ref alone refreshes the ahead and behind
+counts without scanning files. Unwatched checkouts and safety checks still
+read the checkout directly.
+
+The provisional review list and the exact snapshot use the same local scan.
+If HEAD moves while Git writes the tree, the engine scans again. Reviews and
+turn snapshots skip upstream counting. The task summary can count local edits
+and upstream commits concurrently. Comparing the last commit needs no
+checkout scan.
+
+The engine logs a `slow Git read` warning when a Git read through the command
+limiter takes at least ten seconds. `queue_ms` measures time waiting for a slot
+and `run_ms` measures time after admission. The warning records a fixed
+command label and omits repository paths, arguments, ref names and output.
+The [client deadlines](backend-client-architecture.md) give the 120-second
+Git status deadline time to report its own error.
+
+Worktrees share in-flight history walks and bounded results. Counts apply to
+one pair of commits and one shallow boundary. When the local commit was
+already contained in the previous upstream, Git can compare the old and new
+upstream tips. The engine adds the new commits only if that walk confirms a
+fast-forward. Local divergence or a rewritten upstream requires a fresh
+comparison.
+
+Branch searches reuse the worktree list across the local and remote pages.
+Packed and reftable lookups decode object IDs on demand. A linked worktree's
+reftable identifies its HEAD separately from the shared branch tips.
+File-backed reflogs are read backwards in blocks. Checkout history stops at
+the requested commit, 1,000 moves or 4 MiB, whichever comes first. If the
+start is beyond those limits the engine treats that history as unavailable.
+
 ## Checking it
 
 ```sh
 cd apps/engine
-cargo test -p git
+cargo test -p git -p work -p review
+cargo test -p git --release --test large -- --ignored --nocapture
+cargo test -p work --release moving_upstream -- --ignored --nocapture
 ```
 
 The tests use real repositories and the Git on the `PATH`. Run them with an old release

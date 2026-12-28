@@ -2,7 +2,7 @@
 
 use crate::{Changed, CheckoutWatcher, Moved, Phase, Watched, Work, checkout::pool, task::Row};
 use base::{Error, Result, TaskId, Topic, digest_hex};
-use git::{Fingerprint, Oid, Status, Worktree};
+use git::{Fingerprint, Oid, Status, Upstream, Worktree};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use serde::Serialize;
@@ -51,10 +51,12 @@ pub(crate) struct Follows {
 }
 
 struct Followed {
-    /// How many changes of the checkout were reported. Those of refs are found
-    /// by the fingerprint.
+    /// How many changes of the checkout were reported. Refs are read separately.
     changes: Arc<AtomicU64>,
     kept: Mutex<Option<Scanned>>,
+    /// Concurrent windows share the completed scan, then check for changes
+    /// that arrived while they waited.
+    reading: tokio::sync::Mutex<()>,
     /// Which watch this is. Nobody knows what happened between two of them.
     period: AtomicU64,
     /// `None` while there is no checkout to watch.
@@ -74,8 +76,8 @@ struct UpstreamWatch {
 struct Scanned {
     changes: u64,
     print: Fingerprint,
-    /// The ref the fingerprint covers besides the checkout's own.
-    upstream: Option<String>,
+    head: Option<Oid>,
+    upstream: Option<Upstream>,
     summary: GitSummary,
 }
 
@@ -89,7 +91,10 @@ impl Work {
             Some(followed) if followed.watching.load(Ordering::Acquire) => {
                 self.follow_up(followed, id, &worktree, checkout.start_commit).await?
             }
-            _ => self.scan(id, &worktree, checkout.start_commit).await?.0,
+            _ => {
+                let print = worktree.fingerprint(&[]).await?;
+                self.scan(id, &worktree, checkout.start_commit, print, 0).await?.summary
+            }
         };
         if checkout.branch.as_deref().unwrap_or_default() != summary.branch {
             self.note_branch(id, &worktree).await?;
@@ -121,24 +126,43 @@ impl Work {
         worktree: &Worktree,
         start: Option<Oid>,
     ) -> Result<GitSummary> {
+        let period = followed.period.load(Ordering::Acquire);
+        let _reading = followed.reading.lock().await;
+        // A fetch changes the counts, never the files. Sample local state
+        // before scanning so edits during the scan invalidate the next read.
         let changes = followed.changes.load(Ordering::Acquire);
+        let print = worktree.fingerprint(&[]).await?;
         let kept = followed.kept.lock().clone();
-        let guess = kept.as_ref().and_then(|kept| kept.upstream.clone());
-        let refs: Vec<&str> = guess.iter().map(String::as_str).collect();
-        // Before the scan, so that a change during it is not missed.
-        let print = worktree.fingerprint(&refs).await?;
-        if let Some(kept) = kept.filter(|kept| kept.changes == changes && kept.print == print) {
-            return Ok(kept.summary);
+        let scanned = match kept.filter(|kept| kept.changes == changes && kept.print == print) {
+            Some(mut kept) => {
+                let Some(upstream) = &mut kept.upstream else { return Ok(kept.summary) };
+                worktree.refresh_upstream(upstream, kept.head).await?;
+                kept.summary.ahead =
+                    commits_ahead(worktree, kept.head, Some(upstream), start).await?;
+                kept.summary.behind = upstream.divergence.map_or(0, |apart| apart.behind);
+                kept
+            }
+            None => self.scan(id, worktree, start, print, changes).await?,
+        };
+        let current = || {
+            followed.watching.load(Ordering::Acquire)
+                && followed.period.load(Ordering::Acquire) == period
+        };
+        let mut refs = followed.refs.lock().await;
+        if !current() {
+            return Ok(scanned.summary);
         }
-        let (summary, upstream) = self.scan(id, worktree, start).await?;
-        // The first time the upstream is not known yet, and the fingerprint
-        // does not cover it. Then this counts as changed the next time.
-        let print = if upstream == guess { print } else { worktree.fingerprint(&[]).await? };
-        if let Some(upstream) = &upstream {
-            self.watch_upstream(id, followed, worktree, upstream).await;
+        if let Some(full) = scanned.upstream.as_ref().and_then(|up| up.full.as_deref()) {
+            self.watch_upstream(id, &mut refs, worktree, full).await;
+        } else if scanned.upstream.is_none() {
+            *refs = None;
         }
-        let scanned = Scanned { changes, print, upstream, summary: summary.clone() };
-        *followed.kept.lock() = Some(scanned);
+        drop(refs);
+        let summary = scanned.summary.clone();
+        let mut kept = followed.kept.lock();
+        if current() {
+            *kept = Some(scanned);
+        }
         Ok(summary)
     }
 
@@ -148,18 +172,21 @@ impl Work {
     async fn watch_upstream(
         &self,
         id: TaskId,
-        followed: &Followed,
+        refs: &mut Option<UpstreamWatch>,
         worktree: &Worktree,
         upstream: &str,
     ) {
         let Some(watcher) = self.watcher() else { return };
         let common = worktree.repository().common_dir();
-        let folders = Path::new(upstream).ancestors().skip(1).map(|above| common.join(above));
-        let Some(folder) = folders.into_iter().find(|folder| folder.is_dir()) else { return };
-        let mut refs = followed.refs.lock().await;
-        let current =
-            |watch: &UpstreamWatch| watch.folder == folder && !watch.over.load(Ordering::Acquire);
-        if refs.as_ref().is_some_and(current) {
+        let active = refs.as_ref().filter(|watch| !watch.over.load(Ordering::Acquire));
+        if let Some(watch) = active
+            && (common.join(upstream).parent() == Some(&watch.folder)
+                || watch.folder == common.join("reftable"))
+        {
+            return;
+        }
+        let Ok(Some(folder)) = worktree.repository().ref_folder(upstream).await else { return };
+        if active.is_some_and(|watch| watch.folder == folder) {
             return;
         }
         let over = Arc::new(AtomicBool::new(false));
@@ -173,7 +200,8 @@ impl Work {
             Ok(watch) => Some(UpstreamWatch { folder, over, _watch: watch }),
             Err(error) => {
                 tracing::warn!(?error, task = %id, "the upstream of a task is not watched");
-                None
+                // Publishing here would make each failed watch trigger another.
+                return;
             }
         };
         // It may have moved between the scan and now.
@@ -189,8 +217,9 @@ impl Work {
         id: TaskId,
         worktree: &Worktree,
         start: Option<Oid>,
-    ) -> Result<(GitSummary, Option<String>)> {
-        let print = worktree.fingerprint(&[]).await?;
+        print: Fingerprint,
+        changes: u64,
+    ) -> Result<Scanned> {
         let (status, lines) = Box::pin(worktree.summary()).await?;
         let revision = revision(worktree.root(), &print, status.clone()).await?;
         let upstream = status.upstream.as_ref();
@@ -207,7 +236,13 @@ impl Work {
             commit_phase: None,
             changes_revision: revision,
         };
-        Ok((summary, upstream.and_then(|upstream| upstream.full.clone())))
+        Ok(Scanned {
+            changes,
+            print,
+            head: status.head.commit,
+            upstream: upstream.cloned(),
+            summary,
+        })
     }
 
     /// People and agents switch branches as they like. The task follows, so
@@ -312,6 +347,7 @@ impl Follows {
         let followed = Arc::new(Followed {
             changes: Arc::default(),
             kept: Mutex::default(),
+            reading: tokio::sync::Mutex::default(),
             period: AtomicU64::default(),
             watch: tokio::sync::Mutex::default(),
             watching: AtomicBool::new(false),
@@ -328,10 +364,19 @@ pub(crate) async fn ahead(
     status: &Status,
     start: Option<Oid>,
 ) -> Result<usize> {
-    if let Some(apart) = status.upstream.as_ref().and_then(|upstream| upstream.divergence) {
+    commits_ahead(worktree, status.head.commit, status.upstream.as_ref(), start).await
+}
+
+async fn commits_ahead(
+    worktree: &Worktree,
+    head: Option<Oid>,
+    upstream: Option<&Upstream>,
+    start: Option<Oid>,
+) -> Result<usize> {
+    if let Some(apart) = upstream.and_then(|upstream| upstream.divergence) {
         return Ok(apart.ahead);
     }
-    match (status.head.commit, start) {
+    match (head, start) {
         (Some(head), Some(start)) => Ok(worktree.repository().divergence(head, start).await?.ahead),
         _ => Ok(0),
     }

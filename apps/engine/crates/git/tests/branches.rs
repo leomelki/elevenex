@@ -42,6 +42,12 @@ async fn searches_loose_packed_and_reftable_branches_alike() {
 
         let worktree = sandbox.worktree(&root).await;
         let repository = worktree.repository();
+        let folder = repository.ref_folder("refs/remotes/origin/main").await.unwrap().unwrap();
+        if format.contains("reftable") {
+            assert_eq!(folder, root.join(".git/reftable"));
+        } else {
+            assert!(root.join(".git/refs/remotes/origin/main").starts_with(folder));
+        }
         let found = repository.branches(query("LOGIN", 10), Some(&worktree)).await.unwrap();
         let names: Vec<&str> = found.branches.iter().map(|branch| branch.name.as_str()).collect();
         assert_eq!(names, ["login", "Login-Later", "fix-login"], "{format}");
@@ -63,9 +69,36 @@ async fn searches_loose_packed_and_reftable_branches_alike() {
             next = page.next;
         }
         assert_eq!(seen.len(), 121, "without the alias origin/HEAD");
+        let past = BranchQuery { skip: usize::MAX, ..query("", 10) };
+        let page = repository.branches(past, None).await.unwrap();
+        assert!(page.branches.is_empty() && page.next.is_none());
         assert_eq!(repository.find_ref("refs/heads/login").await.unwrap(), Some(newer));
         assert_eq!(repository.find_ref("refs/heads/topic").await.unwrap(), None);
         assert_eq!(repository.find_ref("refs/heads/../../config").await.unwrap(), None);
+    }
+}
+
+#[tokio::test]
+async fn packed_sha256_names_and_reftable_aliases() {
+    if !has_reftable() {
+        return;
+    }
+    for format in ["files", "reftable"] {
+        let sandbox = Sandbox::new();
+        let root = sandbox
+            .repo_with("repo", &["--object-format=sha256", &format!("--ref-format={format}")]);
+        let head = sandbox.id(&root, "HEAD");
+        assert_eq!(head.to_string().len(), 64);
+        let target = "refs/remotes/origin/next";
+        sandbox.run(&root, &["update-ref", target, "HEAD"]);
+        sandbox.run(&root, &["symbolic-ref", "refs/remotes/origin/HEAD", target]);
+        sandbox.run(&root, &["pack-refs", "--all"]);
+        let repository = sandbox.git.open(&root).await.unwrap().repository;
+        assert_eq!(repository.default_base().await.unwrap().as_deref(), Some(target));
+        let found = repository.branches(query("NEXT", 3), None).await.unwrap();
+        assert_eq!(found.total, 1);
+        assert_eq!(found.branches[0].commit, head);
+        assert!(found.branches[0].default);
     }
 }
 

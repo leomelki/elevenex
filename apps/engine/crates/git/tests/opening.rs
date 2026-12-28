@@ -161,8 +161,9 @@ async fn a_fingerprint_changes_with_everything_it_covers_and_nothing_else() {
         for step in steps {
             sandbox.run(&root, step);
             let now = print().await;
-            // Another branch matters only where all refs share one file.
-            if step[0] != "branch" || format.contains("reftable") {
+            if step[0] == "branch" {
+                assert_eq!(now, last, "unrelated branch in {format}");
+            } else {
                 assert_ne!(now, last, "{format}: {step:?}");
             }
             last = now;
@@ -170,6 +171,30 @@ async fn a_fingerprint_changes_with_everything_it_covers_and_nothing_else() {
         std::fs::write(root.join(".git/MERGE_HEAD"), sandbox.id(&root, "main").to_string())
             .unwrap();
         assert_ne!(last, print().await, "an operation began");
+    }
+}
+
+#[tokio::test]
+async fn linked_head_tracks_its_shared_branch_but_ignores_other_refs() {
+    for format in ["--quiet", "--ref-format=reftable"] {
+        if format.contains("reftable") && !has_reftable() {
+            continue;
+        }
+        let sandbox = Sandbox::new();
+        let root = sandbox.repo_with("repo", &[format]);
+        sandbox.run(&root, &["worktree", "add", "-q", "../linked"]);
+        let linked = sandbox.worktree(&sandbox.path("linked")).await;
+        let before = linked.fingerprint(&[]).await.unwrap();
+        let tip = sandbox.commit_all(&root, "another branch");
+        assert_eq!(linked.fingerprint(&[]).await.unwrap(), before);
+        sandbox.run(&root, &["update-ref", "refs/heads/linked", "HEAD"]);
+        assert_ne!(linked.fingerprint(&[]).await.unwrap(), before);
+        assert_eq!(linked.head().await.unwrap().commit, Some(tip));
+        sandbox.run(linked.root(), &["checkout", "-q", "--detach"]);
+        let detached = linked.fingerprint(&[]).await.unwrap();
+        sandbox.run(&root, &["update-ref", "refs/heads/linked", "HEAD~1"]);
+        assert_eq!(linked.fingerprint(&[]).await.unwrap(), detached);
+        assert_eq!(linked.head().await.unwrap(), Head { branch: None, commit: Some(tip) });
     }
 }
 

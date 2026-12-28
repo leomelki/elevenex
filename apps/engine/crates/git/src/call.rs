@@ -69,6 +69,29 @@ const READ_DEADLINE: Duration = Duration::from_secs(120);
 const PATIENCE: Duration = Duration::from_secs(if cfg!(windows) { 1 } else { 5 });
 const STDERR_KEPT: usize = 16 * 1024;
 
+/// Time even a cancelled read. Keep arguments, ref names and paths out of
+/// diagnostics on private servers.
+struct ReadTime {
+    command: &'static str,
+    queued: Instant,
+    started: Option<Instant>,
+}
+
+impl Drop for ReadTime {
+    fn drop(&mut self) {
+        let elapsed = self.queued.elapsed();
+        if elapsed >= Duration::from_secs(10) {
+            let running = self.started.map_or(Duration::ZERO, |start| start.elapsed());
+            tracing::warn!(
+                command = self.command,
+                queue_ms = elapsed.saturating_sub(running).as_millis() as u64,
+                run_ms = running.as_millis() as u64,
+                "slow Git read"
+            );
+        }
+    }
+}
+
 impl Call {
     /// A read. It takes no optional locks, so it never makes an agent's own
     /// Git command fail on `index.lock`.
@@ -169,10 +192,31 @@ impl Call {
     /// Run, passing stdout to `sink` as it arrives. An error from `sink` ends
     /// the process and is returned.
     pub async fn stream(mut self, mut sink: impl FnMut(&[u8]) -> Result<()>) -> Result<Ended> {
+        let mut timing = self.limiter.as_ref().map(|_| {
+            let verbs = [
+                "status",
+                "rev-list",
+                "merge-base",
+                "diff-tree",
+                "update-index",
+                "write-tree",
+                "ls-files",
+                "check-ignore",
+                "for-each-ref",
+            ];
+            let command = verbs
+                .into_iter()
+                .find(|verb| self.args.first().is_some_and(|arg| arg == *verb))
+                .unwrap_or("other");
+            ReadTime { command, queued: Instant::now(), started: None }
+        });
         let _permit = match &self.limiter {
             Some((limiter, priority)) => Some(limiter.enter(*priority).await?),
             None => None,
         };
+        if let Some(timing) = &mut timing {
+            timing.started = Some(Instant::now());
+        }
         let mut child = self.spec().spawn()?;
         let missing = || Error::internal("Git started without its pipes.");
         let mut stdin = child.stdin.take().ok_or_else(missing)?;
