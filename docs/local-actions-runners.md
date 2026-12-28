@@ -29,4 +29,4 @@ Node, pnpm and Rust are installed by the workflows in the pinned versions, in th
 
 To verify a machine, dispatch **Desktop CI** on a branch with **Build and try the engines for servers as well as desktop installers** and look at the runner names in the logs.
 
-GitHub does not let a workflow publish a release for a commit outside the default branch that itself changes a workflow. Building and checking still work there. To publish from such a branch, let another commit follow.
+Do not push changes to workflows while a release of the same branch is being built. GitHub only lets a workflow publish a commit whose workflow files are still the ones at the tip of some branch. Otherwise the last job fails with `Resource not accessible by integration`, and the newer commit has to be released instead.
