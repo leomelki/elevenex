@@ -229,7 +229,7 @@ impl Reviews {
         let pick = |Chosen { item, part }: &Chosen<'_>| {
             let staged = item.index.as_ref().filter(|_| !selection.include_unstaged);
             match (staged, &item.all, &item.unread, part) {
-                (Some(staged), ..) => Some(Pick::staged(staged.path.clone())),
+                (Some(staged), ..) => Some(Pick::reviewed_staged(staged)),
                 (_, Some(change), _, Some((_, blocks))) => Pick::edits(change, blocks.to_vec()),
                 (_, Some(change), _, None) => Some(Pick::reviewed(change)),
                 (_, _, Some(path), _) => Some(Pick::file(path.clone())),

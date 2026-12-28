@@ -41,7 +41,9 @@ enum What {
     /// The file as it is on disk.
     File,
     /// The same, if it still is what the person saw. `None` means deleted.
-    Reviewed(Option<Oid>),
+    Reviewed(Option<Entry>),
+    /// What was staged when the person saw the preview.
+    ReviewedStaged(Option<Entry>),
     /// What is in the index, without later edits.
     Staged,
     Edits {
@@ -63,7 +65,12 @@ impl Pick {
     /// A whole change from a [`crate::Comparison`] of the last commit with a
     /// snapshot. Fails with `changes-moved` if the file was edited since.
     pub fn reviewed(change: &FileChange) -> Self {
-        let what = What::Reviewed(change.new.map(|entry| entry.id));
+        let what = What::Reviewed(change.new);
+        Self { path: change.path.clone(), from: change.from.clone(), what }
+    }
+    /// A staged change from a preview. Checked with the index locked.
+    pub fn reviewed_staged(change: &FileChange) -> Self {
+        let what = What::ReviewedStaged(change.new);
         Self { path: change.path.clone(), from: change.from.clone(), what }
     }
     /// Some of the edits of such a change, by their position in
@@ -138,16 +145,21 @@ impl Worktree {
             if users.exists() { copy_index(&users, &to) } else { Ok(()) }
         })
         .await?;
-        let mut entries =
+        let entries =
             plan.left_out.iter().flat_map(|change| undo_staged(change)).collect::<Vec<_>>();
-        for (path, from, old, new, chosen) in plan.partial {
-            let entry = self.partial_entry(old, new, &chosen).await?;
-            entries.push((path.clone(), Some(entry)));
-            entries.extend(from.map(|from| (from.clone(), None)));
-        }
         self.set_entries(index, &entries).await?;
         self.stage_files(index, &plan.from_disk).await?;
-        self.check_staged(index, &status, &commit.files).await?;
+        self.check_staged(index, &status, &commit.files, &plan.chosen).await?;
+        // Check the whole file against the preview before replacing it with
+        // just the chosen edits. Its unchosen content must still be on disk.
+        let mut edits = Vec::new();
+        for pick in &commit.files {
+            if let What::Edits { old, new, chosen } = &pick.what {
+                let entry = self.partial_entry(*old, *new, chosen).await?;
+                edits.push((pick.path.clone(), Some(entry)));
+            }
+        }
+        self.set_entries(index, &edits).await?;
 
         let lead = "The commit was not made.";
         let call = self.change(["commit", "--quiet", "--cleanup=whitespace", "--file=-"], LONGEST);
@@ -255,27 +267,45 @@ impl Worktree {
     }
 
     /// Before anything irreversible: is this what the person asked for?
-    async fn check_staged(&self, index: &Path, status: &Status, picks: &[Pick]) -> Result<()> {
+    async fn check_staged(
+        &self,
+        index: &Path,
+        status: &Status,
+        picks: &[Pick],
+        chosen: &FxHashSet<&RepoPath>,
+    ) -> Result<()> {
         let base = status.head.commit.unwrap_or_else(|| self.repository().empty_tree());
         let args = ["diff-index", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames"];
         let call = with_index(self.read(args).arg(base.to_string()), index);
-        let mut staged: FxHashMap<RepoPath, Option<Oid>> = FxHashMap::default();
-        let mut id = None;
+        let mut staged = FxHashMap::default();
+        let mut next = None;
         call.records("The commit could not be prepared.", |record| {
-            match record.strip_prefix(b":") {
-                Some(header) => {
-                    let new = header.split(|byte| *byte == b' ').nth(3).unwrap_or_default();
-                    id = Oid::from_hex(new).filter(|id| !id.is_zero());
+            if let Some(entry) = next.take() {
+                let path = RepoPath::new(record);
+                if !chosen.contains(&path) {
+                    return Err(changes_moved(&format!(
+                        "The selection would also change “{path}”."
+                    )));
                 }
-                None => drop(staged.insert(RepoPath::new(record), id.take())),
+                staged.insert(path, entry);
+            } else {
+                let mut fields = record.split(|byte| *byte == b' ');
+                let mode = fields.nth(1).unwrap_or_default();
+                let id = fields.nth(1).unwrap_or_default();
+                next = Some(Entry::parse(mode, id));
             }
             Ok(())
         })
         .await?;
         for pick in picks {
-            let What::Reviewed(seen) = &pick.what else { continue };
-            // Not listed: a filter or an undo left it as in the last commit.
-            if staged.get(&pick.path).is_some_and(|now| now != seen) {
+            let seen = match pick.what {
+                What::Reviewed(entry) | What::ReviewedStaged(entry) => entry,
+                What::Edits { new, .. } => Some(new),
+                _ => continue,
+            };
+            if staged.get(&pick.path) != Some(&seen)
+                || pick.from.as_ref().is_some_and(|from| staged.get(from) != Some(&None))
+            {
                 return Err(changes_moved(&format!("“{}” has changed since.", pick.path)));
             }
         }
@@ -292,46 +322,53 @@ struct Plan<'a> {
     /// Staged changes that are not part of the commit.
     left_out: Vec<&'a Change>,
     from_disk: Vec<&'a RepoPath>,
-    partial: Vec<Partial<'a>>,
+    chosen: FxHashSet<&'a RepoPath>,
 }
-type Partial<'a> = (&'a RepoPath, Option<&'a RepoPath>, Option<Entry>, Entry, Vec<usize>);
 
 impl<'a> Plan<'a> {
     fn new(status: &'a Status, picks: &'a [Pick]) -> Result<Self> {
         let changed: FxHashMap<&RepoPath, &Change> =
             status.changes.iter().map(|change| (&change.path, change)).collect();
         let mut chosen: FxHashSet<&RepoPath> = FxHashSet::default();
-        let mut plan = Self { left_out: Vec::new(), from_disk: Vec::new(), partial: Vec::new() };
+        let mut from_disk = Vec::new();
         for pick in picks {
             let Some(change) = changed.get(&pick.path) else {
                 return Err(changes_moved(&format!("“{}” has no changes any more.", pick.path)));
             };
             chosen.insert(&pick.path);
-            chosen.extend(&pick.from);
-            // The index may know about a rename the caller did not mention.
-            let from = pick.from.as_ref().or(change.from.as_ref());
+            // Only unreviewed picks can implicitly include a rename.
+            let from = match pick.what {
+                What::File | What::Staged => change.from.as_ref(),
+                _ => pick.from.as_ref(),
+            };
+            chosen.extend(from);
             match &pick.what {
-                What::File | What::Reviewed(_) => {
-                    plan.from_disk.push(&pick.path);
-                    plan.from_disk.extend(from);
+                What::Edits { new, .. }
+                    if change.staged.is_some() && change.indexed != Some(*new) =>
+                {
+                    return Err(changes_moved(&format!(
+                        "“{}” has a different staged version. Commit or unstage it first.",
+                        pick.path
+                    )));
                 }
-                What::Staged if change.staged.is_none() => {
+                What::File | What::Reviewed(_) | What::Edits { .. } => {
+                    from_disk.push(&pick.path);
+                    from_disk.extend(from);
+                }
+                What::Staged | What::ReviewedStaged(_) if change.staged.is_none() => {
                     return Err(changes_moved(&format!("“{}” is not staged.", pick.path)));
                 }
-                What::Staged => {}
-                What::Edits { old, new, chosen } => {
-                    plan.partial.push((&pick.path, from, *old, *new, chosen.clone()));
-                }
+                What::Staged | What::ReviewedStaged(_) => {}
             }
         }
         // Where a file became a folder, Git has to see the file's name first.
-        plan.from_disk.sort_unstable();
-        plan.left_out = status
+        from_disk.sort_unstable();
+        let left_out = status
             .changes
             .iter()
             .filter(|change| change.staged.is_some() && !chosen.contains(&change.path))
             .collect();
-        Ok(plan)
+        Ok(Self { left_out, from_disk, chosen })
     }
 }
 

@@ -172,6 +172,29 @@ async fn commits_some_blocks_of_a_file() {
 }
 
 #[tokio::test]
+async fn a_staged_selection_is_checked_under_the_git_lock() {
+    let world = World::new().await;
+    let reviews = world.reviews();
+    let place = world.place();
+    let head = world.run(&["rev-parse", "HEAD"]);
+    world.write("a.txt", "reviewed\n");
+    world.run(&["add", "a.txt"]);
+    let page = preview(&reviews, &place, json!({ "includeUnstaged": false })).await.unwrap();
+    let input = reviews
+        .commit_input(&place, &Selection::default(), Some(&page.revision), "x".into())
+        .await
+        .unwrap();
+    world.write("a.txt", "not reviewed\n");
+    world.run(&["add", "a.txt"]);
+    let worktree = world.git.worktree(&world.root).await.unwrap();
+    let turn = worktree.repository().exclusive("Testing", Duration::from_secs(20)).await.unwrap();
+    let error = worktree.commit(&turn, input).await.unwrap_err();
+    assert!(error.has_code("changes-moved"), "{error:?}");
+    assert_eq!(world.run(&["rev-parse", "HEAD"]), head);
+    assert_eq!(world.run(&["show", ":a.txt"]), "not reviewed");
+}
+
+#[tokio::test]
 async fn nothing_is_committed_that_was_not_seen() {
     let world = World::new().await;
     let reviews = world.reviews();

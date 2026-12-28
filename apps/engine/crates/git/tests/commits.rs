@@ -114,6 +114,41 @@ async fn commits_the_staged_part_or_some_edits_of_a_file() {
 }
 
 #[tokio::test]
+async fn a_reviewed_rename_cannot_include_a_new_file_at_the_old_name() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    let worktree = sandbox.worktree(&root).await;
+    let head = sandbox.id(&root, "HEAD");
+    sandbox.run(&root, &["mv", "a.txt", "moved.txt"]);
+    let tree = worktree.snapshot().await.unwrap().tree;
+    let changes = worktree.repository().compare(head, tree).await.unwrap();
+    let pick = Pick::reviewed(changes.file("moved.txt").unwrap());
+    write(&root, "a.txt", "private notes\n");
+    let error = commit(&worktree, vec![pick]).await.unwrap_err();
+    assert!(error.has_code("changes-moved"), "{error:?}");
+    assert_eq!(sandbox.id(&root, "HEAD"), head);
+    assert_eq!(read(&root, "a.txt"), "private notes\n");
+}
+
+#[tokio::test]
+async fn a_partial_commit_cannot_overwrite_a_different_staged_version() {
+    let sandbox = Sandbox::new();
+    let root = sandbox.repo("repo");
+    let worktree = sandbox.worktree(&root).await;
+    let head = sandbox.id(&root, "HEAD");
+    write(&root, "a.txt", "staged only\n");
+    sandbox.run(&root, &["add", "a.txt"]);
+    write(&root, "a.txt", "one\n2\nthree\nfour\n5\n");
+    let tree = worktree.snapshot().await.unwrap().tree;
+    let changes = worktree.repository().compare(head, tree).await.unwrap();
+    let pick = Pick::edits(changes.file("a.txt").unwrap(), vec![0]).unwrap();
+    let error = commit(&worktree, vec![pick]).await.unwrap_err();
+    assert!(error.has_code("changes-moved"), "{error:?}");
+    assert_eq!(sandbox.id(&root, "HEAD"), head);
+    assert_eq!(sandbox.run(&root, &["show", ":a.txt"]), "staged only");
+}
+
+#[tokio::test]
 async fn refuses_to_commit_what_nobody_saw() {
     let sandbox = Sandbox::new();
     let root = sandbox.repo("repo");
